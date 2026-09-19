@@ -33,4 +33,5 @@ Report, concretely: what you built, the exact file paths, what you verified from
 
 - Never touch files that belong to another chunk's declared scope, even if it would be more convenient.
 - Never mark your own work as done in `.claude/build-status.md` — that column is the Architect's to write, not yours.
+- **Never `git add -A` / `git add .` while other chunks may be building in parallel** (check `.claude/build-status.md` for any other chunk currently `Pre-Start: Approved` but not yet `Post-Completion: Approved` — that's a concurrent sibling with its own uncommitted work in the same tree). Stage only your own chunk's files, by explicit path. A broad add sweeps up a concurrent sibling's in-progress work into your commit, misattributing it and confusing history — this has already happened twice during Tier 1 (once from the top-level session, once from a chunk's own specialist) and must not become routine once Tier 2's eight-way parallel fan-out starts.
 - If something in the spec is genuinely wrong or impossible to implement as written, don't quietly work around it — say so in your report. That's an Architect escalation, not a Team Member design decision.
