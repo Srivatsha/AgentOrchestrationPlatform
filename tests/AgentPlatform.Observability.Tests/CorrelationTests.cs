@@ -28,6 +28,12 @@ namespace AgentPlatform.Observability.Tests;
 
 public class CorrelationTests
 {
+    /// <summary>
+    /// Runs a fake end-to-end call (enrich, log, emit) through a real DI container
+    /// wired exactly as a consuming host would, and asserts the same RunId shows up
+    /// in the real NLog output file, the real general-trace exporter's file, and the
+    /// real LLM-span exporter's file - this chunk's Definition of Done correlation test.
+    /// </summary>
     [Fact]
     public async Task EndToEndRun_ProducesSameRunId_InLogLine_GeneralTraceSpan_AndLlmSpan()
     {

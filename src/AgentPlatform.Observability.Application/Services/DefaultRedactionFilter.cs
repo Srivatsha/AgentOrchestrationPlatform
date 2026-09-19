@@ -18,12 +18,18 @@ namespace AgentPlatform.Observability.Application.Services;
 /// </summary>
 public sealed partial class DefaultRedactionFilter : IRedactionFilter
 {
+    /// <summary>One sentence: the compiled pattern matching email-shaped substrings.</summary>
+    /// <returns>A cached, source-generated <see cref="Regex"/> instance.</returns>
     [GeneratedRegex(@"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")]
     private static partial Regex EmailPattern();
 
+    /// <summary>One sentence: the compiled pattern matching "key: value"/"token=value"-shaped secret assignments.</summary>
+    /// <returns>A cached, source-generated <see cref="Regex"/> instance.</returns>
     [GeneratedRegex(@"(?i:(bearer|api[_-]?key|secret|password|token)\s*[:=]\s*['""]?)([A-Za-z0-9\-_\.]{8,})")]
     private static partial Regex SecretAssignmentPattern();
 
+    /// <summary>One sentence: the compiled pattern matching 13-16 digit, credit-card-shaped digit runs.</summary>
+    /// <returns>A cached, source-generated <see cref="Regex"/> instance.</returns>
     [GeneratedRegex(@"\b(?:\d[ -]?){13,16}\b")]
     private static partial Regex CreditCardLikePattern();
 

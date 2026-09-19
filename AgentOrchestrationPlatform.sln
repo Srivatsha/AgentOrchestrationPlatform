@@ -33,6 +33,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{1F13D22E
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Observability.Tests", "tests\AgentPlatform.Observability.Tests\AgentPlatform.Observability.Tests.csproj", "{76712779-8535-40E4-B5D3-FEA50221C183}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.MultiTenancy.Tests", "tests\AgentPlatform.MultiTenancy.Tests\AgentPlatform.MultiTenancy.Tests.csproj", "{844EE07A-3E4A-4B27-BCEC-C92B9CCE2695}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -94,6 +96,10 @@ Global
 		{76712779-8535-40E4-B5D3-FEA50221C183}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{76712779-8535-40E4-B5D3-FEA50221C183}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{76712779-8535-40E4-B5D3-FEA50221C183}.Release|Any CPU.Build.0 = Release|Any CPU
+		{844EE07A-3E4A-4B27-BCEC-C92B9CCE2695}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{844EE07A-3E4A-4B27-BCEC-C92B9CCE2695}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{844EE07A-3E4A-4B27-BCEC-C92B9CCE2695}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{844EE07A-3E4A-4B27-BCEC-C92B9CCE2695}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{7B4A240D-463E-4BAC-8E86-47D3B5635813} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
@@ -109,5 +115,6 @@ Global
 		{BA593744-09F1-43F4-939F-280B98C4EE0D} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
 		{E8794531-05FC-4490-B39E-9884BD9216A3} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
 		{76712779-8535-40E4-B5D3-FEA50221C183} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
+		{844EE07A-3E4A-4B27-BCEC-C92B9CCE2695} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
 	EndGlobalSection
 EndGlobal

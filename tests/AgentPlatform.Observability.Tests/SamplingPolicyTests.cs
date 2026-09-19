@@ -10,6 +10,9 @@ namespace AgentPlatform.Observability.Tests;
 
 public class SamplingPolicyTests
 {
+    /// <summary>One sentence: a minimal TelemetrySpanRecord with only IsError varied.</summary>
+    /// <param name="isError">Whether the returned span should be flagged as an error.</param>
+    /// <returns>The sample span.</returns>
     private static TelemetrySpanRecord MakeSpan(bool isError) => new(
         TraceId: "trace-1",
         SpanId: "span-1",
@@ -20,6 +23,11 @@ public class SamplingPolicyTests
         IsError: isError,
         Attributes: new Dictionary<string, string>());
 
+    /// <summary>
+    /// Asserts an error-flagged span is exported even at a 0.0 sample rate, using a
+    /// fixed-seed Random that would otherwise sample it out - proving the "always" in
+    /// "always keep error traces" isn't just a lucky random draw.
+    /// </summary>
     [Fact]
     public void ShouldExport_ErrorSpan_IsAlwaysExported_EvenAtZeroSampleRate()
     {
@@ -33,6 +41,7 @@ public class SamplingPolicyTests
         Assert.True(result);
     }
 
+    /// <summary>Asserts a non-error span is never exported when the configured sample rate is 0.0.</summary>
     [Fact]
     public void ShouldExport_NonErrorSpan_IsNeverExported_AtZeroSampleRate()
     {
@@ -43,6 +52,7 @@ public class SamplingPolicyTests
         Assert.False(result);
     }
 
+    /// <summary>Asserts a non-error span is always exported when the configured sample rate is 1.0.</summary>
     [Fact]
     public void ShouldExport_NonErrorSpan_IsAlwaysExported_AtFullSampleRate()
     {

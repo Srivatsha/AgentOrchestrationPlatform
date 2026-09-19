@@ -23,6 +23,7 @@ namespace AgentPlatform.Observability.Tests;
 
 public class RedactionSharedCodeTests
 {
+    /// <summary>Asserts DefaultRedactionFilter strips email, secret-assignment, and credit-card-shaped substrings.</summary>
     [Fact]
     public void DefaultRedactionFilter_RedactsEmailsAndSecretsAndCardNumbers()
     {
@@ -45,9 +46,17 @@ public class RedactionSharedCodeTests
     /// </summary>
     private sealed class MarkerRedactionFilter : IRedactionFilter
     {
+        /// <summary>One sentence: replaces content with a marker encoding only its length, so a test can distinguish "was redacted by this filter" from "was left as raw input."</summary>
+        /// <param name="content">The text that would be redacted.</param>
+        /// <returns>A marker string, never the original content.</returns>
         public string Redact(string content) => $"[MARKER-REDACTED:{content.Length}]";
     }
 
+    /// <summary>
+    /// Asserts EmitLlmCallSpan's exported span attributes carry the injected
+    /// IRedactionFilter's output, not the raw prompt/completion text - proving the
+    /// emitter actually calls the shared filter rather than redacting inline itself.
+    /// </summary>
     [Fact]
     public async Task EmitLlmCallSpan_UsesInjectedRedactionFilter_NotRawContent()
     {

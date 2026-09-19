@@ -37,6 +37,8 @@ public class ExporterFailureIsolationTests
         return services.BuildServiceProvider();
     }
 
+    /// <summary>One sentence: a minimal, valid LlmCallTelemetry for tests that don't care about its specific values.</summary>
+    /// <returns>A sample telemetry record.</returns>
     private static LlmCallTelemetry SampleTelemetry() => new(
         NodeId: new NodeId("node-under-test"),
         ModelId: "test-model",
@@ -48,6 +50,12 @@ public class ExporterFailureIsolationTests
         PromptText: "prompt text",
         CompletionText: "completion text");
 
+    /// <summary>
+    /// Asserts that ITraceEnricher.EnrichCurrentTrace does not throw when every
+    /// registered "general" exporter fails, whether it fails synchronously or
+    /// asynchronously.
+    /// </summary>
+    /// <param name="exporterType">The fake exporter type to register, supplied by the [Theory] data.</param>
     [Theory]
     [InlineData(typeof(SyncThrowingExporter))]
     [InlineData(typeof(AsyncThrowingExporter))]
@@ -63,6 +71,12 @@ public class ExporterFailureIsolationTests
         Assert.Null(exception);
     }
 
+    /// <summary>
+    /// Asserts that ILlmSpanEmitter.EmitLlmCallSpan does not throw when every
+    /// registered "llm" exporter fails, whether it fails synchronously or
+    /// asynchronously.
+    /// </summary>
+    /// <param name="exporterType">The fake exporter type to register, supplied by the [Theory] data.</param>
     [Theory]
     [InlineData(typeof(SyncThrowingExporter))]
     [InlineData(typeof(AsyncThrowingExporter))]
