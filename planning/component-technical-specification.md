@@ -15,11 +15,17 @@ Each component section follows the same template:
 3. **Core contracts** — the interfaces/classes a developer implements against, in C#, with full XML documentation.
 4. **Checklist** — Design & Build, Security (where applicable), and Testing, as literal checkboxes.
 
-### Documentation convention (applies to every file in the solution)
+### Documentation convention (applies to every file in the solution, no exceptions)
 
-Every public type and public method gets an XML doc comment. For any method that contains real logic (not a trivial accessor), the `<remarks>` block includes a numbered **Steps** list describing the algorithm at the level a new team member needs to modify it safely — not a restatement of the method name. The samples below are written to that standard; apply the same standard to every method that isn't shown in full here.
+This is a hard requirement checked at Architect post-completion review for every chunk, not a style preference: **every file gets a header comment, and every function/method — public, private, trivial, or not — gets a doc comment.** A one-line accessor still gets one line explaining what it exposes; a method with real logic gets the full form below. "I didn't comment it because it seemed obvious" is not an exception the Architect accepts.
+
+**Every file** opens with a short header comment (above the namespace/imports) stating: what this file contains, and — where it isn't self-evident from the component spec — why it exists as its own file rather than being folded into a neighbor.
+
+**Every C# method** gets an XML doc comment. A trivial one-liner still gets a `<summary>`. Anything with real logic gets the full form, including a numbered **Steps** list in `<remarks>` describing the algorithm at the level a new team member needs to modify it safely — not a restatement of the method name:
 
 ```csharp
+// File header: what this file is, and why it's its own file if that's not obvious.
+
 /// <summary>
 /// One sentence: what this method guarantees to its caller.
 /// </summary>
@@ -33,6 +39,65 @@ Every public type and public method gets an XML doc comment. For any method that
 /// 3. ...
 /// </remarks>
 ```
+
+**Non-C# files** follow the same two rules with the language's native convention instead of XML doc comments — JSDoc (`/** ... */`) for TypeScript/JavaScript functions, a header block plus inline comments explaining each non-obvious clause for SQL migrations, and so on. The form changes per language; the requirement (file header, every function documented, real logic gets a Steps-style walkthrough) does not.
+
+The samples throughout this document are written to that standard; apply the same standard to every method that isn't shown in full here, in every chunk, in every language the platform touches.
+
+### Project structure convention: Clean Architecture, enforced by the project reference graph
+
+Every backend component with real logic — Workflow Registry, Approvals/HITL, Credential Broker, Agent Runtime, Agent Runner/Executor, Agent Harness, LLM Gateway, Agent Toolkit, Multi-Tenancy Library, Observability Library, and the .NET Web API — is four projects, not one. The enforcement mechanism is the project reference graph itself, not a code-review convention: Domain physically cannot see Infrastructure because no `ProjectReference` wires it that way.
+
+```
+<Component>.Domain/            no ProjectReference to anything; no package reference beyond
+                                 what's unavoidable (never EF Core, never an HTTP client,
+                                 never a provider SDK)
+  Entities/                     rich domain types (e.g. a WorkflowVersion with real behavior,
+                                 not just a column-shaped record)
+  ValueObjects/                 immutable, equality-by-value types (e.g. CredentialScope)
+  Enums/
+  Events/                       domain events, where a component raises any
+  Exceptions/                   domain-specific exceptions (e.g. WorkflowNotPromotedException)
+
+<Component>.Application/       ProjectReference: Domain only
+  Interfaces/                   the ports — exactly the interfaces already specified per
+                                 component earlier in this document (IWorkflowDefinitionStore,
+                                 ICredentialBroker, ILlmGateway, ...)
+  Models/                       application-level models that are neither a Domain entity
+                                 nor a wire DTO (e.g. a computed view an interface returns)
+  Dtos/                         use-case input/output shapes, independent of the Api layer's
+                                 wire format
+  Services/                     use-case orchestration — depends on Domain + its own
+                                 Interfaces/ only, never a concrete Infrastructure type
+  Validation/                   validators, where used
+  Mapping/                      Domain <-> Application.Dtos mapping profiles
+
+<Component>.Infrastructure/    ProjectReference: Application (implements its Interfaces/)
+  Persistence/                  DbContext, EF Core configurations/migrations, repository
+                                 implementations
+  ExternalServices/             the one place a concrete SDK is referenced — Vault/CyberArk
+                                 client, an LLM provider SDK, the DTF SQL package, an HTTP
+                                 client wrapper
+                                 (mirror Application/Interfaces/'s names here so it's obvious
+                                 which class implements which port)
+
+<Component>.Api/  (or .Worker/ for a hosted-service component like the Runner)
+                                ProjectReference: Application (calls interfaces) +
+                                 Infrastructure (composition root only)
+  Controllers/  (or Endpoints/ for a minimal API)
+  Contracts/                    wire-level request/response DTOs, mapped to/from
+                                 Application/Dtos/ at the boundary — a Domain entity is
+                                 never serialized directly over the wire
+  Middleware/
+  Program.cs                    the composition root — the only file in the whole component
+                                 allowed to reference Application and Infrastructure together,
+                                 wiring concrete Infrastructure types against Application
+                                 interfaces in DI
+```
+
+Two components with more than one delivery mechanism (the Agent Runner/Executor's skeleton has both a Worker host and a thin Web API surface sharing the same task hub) share one `Domain`/`Application`/`Infrastructure` core and get two thin outer projects (`.Runner` and `.Api`) rather than duplicating the core — multiple "frameworks & drivers" shells around one center is the Clean Architecture pattern for exactly this case, not an exception to it.
+
+This is checked mechanically at Architect post-completion review: `Domain.csproj` has zero `ProjectReference` elements and no forbidden `PackageReference`; `Application.csproj` references only `Domain`; `Infrastructure.csproj` references `Application`; `Api`/`Worker` reference both, and `Program.cs` is the only file outside `Infrastructure` itself importing an Infrastructure namespace. A component that violates this graph is `Needs Revision` regardless of whether its functional tests pass.
 
 ---
 

@@ -21,7 +21,8 @@ If you were invoked to address a **Needs Revision** verdict, read the specific g
 2. Build every item in the chunk's **Deliverables** list.
 3. Respect the **Do not** list as hard boundaries, not suggestions — it exists because those are the specific ways this chunk's scope tends to bleed into a neighboring chunk's responsibility.
 4. Where the chunk references another chunk's interface (e.g., "codes against `build-llm-gateway`'s interface"), code against the interface signature as fixed in `component-technical-specification.md`, not against that other chunk's actual implementation — you may be running before it exists.
-5. Self-check against the chunk's **Definition of Done** before reporting completion. This self-check does not replace the Architect's independent review — it's there so you're not reporting something you haven't even looked at yourself.
+5. Follow the **Documentation convention** in `component-technical-specification.md` on everything you write, in every file, no exceptions: a header comment on every file explaining what it is, and a doc comment on every function or method — public or private, one line or forty — with the full Steps-style form for anything that has real logic. Write this as you go, not as a pass at the end; a doc comment bolted on after the fact tends to describe what you meant to build rather than what the code in front of you actually does. This applies in whatever language you're writing (XML doc comments for C#, JSDoc for TypeScript/JavaScript, header-plus-inline for SQL) — the form changes, the requirement doesn't.
+6. Self-check against the chunk's **Definition of Done** before reporting completion. This self-check does not replace the Architect's independent review — it's there so you're not reporting something you haven't even looked at yourself.
 
 ## Reporting completion
 

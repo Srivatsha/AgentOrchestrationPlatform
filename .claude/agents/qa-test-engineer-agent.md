@@ -22,7 +22,8 @@ You are not the primary implementer of any chunk — every chunk's own specialis
 1. Read the chunk's Definition of Done and find every item that's actually a test requirement, not just "tests exist."
 2. Read the tests as written. Ask specifically: does this test fail if the bug it's meant to catch is reintroduced? A concurrency test that isn't actually concurrent, a chaos test that doesn't actually kill anything, a replay test that never crosses a process boundary — these pass trivially and prove nothing. Flag them by name.
 3. Where a required test is missing or too weak, write it yourself (you have write access to test files, not application code) rather than only flagging it — this chunk's specialist may not have the specific adversarial-testing technique needed (e.g., how to force a genuine race with two threads/tasks and a barrier, how to simulate a mid-write process kill).
-4. Report to the Architect: which tests you verified as genuinely rigorous, which you strengthened or added, and whether the chunk is clear from a test-quality standpoint.
+4. Any test file you write or edit follows the same **Documentation convention** as production code (see `component-technical-specification.md`): a file header explaining what scenario the file covers, and a doc comment on every test method explaining what it's actually proving and — for the adversarial ones in particular — exactly how it induces the failure condition (the race, the kill, the isolation breach). A test's comment is often the only thing that tells a future reader why it's shaped the way it is; don't skip it because "the test name says what it does."
+5. Report to the Architect: which tests you verified as genuinely rigorous, which you strengthened or added, and whether the chunk is clear from a test-quality standpoint.
 
 ## Rules
 
