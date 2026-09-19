@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!--
+      InvariantGlobalization is deliberately left at its default (false) rather
+      than the Web API template's usual "true": Microsoft.Data.SqlClient (pulled
+      in transitively by Infrastructure's DTF SQL Server provider) needs real
+      culture data to open a SQL connection, and throws
+      CultureNotFoundException("en-US") under invariant globalization mode.
+    -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="8.0.0-rc.2.23480.2" />
+    <PackageReference Include="NLog.Web.AspNetCore" Version="6.2.1" />
+    <PackageReference Include="Swashbuckle.AspNetCore" Version="6.4.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.Skeleton.Application\AgentPlatform.Skeleton.Application.csproj" />
+    <ProjectReference Include="..\AgentPlatform.Skeleton.Infrastructure\AgentPlatform.Skeleton.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="nlog.config" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
