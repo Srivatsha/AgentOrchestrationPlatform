@@ -75,9 +75,16 @@ variable "ocp_egress_cidr" {
 }
 
 resource "azurerm_mssql_firewall_rule" "ocp_egress" {
-  count            = var.ocp_egress_cidr == null ? 0 : 1
-  name             = "allow-ocp-${var.environment}"
-  server_id        = azurerm_mssql_server.this.id
-  start_ip_address = split("/", var.ocp_egress_cidr)[0]
-  end_ip_address   = split("/", var.ocp_egress_cidr)[0]
+  count     = var.ocp_egress_cidr == null ? 0 : 1
+  name      = "allow-ocp-${var.environment}"
+  server_id = azurerm_mssql_server.this.id
+  # cidrhost(cidr, 0) / cidrhost(cidr, -1) give the block's first and last
+  # addresses respectively (Terraform counts negative hostnum values back
+  # from the broadcast address) - this is the actual full range implied by
+  # the CIDR, not just its network address repeated twice (an earlier draft
+  # of this rule did exactly that via split("/", cidr)[0] on both ends,
+  # caught in security-agent review as too restrictive - it would have
+  # rejected all but one address in the range instead of covering it).
+  start_ip_address = cidrhost(var.ocp_egress_cidr, 0)
+  end_ip_address   = cidrhost(var.ocp_egress_cidr, -1)
 }

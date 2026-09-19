@@ -34,3 +34,46 @@ Provisioning and automation, never business logic. Two pipeline types: platform 
 ## Do not
 - Do not implement any component's application/business logic to "make the pipeline pass" — a failing CI run is feedback for that component's owning chunk
 - Do not provision for a tooling decision that's still open (message bus, identity provider, object store) — provision for the stated current default (no message bus; direct DTF client dispatch) and leave the others as explicit open items in your completion report
+
+## Scope note: CI/CD and IaC depth reduced by direct user instruction mid-build
+
+Partway through this chunk's build, the user explicitly redirected effort away
+from fully fleshing out CI/CD and Terraform/IaC (given this environment has no
+reachable GitHub remote, no real OCP cluster, and no cloud subscription to
+apply against — polishing untestable pipeline/IaC code further was judged not
+worth the effort here) and toward the local dev stack and the network-isolation
+policy's design, which are both genuinely valuable and at least partially
+verifiable without real infrastructure. This is a deliberate scope reduction,
+not a corner cut hidden after the fact — recorded here so the next chunk/
+reader isn't confused about why CI/CD is thinner than the Deliverables above
+originally implied:
+
+- **CI** (`.github/workflows/ci.yml`) was built out for real: solution-wide
+  build/test, a Dockerfile-discovery job, and a containerize job — this part
+  stayed at full depth because its `dotnet build`/`dotnet test` steps are
+  genuinely runnable and were run locally to confirm they match the workflow.
+- **CD** (`.github/workflows/cd.yml`) was intentionally trimmed to a
+  documented placeholder (`workflow_dispatch`, one job, explicit "NOT WIRED"
+  step naming exactly what a finished version needs) rather than the originally
+  planned full Dev/Staging/Prod multi-job pipeline with per-environment
+  approval gates — there is no GitHub remote for this repo to run it against
+  regardless of how complete the YAML is.
+- **IaC** (`infra/terraform/`) was written to real depth (namespaces, SQL
+  Server, Vault, and — the one piece held to full rigor regardless of the
+  redirection — the Credential Broker network-isolation `NetworkPolicy`
+  resources) and `terraform init -backend=false` was actually run and
+  succeeded, but a full `terraform validate`/`plan` could not complete in this
+  environment (see the completion report for the specific local plugin-
+  handshake TLS failure) and no `apply` was attempted against real
+  infrastructure — no OCP/Azure target is reachable from here.
+- **Network isolation design** (`docs/network-isolation-design.md`) is the one
+  area the redirection explicitly said still deserved full attention even
+  though it can't be tested here — the design was reasoned through in detail
+  (segment model, why the AND-semantics of the NetworkPolicy `from` rules hold,
+  concrete allow/deny scenarios) and a real, runnable-once-infra-exists
+  connectivity test script was written, not just described.
+- **Local dev stack** (`docker-compose.yml`, `scripts/dev-up.ps1`/`.sh`,
+  `docs/local-development.md`) is fully real and was run end to end as far as
+  this environment allows — see that doc's own "What's actually verified"
+  section for the exact boundary (everything short of the Docker daemon
+  actually being up).

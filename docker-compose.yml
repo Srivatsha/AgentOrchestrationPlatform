@@ -1,14 +1,27 @@
-version: "3.8"
-
-# OPTIONAL for local dev on this machine: it already has a native SQL Server
-# instance (.\SRI) plus LocalDB, so the walking skeleton connects to that
-# directly (see src/AgentPlatform.Runner/appsettings.Development.json) and
-# this compose file isn't actually used on this box. It's kept for
-# contributors without a local SQL Server install and for CI — bring it up
-# with `docker compose up -d` and point the connection string at
-# localhost,1433 / sa instead. This is a stand-in either way for what
-# build-devops-infrastructure will formalize properly (IaC, non-dev secrets
-# handling, multi-service compose).
+# Local dev stack (build-devops-infrastructure's Deliverables item 4): SQL
+# Server + a Vault dev server, wired up so `scripts/dev-up.ps1` /
+# `scripts/dev-up.sh` can bring up whichever pieces this machine doesn't
+# already have natively and then run build-data-model-migrations' real seed
+# tool against them. Every value in this file is a fixed, throwaway dev-only
+# credential (never a production secret, never read from Vault/the
+# Credential Broker) - that's what makes it safe to commit.
+#
+# sqlserver stays OPTIONAL on a machine (like this one) that already has a
+# native SQL Server instance (.\SRI): see
+# src/AgentPlatform.Skeleton.Runner/appsettings.Development.json and
+# src/AgentPlatform.DataModel.Migrations's default connection string, both of
+# which already point at .\SRI. `scripts/dev-up.*` detects that case and
+# skips this service rather than standing up a redundant second SQL Server.
+# Contributors without a local SQL Server install (and CI, if it ever runs
+# this stack) get this container instead.
+#
+# vault is NOT optional the same way - this machine has no native Vault
+# instance, so every contributor (including this one) needs this container
+# for anything that will eventually exercise the Credential Broker's
+# ISecretBackend adapter locally. It runs in Vault's own dev mode (in-memory,
+# auto-unsealed, a fixed root token) - see infra/terraform/vault.tf's header
+# comment for why that shape is dev/local-only and never what Staging/Prod
+# run.
 services:
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
@@ -23,6 +36,26 @@ services:
       - agentplatform-sqldata:/var/opt/mssql
     healthcheck:
       test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"DevOnly_Passw0rd!\" -Q 'SELECT 1' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  vault:
+    image: hashicorp/vault:1.17
+    container_name: agentplatform-vault-dev
+    cap_add:
+      - IPC_LOCK
+    environment:
+      # Fixed dev-only root token - never a real secret, never used past a
+      # developer's own machine. Matches infra/terraform/vault.tf's
+      # dev-mode shape so the two stay in sync in spirit even though this
+      # file targets a laptop and that one targets an OCP cluster.
+      VAULT_DEV_ROOT_TOKEN_ID: "devonly-root-token"
+      VAULT_DEV_LISTEN_ADDRESS: "0.0.0.0:8200"
+    ports:
+      - "8200:8200"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8200/v1/sys/health?standbyok=true"]
       interval: 10s
       timeout: 5s
       retries: 10

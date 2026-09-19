@@ -26,4 +26,10 @@ WORKDIR /app
 
 COPY --from=build /app/publish .
 
+# Run as the base image's built-in non-root user - see the identical note in
+# AgentPlatform.Skeleton.WebApi's Dockerfile (security-agent review finding;
+# chown first so the NLog File target can still write logs/ under /app).
+RUN chown -R $APP_UID /app
+USER $APP_UID
+
 ENTRYPOINT ["dotnet", "AgentPlatform.Skeleton.Runner.dll"]

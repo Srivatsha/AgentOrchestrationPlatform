@@ -1,0 +1,100 @@
+# Local development setup
+
+This is the "documented, small number of steps" build-devops-infrastructure's
+Definition of Done calls for: what a new engineer runs, right after cloning,
+to get the walking skeleton's dependencies up and running.
+
+## Prerequisites
+
+- .NET 8 SDK (`dotnet --version` should print an `8.0.x` version)
+- Docker Desktop (or an equivalent Docker Engine) - only needed if this
+  machine doesn't already have a native SQL Server instance; always needed
+  for Vault, since no machine here has a native Vault install
+- `sqlcmd` on `PATH` if you want `scripts/dev-up.ps1`/`.sh` to detect a
+  native SQL Server instance instead of using the container one
+
+## One command
+
+```powershell
+# Windows
+.\scripts\dev-up.ps1
+```
+
+```bash
+# macOS/Linux
+./scripts/dev-up.sh
+```
+
+This does four things, in order (see either script's own header comment for
+the full detail):
+
+1. Detects whether a native SQL Server instance is already reachable (this
+   authoring machine's own `.\SRI`) and skips the container SQL Server if so
+   - otherwise brings up `docker compose`'s `sqlserver` service.
+2. Always brings up `docker compose`'s `vault` service (dev-mode Vault - no
+   machine here has a native one).
+3. Waits for Vault's health endpoint to actually respond, not a fixed sleep.
+4. Runs `build-data-model-migrations`'s real migration+seed tool
+   (`src/AgentPlatform.DataModel.Migrations`, `--seed` flag) against whichever
+   SQL Server step 1 chose - applying all nine schemas and the dev tenant/
+   user/`ConnectorRegistry` fixture rows.
+
+Re-running either script is safe: SQL detection, `docker compose up`, and the
+migration tool are all idempotent - nothing here duplicates work or fails on
+a second run.
+
+## What's actually verified vs. what needs Docker running
+
+This chunk was built on a machine with no Docker daemon reachable (`docker
+info` fails with `dockerDesktopLinuxEngine: the system cannot find the file
+specified`). What was verified for real, without Docker:
+
+- `docker compose config` parses this repo's `docker-compose.yml` cleanly
+  (both the pre-existing `sqlserver` service and the `vault` service added by
+  this chunk).
+- The native-SQL-Server detection path in both `dev-up.ps1` and `dev-up.sh`
+  runs for real against this machine's `.\SRI` instance and correctly skips
+  the container `sqlserver` service.
+- `dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed` was
+  run for real against `.\SRI`/`AgentPlatformDev` and completed successfully
+  (and idempotently - a second run reported "No new scripts need to be
+  executed" for both the schema and dev-seed script sets).
+- Both onboarding scripts were run end to end and fail at exactly the
+  expected point - the `docker compose up -d vault` call - with a clear,
+  actionable error ("Is Docker Desktop running?" / "Is the Docker daemon
+  running?"), not a crash or a silent hang.
+
+What's deferred, honestly, because it needs a running Docker daemon this
+environment doesn't have: actually starting the `vault` container, its
+health-check polling loop succeeding, and the full script running through to
+its final summary. The logic for all of that is written and was reviewed, not
+guessed at - it just hasn't executed end to end here. The next contributor
+who runs this with Docker Desktop actually running should see it complete
+without further changes; if it doesn't, that's a real gap in this chunk to
+report back, not an expected outcome.
+
+## Running the walking skeleton after `dev-up`
+
+```bash
+dotnet run --project src/AgentPlatform.Skeleton.Runner
+# in a second terminal:
+dotnet run --project src/AgentPlatform.Skeleton.WebApi
+```
+
+See `.claude/skills/build-walking-skeleton/SKILL.md` for what this exercises
+end to end (a real DTF orchestration, a real HTTP connector call, restart/
+resume).
+
+## Talking to the local Vault dev server
+
+```bash
+export VAULT_ADDR=http://localhost:8200
+export VAULT_TOKEN=devonly-root-token   # dev-mode only - see docker-compose.yml
+vault status
+```
+
+This is a throwaway, unseal-free dev server - see
+`infra/terraform/vault.tf`'s header comment for why Staging/Prod run a
+structurally different (HA, real-unseal) Vault, and
+`docs/network-isolation-design.md` for how the Credential Broker's own network
+access to Vault is scoped once that service exists.

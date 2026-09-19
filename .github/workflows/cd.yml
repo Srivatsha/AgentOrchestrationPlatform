@@ -1,145 +1,73 @@
-# CD: per-environment deployment to OCP namespaces (build-devops-infrastructure's
-# Deliverables item 2). Separate file from ci.yml on purpose - build/test/
-# containerize is "is this change good," deploy is "put a specific already-built
-# image somewhere," and they have different trigger shapes (every push/PR vs.
-# only a successful main-branch CI run) and different secrets (registry
-# credentials vs. cluster/cloud credentials). Mixing them into one file would
-# blur exactly the boundary the "failing test stops deployment" requirement
-# depends on.
+# CD: deliberately a minimal, documented placeholder, not a fully wired
+# multi-environment pipeline. Scope reduced mid-build by explicit user
+# direction: this machine has no reachable OCP cluster, no cloud subscription,
+# and no GitHub remote for this repo at all (confirmed: `git remote -v`
+# returns nothing) - so building out full Dev/Staging/Prod deploy jobs here
+# would be effort spent polishing something with zero chance of running or
+# being verified from this environment. What follows documents the shape a
+# real CD pipeline needs and wires just enough to be a real starting point,
+# without pretending the untestable parts are finished.
 #
-# Environment progression: Dev deploys automatically once CI is green on main;
-# Staging follows Dev; Prod requires the "production" GitHub Environment's
-# configured reviewers to approve (see the `environment:` block on
-# deploy-prod) - GitHub blocks the job at that point until a reviewer approves
-# it in the Actions UI, which is the Prod approval gate this chunk's
-# Deliverables call for. That Environment (with its required-reviewers rule)
-# is repo configuration this workflow depends on but cannot create itself -
-# see the honest gap noted in this chunk's completion report.
-name: CD
+# The real per-environment manifests live under infra/k8s/base/{webtier,
+# execution}/ - one Kustomize base per network segment (see those files'
+# header comments and docs/network-isolation-design.md for why webtier and
+# execution-plane can't share one flat kustomization). Per-environment
+# overlays (dev/staging/prod - namespace names, replica counts, image
+# pinning) are a follow-up, deliberately not built out here.
+#
+# What a finished version of this workflow still needs, left as explicit
+# follow-up rather than guessed at:
+#   1. infra/k8s/overlays/{dev,staging,prod}/{webtier,execution}/kustomization.yaml
+#      overlaying infra/k8s/base/{webtier,execution} with the namespace names
+#      infra/terraform's namespaces.tf actually creates for that environment.
+#   2. Per-environment GitHub Environments (dev/staging/production) configured
+#      in repo settings, each holding its own OCP_SERVER_*/OCP_TOKEN_* secrets
+#      in the CI platform's own secret store (never a committed file) - and
+#      "production" configured with required reviewers, which is what
+#      actually enforces the Prod approval gate; a workflow's `environment:`
+#      key only refers to that configuration, it can't create it.
+#   3. A real trigger once CI is meaningful against a real remote - this repo
+#      has none yet, so `workflow_dispatch` (manual, explicit) is used below
+#      instead of ci.yml's `workflow_run`, which would never fire with no
+#      remote to run Actions on in the first place.
+name: CD (placeholder)
 
 on:
-  workflow_run:
-    workflows: ["CI"]
-    types: [completed]
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment"
+        required: true
+        type: choice
+        options: [dev, staging, prod]
+      image_tag:
+        description: "Image tag to deploy (from ci.yml's containerize job)"
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  deploy-dev:
-    if: github.event.workflow_run.conclusion == 'success'
+  deploy:
     runs-on: ubuntu-latest
-    environment: dev
-    env:
-      IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+    # GitHub will not start this job until the named Environment's required
+    # reviewers (if configured - see follow-up item 2 above) approve it. For
+    # `prod` this is the Definition of Done's Prod approval gate; for
+    # dev/staging it's a no-op until reviewers are actually configured there.
+    environment: ${{ inputs.environment }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
 
-      - name: Log in to the OCP cluster (dev)
-        # redhat-actions/oc-login is the standard action for authenticating
-        # against an OpenShift cluster from a GitHub-hosted runner - it wraps
-        # `oc login` with the server/token this environment's secrets supply.
-        # OCP_SERVER_DEV / OCP_TOKEN_DEV live in the "dev" GitHub Environment's
-        # own secret store, never committed here.
-        uses: redhat-actions/oc-login@v1
-        with:
-          openshift_server_url: ${{ secrets.OCP_SERVER_DEV }}
-          openshift_token: ${{ secrets.OCP_TOKEN_DEV }}
-          insecure_skip_tls_verify: false
-          namespace: agentplatform-dev
-
-      - name: Apply Dev manifests
+      - name: "NOT WIRED: log in to the target OCP cluster"
         run: |
-          oc apply -k infra/k8s/overlays/dev
-
-      - name: Set image to this run's build
-        run: |
-          oc set image deployment/agentplatform-skeleton-webapi \
-            webapi=ghcr.io/${{ github.repository_owner }}/agentplatform.skeleton.webapi:${{ env.IMAGE_TAG }} \
-            -n agentplatform-dev
-          oc set image deployment/agentplatform-skeleton-runner \
-            runner=ghcr.io/${{ github.repository_owner }}/agentplatform.skeleton.runner:${{ env.IMAGE_TAG }} \
-            -n agentplatform-dev
-
-      - name: Wait for rollout
-        run: |
-          oc rollout status deployment/agentplatform-skeleton-webapi -n agentplatform-dev --timeout=180s
-          oc rollout status deployment/agentplatform-skeleton-runner -n agentplatform-dev --timeout=180s
-
-  deploy-staging:
-    needs: deploy-dev
-    runs-on: ubuntu-latest
-    environment: staging
-    env:
-      IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v4
-
-      - name: Log in to the OCP cluster (staging)
-        uses: redhat-actions/oc-login@v1
-        with:
-          openshift_server_url: ${{ secrets.OCP_SERVER_STAGING }}
-          openshift_token: ${{ secrets.OCP_TOKEN_STAGING }}
-          insecure_skip_tls_verify: false
-          namespace: agentplatform-staging
-
-      - name: Apply Staging manifests
-        run: oc apply -k infra/k8s/overlays/staging
-
-      - name: Set image to this run's build
-        run: |
-          oc set image deployment/agentplatform-skeleton-webapi \
-            webapi=ghcr.io/${{ github.repository_owner }}/agentplatform.skeleton.webapi:${{ env.IMAGE_TAG }} \
-            -n agentplatform-staging
-          oc set image deployment/agentplatform-skeleton-runner \
-            runner=ghcr.io/${{ github.repository_owner }}/agentplatform.skeleton.runner:${{ env.IMAGE_TAG }} \
-            -n agentplatform-staging
-
-      - name: Wait for rollout
-        run: |
-          oc rollout status deployment/agentplatform-skeleton-webapi -n agentplatform-staging --timeout=180s
-          oc rollout status deployment/agentplatform-skeleton-runner -n agentplatform-staging --timeout=180s
-
-  deploy-prod:
-    needs: deploy-staging
-    runs-on: ubuntu-latest
-    # This is the Prod approval gate: GitHub will not start this job until a
-    # required reviewer on the "production" Environment approves it, regardless
-    # of how fast Dev/Staging succeeded. Configured once in repo Settings ->
-    # Environments -> production -> Required reviewers (not expressible in
-    # workflow YAML itself - GitHub enforces it from the Environment's own
-    # settings, which this file references by name).
-    environment: production
-    env:
-      IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v4
-
-      - name: Log in to the OCP cluster (prod)
-        uses: redhat-actions/oc-login@v1
-        with:
-          openshift_server_url: ${{ secrets.OCP_SERVER_PROD }}
-          openshift_token: ${{ secrets.OCP_TOKEN_PROD }}
-          insecure_skip_tls_verify: false
-          namespace: agentplatform-prod
-
-      - name: Apply Prod manifests
-        run: oc apply -k infra/k8s/overlays/prod
-
-      - name: Set image to this run's build
-        run: |
-          oc set image deployment/agentplatform-skeleton-webapi \
-            webapi=ghcr.io/${{ github.repository_owner }}/agentplatform.skeleton.webapi:${{ env.IMAGE_TAG }} \
-            -n agentplatform-prod
-          oc set image deployment/agentplatform-skeleton-runner \
-            runner=ghcr.io/${{ github.repository_owner }}/agentplatform.skeleton.runner:${{ env.IMAGE_TAG }} \
-            -n agentplatform-prod
-
-      - name: Wait for rollout
-        run: |
-          oc rollout status deployment/agentplatform-skeleton-webapi -n agentplatform-prod --timeout=300s
-          oc rollout status deployment/agentplatform-skeleton-runner -n agentplatform-prod --timeout=300s
+          echo "This step is a documented placeholder, not a working deploy step."
+          echo "A real version logs in with redhat-actions/oc-login using this"
+          echo "environment's OCP_SERVER_${{ inputs.environment }} / OCP_TOKEN_${{ inputs.environment }}"
+          echo "secrets, then runs, once follow-up item 1 above exists:"
+          echo "  oc apply -k infra/k8s/overlays/${{ inputs.environment }}/webtier"
+          echo "  oc apply -k infra/k8s/overlays/${{ inputs.environment }}/execution"
+          echo "  oc set image deployment/agentplatform-skeleton-webapi webapi=ghcr.io/<owner>/agentplatform.skeleton.webapi:${{ inputs.image_tag }} -n <webtier-namespace>"
+          echo "  oc set image deployment/agentplatform-skeleton-runner runner=ghcr.io/<owner>/agentplatform.skeleton.runner:${{ inputs.image_tag }} -n <execution-namespace>"
+          exit 0

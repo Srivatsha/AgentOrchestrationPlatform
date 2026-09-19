@@ -39,4 +39,12 @@ ENV ASPNETCORE_URLS=http://+:8080
 
 COPY --from=build /app/publish .
 
+# Run as the base image's built-in non-root user rather than the container
+# default (root) - flagged by security-agent review as a hardening gap with
+# no functional cost to fix. chown runs before the USER switch because NLog's
+# File target (see nlog.config) needs write access under /app at runtime to
+# create its logs/ directory, which the plain COPY above leaves root-owned.
+RUN chown -R $APP_UID /app
+USER $APP_UID
+
 ENTRYPOINT ["dotnet", "AgentPlatform.Skeleton.WebApi.dll"]
