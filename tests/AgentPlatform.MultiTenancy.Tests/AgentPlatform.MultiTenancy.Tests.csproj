@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>AgentPlatform.MultiTenancy.Tests</RootNamespace>
+    <!--
+      This project opens real connections to the local SQL Server instance (.\SRI) to run the
+      isolation test against a real DbContext, per build-walking-skeleton's Tier 0 finding that
+      InvariantGlobalization=true breaks Microsoft.Data.SqlClient.
+    -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Domain\AgentPlatform.MultiTenancy.Domain.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.10" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+</Project>

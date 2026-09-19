@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.MultiTenancy.Domain\AgentPlatform.MultiTenancy.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      ITenantResolutionStrategy's signature is fixed by component-technical-specification.md §12
+      as Task<TenantId?> TryResolveAsync(HttpContext context) - the port itself is expressed in
+      terms of HttpContext, so this layer needs the ASP.NET Core hosting types to compile.
+      FrameworkReference (not a PackageReference to the old, pre-3.0
+      Microsoft.AspNetCore.Http.Abstractions 2.2.0 NuGet package, which is a stale netstandard2.0
+      artifact that predates the shared-framework distribution model and is binary-incompatible
+      with a real ASP.NET Core 8 host's HttpContext) is the correct way for a plain class library
+      to reference these types on net8.0 - confirmed by a standalone build probe before adopting
+      it here.
+    -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.MultiTenancy.Application</RootNamespace>
+  </PropertyGroup>
+
+</Project>

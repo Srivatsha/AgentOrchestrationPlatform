@@ -1,0 +1,186 @@
+# CI: build, unit-test, containerize (build-devops-infrastructure's platform-code
+# pipeline). Lives under .github/workflows/ because that's the only location
+# GitHub Actions reads workflow definitions from - not a convention choice.
+#
+# Design note for future components (Tier 2+): this workflow never hardcodes a
+# list of the platform's 14 components. It (a) builds/tests the whole solution
+# in one job, so every project - service or library - gets build+test coverage
+# the moment it's added to AgentOrchestrationPlatform.sln, and (b) discovers
+# which projects are actually deployable by finding their Dockerfiles at
+# checkout time, so a new component gets a working container job the moment it
+# adds one, with nothing in this file to edit. At the point this chunk was
+# built (Tier 1), only two deployables exist for real
+# (AgentPlatform.Skeleton.WebApi, AgentPlatform.Skeleton.Runner from Tier 0) -
+# the discovery step is what lets this same file cover the other 12 as their
+# owning chunks land, rather than 12 dangling placeholder jobs today.
+#
+# A failing test fails the build: containerize needs build-test, so a red test
+# run never reaches the image-push step (see build-devops-infrastructure's
+# "A failing test stops deployment" Definition of Done item; cd.yml then only
+# triggers off this workflow's success, extending the same guarantee to
+# deployment).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Least-privilege default; containerize widens only what it needs (packages:
+# write) for its own job, not the whole workflow.
+permissions:
+  contents: read
+
+jobs:
+  # Builds and tests every .NET project in the solution. This is the gate nothing
+  # else in this workflow (or in cd.yml) is allowed to bypass.
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+          # RC/preview SDKs are needed while any project still pins an
+          # 8.0.0-rc.* package (see Tier 0's build notes) - without this the
+          # pinned SDK resolves to GA-only and prerelease restore can behave
+          # differently than local dev. Safe to drop once every project is on
+          # GA package versions.
+          dotnet-quality: "preview"
+
+      - name: Restore
+        run: dotnet restore AgentOrchestrationPlatform.sln
+
+      - name: Build (Release, no incremental restore)
+        run: dotnet build AgentOrchestrationPlatform.sln --configuration Release --no-restore
+
+      - name: Test
+        # --no-build reuses the Release build above; a nonzero exit here fails
+        # the job, which blocks every downstream job via `needs:`.
+        run: dotnet test AgentOrchestrationPlatform.sln --configuration Release --no-build --logger "trx" --results-directory ./test-results
+
+      - name: Publish test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dotnet-test-results
+          path: ./test-results
+
+  # Optional frontend lane: Console/Studio (Tier 3) don't exist as code yet.
+  # Gated on a package.json actually being present so this job is a documented
+  # no-op today rather than a failing placeholder.
+  frontend-build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Detect frontend projects
+        id: detect
+        run: |
+          if compgen -G "**/package.json" > /dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Node.js
+        if: steps.detect.outputs.found == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install, lint, test, build each frontend package
+        if: steps.detect.outputs.found == 'true'
+        run: |
+          set -e
+          for pkg in $(find . -name package.json -not -path "*/node_modules/*"); do
+            dir=$(dirname "$pkg")
+            echo "::group::$dir"
+            (cd "$dir" && npm ci && npm test --if-present && npm run build --if-present)
+            echo "::endgroup::"
+          done
+
+  # Discovers every component that owns a Dockerfile and turns that list into a
+  # JSON matrix for the containerize job below - see the design note at the
+  # top of this file for why this is discovery-based rather than a fixed list.
+  discover-images:
+    runs-on: ubuntu-latest
+    needs: build-test
+    outputs:
+      matrix: ${{ steps.discover.outputs.matrix }}
+      has_images: ${{ steps.discover.outputs.has_images }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Find component Dockerfiles
+        id: discover
+        shell: bash
+        run: |
+          set -e
+          entries="[]"
+          while IFS= read -r dockerfile; do
+            component_dir=$(dirname "$dockerfile")
+            component_name=$(basename "$component_dir")
+            # Image name convention: lowercase component folder name, e.g.
+            # AgentPlatform.Skeleton.WebApi -> agentplatform.skeleton.webapi.
+            image_name=$(echo "$component_name" | tr '[:upper:]' '[:lower:]')
+            entries=$(echo "$entries" | jq --arg dir "$component_dir" --arg name "$image_name" \
+              '. += [{"context": $dir, "dockerfile": ($dir + "/Dockerfile"), "image": $name}]')
+          done < <(find src -type f -name Dockerfile | sort)
+          echo "matrix={\"include\":$entries}" >> "$GITHUB_OUTPUT"
+          if [ "$(echo "$entries" | jq 'length')" -gt 0 ]; then
+            echo "has_images=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_images=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Builds and (on main only) pushes one image per discovered component.
+  # Registry auth uses GITHUB_TOKEN - the CI platform's own built-in secret,
+  # scoped to this run, never a standing credential committed anywhere or a
+  # secret minted through the Credential Broker's application-facing path
+  # (see build-devops-infrastructure's "pipeline secrets are not application
+  # secrets" non-negotiable).
+  containerize:
+    runs-on: ubuntu-latest
+    needs: discover-images
+    if: needs.discover-images.outputs.has_images == 'true'
+    strategy:
+      matrix: ${{ fromJson(needs.discover-images.outputs.matrix) }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build image (always, every push/PR - proves the Dockerfile works)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: false
+          tags: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:${{ github.sha }}
+
+      - name: Push image (main branch only)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:latest

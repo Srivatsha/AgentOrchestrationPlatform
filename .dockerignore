@@ -1,0 +1,17 @@
+# .dockerignore: keeps local build output and dev-only files out of the
+# Docker build context sent to the daemon - without this, every `docker build`
+# would ship bin/obj (stale local artifacts that would otherwise shadow the
+# image's own dotnet publish output) and repo/planning files no image needs.
+bin/
+obj/
+**/bin/
+**/obj/
+.vs/
+.vscode/
+.git/
+.github/
+planning/
+docs/
+infra/
+scripts/
+*.md

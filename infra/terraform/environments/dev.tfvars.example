@@ -1,0 +1,13 @@
+# dev.tfvars.example: copy to dev.tfvars (gitignored - see .gitignore's
+# infra/terraform/environments/*.tfvars rule) and fill in real values before
+# `terraform apply -var-file=environments/dev.tfvars`. Kept as a .example
+# file rather than a real dev.tfvars so this chunk never commits a real
+# subscription ID or kubeconfig context name, even a dev one.
+
+environment            = "dev"
+kube_config_context    = "ocp-dev"
+azure_subscription_id  = "00000000-0000-0000-0000-000000000000"
+azure_resource_group   = "rg-agentplatform-dev"
+azure_region           = "eastus2"
+sql_sku_name           = "Basic"
+vault_ha_enabled       = false

@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.MultiTenancy.Infrastructure</RootNamespace>
+    <!--
+      build-walking-skeleton's Tier 0 finding: the ASP.NET Core template default
+      InvariantGlobalization=true breaks Microsoft.Data.SqlClient (CultureNotFoundException at
+      connection-open time). This project opens real SQL Server connections (TenantQuotaDbContext),
+      so it is pinned to false explicitly here rather than relying on a template default that
+      does not even apply to a plain class library SDK project.
+    -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The one place a concrete SDK/provider is referenced, per the Project structure convention. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.10" />
+    <!--
+      Pinned to 8.0.2, not 8.0.0: Microsoft.EntityFrameworkCore.SqlServer 8.0.10 pulls
+      Microsoft.Extensions.Caching.Memory 8.0.1, which itself requires
+      DependencyInjection.Abstractions/Logging.Abstractions >= 8.0.2 - 8.0.0 here would be a
+      NU1605 package-downgrade error.
+    -->
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+</Project>

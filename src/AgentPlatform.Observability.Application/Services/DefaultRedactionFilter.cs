@@ -1,0 +1,59 @@
+// File: DefaultRedactionFilter.cs
+// Pure-logic default implementation of IRedactionFilter. Lives in Application/Services
+// rather than Infrastructure because it has zero dependency on any concrete SDK or I/O -
+// it is a use-case-level rule (redact-before-record), not a wired-up external service,
+// consistent with the Project structure convention's guidance that Application/Services
+// holds orchestration logic that "depends on Domain + its own Interfaces/ only, never a
+// concrete Infrastructure type."
+
+using System.Text.RegularExpressions;
+using AgentPlatform.Observability.Application.Interfaces;
+
+namespace AgentPlatform.Observability.Application.Services;
+
+/// <summary>
+/// A pattern-based <see cref="IRedactionFilter"/> that strips common secret- and
+/// PII-shaped substrings (emails, bearer/API-key-style tokens, credit-card-like digit
+/// runs) out of free text, replacing each with a fixed placeholder.
+/// </summary>
+public sealed partial class DefaultRedactionFilter : IRedactionFilter
+{
+    [GeneratedRegex(@"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")]
+    private static partial Regex EmailPattern();
+
+    [GeneratedRegex(@"(?i:(bearer|api[_-]?key|secret|password|token)\s*[:=]\s*['""]?)([A-Za-z0-9\-_\.]{8,})")]
+    private static partial Regex SecretAssignmentPattern();
+
+    [GeneratedRegex(@"\b(?:\d[ -]?){13,16}\b")]
+    private static partial Regex CreditCardLikePattern();
+
+    /// <summary>
+    /// Applies the email/secret/credit-card patterns above, in order, to
+    /// <paramref name="content"/> and returns the result.
+    /// </summary>
+    /// <param name="content">The raw text to scan. Null or empty returns unchanged.</param>
+    /// <returns>The redacted text.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Return the input unchanged if it's null or empty - nothing to redact.
+    /// 2. Replace email-shaped substrings with "[REDACTED_EMAIL]".
+    /// 3. Replace "key: value"/"token=value"-shaped assignments, where the key name
+    ///    suggests a secret, keeping the key name but replacing the value with
+    ///    "[REDACTED_SECRET]" - this avoids over-redacting ordinary prose that
+    ///    happens to contain the word "password" without an actual value attached.
+    /// 4. Replace 13-16 digit runs (with optional spaces/dashes, matching common
+    ///    credit-card number shapes) with "[REDACTED_NUMBER]".
+    /// </remarks>
+    public string Redact(string content)
+    {
+        if (string.IsNullOrEmpty(content))
+        {
+            return content;
+        }
+
+        var redacted = EmailPattern().Replace(content, "[REDACTED_EMAIL]");
+        redacted = SecretAssignmentPattern().Replace(redacted, "$1: [REDACTED_SECRET]");
+        redacted = CreditCardLikePattern().Replace(redacted, "[REDACTED_NUMBER]");
+        return redacted;
+    }
+}

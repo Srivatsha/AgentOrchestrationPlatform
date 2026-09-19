@@ -1,0 +1,11 @@
+# staging.tfvars.example: see dev.tfvars.example's header for the copy/fill
+# workflow. Staging differs from dev by SKU sizing and (once a real HA Vault
+# image exists) vault_ha_enabled - not by any structural resource change.
+
+environment            = "staging"
+kube_config_context    = "ocp-staging"
+azure_subscription_id  = "00000000-0000-0000-0000-000000000000"
+azure_resource_group   = "rg-agentplatform-staging"
+azure_region           = "eastus2"
+sql_sku_name           = "S1"
+vault_ha_enabled       = false

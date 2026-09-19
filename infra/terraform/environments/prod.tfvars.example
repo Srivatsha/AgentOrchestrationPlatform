@@ -1,0 +1,14 @@
+# prod.tfvars.example: see dev.tfvars.example's header for the copy/fill
+# workflow. vault_ha_enabled is true here on purpose - see vault.tf's header
+# comment on why prod must not inherit the dev-mode single-node shape, and
+# why doing so still requires supplying a real HA-capable vault_image before
+# apply (the default in variables.tf is the dev image).
+
+environment            = "prod"
+kube_config_context    = "ocp-prod"
+azure_subscription_id  = "00000000-0000-0000-0000-000000000000"
+azure_resource_group   = "rg-agentplatform-prod"
+azure_region           = "eastus2"
+sql_sku_name           = "S3"
+vault_ha_enabled       = true
+vault_image            = "REPLACE_WITH_REAL_HA_VAULT_IMAGE"

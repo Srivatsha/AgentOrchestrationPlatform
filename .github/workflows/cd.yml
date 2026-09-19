@@ -1,0 +1,145 @@
+# CD: per-environment deployment to OCP namespaces (build-devops-infrastructure's
+# Deliverables item 2). Separate file from ci.yml on purpose - build/test/
+# containerize is "is this change good," deploy is "put a specific already-built
+# image somewhere," and they have different trigger shapes (every push/PR vs.
+# only a successful main-branch CI run) and different secrets (registry
+# credentials vs. cluster/cloud credentials). Mixing them into one file would
+# blur exactly the boundary the "failing test stops deployment" requirement
+# depends on.
+#
+# Environment progression: Dev deploys automatically once CI is green on main;
+# Staging follows Dev; Prod requires the "production" GitHub Environment's
+# configured reviewers to approve (see the `environment:` block on
+# deploy-prod) - GitHub blocks the job at that point until a reviewer approves
+# it in the Actions UI, which is the Prod approval gate this chunk's
+# Deliverables call for. That Environment (with its required-reviewers rule)
+# is repo configuration this workflow depends on but cannot create itself -
+# see the honest gap noted in this chunk's completion report.
+name: CD
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-dev:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: dev
+    env:
+      IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Log in to the OCP cluster (dev)
+        # redhat-actions/oc-login is the standard action for authenticating
+        # against an OpenShift cluster from a GitHub-hosted runner - it wraps
+        # `oc login` with the server/token this environment's secrets supply.
+        # OCP_SERVER_DEV / OCP_TOKEN_DEV live in the "dev" GitHub Environment's
+        # own secret store, never committed here.
+        uses: redhat-actions/oc-login@v1
+        with:
+          openshift_server_url: ${{ secrets.OCP_SERVER_DEV }}
+          openshift_token: ${{ secrets.OCP_TOKEN_DEV }}
+          insecure_skip_tls_verify: false
+          namespace: agentplatform-dev
+
+      - name: Apply Dev manifests
+        run: |
+          oc apply -k infra/k8s/overlays/dev
+
+      - name: Set image to this run's build
+        run: |
+          oc set image deployment/agentplatform-skeleton-webapi \
+            webapi=ghcr.io/${{ github.repository_owner }}/agentplatform.skeleton.webapi:${{ env.IMAGE_TAG }} \
+            -n agentplatform-dev
+          oc set image deployment/agentplatform-skeleton-runner \
+            runner=ghcr.io/${{ github.repository_owner }}/agentplatform.skeleton.runner:${{ env.IMAGE_TAG }} \
+            -n agentplatform-dev
+
+      - name: Wait for rollout
+        run: |
+          oc rollout status deployment/agentplatform-skeleton-webapi -n agentplatform-dev --timeout=180s
+          oc rollout status deployment/agentplatform-skeleton-runner -n agentplatform-dev --timeout=180s
+
+  deploy-staging:
+    needs: deploy-dev
+    runs-on: ubuntu-latest
+    environment: staging
+    env:
+      IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Log in to the OCP cluster (staging)
+        uses: redhat-actions/oc-login@v1
+        with:
+          openshift_server_url: ${{ secrets.OCP_SERVER_STAGING }}
+          openshift_token: ${{ secrets.OCP_TOKEN_STAGING }}
+          insecure_skip_tls_verify: false
+          namespace: agentplatform-staging
+
+      - name: Apply Staging manifests
+        run: oc apply -k infra/k8s/overlays/staging
+
+      - name: Set image to this run's build
+        run: |
+          oc set image deployment/agentplatform-skeleton-webapi \
+            webapi=ghcr.io/${{ github.repository_owner }}/agentplatform.skeleton.webapi:${{ env.IMAGE_TAG }} \
+            -n agentplatform-staging
+          oc set image deployment/agentplatform-skeleton-runner \
+            runner=ghcr.io/${{ github.repository_owner }}/agentplatform.skeleton.runner:${{ env.IMAGE_TAG }} \
+            -n agentplatform-staging
+
+      - name: Wait for rollout
+        run: |
+          oc rollout status deployment/agentplatform-skeleton-webapi -n agentplatform-staging --timeout=180s
+          oc rollout status deployment/agentplatform-skeleton-runner -n agentplatform-staging --timeout=180s
+
+  deploy-prod:
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    # This is the Prod approval gate: GitHub will not start this job until a
+    # required reviewer on the "production" Environment approves it, regardless
+    # of how fast Dev/Staging succeeded. Configured once in repo Settings ->
+    # Environments -> production -> Required reviewers (not expressible in
+    # workflow YAML itself - GitHub enforces it from the Environment's own
+    # settings, which this file references by name).
+    environment: production
+    env:
+      IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Log in to the OCP cluster (prod)
+        uses: redhat-actions/oc-login@v1
+        with:
+          openshift_server_url: ${{ secrets.OCP_SERVER_PROD }}
+          openshift_token: ${{ secrets.OCP_TOKEN_PROD }}
+          insecure_skip_tls_verify: false
+          namespace: agentplatform-prod
+
+      - name: Apply Prod manifests
+        run: oc apply -k infra/k8s/overlays/prod
+
+      - name: Set image to this run's build
+        run: |
+          oc set image deployment/agentplatform-skeleton-webapi \
+            webapi=ghcr.io/${{ github.repository_owner }}/agentplatform.skeleton.webapi:${{ env.IMAGE_TAG }} \
+            -n agentplatform-prod
+          oc set image deployment/agentplatform-skeleton-runner \
+            runner=ghcr.io/${{ github.repository_owner }}/agentplatform.skeleton.runner:${{ env.IMAGE_TAG }} \
+            -n agentplatform-prod
+
+      - name: Wait for rollout
+        run: |
+          oc rollout status deployment/agentplatform-skeleton-webapi -n agentplatform-prod --timeout=300s
+          oc rollout status deployment/agentplatform-skeleton-runner -n agentplatform-prod --timeout=300s

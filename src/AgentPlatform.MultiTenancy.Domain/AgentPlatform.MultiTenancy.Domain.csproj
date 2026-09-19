@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.MultiTenancy.Domain</RootNamespace>
+    <!--
+      Per component-technical-specification.md's Project structure convention: Domain carries
+      zero ProjectReference and no framework PackageReference. This project is pure C# (value
+      objects, marker interfaces, exceptions) with no dependency on EF Core, ASP.NET Core, or
+      any provider SDK - every other layer of this library depends on Domain, never the reverse.
+    -->
+  </PropertyGroup>
+
+</Project>
