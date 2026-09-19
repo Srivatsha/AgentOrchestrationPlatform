@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.DataModel.Migrations</RootNamespace>
+    <!--
+      Explicit and NOT left to the SDK default: build-walking-skeleton's Tier 0
+      finding was that ASP.NET Core Web API templates default this to true, which
+      breaks Microsoft.Data.SqlClient (pulled in transitively by dbup-sqlserver)
+      with a CultureNotFoundException at connection-open time. This project is a
+      plain console template, which does not currently default it to true, but it
+      is pinned to false explicitly rather than relying on that template default
+      never changing, since this host's entire purpose is opening real SQL
+      connections.
+    -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="dbup-sqlserver" Version="7.2.0" />
+    <PackageReference Include="NLog.Extensions.Logging" Version="6.2.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="nlog.config" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      Every .sql script under Scripts/ is embedded into this assembly rather than
+      copied as loose output files - DbUp's WithScriptsEmbeddedInAssembly reads
+      them from here, which means the compiled migration runner is a single
+      self-contained artifact with no risk of a script file going missing at
+      deploy time.
+    -->
+    <EmbeddedResource Include="Scripts\**\*.sql" />
+  </ItemGroup>
+
+</Project>
