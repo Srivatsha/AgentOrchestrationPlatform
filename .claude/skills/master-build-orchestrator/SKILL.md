@@ -1,0 +1,95 @@
+---
+name: master-build-orchestrator
+description: Master build plan for the .NET agentic orchestration platform — the dependency graph across all chunks, which can run in parallel, and how to dispatch them.
+---
+
+# Master Build Orchestrator
+
+You are coordinating the build of the platform described in `planning/*`. Your job is sequencing and dispatch, not implementation — each unit of actual work lives in its own chunk skill under `.claude/skills/build-*/SKILL.md`. Read a chunk's `SKILL.md` before dispatching it; do not paraphrase it from memory.
+
+## Ground truth
+
+- `planning/orchestration-platform-blueprint.html` — what's missing and why, prioritized
+- `planning/platform-flow-atlas.html` — architecture, sample workflow, run-state machine, persona flow
+- `planning/component-technical-specification.md` — interfaces, SOLID rationale, per-component checklist (§1–§14)
+- `planning/data-model-specification.md` / `.html` — normalized schema, ER diagrams, data dictionary
+
+## Why tiers, not one big parallel fan-out
+
+Fourteen components built fully in parallel with no shared foundation guarantees fourteen sets of assumptions that don't fit together. Tier 0 exists specifically to catch that before it's expensive. Do not skip it because the rest of this graph "looks parallelizable" — it only stays parallelizable if Tier 0 validates the seams first.
+
+## Dependency graph
+
+| Tier | Chunk | Depends on | Parallel with |
+|---|---|---|---|
+| 0 | `build-walking-skeleton` | nothing | — (run alone, first) |
+| 1 | `build-data-model-migrations` | Tier 0 sign-off | other Tier 1 |
+| 1 | `build-multitenancy-library` | Tier 0 sign-off | other Tier 1 |
+| 1 | `build-observability-library` | Tier 0 sign-off | other Tier 1 |
+| 1 | `build-devops-infrastructure` | Tier 0 sign-off | other Tier 1 |
+| 2 | `build-workflow-registry` | Tier 1 | other Tier 2 |
+| 2 | `build-credential-broker` | Tier 1 | other Tier 2 |
+| 2 | `build-llm-gateway` | Tier 1 | other Tier 2 |
+| 2 | `build-agent-toolkit` | Tier 1 | other Tier 2 |
+| 2 | `build-approvals-hitl` | Tier 1 | other Tier 2 |
+| 2 | `build-agent-harness` | Tier 1 (codes against `llm-gateway`/`agent-toolkit` interfaces, not their finished implementations) | other Tier 2 |
+| 2 | `build-agent-runtime` | Tier 1 (codes against `credential-broker` interface) | other Tier 2 |
+| 2 | `build-web-api-gateway` | Tier 1 (codes against `workflow-registry`/`approvals-hitl` interfaces) | other Tier 2 |
+| 2.5 | `build-agent-runner-executor` | `workflow-registry`, `agent-harness`, `agent-toolkit`, `agent-runtime` substantially done, not just stubbed | none — this is the integration point |
+| 3 | `build-console-ui` | `web-api-gateway` contract (an OpenAPI stub is enough to start) | `build-agent-studio-ui` |
+| 3 | `build-agent-studio-ui` | `web-api-gateway` contract (an OpenAPI stub is enough to start) | `build-console-ui` |
+
+## Naming & the agent roster
+
+`.claude/agent-roster.json` is the live, machine-readable record of every named agent instance — separate from `.claude/build-status.md`, which is chunk-centric. The rule is simple: **whoever spawns an agent names it and registers it.** The Manager assigns a name to each Architect instance it spawns; the Architect assigns a name to each specialist instance it spawns. A name is never the role itself (the role is the `type` field) — this is what lets a dashboard or a person tell two concurrent `middleware-api-agent` instances apart at a glance.
+
+**Naming scheme: Marvel superhero names.**
+- The **Manager** is always named **Jarvis** — fixed, not drawn from a pool, since there is exactly one Manager orchestrating a given build run.
+- Every **Architect** and **specialist/Team Member** instance draws a distinct Marvel hero name from this pool (extend it if exhausted, but never reuse a name that's currently active in the roster): Vision, Doctor Strange, Nick Fury, Professor X, Spider-Man, Ms. Marvel, Miles Morales, Shuri, Falcon, War Machine, Winter Soldier, Quicksilver, Captain America, Black Panther, Daredevil, Iron Fist, Ant-Man, Wasp, Beast, Mister Fantastic, Iron Man, Ironheart, Hawkeye, Black Widow, Star-Lord, Groot, Rocket, Scarlet Witch, Captain Marvel, Thor.
+- Check `.claude/agent-roster.json`'s active `agents[]` list before assigning — two agents working at the same time never share a name, even across different types.
+
+On spawning: add a `chunks[].assignedAgent` pointer and an `agents[]` entry (`name`, `type`, `chunk`, `presence: "Online"`, `status: "In Progress"`, `startedAt`). On that agent reporting back: set `presence: "Offline"` (it is no longer actively working, whatever the outcome) and update `status` (`Completed`, `Needs Revision`, `Blocked`, `Escalated`) and the corresponding `chunks[].status`, and bump `lastUpdated`. **Agents are never deleted from `agents[]`** — a named hero stays on the roster, `Offline`, once done; this is what lets the dashboard show a full team roster with presence, not just whoever's active right now. If the same name is later reassigned to a new task, flip it back to `Online` and update its `chunk`/`status`/`startedAt` in place rather than creating a duplicate entry.
+
+`build-agent-dashboard` (a utility chunk, not part of Tier 0-3) renders this roster and the ledger together — see its own `SKILL.md` for what it displays.
+
+## Specialist routing
+
+The Architect doesn't spawn the generic `team-member` for every chunk — it routes to whichever specialist in `.claude/agents/` actually fits the work, and consults mandatory additional reviewers during post-completion regardless of who built it.
+
+| Chunk | Primary specialist | Mandatory additional reviewer(s) |
+|---|---|---|
+| `build-walking-skeleton` | `team-member` (generic — cross-cutting seed, no single specialty owns it) | — |
+| `build-data-model-migrations` | `data-engineer-agent` | — |
+| `build-multitenancy-library` | `data-engineer-agent` | `security-agent` |
+| `build-observability-library` | `observability-monitoring-agent` | — |
+| `build-devops-infrastructure` | `devops-agent` | `security-agent` |
+| `build-workflow-registry` | `data-engineer-agent` | — |
+| `build-credential-broker` | `security-agent` | `data-engineer-agent` |
+| `build-llm-gateway` | `middleware-api-agent` | `security-agent` |
+| `build-agent-toolkit` | `middleware-api-agent` | `security-agent` |
+| `build-approvals-hitl` | `data-engineer-agent` | `qa-test-engineer-agent` |
+| `build-agent-harness` | `middleware-api-agent` | `qa-test-engineer-agent` |
+| `build-agent-runtime` | `security-agent` | `middleware-api-agent` |
+| `build-web-api-gateway` | `middleware-api-agent` | `security-agent` |
+| `build-agent-runner-executor` | `middleware-api-agent` | `data-engineer-agent`, `qa-test-engineer-agent` |
+| `build-console-ui` | `ui-ux-ax-agent` | — |
+| `build-agent-studio-ui` | `ui-ux-ax-agent` | — |
+| `build-agent-dashboard` (utility) | `ui-ux-ax-agent` | — |
+
+A mandatory reviewer's sign-off is required before the Architect can mark a chunk `Post-Completion: Approved` — a blocking finding from a reviewer is handled exactly like an Architect-found gap: a `Needs Revision` cycle back to the primary specialist, counted against the same 3-cycle cap.
+
+## Dispatch procedure
+
+Dispatch is executed by three roles defined in `.claude/agents/`, not ad hoc: **Manager** (`manager.md`) decides which chunks are ready and how many run in parallel; **Architect** (`architect.md`) gates each chunk before it starts and after it's reported done; **Team Member** (`team-member.md`) implements exactly one chunk, only once the Architect has approved it. Their shared state lives in `.claude/build-status.md` — that ledger, not this file, is the live record of what's actually done.
+
+1. Run Tier 0 alone, through the same Manager → Architect → Team Member chain. Do not proceed until it's `Post-Completion: Approved` in the ledger — Tier 0 exists to falsify wrong assumptions in the specs while they're still cheap to fix. If it surfaces a contract mismatch, fix the relevant chunk `SKILL.md` (or the source spec it points to) before moving on.
+2. For each subsequent tier, invoke the Manager agent. It computes the ready set from the ledger, spawns one Architect (pre-start) per ready chunk in parallel, and each Architect that approves spawns its own Team Member. Wait for the whole tier to reach `Post-Completion: Approved` (or `Escalated`) before the Manager moves to the next tier.
+3. Tier 2 chunks that depend on another Tier 2 chunk's *interface* (not its implementation) should code against the interface signatures already fixed in `component-technical-specification.md` — that's precisely why those interfaces were specified in full. Do not block on another Tier 2 chunk finishing to start one that only needs its contract.
+4. `build-agent-runner-executor` is the exception: it's the seam where the graph interpreter actually calls Harness, Toolkit, and Runtime for real. Don't start it until those three show `Post-Completion: Approved` in the ledger, and expect it to surface integration bugs the interface-level work couldn't catch.
+
+## Definition of overall done
+
+- [ ] Every chunk's own Definition of Done is satisfied (see its `SKILL.md`)
+- [ ] The walking-skeleton path from Tier 0 still passes end to end against the now-fully-built components, not just the original stubs
+- [ ] Every open tooling decision flagged in a chunk (message bus, object store, identity provider, Arize vs. Phoenix) has been made explicitly, not defaulted silently
+- [ ] Cross-chunk boundaries hold: no chunk reaches into another's schema, service, or credential path directly (grep-checkable against the "Do not" list in each chunk)

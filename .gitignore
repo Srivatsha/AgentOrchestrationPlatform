@@ -1,0 +1,13 @@
+bin/
+obj/
+*.user
+.vs/
+.vscode/
+*.suo
+[Dd]ebug/
+[Rr]elease/
+artifacts/
+*.received.*
+.env
+.env.*
+!.env.example

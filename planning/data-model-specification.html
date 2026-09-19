@@ -1,0 +1,927 @@
+<title>Data Model Specification</title>
+<style>
+  :root{
+    --bg:#F1F4F6;
+    --surface:#FFFFFF;
+    --surface-2:#E7ECF0;
+    --ink:#161C24;
+    --ink-soft:#54606D;
+    --line:#D6DDE3;
+    --accent:#2B6E8F;
+    --accent-tint:#DCEBF1;
+    --warn:#B5622A;
+    --warn-soft:#F4E2D2;
+
+    --font-display:"Segoe UI","Helvetica Neue",Arial,sans-serif;
+    --font-body:"Segoe UI",-apple-system,"Helvetica Neue",Arial,sans-serif;
+    --font-mono:"Cascadia Code","Cascadia Mono",Consolas,"SFMono-Regular",ui-monospace,monospace;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --bg:#11151B; --surface:#1A2028; --surface-2:#212832;
+      --ink:#E8ECF0; --ink-soft:#9AA7B4; --line:#303A45;
+      --accent:#7BC1E0; --accent-tint:#1E3540;
+      --warn:#E2955F; --warn-soft:#3A2A1C;
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#11151B; --surface:#1A2028; --surface-2:#212832;
+    --ink:#E8ECF0; --ink-soft:#9AA7B4; --line:#303A45;
+    --accent:#7BC1E0; --accent-tint:#1E3540;
+    --warn:#E2955F; --warn-soft:#3A2A1C;
+  }
+
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font-body);font-size:15.5px;line-height:1.6;-webkit-font-smoothing:antialiased;}
+  .page{max-width:1040px;margin:0 auto;padding:56px 24px 96px;}
+
+  .eyebrow{font-family:var(--font-mono);font-size:0.6875rem;letter-spacing:0.09em;text-transform:uppercase;color:var(--ink-soft);font-weight:600;margin:0 0 10px;}
+  h1{font-family:var(--font-display);font-weight:700;font-size:2.1rem;line-height:1.15;letter-spacing:-0.01em;margin:0 0 12px;text-wrap:balance;max-width:22ch;}
+  .dek{color:var(--ink-soft);font-size:1.05rem;max-width:70ch;margin:0 0 6px;}
+  .meta{font-family:var(--font-mono);font-size:0.75rem;color:var(--ink-soft);margin-top:18px;}
+  header.doc-head{border-bottom:1px solid var(--line);padding-bottom:32px;margin-bottom:40px;}
+
+  h2{font-family:var(--font-display);font-weight:700;font-size:1.375rem;letter-spacing:-0.005em;margin:0 0 6px;}
+  h3{font-family:var(--font-display);font-weight:700;font-size:1.05rem;margin:28px 0 12px;}
+  h4{font-family:var(--font-mono);font-size:0.8rem;letter-spacing:0.04em;color:var(--accent);margin:22px 0 10px;text-transform:uppercase;}
+  section{margin-bottom:52px;}
+  .section-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:22px;}
+  .section-head .eyebrow{margin:0;}
+
+  p{margin:0 0 14px;max-width:72ch;}
+  .lede{max-width:72ch;color:var(--ink-soft);}
+  ul,ol{max-width:72ch;padding-left:1.3em;margin:0 0 14px;}
+  li{margin-bottom:8px;}
+  code.tok{font-family:var(--font-mono);font-size:0.87em;background:var(--surface-2);border:1px solid var(--line);border-radius:5px;padding:0.05em 0.4em;color:var(--ink);}
+
+  figure{margin:0 0 8px;}
+  .diagram-frame{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px 18px 10px;}
+  .diagram-frame svg{width:100%;height:auto;display:block;}
+  .diagram-frame svg text{font-family:var(--font-mono);}
+  figcaption{margin-top:14px;color:var(--ink-soft);font-size:0.875rem;max-width:72ch;}
+
+  .legend-row{display:flex;flex-wrap:wrap;gap:24px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 20px;margin-bottom:32px;}
+  .legend-item{display:flex;align-items:center;gap:8px;font-size:0.82rem;color:var(--ink-soft);}
+  .legend-item svg{flex:none;}
+
+  .code-block{background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:16px 18px;overflow-x:auto;margin:0 0 18px;}
+  .code-block pre{margin:0;font-family:var(--font-mono);font-size:12.5px;line-height:1.65;color:var(--ink);white-space:pre;}
+  .code-comment{color:var(--ink-soft);}
+
+  .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface);margin-bottom:18px;}
+  table{border-collapse:collapse;width:100%;min-width:520px;font-size:0.9rem;}
+  th{text-align:left;font-family:var(--font-mono);font-size:0.7rem;letter-spacing:0.06em;text-transform:uppercase;color:var(--ink-soft);font-weight:600;padding:12px 16px;border-bottom:1px solid var(--line);white-space:nowrap;}
+  td{padding:12px 16px;border-bottom:1px solid var(--line);vertical-align:top;}
+  tr:last-child td{border-bottom:none;}
+  td.k{font-weight:600;white-space:nowrap;font-family:var(--font-mono);font-size:0.85em;}
+
+  .callout{background:var(--warn-soft);border:1px solid var(--warn);border-radius:10px;padding:14px 18px;margin:0 0 18px;font-size:0.92rem;}
+
+  .checklist{list-style:none;padding-left:0;}
+  .checklist li{position:relative;padding-left:1.6em;}
+  .checklist li::before{content:"\2610";position:absolute;left:0;color:var(--ink-soft);}
+</style>
+
+<div class="page">
+
+  <header class="doc-head">
+    <p class="eyebrow">Data model specification — v1.1 · diagrams rendered as SVG</p>
+    <h1>Agentic Orchestration Platform — Data Model</h1>
+    <p class="dek">A fully normalized SQL Server schema, organized into nine bounded-context schemas, with real entity-relationship diagrams in place of the earlier Mermaid notation.</p>
+    <p class="meta">Prepared 2026-09-07 · companion to component-technical-specification.md</p>
+  </header>
+
+  <div class="legend-row">
+    <div class="legend-item">
+      <svg width="46" height="16" viewBox="0 0 46 16">
+        <line x1="2" y1="8" x2="30" y2="8" stroke="currentColor"></line>
+        <path d="M9,2 L9,14 M13,2 L13,14" fill="none" stroke="currentColor" stroke-width="1.3"></path>
+      </svg>
+      "One" (exactly one)
+    </div>
+    <div class="legend-item">
+      <svg width="46" height="16" viewBox="0 0 46 16">
+        <line x1="2" y1="8" x2="30" y2="8" stroke="currentColor"></line>
+        <path d="M44,8 L30,2 M44,8 L30,8 M44,8 L30,14" fill="none" stroke="currentColor" stroke-width="1.3"></path>
+      </svg>
+      "Many" (crow's foot)
+    </div>
+    <div class="legend-item">
+      <svg width="18" height="18" viewBox="0 0 18 18"><rect x="1" y="1" width="16" height="16" rx="3" fill="none" stroke="currentColor"></rect></svg>
+      Entity (header = name, rows = key columns only — full column list in §4)
+    </div>
+  </div>
+
+  <section>
+    <div class="section-head"><h2>1. Design principles</h2><p class="eyebrow" style="margin:0;">01</p></div>
+    <p class="lede">One schema (namespace) per bounded context, one owning service per table — the schema-level expression of the SRP argument in the component spec. Surrogate keys everywhere, natural keys as <code class="tok">UNIQUE</code> constraints. Categorical values are foreign keys into small <code class="tok">ref.*</code> lookup tables, never free-text or magic strings — this lets a status carry metadata (e.g. <code class="tok">IsTerminal</code>) directly in data. Large or binary content is never stored in a relational row, only a pointer to it. Read-optimized projections are labeled explicitly, never mistaken for a source of truth.</p>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>2. Schema map</h2><p class="eyebrow" style="margin:0;">02</p></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Schema</th><th>Owning service</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr><td class="k">ref</td><td>Shared (seed data only)</td><td>Lookup tables for categorical values</td></tr>
+          <tr><td class="k">tenancy</td><td>Multi-Tenancy library / Web API</td><td>Tenants, users, role assignment, quotas</td></tr>
+          <tr><td class="k">registry</td><td>Workflow Registry &amp; Scheduler</td><td>Definitions, versions, promotion, triggers</td></tr>
+          <tr><td class="k">execution</td><td>Agent Runner / Web API dispatch</td><td>Run pointers, inputs/outputs, node execution projection</td></tr>
+          <tr><td class="k">hitl</td><td>Approvals / HITL Service</td><td>Approval tasks, notifications, SLA escalation</td></tr>
+          <tr><td class="k">security</td><td>Credential Broker</td><td>Credential issuance audit, session recording index</td></tr>
+          <tr><td class="k">knowledge</td><td>Data &amp; Knowledge layer</td><td>Knowledge bundle registry, run artifact pointers</td></tr>
+          <tr><td class="k">connectors</td><td>Agent Toolkit</td><td>Connector registry and declared capabilities</td></tr>
+          <tr><td class="k">observability</td><td>Observability library</td><td>Cost/token ledger for billing and budget enforcement</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>3. Entity-relationship diagrams</h2><p class="eyebrow" style="margin:0;">03</p></div>
+
+    <h3>3.1 Tenancy &amp; RBAC</h3>
+    <figure>
+      <div class="diagram-frame">
+        <svg viewBox="0 0 940 400" role="img" aria-label="Tenants and Users connect many-to-many through TenantUsers. TenantUserRoles scopes a Role to a user within a tenant. TenantQuotas is one-to-one with Tenants.">
+          <defs>
+            <marker id="t1many" viewBox="0 0 16 12" markerWidth="16" markerHeight="12" refX="16" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M16,6 L2,0 M16,6 L2,6 M16,6 L2,12" fill="none" stroke="currentColor" stroke-width="1.3"></path></marker>
+            <marker id="t1one" viewBox="0 0 16 12" markerWidth="16" markerHeight="12" refX="16" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M9,0 L9,12 M13,0 L13,12" fill="none" stroke="currentColor" stroke-width="1.3"></path></marker>
+          </defs>
+
+          <line x1="90" y1="88" x2="145" y2="270" stroke="currentColor" marker-start="url(#t1one)" marker-end="url(#t1one)"></line>
+          <line x1="135" y1="88" x2="370" y2="179" stroke="currentColor" marker-start="url(#t1one)" marker-end="url(#t1many)"></line>
+          <line x1="180" y1="88" x2="420" y2="270" stroke="currentColor" marker-start="url(#t1one)" marker-end="url(#t1many)"></line>
+          <line x1="770" y1="88" x2="580" y2="179" stroke="currentColor" marker-start="url(#t1one)" marker-end="url(#t1many)"></line>
+          <line x1="815" y1="88" x2="530" y2="270" stroke="currentColor" marker-start="url(#t1one)" marker-end="url(#t1many)"></line>
+          <line x1="700" y1="179" x2="595" y2="270" stroke="currentColor" marker-start="url(#t1one)" marker-end="url(#t1many)"></line>
+
+          <g>
+            <rect x="40" y="30" width="190" height="58" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="50" y="45" font-size="11" font-weight="700">TENANTS</text>
+            <line x1="40" y1="52" x2="230" y2="52" stroke="var(--line)"></line>
+            <text x="50" y="66" font-size="10.5">TenantId</text><text x="220" y="66" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+            <text x="50" y="82" font-size="10.5">Name</text><text x="220" y="82" text-anchor="end" font-size="9" fill="var(--ink-soft)">UK</text>
+          </g>
+
+          <g>
+            <rect x="700" y="30" width="190" height="58" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="710" y="45" font-size="11" font-weight="700">USERS</text>
+            <line x1="700" y1="52" x2="890" y2="52" stroke="var(--line)"></line>
+            <text x="710" y="66" font-size="10.5">UserId</text><text x="880" y="66" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+            <text x="710" y="82" font-size="10.5">Email</text><text x="880" y="82" text-anchor="end" font-size="9" fill="var(--ink-soft)">UK</text>
+          </g>
+
+          <g>
+            <rect x="370" y="150" width="210" height="58" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="380" y="165" font-size="11" font-weight="700">TENANT_USERS</text>
+            <line x1="370" y1="172" x2="580" y2="172" stroke="var(--line)"></line>
+            <text x="380" y="186" font-size="10.5">TenantId</text><text x="570" y="186" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK, FK</text>
+            <text x="380" y="202" font-size="10.5">UserId</text><text x="570" y="202" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK, FK</text>
+          </g>
+
+          <g>
+            <rect x="700" y="150" width="190" height="58" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="710" y="165" font-size="11" font-weight="700">ROLES</text>
+            <line x1="700" y1="172" x2="890" y2="172" stroke="var(--line)"></line>
+            <text x="710" y="186" font-size="10.5">RoleId</text><text x="880" y="186" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+            <text x="710" y="202" font-size="10.5">Name</text><text x="880" y="202" text-anchor="end" font-size="9" fill="var(--ink-soft)">UK</text>
+          </g>
+
+          <g>
+            <rect x="40" y="270" width="210" height="42" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="50" y="285" font-size="11" font-weight="700">TENANT_QUOTAS</text>
+            <line x1="40" y1="292" x2="250" y2="292" stroke="var(--line)"></line>
+            <text x="50" y="306" font-size="10.5">TenantId</text><text x="240" y="306" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK, FK</text>
+          </g>
+
+          <g>
+            <rect x="370" y="270" width="230" height="76" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="380" y="285" font-size="11" font-weight="700">TENANT_USER_ROLES</text>
+            <line x1="370" y1="292" x2="600" y2="292" stroke="var(--line)"></line>
+            <text x="380" y="306" font-size="10.5">TenantId</text><text x="590" y="306" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK, FK</text>
+            <text x="380" y="322" font-size="10.5">UserId</text><text x="590" y="322" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK, FK</text>
+            <text x="380" y="338" font-size="10.5">RoleId</text><text x="590" y="338" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK, FK</text>
+          </g>
+        </svg>
+      </div>
+      <figcaption>A user's role is scoped per tenant — the same person can be Admin in one tenant and Viewer in another, since <code class="tok">TENANT_USER_ROLES</code> keys on all three.</figcaption>
+    </figure>
+
+    <h3>3.2 Registry, versioning &amp; promotion</h3>
+    <figure>
+      <div class="diagram-frame">
+        <svg viewBox="0 0 940 320" role="img" aria-label="A workflow definition has many versions. A version can be the currently promoted one per environment, has a promotion history, declares credential scopes, and a workflow definition has many triggers.">
+          <defs>
+            <marker id="r1many" viewBox="0 0 16 12" markerWidth="16" markerHeight="12" refX="16" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M16,6 L2,0 M16,6 L2,6 M16,6 L2,12" fill="none" stroke="currentColor" stroke-width="1.3"></path></marker>
+            <marker id="r1one" viewBox="0 0 16 12" markerWidth="16" markerHeight="12" refX="16" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M9,0 L9,12 M13,0 L13,12" fill="none" stroke="currentColor" stroke-width="1.3"></path></marker>
+          </defs>
+
+          <line x1="250" y1="55" x2="330" y2="70" stroke="currentColor" marker-start="url(#r1one)" marker-end="url(#r1many)"></line>
+          <line x1="145" y1="88" x2="145" y2="190" stroke="currentColor" marker-start="url(#r1one)" marker-end="url(#r1many)"></line>
+          <line x1="560" y1="60" x2="650" y2="55" stroke="currentColor" marker-start="url(#r1one)" marker-end="url(#r1many)"></line>
+          <line x1="500" y1="124" x2="700" y2="190" stroke="currentColor" marker-start="url(#r1one)" marker-end="url(#r1many)"></line>
+          <line x1="420" y1="124" x2="420" y2="190" stroke="currentColor" marker-start="url(#r1one)" marker-end="url(#r1many)"></line>
+
+          <g>
+            <rect x="40" y="30" width="210" height="58" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="50" y="45" font-size="11" font-weight="700">WORKFLOW_DEFINITIONS</text>
+            <line x1="40" y1="52" x2="250" y2="52" stroke="var(--line)"></line>
+            <text x="50" y="66" font-size="10.5">WorkflowId</text><text x="240" y="66" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+            <text x="50" y="82" font-size="10.5">TenantId</text><text x="240" y="82" text-anchor="end" font-size="9" fill="var(--ink-soft)">FK</text>
+          </g>
+
+          <g>
+            <rect x="330" y="30" width="230" height="94" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="340" y="45" font-size="11" font-weight="700">WORKFLOW_VERSIONS</text>
+            <line x1="330" y1="52" x2="560" y2="52" stroke="var(--line)"></line>
+            <text x="340" y="66" font-size="10.5">WorkflowVersionId</text><text x="550" y="66" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+            <text x="340" y="82" font-size="10.5">WorkflowId</text><text x="550" y="82" text-anchor="end" font-size="9" fill="var(--ink-soft)">FK</text>
+            <text x="340" y="98" font-size="10.5">VersionNumber</text><text x="550" y="98" text-anchor="end" font-size="9" fill="var(--ink-soft)">UK</text>
+            <text x="340" y="114" font-size="10.5">Status</text><text x="550" y="114" text-anchor="end" font-size="9" fill="var(--ink-soft)">FK</text>
+          </g>
+
+          <g>
+            <rect x="650" y="30" width="230" height="76" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="660" y="45" font-size="11" font-weight="700">WORKFLOW_PROMOTIONS</text>
+            <line x1="650" y1="52" x2="880" y2="52" stroke="var(--line)"></line>
+            <text x="660" y="66" font-size="10.5">WorkflowId</text><text x="870" y="66" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK, FK</text>
+            <text x="660" y="82" font-size="10.5">Environment</text><text x="870" y="82" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+            <text x="660" y="98" font-size="10.5">PromotedVersionId</text><text x="870" y="98" text-anchor="end" font-size="9" fill="var(--ink-soft)">FK</text>
+          </g>
+
+          <g>
+            <rect x="40" y="190" width="210" height="58" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="50" y="205" font-size="11" font-weight="700">TRIGGERS</text>
+            <line x1="40" y1="212" x2="250" y2="212" stroke="var(--line)"></line>
+            <text x="50" y="226" font-size="10.5">TriggerId</text><text x="240" y="226" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+            <text x="50" y="242" font-size="10.5">WorkflowId</text><text x="240" y="242" text-anchor="end" font-size="9" fill="var(--ink-soft)">FK</text>
+          </g>
+
+          <g>
+            <rect x="330" y="190" width="230" height="58" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="340" y="205" font-size="11" font-weight="700">CREDENTIAL_SCOPE_DECL.</text>
+            <line x1="330" y1="212" x2="560" y2="212" stroke="var(--line)"></line>
+            <text x="340" y="226" font-size="10.5">WorkflowVersionId</text><text x="550" y="226" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK, FK</text>
+            <text x="340" y="242" font-size="10.5">TargetType, ScopeName</text><text x="550" y="242" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+          </g>
+
+          <g>
+            <rect x="650" y="190" width="230" height="58" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="660" y="205" font-size="11" font-weight="700">PROMOTION_HISTORY</text>
+            <line x1="650" y1="212" x2="880" y2="212" stroke="var(--line)"></line>
+            <text x="660" y="226" font-size="10.5">PromotionHistoryId</text><text x="870" y="226" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+            <text x="660" y="242" font-size="10.5">ToVersionId</text><text x="870" y="242" text-anchor="end" font-size="9" fill="var(--ink-soft)">FK</text>
+          </g>
+        </svg>
+      </div>
+      <figcaption><code class="tok">WORKFLOW_PROMOTIONS</code> holds only the current pointer per environment; <code class="tok">PROMOTION_HISTORY</code> is the append-only log of every promotion and rollback that ever produced one.</figcaption>
+    </figure>
+
+    <h3>3.3 Execution &amp; human-in-the-loop</h3>
+    <figure>
+      <div class="diagram-frame">
+        <svg viewBox="0 0 940 360" role="img" aria-label="A run has one RunInputs and one RunOutputs row, many node execution log rows, and many approval tasks. Each approval task has many notifications and may have many SLA escalations.">
+          <defs>
+            <marker id="e1many" viewBox="0 0 16 12" markerWidth="16" markerHeight="12" refX="16" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M16,6 L2,0 M16,6 L2,6 M16,6 L2,12" fill="none" stroke="currentColor" stroke-width="1.3"></path></marker>
+            <marker id="e1one" viewBox="0 0 16 12" markerWidth="16" markerHeight="12" refX="16" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M9,0 L9,12 M13,0 L13,12" fill="none" stroke="currentColor" stroke-width="1.3"></path></marker>
+          </defs>
+
+          <line x1="350" y1="50" x2="240" y2="50" stroke="currentColor" marker-start="url(#e1one)" marker-end="url(#e1one)"></line>
+          <line x1="350" y1="70" x2="240" y2="130" stroke="currentColor" marker-start="url(#e1one)" marker-end="url(#e1one)"></line>
+          <line x1="580" y1="55" x2="680" y2="60" stroke="currentColor" marker-start="url(#e1one)" marker-end="url(#e1many)"></line>
+          <line x1="465" y1="124" x2="465" y2="190" stroke="currentColor" marker-start="url(#e1one)" marker-end="url(#e1many)"></line>
+          <line x1="580" y1="220" x2="650" y2="215" stroke="currentColor" marker-start="url(#e1one)" marker-end="url(#e1many)"></line>
+          <line x1="580" y1="245" x2="650" y2="295" stroke="currentColor" marker-start="url(#e1one)" marker-end="url(#e1many)"></line>
+
+          <g>
+            <rect x="40" y="30" width="200" height="40" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="50" y="45" font-size="11" font-weight="700">RUN_INPUTS</text>
+            <line x1="40" y1="52" x2="240" y2="52" stroke="var(--line)"></line>
+            <text x="50" y="66" font-size="10.5">RunId</text><text x="230" y="66" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK, FK</text>
+          </g>
+
+          <g>
+            <rect x="40" y="110" width="200" height="40" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="50" y="125" font-size="11" font-weight="700">RUN_OUTPUTS</text>
+            <line x1="40" y1="132" x2="240" y2="132" stroke="var(--line)"></line>
+            <text x="50" y="146" font-size="10.5">RunId</text><text x="230" y="146" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK, FK</text>
+          </g>
+
+          <g>
+            <rect x="350" y="30" width="230" height="94" rx="6" fill="var(--surface)" stroke="currentColor" stroke-width="2"></rect>
+            <text x="360" y="45" font-size="11" font-weight="700">RUN_HISTORY</text>
+            <line x1="350" y1="52" x2="580" y2="52" stroke="var(--line)"></line>
+            <text x="360" y="66" font-size="10.5">RunId</text><text x="570" y="66" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+            <text x="360" y="82" font-size="10.5">TenantId, WorkflowVersionId</text><text x="570" y="82" text-anchor="end" font-size="9" fill="var(--ink-soft)">FK</text>
+            <text x="360" y="98" font-size="10.5">Status</text><text x="570" y="98" text-anchor="end" font-size="9" fill="var(--ink-soft)">FK</text>
+            <text x="360" y="114" font-size="10.5">DtfInstanceId</text><text x="570" y="114" text-anchor="end" font-size="9" fill="var(--ink-soft)">UK</text>
+          </g>
+
+          <g>
+            <rect x="680" y="30" width="220" height="58" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="690" y="45" font-size="11" font-weight="700">NODE_EXECUTION_LOG</text>
+            <line x1="680" y1="52" x2="900" y2="52" stroke="var(--line)"></line>
+            <text x="690" y="66" font-size="10.5">NodeExecutionId</text><text x="890" y="66" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+            <text x="690" y="82" font-size="10.5">RunId</text><text x="890" y="82" text-anchor="end" font-size="9" fill="var(--ink-soft)">FK</text>
+          </g>
+
+          <g>
+            <rect x="350" y="190" width="230" height="76" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="360" y="205" font-size="11" font-weight="700">APPROVAL_TASKS</text>
+            <line x1="350" y1="212" x2="580" y2="212" stroke="var(--line)"></line>
+            <text x="360" y="226" font-size="10.5">ApprovalTaskId</text><text x="570" y="226" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+            <text x="360" y="242" font-size="10.5">RunId</text><text x="570" y="242" text-anchor="end" font-size="9" fill="var(--ink-soft)">FK</text>
+            <text x="360" y="258" font-size="10.5">ResolvedBy</text><text x="570" y="258" text-anchor="end" font-size="9" fill="var(--ink-soft)">FK</text>
+          </g>
+
+          <g>
+            <rect x="650" y="190" width="220" height="58" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="660" y="205" font-size="11" font-weight="700">NOTIFICATION_LOG</text>
+            <line x1="650" y1="212" x2="870" y2="212" stroke="var(--line)"></line>
+            <text x="660" y="226" font-size="10.5">NotificationId</text><text x="860" y="226" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+            <text x="660" y="242" font-size="10.5">ApprovalTaskId</text><text x="860" y="242" text-anchor="end" font-size="9" fill="var(--ink-soft)">FK</text>
+          </g>
+
+          <g>
+            <rect x="650" y="280" width="220" height="58" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="660" y="295" font-size="11" font-weight="700">SLA_ESCALATIONS</text>
+            <line x1="650" y1="302" x2="870" y2="302" stroke="var(--line)"></line>
+            <text x="660" y="316" font-size="10.5">EscalationId</text><text x="860" y="316" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+            <text x="660" y="332" font-size="10.5">ApprovalTaskId</text><text x="860" y="332" text-anchor="end" font-size="9" fill="var(--ink-soft)">FK</text>
+          </g>
+        </svg>
+      </div>
+      <figcaption>This is the run's data footprint, not its replay history — <code class="tok">NODE_EXECUTION_LOG</code> is a queryable projection of what Durable Task Framework's own instance store already records authoritatively.</figcaption>
+    </figure>
+
+    <h3>3.4 Security, knowledge, connectors &amp; cost</h3>
+    <figure>
+      <div class="diagram-frame">
+        <svg viewBox="0 0 1000 420" role="img" aria-label="RunHistory fans out to CredentialAuditLog, SessionRecordingIndex, RunArtifacts, and CostLedger, each one-to-many. ConnectorRegistry has many ConnectorCapabilities. KnowledgeBundles stands alone, tenant-scoped.">
+          <defs>
+            <marker id="s1many" viewBox="0 0 16 12" markerWidth="16" markerHeight="12" refX="16" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M16,6 L2,0 M16,6 L2,6 M16,6 L2,12" fill="none" stroke="currentColor" stroke-width="1.3"></path></marker>
+            <marker id="s1one" viewBox="0 0 16 12" markerWidth="16" markerHeight="12" refX="16" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M9,0 L9,12 M13,0 L13,12" fill="none" stroke="currentColor" stroke-width="1.3"></path></marker>
+          </defs>
+
+          <line x1="440" y1="60" x2="125" y2="120" stroke="currentColor" marker-start="url(#s1one)" marker-end="url(#s1many)"></line>
+          <line x1="480" y1="60" x2="355" y2="120" stroke="currentColor" marker-start="url(#s1one)" marker-end="url(#s1many)"></line>
+          <line x1="530" y1="60" x2="580" y2="120" stroke="currentColor" marker-start="url(#s1one)" marker-end="url(#s1many)"></line>
+          <line x1="570" y1="55" x2="800" y2="110" stroke="currentColor" marker-start="url(#s1one)" marker-end="url(#s1many)"></line>
+          <line x1="800" y1="318" x2="800" y2="340" stroke="currentColor" marker-start="url(#s1one)" marker-end="url(#s1many)"></line>
+
+          <g>
+            <rect x="390" y="20" width="200" height="40" rx="6" fill="var(--surface)" stroke="currentColor" stroke-width="2"></rect>
+            <text x="400" y="35" font-size="11" font-weight="700">RUN_HISTORY</text>
+            <line x1="390" y1="42" x2="590" y2="42" stroke="var(--line)"></line>
+            <text x="400" y="56" font-size="10.5">RunId</text><text x="580" y="56" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+          </g>
+
+          <g>
+            <rect x="20" y="120" width="210" height="58" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="30" y="135" font-size="11" font-weight="700">CREDENTIAL_AUDIT_LOG</text>
+            <line x1="20" y1="142" x2="230" y2="142" stroke="var(--line)"></line>
+            <text x="30" y="156" font-size="10.5">AuditId</text><text x="220" y="156" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+            <text x="30" y="172" font-size="10.5">RunId</text><text x="220" y="172" text-anchor="end" font-size="9" fill="var(--ink-soft)">FK</text>
+          </g>
+
+          <g>
+            <rect x="250" y="120" width="220" height="58" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="260" y="135" font-size="11" font-weight="700">SESSION_RECORDING_IDX</text>
+            <line x1="250" y1="142" x2="470" y2="142" stroke="var(--line)"></line>
+            <text x="260" y="156" font-size="10.5">SessionRecordingId</text><text x="460" y="156" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+            <text x="260" y="172" font-size="10.5">RunId</text><text x="460" y="172" text-anchor="end" font-size="9" fill="var(--ink-soft)">FK</text>
+          </g>
+
+          <g>
+            <rect x="490" y="120" width="200" height="58" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="500" y="135" font-size="11" font-weight="700">RUN_ARTIFACTS</text>
+            <line x1="490" y1="142" x2="690" y2="142" stroke="var(--line)"></line>
+            <text x="500" y="156" font-size="10.5">ArtifactId</text><text x="680" y="156" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+            <text x="500" y="172" font-size="10.5">RunId</text><text x="680" y="172" text-anchor="end" font-size="9" fill="var(--ink-soft)">FK</text>
+          </g>
+
+          <g>
+            <rect x="710" y="110" width="220" height="76" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="720" y="125" font-size="11" font-weight="700">COST_LEDGER</text>
+            <line x1="710" y1="132" x2="930" y2="132" stroke="var(--line)"></line>
+            <text x="720" y="146" font-size="10.5">CostLedgerId</text><text x="920" y="146" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+            <text x="720" y="162" font-size="10.5">RunId</text><text x="920" y="162" text-anchor="end" font-size="9" fill="var(--ink-soft)">FK</text>
+            <text x="720" y="178" font-size="10.5">TenantId</text><text x="920" y="178" text-anchor="end" font-size="9" fill="var(--ink-soft)">FK</text>
+          </g>
+
+          <g>
+            <rect x="20" y="280" width="230" height="58" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="30" y="295" font-size="11" font-weight="700">KNOWLEDGE_BUNDLES</text>
+            <line x1="20" y1="302" x2="250" y2="302" stroke="var(--line)"></line>
+            <text x="30" y="316" font-size="10.5">BundleId</text><text x="240" y="316" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+            <text x="30" y="332" font-size="10.5">TenantId (nullable)</text><text x="240" y="332" text-anchor="end" font-size="9" fill="var(--ink-soft)">FK</text>
+          </g>
+          <text x="270" y="315" font-size="9.5" fill="var(--ink-soft)">→ tenancy.TENANTS, off-diagram</text>
+
+          <g>
+            <rect x="710" y="260" width="220" height="58" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="720" y="275" font-size="11" font-weight="700">CONNECTOR_REGISTRY</text>
+            <line x1="710" y1="282" x2="930" y2="282" stroke="var(--line)"></line>
+            <text x="720" y="296" font-size="10.5">ConnectorId</text><text x="920" y="296" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+            <text x="720" y="312" font-size="10.5">ConnectorType</text><text x="920" y="312" text-anchor="end" font-size="9" fill="var(--ink-soft)">UK</text>
+          </g>
+
+          <g>
+            <rect x="710" y="340" width="220" height="58" rx="6" fill="var(--surface)" stroke="currentColor"></rect>
+            <text x="720" y="355" font-size="11" font-weight="700">CONNECTOR_CAPABILITIES</text>
+            <line x1="710" y1="362" x2="930" y2="362" stroke="var(--line)"></line>
+            <text x="720" y="376" font-size="10.5">ConnectorId</text><text x="920" y="376" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK, FK</text>
+            <text x="720" y="392" font-size="10.5">Capability</text><text x="920" y="392" text-anchor="end" font-size="9" fill="var(--ink-soft)">PK</text>
+          </g>
+        </svg>
+      </div>
+      <figcaption><code class="tok">CREDENTIAL_AUDIT_LOG</code>, <code class="tok">SESSION_RECORDING_IDX</code>, and <code class="tok">RUN_ARTIFACTS</code> all hold a pointer, never the underlying bytes — recordings and files live in the Object Store.</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>4. Full DDL</h2><p class="eyebrow" style="margin:0;">04</p></div>
+
+    <h4>4.0 Schemas &amp; reference tables</h4>
+    <div class="code-block"><pre>CREATE SCHEMA ref;
+CREATE SCHEMA tenancy;
+CREATE SCHEMA registry;
+CREATE SCHEMA execution;
+CREATE SCHEMA hitl;
+CREATE SCHEMA security;
+CREATE SCHEMA knowledge;
+CREATE SCHEMA connectors;
+CREATE SCHEMA observability;
+GO
+
+<span class="code-comment">-- Categorical values as data, not magic strings.</span>
+CREATE TABLE ref.RunStatusCodes (
+    StatusCode   NVARCHAR(20) PRIMARY KEY,
+    Description  NVARCHAR(100) NOT NULL,
+    IsTerminal   BIT NOT NULL DEFAULT 0
+);
+INSERT INTO ref.RunStatusCodes (StatusCode, Description, IsTerminal) VALUES
+    ('Queued',      'Accepted, waiting for dispatch',        0),
+    ('Dispatched',  'Handed to the event bus',                0),
+    ('Running',     'A Runner is actively executing it',      0),
+    ('Paused',      'Suspended on a human-approval wait',     0),
+    ('Retrying',    'Suspended after a transient failure',    0),
+    ('Completed',   'Reached a terminal success node',        1),
+    ('Failed',      'Reached a terminal failure state',       1),
+    ('Cancelled',   'Terminated by an operator or rejection', 1);
+
+CREATE TABLE ref.ApprovalStatusCodes (
+    StatusCode  NVARCHAR(20) PRIMARY KEY,
+    Description NVARCHAR(100) NOT NULL
+);
+INSERT INTO ref.ApprovalStatusCodes VALUES
+    ('Pending',  'Awaiting a human decision'),
+    ('Resolved', 'A decision has been recorded');
+
+CREATE TABLE ref.WorkflowVersionStatusCodes (
+    StatusCode  NVARCHAR(20) PRIMARY KEY,
+    Description NVARCHAR(100) NOT NULL,
+    IsImmutable BIT NOT NULL DEFAULT 0
+);
+INSERT INTO ref.WorkflowVersionStatusCodes VALUES
+    ('Draft',     'Editable by its author',                       0),
+    ('Promoted',  'Live in at least one environment; read-only',  1),
+    ('Archived',  'Superseded, retained for history',              1);
+
+CREATE TABLE ref.CredentialDecisionCodes (
+    DecisionCode NVARCHAR(10) PRIMARY KEY
+);
+INSERT INTO ref.CredentialDecisionCodes VALUES ('Allow'), ('Deny');
+
+CREATE TABLE ref.EnvironmentCodes (
+    EnvironmentCode NVARCHAR(20) PRIMARY KEY
+);
+INSERT INTO ref.EnvironmentCodes VALUES ('Dev'), ('Staging'), ('Prod');
+GO</pre></div>
+
+    <h4>4.1 tenancy</h4>
+    <div class="code-block"><pre>CREATE TABLE tenancy.Tenants (
+    TenantId             UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    Name                 NVARCHAR(200) NOT NULL,
+    DataResidencyRegion  NVARCHAR(50)  NOT NULL,
+    CreatedAt            DATETIME2     NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT UQ_Tenants_Name UNIQUE (Name)
+);
+
+<span class="code-comment">-- Users are global identities; membership is per-tenant (many-to-many).</span>
+CREATE TABLE tenancy.Users (
+    UserId                   UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    Email                    NVARCHAR(256) NOT NULL,
+    IdentityProviderSubject  NVARCHAR(256) NOT NULL,
+    DisplayName              NVARCHAR(200) NOT NULL,
+    CreatedAt                DATETIME2     NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT UQ_Users_Email UNIQUE (Email),
+    CONSTRAINT UQ_Users_IdpSubject UNIQUE (IdentityProviderSubject)
+);
+
+CREATE TABLE tenancy.TenantUsers (
+    TenantId  UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
+    UserId    UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    JoinedAt  DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    PRIMARY KEY (TenantId, UserId)
+);
+
+CREATE TABLE tenancy.Roles (
+    RoleId  UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    Name    NVARCHAR(50) NOT NULL,
+    CONSTRAINT UQ_Roles_Name UNIQUE (Name)
+    <span class="code-comment">-- seed rows: Viewer, Author, Approver, Admin</span>
+);
+
+<span class="code-comment">-- A user's role is scoped per tenant: Admin in tenant A can be Viewer in tenant B.</span>
+CREATE TABLE tenancy.TenantUserRoles (
+    TenantId  UNIQUEIDENTIFIER NOT NULL,
+    UserId    UNIQUEIDENTIFIER NOT NULL,
+    RoleId    UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Roles(RoleId),
+    PRIMARY KEY (TenantId, UserId, RoleId),
+    FOREIGN KEY (TenantId, UserId) REFERENCES tenancy.TenantUsers(TenantId, UserId)
+);
+
+CREATE TABLE tenancy.TenantQuotas (
+    TenantId                    UNIQUEIDENTIFIER PRIMARY KEY REFERENCES tenancy.Tenants(TenantId),
+    MaxActiveRuns               INT     NOT NULL DEFAULT 50,
+    MaxTokensPerDay             BIGINT  NOT NULL DEFAULT 5000000,
+    MaxCredentialLeasesPerHour  INT     NOT NULL DEFAULT 500
+);</pre></div>
+
+    <h4>4.2 registry</h4>
+    <div class="code-block"><pre>CREATE TABLE registry.WorkflowDefinitions (
+    WorkflowId   UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    TenantId     UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
+    Name         NVARCHAR(200) NOT NULL,
+    Description  NVARCHAR(1000) NULL,
+    CreatedBy    UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    CreatedAt    DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT UQ_WorkflowDefinitions_TenantName UNIQUE (TenantId, Name),
+    INDEX IX_WorkflowDefinitions_Tenant (TenantId)
+);
+
+<span class="code-comment">-- Immutable once Status leaves 'Draft' — enforced by trigger, see §6.</span>
+CREATE TABLE registry.WorkflowVersions (
+    WorkflowVersionId  UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    WorkflowId         UNIQUEIDENTIFIER NOT NULL REFERENCES registry.WorkflowDefinitions(WorkflowId),
+    VersionNumber      INT NOT NULL,
+    GraphDocument      NVARCHAR(MAX) NOT NULL,
+    ContentHash        BINARY(32) NOT NULL,
+    Status             NVARCHAR(20) NOT NULL REFERENCES ref.WorkflowVersionStatusCodes(StatusCode),
+    AuthorId           UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    CreatedAt          DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT UQ_WorkflowVersions_WorkflowNumber UNIQUE (WorkflowId, VersionNumber),
+    INDEX IX_WorkflowVersions_Workflow_Status (WorkflowId, Status)
+);
+
+<span class="code-comment">-- Current promoted pointer per (workflow, environment) — one row, overwritten on promote/rollback.</span>
+CREATE TABLE registry.WorkflowPromotions (
+    WorkflowId         UNIQUEIDENTIFIER NOT NULL REFERENCES registry.WorkflowDefinitions(WorkflowId),
+    Environment        NVARCHAR(20) NOT NULL REFERENCES ref.EnvironmentCodes(EnvironmentCode),
+    PromotedVersionId  UNIQUEIDENTIFIER NOT NULL REFERENCES registry.WorkflowVersions(WorkflowVersionId),
+    PromotedAt         DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    PRIMARY KEY (WorkflowId, Environment)
+);
+
+<span class="code-comment">-- Append-only audit trail — never updated, only inserted.</span>
+CREATE TABLE registry.PromotionHistory (
+    PromotionHistoryId  UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    WorkflowId          UNIQUEIDENTIFIER NOT NULL REFERENCES registry.WorkflowDefinitions(WorkflowId),
+    Environment         NVARCHAR(20) NOT NULL REFERENCES ref.EnvironmentCodes(EnvironmentCode),
+    FromVersionId       UNIQUEIDENTIFIER NULL REFERENCES registry.WorkflowVersions(WorkflowVersionId),
+    ToVersionId         UNIQUEIDENTIFIER NOT NULL REFERENCES registry.WorkflowVersions(WorkflowVersionId),
+    PerformedBy         UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    Action              NVARCHAR(10) NOT NULL CHECK (Action IN ('Promote', 'Rollback')),
+    PerformedAt         DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    INDEX IX_PromotionHistory_Workflow (WorkflowId, Environment, PerformedAt)
+);
+
+CREATE TABLE registry.CredentialScopeDeclarations (
+    WorkflowVersionId  UNIQUEIDENTIFIER NOT NULL REFERENCES registry.WorkflowVersions(WorkflowVersionId),
+    TargetType         NVARCHAR(50) NOT NULL,
+    ScopeName          NVARCHAR(100) NOT NULL,
+    PRIMARY KEY (WorkflowVersionId, TargetType, ScopeName)
+);
+
+CREATE TABLE registry.Triggers (
+    TriggerId    UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    WorkflowId   UNIQUEIDENTIFIER NOT NULL REFERENCES registry.WorkflowDefinitions(WorkflowId),
+    TriggerType  NVARCHAR(30) NOT NULL,
+    ConfigJson   NVARCHAR(MAX) NOT NULL,
+    IsEnabled    BIT NOT NULL DEFAULT 1,
+    INDEX IX_Triggers_Workflow (WorkflowId)
+);</pre></div>
+
+    <h4>4.3 execution</h4>
+    <div class="code-block"><pre><span class="code-comment">-- Thin pointer row. Full replay-safe history is owned by DTF's own instance store.</span>
+CREATE TABLE execution.RunHistory (
+    RunId              UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    TenantId           UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
+    WorkflowVersionId  UNIQUEIDENTIFIER NOT NULL REFERENCES registry.WorkflowVersions(WorkflowVersionId),
+    TriggerId          UNIQUEIDENTIFIER NULL REFERENCES registry.Triggers(TriggerId),
+    Status             NVARCHAR(20) NOT NULL REFERENCES ref.RunStatusCodes(StatusCode),
+    DtfInstanceId      NVARCHAR(100) NOT NULL,
+    StartedAt          DATETIME2 NULL,
+    CompletedAt        DATETIME2 NULL,
+    CONSTRAINT UQ_RunHistory_DtfInstance UNIQUE (DtfInstanceId),
+    INDEX IX_RunHistory_Tenant_Status (TenantId, Status),
+    INDEX IX_RunHistory_WorkflowVersion (WorkflowVersionId)
+);
+
+<span class="code-comment">-- Vertical partition: large payloads kept off the frequently-scanned status row.</span>
+CREATE TABLE execution.RunInputs (
+    RunId             UNIQUEIDENTIFIER PRIMARY KEY REFERENCES execution.RunHistory(RunId),
+    InputPayloadJson  NVARCHAR(MAX) NOT NULL
+);
+
+CREATE TABLE execution.RunOutputs (
+    RunId              UNIQUEIDENTIFIER PRIMARY KEY REFERENCES execution.RunHistory(RunId),
+    OutputPayloadJson  NVARCHAR(MAX) NULL,
+    ErrorCategory      NVARCHAR(50) NULL,
+    ErrorDetail        NVARCHAR(MAX) NULL
+);
+
+<span class="code-comment">-- DENORMALIZED READ PROJECTION — rebuilt from DTF's history; never authoritative.</span>
+CREATE TABLE execution.NodeExecutionLog (
+    NodeExecutionId  UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    RunId            UNIQUEIDENTIFIER NOT NULL REFERENCES execution.RunHistory(RunId),
+    NodeId           NVARCHAR(100) NOT NULL,
+    NodeType         NVARCHAR(100) NOT NULL,
+    Status           NVARCHAR(20) NOT NULL,
+    StartedAt        DATETIME2 NOT NULL,
+    CompletedAt      DATETIME2 NULL,
+    INDEX IX_NodeExecutionLog_Run (RunId),
+    INDEX IX_NodeExecutionLog_TypeStatus (NodeType, Status)
+);</pre></div>
+
+    <h4>4.4 hitl</h4>
+    <div class="code-block"><pre>CREATE TABLE hitl.ApprovalTasks (
+    ApprovalTaskId  UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    RunId           UNIQUEIDENTIFIER NOT NULL REFERENCES execution.RunHistory(RunId),
+    NodeId          NVARCHAR(100) NOT NULL,
+    Status          NVARCHAR(20) NOT NULL REFERENCES ref.ApprovalStatusCodes(StatusCode),
+    AssigneeRule    NVARCHAR(200) NOT NULL,
+    SlaDeadline     DATETIME2 NOT NULL,
+    ResolvedBy      UNIQUEIDENTIFIER NULL REFERENCES tenancy.Users(UserId),
+    Decision        NVARCHAR(20) NULL CHECK (Decision IN ('Approved', 'Rejected')),
+    Comment         NVARCHAR(1000) NULL,
+    ResolvedAt      DATETIME2 NULL,
+    CreatedAt       DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    INDEX IX_ApprovalTasks_Run (RunId),
+    INDEX IX_ApprovalTasks_Pending (Status, SlaDeadline) WHERE Status = 'Pending'
+);
+
+CREATE TABLE hitl.NotificationLog (
+    NotificationId   UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    ApprovalTaskId   UNIQUEIDENTIFIER NOT NULL REFERENCES hitl.ApprovalTasks(ApprovalTaskId),
+    Channel          NVARCHAR(30) NOT NULL,
+    SentTo           NVARCHAR(256) NOT NULL,
+    SentAt           DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    DeliveryStatus   NVARCHAR(20) NOT NULL,
+    INDEX IX_NotificationLog_Task (ApprovalTaskId)
+);
+
+CREATE TABLE hitl.SlaEscalations (
+    EscalationId    UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    ApprovalTaskId  UNIQUEIDENTIFIER NOT NULL REFERENCES hitl.ApprovalTasks(ApprovalTaskId),
+    EscalatedTo     UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    EscalatedAt     DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    Reason          NVARCHAR(200) NOT NULL
+);</pre></div>
+
+    <h4>4.5 security</h4>
+    <div class="code-block"><pre><span class="code-comment">-- Insert-only. No application role holds UPDATE/DELETE grants (see §6).</span>
+CREATE TABLE security.CredentialAuditLog (
+    AuditId      UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    RunId        UNIQUEIDENTIFIER NOT NULL REFERENCES execution.RunHistory(RunId),
+    TargetType   NVARCHAR(50) NOT NULL,
+    ScopeName    NVARCHAR(100) NOT NULL,
+    Decision     NVARCHAR(10) NOT NULL REFERENCES ref.CredentialDecisionCodes(DecisionCode),
+    Reason       NVARCHAR(200) NULL,
+    IssuedAt     DATETIME2 NULL,
+    ExpiresAt    DATETIME2 NULL,
+    RevokedAt    DATETIME2 NULL,
+    INDEX IX_CredentialAuditLog_Run (RunId)
+);
+
+<span class="code-comment">-- Pointer only — the recording bytes live in the Object Store.</span>
+CREATE TABLE security.SessionRecordingIndex (
+    SessionRecordingId  UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    RunId               UNIQUEIDENTIFIER NOT NULL REFERENCES execution.RunHistory(RunId),
+    NodeId              NVARCHAR(100) NOT NULL,
+    TargetType          NVARCHAR(50) NOT NULL,
+    StoragePath         NVARCHAR(500) NOT NULL,
+    StartedAt           DATETIME2 NOT NULL,
+    EndedAt             DATETIME2 NULL,
+    INDEX IX_SessionRecordingIndex_Run (RunId)
+);</pre></div>
+
+    <h4>4.6 knowledge</h4>
+    <div class="code-block"><pre><span class="code-comment">-- TenantId NULL = a shared/global bundle available to every tenant.</span>
+CREATE TABLE knowledge.KnowledgeBundles (
+    BundleId      UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    TenantId      UNIQUEIDENTIFIER NULL REFERENCES tenancy.Tenants(TenantId),
+    Name          NVARCHAR(200) NOT NULL,
+    SourceUri     NVARCHAR(500) NOT NULL,
+    Format        NVARCHAR(20) NOT NULL CHECK (Format IN ('OKF', 'VectorIndex')),
+    Version       NVARCHAR(50) NOT NULL,
+    RegisteredAt  DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+);
+
+<span class="code-comment">-- Pointer only — the artifact bytes live in the Object Store.</span>
+CREATE TABLE knowledge.RunArtifacts (
+    ArtifactId    UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    RunId         UNIQUEIDENTIFIER NOT NULL REFERENCES execution.RunHistory(RunId),
+    NodeId        NVARCHAR(100) NOT NULL,
+    ArtifactType  NVARCHAR(30) NOT NULL CHECK (ArtifactType IN ('Screenshot', 'File', 'Transcript')),
+    StoragePath   NVARCHAR(500) NOT NULL,
+    CreatedAt     DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    INDEX IX_RunArtifacts_Run (RunId)
+);</pre></div>
+
+    <h4>4.7 connectors</h4>
+    <div class="code-block"><pre>CREATE TABLE connectors.ConnectorRegistry (
+    ConnectorId    UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    ConnectorType  NVARCHAR(100) NOT NULL,
+    DisplayName    NVARCHAR(200) NOT NULL,
+    Version        NVARCHAR(50) NOT NULL,
+    CONSTRAINT UQ_ConnectorRegistry_Type UNIQUE (ConnectorType)
+);
+
+<span class="code-comment">-- Normalized rather than a JSON/CSV column — a plain join answers
+-- "every connector supporting screenshot capture," not a string search.</span>
+CREATE TABLE connectors.ConnectorCapabilities (
+    ConnectorId  UNIQUEIDENTIFIER NOT NULL REFERENCES connectors.ConnectorRegistry(ConnectorId),
+    Capability   NVARCHAR(50) NOT NULL,
+    PRIMARY KEY (ConnectorId, Capability)
+);</pre></div>
+
+    <h4>4.8 observability</h4>
+    <div class="code-block"><pre><span class="code-comment">-- DENORMALIZED AGGREGATE — rolled up from Arize/OTel spans, not their source of truth.</span>
+CREATE TABLE observability.CostLedger (
+    CostLedgerId      UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    RunId             UNIQUEIDENTIFIER NOT NULL REFERENCES execution.RunHistory(RunId),
+    TenantId          UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
+    Provider          NVARCHAR(50) NOT NULL,
+    Model             NVARCHAR(100) NOT NULL,
+    PromptTokens      INT NOT NULL,
+    CompletionTokens  INT NOT NULL,
+    CostUsd           DECIMAL(10,4) NOT NULL,
+    RecordedAt        DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    INDEX IX_CostLedger_Tenant_Recorded (TenantId, RecordedAt),
+    INDEX IX_CostLedger_Run (RunId)
+);</pre></div>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>5. Normalization notes</h2><p class="eyebrow" style="margin:0;">05</p></div>
+    <h4>5.1 What's in 3NF, and why</h4>
+    <ul>
+      <li><b>1NF</b> — every column holds a single atomic value. The one place a list naturally wants to appear — a connector's capabilities — is pulled into <code class="tok">connectors.ConnectorCapabilities</code> instead of a comma-separated column.</li>
+      <li><b>2NF</b> — every non-key attribute depends on the whole primary key. <code class="tok">tenancy.TenantUserRoles</code> carries no attribute besides its three-part key, so 2NF is trivial; every other table uses a single-column surrogate key, removing partial-dependency risk by construction.</li>
+      <li><b>3NF</b> — no non-key attribute depends on another non-key attribute. <code class="tok">execution.RunHistory</code> stores <code class="tok">TenantId</code> and <code class="tok">WorkflowVersionId</code> as foreign keys rather than caching <code class="tok">TenantName</code> — duplicating it would create an update anomaly the moment a tenant is renamed.</li>
+    </ul>
+    <h4>5.2 The two deliberate exceptions</h4>
+    <div class="callout">
+      <b>execution.NodeExecutionLog</b> is a denormalized projection of Durable Task Framework's own event-sourced history, built purely so the console's search/analytics views don't have to parse DTF's replay-optimized format. If the two ever disagree, DTF's history is correct and this table is rebuilt from it.
+    </div>
+    <div class="callout">
+      <b>observability.CostLedger</b> is a rolled-up aggregate of spans that live in Arize/OTel. It exists so per-tenant budget checks are a plain SQL aggregate instead of a call to the telemetry backend on every check — the full per-call trace with prompt/response content is never duplicated here.
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>6. Cross-cutting integrity rules</h2><p class="eyebrow" style="margin:0;">06</p></div>
+    <ul>
+      <li><b>Tenant scoping</b> — every table besides <code class="tok">ref.*</code> and the global <code class="tok">tenancy.Users</code> carries a <code class="tok">TenantId</code>, directly or transitively through <code class="tok">RunId</code>/<code class="tok">WorkflowId</code>. A table missing this chain is a bug, not a design choice.</li>
+      <li><b>Immutability of promoted versions</b> — an <code class="tok">INSTEAD OF UPDATE</code> trigger rejects any update to <code class="tok">GraphDocument</code> where <code class="tok">Status &lt;&gt; 'Draft'</code>, backstopping the application-layer guard.</li>
+      <li><b>Insert-only audit tables</b> — <code class="tok">UPDATE</code>/<code class="tok">DELETE</code> revoked from every application role on <code class="tok">CredentialAuditLog</code> and <code class="tok">PromotionHistory</code> except a break-glass admin role.</li>
+      <li><b>Cross-database caveat</b> — if the Credential Broker runs as a physically separate database for network isolation, <code class="tok">CredentialAuditLog.RunId</code> becomes a logical reference, not an enforced <code class="tok">FOREIGN KEY</code>, and needs a periodic reconciliation check instead.</li>
+    </ul>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>7. Checklist</h2><p class="eyebrow" style="margin:0;">07</p></div>
+    <h4>Design &amp; build</h4>
+    <ul class="checklist">
+      <li>Every table's owning service matches the schema map in §2 — no cross-schema writes</li>
+      <li>Every categorical/status column is an FK into a <code class="tok">ref.*</code> table, not a <code class="tok">CHECK</code>-constrained string</li>
+      <li>Every tenant-scoped table participates in the <code class="tok">TenantId</code> chain the Multi-Tenancy library's query filters depend on</li>
+      <li><code class="tok">NodeExecutionLog</code> and <code class="tok">CostLedger</code> are documented as rebuildable projections in code, not just in this file</li>
+    </ul>
+    <h4>Integrity &amp; security</h4>
+    <ul class="checklist">
+      <li><code class="tok">WorkflowVersions</code> immutability trigger in place and tested</li>
+      <li><code class="tok">UPDATE</code>/<code class="tok">DELETE</code> explicitly denied on <code class="tok">CredentialAuditLog</code> and <code class="tok">PromotionHistory</code> at the database-role level</li>
+      <li>Sensitive columns (<code class="tok">RunInputs</code>/<code class="tok">RunOutputs</code> may carry mainframe-sourced data) evaluated for column-level encryption per tenant data-classification policy</li>
+    </ul>
+    <h4>Performance &amp; ops</h4>
+    <ul class="checklist">
+      <li>Every index validated against real query plans before going live — an unused index is pure write-cost</li>
+      <li>Retention/archiving job defined for <code class="tok">RunHistory</code>, <code class="tok">NodeExecutionLog</code>, and <code class="tok">CostLedger</code> per tenant-configured retention window</li>
+      <li>Migration test suite runs schema changes against a populated database before every release</li>
+    </ul>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>8. Data dictionary</h2><p class="eyebrow" style="margin:0;">08</p></div>
+    <p class="lede">Every table in the schema, grouped by the same nine categories as §2 and §4. <b>Used by</b> names the service(s) that read or write it day-to-day. <b>References →</b> lists the tables this one points to via foreign key. <b>Referenced by ←</b> lists tables that point back to it — a quick way to see the blast radius of changing a table's shape.</p>
+
+    <h4>8.0 ref — lookup tables</h4>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Table</th><th>Description</th><th>Used by</th><th>References →</th><th>Referenced by ←</th></tr></thead>
+      <tbody>
+        <tr><td class="k">RunStatusCodes</td><td>Every status a run's lifecycle can be in, plus an <code class="tok">IsTerminal</code> flag marking end states.</td><td>Seeded at deploy; read by Web API, Console, Runner</td><td>—</td><td>execution.RunHistory</td></tr>
+        <tr><td class="k">ApprovalStatusCodes</td><td>The two states an approval task can be in: Pending or Resolved.</td><td>Seeded at deploy; read by Approvals service, Console</td><td>—</td><td>hitl.ApprovalTasks</td></tr>
+        <tr><td class="k">WorkflowVersionStatusCodes</td><td>A workflow version's stage (Draft/Promoted/Archived) with an <code class="tok">IsImmutable</code> flag the DB trigger checks.</td><td>Seeded at deploy; read by Registry, immutability trigger</td><td>—</td><td>registry.WorkflowVersions</td></tr>
+        <tr><td class="k">CredentialDecisionCodes</td><td>The two outcomes a credential policy check can produce: Allow or Deny.</td><td>Seeded at deploy; written by Credential Broker's audit log</td><td>—</td><td>security.CredentialAuditLog</td></tr>
+        <tr><td class="k">EnvironmentCodes</td><td>Deployable environments (Dev/Staging/Prod) a workflow can be promoted into.</td><td>Seeded at deploy; read by Registry promotion logic</td><td>—</td><td>registry.WorkflowPromotions, PromotionHistory</td></tr>
+      </tbody>
+    </table></div>
+
+    <h4>8.1 tenancy</h4>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Table</th><th>Description</th><th>Used by</th><th>References →</th><th>Referenced by ←</th></tr></thead>
+      <tbody>
+        <tr><td class="k">Tenants</td><td>Root record for a customer/business-unit workspace — name, data-residency region. Every tenant-scoped row traces back here.</td><td>Multi-Tenancy library, Web API admin screens</td><td>—</td><td>Nearly every schema (WorkflowDefinitions, RunHistory, CostLedger, KnowledgeBundles, TenantUsers, TenantUserRoles, TenantQuotas…)</td></tr>
+        <tr><td class="k">Users</td><td>Global identity, one row per person, independent of tenant — a person can belong to several tenants.</td><td>Web API auth display; recorded wherever "who did this" matters</td><td>—</td><td>TenantUsers, TenantUserRoles, WorkflowVersions.AuthorId, WorkflowDefinitions.CreatedBy, PromotionHistory.PerformedBy, ApprovalTasks.ResolvedBy, SlaEscalations.EscalatedTo</td></tr>
+        <tr><td class="k">TenantUsers</td><td>Many-to-many join: which Users belong to which Tenants, and since when.</td><td>Multi-Tenancy library, Console user management</td><td>Tenants, Users</td><td>TenantUserRoles (composite FK)</td></tr>
+        <tr><td class="k">Roles</td><td>Static catalog of platform roles — Viewer, Author, Approver, Admin.</td><td>Seeded at deploy; read by Web API authorization policies</td><td>—</td><td>TenantUserRoles</td></tr>
+        <tr><td class="k">TenantUserRoles</td><td>Assigns a Role to a User within one Tenant — the same person can hold different roles in different tenants.</td><td>Web API <code class="tok">[Authorize]</code> policy evaluation on every request</td><td>TenantUsers, Roles</td><td>— (leaf)</td></tr>
+        <tr><td class="k">TenantQuotas</td><td>Enforceable per-tenant limits: max active runs, max daily tokens, max credential leases/hour.</td><td>Web API dispatch check, LLM Gateway budget check, Credential Broker policy evaluator</td><td>Tenants (1:1)</td><td>— (leaf)</td></tr>
+      </tbody>
+    </table></div>
+
+    <h4>8.2 registry</h4>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Table</th><th>Description</th><th>Used by</th><th>References →</th><th>Referenced by ←</th></tr></thead>
+      <tbody>
+        <tr><td class="k">WorkflowDefinitions</td><td>The named workflow a tenant creates in Studio — the parent of all its versions.</td><td>Workflow Registry (create/read), Studio (list)</td><td>Tenants, Users</td><td>WorkflowVersions, WorkflowPromotions, PromotionHistory, Triggers</td></tr>
+        <tr><td class="k">WorkflowVersions</td><td>One immutable-once-promoted snapshot of a workflow's graph document — the unit that actually executes.</td><td>Registry (write draft), Agent Runner (reads GraphDocument), Studio (edits Draft)</td><td>WorkflowDefinitions, Users, ref.WorkflowVersionStatusCodes</td><td>WorkflowPromotions, PromotionHistory, CredentialScopeDeclarations, RunHistory</td></tr>
+        <tr><td class="k">WorkflowPromotions</td><td>Current-state pointer: which version is live in which environment, right now. One row per (workflow, environment).</td><td>Registry (updated on promote/rollback), Runner (resolves version to run)</td><td>WorkflowDefinitions, WorkflowVersions, ref.EnvironmentCodes</td><td>— (leaf)</td></tr>
+        <tr><td class="k">PromotionHistory</td><td>Append-only audit log of every promotion and rollback ever performed, independent of the current-state table.</td><td>Registry (insert-only), Console audit view</td><td>WorkflowDefinitions, WorkflowVersions, Users, ref.EnvironmentCodes</td><td>— (leaf)</td></tr>
+        <tr><td class="k">CredentialScopeDeclarations</td><td>Which credential scopes a specific workflow version is authorized to request at runtime, declared at authoring time.</td><td>Credential Broker's policy evaluator, checked on every credential request</td><td>WorkflowVersions</td><td>— (leaf)</td></tr>
+        <tr><td class="k">Triggers</td><td>A configured way to start a run automatically — cron, webhook, file-arrival, or queue-message.</td><td>Registry scheduler loop, Web API (creates a run when fired)</td><td>WorkflowDefinitions</td><td>execution.RunHistory.TriggerId</td></tr>
+      </tbody>
+    </table></div>
+
+    <h4>8.3 execution</h4>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Table</th><th>Description</th><th>Used by</th><th>References →</th><th>Referenced by ←</th></tr></thead>
+      <tbody>
+        <tr><td class="k">RunHistory</td><td>The thin, frequently-queried pointer for one execution: status, version, and the correlated DTF instance ID. The busiest table in the schema.</td><td>Web API (create/update status), Agent Runner (updates as orchestration progresses), Console (list/detail)</td><td>Tenants, WorkflowVersions, Triggers, ref.RunStatusCodes</td><td>RunInputs, RunOutputs, NodeExecutionLog, ApprovalTasks, CredentialAuditLog, SessionRecordingIndex, RunArtifacts, CostLedger</td></tr>
+        <tr><td class="k">RunInputs</td><td>The (potentially large) input payload a run started with — split out so the hot status row stays narrow.</td><td>Web API (write once, at dispatch), Runner (read once, at start)</td><td>RunHistory (1:1)</td><td>— (leaf)</td></tr>
+        <tr><td class="k">RunOutputs</td><td>Final output payload and, on failure, the categorized error for a completed run.</td><td>Agent Runner (write once, at completion), Console detail view</td><td>RunHistory (1:1)</td><td>— (leaf)</td></tr>
+        <tr><td class="k">NodeExecutionLog</td><td>Denormalized, queryable projection of which nodes executed and in what order — rebuilt from DTF's authoritative history.</td><td>A background projector reading DTF history; Console timeline and cross-run analytics</td><td>RunHistory</td><td>— (leaf)</td></tr>
+      </tbody>
+    </table></div>
+
+    <h4>8.4 hitl</h4>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Table</th><th>Description</th><th>Used by</th><th>References →</th><th>Referenced by ←</th></tr></thead>
+      <tbody>
+        <tr><td class="k">ApprovalTasks</td><td>One row per human-approval gate a run paused on — assignee, SLA deadline, eventual decision.</td><td>Approvals service (create/resolve), Console task inbox</td><td>RunHistory, Users, ref.ApprovalStatusCodes</td><td>NotificationLog, SlaEscalations</td></tr>
+        <tr><td class="k">NotificationLog</td><td>Every notification attempt for a task, across every channel — a task can be notified and re-notified.</td><td>Approvals service's notification dispatcher</td><td>ApprovalTasks</td><td>— (leaf)</td></tr>
+        <tr><td class="k">SlaEscalations</td><td>Records when and to whom an overdue approval task was escalated.</td><td>Approvals service's SLA monitor sweep</td><td>ApprovalTasks, Users</td><td>— (leaf)</td></tr>
+      </tbody>
+    </table></div>
+
+    <h4>8.5 security</h4>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Table</th><th>Description</th><th>Used by</th><th>References →</th><th>Referenced by ←</th></tr></thead>
+      <tbody>
+        <tr><td class="k">CredentialAuditLog</td><td>Insert-only record of every credential request the Broker evaluated — Allow or Deny — with issuance/expiry/revocation timestamps.</td><td>Credential Broker (insert on every request), compliance review</td><td>RunHistory, ref.CredentialDecisionCodes</td><td>— (leaf)</td></tr>
+        <tr><td class="k">SessionRecordingIndex</td><td>Pointer to where a PAM-style session recording is stored for a run/node — never the recording bytes themselves.</td><td>Agent Runtime (write on session open/close), incident review tooling</td><td>RunHistory</td><td>— (leaf)</td></tr>
+      </tbody>
+    </table></div>
+
+    <h4>8.6 knowledge</h4>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Table</th><th>Description</th><th>Used by</th><th>References →</th><th>Referenced by ←</th></tr></thead>
+      <tbody>
+        <tr><td class="k">KnowledgeBundles</td><td>Registry of OKF/vector-index knowledge sources for grounding an agent's prompt — tenant-owned or shared (TenantId NULL).</td><td>Agent Harness prompt assembly, Console bundle management</td><td>Tenants (nullable)</td><td>— (looked up at runtime by the Harness, not by FK)</td></tr>
+        <tr><td class="k">RunArtifacts</td><td>Pointer to a file, screenshot, or transcript a run produced or consumed — bytes live in the Object Store.</td><td>Agent Toolkit connectors (write on capture), Console evidence viewer</td><td>RunHistory</td><td>— (leaf)</td></tr>
+      </tbody>
+    </table></div>
+
+    <h4>8.7 connectors</h4>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Table</th><th>Description</th><th>Used by</th><th>References →</th><th>Referenced by ←</th></tr></thead>
+      <tbody>
+        <tr><td class="k">ConnectorRegistry</td><td>Catalog of every connector type the Toolkit supports — Playwright, mainframe TN3270, DB, API — and its version.</td><td>Studio (node palette), Toolkit (resolves implementation)</td><td>—</td><td>ConnectorCapabilities</td></tr>
+        <tr><td class="k">ConnectorCapabilities</td><td>Normalized declaration of which optional capabilities (screenshot, screen recording, file upload) a connector implements.</td><td>Studio (shows capability-dependent options), Toolkit (checks before invoking)</td><td>ConnectorRegistry</td><td>— (leaf)</td></tr>
+      </tbody>
+    </table></div>
+
+    <h4>8.8 observability</h4>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Table</th><th>Description</th><th>Used by</th><th>References →</th><th>Referenced by ←</th></tr></thead>
+      <tbody>
+        <tr><td class="k">CostLedger</td><td>Denormalized rollup of token counts and cost per LLM call, aggregated from Arize/OTel spans, keyed by run and tenant.</td><td>LLM Gateway (write after every call), Web API budget check, billing reports</td><td>RunHistory, Tenants</td><td>— (leaf)</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+</div>

@@ -1,0 +1,1929 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Agent Build Dashboard</title>
+<style>
+  /* Deliberate single dark theme: a Tony Stark / Jarvis holographic-HUD
+     look. Not a light/dark pair — the aesthetic only makes sense dark,
+     so the background and every token below are painted explicitly. */
+  :root {
+    color-scheme: dark;
+    --page: #05080b;
+    --surface: #081014;
+    --surface-raised: #0b161c;
+    --ink: #d9f8ff;
+    --ink-2: #8fd0e0;
+    --ink-muted: #4d7885;
+    --hairline: #123640;
+    --border: rgba(56,224,255,0.22);
+    --accent: #34e2ff;
+    --accent-ink: #8ef3ff;
+    --glow: 0 0 6px rgba(52,226,255,0.55), 0 0 18px rgba(52,226,255,0.22);
+    --shadow: 0 0 0 1px rgba(52,226,255,0.06), 0 10px 30px rgba(0,0,0,0.6);
+    --radius: 8px;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { background: var(--page); }
+  body {
+    margin: 0;
+    padding: 24px 20px 64px;
+    font-family: var(--mono);
+    color: var(--ink);
+    background:
+      radial-gradient(ellipse 90% 60% at 50% -10%, rgba(52,226,255,0.10), transparent 60%),
+      repeating-linear-gradient(0deg, rgba(52,226,255,0.05) 0px, rgba(52,226,255,0.05) 1px, transparent 1px, transparent 3px),
+      repeating-linear-gradient(90deg, rgba(52,226,255,0.025) 0px, rgba(52,226,255,0.025) 1px, transparent 1px, transparent 96px),
+      repeating-linear-gradient(0deg, rgba(52,226,255,0.025) 0px, rgba(52,226,255,0.025) 1px, transparent 1px, transparent 96px),
+      var(--page);
+    background-attachment: fixed;
+    line-height: 1.5;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      background: repeating-linear-gradient(0deg, rgba(180,245,255,0.035) 0px, transparent 1px, transparent 2px);
+      animation: hud-scan 9s linear infinite;
+    }
+  }
+  @keyframes hud-scan {
+    0% { background-position: 0 0; }
+    100% { background-position: 0 240px; }
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; position: relative; z-index: 1; }
+
+  a { color: var(--accent-ink); }
+
+  code, .mono { font-family: var(--mono); font-size: 0.92em; }
+  code {
+    background: var(--hairline);
+    padding: 0.1em 0.4em;
+    border-radius: 4px;
+  }
+
+  header.top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 22px;
+  }
+  header.top h1 {
+    font-size: 1.5rem;
+    margin: 0 0 4px;
+    letter-spacing: -0.01em;
+  }
+  header.top p.sub {
+    margin: 0;
+    color: var(--ink-2);
+    font-size: 0.92rem;
+    max-width: 60ch;
+  }
+  .top-right {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    font-size: 0.82rem;
+    color: var(--ink-muted);
+  }
+  .snapshot-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 5px 12px;
+    box-shadow: var(--shadow);
+    font-size: 0.8rem;
+    color: var(--ink-2);
+  }
+  .snapshot-badge strong { color: var(--ink); font-weight: 600; }
+  .mode-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    border: 1px solid;
+  }
+  .mode-badge.live {
+    background: rgba(52,226,255,0.10);
+    color: var(--accent-ink);
+    border-color: var(--accent);
+    box-shadow: var(--glow);
+  }
+  .mode-badge.snapshot {
+    background: rgba(255,206,84,0.08);
+    color: #ffce54;
+    border-color: #b8862f;
+  }
+  .mode-dot {
+    width: 6px; height: 6px; border-radius: 50%; flex: none;
+    background: currentColor;
+    box-shadow: 0 0 5px 1px currentColor;
+  }
+
+  nav.tabs {
+    display: flex;
+    gap: 4px;
+    border-bottom: 1px solid var(--hairline);
+    margin-bottom: 20px;
+  }
+  nav.tabs button {
+    appearance: none;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: 10px 4px;
+    margin-right: 20px;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--ink-muted);
+    cursor: pointer;
+  }
+  nav.tabs button:hover { color: var(--ink-2); }
+  nav.tabs button.active {
+    color: var(--ink);
+    border-bottom-color: var(--accent);
+  }
+  nav.tabs button:focus-visible, button:focus-visible, [tabindex]:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .stat-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 10px;
+    margin-bottom: 24px;
+  }
+  .stat-tile {
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    box-shadow: var(--shadow);
+    transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+  }
+  .stat-tile:hover { border-color: var(--accent); box-shadow: var(--shadow), var(--glow); transform: translateY(-2px); }
+  .stat-tile .n {
+    font-size: 1.5rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
+  }
+  .stat-tile .l {
+    font-size: 0.76rem;
+    color: var(--ink-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    margin-top: 2px;
+  }
+
+  section.view { display: none; }
+  section.view.active { display: block; }
+
+  h2.section-title {
+    font-size: 1.05rem;
+    margin: 0 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  h2.section-title .count {
+    font-weight: 400;
+    color: var(--ink-muted);
+    font-size: 0.85rem;
+  }
+
+  .empty-state {
+    padding: 28px;
+    text-align: center;
+    color: var(--ink-muted);
+    border: 1px dashed var(--hairline);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+
+  /* Agent cards */
+  .agent-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 14px;
+    margin-bottom: 30px;
+  }
+  .agent-card {
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    box-shadow: var(--shadow);
+    cursor: pointer;
+    text-align: left;
+    font: inherit;
+    color: inherit;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+  }
+  .agent-card:hover { border-color: var(--accent); box-shadow: var(--shadow), var(--glow); transform: translateY(-3px); }
+  /* Unassigned type placeholder: dashed border, no glow, cursor stays
+     default (nothing to drill into) — reads as "nobody's picked this up
+     yet" at a glance, distinct from every card that has real activity. */
+  .agent-card.unassigned {
+    cursor: default;
+    border-style: dashed;
+    opacity: 0.62;
+  }
+  .agent-card.unassigned:hover { transform: none; box-shadow: var(--shadow); border-color: var(--border); }
+  .agent-card.unassigned .name { color: var(--ink-2); font-weight: 600; }
+  .agent-card .name-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .agent-card .name-row .name {
+    flex: 1;
+  }
+  .agent-card .name {
+    font-size: 1.1rem;
+    font-weight: 700;
+  }
+  .agent-card .type-row { display: flex; }
+  .agent-card .chunk-line {
+    font-size: 0.85rem;
+    color: var(--ink-2);
+  }
+  .agent-card .chunk-line code { font-size: 0.85em; }
+  .agent-card .meta-line {
+    font-size: 0.76rem;
+    color: var(--ink-muted);
+  }
+
+  /* Presence indicator: glowing + pulsing when Online, glowing (static)
+     when Standing By (Jarvis's idle-but-ready state), dim/gray when
+     Offline. */
+  .presence-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    flex: none;
+    background: #33434b;
+  }
+  .presence-dot.online {
+    background: var(--accent);
+    box-shadow: 0 0 6px 2px var(--accent);
+    animation: hud-pulse 1.7s ease-in-out infinite;
+  }
+  .presence-dot.standing-by {
+    background: #ffce54;
+    box-shadow: 0 0 6px 2px #ffce54;
+  }
+  .presence-dot.offline {
+    background: #33434b;
+    box-shadow: none;
+  }
+  @keyframes hud-pulse {
+    0%, 100% { opacity: 1; box-shadow: 0 0 5px 1px var(--accent); }
+    50% { opacity: 0.55; box-shadow: 0 0 12px 5px var(--accent); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .presence-dot.online { animation: none; box-shadow: 0 0 9px 3px var(--accent); opacity: 1; }
+  }
+  .presence-label {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ink-muted);
+  }
+
+  /* Jarvis: the one persistent master identity, not a rotating specialist
+     or architect — visually set apart from the rest of the roster grid. */
+  .agent-card.master {
+    grid-column: 1 / -1;
+    background: linear-gradient(135deg, rgba(52,226,255,0.09), var(--surface-raised) 55%);
+    border-color: var(--accent);
+    box-shadow: var(--shadow), var(--glow);
+    cursor: default;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .agent-card.master .name { font-size: 1.3rem; }
+  .master-tag {
+    font-size: 0.68rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    color: #04141a;
+    background: var(--accent);
+    border-radius: 999px;
+    padding: 3px 10px;
+    box-shadow: var(--glow);
+  }
+  .agent-card.master .master-desc {
+    font-size: 0.85rem;
+    color: var(--ink-2);
+    flex-basis: 100%;
+  }
+
+  /* Badges & pills (shared shape, colors come from data) */
+  .badge, .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid;
+    white-space: nowrap;
+    line-height: 1.5;
+  }
+  .badge .dot, .pill .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: none;
+  }
+  .pill.dashed { border-style: dashed; }
+
+  /* Chunks table */
+  .chunk-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface-raised);
+    box-shadow: var(--shadow);
+  }
+  table.chunks {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.86rem;
+    min-width: 760px;
+  }
+  table.chunks th {
+    text-align: left;
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--ink-muted);
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--hairline);
+    position: sticky;
+    top: 0;
+    background: var(--surface-raised);
+  }
+  table.chunks td {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--hairline);
+    vertical-align: middle;
+  }
+  table.chunks tbody tr {
+    cursor: pointer;
+    transition: transform 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+  }
+  table.chunks tbody tr:hover {
+    background: var(--surface);
+    transform: translateY(-2px);
+    box-shadow: 0 4px 14px rgba(0,0,0,0.45), var(--glow);
+    position: relative;
+    z-index: 1;
+  }
+  table.chunks tbody tr:last-child td { border-bottom: none; }
+  table.chunks tbody tr.is-idle { opacity: 0.72; }
+  table.chunks tbody tr.is-idle td.chunk-id { border-left: 3px dashed var(--ink-muted); }
+  table.chunks tbody tr:not(.is-idle) td.chunk-id { border-left: 3px solid var(--accent); }
+  table.chunks td.chunk-id { font-family: var(--mono); font-size: 0.82rem; padding-left: 11px; }
+  table.chunks td.unassigned { color: var(--ink-muted); font-style: italic; }
+  table.chunks td.tier-cell { font-variant-numeric: tabular-nums; color: var(--ink-2); }
+  table.chunks td.rev-cell { font-variant-numeric: tabular-nums; text-align: center; }
+  table.chunks td.rev-cell.nonzero { color: var(--accent-ink); font-weight: 700; }
+
+  /* Spider-Man's web-shoot overlay: sits above everything, purely
+     decorative, never intercepts clicks. Entirely hidden under reduced
+     motion rather than shortened — see fireWebShot() for why. */
+  .web-shot-layer {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 90;
+  }
+  .web-shot-layer path.strand {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1.4;
+    stroke-linecap: round;
+    filter: drop-shadow(0 0 3px var(--accent));
+  }
+  .web-shot-layer .impact line {
+    stroke: var(--accent);
+    stroke-width: 1.2;
+    stroke-linecap: round;
+    filter: drop-shadow(0 0 2px var(--accent));
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .web-shot-layer { display: none; }
+  }
+
+  /* Modal drill-down */
+  .modal-backdrop {
+    display: flex;
+    position: fixed;
+    inset: 0;
+    background: rgba(11,11,11,0.45);
+    align-items: flex-start;
+    justify-content: center;
+    padding: 5vh 16px;
+    z-index: 50;
+    overflow-y: auto;
+    /* Closed state, expressed as opacity/visibility (not display) so the
+       open/close transition below can actually play. */
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .modal-backdrop.open {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .modal-backdrop {
+      /* Closing: fade out, then flip to hidden only once the fade finishes. */
+      transition: opacity 200ms ease, visibility 0s linear 200ms;
+    }
+    .modal-backdrop.open {
+      /* Opening: become visible immediately, fade in over the same span. */
+      transition: opacity 200ms ease, visibility 0s linear 0s;
+    }
+    .modal-backdrop .modal {
+      transition: transform 200ms ease, opacity 200ms ease;
+      transform: translateY(14px) scale(0.98);
+      opacity: 0;
+    }
+    .modal-backdrop.open .modal {
+      transform: translateY(0) scale(1);
+      opacity: 1;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    /* Instant show/hide: opacity/visibility above still swap, just with
+       no transition timing and no scale/slide motion at all. */
+    .modal-backdrop, .modal-backdrop .modal { transition: none; }
+  }
+  .modal {
+    background: var(--surface-raised);
+    border-radius: 14px;
+    max-width: 720px;
+    width: 100%;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.35);
+    border: 1px solid var(--border);
+  }
+  .modal-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 20px 22px 14px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .modal-head h3 {
+    margin: 0 0 6px;
+    font-size: 1.15rem;
+    font-family: var(--mono);
+  }
+  .modal-head .desc { color: var(--ink-2); font-size: 0.88rem; margin: 0; }
+  .modal-head .meta-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+  }
+  .modal button.close {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--ink-2);
+    border-radius: 8px;
+    width: 30px;
+    height: 30px;
+    font-size: 1rem;
+    cursor: pointer;
+    flex: none;
+  }
+  .modal button.close:hover { color: var(--ink); }
+  .modal-body { padding: 16px 22px 22px; }
+  .modal-body .kv-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px;
+    font-size: 0.82rem;
+    color: var(--ink-2);
+    margin-bottom: 16px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .modal-body .kv-row div span.k {
+    display: block;
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--ink-muted);
+    margin-bottom: 2px;
+  }
+  .modal-body h4 {
+    font-size: 0.85rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--ink-muted);
+    margin: 18px 0 8px;
+  }
+  .modal-body h4:first-of-type { margin-top: 0; }
+  ul.item-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  ul.item-list li {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 0.87rem;
+    padding: 7px 10px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+  }
+  ul.item-list li .pill { margin-top: 1px; flex: none; }
+  ul.item-list li .txt { flex: 1; }
+  ul.donot-list {
+    list-style: disc;
+    margin: 0;
+    padding-left: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 0.86rem;
+    color: var(--ink-2);
+  }
+  .derivation-note {
+    margin-top: 18px;
+    padding: 10px 12px;
+    background: var(--surface);
+    border: 1px dashed var(--hairline);
+    border-radius: 8px;
+    font-size: 0.78rem;
+    color: var(--ink-muted);
+  }
+
+  footer.regen {
+    margin-top: 40px;
+    padding-top: 16px;
+    border-top: 1px solid var(--hairline);
+    font-size: 0.8rem;
+    color: var(--ink-muted);
+  }
+  footer.regen strong { color: var(--ink-2); }
+  footer.regen code { font-size: 0.85em; }
+
+  @media (max-width: 480px) {
+    body { padding: 16px 12px 48px; }
+    header.top { flex-direction: column; }
+    .top-right { align-items: flex-start; }
+  }
+
+  /* ============================================================
+     Animations. Every rule below either lives only inside
+     `(prefers-reduced-motion: no-preference)` — same discipline as the
+     scanline background up top, so under `reduce` it simply never
+     exists — or is paired with an explicit `(prefers-reduced-motion:
+     reduce)` override that snaps straight to the final, static state.
+     ============================================================ */
+
+  /* --- Hover lift (declarations live on .agent-card / .stat-tile /
+     table.chunks tbody tr above): under reduced motion, keep the
+     instant border/glow brighten but drop the transform + transition
+     timing entirely — no movement, no eased snap. --- */
+  @media (prefers-reduced-motion: reduce) {
+    .agent-card, .stat-tile, table.chunks tbody tr {
+      transition: none;
+    }
+    .agent-card:hover, .stat-tile:hover, table.chunks tbody tr:hover {
+      transform: none;
+    }
+  }
+
+  /* --- Boot sequence: stat tiles / agent cards / chunk rows fade + slide
+     in with a stagger, exactly once, on first paint. The `.booting`
+     class is added to each container by JS only for the very first
+     render pass (`hasBooted` in the script) and actively removed on
+     every later pass, so neither the 60s auto-refresh nor the
+     immediate first live-fetch attempt replays it. --- */
+  @media (prefers-reduced-motion: no-preference) {
+    .stat-row.booting .stat-tile,
+    .agent-grid.booting .agent-card,
+    .chunk-table-wrap.booting tbody tr {
+      animation: hud-boot-in 0.45s ease-out both;
+    }
+    .stat-row.booting .stat-tile:nth-child(1) { animation-delay: 0ms; }
+    .stat-row.booting .stat-tile:nth-child(2) { animation-delay: 45ms; }
+    .stat-row.booting .stat-tile:nth-child(3) { animation-delay: 90ms; }
+    .stat-row.booting .stat-tile:nth-child(4) { animation-delay: 135ms; }
+    .stat-row.booting .stat-tile:nth-child(5) { animation-delay: 180ms; }
+    .stat-row.booting .stat-tile:nth-child(n+6) { animation-delay: 225ms; }
+
+    .agent-grid.booting .agent-card:nth-child(1) { animation-delay: 0ms; }
+    .agent-grid.booting .agent-card:nth-child(2) { animation-delay: 45ms; }
+    .agent-grid.booting .agent-card:nth-child(3) { animation-delay: 90ms; }
+    .agent-grid.booting .agent-card:nth-child(4) { animation-delay: 135ms; }
+    .agent-grid.booting .agent-card:nth-child(5) { animation-delay: 180ms; }
+    .agent-grid.booting .agent-card:nth-child(6) { animation-delay: 225ms; }
+    .agent-grid.booting .agent-card:nth-child(7) { animation-delay: 270ms; }
+    .agent-grid.booting .agent-card:nth-child(8) { animation-delay: 315ms; }
+    .agent-grid.booting .agent-card:nth-child(n+9) { animation-delay: 360ms; }
+
+    .chunk-table-wrap.booting tbody tr:nth-child(1) { animation-delay: 0ms; }
+    .chunk-table-wrap.booting tbody tr:nth-child(2) { animation-delay: 40ms; }
+    .chunk-table-wrap.booting tbody tr:nth-child(3) { animation-delay: 80ms; }
+    .chunk-table-wrap.booting tbody tr:nth-child(4) { animation-delay: 120ms; }
+    .chunk-table-wrap.booting tbody tr:nth-child(5) { animation-delay: 160ms; }
+    .chunk-table-wrap.booting tbody tr:nth-child(6) { animation-delay: 200ms; }
+    .chunk-table-wrap.booting tbody tr:nth-child(7) { animation-delay: 240ms; }
+    .chunk-table-wrap.booting tbody tr:nth-child(8) { animation-delay: 280ms; }
+    .chunk-table-wrap.booting tbody tr:nth-child(9) { animation-delay: 320ms; }
+    .chunk-table-wrap.booting tbody tr:nth-child(10) { animation-delay: 360ms; }
+    .chunk-table-wrap.booting tbody tr:nth-child(n+11) { animation-delay: 400ms; }
+  }
+  @keyframes hud-boot-in {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* --- Auto-refresh scan cue: a brief, non-repeating brightness/outline
+     pulse on whichever region just re-rendered with genuinely changed
+     data. JS (`triggerScanCue`) only ever adds `.scan-flash` when a
+     content hash actually differs from the previous render, and removes
+     it again once the animation ends — never a background repeat.
+     Fully absent under reduced motion (JS also short-circuits there). --- */
+  @media (prefers-reduced-motion: no-preference) {
+    .scan-flash { animation: hud-scan-flash 900ms ease-out; }
+  }
+  @keyframes hud-scan-flash {
+    0% { filter: brightness(1.35); outline: 1px solid var(--accent); outline-offset: 3px; }
+    100% { filter: brightness(1); outline: 1px solid transparent; outline-offset: 3px; }
+  }
+
+  /* --- Stat tile value change: a brief scale/glow pulse on a tile whose
+     number actually changed since the last render (`.stat-pulse`, added
+     by `animateStatTiles`); the digits themselves count up/down via a
+     short rAF tween in JS, gated on the same real-change check. Under
+     reduced motion, JS skips both the tween and the pulse outright and
+     just snaps the digits to their new value (see `animateStatTiles`),
+     so this keyframe is unreachable there rather than merely unstyled. --- */
+  @media (prefers-reduced-motion: no-preference) {
+    .stat-tile.stat-pulse { animation: hud-stat-pulse 500ms ease-out; }
+  }
+  @keyframes hud-stat-pulse {
+    0% { box-shadow: var(--shadow); }
+    30% { box-shadow: var(--shadow), var(--glow); transform: scale(1.05); }
+    100% { box-shadow: var(--shadow); transform: scale(1); }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div>
+      <h1>Agent Build Dashboard</h1>
+      <p class="sub">Standalone observer of the multi-agent build system for the Agent Orchestration Platform: who's named what, working on what, and each chunk's real completion state. Not part of the shipped product.</p>
+    </div>
+    <div class="top-right">
+      <span class="mode-badge" id="mode-badge"><span class="mode-dot"></span><span id="mode-badge-text">SNAPSHOT</span></span>
+      <span class="snapshot-badge" id="last-checked-badge">Last checked <strong id="last-checked-time">—</strong></span>
+      <span class="snapshot-badge" id="snapshot-badge">Embedded snapshot baked at <strong id="snapshot-time">—</strong></span>
+    </div>
+  </header>
+
+  <div class="stat-row" id="stat-row"></div>
+
+  <nav class="tabs" role="tablist" aria-label="Dashboard views">
+    <button role="tab" id="tab-btn-overview" class="active" aria-selected="true" aria-controls="view-overview">Overview</button>
+    <button role="tab" id="tab-btn-chunks" aria-selected="false" aria-controls="view-chunks">All Chunks</button>
+  </nav>
+
+  <section class="view active" id="view-overview" role="tabpanel" aria-labelledby="tab-btn-overview">
+    <h2 class="section-title">Team roster <span class="count" id="agent-count"></span></h2>
+    <div class="agent-grid" id="agent-grid"></div>
+  </section>
+
+  <section class="view" id="view-chunks" role="tabpanel" aria-labelledby="tab-btn-chunks">
+    <h2 class="section-title">All chunks <span class="count" id="chunk-count"></span></h2>
+    <div class="chunk-table-wrap">
+      <table class="chunks">
+        <thead>
+          <tr>
+            <th>Chunk</th>
+            <th>Tier</th>
+            <th>Assigned agent</th>
+            <th>Pre-Start</th>
+            <th>Post-Completion</th>
+            <th>Status</th>
+            <th style="text-align:center;">Rev. cycles</th>
+          </tr>
+        </thead>
+        <tbody id="chunk-table-body"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer class="regen">
+    <p><strong>How this data is produced:</strong> the baseline is embedded inline as a JSON blob (see <code>#dashboard-data</code> in this file's source) — read once, at build/regeneration time, from <code>.claude/build-status.md</code>, <code>.claude/agent-roster.json</code>, <code>.claude/skills/master-build-orchestrator/SKILL.md</code>, and every <code>.claude/skills/build-*/SKILL.md</code>. On top of that baseline, this page attempts a same-origin <code>fetch()</code> of the real <code>.claude/agent-roster.json</code> and <code>.claude/build-status.md</code> every 60 seconds and re-renders from that live data when it succeeds (only possible when served over <code>http://</code>); opened directly via <code>file://</code>, the fetch fails under CORS and the page falls back silently to this embedded snapshot on the same interval. The <strong>Live</strong>/<strong>Snapshot</strong> badge above always names whichever path actually ran.</p>
+    <p><strong>To regenerate the embedded snapshot</strong> after the roster or ledger changes: re-read those files and replace the JSON blob's contents with the current values (chunk verdicts, revision-cycle counts, roster entries, and — since only the ledger and roster are live-fetched — each chunk's Deliverables/Definition of Done text copied verbatim from its <code>SKILL.md</code>). The snapshot is what every viewer sees first and what every viewer falls back to; it goes stale the moment the ledger or roster changes again until it's regenerated.</p>
+  </footer>
+
+</div>
+
+<svg class="web-shot-layer" id="web-shot-layer" aria-hidden="true" focusable="false"></svg>
+
+<div class="modal-backdrop" id="modal-backdrop">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-head">
+      <div>
+        <h3 id="modal-title"></h3>
+        <p class="desc" id="modal-desc"></p>
+        <div class="meta-badges" id="modal-badges"></div>
+      </div>
+      <button class="close" id="modal-close" type="button" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body" id="modal-body"></div>
+  </div>
+</div>
+
+<script type="application/json" id="dashboard-data">
+{
+  "meta": {
+    "snapshotAt": "2026-09-18T03:30:00Z",
+    "rosterLastUpdated": "2026-09-18T03:30:00Z",
+    "sources": [
+      ".claude/build-status.md",
+      ".claude/agent-roster.json",
+      ".claude/skills/master-build-orchestrator/SKILL.md",
+      "all 17 .claude/skills/build-*/SKILL.md files (16 platform chunks + this dashboard chunk)"
+    ]
+  },
+  "agentTypes": [
+    { "slug": "architect", "label": "Architect" },
+    { "slug": "manager", "label": "Manager" },
+    { "slug": "ui-ux-ax-agent", "label": "UI/UX/AX" },
+    { "slug": "middleware-api-agent", "label": "Middleware-API" },
+    { "slug": "security-agent", "label": "Security" },
+    { "slug": "data-engineer-agent", "label": "Data Engineer" },
+    { "slug": "devops-agent", "label": "DevOps" },
+    { "slug": "observability-monitoring-agent", "label": "Observability" },
+    { "slug": "qa-test-engineer-agent", "label": "QA" },
+    { "slug": "team-member", "label": "Team Member" }
+  ],
+  "roster": [
+    { "name": "Jarvis", "type": "manager", "chunk": null, "status": "Standing By", "presence": "Standing By", "startedAt": null },
+    { "name": "Vision", "type": "architect", "chunk": "build-agent-dashboard", "status": "Completed", "presence": "Offline", "startedAt": "2026-09-18T02:00:00Z" },
+    { "name": "Spider-Man", "type": "ui-ux-ax-agent", "chunk": "build-agent-dashboard", "status": "Completed", "presence": "Offline", "startedAt": "2026-09-18T02:05:00Z" }
+  ],
+  "chunks": [
+    {
+      "id": "build-walking-skeleton",
+      "tier": "0",
+      "description": "Tier 0 — one thin vertical slice through the whole platform, built before any component is built in full, to validate the architecture's seams.",
+      "dependsOn": "nothing",
+      "blocks": "every other chunk",
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "A single hardcoded or Studio-authored workflow graph with at least one real action node and one terminal node",
+        "A minimal Workflow Registry (can be a stub service, but the graph document format must match `WorkflowVersions.GraphDocument`'s real schema)",
+        "A minimal Web API endpoint that starts a Durable Task Framework orchestration for that graph",
+        "A Runner hosting a real DTF `TaskHubWorker` against a real SQL Server instance (local/dev), interpreting the graph generically (not a hardcoded C# method for this one workflow — that would defeat the point)",
+        "One real `IToolConnector` implementation actually invoked mid-run",
+        "A way to observe the run reach `Completed` (even a raw SQL query against `RunHistory` is enough for this tier)"
+      ],
+      "definitionOfDone": [
+        "The run survives a Runner process restart mid-execution and resumes from its last checkpoint (this is the single most important thing this tier proves)",
+        "The graph interpreter is generic — adding a second node type doesn't require touching the orchestrator function's core loop",
+        "Every assumption in `component-technical-specification.md` §7 (no I/O in the orchestrator body, activity-level idempotency) is verified against working code, not just asserted in the doc",
+        "A short written note listing anything the specs got wrong or had to change to make this work — feed this back into the relevant chunk `SKILL.md` before Tier 1 starts"
+      ],
+      "doNot": [
+        "Do not build this as a special case you'll throw away — the graph interpreter written here is the seed of `build-agent-runner-executor`",
+        "Do not add the other 13 components \"while you're in there\" — if it's not on the path above, it's out of scope for this chunk"
+      ]
+    },
+    {
+      "id": "build-data-model-migrations",
+      "tier": "1",
+      "description": "Tier 1 — turn the normalized schema in data-model-specification.md into real, versioned EF Core / SQL migrations across all nine schemas.",
+      "dependsOn": "Tier 0 sign-off",
+      "blocks": "every Tier 2 chunk (all of them read or write this schema)",
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "One migration (or migration set) per schema, applied in dependency order (`ref` and `tenancy` first, since nearly everything else FKs into them)",
+        "`ref.*` lookup tables seeded exactly as specified (§4.0), including the `IsTerminal`/`IsImmutable` flags",
+        "The `WorkflowVersions` immutability trigger (§6) implemented and included in the migration",
+        "Database role grants applied per §6: `UPDATE`/`DELETE` explicitly denied on `security.CredentialAuditLog` and `registry.PromotionHistory` for the application role",
+        "A seed/fixture script for local development (a dev tenant, a dev user, a handful of `ConnectorRegistry` rows) — this is what `build-walking-skeleton` and every Tier 2 chunk's local dev loop will run against"
+      ],
+      "definitionOfDone": [
+        "Migration runs clean against an empty database and is idempotent (re-running it is a no-op, not an error)",
+        "Every FK in §4 is present and enforced — spot-check against the ER diagrams in the `.html`, they should draw nothing the migration doesn't also create",
+        "The immutability trigger is tested: an `UPDATE` to `GraphDocument` on a `Promoted` version fails; on a `Draft` version succeeds",
+        "The denied-grants test is real: connecting as the application role and attempting `UPDATE`/`DELETE` on `CredentialAuditLog` fails with a permissions error, not just \"nobody does this in the code\"",
+        "Migration tested against a populated (not empty) database before being called done, per the checklist in `data-model-specification.md` §7"
+      ],
+      "doNot": [
+        "Do not add columns or tables not in the spec without updating `data-model-specification.md` first — this file is the source of truth other chunks are coding against; drift here breaks them silently",
+        "Do not skip the `ref.*` seed data \"for now\" — several Tier 2 chunks (Registry, Runner) have FK dependencies on it from day one"
+      ]
+    },
+    {
+      "id": "build-multitenancy-library",
+      "tier": "1",
+      "description": "Tier 1 — the shared cross-cutting library every service references for tenant resolution and data isolation.",
+      "dependsOn": "Tier 0 sign-off",
+      "blocks": "every Tier 2 service (each one wires this in at startup)",
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "`ITenantContextAccessor` and its middleware-populated implementation",
+        "At least the claim-based `ITenantResolutionStrategy`; leave the pipeline open for subdomain/header strategies per the OCP note in the spec",
+        "`TenantQueryFilterExtensions.ApplyTenantFilters` — an EF Core `ModelBuilder` extension any service's `DbContext` calls in one line",
+        "A startup-time check that fails fast if any entity implementing `IHasTenant` doesn't have the filter applied — this is what makes the isolation guarantee enforceable, not just documented",
+        "Quota-check helpers reading `tenancy.TenantQuotas` (active-run count, daily token count, credential-lease rate)"
+      ],
+      "definitionOfDone": [
+        "Resolution strategy order is fixed and documented in the package's own README, not left implicit",
+        "A request that resolves to no tenant is rejected outright — no default-tenant fallback exists anywhere in this library",
+        "Isolation test (per `component-technical-specification.md` §12 Testing checklist): seed two tenants' data against a real `DbContext` using this library, query as tenant A, assert zero rows from tenant B come back — run this against every entity implementing `IHasTenant`, not a sample",
+        "`IgnoreQueryFilters()` usage is grep-able platform-wide (this library should make that pattern easy to search for, e.g. by convention or a Roslyn analyzer if time allows)"
+      ],
+      "doNot": [
+        "Do not let this become a service with its own database calls beyond reading `tenancy.*` — it's a library other services host, not something they call over the network",
+        "Do not hardcode a resolution strategy order that a consuming service can silently override per-request"
+      ]
+    },
+    {
+      "id": "build-observability-library",
+      "tier": "1",
+      "description": "Tier 1 — shared OpenTelemetry instrumentation plus the LLM-specific span emitter every service and the Gateway wire in.",
+      "dependsOn": "Tier 0 sign-off",
+      "blocks": "`build-llm-gateway` directly (it emits LLM spans through this); every other Tier 2 service indirectly (correlated tracing)",
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "`ITraceEnricher.EnrichCurrentTrace` — attaches `RunId`/`TenantId`/`WorkflowVersionId` as OTel baggage at a run's true entry point",
+        "`ILlmSpanEmitter.EmitLlmCallSpan` — OpenInference-shaped span with token counts, latency, cost, and redacted content only",
+        "At least one `ITelemetryExporter` implementation wired up (App Insights or Grafana/Tempo for general traces) plus a second, swappable one for LLM spans (Arize or Phoenix — pick per the open decision, don't block on it, make the exporter swappable via config)",
+        "Fire-and-forget export semantics: an exporter failure must never propagate as an exception to the caller"
+      ],
+      "definitionOfDone": [
+        "Correlation test: a fake end-to-end call produces the same `RunId` in a log line, a general trace span, and an LLM span",
+        "Exporter-failure test: a fake exporter that always throws does not fail the calling node's execution",
+        "Sampling policy defined and documented: always keep error traces regardless of sample rate",
+        "LLM span content passes through the same redaction filter the Gateway applies outbound — verify this is actually shared code, not a second implementation that can drift"
+      ],
+      "doNot": [
+        "Do not hardcode Arize as the only exporter — the tenant data-residency question from the blueprint's \"Two open questions\" section is still unresolved; this library's job is to make the exporter swappable, not to resolve that question itself",
+        "Do not instrument LLM calls anywhere except inside the Gateway — that placement decision is deliberate (see `build-llm-gateway`) and this library shouldn't make it easy to bypass by exposing `ILlmSpanEmitter` to arbitrary callers"
+      ]
+    },
+    {
+      "id": "build-devops-infrastructure",
+      "tier": "1",
+      "description": "Tier 1 — CI/CD pipelines, infrastructure as code, containerization, and the local dev environment every other chunk builds and tests against.",
+      "dependsOn": "Tier 0 sign-off",
+      "blocks": "nothing functionally, but every Tier 2+ chunk needs this to actually build, test, and deploy — treat it as practically foundational even though nothing has a hard code dependency on it",
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "CI pipeline (build, unit test, container image, push) for each of the 14 components' deployables",
+        "CD pipeline per environment (Dev/Staging/Prod) to OCP namespaces, with a Prod approval gate",
+        "IaC (Bicep or Terraform — pick one, standardize) for OCP namespaces, SQL Server, Vault, and the network policy isolating the Credential Broker's segment from the Web API's public ingress",
+        "Local dev stack (docker-compose or equivalent): SQL Server, a Vault dev server, and a seed-script hook running `build-data-model-migrations`'s dev fixture"
+      ],
+      "definitionOfDone": [
+        "A new engineer can clone the repo and have the walking-skeleton's dependencies running locally in a documented, small number of steps",
+        "The Credential Broker network isolation is verified with an actual connectivity test that fails from the wrong network segment — not just described in a YAML comment",
+        "A failing test stops deployment; it doesn't just get reported",
+        "Pipeline-owned secrets (registry credentials, cloud auth) live in the CI platform's own secret store, never in a committed file"
+      ],
+      "doNot": [
+        "Do not implement any component's application/business logic to \"make the pipeline pass\" — a failing CI run is feedback for that component's owning chunk",
+        "Do not provision for a tooling decision that's still open (message bus, identity provider, object store) — provision for the stated current default (no message bus; direct DTF client dispatch) and leave the others as explicit open items in your completion report"
+      ]
+    },
+    {
+      "id": "build-workflow-registry",
+      "tier": "2",
+      "description": "Tier 2 — versioned workflow graph storage, environment promotion, and triggers/scheduling.",
+      "dependsOn": "build-data-model-migrations, build-multitenancy-library",
+      "blocks": "build-web-api-gateway, build-agent-runner-executor (both read promoted graphs from here)",
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "`IWorkflowDefinitionStore.SaveDraftAsync` / `GetPromotedGraphAsync`, including the content-hash no-op check and server-side structural graph validation (never trust client-side validation alone)",
+        "`IPromotionService.PromoteAsync` / `RollbackAsync`, with maker-checker enforced server-side",
+        "At least the cron and webhook `ITrigger` implementations; design the interface so file-arrival and queue-message triggers slot in later without touching the scheduler loop",
+        "The scheduler loop itself, polymorphic over registered `ITrigger` instances"
+      ],
+      "definitionOfDone": [
+        "A promoted version's `GraphDocument` cannot be mutated through this service's API (the DB trigger from `build-data-model-migrations` is the backstop, not the primary guard — this service must refuse the request itself, first)",
+        "Promotion requires a different user than the version's author, configurable per tenant policy",
+        "Rollback is a first-class API call, not \"re-promote an old version by hand\"",
+        "Trigger evaluation is idempotent — a scheduler restart re-firing a cron trigger must not double-start a run (test this explicitly)",
+        "Every `ITrigger` implementation is unit-tested in isolation with a fake `TriggerContext`, per the component spec's testing checklist"
+      ],
+      "doNot": [
+        "Do not let Studio or the Web API write directly to `registry.*` tables — they call this service's API",
+        "Do not accept a webhook trigger's payload without authenticating the caller first (shared secret or mTLS)"
+      ]
+    },
+    {
+      "id": "build-credential-broker",
+      "tier": "2",
+      "description": "Tier 2 — the narrowly-scoped policy layer in front of Vault/CyberArk that issues and revokes short-lived, run-scoped credentials.",
+      "dependsOn": "build-data-model-migrations, build-multitenancy-library",
+      "blocks": "build-agent-runtime (calls this for every session), build-agent-runner-executor (indirectly, via Runtime)",
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "`IPolicyEvaluator.EvaluateAsync` — checks the run is actually `Running` (query `execution.RunHistory`, never trust the caller's self-reported state), checks the requested scope against `registry.CredentialScopeDeclarations` for that run's workflow version, checks the tenant's `TenantQuotas.MaxCredentialLeasesPerHour`",
+        "One `ISecretBackend` adapter (Vault or CyberArk, per whichever the org already runs) issuing short-TTL dynamic secrets",
+        "`ICredentialBroker.RequestAsync` / `RevokeAsync` composing the above, with an audit log write (`security.CredentialAuditLog`) before the response returns to the caller — not asynchronously after",
+        "Deployment config enforcing network isolation from the Web API's ingress path"
+      ],
+      "definitionOfDone": [
+        "A `Deny` decision never issues a credential regardless of caller retries — test this explicitly, including a retry-storm scenario",
+        "Every issuance and revocation has a corresponding audit row before the caller sees a response",
+        "Policy evaluation runs even for callers on the trusted internal network — no network-location shortcut exists in the code path",
+        "Chaos test per the component spec: kill the Broker process immediately after issuance, before the caller's session opens — confirm the backend's own TTL still expires the credential without the Broker's help",
+        "TTL defaults to the shortest value covering a typical session, with a hard maximum enforced regardless of what a caller requests"
+      ],
+      "doNot": [
+        "Do not deploy this in the same process or network segment as `build-web-api-gateway` — that placement was explicitly rejected in the blueprint for blast-radius reasons",
+        "Do not let application code call the Vault/CyberArk SDK directly anywhere outside this service's `ISecretBackend` adapter"
+      ]
+    },
+    {
+      "id": "build-llm-gateway",
+      "tier": "2",
+      "description": "Tier 2 — the single choke point every LLM call passes through: provider routing, rate limiting, redaction, cost accounting, telemetry.",
+      "dependsOn": "build-observability-library (emits spans through it), build-multitenancy-library (per-tenant routing/budget)",
+      "blocks": "build-agent-harness (its only path to a model), build-agent-runner-executor (transitively)",
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "At least one real `ILlmProviderClient` adapter (whichever provider is the org's primary) plus the interface shape proven to support a second provider without changing calling code",
+        "`IModelRoutingPolicy.ResolveAsync` — per-tenant routing table, cheap-model-for-simple-nodes / frontier-model-for-reasoning-nodes policy, circuit-breaker-aware fallback",
+        "`IRateLimiter` — per-provider token-bucket limits with queued backoff, not immediate failure, up to a configured max wait",
+        "`IRedactionFilter` run on the outbound prompt before the network call, and again on what gets recorded in the emitted span",
+        "Per-run and per-tenant token budget enforcement against `tenancy.TenantQuotas`, writing to `observability.CostLedger` after every call"
+      ],
+      "definitionOfDone": [
+        "Fallback chain tested by simulating a primary-provider outage and asserting the secondary is used",
+        "Redaction filter tested against a fixture list of known-sensitive field patterns, and proven to run before the outbound call (not just before logging)",
+        "Provider API keys are fetched via the Credential Broker or Vault directly — never in appsettings or an environment variable committed anywhere",
+        "A run's token budget being exceeded produces a result the caller can halt gracefully on, not a raw exception"
+      ],
+      "doNot": [
+        "Do not let `build-agent-harness` or any node executor reference a provider SDK type directly — if that happens, this Gateway has been bypassed and the redaction/budget/telemetry guarantees are void for that path",
+        "Do not couple the redaction policy's implementation to any one exporter — `build-observability-library` needs the same filter, not a second copy of it"
+      ]
+    },
+    {
+      "id": "build-agent-toolkit",
+      "tier": "2",
+      "description": "Tier 2 — the connector abstraction over web, thick-client, mainframe, database, and API targets.",
+      "dependsOn": "build-multitenancy-library",
+      "blocks": "build-agent-harness, build-agent-runner-executor (both invoke connectors through this)",
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "`IToolConnector` base lifecycle (`ConnectAsync`/`InvokeAsync`/`DisconnectAsync`) plus at least one real implementation",
+        "Output trimming/summarization inside the connector, before results reach the Harness's context — do not defer this to the Harness",
+        "`connectors.ConnectorRegistry` / `ConnectorCapabilities` rows registered for each implemented connector, matching what Studio's node palette will read",
+        "A simulation-mode fake for every real connector, for Studio's dry-run feature and for other chunks' tests"
+      ],
+      "definitionOfDone": [
+        "Every connector reads its session from `ISessionHandle` (provided by `build-agent-runtime`) rather than opening a parallel out-of-band connection with its own credentials",
+        "Error classification (Transient / TargetRejected / Timeout) is correct and tested — this is what the orchestrator's retry policy depends on",
+        "Contract test suite exists that any new connector must pass before being registered (lifecycle compliance, error classification)",
+        "No connector logs raw captured screen content or API payloads at a production-enabled verbosity level"
+      ],
+      "doNot": [
+        "Do not have a connector manage its own credentials — it receives a session from Runtime; if a connector needs a new kind of credential, that's a change to `build-credential-broker`'s scope declarations, not a workaround here",
+        "Do not build all four target types before the first one has a passing contract-test suite — validate the lifecycle contract once, cheaply, before repeating it three more times"
+      ]
+    },
+    {
+      "id": "build-approvals-hitl",
+      "tier": "2",
+      "description": "Tier 2 — the human-approval task lifecycle that pauses and resumes a waiting workflow orchestration.",
+      "dependsOn": "build-data-model-migrations, build-multitenancy-library",
+      "blocks": "build-web-api-gateway (Console's task inbox calls through it), build-agent-runner-executor (its `WaitForExternalEvent` resolution comes from here)",
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "`IApprovalTaskService.CreateAsync` — resolves assignees, fans out through every configured `INotificationChannel`, never blocking task creation on a notification failure",
+        "`IApprovalTaskService.ResolveAsync` implemented as a **conditional database update** (`WHERE Status = 'Pending'`), not read-then-write, so a double-resolve race affects zero rows on the second caller",
+        "At least one real `INotificationChannel` (email or Teams)",
+        "SLA monitor sweep writing `SlaEscalations` on breach, cancelling pending escalation notifications on resolution"
+      ],
+      "definitionOfDone": [
+        "Concurrency test: two simultaneous `ResolveAsync` calls on the same task — exactly one succeeds, the other gets `TaskAlreadyResolvedException`",
+        "SLA monitor tested with a fake clock, not real elapsed time",
+        "Only a task's resolved assignee (or an explicit override role) can resolve it — enforced against the stored assignee record server-side",
+        "Resolution correctly raises the external event that a real paused Durable Task Framework orchestration is waiting on (validate this against `build-agent-runner-executor`'s orchestrator once that chunk exists — flag it as an integration test, not just a unit test)"
+      ],
+      "doNot": [
+        "Do not implement `ResolveAsync` as a read-then-write — that reintroduces the exact race this design is meant to close at the database level",
+        "Do not reference the DTF client SDK directly in this service — go through `IWorkflowEventPublisher`"
+      ]
+    },
+    {
+      "id": "build-agent-harness",
+      "tier": "2",
+      "description": "Tier 2 — the per-node reasoning loop, assemble → call → parse → invoke, plus context-window management.",
+      "dependsOn": "interfaces from build-llm-gateway (ILlmClient) and build-agent-toolkit (IToolInvoker)",
+      "blocks": "build-agent-runner-executor (every action/reasoning node calls into this)",
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "`IAgentHarness.RunTurnAsync` — the full assemble/call/parse/invoke/loop cycle described in the spec's Steps",
+        "`IPromptAssembler` — stable content (system instructions, tool schemas, knowledge) ordered before volatile content (recent tool output), for Gateway-side prompt-cache hits",
+        "`IContextCompactor` — sliding-window or summarization-based reduction that never drops turns flagged as \"pinned\" (e.g., original task instructions)",
+        "`IToolCallParser` decoupled from any one provider's function-calling schema shape"
+      ],
+      "definitionOfDone": [
+        "Token budget is checked before every LLM call, not reacted to after a failure response",
+        "Max-tool-call-iteration ceiling is enforced and tested with a fake `ILlmClient` returning a runaway scripted tool-call sequence",
+        "Compaction tested against a fixed transcript fixture for information loss — pinned instructions must survive every compaction pass",
+        "The harness's internal tool-call loop (an agent reasoning about what to do next) is clearly distinguished in code and tests from the workflow graph's loop-back edges (a different mechanism, per the walking-skeleton's sample workflow) — do not conflate the two"
+      ],
+      "doNot": [
+        "Do not give this component a direct provider SDK reference — it calls `ILlmClient`, which the Gateway implements",
+        "Do not let this component invoke a connector directly — it calls `IToolInvoker`, which the Toolkit implements"
+      ]
+    },
+    {
+      "id": "build-agent-runtime",
+      "tier": "2",
+      "description": "Tier 2 — session bootstrap on a target system (mainframe, thick client, server), credential checkout, session recording.",
+      "dependsOn": "interface from build-credential-broker (ICredentialBrokerClient)",
+      "blocks": "build-agent-toolkit's connectors (they read the session this produces), build-agent-runner-executor",
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "`ISessionProvider.OpenAsync` — checks out a credential from the Broker scoped to this specific `RunId` and target type, establishes the protocol-specific connection, starts session recording if the target's policy requires it",
+        "`ISessionProvider.CloseAsync` — closes the connection and revokes the credential lease, in that order, always run via `try/finally` or equivalent even when the caller's execution faults",
+        "A per-target-system session-capacity governor (a semaphore, not an assumption of infinite scale) — this was flagged in the blueprint's scalability notes as the platform's real bottleneck, not compute",
+        "At least one real `ISessionProvider` implementation (match whatever `build-agent-toolkit` implements first)"
+      ],
+      "definitionOfDone": [
+        "`SessionCapacityExceededException` causes the caller to queue and retry, never fail the run outright",
+        "Fault-injection test: `OpenAsync` succeeds but the process crashes before `CloseAsync` — confirm the credential is still revoked via the Broker's own TTL expiry as a backstop, not this component's cleanup logic",
+        "Session recording starts before any command is issued on the target, never after",
+        "A session can never outlive its credential lease — verify this is enforced, not just documented"
+      ],
+      "doNot": [
+        "Do not call the Vault/CyberArk SDK directly — go through `ICredentialBrokerClient`",
+        "Do not let a connector (Toolkit) open its own out-of-band connection alongside the one this component establishes — one session per run per target, full stop"
+      ]
+    },
+    {
+      "id": "build-web-api-gateway",
+      "tier": "2",
+      "description": "Tier 2 — the authenticated HTTP entry point for Console and Studio; enforces authn/authz/tenant scoping and delegates everything else.",
+      "dependsOn": "interfaces from build-workflow-registry, build-approvals-hitl; build-multitenancy-library",
+      "blocks": "build-console-ui, build-agent-studio-ui (both consume this API's contract)",
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "`IWorkflowRunService.StartRunAsync` / `GetRunAsync`, tenant ID always resolved server-side from claims, never from the request body",
+        "OpenAPI spec published from day one — this is the contract `build-console-ui` and `build-agent-studio-ui` build against, so publish it even before every endpoint is fully implemented",
+        "`Idempotency-Key` handling on every write endpoint",
+        "Health endpoint checking real dependencies (DB, Registry reachability), not just process liveness",
+        "Policy-based authorization per endpoint, wired to whichever identity provider is chosen"
+      ],
+      "definitionOfDone": [
+        "API versioned from day one (`/api/v1/...`)",
+        "Contract tests verify actual responses match the published OpenAPI spec — this is what keeps `build-console-ui`/`build-agent-studio-ui` from drifting silently",
+        "Controller tests use a fake `IWorkflowRunService`; a separate integration test suite hits a real test database and a real (or emulated) DTF task hub",
+        "Input validation rejects malformed payloads before they reach any application service"
+      ],
+      "doNot": [
+        "Do not put workflow business logic in a controller — it calls `IWorkflowRunService`",
+        "Do not add a message bus to this chunk's dispatch path unless a concrete second consumer requiring pub/sub fan-out has actually been identified — see the scope note above",
+        "Do not host the Credential Broker in this same process or network segment"
+      ]
+    },
+    {
+      "id": "build-agent-runner-executor",
+      "tier": "2.5",
+      "description": "Tier 2.5 — the integration point. Interprets a workflow graph as a real Durable Task Framework orchestration, calling Harness, Toolkit, and Runtime for real.",
+      "dependsOn": "build-workflow-registry, build-agent-harness, build-agent-toolkit, build-agent-runtime substantially done, not just interface-stubbed — this is where their real implementations meet for the first time since build-walking-skeleton",
+      "blocks": "nothing downstream in the dependency graph, but every end-to-end test from here on runs through this component",
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "`IWorkflowOrchestrator.RunAsync` — zero direct I/O or non-determinism in the orchestrator function body, full stop; anything side-effecting happens inside an `INodeExecutor` invoked as a DTF activity",
+        "`INodeExecutor` implementations for every node type in the sample workflow (`platform-flow-atlas.html` §02): an action node (calls Harness or Toolkit), a decision node, and the human-approval node (`context.WaitForExternalEvent`, resolved by `build-approvals-hitl`)",
+        "`INodeExecutorRegistry` — adding a node type never requires touching the interpreter's core loop",
+        "Hard iteration ceiling enforced independent of any graph-authored exit condition",
+        "Orchestrator versioning strategy: new logic ships under a new version identifier; in-flight runs finish on the old version"
+      ],
+      "definitionOfDone": [
+        "Replay test: serialize a partial orchestration history, restart the host process, confirm it resumes correctly — this is the most important test in the whole platform and should be run against every node type, not just one",
+        "Every `INodeExecutor` is idempotent, or explicitly documents why it's safe not to be",
+        "`NodeContext` never carries a raw credential — only a reference the executor exchanges via the Broker at the moment of use",
+        "The end-to-end walking-skeleton scenario now passes against the real Harness/Toolkit/Runtime, not the Tier 0 stand-ins — this is the proof that Tier 2 actually integrates"
+      ],
+      "doNot": [
+        "Do not put non-deterministic calls (`DateTime.Now`, unseeded randomness, direct I/O) inline in the orchestrator function body — this is the single easiest way to corrupt production replay",
+        "Do not special-case the human-approval node's wait mechanism outside the same `INodeExecutor` contract every other node type uses"
+      ]
+    },
+    {
+      "id": "build-console-ui",
+      "tier": "3",
+      "description": "Tier 3 — the authenticated React console for viewing runs and resolving approval tasks.",
+      "dependsOn": "build-web-api-gateway's published OpenAPI contract (a stub/mock server generated from it is enough to start — don't wait for every endpoint to be fully implemented)",
+      "blocks": "nothing",
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "`IWorkflowRunReadClient` / `IApprovalClient` implementations against the real (or mocked, early on) Web API",
+        "Run list/detail views, with the detail view replaying the DTF-history-derived timeline once `build-agent-runner-executor` exposes it",
+        "Task inbox: list pending approvals, resolve with optimistic UI reconciled against the 409-already-resolved race",
+        "`TenantContext` resolved once at session start, threaded via React context"
+      ],
+      "definitionOfDone": [
+        "Component tests mock the client interfaces, never the network layer directly",
+        "E2E test covers the double-resolve race (two tabs resolving the same approval task)",
+        "Tokens stored in memory or an HttpOnly cookie, never `localStorage`",
+        "Every write action re-validates server-side; no client-side check is ever the actual authority"
+      ],
+      "doNot": [
+        "Do not implement any workflow-graph editing here — that's `build-agent-studio-ui`",
+        "Do not hand-roll a second tenant-resolution mechanism — read whatever `build-web-api-gateway` exposes about the current session's tenant"
+      ]
+    },
+    {
+      "id": "build-agent-studio-ui",
+      "tier": "3",
+      "description": "Tier 3 — the visual graph builder for authoring, validating, and dry-running a workflow before it's submitted for promotion.",
+      "dependsOn": "build-web-api-gateway's published OpenAPI contract (a stub/mock server is enough to start); build-agent-toolkit's simulation-mode fakes (for dry-run) once available",
+      "blocks": "nothing",
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "`INodeTypeDefinition` registry, seeded from `connectors.ConnectorRegistry`/`ConnectorCapabilities` (via the Web API) so the palette reflects what `build-agent-toolkit` actually implements",
+        "`IGraphValidator` — structural checks per the spec's Steps: reachability from Start, at least one terminal node, every cycle has an exit condition, delegated node-level checks",
+        "Simulation/dry-run mode executing against `build-agent-toolkit`'s fakes, never real connectors",
+        "Publish flow calling `build-workflow-registry`'s save-draft API, disabled until validation returns zero blocking issues"
+      ],
+      "definitionOfDone": [
+        "Golden-file tests: a fixed set of sample graphs with known validation outcomes (valid, unreachable node, exit-less cycle), regression-tested on every validator change",
+        "The sample workflow from `platform-flow-atlas.html` §02 can be authored, validated, and dry-run in this tool exactly as diagrammed",
+        "Undo/redo operates on the graph document model, not DOM state",
+        "New node types are added via the registry, never a switch statement in the canvas engine"
+      ],
+      "doNot": [
+        "Do not let this tool call `build-agent-toolkit`'s real connectors during simulation — real credentials and real target systems are never touched from a dry-run",
+        "Do not defer loop-exit-condition validation to runtime — it's a publish-time gate here"
+      ]
+    },
+    {
+      "id": "build-agent-dashboard",
+      "tier": "Utility",
+      "description": "Utility chunk, outside the platform's Tier 0-3 build — a standalone HTML dashboard visualizing the multi-agent build system itself, who's named what, working on what, and each chunk's completed/in-progress/pending breakdown.",
+      "dependsOn": ".claude/build-status.md and .claude/agent-roster.json existing as data sources",
+      "blocks": "nothing",
+      "preStart": "Approved",
+      "postCompletion": "Approved",
+      "revisionCycles": 1,
+      "notes": "Observes the build system itself; not part of Tier 0-3. Pre-start reviewed by Architect Vision (this chunk's Architect identity was renamed to the current Marvel-naming convention): dependencies (build-status.md, agent-roster.json) exist, no scope collision, no Tier 0-3 spec drift applicable. Dispatched to ui-ux-ax-agent Spider-Man (likewise renamed to the current convention). Revision cycle 1: reactivated for a user-requested Needs-Revision pass (Marvel-named presence cards, 60s live-fetch-with-fallback auto-refresh, holographic HUD theme); re-approved after Vision re-verified all Definition of Done items directly.",
+      "assignedAgent": "Spider-Man",
+      "deliverables": [
+        "Overview: every agent in the roster — including `Offline` ones, not just active ones — shown as a named card: assigned name, a type badge (Architect / Manager / UI-UX-AX / Middleware-API / Security / Data Engineer / DevOps / Observability / QA / generic Team Member) with a distinct, consistent color per type, current/last chunk, and a presence indicator (a glowing dot for Online/Standing By, a dim/gray dot for Offline). Jarvis's card reads distinctly as the master agent, not just another entry in the list.",
+        "All chunks view: every chunk from the ledger, including unassigned ones, so \"nothing is happening here yet\" is as visible as \"this is in progress\"",
+        "Drill-down: selecting an agent or a chunk shows that chunk's Deliverables and Definition of Done items, each marked Completed / In Progress / Pending, plus revision-cycle count if any",
+        "A visible \"snapshot as of\" timestamp plus a short note on how to regenerate the embedded data after the roster/ledger changes",
+        "Auto-refresh: every 60 seconds, attempt a live `fetch()` of `.claude/agent-roster.json` and `.claude/build-status.md` (relative to this file's own location) and re-render from that data on success; fall back silently to the embedded snapshot on failure and keep re-rendering from it on the same interval. A small, honest \"Live\" / \"Snapshot\" indicator reflects whichever path actually executed (never hardcoded), alongside a \"last checked\" timestamp that updates every cycle regardless of mode.",
+        "Holographic HUD theme: a single deliberate dark theme referencing the Tony Stark / Jarvis holographic-display aesthetic — near-black background, glowing cyan/electric-blue accents, thin glowing (box-shadow, not heavy neon border) borders, a monospace typeface for headers and data, a subtle background grid/scanline texture, and a gentle pulse on Online presence dots that becomes a static glow under `prefers-reduced-motion: reduce`."
+      ],
+      "definitionOfDone": [
+        "Opens correctly via a plain double-click / `file://` path: the live fetch fails silently under `file://`'s CORS restrictions and the page falls back to the embedded snapshot without ever throwing an uncaught error",
+        "The fetch-then-fallback logic is real: both the live-render path and the snapshot-render path are reachable code, not a stub, and the Live/Snapshot indicator reports whichever one actually ran",
+        "The 60-second refresh is actually wired via `setInterval` (~60000ms), covering both the fetch attempt and the \"last checked\" timestamp",
+        "Every agent type has a distinct, consistent badge color",
+        "Drill-down content is copied from the real Deliverables/Definition of Done text in each chunk's `SKILL.md`, not paraphrased or invented",
+        "An unassigned/not-started chunk is visually and immediately distinguishable from an in-progress, completed, or blocked one",
+        "`prefers-reduced-motion: reduce` is respected — the Online pulse becomes a static glow, not just a slower animation",
+        "No external network or CDN dependency of any kind besides the same-origin `fetch()` calls to the roster/status files"
+      ],
+      "doNot": [
+        "Do not build this into the platform's own Console UI — it's a separate, standalone tool for observing the build process, not a feature of the shipped product",
+        "Do not fabricate agent activity that hasn't actually happened — show unassigned chunks as unassigned",
+        "Do not claim \"Live\" mode when the live fetch actually failed and the page is rendering from the embedded snapshot",
+        "Do not ship a light-theme variant for this HUD look — it's a deliberate single dark theme by design"
+      ]
+    }
+  ]
+}
+</script>
+
+<script>
+(function () {
+  "use strict";
+
+  var SNAPSHOT = JSON.parse(document.getElementById('dashboard-data').textContent);
+  var DATA = SNAPSHOT;
+  var dataMode = 'snapshot'; // 'live' | 'snapshot' — always reflects which path actually rendered
+  var lastCheckedAt = null;
+
+  // ---- Animation state (see the "Animations" CSS section). None of this
+  // touches fetch-then-fallback correctness or the Live/Snapshot verdict
+  // above — it only observes DATA/renderAll to gate purely-visual cues. ----
+  var hasBooted = false; // flips true right after the very first renderAll() call
+  var lastDataSig = null; // cheap serialization of roster+chunks, for real-change detection
+  var prevStatValues = null; // previous render's stat-tile numbers, keyed by tile key
+  var reduceMotionMQ = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  function prefersReducedMotion() { return !!(reduceMotionMQ && reduceMotionMQ.matches); }
+
+  // Adds `.booting` to a freshly-rendered container only on the very first
+  // render pass, and actively removes it on every later pass — so neither
+  // the 60s auto-refresh nor the immediate first live-fetch attempt (which
+  // fires right after boot) can replay the boot-in stagger.
+  function setBootClass(el) {
+    if (!el) return;
+    if (!hasBooted) el.classList.add('booting');
+    else el.classList.remove('booting');
+  }
+
+  function dataSignature() {
+    return JSON.stringify({ roster: DATA.roster, chunks: DATA.chunks });
+  }
+
+  // Brief, non-repeating highlight on the agent grid / chunk table, fired
+  // only when refreshCycle() actually rendered genuinely different content
+  // than last time (see the `changed` check in refreshCycle below).
+  function triggerScanCue() {
+    if (prefersReducedMotion()) return;
+    [document.getElementById('agent-grid'), document.querySelector('.chunk-table-wrap')].forEach(function (el) {
+      if (!el) return;
+      el.classList.remove('scan-flash');
+      void el.offsetWidth; // force reflow so a rapid re-trigger still restarts the animation
+      el.classList.add('scan-flash');
+      el.addEventListener('animationend', function handler() {
+        el.classList.remove('scan-flash');
+        el.removeEventListener('animationend', handler);
+      });
+    });
+  }
+
+  // Tween a stat tile's displayed number from its old value to its new one.
+  function tweenNumber(el, from, to, duration) {
+    var start = performance.now();
+    function step(now) {
+      var t = Math.min(1, (now - start) / duration);
+      var eased = 1 - Math.pow(1 - t, 3);
+      el.textContent = Math.round(from + (to - from) * eased);
+      if (t < 1) requestAnimationFrame(step);
+      else el.textContent = to;
+    }
+    requestAnimationFrame(step);
+  }
+
+  // Compares this render's stat values against the previous render's and,
+  // for any tile whose number actually changed, tweens the digits and
+  // pulses the tile. Unchanged tiles (the common case, most ticks) are
+  // left completely alone — no animation fires. First render (prevStatValues
+  // still null) never animates, it just records the baseline.
+  function animateStatTiles(entries) {
+    var newValues = {};
+    entries.forEach(function (e) { newValues[e.key] = e.n; });
+    if (prevStatValues) {
+      var reduce = prefersReducedMotion();
+      entries.forEach(function (e) {
+        var old = prevStatValues[e.key];
+        if (old === undefined || old === e.n) return; // unchanged: no animation
+        var tile = document.querySelector('.stat-tile[data-key="' + e.key + '"]');
+        var numEl = tile ? tile.querySelector('.n') : null;
+        if (!numEl) return;
+        if (reduce) {
+          numEl.textContent = e.n; // snap only — no tween, no pulse
+          return;
+        }
+        tweenNumber(numEl, old, e.n, 400);
+        tile.classList.remove('stat-pulse');
+        void tile.offsetWidth;
+        tile.classList.add('stat-pulse');
+        tile.addEventListener('animationend', function handler() {
+          tile.classList.remove('stat-pulse');
+          tile.removeEventListener('animationend', handler);
+        });
+      });
+    }
+    prevStatValues = newValues;
+  }
+
+  // ---- Fixed, distinct-per-type color registry, tuned for the dark HUD
+  // background (badges always carry the type label as text too, so identity
+  // never rests on hue alone). ----
+  var TYPE_COLORS = {
+    "architect":                      { bg: "#1c1533", text: "#c3b6ff", border: "#8f79f2" },
+    "manager":                        { bg: "#0e2733", text: "#8ef3ff", border: "#34e2ff" },
+    "ui-ux-ax-agent":                 { bg: "#331723", text: "#f0a8cc", border: "#e05590" },
+    "middleware-api-agent":           { bg: "#0d2b22", text: "#7fe8bf", border: "#22b57f" },
+    "security-agent":                 { bg: "#301111", text: "#ff9d9c", border: "#e2504f" },
+    "data-engineer-agent":            { bg: "#132a12", text: "#96e896", border: "#4bc94b" },
+    "devops-agent":                   { bg: "#301c0d", text: "#f7b784", border: "#dd7233" },
+    "observability-monitoring-agent": { bg: "#302506", text: "#f5cd6b", border: "#cc9200" },
+    "qa-test-engineer-agent":         { bg: "#0d262a", text: "#84e2f0", border: "#28aec0" },
+    "team-member":                    { bg: "#1c2226", text: "#b9c3c9", border: "#5c6a72" }
+  };
+
+  // ---- Fixed status registry (reserved meaning, always icon + label). ----
+  var STATUS_STYLES = {
+    "Completed":      { bg: "#0f2a13", text: "#7ce87c", border: "#2ecc2e", icon: "✓" },
+    "In Progress":    { bg: "#0e2733", text: "#8ef3ff", border: "#34e2ff", icon: "●" },
+    "Needs Revision": { bg: "#302506", text: "#f5cd6b", border: "#e0a800", icon: "↻" },
+    "Blocked":        { bg: "#301c0d", text: "#f7b784", border: "#dd7233", icon: "⛔" },
+    "Escalated":      { bg: "#301111", text: "#ff9d9c", border: "#e2504f", icon: "⚠" },
+    "Not Started":    { bg: "#161c1f", text: "#7c8a91", border: "#3a4750", icon: "○" },
+    "Pending":        { bg: "#161c1f", text: "#7c8a91", border: "#3a4750", icon: "○" }
+  };
+
+  function typeLabel(slug) {
+    var t = DATA.agentTypes.find(function (x) { return x.slug === slug; });
+    return t ? t.label : slug;
+  }
+
+  function typeBadgeHTML(slug) {
+    var mode = TYPE_COLORS[slug] || TYPE_COLORS["team-member"];
+    return '<span class="badge" style="background:' + mode.bg + ';color:' + mode.text + ';border-color:' + mode.border + '">' +
+      '<span class="dot" style="background:' + mode.border + '"></span>' + esc(typeLabel(slug)) + '</span>';
+  }
+
+  // The ledger's raw Pre-Start/Post-Completion verdicts ("Not started",
+  // "Approved", ...) use different words than the derived overall-status
+  // buckets ("Not Started", "Completed", ...) computed below. Both need a
+  // pill, so map raw verdicts onto the same fixed style set while always
+  // displaying the caller's original text as the label.
+  var RAW_VERDICT_TO_STYLE_KEY = {
+    "Not started": "Not Started",
+    "Approved": "Completed",
+    "Blocked": "Blocked",
+    "Needs Revision": "Needs Revision",
+    "Escalated": "Escalated"
+  };
+
+  function statusPillHTML(status, dashed) {
+    var styleKey = RAW_VERDICT_TO_STYLE_KEY.hasOwnProperty(status) ? RAW_VERDICT_TO_STYLE_KEY[status] : status;
+    var s = STATUS_STYLES[styleKey] || STATUS_STYLES["Pending"];
+    return '<span class="pill' + (dashed ? ' dashed' : '') + '" style="background:' + s.bg + ';color:' + s.text + ';border-color:' + s.border + '">' +
+      '<span aria-hidden="true">' + s.icon + '</span>' + esc(status) + '</span>';
+  }
+
+  function presenceDotClass(presence) {
+    if (presence === 'Online') return 'online';
+    if (presence === 'Standing By') return 'standing-by';
+    return 'offline';
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+
+  function fmtTime(iso) {
+    if (!iso) return '—';
+    try {
+      var d = new Date(iso);
+      return d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' });
+    } catch (e) { return iso; }
+  }
+
+  // ---- Derive a chunk's overall status purely from real ledger fields. ----
+  function chunkStatus(chunk) {
+    var pc = chunk.postCompletion, ps = chunk.preStart;
+    if (pc === 'Approved') return 'Completed';
+    if (pc === 'Needs Revision') return 'Needs Revision';
+    if (pc === 'Blocked') return 'Blocked';
+    if (pc === 'Escalated') return 'Escalated';
+    if (ps === 'Approved') return 'In Progress';
+    if (ps === 'Blocked') return 'Blocked';
+    if (ps === 'Escalated') return 'Escalated';
+    if (ps === 'Needs Revision') return 'Needs Revision';
+    return 'Not Started';
+  }
+
+  // ---- Derive item-level (deliverable / DoD) status from the chunk's overall
+  // status. The ledger and SKILL.md checklists carry no finer-grained,
+  // item-by-item completion record, so every item in a chunk shares one
+  // honestly-derived bucket rather than any item being marked done that
+  // hasn't actually been verified. See the "How item status is derived" note
+  // in each drill-down panel. ----
+  function itemStatusFor(cStatus) {
+    if (cStatus === 'Completed') return 'Completed';
+    if (cStatus === 'In Progress') return 'In Progress';
+    if (cStatus === 'Needs Revision') return 'In Progress';
+    return 'Pending';
+  }
+
+  function chunkById(id) {
+    return DATA.chunks.find(function (c) { return c.id === id; });
+  }
+
+  // ---------------- Stat row ----------------
+  function renderStats() {
+    var buckets = { 'Completed': 0, 'In Progress': 0, 'Needs Revision': 0, 'Blocked': 0, 'Escalated': 0, 'Not Started': 0 };
+    DATA.chunks.forEach(function (c) { buckets[chunkStatus(c)]++; });
+    var order = ['Not Started', 'In Progress', 'Completed', 'Needs Revision', 'Blocked', 'Escalated'];
+    var entries = [{ key: 'total', n: DATA.chunks.length, l: 'Total chunks' }].concat(
+      order.map(function (k) { return { key: k, n: buckets[k], l: k }; })
+    );
+    var html = entries.map(function (e) {
+      return '<div class="stat-tile" data-key="' + esc(e.key) + '"><div class="n">' + e.n + '</div><div class="l">' + esc(e.l) + '</div></div>';
+    }).join('');
+    var statRow = document.getElementById('stat-row');
+    setBootClass(statRow);
+    statRow.innerHTML = html;
+    animateStatTiles(entries);
+  }
+
+  // ---------------- Overview: agent cards ----------------
+  // Every named hero in the roster gets a card, Online or Offline alike —
+  // the roster convention keeps every hero rather than deleting on
+  // completion, so "who's idle" is as visible as "who's active".
+  function masterCardHTML(a) {
+    var dotClass = presenceDotClass(a.presence);
+    return '<div class="agent-card master">' +
+      '<div class="name-row"><span class="presence-dot ' + dotClass + '"></span><span class="name">' + esc(a.name) + '</span>' +
+      '<span class="master-tag">MASTER AGENT</span>' + typeBadgeHTML(a.type) + '</div>' +
+      '<div class="master-desc">The single persistent orchestration identity for the whole build system — reads the dependency graph and ledger, decides which chunks are ready and how much runs in parallel, and names every Architect it dispatches. Not tied to any one chunk, so it never goes Offline: it is <strong>' + esc(a.presence) + '</strong> between tiers.</div>' +
+      '</div>';
+  }
+
+  function agentCardHTML(a) {
+    if (a.unassigned) {
+      return '<div class="agent-card unassigned">' +
+        '<div class="name-row"><span class="presence-dot offline"></span><span class="name">' + esc(typeLabel(a.type)) + '</span>' + typeBadgeHTML(a.type) + '</div>' +
+        '<div class="chunk-line">Unassigned &mdash; not yet deployed</div>' +
+        '<div class="meta-line presence-label">Offline</div>' +
+        '</div>';
+    }
+    var chunk = chunkById(a.chunk);
+    var dotClass = presenceDotClass(a.presence);
+    var isOffline = a.presence === 'Offline';
+    var verb = isOffline ? 'Last worked on' : 'Working on';
+    return '<button class="agent-card" type="button" data-chunk="' + esc(a.chunk) + '">' +
+      '<div class="name-row"><span class="presence-dot ' + dotClass + '"></span><span class="name">' + esc(a.name) + '</span>' + typeBadgeHTML(a.type) + '</div>' +
+      '<div class="chunk-line">' + verb + ' <code>' + esc(a.chunk) + '</code>' + (chunk ? ' &middot; Tier ' + esc(chunk.tier) : '') + '</div>' +
+      '<div>' + statusPillHTML(a.status) + '</div>' +
+      '<div class="meta-line presence-label">' + esc(a.presence) + ' &middot; started ' + esc(fmtTime(a.startedAt)) + '</div>' +
+      '</button>';
+  }
+
+  // Every agent TYPE is always visible, not just the ones that have actually
+  // run — a type with no named instance yet renders as an "Unassigned,
+  // Offline" placeholder card, so "nobody has picked this up" is as visible
+  // on the roster as "this one's active". Manager is excluded here since
+  // Jarvis (a fixed, permanent roster entry) always covers that type.
+  function buildFullRoster(roster) {
+    var present = {};
+    roster.forEach(function (a) { present[a.type] = true; });
+    var padded = roster.slice();
+    (DATA.agentTypes || []).forEach(function (t) {
+      if (t.slug === 'manager' || present[t.slug]) return;
+      padded.push({ type: t.slug, unassigned: true, presence: 'Offline' });
+    });
+    return padded;
+  }
+
+  function renderAgents() {
+    var grid = document.getElementById('agent-grid');
+    setBootClass(grid);
+    var roster = DATA.roster || [];
+    var full = buildFullRoster(roster);
+    document.getElementById('agent-count').textContent = '(' + full.length + ')';
+    if (full.length === 0) {
+      grid.innerHTML = '<div class="empty-state">No agents are currently named/active in the roster.</div>';
+      return;
+    }
+    // Jarvis (the manager, always present) leads the grid as a full-width
+    // master card; everyone else follows, Online/Standing By before Offline,
+    // and unassigned placeholders last within their presence tier.
+    var master = full.filter(function (a) { return a.type === 'manager'; });
+    var rest = full.filter(function (a) { return a.type !== 'manager'; }).slice().sort(function (a, b) {
+      var rank = function (x) { return x.unassigned ? 2 : (x.presence === 'Offline' ? 1 : 0); };
+      return rank(a) - rank(b);
+    });
+    grid.innerHTML = master.map(masterCardHTML).join('') + rest.map(agentCardHTML).join('');
+    grid.querySelectorAll('.agent-card:not(.master):not(.unassigned)').forEach(function (btn) {
+      var chunkId = btn.getAttribute('data-chunk');
+      if (!chunkId || chunkId === 'null') { btn.style.cursor = 'default'; return; }
+      btn.addEventListener('click', function (e) { openModal(chunkId, e.currentTarget); });
+    });
+  }
+
+  // ---------------- All chunks table ----------------
+  function tierSortKey(t) {
+    var n = parseFloat(t);
+    return isNaN(n) ? 999 : n;
+  }
+
+  function renderChunkTable() {
+    var body = document.getElementById('chunk-table-body');
+    setBootClass(document.querySelector('.chunk-table-wrap'));
+    document.getElementById('chunk-count').textContent = '(' + DATA.chunks.length + ')';
+    var rows = DATA.chunks.slice().sort(function (a, b) { return tierSortKey(a.tier) - tierSortKey(b.tier); });
+    body.innerHTML = rows.map(function (c) {
+      var st = chunkStatus(c);
+      var idle = (st === 'Not Started');
+      return '<tr class="' + (idle ? 'is-idle' : '') + '" data-chunk="' + esc(c.id) + '" tabindex="0">' +
+        '<td class="chunk-id">' + esc(c.id) + '</td>' +
+        '<td class="tier-cell">' + esc(c.tier) + '</td>' +
+        '<td class="' + (c.assignedAgent ? '' : 'unassigned') + '">' + (c.assignedAgent ? esc(c.assignedAgent) : 'Unassigned') + '</td>' +
+        '<td>' + statusPillHTML(c.preStart, c.preStart === 'Not started') + '</td>' +
+        '<td>' + statusPillHTML(c.postCompletion, c.postCompletion === 'Not started') + '</td>' +
+        '<td>' + statusPillHTML(st, idle) + '</td>' +
+        '<td class="rev-cell' + (c.revisionCycles > 0 ? ' nonzero' : '') + '">' + c.revisionCycles + '</td>' +
+        '</tr>';
+    }).join('');
+    body.querySelectorAll('tr').forEach(function (tr) {
+      tr.addEventListener('click', function () { openModal(tr.getAttribute('data-chunk'), tr); });
+      tr.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openModal(tr.getAttribute('data-chunk'), tr); }
+      });
+    });
+  }
+
+  // ---------------- Drill-down modal ----------------
+  var backdrop = document.getElementById('modal-backdrop');
+
+  function itemsListHTML(items, cStatus) {
+    var iStatus = itemStatusFor(cStatus);
+    return '<ul class="item-list">' + items.map(function (txt) {
+      return '<li>' + statusPillHTML(iStatus) + '<span class="txt">' + renderInline(txt) + '</span></li>';
+    }).join('') + '</ul>';
+  }
+
+  function renderInline(txt) {
+    // Minimal, safe inline rendering: escape everything, then turn
+    // `code` spans and **bold** back into markup so the verbatim SKILL.md
+    // text stays readable.
+    var e = esc(txt);
+    e = e.replace(/`([^`]+)`/g, '<code>$1</code>');
+    e = e.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    return e;
+  }
+
+  // Spider-Man's web-shoot: a thin glowing strand from the card you clicked
+  // to the drill-down panel, landing in a small radiating burst — purely
+  // decorative, purely CSS transform/opacity + stroke-dashoffset under the
+  // Web Animations API (no library), and entirely skipped under reduced
+  // motion rather than just shortened.
+  function fireWebShot(originEl) {
+    if (!originEl || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+    var layer = document.getElementById('web-shot-layer');
+    if (!layer) return;
+    var vw = window.innerWidth, vh = window.innerHeight;
+    layer.setAttribute('viewBox', '0 0 ' + vw + ' ' + vh);
+    var oRect = originEl.getBoundingClientRect();
+    var ox = oRect.left + oRect.width / 2, oy = oRect.top + oRect.height / 2;
+    // Land roughly where the modal will render (centered, ~5vh from top) —
+    // close enough to feel connected without depending on the modal's
+    // exact post-layout position.
+    var tx = vw / 2, ty = Math.min(vh * 0.4, oy + 160);
+    var bow = 40; // perpendicular curve, so it reads as a thrown line, not a ruler
+    var mx = (ox + tx) / 2 + (oy - ty > 0 ? bow : -bow) * 0.4;
+    var my = (oy + ty) / 2;
+    // Spidey's own palette for this one effect — deliberately not the HUD's
+    // cyan accent, since this animation is his signature, not Jarvis's.
+    var WEB_RED = '#e2231a', WEB_BLUE = '#1f4fd6';
+    var ns = 'http://www.w3.org/2000/svg';
+    var g = document.createElementNS(ns, 'g');
+    [{ offset: -3, color: WEB_RED }, { offset: 3, color: WEB_BLUE }].forEach(function (strand) {
+      var path = document.createElementNS(ns, 'path');
+      path.setAttribute('class', 'strand');
+      path.setAttribute('d', 'M ' + ox + ' ' + oy + ' Q ' + (mx + strand.offset) + ' ' + (my + strand.offset) + ' ' + tx + ' ' + ty);
+      path.style.stroke = strand.color;
+      path.style.filter = 'drop-shadow(0 0 3px ' + strand.color + ')';
+      g.appendChild(path);
+      var len = path.getTotalLength();
+      path.style.strokeDasharray = String(len);
+      path.animate(
+        [
+          { strokeDashoffset: len, opacity: 0.9 },
+          { strokeDashoffset: 0, opacity: 0.9, offset: 0.75 },
+          { strokeDashoffset: 0, opacity: 0 }
+        ],
+        { duration: 480, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' }
+      );
+    });
+    var burst = document.createElementNS(ns, 'g');
+    burst.setAttribute('class', 'impact');
+    for (var i = 0; i < 6; i++) {
+      var angle = (i / 6) * Math.PI * 2;
+      var color = (i % 2 === 0) ? WEB_RED : WEB_BLUE;
+      var line = document.createElementNS(ns, 'line');
+      line.setAttribute('x1', tx); line.setAttribute('y1', ty);
+      line.setAttribute('x2', tx + Math.cos(angle) * 14);
+      line.setAttribute('y2', ty + Math.sin(angle) * 14);
+      line.style.transformOrigin = tx + 'px ' + ty + 'px';
+      line.style.stroke = color;
+      line.style.filter = 'drop-shadow(0 0 2px ' + color + ')';
+      burst.appendChild(line);
+      line.animate(
+        [{ transform: 'scale(0)', opacity: 0.9 }, { transform: 'scale(1)', opacity: 0 }],
+        { duration: 260, delay: 380, easing: 'ease-out', fill: 'forwards' }
+      );
+    }
+    g.appendChild(burst);
+    layer.appendChild(g);
+    setTimeout(function () { g.remove(); }, 700);
+  }
+
+  function openModal(chunkId, originEl) {
+    var c = chunkById(chunkId);
+    if (!c) return;
+    fireWebShot(originEl);
+    var st = chunkStatus(c);
+    document.getElementById('modal-title').textContent = c.id;
+    document.getElementById('modal-desc').textContent = c.description;
+
+    var badges = statusPillHTML(st, st === 'Not Started');
+    if (c.assignedAgent) {
+      var agent = (DATA.roster || []).find(function (a) { return a.name === c.assignedAgent; });
+      if (agent) badges += typeBadgeHTML(agent.type) + '<span class="badge" style="background:transparent;border-color:var(--hairline);color:var(--ink-2)">' + esc(agent.name) + '</span>';
+    }
+    document.getElementById('modal-badges').innerHTML = badges;
+
+    var body = '';
+    body += '<div class="kv-row">' +
+      '<div><span class="k">Tier</span>' + esc(c.tier) + '</div>' +
+      '<div><span class="k">Pre-Start</span>' + esc(c.preStart) + '</div>' +
+      '<div><span class="k">Post-Completion</span>' + esc(c.postCompletion) + '</div>' +
+      '<div><span class="k">Revision cycles</span>' + c.revisionCycles + (c.revisionCycles > 0 ? ' ⚠' : '') + '</div>' +
+      '<div><span class="k">Depends on</span>' + renderInline(c.dependsOn) + '</div>' +
+      '<div><span class="k">Blocks</span>' + renderInline(c.blocks) + '</div>' +
+      '</div>';
+
+    if (c.notes) {
+      body += '<h4>Ledger notes</h4><p style="font-size:0.86rem;color:var(--ink-2)">' + renderInline(c.notes) + '</p>';
+    }
+
+    body += '<h4>Deliverables</h4>' + itemsListHTML(c.deliverables, st);
+    body += '<h4>Definition of done</h4>' + itemsListHTML(c.definitionOfDone, st);
+
+    if (c.doNot && c.doNot.length) {
+      body += '<h4>Out of scope ("Do not")</h4><ul class="donot-list">' +
+        c.doNot.map(function (t) { return '<li>' + renderInline(t) + '</li>'; }).join('') + '</ul>';
+    }
+
+    body += '<div class="derivation-note">Item-level status above is derived from this chunk\'s ledger verdict (Pre-Start / Post-Completion), not tracked per item anywhere in the source files: Post-Completion Approved &rarr; Completed; Pre-Start Approved (not yet Post-Completion Approved) or Post-Completion Needs Revision &rarr; In Progress; everything else &rarr; Pending. This keeps the drill-down honest rather than inventing per-item completion the ledger doesn\'t record.</div>';
+
+    document.getElementById('modal-body').innerHTML = body;
+    backdrop.classList.add('open');
+    document.getElementById('modal-close').focus();
+  }
+
+  function closeModal() { backdrop.classList.remove('open'); }
+
+  document.getElementById('modal-close').addEventListener('click', closeModal);
+  backdrop.addEventListener('click', function (e) { if (e.target === backdrop) closeModal(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeModal(); });
+
+  // ---------------- Tabs ----------------
+  var tabOverview = document.getElementById('tab-btn-overview');
+  var tabChunks = document.getElementById('tab-btn-chunks');
+  var viewOverview = document.getElementById('view-overview');
+  var viewChunks = document.getElementById('view-chunks');
+
+  function activate(tab) {
+    var isOverview = tab === 'overview';
+    tabOverview.classList.toggle('active', isOverview);
+    tabChunks.classList.toggle('active', !isOverview);
+    tabOverview.setAttribute('aria-selected', isOverview ? 'true' : 'false');
+    tabChunks.setAttribute('aria-selected', isOverview ? 'false' : 'true');
+    viewOverview.classList.toggle('active', isOverview);
+    viewChunks.classList.toggle('active', !isOverview);
+  }
+  tabOverview.addEventListener('click', function () { activate('overview'); });
+  tabChunks.addEventListener('click', function () { activate('chunks'); });
+
+  // ---------------- Snapshot / live-mode indicator ----------------
+  function renderSnapshot() {
+    document.getElementById('snapshot-time').textContent = fmtTime(SNAPSHOT.meta.snapshotAt);
+  }
+
+  function renderModeIndicator() {
+    var badge = document.getElementById('mode-badge');
+    var text = document.getElementById('mode-badge-text');
+    badge.className = 'mode-badge ' + dataMode;
+    text.textContent = dataMode === 'live' ? 'LIVE' : 'SNAPSHOT';
+    document.getElementById('last-checked-time').textContent = lastCheckedAt ? fmtTime(lastCheckedAt.toISOString()) : '—';
+  }
+
+  function renderAll() {
+    renderStats();
+    renderAgents();
+    renderChunkTable();
+  }
+
+  // ---------------- Live fetch, with silent fallback to the embedded
+  // snapshot — this is what "Live" vs "Snapshot" actually measures: which
+  // of the two branches below rendered the page, never a hardcoded label.
+  // Only the ledger (build-status.md) and roster (agent-roster.json) are
+  // re-fetched; each chunk's description/Deliverables/DoD text stays the
+  // verbatim snapshot copied from its SKILL.md, since those files aren't
+  // part of this fetch. ----
+  function parseLedgerMarkdown(md) {
+    var rows = {};
+    md.split(/\r?\n/).forEach(function (line) {
+      var l = line.trim();
+      if (l.charAt(0) !== '|') return;
+      if (/^\|\s*-{2,}/.test(l)) return; // header separator row
+      var cells = l.split('|').slice(1, -1).map(function (c) { return c.trim(); });
+      if (cells.length < 6 || cells[0] === 'Chunk') return;
+      rows[cells[0]] = {
+        tier: cells[1],
+        preStart: cells[2],
+        postCompletion: cells[3],
+        revisionCycles: parseInt(cells[4], 10) || 0,
+        notes: cells[5]
+      };
+    });
+    return rows;
+  }
+
+  function mergeLiveData(rosterJson, ledgerRows) {
+    var merged = JSON.parse(JSON.stringify(SNAPSHOT));
+    merged.roster = (rosterJson.agents || []).map(function (a) {
+      return {
+        name: a.name, type: a.type, chunk: a.chunk, status: a.status,
+        presence: a.presence || (a.status === 'In Progress' ? 'Online' : 'Offline'),
+        startedAt: a.startedAt
+      };
+    });
+    var assignedByChunk = {};
+    (rosterJson.chunks || []).forEach(function (c) { assignedByChunk[c.id] = c.assignedAgent; });
+    merged.chunks.forEach(function (c) {
+      var row = ledgerRows[c.id];
+      if (row) {
+        c.tier = row.tier;
+        c.preStart = row.preStart;
+        c.postCompletion = row.postCompletion;
+        c.revisionCycles = row.revisionCycles;
+        c.notes = row.notes;
+      }
+      if (assignedByChunk.hasOwnProperty(c.id)) c.assignedAgent = assignedByChunk[c.id];
+    });
+    if (rosterJson.lastUpdated) merged.meta.rosterLastUpdated = rosterJson.lastUpdated;
+    return merged;
+  }
+
+  function refreshCycle() {
+    var checkedAt = new Date();
+    Promise.all([
+      fetch('../../agent-roster.json', { cache: 'no-store' }).then(function (r) {
+        if (!r.ok) throw new Error('roster fetch failed: ' + r.status);
+        return r.json();
+      }),
+      fetch('../../build-status.md', { cache: 'no-store' }).then(function (r) {
+        if (!r.ok) throw new Error('ledger fetch failed: ' + r.status);
+        return r.text();
+      })
+    ]).then(function (results) {
+      // Live path: both fetches succeeded (only possible over http://, not
+      // file://, since that's where the browser's CORS restriction bites).
+      DATA = mergeLiveData(results[0], parseLedgerMarkdown(results[1]));
+      dataMode = 'live';
+    }).catch(function () {
+      // Fallback path: file:// (or any other fetch failure) lands here —
+      // silently re-render from the embedded snapshot, never surfaced as
+      // an error to the viewer.
+      DATA = SNAPSHOT;
+      dataMode = 'snapshot';
+    }).then(function () {
+      lastCheckedAt = checkedAt;
+      // Change detection only — does not touch which branch above ran.
+      var newSig = dataSignature();
+      var changed = lastDataSig !== null && newSig !== lastDataSig;
+      renderAll();
+      renderModeIndicator();
+      if (changed) triggerScanCue();
+      lastDataSig = newSig;
+    });
+  }
+
+  // First paint uses the embedded snapshot immediately (no network wait),
+  // then a live attempt kicks off right away, and again every 60s.
+  DATA = SNAPSHOT;
+  dataMode = 'snapshot';
+  lastCheckedAt = new Date();
+  renderSnapshot();
+  renderAll();
+  hasBooted = true; // the boot-in stagger has now played once; every later render is static
+  lastDataSig = dataSignature(); // baseline for the refresh scan-cue's change detection
+  renderModeIndicator();
+  // The immediate live-check below still fires right away — same as
+  // before — except when the boot-in stagger is actually playing
+  // (max ~400ms delay + 450ms animation = ~850ms worst case): in that
+  // case its renderAll() would otherwise strip the still-animating
+  // .booting markup out from under the CSS animation within
+  // single-digit-to-low-tens of milliseconds, so most of the grid/table
+  // never visibly animates. Under reduced motion there's no animation to
+  // protect, so no delay is needed there. Either way this only changes
+  // *when* the already-immediate first check fires by under a second —
+  // it does not change the fetch-then-fallback logic, the Live/Snapshot
+  // verdict, or the unconditional 60s cadence below.
+  if (prefersReducedMotion()) {
+    refreshCycle();
+  } else {
+    setTimeout(refreshCycle, 900);
+  }
+  setInterval(refreshCycle, 60000);
+})();
+</script>
+
+</body>
+</html>

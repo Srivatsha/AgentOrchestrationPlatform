@@ -1,0 +1,48 @@
+{
+  "lastUpdated": "2026-09-18T05:00:00Z",
+  "chunks": [
+    { "id": "build-walking-skeleton", "tier": "0", "status": "Not started", "assignedAgent": null },
+    { "id": "build-data-model-migrations", "tier": "1", "status": "Not started", "assignedAgent": null },
+    { "id": "build-multitenancy-library", "tier": "1", "status": "Not started", "assignedAgent": null },
+    { "id": "build-observability-library", "tier": "1", "status": "Not started", "assignedAgent": null },
+    { "id": "build-devops-infrastructure", "tier": "1", "status": "Not started", "assignedAgent": null },
+    { "id": "build-workflow-registry", "tier": "2", "status": "Not started", "assignedAgent": null },
+    { "id": "build-credential-broker", "tier": "2", "status": "Not started", "assignedAgent": null },
+    { "id": "build-llm-gateway", "tier": "2", "status": "Not started", "assignedAgent": null },
+    { "id": "build-agent-toolkit", "tier": "2", "status": "Not started", "assignedAgent": null },
+    { "id": "build-approvals-hitl", "tier": "2", "status": "Not started", "assignedAgent": null },
+    { "id": "build-agent-harness", "tier": "2", "status": "Not started", "assignedAgent": null },
+    { "id": "build-agent-runtime", "tier": "2", "status": "Not started", "assignedAgent": null },
+    { "id": "build-web-api-gateway", "tier": "2", "status": "Not started", "assignedAgent": null },
+    { "id": "build-agent-runner-executor", "tier": "2.5", "status": "Not started", "assignedAgent": null },
+    { "id": "build-console-ui", "tier": "3", "status": "Not started", "assignedAgent": null },
+    { "id": "build-agent-studio-ui", "tier": "3", "status": "Not started", "assignedAgent": null },
+    { "id": "build-agent-dashboard", "tier": "Utility", "status": "Completed", "assignedAgent": "Spider-Man" }
+  ],
+  "agents": [
+    {
+      "name": "Jarvis",
+      "type": "manager",
+      "chunk": null,
+      "status": "Standing By",
+      "presence": "Standing By",
+      "startedAt": null
+    },
+    {
+      "name": "Vision",
+      "type": "architect",
+      "chunk": "build-agent-dashboard",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-09-18T02:00:00Z"
+    },
+    {
+      "name": "Spider-Man",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-agent-dashboard",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-09-18T02:05:00Z"
+    }
+  ]
+}

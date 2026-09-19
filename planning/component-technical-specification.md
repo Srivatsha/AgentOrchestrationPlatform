@@ -1,0 +1,1099 @@
+# Agentic Orchestration Platform — Component Technical Specification
+
+**Status:** Draft v1.0
+**Companions:** `orchestration-platform-blueprint.html` (gap analysis), `platform-flow-atlas.html` (diagrams)
+**Scope:** Interface-level design, SOLID rationale, and a build/security/test checklist for every component identified in the blueprint.
+
+---
+
+## How to use this document
+
+Each component section follows the same template:
+
+1. **Responsibility** — one paragraph, one job. If a second paragraph is needed to describe what it does, the component is probably two components.
+2. **SOLID application** — how this specific component satisfies each of the five principles. Not generic advice — tied to an actual interface below.
+3. **Core contracts** — the interfaces/classes a developer implements against, in C#, with full XML documentation.
+4. **Checklist** — Design & Build, Security (where applicable), and Testing, as literal checkboxes.
+
+### Documentation convention (applies to every file in the solution)
+
+Every public type and public method gets an XML doc comment. For any method that contains real logic (not a trivial accessor), the `<remarks>` block includes a numbered **Steps** list describing the algorithm at the level a new team member needs to modify it safely — not a restatement of the method name. The samples below are written to that standard; apply the same standard to every method that isn't shown in full here.
+
+```csharp
+/// <summary>
+/// One sentence: what this method guarantees to its caller.
+/// </summary>
+/// <param name="paramName">What the caller must provide and any constraints on it.</param>
+/// <returns>What the caller receives and what it means.</returns>
+/// <exception cref="SomeException">When this is thrown and why.</exception>
+/// <remarks>
+/// Steps:
+/// 1. ...
+/// 2. ...
+/// 3. ...
+/// </remarks>
+```
+
+---
+
+## Table of contents
+
+1. [React + TypeScript Console](#1-react--typescript-console)
+2. [Agent Studio](#2-agent-studio)
+3. [.NET Web API (Control Plane Gateway)](#3-net-web-api-control-plane-gateway)
+4. [Workflow Registry &amp; Scheduler](#4-workflow-registry--scheduler)
+5. [Approvals / HITL Service](#5-approvals--hitl-service)
+6. [Agent Runtime](#6-agent-runtime)
+7. [Agent Runner / Executor](#7-agent-runner--executor)
+8. [Agent Harness](#8-agent-harness)
+9. [LLM Gateway / Model Router](#9-llm-gateway--model-router)
+10. [Agent Toolkit (Connectors)](#10-agent-toolkit-connectors)
+11. [Credential Broker](#11-credential-broker)
+12. [Multi-Tenancy Library](#12-multi-tenancy-library)
+13. [Observability Library](#13-observability-library)
+14. [Data Model (SQL Server)](#14-data-model-sql-server)
+
+---
+
+## 1. React + TypeScript Console
+
+### Responsibility
+Authenticated web shell that lets a Project Owner or Developer see workflow runs, resolve approval tasks, and manage tenant/workspace settings. It renders state; it does not own business logic.
+
+### SOLID application
+- **SRP** — `useWorkflowRuns`, `useApprovalTasks`, `useAuth` are each one hook, one concern. A component never both fetches data and owns auth-token refresh logic.
+- **OCP** — new run-status displays are added by extending a `StatusBadgeRegistry` keyed by status string, not by adding `if` branches to an existing `<StatusBadge>` component.
+- **LSP** — every implementation of `IApiClient` (real HTTP client, MSW mock for tests) must be swappable behind the same hook without the hook's behavior changing.
+- **ISP** — the API layer is split into `IWorkflowReadClient`, `IWorkflowPublishClient`, `IApprovalClient` rather than one `IPlatformClient` with forty methods; a component importing `IApprovalClient` doesn't pull in workflow-publish types.
+- **DIP** — components depend on client interfaces injected via React context, never on `fetch`/`axios` directly.
+
+### Core contracts
+
+```typescript
+/**
+ * Narrow read-only contract for workflow run data. Consumed by dashboard
+ * and history views. Deliberately excludes publish/promote operations
+ * (see IWorkflowPublishClient) so a read-only view can never accidentally
+ * import write capability.
+ */
+export interface IWorkflowRunReadClient {
+  /**
+   * Fetches a page of run summaries for the current tenant.
+   *
+   * Steps:
+   * 1. Resolve the active tenant ID from TenantContext.
+   * 2. Attach the tenant ID and pagination cursor to the request.
+   * 3. Call GET /api/v1/runs, expecting a RunSummaryPage.
+   * 4. Map API DTOs to the UI's RunSummary view model (dates parsed to
+   *    Date objects, status mapped to the local RunStatus enum).
+   * 5. Return the page; throw ApiError on non-2xx, letting the caller's
+   *    error boundary handle presentation.
+   */
+  listRuns(cursor: string | null, pageSize: number): Promise<RunSummaryPage>;
+
+  /** Fetches full detail — including the DTF history timeline — for one run. */
+  getRunDetail(runId: string): Promise<RunDetail>;
+}
+
+/** Contract for resolving Human-in-the-Loop tasks raised by a paused run. */
+export interface IApprovalClient {
+  listPendingTasks(assignee: string): Promise<ApprovalTask[]>;
+
+  /**
+   * Resolves a pending approval, which raises the external event the
+   * paused Durable Task Framework orchestration is waiting on.
+   *
+   * Steps:
+   * 1. Validate a decision comment is present when decision === "rejected".
+   * 2. POST /api/v1/approvals/{taskId}/resolve with an idempotency key
+   *    derived from taskId so a double-click can't resolve twice.
+   * 3. On 409 (already resolved), surface "already handled" rather than
+   *    a generic error — this is an expected race, not a failure.
+   */
+  resolve(taskId: string, decision: "approved" | "rejected", comment?: string): Promise<void>;
+}
+```
+
+### Checklist
+
+**Design & build**
+- [ ] Route guards enforce RBAC per route (viewer / author / approver / admin), not just hide-the-button
+- [ ] `TenantContext` resolved once at session start and threaded via React context, never re-derived per component
+- [ ] Node-type-specific rendering in Studio's canvas goes through a plugin registry, not a switch statement (ties to OCP above)
+- [ ] Optimistic UI for approval resolution, reconciled against the 409-already-resolved race
+
+**Security**
+- [ ] Tokens stored in memory / HttpOnly cookie, never `localStorage`
+- [ ] All write calls (publish, approve, promote) require a fresh RBAC check server-side — the UI check is UX only, never the authority
+
+**Testing**
+- [ ] Component tests mock `IApiClient` interfaces, never the network layer directly
+- [ ] E2E test covers the approval race condition (two tabs resolving the same task)
+
+---
+
+## 2. Agent Studio
+
+### Responsibility
+Visual authoring surface for building, validating, and dry-running a workflow graph before it is submitted for promotion. It produces a graph document; it does not execute one.
+
+### SOLID application
+- **SRP** — `GraphValidator` only checks structural correctness (dangling edges, missing exit conditions on loops); it does not know how to render or execute a node.
+- **OCP** — new node types (e.g., a new connector type appearing in the Toolkit) are added by registering an `INodeTypeDefinition` (icon, form schema, validation rule), without modifying the canvas engine.
+- **LSP** — any `INodeTypeDefinition` must supply a working property-editor form and validator; the canvas never special-cases a node type by name.
+- **ISP** — `IGraphValidator` (structure) is separate from `IGraphSimulator` (dry-run against mocked tools) — a lint-only integration doesn't need to pull in simulation code.
+- **DIP** — Studio depends on `IWorkflowPublishClient` (an abstraction) to submit a graph; it has no direct knowledge of the Registry's storage format.
+
+### Core contracts
+
+```typescript
+/** Describes one node type available on the canvas palette. Implemented once per node type and registered at startup. */
+export interface INodeTypeDefinition {
+  readonly typeId: string;              // e.g. "toolkit.playwright.click"
+  readonly category: "action" | "decision" | "human" | "control";
+
+  /** JSON Schema used to render and validate the node's property editor. */
+  getPropertySchema(): JsonSchema;
+
+  /**
+   * Validates one node instance beyond generic schema validation —
+   * e.g. a loop-control node must reference a valid exit condition.
+   *
+   * Steps:
+   * 1. Validate the node's properties against getPropertySchema().
+   * 2. Run type-specific structural rules (e.g. "a loop node must have
+   *    at least one outgoing edge tagged as an exit edge").
+   * 3. Return a list of ValidationIssue, empty if the node is valid —
+   *    never throw; validation issues are data, not exceptions.
+   */
+  validate(node: GraphNode, graph: WorkflowGraph): ValidationIssue[];
+}
+
+/** Structural validator for the graph as a whole, run before publish. */
+export interface IGraphValidator {
+  /**
+   * Steps:
+   * 1. Confirm exactly one Start node and at least one terminal node.
+   * 2. Confirm every node is reachable from Start (no orphaned islands).
+   * 3. For every cycle detected in the graph, confirm at least one edge
+   *    in the cycle carries an exit condition or iteration cap —
+   *    a cycle with no possible exit fails validation outright.
+   * 4. Delegate node-level checks to each node's INodeTypeDefinition.
+   * 5. Aggregate and return all ValidationIssues found.
+   */
+  validate(graph: WorkflowGraph): ValidationIssue[];
+}
+```
+
+### Checklist
+
+**Design & build**
+- [ ] Publish button disabled until `IGraphValidator` returns zero blocking issues
+- [ ] Every loop-forming edge requires an exit condition or max-iteration value at authoring time — not deferred to runtime
+- [ ] Simulation mode executes against mocked `IToolConnector` implementations, never real connectors
+- [ ] Undo/redo operates on the graph document, not on DOM state
+
+**Testing**
+- [ ] Golden-file tests: a fixed set of sample graphs with known validation outcomes (valid, unreachable node, exit-less cycle) regression-tested on every validator change
+
+---
+
+## 3. .NET Web API (Control Plane Gateway)
+
+### Responsibility
+Authenticated HTTP entry point for the Console and Studio. Enforces authn/authz and tenant scoping, then delegates to the Registry, Approvals, and dispatch services — it holds no workflow business logic itself.
+
+### SOLID application
+- **SRP** — controllers translate HTTP ↔ application calls only; `IWorkflowRunService` holds the actual orchestration-triggering logic, independently testable without ASP.NET Core in the loop.
+- **OCP** — new authorization rules are added as named `AuthorizationPolicy` registrations, not by editing existing controller action filters.
+- **LSP** — a test double for `IWorkflowRunService` must satisfy the same contract (including throwing `RunNotFoundException` on a bad ID) as the real implementation, so controller tests don't need the real database.
+- **ISP** — `IWorkflowRunReader` and `IWorkflowRunDispatcher` are separate interfaces; a reporting endpoint depends only on the reader.
+- **DIP** — controllers depend on interfaces resolved from DI; concrete EF Core repositories and the event-bus client are wired at the composition root only.
+
+### Core contracts
+
+```csharp
+/// <summary>
+/// Application-layer contract for triggering and reading workflow runs.
+/// Consumed by RunsController; implemented by an infrastructure class
+/// that talks to the Workflow Registry and the event bus.
+/// </summary>
+public interface IWorkflowRunService
+{
+    /// <summary>
+    /// Validates and enqueues a new run of a published workflow version.
+    /// </summary>
+    /// <param name="request">Workflow ID, version, and input payload.</param>
+    /// <param name="tenantId">Resolved from the caller's claims — never taken from the request body.</param>
+    /// <returns>The new run's ID in <c>Queued</c> state.</returns>
+    /// <exception cref="WorkflowNotPromotedException">
+    /// Thrown if the requested version isn't promoted to the calling tenant's environment.
+    /// </exception>
+    /// <remarks>
+    /// Steps:
+    /// 1. Load the workflow version's promotion record; reject if not
+    ///    promoted to the environment this API instance serves.
+    /// 2. Check the tenant's active-run quota via IMultiTenancyQuota;
+    ///    reject with 429 if exceeded.
+    /// 3. Persist a RunHistory row in state "Queued" with a new RunId.
+    /// 4. Publish a RunRequested message to the event bus, keyed by
+    ///    RunId, containing only the workflow version pointer and input
+    ///    payload reference (not the full graph — Runners fetch that
+    ///    from the Registry to avoid stale copies in the queue).
+    /// 5. Return the RunId immediately; dispatch is fire-and-forget from
+    ///    the caller's perspective — the Console polls run status separately.
+    /// </remarks>
+    Task<RunId> StartRunAsync(StartRunRequest request, TenantId tenantId);
+
+    /// <summary>Reads current status and metadata for a run, tenant-scoped.</summary>
+    Task<RunSummary> GetRunAsync(RunId runId, TenantId tenantId);
+}
+```
+
+### Checklist
+
+**Design & build**
+- [ ] Every write endpoint accepts an `Idempotency-Key` header and de-duplicates on it
+- [ ] Tenant ID is always resolved server-side from claims, never accepted from the request body or query string
+- [ ] API versioned from day one (`/api/v1/...`); breaking changes ship as `/api/v2/...`, not in place
+- [ ] Health endpoint checks real dependencies (DB, event bus, Registry reachability), not just "process is up"
+
+**Security**
+- [ ] OIDC bearer-token authentication; short-lived access tokens, refresh handled by the Console
+- [ ] Policy-based authorization per endpoint (`[Authorize(Policy = "CanPromoteWorkflow")]`), no role checks inlined in controller bodies
+- [ ] Input validation (FluentValidation or equivalent) rejects malformed payloads before they reach application services
+
+**Testing**
+- [ ] Controller tests use a fake `IWorkflowRunService`; integration tests hit a real (test) database and event bus
+- [ ] Contract tests verify the OpenAPI spec matches actual responses, so Console/Studio never drift from the documented contract
+
+---
+
+## 4. Workflow Registry & Scheduler
+
+### Responsibility
+System of record for workflow graph definitions: versioning, promotion across environments, and time/event-based triggers. Runners read from here; they never receive a full graph via the event bus.
+
+### SOLID application
+- **SRP** — `IWorkflowDefinitionStore` (persistence), `IPromotionService` (environment promotion + approval gate), and `ITriggerScheduler` (cron/webhook/file triggers) are three separate services sharing one deployable, not one god-class.
+- **OCP** — new trigger kinds implement `ITrigger`; the scheduler loop iterates registered triggers polymorphically and never grows a new `case` per trigger type.
+- **LSP** — every `ITrigger` must be safely callable by the scheduler even if misconfigured (it reports a fault via `TriggerResult`, it never throws into the scheduler loop).
+- **ISP** — `IWorkflowVersionReader` (used by Runner/Studio) is separate from `IPromotionApprover` (used only by the approval UI) — a Runner fetching a graph never links against promotion-approval code.
+- **DIP** — `ITriggerScheduler` depends on `IWorkflowRunTrigger` (an abstraction that ultimately calls the Web API or event bus) rather than constructing an HTTP client itself.
+
+### Core contracts
+
+```csharp
+/// <summary>
+/// Versioned storage for workflow graph documents. A version, once
+/// promoted, is immutable — edits always create a new version.
+/// </summary>
+public interface IWorkflowDefinitionStore
+{
+    /// <summary>
+    /// Saves a new draft version of a workflow graph.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Run IGraphValidator's server-side equivalent (never trust the
+    ///    client-side validation alone) — reject on any blocking issue.
+    /// 2. Compute a content hash of the graph document; if it matches
+    ///    the current draft's hash, no-op and return the existing version.
+    /// 3. Insert a new WorkflowVersions row with Status = Draft.
+    /// 4. Return the new version identifier.
+    /// </remarks>
+    Task<WorkflowVersionId> SaveDraftAsync(WorkflowId workflowId, WorkflowGraphDocument graph, UserId author);
+
+    /// <summary>Fetches the exact graph document a Runner should execute for a promoted version.</summary>
+    Task<WorkflowGraphDocument> GetPromotedGraphAsync(WorkflowId workflowId, EnvironmentName environment);
+}
+
+/// <summary>Maker-checker promotion of a draft version into an environment.</summary>
+public interface IPromotionService
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Confirm the requesting user is not the same user who authored
+    ///    the draft (maker-checker — configurable per tenant policy).
+    /// 2. Confirm the target environment's prior promoted version, if
+    ///    any, is recorded, so a rollback target always exists.
+    /// 3. Mark the version Status = Promoted for the given environment
+    ///    and record an immutable PromotionHistory entry (who, when,
+    ///    from-version, to-version).
+    /// 4. Emit a WorkflowPromoted event so Runners can pre-warm caches.
+    /// </remarks>
+    Task PromoteAsync(WorkflowVersionId versionId, EnvironmentName environment, UserId approver);
+
+    /// <summary>Reverts an environment to its immediately prior promoted version.</summary>
+    Task RollbackAsync(WorkflowId workflowId, EnvironmentName environment, UserId approver);
+}
+
+/// <summary>One pluggable trigger kind (cron, webhook, file-arrival, queue-message).</summary>
+public interface ITrigger
+{
+    string TriggerType { get; }
+
+    /// <summary>Polled or invoked by the scheduler; never throws — faults are reported in the result.</summary>
+    Task<TriggerResult> EvaluateAsync(TriggerContext context);
+}
+```
+
+### Checklist
+
+**Design & build**
+- [ ] Promoted versions are immutable rows — a "fix" is a new version, never an in-place update
+- [ ] Rollback is a first-class operation, not "re-promote an old version by hand"
+- [ ] Trigger evaluation is idempotent — a cron trigger firing twice due to a scheduler restart must not double-start a run
+
+**Security**
+- [ ] Maker-checker enforced server-side, not just hidden in the UI
+- [ ] Webhook triggers authenticate the caller (shared secret or mTLS) before evaluating
+
+**Testing**
+- [ ] Promotion and rollback covered by tests that assert immutability (attempting to mutate a promoted version fails)
+- [ ] Each `ITrigger` implementation tested in isolation with a fake `TriggerContext`
+
+---
+
+## 5. Approvals / HITL Service
+
+### Responsibility
+Owns the lifecycle of human approval tasks raised by a paused workflow run: creation, notification, SLA tracking, and resolution — which in turn signals the waiting orchestration.
+
+### SOLID application
+- **SRP** — `IApprovalTaskStore`, `INotificationDispatcher`, and `ISlaMonitor` are separate; a change to how Teams notifications are formatted never touches task-storage code.
+- **OCP** — new notification channels implement `INotificationChannel` and are added to the dispatcher's registered list; the dispatcher's send loop is unchanged.
+- **LSP** — every `INotificationChannel` must complete or fault via the same `NotificationResult`, so the dispatcher can fan out to all channels uniformly.
+- **ISP** — `IApprovalTaskResolver` (used by the resolve endpoint) is separate from `IApprovalTaskQuery` (used by dashboards) — the read path never depends on resolution logic.
+- **DIP** — the service depends on `IWorkflowEventPublisher` to signal the paused orchestration, not on the Durable Task Framework client directly — swapping the execution engine later doesn't touch this service.
+
+### Core contracts
+
+```csharp
+/// <summary>Raises, tracks, and resolves a human approval gate inside a running workflow.</summary>
+public interface IApprovalTaskService
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Persist an ApprovalTasks row: RunId, NodeId, AssigneeRule,
+    ///    CreatedAt, SlaDeadline (computed from the node's configured SLA).
+    /// 2. Resolve concrete assignees from AssigneeRule (a user, a role,
+    ///    or a group) via the identity provider.
+    /// 3. Fan the task out through every configured INotificationChannel
+    ///    for the resolved assignees; channel failures are logged but
+    ///    never block task creation — the task exists even if the ping doesn't land.
+    /// 4. Return the created task's ID for correlation.
+    /// </remarks>
+    Task<ApprovalTaskId> CreateAsync(CreateApprovalTaskRequest request);
+
+    /// <summary>
+    /// Resolves a pending task, then signals the waiting orchestration.
+    /// </summary>
+    /// <exception cref="TaskAlreadyResolvedException">
+    /// Thrown on a double-resolution race; callers should treat this as
+    /// a benign "someone else already handled it," not a failure.
+    /// </exception>
+    /// <remarks>
+    /// Steps:
+    /// 1. Atomically transition the task from Pending to Resolved
+    ///    (a conditional update — "WHERE Status = Pending" — is the
+    ///    concurrency guard; a second concurrent resolve affects zero
+    ///    rows and throws TaskAlreadyResolvedException).
+    /// 2. Record who resolved it, when, decision, and optional comment.
+    /// 3. Publish the resolution via IWorkflowEventPublisher, keyed by
+    ///    the task's RunId, so the paused orchestration resumes.
+    /// 4. Cancel any pending SLA-escalation notifications for this task.
+    /// </remarks>
+    Task ResolveAsync(ApprovalTaskId taskId, ApprovalDecision decision, UserId resolver, string? comment);
+}
+```
+
+### Checklist
+
+**Design & build**
+- [ ] Resolution is implemented as a conditional update, not read-then-write, to close the double-resolve race at the database level
+- [ ] SLA breach triggers escalation (reassign or notify a manager), not just a log line
+- [ ] Task creation never fails because a notification channel is down
+
+**Security**
+- [ ] Only a task's resolved assignee (or a role with override permission) can call `ResolveAsync` — enforced server-side against the assignee record, not the caller's claimed identity alone
+
+**Testing**
+- [ ] Concurrency test: two simultaneous `ResolveAsync` calls on the same task — exactly one succeeds
+- [ ] SLA monitor tested with a fake clock, not real elapsed time
+
+---
+
+## 6. Agent Runtime
+
+### Responsibility
+Bootstraps an execution session on a target system — checks out a short-lived credential and opens a session (mainframe, thick client, server) — then hands a session handle to the Runner. It does not interpret the workflow graph.
+
+### SOLID application
+- **SRP** — `ISessionProvider` opens/closes a session; it has no knowledge of what the Runner will do with it.
+- **OCP** — a new target type (say, an SSH-based Unix host) is added as a new `ISessionProvider` implementation; Runtime's dispatch code is untouched.
+- **LSP** — every `ISessionProvider` must expose the same `OpenAsync`/`CloseAsync`/`HealthCheckAsync` contract regardless of target, so Runtime can manage any of them identically.
+- **ISP** — `ISessionOpener` and `ISessionHealthMonitor` are separate — a background health-check sweep doesn't need open/close capability.
+- **DIP** — Runtime depends on `ICredentialBrokerClient`, never on the Vault SDK directly; swapping CyberArk for HashiCorp changes only the Broker's internals.
+
+### Core contracts
+
+```csharp
+/// <summary>Opens and manages the lifecycle of one session on a target system.</summary>
+public interface ISessionProvider
+{
+    string TargetType { get; } // e.g. "mainframe-tn3270", "thick-client-rdp"
+
+    /// <remarks>
+    /// Steps:
+    /// 1. Request a short-lived credential from ICredentialBrokerClient,
+    ///    scoped to this specific RunId and TargetType.
+    /// 2. Establish the underlying connection (protocol-specific).
+    /// 3. Start session recording if the target's policy requires it.
+    /// 4. Return an ISessionHandle wrapping the live connection and the
+    ///    credential lease, so CloseAsync can revoke both together.
+    /// </remarks>
+    /// <exception cref="SessionCapacityExceededException">
+    /// Thrown when the target system's concurrent-session limit is reached;
+    /// callers should queue and retry, not fail the run outright.
+    /// </exception>
+    Task<ISessionHandle> OpenAsync(SessionRequest request, CancellationToken ct);
+
+    /// <summary>Closes the session and revokes its credential lease, in that order.</summary>
+    Task CloseAsync(ISessionHandle handle);
+}
+```
+
+### Checklist
+
+**Design & build**
+- [ ] Session capacity tracked per target system (a semaphore, not an assumption of infinite scale) — see Scalability notes in the blueprint
+- [ ] `CloseAsync` always runs (via `try/finally` or a DTF activity's compensation logic) even when the Runner's execution faults
+- [ ] Session pooling policy (keep-warm vs. spin-down) is configurable per target type, not hardcoded
+
+**Security**
+- [ ] Credential lease and session lifetime are bound together — a session can never outlive its credential
+- [ ] Session recording starts before any command is issued on the target, never after
+
+**Testing**
+- [ ] Fault-injection test: `OpenAsync` succeeds but the process crashes before `CloseAsync` — verify the credential is still revoked via the Broker's own TTL expiry as a backstop
+
+---
+
+## 7. Agent Runner / Executor
+
+### Responsibility
+Interprets a promoted workflow graph as a Durable Task Framework orchestration: walks nodes, evaluates edges (including loop-back edges), and dispatches each node to the right executor.
+
+### SOLID application
+- **SRP** — `IGraphInterpreter` (walks the graph) is separate from `INodeExecutor` (executes one node) is separate from `IEdgeConditionEvaluator` (decides which edge to follow).
+- **OCP** — new node types are added as new `INodeExecutor` implementations registered in `INodeExecutorRegistry`; the interpreter's core loop never changes.
+- **LSP** — every `INodeExecutor` must honor the same `ExecuteAsync(NodeContext) -> NodeResult` contract; the interpreter calls it uniformly regardless of node type.
+- **ISP** — `INodeExecutor` exposes exactly `CanHandle` and `ExecuteAsync` — node-type-specific configuration lives in the node's own strongly-typed options class, not bloating the shared interface.
+- **DIP** — the interpreter depends on `INodeExecutorRegistry` (an abstraction) to resolve an executor; it never `new`s a concrete executor by type name.
+
+### Core contracts
+
+```csharp
+/// <summary>
+/// The Durable Task Framework orchestrator function that interprets a
+/// workflow graph. One instance of this orchestration = one workflow run.
+/// </summary>
+/// <remarks>
+/// CRITICAL: orchestrator code must be deterministic — no direct calls to
+/// DateTime.Now, no direct I/O, no unseeded randomness. All such calls
+/// happen inside DTF activities, which are replayed from their recorded
+/// results, not re-executed. Violating this corrupts replay after any
+/// process restart. Non-deterministic calls belong in INodeExecutor
+/// implementations invoked as activities, never inline in this function.
+/// </remarks>
+public interface IWorkflowOrchestrator
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Load the graph document (an activity call — fetched once from
+    ///    the Workflow Registry, then held in orchestration state).
+    /// 2. Set current node = Start; enter the interpretation loop.
+    /// 3. On each iteration: resolve the current node's INodeExecutor via
+    ///    the registry, invoke it as a DTF activity (giving replay-safety
+    ///    for the node's real side effects), and record the NodeResult.
+    /// 4. Evaluate outgoing edges via IEdgeConditionEvaluator against the
+    ///    NodeResult to choose the next node — this is how loop-back
+    ///    edges are followed; there is no special "loop" primitive, a
+    ///    loop is just an edge whose condition points backward.
+    /// 5. Enforce a hard iteration ceiling (from configuration) independent
+    ///    of the graph author's own exit condition, as a safety net.
+    /// 6. If the resolved node is a human-approval node, call
+    ///    context.WaitForExternalEvent("ApprovalResolved") and suspend —
+    ///    DTF dehydrates the orchestration until the Approvals service
+    ///    raises that event.
+    /// 7. Repeat until a terminal node is reached; persist final RunStatus.
+    /// </remarks>
+    Task RunAsync(OrchestrationContext context, WorkflowRunInput input);
+}
+
+/// <summary>Executes exactly one node type. Invoked as a DTF activity — side effects are safe to perform here.</summary>
+public interface INodeExecutor
+{
+    bool CanHandle(string nodeType);
+
+    /// <remarks>
+    /// Steps:
+    /// 1. Deserialize the node's typed options from NodeContext.Properties.
+    /// 2. Perform the node's real work (call the Harness, call a Toolkit
+    ///    connector, etc.) — this method IS the side-effecting boundary.
+    /// 3. Wrap failures into a typed NodeResult.Failure with an error
+    ///    category (Transient / ToolFailure / CredentialFailure / ...)
+    ///    so the orchestrator's retry policy can react appropriately —
+    ///    never let an exception escape uncategorized.
+    /// </remarks>
+    Task<NodeResult> ExecuteAsync(NodeContext context);
+}
+```
+
+### Checklist
+
+**Design & build**
+- [ ] Orchestrator function contains zero direct I/O or non-deterministic calls — verified by code review checklist item, not just convention
+- [ ] Every `INodeExecutor` implementation is idempotent, or explicitly documents why it's safe not to be (ties to the reliability discussion — replay can re-invoke an activity)
+- [ ] Hard iteration ceiling enforced in code, independent of graph-authored exit conditions
+- [ ] Orchestrator versioning strategy defined (DTF requires care: changing an in-flight orchestration's code shape breaks replay) — new orchestrator logic ships under a new version identifier, old in-flight runs finish on the old version
+
+**Security**
+- [ ] `NodeContext` never carries raw credentials — only a reference the executor exchanges via the Credential Broker at the moment of use
+
+**Testing**
+- [ ] Replay test: serialize a partial orchestration history, restart the host, confirm it resumes correctly (this is the single most important test class for this component)
+- [ ] Each `INodeExecutor` unit-tested in isolation, independent of DTF, since it's a plain async method
+
+---
+
+## 8. Agent Harness
+
+### Responsibility
+Drives one agent's reasoning loop for a single node: assembles the prompt, calls the LLM Gateway, parses tool calls, invokes tools, and manages context growth across iterations.
+
+### SOLID application
+- **SRP** — `IPromptAssembler`, `IToolCallParser`, and `IContextCompactor` are separate collaborators inside the Harness, each independently testable.
+- **OCP** — new tool-call formats (should a provider change its function-calling schema) are handled by swapping `IToolCallParser`, without touching the harness loop.
+- **LSP** — any `IContextCompactor` implementation (sliding-window, summarization-based) must return a context that still satisfies the token budget — the harness doesn't care which strategy produced it.
+- **ISP** — `IContextStore` (append/read turns) is separate from `IContextCompactor` (reduce turns) — a component that only needs to log history doesn't depend on compaction logic.
+- **DIP** — the Harness depends on `ILlmClient` (implemented by the LLM Gateway) and `IToolInvoker` (implemented by the Toolkit), never on a concrete model SDK or connector.
+
+### Core contracts
+
+```csharp
+/// <summary>Drives the assemble → call → parse → invoke loop for one agent turn sequence.</summary>
+public interface IAgentHarness
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Load current context via IContextStore; if it exceeds the
+    ///    configured token budget, invoke IContextCompactor before
+    ///    building the next prompt — never send an over-budget prompt.
+    /// 2. Build the prompt via IPromptAssembler (stable content — system
+    ///    instructions, tool schemas, knowledge — first; volatile content
+    ///    last, to maximize prompt-cache hits at the Gateway).
+    /// 3. Call ILlmClient.CompleteAsync; on a rate-limit response, the
+    ///    Gateway itself handles backoff — the Harness simply awaits.
+    /// 4. Parse the response via IToolCallParser. If it contains tool
+    ///    calls, invoke each via IToolInvoker, append results to context,
+    ///    and loop back to step 1 (this is the agent's own internal
+    ///    loop — distinct from the workflow graph's loop-back edges).
+    /// 5. If the response is a final answer (no tool calls), append it
+    ///    to context and return control to the calling INodeExecutor.
+    /// 6. Enforce a max-tool-call-iterations ceiling independent of any
+    ///    model-side stopping behavior, as a cost and runaway-loop guard.
+    /// </remarks>
+    Task<HarnessResult> RunTurnAsync(HarnessRequest request, CancellationToken ct);
+}
+
+/// <summary>Reduces accumulated context to fit a token budget without discarding decision-relevant information.</summary>
+public interface IContextCompactor
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Partition turns into "recent" (kept verbatim, last N turns) and
+    ///    "older" (candidates for compaction).
+    /// 2. Summarize older turns via a cheap/fast model call — this is
+    ///    itself an LLM call routed through the Gateway, so it is also
+    ///    subject to the same telemetry and cost accounting.
+    /// 3. Replace the older turns with the summary; retain any turn
+    ///    flagged as "pinned" (e.g. the original task instructions)
+    ///    regardless of age.
+    /// </remarks>
+    Task<AgentContext> CompactAsync(AgentContext context, TokenBudget budget);
+}
+```
+
+### Checklist
+
+**Design & build**
+- [ ] Token budget check happens before every LLM call, not after a failure response
+- [ ] Prompt shape puts stable content first, volatile content last (cache-friendly ordering) — a lint rule, not a convention people remember by hand
+- [ ] Max-iteration ceiling on the tool-call loop, separate from and in addition to the workflow graph's own loop guard
+
+**Testing**
+- [ ] Compaction tested for information loss on a fixed transcript fixture — pinned instructions must always survive compaction
+- [ ] Harness loop tested with a fake `ILlmClient` that returns scripted tool-call sequences, including a runaway sequence that must hit the iteration ceiling
+
+---
+
+## 9. LLM Gateway / Model Router
+
+### Responsibility
+The single point every prompt and response passes through: provider abstraction, model routing, rate limiting, redaction, cost accounting, and telemetry emission.
+
+### SOLID application
+- **SRP** — `IModelRoutingPolicy`, `IRateLimiter`, `IRedactionFilter`, and `ILlmSpanEmitter` are four separate collaborators the Gateway composes, not one monolithic class.
+- **OCP** — a new provider (say, a newly added Bedrock-hosted model) is onboarded by implementing `ILlmProviderClient`; the Gateway's routing and rate-limiting logic is unaffected.
+- **LSP** — every `ILlmProviderClient` must accept the same normalized `LlmRequest` and return the same normalized `LlmResponse`, including how it reports rate-limit errors — the Gateway's retry logic works identically regardless of provider.
+- **ISP** — `ILlmProviderClient` exposes only `CompleteAsync`/`StreamAsync`; provider-specific extras (e.g. embeddings) live on a separate optional interface, not bolted onto the core contract.
+- **DIP** — the Gateway depends on `ILlmProviderClient` abstractions resolved by `IModelRoutingPolicy`; it never references a concrete Anthropic/OpenAI/Azure SDK type outside the provider adapters themselves.
+
+### Core contracts
+
+```csharp
+/// <summary>Normalized contract every model provider adapter implements.</summary>
+public interface ILlmProviderClient
+{
+    string ProviderId { get; }
+    Task<LlmResponse> CompleteAsync(LlmRequest request, CancellationToken ct);
+}
+
+/// <summary>Decides which provider/model handles a given call.</summary>
+public interface IModelRoutingPolicy
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the calling node's declared complexity hint (e.g.
+    ///    "classification" vs "deep-reasoning") from LlmRequest.Metadata.
+    /// 2. Look up the tenant's configured routing table for that hint —
+    ///    tenants may pin specific models for cost or compliance reasons.
+    /// 3. If the preferred provider is circuit-broken (see reliability
+    ///    notes), fall back to the next configured provider in order.
+    /// 4. Return the resolved ILlmProviderClient plus the resolved model
+    ///    identifier to use.
+    /// </remarks>
+    Task<ResolvedRoute> ResolveAsync(LlmRequest request);
+}
+
+/// <summary>Entry point the Agent Harness calls; composes routing, limits, redaction, and telemetry around a provider call.</summary>
+public interface ILlmGateway
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Run IRedactionFilter over the outbound prompt, masking any
+    ///    field tagged sensitive by the calling context (e.g. data
+    ///    pulled from a mainframe screen in this run).
+    /// 2. Resolve a route via IModelRoutingPolicy.
+    /// 3. Acquire a rate-limit token via IRateLimiter for the resolved
+    ///    provider; if unavailable, queue with backoff rather than fail
+    ///    immediately, up to a configured max wait.
+    /// 4. Call the resolved ILlmProviderClient inside a circuit breaker.
+    /// 5. Record token counts and cost against the run's budget; if the
+    ///    run's per-workflow token budget is now exceeded, mark the
+    ///    result accordingly so the caller can halt gracefully.
+    /// 6. Emit an OpenInference-shaped span via ILlmSpanEmitter, tagged
+    ///    with RunId, NodeId, and TenantId, regardless of success/failure.
+    /// 7. Return the (possibly redacted-on-the-way-back) response.
+    /// </remarks>
+    Task<LlmResponse> CompleteAsync(LlmRequest request, CancellationToken ct);
+}
+```
+
+### Checklist
+
+**Design & build**
+- [ ] Every LLM call in the platform goes through this Gateway — no node executor or harness holds a direct provider SDK reference
+- [ ] Provider fallback chain configurable per tenant, with circuit-breaker state tracked per provider
+- [ ] Per-run and per-tenant token budgets enforced here, not left to after-the-fact billing review
+
+**Security**
+- [ ] Redaction runs before the network call is made, not as a post-hoc log scrub
+- [ ] Provider API keys loaded from the Credential Broker / Vault, never from appsettings or environment variables checked into source control
+
+**Testing**
+- [ ] Fallback chain tested by simulating a primary-provider outage (fake client returning a fault) and asserting the secondary is used
+- [ ] Redaction filter tested against a fixture list of known-sensitive field patterns
+
+---
+
+## 10. Agent Toolkit (Connectors)
+
+### Responsibility
+Uniform abstraction over every real-world action a workflow can take — web automation (Playwright/CDP), thick-client automation, mainframe terminals, databases, and APIs — so the Harness and Runner never need to know which underlying technology a given tool call uses.
+
+### SOLID application
+- **SRP** — each connector class handles exactly one target technology; a Playwright connector never grows mainframe-specific branches.
+- **OCP** — a new connector is added by implementing `IToolConnector` and registering it; existing connectors and the dispatch code are untouched.
+- **LSP** — every `IToolConnector` honors the same `ConnectAsync` / `InvokeAsync` / `DisconnectAsync` lifecycle, so the Runner can manage any of them uniformly, including timeout and retry wrapping.
+- **ISP** — capability-specific behavior (screenshot capture, screen recording) is exposed via optional marker interfaces (`ISupportsScreenshot`) that a connector implements only if it actually supports them, rather than one bloated `IToolConnector` with unused methods on most connectors.
+- **DIP** — the Harness's `IToolInvoker` depends on `IToolConnector` abstractions resolved from an `IConnectorRegistry`, never a concrete `PlaywrightConnector` type.
+
+### Core contracts
+
+```csharp
+/// <summary>Base lifecycle every connector implements, regardless of target technology.</summary>
+public interface IToolConnector
+{
+    string ConnectorType { get; } // e.g. "web.playwright", "mainframe.tn3270", "db.sql"
+
+    /// <remarks>
+    /// Steps:
+    /// 1. Obtain the session handle for this run from Agent Runtime
+    ///    (the connector never opens its own out-of-band connection —
+    ///    it rides the session Runtime already established).
+    /// 2. Perform any connector-specific handshake (e.g. attach a
+    ///    Playwright browser context, or a mainframe screen-scrape library
+    ///    to the underlying terminal session).
+    /// </remarks>
+    Task ConnectAsync(ISessionHandle session, CancellationToken ct);
+
+    /// <remarks>
+    /// Steps:
+    /// 1. Deserialize the tool call's typed arguments.
+    /// 2. Perform the action against the connected target.
+    /// 3. Capture and return structured output, trimmed/summarized per
+    ///    the connector's configured output-size policy — raw multi-KB
+    ///    screen dumps are not passed back verbatim (see token-optimization
+    ///    guidance: trim at the source, not in the Harness).
+    /// 4. On failure, classify the error (Transient / TargetRejected /
+    ///    Timeout) so the orchestrator's retry policy can react correctly.
+    /// </remarks>
+    Task<ToolInvocationResult> InvokeAsync(ToolInvocationRequest request, CancellationToken ct);
+
+    Task DisconnectAsync();
+}
+
+/// <summary>Optional capability — implemented only by connectors that can produce visual evidence.</summary>
+public interface ISupportsScreenshot
+{
+    Task<byte[]> CaptureScreenshotAsync();
+}
+```
+
+### Checklist
+
+**Design & build**
+- [ ] Every connector reads its session from `ISessionHandle`, never opens a parallel out-of-band connection with its own credentials
+- [ ] Output trimming/summarization happens inside the connector, before the result reaches the Harness's context
+- [ ] Connector-level retry and circuit-breaker policy configurable per connector type (a flaky mainframe screen-scrape needs different tolerances than a REST API call)
+
+**Security**
+- [ ] Connectors never log raw captured screen content or API payloads at a verbosity level enabled in production, given the potential for sensitive data exposure
+- [ ] Sandboxed execution for web connectors (isolated browser context per run, destroyed on completion — no shared cookies/storage across tenants)
+
+**Testing**
+- [ ] Each connector has a contract test suite it must pass to be registered (verifies lifecycle compliance, error classification correctness)
+- [ ] Simulation-mode fakes exist for every connector type, used by Agent Studio's dry-run feature
+
+---
+
+## 11. Credential Broker
+
+### Responsibility
+A narrowly-scoped policy layer in front of Vault/CyberArk: decides whether a specific run is allowed to check out a specific credential right now, issues it with a short TTL, and revokes it deterministically. It is not a general secrets store — Vault/CyberArk remain that.
+
+### SOLID application
+- **SRP** — `IPolicyEvaluator` (is this allowed) is separate from `ISecretBackend` (talks to Vault/CyberArk) is separate from `IAuditLogger` (immutable record of every issuance).
+- **OCP** — a new secrets backend is added by implementing `ISecretBackend`; policy logic is entirely unaffected by which backend is in use.
+- **LSP** — every `ISecretBackend` implementation must support the same lease/revoke contract, so switching from HashiCorp to CyberArk (or running both) never changes calling code.
+- **ISP** — `ISecretIssuer` and `ISecretRevoker` are separate — a monitoring job that only needs to check active leases doesn't depend on issuance capability.
+- **DIP** — the Broker's API layer depends on `IPolicyEvaluator` and `ISecretBackend` abstractions; the concrete Vault client library is confined to one adapter class.
+
+### Core contracts
+
+```csharp
+/// <summary>Decides whether a run may check out a given credential right now.</summary>
+public interface IPolicyEvaluator
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Confirm the requesting RunId corresponds to an actually
+    ///    Running orchestration (query the Registry/run-history, not
+    ///    the caller's self-reported state).
+    /// 2. Confirm the workflow version this run is executing is
+    ///    authorized to use this specific credential scope (declared at
+    ///    authoring time in the graph, checked here at runtime).
+    /// 3. Confirm the tenant's active-credential quota isn't exceeded.
+    /// 4. Return Allow or Deny with a reason string, always logged
+    ///    regardless of outcome.
+    /// </remarks>
+    Task<PolicyDecision> EvaluateAsync(CredentialRequest request);
+}
+
+/// <summary>Thin adapter over a concrete secrets backend (Vault, CyberArk).</summary>
+public interface ISecretBackend
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Request a dynamic/short-lived secret from the backend, scoped
+    ///    to the minimum permissions the target system requires.
+    /// 2. Record the backend-issued lease ID alongside our own
+    ///    CredentialLease record so revocation can reference either.
+    /// </remarks>
+    Task<CredentialLease> IssueAsync(CredentialScope scope, TimeSpan ttl);
+
+    Task RevokeAsync(CredentialLease lease);
+}
+
+/// <summary>Public contract Agent Runtime calls — composes policy, backend, and audit.</summary>
+public interface ICredentialBroker
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Evaluate policy via IPolicyEvaluator; on Deny, write an audit
+    ///    entry and throw CredentialDeniedException — never issue on a
+    ///    Deny regardless of caller retries.
+    /// 2. On Allow, issue via ISecretBackend with the shortest TTL that
+    ///    covers the expected session duration.
+    /// 3. Write an immutable IAuditLogger entry: RunId, TargetType,
+    ///    Scope, IssuedAt, ExpiresAt — before returning to the caller.
+    /// 4. Return the lease; the caller (Agent Runtime) is responsible
+    ///    for calling RevokeAsync when the session closes.
+    /// </remarks>
+    Task<CredentialLease> RequestAsync(CredentialRequest request);
+
+    Task RevokeAsync(CredentialLease lease);
+}
+```
+
+### Checklist
+
+**Design & build**
+- [ ] Deployed as its own service, reachable only from the execution-plane network segment — never co-located with the public-facing Web API (see blueprint decision)
+- [ ] TTL defaults to the shortest value that covers a typical session, with a hard maximum regardless of what a caller requests
+- [ ] Revocation is deterministic on session close and additionally backstopped by the backend's own TTL expiry — never rely on revocation alone
+
+**Security**
+- [ ] Every issuance and revocation is audit-logged before the response returns to the caller, not asynchronously after
+- [ ] Policy evaluation always runs, even for callers on the trusted internal network — network location is not a substitute for authorization
+
+**Testing**
+- [ ] Policy evaluator tested against fixtures for every Deny reason (run not active, scope not authorized, quota exceeded)
+- [ ] Chaos test: kill the Broker process immediately after issuance, before the caller's session opens — confirm the backend's own TTL still expires the credential
+
+---
+
+## 12. Multi-Tenancy Library
+
+### Responsibility
+Cross-cutting tenant resolution and data isolation, shared by every service in the platform. Not a service of its own — a library each service references.
+
+### SOLID application
+- **SRP** — `ITenantResolver` (resolve the current tenant) is separate from `ITenantContextAccessor` (ambient access to it) is separate from the EF Core query-filter extension.
+- **OCP** — new resolution strategies (claim-based, subdomain-based, header-based) implement `ITenantResolutionStrategy` and are added to a resolution pipeline without touching existing strategies.
+- **LSP** — every `ITenantResolutionStrategy` returns the same `TenantId?` shape (null meaning "this strategy found nothing," never an exception for the not-found case) so the pipeline can try the next strategy uniformly.
+- **ISP** — read access (`ITenantContextAccessor.Current`) is separate from the administrative `ITenantProvisioningService` — application code that only needs to know "who am I serving" never links against tenant-creation logic.
+- **DIP** — every service depends on `ITenantContextAccessor`, never reads `HttpContext.User` claims directly outside the one composition-root piece of middleware that populates it.
+
+### Core contracts
+
+```csharp
+/// <summary>Populated once per request/orchestration by middleware; read everywhere else.</summary>
+public interface ITenantContextAccessor
+{
+    TenantId Current { get; }
+}
+
+/// <summary>One strategy for resolving a tenant from an incoming request.</summary>
+public interface ITenantResolutionStrategy
+{
+    /// <returns>The resolved tenant, or null if this strategy found no match — never throws for "not found."</returns>
+    Task<TenantId?> TryResolveAsync(HttpContext context);
+}
+
+/// <summary>Applied once at the EF Core model-building stage; adds a global filter to every tenant-scoped entity.</summary>
+public static class TenantQueryFilterExtensions
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. For every entity type implementing IHasTenant, add a global
+    ///    query filter: e.Property(x => x.TenantId) == accessor.Current.
+    /// 2. This filter applies to every LINQ query automatically —
+    ///    cross-tenant access requires an explicit, reviewed
+    ///    IgnoreQueryFilters() call, making it a visible exception in
+    ///    code review rather than a silent possibility.
+    /// </remarks>
+    public static void ApplyTenantFilters(this ModelBuilder builder, ITenantContextAccessor accessor);
+}
+```
+
+### Checklist
+
+**Design & build**
+- [ ] Every table storing tenant-scoped data implements `IHasTenant` and has the global query filter applied — enforced by a startup check that fails fast if any entity is missing it
+- [ ] `IgnoreQueryFilters()` usages are grep-able and require a code-review comment explaining why cross-tenant access is intentional at that call site
+- [ ] Per-tenant quotas (active runs, credential issuance rate) enforced through this library's context, not duplicated per service
+
+**Security**
+- [ ] Resolution strategy order is fixed and documented (e.g. claim first, subdomain fallback) — ambiguity here is a tenant-isolation bug waiting to happen
+- [ ] A request that resolves to no tenant is rejected outright, never defaulted to a "default" tenant
+
+**Testing**
+- [ ] Isolation test: seed two tenants' data, query as tenant A, assert zero rows from tenant B are ever returned — run against every entity implementing `IHasTenant`, not spot-checked
+
+---
+
+## 13. Observability Library
+
+### Responsibility
+Shared instrumentation wired into every service (traces, logs, metrics) plus the LLM-specific span emission used by the Gateway to feed Arize/Phoenix.
+
+### SOLID application
+- **SRP** — `ITraceEnricher`, `IMetricRecorder`, and `ILlmSpanEmitter` are separate collaborators; adding a new metric never touches trace-enrichment code.
+- **OCP** — new export destinations (App Insights, Grafana/Tempo, Arize) implement `ITelemetryExporter` and are registered at startup; instrumentation call sites never change.
+- **LSP** — every `ITelemetryExporter` accepts the same normalized span/metric shape, so adding a second exporter (dual-writing during a migration) never requires touching call sites.
+- **ISP** — `ILlmSpanEmitter` (LLM-specific, OpenInference-shaped) is separate from the general-purpose `ITraceEnricher` — a service with no LLM calls never references LLM span types.
+- **DIP** — all instrumentation code depends on these interfaces; concrete OTel SDK and Arize client wiring is confined to the composition root of each service.
+
+### Core contracts
+
+```csharp
+/// <summary>Enriches the ambient trace with platform-standard attributes on every span.</summary>
+public interface ITraceEnricher
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Attach RunId, TenantId, and WorkflowVersionId to the current
+    ///    Activity as OTel baggage, so every downstream span — across
+    ///    process and service boundaries — inherits them automatically.
+    /// 2. This is called once, at the entry point of a run (Web API
+    ///    dispatch, or orchestration start), not per span.
+    /// </remarks>
+    void EnrichCurrentTrace(RunId runId, TenantId tenantId, WorkflowVersionId versionId);
+}
+
+/// <summary>Emits an LLM-call span in the OpenInference/OTel GenAI convention.</summary>
+public interface ILlmSpanEmitter
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Build a span carrying model ID, provider, token counts
+    ///    (prompt/completion/total), latency, and cost — with the
+    ///    prompt/response payloads themselves redacted per the same
+    ///    IRedactionFilter policy the Gateway already applied outbound.
+    /// 2. Tag the span with RunId/NodeId/TenantId, inherited from the
+    ///    ambient trace context set by ITraceEnricher — never re-derived.
+    /// 3. Hand off to every registered ITelemetryExporter; a failure in
+    ///    one exporter must not block or delay the caller's response.
+    /// </remarks>
+    void EmitLlmCallSpan(LlmCallTelemetry telemetry);
+}
+```
+
+### Checklist
+
+**Design & build**
+- [ ] `ITraceEnricher.EnrichCurrentTrace` is called exactly once per run, at the true entry point — never re-derived per node, or baggage drifts
+- [ ] Exporter failures are fire-and-forget from the caller's perspective — telemetry must never be on the critical path of a workflow's success
+- [ ] Sampling policy defined for high-volume traces (e.g. tail-based sampling that always keeps error traces, regardless of sample rate)
+
+**Security**
+- [ ] LLM spans carry redacted content only — the same redaction policy applied before the outbound call, applied again to what gets recorded
+- [ ] Exporter destinations (especially SaaS ones like Arize) are configurable per tenant/environment, so a tenant requiring data residency can be routed to a self-hosted Phoenix instance instead
+
+**Testing**
+- [ ] Correlation test: trigger a run, assert the same RunId appears in the Web API log, the orchestrator's trace, and the emitted LLM span, end to end
+- [ ] Exporter-failure test: a fake exporter that always throws must never cause a node execution to fail
+
+---
+
+## 14. Data Model (SQL Server)
+
+### Responsibility
+System-of-record schema for workflow metadata, run history, approvals, and tenancy. The Durable Task Framework's own instance-store tables (via `DurableTask.SqlServer`) live in the same database but are treated as DTF-owned — application code reads them for the run-history/replay view but never writes to them directly.
+
+### Design principle (schema-level analogue of SRP)
+Each table has exactly one owning service. `WorkflowDefinitions`/`WorkflowVersions` are owned by the Registry; `ApprovalTasks` is owned by the Approvals service; nothing else writes to them directly, even though other services may hold read replicas or projections. A shared mega-table serving multiple bounded contexts is exactly the schema-level violation SRP warns against in code.
+
+### Core tables
+
+```sql
+-- Owned by: Workflow Registry
+CREATE TABLE WorkflowDefinitions (
+    WorkflowId       UNIQUEIDENTIFIER PRIMARY KEY,
+    TenantId         UNIQUEIDENTIFIER NOT NULL,
+    Name             NVARCHAR(200)    NOT NULL,
+    CreatedAt        DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
+    INDEX IX_WorkflowDefinitions_Tenant (TenantId)
+);
+
+-- Owned by: Workflow Registry. Immutable once Status moves past Draft.
+CREATE TABLE WorkflowVersions (
+    WorkflowVersionId UNIQUEIDENTIFIER PRIMARY KEY,
+    WorkflowId        UNIQUEIDENTIFIER NOT NULL REFERENCES WorkflowDefinitions(WorkflowId),
+    GraphDocument     NVARCHAR(MAX)    NOT NULL, -- validated JSON graph
+    Status            NVARCHAR(20)     NOT NULL, -- Draft | Promoted | Archived
+    ContentHash       BINARY(32)       NOT NULL,
+    AuthorId          UNIQUEIDENTIFIER NOT NULL,
+    CreatedAt         DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
+    INDEX IX_WorkflowVersions_Workflow (WorkflowId, Status)
+);
+
+-- Owned by: Workflow Registry. One row per (workflow, environment); rewritten on promote/rollback.
+CREATE TABLE WorkflowPromotions (
+    WorkflowId        UNIQUEIDENTIFIER NOT NULL REFERENCES WorkflowDefinitions(WorkflowId),
+    Environment       NVARCHAR(20)     NOT NULL,
+    PromotedVersionId UNIQUEIDENTIFIER NOT NULL REFERENCES WorkflowVersions(WorkflowVersionId),
+    PromotedBy        UNIQUEIDENTIFIER NOT NULL,
+    PromotedAt        DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
+    PRIMARY KEY (WorkflowId, Environment)
+);
+
+-- Owned by: Web API / Run dispatch. Thin pointer row; full history lives in DTF's own instance store.
+CREATE TABLE RunHistory (
+    RunId             UNIQUEIDENTIFIER PRIMARY KEY,
+    TenantId          UNIQUEIDENTIFIER NOT NULL,
+    WorkflowVersionId UNIQUEIDENTIFIER NOT NULL REFERENCES WorkflowVersions(WorkflowVersionId),
+    Status            NVARCHAR(20)     NOT NULL, -- Queued|Dispatched|Running|Paused|Retrying|Completed|Failed|Cancelled
+    StartedAt         DATETIME2        NULL,
+    CompletedAt       DATETIME2        NULL,
+    INDEX IX_RunHistory_Tenant_Status (TenantId, Status)
+);
+
+-- Owned by: Approvals / HITL service
+CREATE TABLE ApprovalTasks (
+    ApprovalTaskId    UNIQUEIDENTIFIER PRIMARY KEY,
+    RunId             UNIQUEIDENTIFIER NOT NULL REFERENCES RunHistory(RunId),
+    NodeId            NVARCHAR(100)    NOT NULL,
+    Status            NVARCHAR(20)     NOT NULL, -- Pending|Resolved
+    AssigneeRule      NVARCHAR(200)    NOT NULL,
+    SlaDeadline       DATETIME2        NOT NULL,
+    ResolvedBy        UNIQUEIDENTIFIER NULL,
+    Decision          NVARCHAR(20)     NULL,
+    ResolvedAt        DATETIME2        NULL,
+    INDEX IX_ApprovalTasks_Run (RunId),
+    INDEX IX_ApprovalTasks_Pending (Status, SlaDeadline) WHERE Status = 'Pending'
+);
+
+-- Owned by: Credential Broker. Append-only; never updated, only inserted.
+CREATE TABLE CredentialAuditLog (
+    AuditId       UNIQUEIDENTIFIER PRIMARY KEY,
+    RunId         UNIQUEIDENTIFIER NOT NULL,
+    TargetType    NVARCHAR(50)     NOT NULL,
+    Decision      NVARCHAR(10)     NOT NULL, -- Allow|Deny
+    Reason        NVARCHAR(200)    NULL,
+    IssuedAt      DATETIME2        NULL,
+    ExpiresAt     DATETIME2        NULL,
+    RevokedAt     DATETIME2        NULL,
+    INDEX IX_CredentialAuditLog_Run (RunId)
+);
+```
+
+### Checklist
+
+**Design & build**
+- [ ] Every table above carries `TenantId` (directly or via its parent `RunId`/`WorkflowId`) so the Multi-Tenancy library's global query filters apply uniformly
+- [ ] `WorkflowVersions.GraphDocument` writes are append-only past Draft — enforced by an application-layer guard, mirrored by a database trigger as a backstop
+- [ ] `CredentialAuditLog` is insert-only — no application role has UPDATE/DELETE grants on this table, enforced at the database permission level, not just by convention
+- [ ] Retention/archiving job moves `RunHistory` and DTF instance-store rows older than the tenant's configured retention window to cold storage
+
+**Security**
+- [ ] `CredentialAuditLog` and any column holding redacted-but-still-sensitive metadata encrypted at rest (Always Encrypted or TDE, per column sensitivity)
+- [ ] Database roles scoped per service — the Approvals service's connection string has no grants on `WorkflowVersions`, and vice versa, mirroring the "one owning service per table" principle above
+
+**Testing**
+- [ ] Migration tests run against a representative data volume, not an empty database, before any schema change ships
+- [ ] Index usage verified against the actual query patterns in `IWorkflowRunReader`/`IApprovalTaskQuery` — an index nobody's query plan uses is a maintenance cost with no benefit

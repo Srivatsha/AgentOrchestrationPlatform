@@ -1,0 +1,734 @@
+<title>Orchestration Platform Blueprint</title>
+<style>
+  :root{
+    --bg:#F1F4F6;
+    --surface:#FFFFFF;
+    --surface-2:#E7ECF0;
+    --ink:#161C24;
+    --ink-soft:#54606D;
+    --line:#D6DDE3;
+    --accent:#2B6E8F;
+    --accent-ink:#FFFFFF;
+    --accent-tint:#DCEBF1;
+    --warn:#B5622A;
+    --warn-soft:#F4E2D2;
+    --warn-ink:#5A2E10;
+
+    --font-display:"Segoe UI","Helvetica Neue",Arial,sans-serif;
+    --font-body:"Segoe UI",-apple-system,"Helvetica Neue",Arial,sans-serif;
+    --font-mono:"Cascadia Code","Cascadia Mono",Consolas,"SFMono-Regular",ui-monospace,monospace;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --bg:#11151B;
+      --surface:#1A2028;
+      --surface-2:#212832;
+      --ink:#E8ECF0;
+      --ink-soft:#9AA7B4;
+      --line:#303A45;
+      --accent:#7BC1E0;
+      --accent-ink:#0B1E27;
+      --accent-tint:#1E3540;
+      --warn:#E2955F;
+      --warn-soft:#3A2A1C;
+      --warn-ink:#F5DCC6;
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#11151B;
+    --surface:#1A2028;
+    --surface-2:#212832;
+    --ink:#E8ECF0;
+    --ink-soft:#9AA7B4;
+    --line:#303A45;
+    --accent:#7BC1E0;
+    --accent-ink:#0B1E27;
+    --accent-tint:#1E3540;
+    --warn:#E2955F;
+    --warn-soft:#3A2A1C;
+    --warn-ink:#F5DCC6;
+  }
+
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    background:var(--bg);
+    color:var(--ink);
+    font-family:var(--font-body);
+    font-size:15.5px;
+    line-height:1.6;
+    -webkit-font-smoothing:antialiased;
+  }
+  .page{
+    max-width:960px;
+    margin:0 auto;
+    padding:56px 24px 96px;
+  }
+
+  .eyebrow{
+    font-family:var(--font-mono);
+    font-size:0.6875rem;
+    letter-spacing:0.09em;
+    text-transform:uppercase;
+    color:var(--ink-soft);
+    font-weight:600;
+    margin:0 0 10px;
+  }
+  h1{
+    font-family:var(--font-display);
+    font-weight:700;
+    font-size:2.15rem;
+    line-height:1.15;
+    letter-spacing:-0.01em;
+    margin:0 0 12px;
+    text-wrap:balance;
+    max-width:19ch;
+  }
+  .dek{
+    color:var(--ink-soft);
+    font-size:1.05rem;
+    max-width:62ch;
+    margin:0 0 6px;
+  }
+  .meta{
+    font-family:var(--font-mono);
+    font-size:0.75rem;
+    color:var(--ink-soft);
+    margin-top:18px;
+  }
+
+  header.doc-head{
+    border-bottom:1px solid var(--line);
+    padding-bottom:32px;
+    margin-bottom:44px;
+  }
+
+  h2{
+    font-family:var(--font-display);
+    font-weight:700;
+    font-size:1.375rem;
+    letter-spacing:-0.005em;
+    margin:0 0 6px;
+  }
+  section{margin-bottom:52px;}
+  .section-head{
+    display:flex;
+    align-items:baseline;
+    justify-content:space-between;
+    gap:16px;
+    border-bottom:1px solid var(--line);
+    padding-bottom:14px;
+    margin-bottom:22px;
+  }
+  .section-head .eyebrow{margin:0;}
+
+  p{margin:0 0 14px;max-width:68ch;}
+  .lede{
+    max-width:68ch;
+    color:var(--ink-soft);
+  }
+
+  code.tok{
+    font-family:var(--font-mono);
+    font-size:0.87em;
+    background:var(--surface-2);
+    border:1px solid var(--line);
+    border-radius:5px;
+    padding:0.05em 0.4em;
+    color:var(--ink);
+  }
+
+  figure{margin:0;}
+  .diagram-frame{
+    background:var(--surface);
+    border:1px solid var(--line);
+    border-radius:12px;
+    padding:18px 18px 10px;
+  }
+  .diagram-frame svg{width:100%;height:auto;display:block;}
+  figcaption{
+    margin-top:14px;
+    color:var(--ink-soft);
+    font-size:0.875rem;
+    max-width:68ch;
+  }
+
+  .card-grid{
+    display:grid;
+    grid-template-columns:repeat(2,1fr);
+    gap:18px;
+  }
+  @media (max-width:680px){
+    .card-grid{grid-template-columns:1fr;}
+  }
+  .card{
+    background:var(--surface);
+    border:1px solid var(--line);
+    border-radius:10px;
+    padding:22px 24px;
+  }
+  .card .eyebrow{color:var(--accent);}
+  .card h3{
+    font-family:var(--font-display);
+    font-size:1.05rem;
+    font-weight:700;
+    margin:0 0 8px;
+  }
+  .card .lede{font-size:0.92rem;margin-bottom:12px;}
+  .card ul{
+    margin:0;
+    padding-left:1.1em;
+    font-size:0.92rem;
+  }
+  .card li{margin-bottom:8px;}
+  .card li:last-child{margin-bottom:0;}
+  .card li b{font-weight:700;}
+
+  .table-wrap{
+    overflow-x:auto;
+    border:1px solid var(--line);
+    border-radius:10px;
+    background:var(--surface);
+  }
+  table{
+    border-collapse:collapse;
+    width:100%;
+    min-width:640px;
+    font-size:0.9rem;
+  }
+  th{
+    text-align:left;
+    font-family:var(--font-mono);
+    font-size:0.7rem;
+    letter-spacing:0.07em;
+    text-transform:uppercase;
+    color:var(--ink-soft);
+    font-weight:600;
+    padding:14px 18px;
+    border-bottom:1px solid var(--line);
+    white-space:nowrap;
+  }
+  td{
+    padding:14px 18px;
+    border-bottom:1px solid var(--line);
+    vertical-align:top;
+  }
+  tr:last-child td{border-bottom:none;}
+  td.gap-name{font-weight:600;white-space:nowrap;}
+  td.why{color:var(--ink-soft);}
+
+  .chip{
+    display:inline-block;
+    font-family:var(--font-mono);
+    font-size:0.7rem;
+    letter-spacing:0.04em;
+    font-weight:600;
+    padding:3px 9px;
+    border-radius:999px;
+    white-space:nowrap;
+  }
+  .chip.must{background:var(--warn-soft);color:var(--warn-ink);}
+  .chip.should{background:var(--accent-tint);color:var(--accent);}
+  .chip.could{background:var(--surface-2);color:var(--ink-soft);border:1px solid var(--line);}
+
+  .closing{
+    border-top:1px solid var(--line);
+    padding-top:28px;
+    color:var(--ink-soft);
+    font-size:0.92rem;
+  }
+</style>
+
+<div class="page">
+
+  <header class="doc-head">
+    <p class="eyebrow">Architecture review — draft v0.3</p>
+    <h1>Agentic Orchestration Platform, on .NET</h1>
+    <p class="dek">A read of the proposed component list — Studio, Runtime, Runner, Toolkit, SQL Server — against what a production platform running <b>cyclic</b> agent graphs against real servers, mainframes, and thick clients will actually need.</p>
+    <p class="meta">Prepared 2026-09-07 · updated 2026-09-07 · scope: platform architecture only, no implementation</p>
+  </header>
+
+  <section>
+    <div class="section-head">
+      <h2>Proposed architecture, as one flow</h2>
+      <p class="eyebrow" style="margin:0;">01 / diagram</p>
+    </div>
+    <figure>
+      <div class="diagram-frame">
+        <svg viewBox="0 0 1100 460" role="img" aria-label="A run flows down through four layers: Experience, Control Plane, Execution Plane, and Data and Knowledge. A Security spine on the left feeds credentials into the Execution Plane; an Observability spine on the right receives its telemetry. Solid-outlined boxes are components already in the plan; dashed-outlined boxes are recommended additions.">
+          <defs>
+            <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+              <path d="M0,0 L8,4 L0,8 z" fill="currentColor"></path>
+            </marker>
+            <marker id="arrowWarn" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+              <path d="M0,0 L8,4 L0,8 z" fill="var(--warn)"></path>
+            </marker>
+          </defs>
+
+          <!-- Band L1: Experience -->
+          <rect x="230" y="20" width="650" height="76" rx="10" fill="none" stroke="var(--line)"></rect>
+          <text x="242" y="35" font-family="var(--font-mono)" font-size="10" letter-spacing="0.08em" fill="var(--ink-soft)">EXPERIENCE</text>
+          <rect x="238" y="46" width="302" height="46" rx="8" fill="var(--surface)" stroke="currentColor"></rect>
+          <text x="389" y="73" text-anchor="middle" font-family="var(--font-body)" font-size="12" fill="currentColor">React + TypeScript Console</text>
+          <rect x="560" y="46" width="312" height="46" rx="8" fill="var(--surface)" stroke="currentColor"></rect>
+          <text x="716" y="73" text-anchor="middle" font-family="var(--font-body)" font-size="12" fill="currentColor">Agent Studio (visual graph builder)</text>
+
+          <line x1="555" y1="96" x2="555" y2="112" stroke="currentColor" marker-end="url(#arrow)"></line>
+          <text x="565" y="110" font-family="var(--font-body)" font-size="10.5" fill="var(--ink-soft)">publish workflow</text>
+
+          <!-- Band L2: Control Plane -->
+          <rect x="230" y="116" width="650" height="76" rx="10" fill="none" stroke="var(--line)"></rect>
+          <text x="242" y="131" font-family="var(--font-mono)" font-size="10" letter-spacing="0.08em" fill="var(--ink-soft)">CONTROL PLANE</text>
+          <rect x="238" y="142" width="240" height="46" rx="8" fill="var(--surface)" stroke="currentColor"></rect>
+          <text x="358" y="169" text-anchor="middle" font-family="var(--font-body)" font-size="12" fill="currentColor">.NET Web API</text>
+          <rect x="498" y="142" width="374" height="46" rx="8" fill="var(--warn-soft)" stroke="var(--warn)" stroke-dasharray="5,4"></rect>
+          <text x="685" y="169" text-anchor="middle" font-family="var(--font-body)" font-size="12" fill="var(--warn-ink)">Workflow Registry &amp; Scheduler*</text>
+
+          <line x1="555" y1="192" x2="555" y2="208" stroke="var(--warn)" stroke-dasharray="5,4" marker-end="url(#arrowWarn)"></line>
+          <text x="565" y="206" font-family="var(--font-body)" font-size="10.5" fill="var(--warn)">dispatch — via event bus*</text>
+
+          <!-- Band L3: Execution Plane -->
+          <rect x="230" y="212" width="650" height="88" rx="10" fill="none" stroke="var(--line)"></rect>
+          <text x="242" y="227" font-family="var(--font-mono)" font-size="10" letter-spacing="0.08em" fill="var(--ink-soft)">EXECUTION PLANE</text>
+          <rect x="238" y="238" width="148" height="58" rx="8" fill="var(--surface)" stroke="currentColor"></rect>
+          <text x="312" y="262" text-anchor="middle" font-family="var(--font-body)" font-size="11.5" fill="currentColor">Agent Runtime</text>
+          <text x="312" y="277" text-anchor="middle" font-family="var(--font-body)" font-size="10" fill="var(--ink-soft)">(session bootstrap)</text>
+
+          <rect x="402" y="238" width="148" height="58" rx="8" fill="var(--surface)" stroke="currentColor"></rect>
+          <text x="476" y="262" text-anchor="middle" font-family="var(--font-body)" font-size="11.5" fill="currentColor">Agent Runner /</text>
+          <text x="476" y="277" text-anchor="middle" font-family="var(--font-body)" font-size="11.5" fill="currentColor">Executor</text>
+
+          <rect x="566" y="238" width="148" height="58" rx="8" fill="var(--warn-soft)" stroke="var(--warn)" stroke-dasharray="5,4"></rect>
+          <text x="640" y="258" text-anchor="middle" font-family="var(--font-body)" font-size="11" fill="var(--warn-ink)">Agent Harness*</text>
+          <text x="640" y="272" text-anchor="middle" font-family="var(--font-body)" font-size="9.5" fill="var(--warn-ink)">tool-call loop +</text>
+          <text x="640" y="284" text-anchor="middle" font-family="var(--font-body)" font-size="9.5" fill="var(--warn-ink)">LLM Gateway*</text>
+
+          <rect x="730" y="238" width="148" height="58" rx="8" fill="var(--surface)" stroke="currentColor"></rect>
+          <text x="804" y="262" text-anchor="middle" font-family="var(--font-body)" font-size="11.5" fill="currentColor">Agent Toolkit</text>
+          <text x="804" y="277" text-anchor="middle" font-family="var(--font-body)" font-size="10" fill="var(--ink-soft)">(connectors)</text>
+
+          <line x1="555" y1="300" x2="555" y2="316" stroke="currentColor" marker-end="url(#arrow)"></line>
+          <text x="565" y="314" font-family="var(--font-body)" font-size="10.5" fill="var(--ink-soft)">checkpoint &amp; persist state</text>
+
+          <!-- Band L4: Data & Knowledge -->
+          <rect x="230" y="320" width="650" height="76" rx="10" fill="none" stroke="var(--line)"></rect>
+          <text x="242" y="335" font-family="var(--font-mono)" font-size="10" letter-spacing="0.08em" fill="var(--ink-soft)">DATA &amp; KNOWLEDGE</text>
+          <rect x="238" y="346" width="203" height="46" rx="8" fill="var(--surface)" stroke="currentColor"></rect>
+          <text x="339" y="373" text-anchor="middle" font-family="var(--font-body)" font-size="11.5" fill="currentColor">SQL Server (metadata)</text>
+          <rect x="457" y="346" width="203" height="46" rx="8" fill="var(--warn-soft)" stroke="var(--warn)" stroke-dasharray="5,4"></rect>
+          <text x="558" y="373" text-anchor="middle" font-family="var(--font-body)" font-size="11.5" fill="var(--warn-ink)">Object Store*</text>
+          <rect x="676" y="346" width="203" height="46" rx="8" fill="var(--warn-soft)" stroke="var(--warn)" stroke-dasharray="5,4"></rect>
+          <text x="777" y="366" text-anchor="middle" font-family="var(--font-body)" font-size="11" fill="var(--warn-ink)">Knowledge Store*</text>
+          <text x="777" y="380" text-anchor="middle" font-family="var(--font-body)" font-size="9.5" fill="var(--warn-ink)">(RAG / OKF bundles)</text>
+
+          <!-- Left spine: Security -->
+          <rect x="30" y="142" width="140" height="46" rx="8" fill="var(--surface)" stroke="currentColor"></rect>
+          <text x="100" y="162" text-anchor="middle" font-family="var(--font-body)" font-size="10.5" fill="currentColor">Vault</text>
+          <text x="100" y="176" text-anchor="middle" font-family="var(--font-body)" font-size="9" fill="var(--ink-soft)">(CyberArk / HashiCorp)</text>
+
+          <line x1="100" y1="188" x2="100" y2="238" stroke="var(--warn)" stroke-dasharray="5,4" marker-end="url(#arrowWarn)"></line>
+
+          <rect x="30" y="238" width="140" height="58" rx="8" fill="var(--warn-soft)" stroke="var(--warn)" stroke-dasharray="5,4"></rect>
+          <text x="100" y="258" text-anchor="middle" font-family="var(--font-body)" font-size="10" fill="var(--warn-ink)">Credential Broker</text>
+          <text x="100" y="271" text-anchor="middle" font-family="var(--font-body)" font-size="10" fill="var(--warn-ink)">+ Session</text>
+          <text x="100" y="284" text-anchor="middle" font-family="var(--font-body)" font-size="10" fill="var(--warn-ink)">Recording*</text>
+
+          <line x1="170" y1="267" x2="234" y2="267" stroke="var(--warn)" stroke-dasharray="5,4" marker-end="url(#arrowWarn)"></line>
+          <text x="202" y="261" text-anchor="middle" font-family="var(--font-body)" font-size="9.5" fill="var(--warn)">creds</text>
+
+          <!-- Right spine: Observability -->
+          <rect x="940" y="238" width="140" height="58" rx="8" fill="var(--warn-soft)" stroke="var(--warn)" stroke-dasharray="5,4"></rect>
+          <text x="1010" y="261" text-anchor="middle" font-family="var(--font-body)" font-size="10" fill="var(--warn-ink)">Logs · Traces ·</text>
+          <text x="1010" y="275" text-anchor="middle" font-family="var(--font-body)" font-size="10" fill="var(--warn-ink)">Metrics*</text>
+
+          <line x1="878" y1="267" x2="936" y2="267" stroke="var(--warn)" stroke-dasharray="5,4" marker-end="url(#arrowWarn)"></line>
+          <text x="907" y="261" text-anchor="middle" font-family="var(--font-body)" font-size="9.5" fill="var(--warn)">telemetry</text>
+
+          <!-- Legend -->
+          <line x1="238" y1="424" x2="270" y2="424" stroke="currentColor"></line>
+          <text x="278" y="428" font-family="var(--font-body)" font-size="10.5" fill="var(--ink-soft)">as specified</text>
+          <line x1="420" y1="424" x2="452" y2="424" stroke="var(--warn)" stroke-dasharray="5,4"></line>
+          <text x="460" y="428" font-family="var(--font-body)" font-size="10.5" fill="var(--ink-soft)">recommended addition</text>
+        </svg>
+      </div>
+      <figcaption>The five listed components (solid outlines) already give the platform a sound top-to-bottom shape — Studio publishes into the Web API, Runtime bootstraps a session, Runner executes against the Toolkit. The dashed pieces are what's missing from the mechanism itself: a message bus so dispatch survives a Runner outage, a harness that separates "run the graph" from "run one agent's tool loop," and the two cross-cutting spines — credential brokering and telemetry — that the Execution Plane currently has no way to reach.</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <div class="section-head">
+      <h2>What the plan already gets right</h2>
+      <p class="eyebrow" style="margin:0;">02 / read</p>
+    </div>
+    <p class="lede">Splitting <code class="tok">Agent Runtime</code> (session bootstrap, credential handoff) from <code class="tok">Agent Runner/Executor</code> (graph interpretation) is the right call — it mirrors how RPA platforms like UiPath separate the robot service from job execution, and it means a session-bootstrap change doesn't force a redeploy of execution logic. Pulling connectors into a distinct <code class="tok">Agent Toolkit</code> rather than hardcoding them into the Runner is also correct — it's what lets Playwright-based web automation and a mainframe connector ship on independent timelines. The gaps below are about what sits <i>around</i> this shape, not about the shape itself.</p>
+  </section>
+
+  <section>
+    <div class="section-head">
+      <h2>Gaps to close</h2>
+      <p class="eyebrow" style="margin:0;">03 / review</p>
+    </div>
+    <div class="card-grid">
+
+      <div class="card">
+        <p class="eyebrow">Control plane &amp; messaging</p>
+        <h3>The Web API can't reach every Runtime directly</h3>
+        <p class="lede">Runtime instances live on many servers and OCP pods — a direct HTTP call from the Web API won't survive one being offline or overloaded.</p>
+        <ul>
+          <li><b>Event/message bus</b> (Service Bus, RabbitMQ, Kafka) between Web API → Runtime → Runner, so dispatch queues instead of blocking.</li>
+          <li><b>Workflow &amp; tool registry</b> — a versioned catalog so Studio can promote dev → staging → prod without overwriting a live graph.</li>
+          <li><b>Scheduler / triggers</b> — cron, file-arrival, webhook, and queue triggers, not only a manual "Run" click.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">Agent execution internals</p>
+        <h3>Runner is doing two jobs at once</h3>
+        <p class="lede">Interpreting the graph and driving a single agent's reasoning loop are different concerns worth separating.</p>
+        <ul>
+          <li><b>Agent Harness</b> — the per-node tool-call loop (assemble prompt, call model, parse tool calls, retry) as its own component, reusable across node types.</li>
+          <li><b>LLM Gateway / model router</b> — one place holding provider keys, doing multi-provider fallback, rate limiting, and redaction before a prompt leaves the building.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">Security &amp; compliance — sharpest edge</p>
+        <h3>Runtime logs into real servers with vaulted accounts</h3>
+        <p class="lede">"Get a service account from Vault" isn't enough once that account opens a session on a mainframe or thick client.</p>
+        <ul>
+          <li><b>Credential broker with JIT checkout</b> — short-lived, scoped credentials per run, auto-revoked on completion, instead of a standing service account.</li>
+          <li><b>Session recording</b> — PAM-style capture of what the agent did in that session, for audit and incident review.</li>
+          <li><b>Maker-checker governance</b> — approval required before a workflow touching production credentials is promoted, separate from who can author one.</li>
+          <li><b>PII/DLP redaction</b> — scrub data pulled from DBs or mainframes before it reaches an external LLM prompt.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">Observability &amp; reliability</p>
+        <h3>None of this is visible yet</h3>
+        <p class="lede">You can't operate, debug, or bill a multi-agent platform you can't see into.</p>
+        <ul>
+          <li><b>Logs &amp; distributed tracing</b> across Web API → Runtime → Runner → tool call, correlated by run ID.</li>
+          <li><b>Cost &amp; token metrics</b> per workflow — LLM spend is the platform's real variable cost.</li>
+          <li><b>Checkpoint/resume</b> — a cyclic graph can loop for a long time; a crash mid-loop should resume, not restart.</li>
+          <li><b>HA/DR</b> for Runtime and Runner so a server reboot doesn't silently drop an in-flight session.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">Human-in-the-loop</p>
+        <h3>Someone will need to say yes</h3>
+        <p class="lede">Automation reaching a mainframe or thick client eventually needs a sign-off gate, not just a retry loop.</p>
+        <ul>
+          <li>A first-class <b>approval/wait node</b> type in the graph itself.</li>
+          <li>A <b>task inbox</b> in the React console where an owner approves, rejects, or annotates a paused run.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">Data &amp; knowledge</p>
+        <h3>Two things sit outside a relational model</h3>
+        <p class="lede">SQL Server covers workflow metadata well; artifacts and reference knowledge want different stores.</p>
+        <ul>
+          <li><b>Object/blob storage</b> for run artifacts — screenshots, files, transcripts an agent produces or consumes.</li>
+          <li><b>Knowledge store</b> (vector index or OKF-style bundles) so a prompt can be grounded in runbooks, not just live tool output.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">Lifecycle &amp; governance</p>
+        <h3>Studio to production needs a path</h3>
+        <p class="lede">How a graph moves from a developer's screen to a live Runner is its own design problem.</p>
+        <ul>
+          <li><b>CI/CD for workflow definitions</b> — versioned promotion with rollback, the way you'd ship code.</li>
+          <li><b>Simulation/sandbox mode</b> — dry-run a graph against mocked tools before it can touch a real session.</li>
+          <li><b>Multi-tenancy / workspace model</b> — isolate workflows, credentials, and quotas once more than one project owner is on the platform.</li>
+        </ul>
+      </div>
+
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head">
+      <h2>Prioritization</h2>
+      <p class="eyebrow" style="margin:0;">04 / sequence</p>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Gap</th><th>Priority</th><th>Why now</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="gap-name">Credential broker + JIT checkout + session recording</td>
+            <td><span class="chip must">Must</span></td>
+            <td class="why">Runtime driving real sessions with vaulted accounts is the platform's single biggest compliance and blast-radius risk.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Event bus (Web API ↔ Runtime ↔ Runner)</td>
+            <td><span class="chip must">Must</span></td>
+            <td class="why">Direct calls won't survive a Runner being offline or overloaded across many servers/OCP pods.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Checkpoint/resume for cyclic runs</td>
+            <td><span class="chip must">Must</span></td>
+            <td class="why">Cyclic workflows can loop for a long time; a mid-loop crash shouldn't restart the run from zero.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Agent Harness as its own layer</td>
+            <td><span class="chip should">Should</span></td>
+            <td class="why">Keeps the tool-call loop testable and reusable independent of which graph node invokes it.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">LLM Gateway / model router</td>
+            <td><span class="chip should">Should</span></td>
+            <td class="why">Multi-provider fallback, rate limiting, and redaction before any prompt leaves the network.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Observability (logs, tracing, cost metrics)</td>
+            <td><span class="chip should">Should</span></td>
+            <td class="why">Required to operate, debug, or bill the platform at all — currently invisible.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Human approval node + task inbox</td>
+            <td><span class="chip should">Should</span></td>
+            <td class="why">Needed before automation is trusted against production mainframe or thick-client sessions.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Workflow &amp; tool registry with versioning</td>
+            <td><span class="chip should">Should</span></td>
+            <td class="why">Gives Studio a safe promotion path instead of overwriting what's live.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Object &amp; knowledge store</td>
+            <td><span class="chip could">Could</span></td>
+            <td class="why">Matters once agents produce artifacts or need grounded reference context.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Multi-tenancy / workspace model</td>
+            <td><span class="chip could">Could</span></td>
+            <td class="why">Matters once more than one team or project owner shares the platform.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head">
+      <h2>How the new pieces get packaged</h2>
+      <p class="eyebrow" style="margin:0;">05 / packaging</p>
+    </div>
+    <p class="lede">Not everything above is a new service. Some of it is a shared library, some is a bounded module with its own schema, and one of them — the credential broker — needs to be kept deliberately separate from everything else for reasons covered next.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Concern</th><th>Packaged as</th><th>Why</th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="gap-name">Agent Harness</td>
+            <td class="why"><code class="tok">NuGet library</code>, in-process in Runner</td>
+            <td class="why">It's the tool-call loop inside a live session — a network hop adds latency with no isolation benefit.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Workflow Registry + versioning</td>
+            <td class="why"><code class="tok">Own service</code>, own schema</td>
+            <td class="why">Studio, CI/CD, and every Runtime need to read it independently of the general Web API's uptime.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">HITL / Approvals</td>
+            <td class="why"><code class="tok">Own service</code></td>
+            <td class="why">Self-contained domain — tasks, notifications, SLAs — that will grow its own surface over time.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Multi-tenancy</td>
+            <td class="why"><code class="tok">Shared library</code> (middleware + EF Core filters)</td>
+            <td class="why">Cross-cutting infrastructure every layer needs — not a bounded domain of its own.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Environment deployment</td>
+            <td class="why">Platform code → <code class="tok">container images</code> per OCP namespace; workflow content → <code class="tok">Registry promotion</code></td>
+            <td class="why">Code and content have different deployment mechanics — content shouldn't need a rebuild to promote.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">CI/CD</td>
+            <td class="why">Two pipelines — build/deploy for code, publish/approve for workflows</td>
+            <td class="why">Different triggers, different approval gates.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Observability (infra)</td>
+            <td class="why"><code class="tok">Shared OTel library</code>, wired into every service</td>
+            <td class="why">Cross-cutting instrumentation, not a service in its own right.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Observability (LLM)</td>
+            <td class="why">One instrumentation point: <code class="tok">LLM Gateway</code></td>
+            <td class="why">Every prompt/response already passes through it — avoids a vendor SDK in every agent node.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Credential Broker</td>
+            <td class="why"><code class="tok">Own service</code>, execution-plane network only</td>
+            <td class="why">See below — this one needs a harder boundary than the rest.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head">
+      <h2>Two open questions</h2>
+      <p class="eyebrow" style="margin:0;">06 / decisions</p>
+    </div>
+    <div class="card-grid">
+      <div class="card">
+        <p class="eyebrow">LLM observability</p>
+        <h3>Instrument the Gateway, not every agent</h3>
+        <p class="lede">Arize (or Phoenix/Langfuse) covers what generic APM can't: prompt/response tracing, token accounting, drift and eval scoring.</p>
+        <ul>
+          <li>Emit spans from the <b>LLM Gateway</b> using the OpenInference/OTel GenAI convention — the one choke point every call already passes through, instead of a vendor SDK in every agent node.</li>
+          <li>Check data residency before sending prompts to SaaS Arize — sessions may carry data pulled from mainframes. <b>Phoenix</b> (Arize's self-hostable OSS build) or field-level redaction at the Gateway are the fallback if that doesn't clear compliance.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">Credential broker placement</p>
+        <h3>Keep it out of the Web API</h3>
+        <p class="lede">Bundling credential-minting into the general-purpose API puts your highest-risk function behind your broadest attack surface.</p>
+        <ul>
+          <li>A bug in an unrelated endpoint would now share a process with the code that mints mainframe/server credentials.</li>
+          <li>Runtime needs to reach the broker from the execution-plane network; the Web API is reachable from wherever the console is served — different network boundaries want different services.</li>
+          <li>Build it as a thin, separately-deployed policy layer in front of Vault/CyberArk's own dynamic-secrets issuance — most of "the broker" is already Vault; your code adds the "is this run allowed to ask, right now" check.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head">
+      <h2>Execution engine: Orleans vs. Durable Task Framework</h2>
+      <p class="eyebrow" style="margin:0;">07 / decision</p>
+    </div>
+    <p class="lede">The assumption that this lives inside the Agent Runner is closer to correct for one of these two than the other — they sit at different distances from "a library the Runner hosts."</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Dimension</th><th>Orleans</th><th>Durable Task Framework</th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="gap-name">Programming model</td>
+            <td class="why">Distributed actors ("grains") — you implement grain interfaces.</td>
+            <td class="why">Orchestrator functions — sequential C# with <code class="tok">await</code>, checkpointed automatically after each step.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Relationship to Runner</td>
+            <td class="why">Runner instances <i>become</i> the actor cluster (silos) — a new runtime to operate.</td>
+            <td class="why">Runner process hosts it directly as a library (<code class="tok">TaskHubWorker</code>) — matches "baked inside the Runner" literally.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Cyclic graph support</td>
+            <td class="why">Not native — you write your own graph interpreter as grain code.</td>
+            <td class="why">Native — a loop in an orchestrator function (or a data-driven graph interpreter written once) replays cleanly.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Checkpoint/resume</td>
+            <td class="why">Grain reactivated elsewhere, state reloaded from a storage provider.</td>
+            <td class="why">Built in — event-sourced replay of orchestration history, no extra design needed.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Human-in-the-loop wait</td>
+            <td class="why">You build it — a grain waiting on a message.</td>
+            <td class="why">Built-in primitive — <code class="tok">WaitForExternalEvent</code>, dehydrates while paused.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Cross-Runner dispatch</td>
+            <td class="why">Grain-to-grain calls and streams — you design the entry point.</td>
+            <td class="why">Built in — instances distributed across any worker polling the shared backend. Covers the event-bus gap by itself.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">State backend</td>
+            <td class="why">Pluggable providers, SQL Server supported.</td>
+            <td class="why">Pluggable providers — <code class="tok">DurableTask.SqlServer</code> uses the SQL Server already in the plan.</td>
+          </tr>
+          <tr>
+            <td class="gap-name">Best fit when</td>
+            <td class="why">Agents need to be long-lived, independently addressable actors — or talk peer-to-peer, not just parent → child.</td>
+            <td class="why">Execution is scoped to a run, and cycles/checkpoints/HITL waits are the primary need.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="lede" style="margin-top:18px;">For this platform, Durable Task Framework is the better starting point: it closes three "Must" gaps — checkpoint/resume, cross-Runner dispatch, and cyclic-loop support — inside one framework, runs on the SQL Server backend already in the plan, and matches "baked inside the Runner" literally rather than approximately. Bridge Studio's visual graph into it with a single generic orchestrator function that interprets the JSON graph node-by-node, rather than hand-writing C# control flow per workflow. Revisit Orleans specifically if agents need to persist as addressable entities beyond a single run, or need direct agent-to-agent messaging — neither is a stated requirement yet.</p>
+  </section>
+
+  <section>
+    <div class="section-head">
+      <h2>Non-functionals: scale, ops, memory, cost</h2>
+      <p class="eyebrow" style="margin:0;">08 / non-functionals</p>
+    </div>
+    <p class="lede">Five concerns that don't show up in a component diagram but decide whether the platform survives contact with production.</p>
+    <div class="card-grid">
+
+      <div class="card">
+        <p class="eyebrow">Scalability</p>
+        <h3>Session capacity, not compute, is the ceiling</h3>
+        <p class="lede">DTF workers scale out by adding Runner instances against the shared SQL task hub — but the real constraint here isn't CPU.</p>
+        <ul>
+          <li><b>Session capacity governor</b> — mainframes/thick clients cap concurrent sessions by license, not elasticity; a per-target-system semaphore in the Control Plane should queue or reject runs once a system's slots are full.</li>
+          <li><b>Gateway-level LLM throttling</b> — per-provider token-bucket limits, backoff on 429s, multi-provider failover to spread load.</li>
+          <li><b>Bounded fan-out</b> — cap parallel branches per run so one workflow can't exhaust session slots or provider quotas other tenants need.</li>
+          <li><b>Watch the SQL task hub</b> as its own metric — polling-based dispatch has a throughput ceiling; DTF's Storage/Service Bus backends scale further if you outgrow it.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">Troubleshooting</p>
+        <h3>One correlation ID, everywhere</h3>
+        <p class="lede">Without a shared identifier, "why did this run fail" means grepping five services by hand.</p>
+        <ul>
+          <li><b>Propagate a RunId</b> (the DTF instance ID) through every log, DB row, and Arize span via OTel baggage.</li>
+          <li><b>Replay DTF's own history</b> as the run-detail view in the console — event-sourced orchestrations give time-travel debugging without inventing a separate log format.</li>
+          <li><b>Watchdogs for stuck runs</b> — alert separately on "running too long" and "waiting past SLA," since they call for different responses.</li>
+          <li><b>A real error taxonomy</b> — transient, tool-auth-failure, rate-limit, session-dropped, business-logic-failure — instead of one generic "step failed."</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">Reliability</p>
+        <h3>Idempotency is the sharp edge of durable execution</h3>
+        <p class="lede">Replay can, in principle, re-run an activity — anything with a side effect needs to survive that.</p>
+        <ul>
+          <li><b>Idempotency keys</b> on any activity with a real side effect — a mainframe transaction, an email, a write — the most common production bug in durable-execution systems.</li>
+          <li><b>Circuit breakers</b> (Polly) around every LLM and tool/connector call, so a degraded downstream system doesn't cascade into every in-flight run.</li>
+          <li><b>Two loop guards</b> — the author's configured exit condition, plus a hard interpreter-level iteration ceiling as defense in depth.</li>
+          <li><b>Readiness probes that test capability</b> — can this Runner reach Vault and the target network — not just "process is up."</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">Memory consumption</p>
+        <h3>Two different meanings, two different fixes</h3>
+        <p class="lede">Process memory and agent context memory fail in unrelated ways.</p>
+        <ul>
+          <li><b>DTF orchestrations dehydrate while paused</b> — a run waiting on approval holds almost no Runner memory until the event arrives.</li>
+          <li><b>Agent context is the real risk</b> — a long cyclic loop that appends every tool output to the prompt blows the context window in a handful of iterations; the Harness needs sliding-window or summarization-based compaction.</li>
+          <li><b>Session/browser lifecycle discipline</b> — close Playwright contexts and CDP sessions the moment a node completes; decide keep-warm vs. spin-down pooling deliberately.</li>
+          <li><b>Per-tenant memory budgets</b> so one heavy run doesn't starve others sharing a pod.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">Token optimization</p>
+        <h3>Cache the stable part, compact the rest</h3>
+        <p class="lede">The highest-leverage change in a long agentic loop is prompt shape, not model choice.</p>
+        <ul>
+          <li><b>Prompt caching</b> — stable content (system instructions, tool schemas, knowledge bundles) first in the prompt, fast-changing tail last.</li>
+          <li><b>Context compaction</b> doubles as a cost lever, not just a memory one, as a loop runs longer.</li>
+          <li><b>Model routing at the Gateway</b> — cheap model for classification/extraction/routing nodes, frontier model reserved for genuinely hard reasoning.</li>
+          <li><b>Retrieve, don't dump; trim tool output</b> before it enters the prompt rather than passing raw dumps through.</li>
+          <li><b>Per-run token budgets</b> enforced at the Gateway, feeding the same cost metrics Arize already collects.</li>
+        </ul>
+      </div>
+
+    </div>
+  </section>
+
+</div>

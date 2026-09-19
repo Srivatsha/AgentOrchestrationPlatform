@@ -1,0 +1,704 @@
+# Agentic Orchestration Platform — Data Model Specification
+
+**Status:** Draft v1.0
+**Companions:** `component-technical-specification.md` (interfaces this schema backs), `orchestration-platform-blueprint.html`, `platform-flow-atlas.html`
+**Engine:** SQL Server. Normalized to 3NF by default; every deliberate denormalization is called out explicitly rather than left implicit.
+
+---
+
+## 1. Design principles
+
+**One schema (namespace) per bounded context, one owning service per table.** This is the schema-level expression of the SRP argument made in the component spec — a table's owning service is the only thing that ever writes to it. Every other consumer reads through a view or an API, never a direct write.
+
+**Surrogate keys everywhere, natural keys as `UNIQUE` constraints.** Every table uses a `UNIQUEIDENTIFIER` primary key rather than a composite natural key. This sidesteps the classic 2NF/3NF traps that come from composite primary keys (partial and transitive dependency on part of the key) and keeps foreign keys stable if a natural attribute (e.g. a workflow's display name) is later renamed.
+
+**Categorical values are foreign keys to reference tables, never free-text or magic strings.** Status columns (`RunStatus`, `ApprovalStatus`, `WorkflowVersionStatus`, credential decisions) are `FK` references into small `ref.*` lookup tables rather than `CHECK`-constrained strings. This buys two things a `CHECK` constraint can't: referential integrity enforced the same way as any other relationship, and room to attach metadata to a status itself (e.g. `IsTerminal BIT` on a run-status row) instead of scattering that knowledge through application code.
+
+**Large or binary content is never stored in a relational row — only a pointer to it.** Session recordings, screenshots, and file artifacts live in the Object Store; SQL Server holds a `StoragePath` and metadata row. This is the same normalization instinct as splitting repeating groups into their own table, applied to blobs instead of columns.
+
+**Read-optimized projections are labeled, not hidden.** `execution.NodeExecutionLog` and `observability.CostLedger` are intentionally denormalized read projections — the former off Durable Task Framework's own event-sourced history, the latter off telemetry recorded in Arize/OTel. Both are called out explicitly in §5 so no one mistakes them for the source of truth.
+
+---
+
+## 2. Schema map
+
+| Schema | Owning service | Purpose |
+|---|---|---|
+| `ref` | Shared (seed data only, no service writes at runtime) | Lookup tables for categorical values |
+| `tenancy` | Multi-Tenancy library / Web API | Tenants, users, role assignment, quotas |
+| `registry` | Workflow Registry & Scheduler | Workflow definitions, versions, promotion, triggers |
+| `execution` | Agent Runner / Web API dispatch | Run pointers, inputs/outputs, node execution projection |
+| `hitl` | Approvals / HITL Service | Approval tasks, notifications, SLA escalation |
+| `security` | Credential Broker | Credential issuance audit, session recording index |
+| `knowledge` | Data & Knowledge layer | Knowledge bundle registry, run artifact pointers |
+| `connectors` | Agent Toolkit | Connector registry and declared capabilities |
+| `observability` | Observability library | Cost/token ledger for billing and budget enforcement |
+
+---
+
+## 3. Entity-relationship diagrams
+
+### 3.1 Tenancy & RBAC
+
+```mermaid
+erDiagram
+    TENANTS ||--o{ TENANT_USERS : has
+    USERS ||--o{ TENANT_USERS : "member of"
+    TENANTS ||--o{ TENANT_USER_ROLES : scopes
+    USERS ||--o{ TENANT_USER_ROLES : "assigned to"
+    ROLES ||--o{ TENANT_USER_ROLES : grants
+    TENANTS ||--|| TENANT_QUOTAS : configures
+
+    TENANTS {
+        uniqueidentifier TenantId PK
+        nvarchar Name UK
+        nvarchar DataResidencyRegion
+        datetime2 CreatedAt
+    }
+    USERS {
+        uniqueidentifier UserId PK
+        nvarchar Email UK
+        nvarchar IdentityProviderSubject UK
+        nvarchar DisplayName
+        datetime2 CreatedAt
+    }
+    TENANT_USERS {
+        uniqueidentifier TenantId PK_FK
+        uniqueidentifier UserId PK_FK
+        datetime2 JoinedAt
+    }
+    ROLES {
+        uniqueidentifier RoleId PK
+        nvarchar Name UK
+    }
+    TENANT_USER_ROLES {
+        uniqueidentifier TenantId PK_FK
+        uniqueidentifier UserId PK_FK
+        uniqueidentifier RoleId PK_FK
+    }
+    TENANT_QUOTAS {
+        uniqueidentifier TenantId PK_FK
+        int MaxActiveRuns
+        bigint MaxTokensPerDay
+        int MaxCredentialLeasesPerHour
+    }
+```
+
+### 3.2 Registry, versioning & promotion
+
+```mermaid
+erDiagram
+    TENANTS ||--o{ WORKFLOW_DEFINITIONS : owns
+    USERS ||--o{ WORKFLOW_VERSIONS : authors
+    WORKFLOW_DEFINITIONS ||--o{ WORKFLOW_VERSIONS : has
+    WORKFLOW_VERSIONS ||--o{ WORKFLOW_PROMOTIONS : "current in env"
+    WORKFLOW_VERSIONS ||--o{ PROMOTION_HISTORY : "recorded as"
+    USERS ||--o{ PROMOTION_HISTORY : performs
+    WORKFLOW_VERSIONS ||--o{ CREDENTIAL_SCOPE_DECLARATIONS : declares
+    WORKFLOW_DEFINITIONS ||--o{ TRIGGERS : has
+
+    WORKFLOW_DEFINITIONS {
+        uniqueidentifier WorkflowId PK
+        uniqueidentifier TenantId FK
+        nvarchar Name
+        nvarchar Description
+        uniqueidentifier CreatedBy FK
+        datetime2 CreatedAt
+    }
+    WORKFLOW_VERSIONS {
+        uniqueidentifier WorkflowVersionId PK
+        uniqueidentifier WorkflowId FK
+        int VersionNumber UK
+        nvarchar GraphDocument
+        binary ContentHash
+        nvarchar Status FK
+        uniqueidentifier AuthorId FK
+        datetime2 CreatedAt
+    }
+    WORKFLOW_PROMOTIONS {
+        uniqueidentifier WorkflowId PK_FK
+        nvarchar Environment PK_FK
+        uniqueidentifier PromotedVersionId FK
+        datetime2 PromotedAt
+    }
+    PROMOTION_HISTORY {
+        uniqueidentifier PromotionHistoryId PK
+        uniqueidentifier WorkflowId FK
+        nvarchar Environment FK
+        uniqueidentifier FromVersionId FK
+        uniqueidentifier ToVersionId FK
+        uniqueidentifier PerformedBy FK
+        nvarchar Action
+        datetime2 PerformedAt
+    }
+    CREDENTIAL_SCOPE_DECLARATIONS {
+        uniqueidentifier WorkflowVersionId PK_FK
+        nvarchar TargetType PK
+        nvarchar ScopeName PK
+    }
+    TRIGGERS {
+        uniqueidentifier TriggerId PK
+        uniqueidentifier WorkflowId FK
+        nvarchar TriggerType
+        nvarchar ConfigJson
+        bit IsEnabled
+    }
+```
+
+### 3.3 Execution & human-in-the-loop
+
+```mermaid
+erDiagram
+    WORKFLOW_VERSIONS ||--o{ RUN_HISTORY : "executed as"
+    TENANTS ||--o{ RUN_HISTORY : scopes
+    TRIGGERS |o--o{ RUN_HISTORY : starts
+    RUN_HISTORY ||--|| RUN_INPUTS : has
+    RUN_HISTORY ||--o| RUN_OUTPUTS : produces
+    RUN_HISTORY ||--o{ NODE_EXECUTION_LOG : contains
+    RUN_HISTORY ||--o{ APPROVAL_TASKS : raises
+    USERS ||--o{ APPROVAL_TASKS : resolves
+    APPROVAL_TASKS ||--o{ NOTIFICATION_LOG : sends
+    APPROVAL_TASKS ||--o{ SLA_ESCALATIONS : "may trigger"
+
+    RUN_HISTORY {
+        uniqueidentifier RunId PK
+        uniqueidentifier TenantId FK
+        uniqueidentifier WorkflowVersionId FK
+        uniqueidentifier TriggerId FK
+        nvarchar Status FK
+        nvarchar DtfInstanceId UK
+        datetime2 StartedAt
+        datetime2 CompletedAt
+    }
+    RUN_INPUTS {
+        uniqueidentifier RunId PK_FK
+        nvarchar InputPayloadJson
+    }
+    RUN_OUTPUTS {
+        uniqueidentifier RunId PK_FK
+        nvarchar OutputPayloadJson
+        nvarchar ErrorCategory
+        nvarchar ErrorDetail
+    }
+    NODE_EXECUTION_LOG {
+        uniqueidentifier NodeExecutionId PK
+        uniqueidentifier RunId FK
+        nvarchar NodeId
+        nvarchar NodeType
+        nvarchar Status
+        datetime2 StartedAt
+        datetime2 CompletedAt
+    }
+    APPROVAL_TASKS {
+        uniqueidentifier ApprovalTaskId PK
+        uniqueidentifier RunId FK
+        nvarchar NodeId
+        nvarchar Status FK
+        nvarchar AssigneeRule
+        datetime2 SlaDeadline
+        uniqueidentifier ResolvedBy FK
+        nvarchar Decision
+        datetime2 ResolvedAt
+    }
+    NOTIFICATION_LOG {
+        uniqueidentifier NotificationId PK
+        uniqueidentifier ApprovalTaskId FK
+        nvarchar Channel
+        nvarchar SentTo
+        datetime2 SentAt
+        nvarchar DeliveryStatus
+    }
+    SLA_ESCALATIONS {
+        uniqueidentifier EscalationId PK
+        uniqueidentifier ApprovalTaskId FK
+        uniqueidentifier EscalatedTo FK
+        datetime2 EscalatedAt
+    }
+```
+
+### 3.4 Security, knowledge, connectors & cost
+
+```mermaid
+erDiagram
+    RUN_HISTORY ||--o{ CREDENTIAL_AUDIT_LOG : generates
+    RUN_HISTORY ||--o{ SESSION_RECORDING_INDEX : records
+    RUN_HISTORY ||--o{ RUN_ARTIFACTS : produces
+    TENANTS |o--o{ KNOWLEDGE_BUNDLES : "may own"
+    CONNECTOR_REGISTRY ||--o{ CONNECTOR_CAPABILITIES : declares
+    RUN_HISTORY ||--o{ COST_LEDGER : accrues
+    TENANTS ||--o{ COST_LEDGER : "billed to"
+
+    CREDENTIAL_AUDIT_LOG {
+        uniqueidentifier AuditId PK
+        uniqueidentifier RunId FK
+        nvarchar TargetType
+        nvarchar ScopeName
+        nvarchar Decision FK
+        nvarchar Reason
+        datetime2 IssuedAt
+        datetime2 ExpiresAt
+        datetime2 RevokedAt
+    }
+    SESSION_RECORDING_INDEX {
+        uniqueidentifier SessionRecordingId PK
+        uniqueidentifier RunId FK
+        nvarchar NodeId
+        nvarchar TargetType
+        nvarchar StoragePath
+        datetime2 StartedAt
+        datetime2 EndedAt
+    }
+    RUN_ARTIFACTS {
+        uniqueidentifier ArtifactId PK
+        uniqueidentifier RunId FK
+        nvarchar NodeId
+        nvarchar ArtifactType
+        nvarchar StoragePath
+        datetime2 CreatedAt
+    }
+    KNOWLEDGE_BUNDLES {
+        uniqueidentifier BundleId PK
+        uniqueidentifier TenantId FK
+        nvarchar Name
+        nvarchar SourceUri
+        nvarchar Format
+        nvarchar Version
+        datetime2 RegisteredAt
+    }
+    CONNECTOR_REGISTRY {
+        uniqueidentifier ConnectorId PK
+        nvarchar ConnectorType UK
+        nvarchar DisplayName
+        nvarchar Version
+    }
+    CONNECTOR_CAPABILITIES {
+        uniqueidentifier ConnectorId PK_FK
+        nvarchar Capability PK
+    }
+    COST_LEDGER {
+        uniqueidentifier CostLedgerId PK
+        uniqueidentifier RunId FK
+        uniqueidentifier TenantId FK
+        nvarchar Provider
+        nvarchar Model
+        int PromptTokens
+        int CompletionTokens
+        decimal CostUsd
+        datetime2 RecordedAt
+    }
+```
+
+---
+
+## 4. Full DDL
+
+### 4.0 Schemas and reference tables
+
+```sql
+CREATE SCHEMA ref;
+CREATE SCHEMA tenancy;
+CREATE SCHEMA registry;
+CREATE SCHEMA execution;
+CREATE SCHEMA hitl;
+CREATE SCHEMA security;
+CREATE SCHEMA knowledge;
+CREATE SCHEMA connectors;
+CREATE SCHEMA observability;
+GO
+
+-- Categorical values as data, not magic strings — see design principle in §1.
+CREATE TABLE ref.RunStatusCodes (
+    StatusCode   NVARCHAR(20) PRIMARY KEY,
+    Description  NVARCHAR(100) NOT NULL,
+    IsTerminal   BIT NOT NULL DEFAULT 0
+);
+INSERT INTO ref.RunStatusCodes (StatusCode, Description, IsTerminal) VALUES
+    ('Queued',      'Accepted, waiting for dispatch',        0),
+    ('Dispatched',  'Handed to the event bus',                0),
+    ('Running',     'A Runner is actively executing it',      0),
+    ('Paused',      'Suspended on a human-approval wait',     0),
+    ('Retrying',    'Suspended after a transient failure',    0),
+    ('Completed',   'Reached a terminal success node',        1),
+    ('Failed',      'Reached a terminal failure state',       1),
+    ('Cancelled',   'Terminated by an operator or rejection', 1);
+
+CREATE TABLE ref.ApprovalStatusCodes (
+    StatusCode  NVARCHAR(20) PRIMARY KEY,
+    Description NVARCHAR(100) NOT NULL
+);
+INSERT INTO ref.ApprovalStatusCodes VALUES
+    ('Pending',  'Awaiting a human decision'),
+    ('Resolved', 'A decision has been recorded');
+
+CREATE TABLE ref.WorkflowVersionStatusCodes (
+    StatusCode  NVARCHAR(20) PRIMARY KEY,
+    Description NVARCHAR(100) NOT NULL,
+    IsImmutable BIT NOT NULL DEFAULT 0
+);
+INSERT INTO ref.WorkflowVersionStatusCodes VALUES
+    ('Draft',     'Editable by its author',                       0),
+    ('Promoted',  'Live in at least one environment; read-only',  1),
+    ('Archived',  'Superseded, retained for history',              1);
+
+CREATE TABLE ref.CredentialDecisionCodes (
+    DecisionCode NVARCHAR(10) PRIMARY KEY
+);
+INSERT INTO ref.CredentialDecisionCodes VALUES ('Allow'), ('Deny');
+
+CREATE TABLE ref.EnvironmentCodes (
+    EnvironmentCode NVARCHAR(20) PRIMARY KEY
+);
+INSERT INTO ref.EnvironmentCodes VALUES ('Dev'), ('Staging'), ('Prod');
+GO
+```
+
+### 4.1 `tenancy`
+
+```sql
+CREATE TABLE tenancy.Tenants (
+    TenantId             UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    Name                 NVARCHAR(200) NOT NULL,
+    DataResidencyRegion  NVARCHAR(50)  NOT NULL,
+    CreatedAt            DATETIME2     NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT UQ_Tenants_Name UNIQUE (Name)
+);
+
+-- Users are global identities; membership is per-tenant (many-to-many).
+CREATE TABLE tenancy.Users (
+    UserId                   UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    Email                    NVARCHAR(256) NOT NULL,
+    IdentityProviderSubject  NVARCHAR(256) NOT NULL,
+    DisplayName              NVARCHAR(200) NOT NULL,
+    CreatedAt                DATETIME2     NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT UQ_Users_Email UNIQUE (Email),
+    CONSTRAINT UQ_Users_IdpSubject UNIQUE (IdentityProviderSubject)
+);
+
+CREATE TABLE tenancy.TenantUsers (
+    TenantId  UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
+    UserId    UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    JoinedAt  DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    PRIMARY KEY (TenantId, UserId)
+);
+
+CREATE TABLE tenancy.Roles (
+    RoleId  UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    Name    NVARCHAR(50) NOT NULL,
+    CONSTRAINT UQ_Roles_Name UNIQUE (Name)
+    -- seed rows: Viewer, Author, Approver, Admin
+);
+
+-- A user's role is scoped per tenant: Admin in tenant A can be Viewer in tenant B.
+CREATE TABLE tenancy.TenantUserRoles (
+    TenantId  UNIQUEIDENTIFIER NOT NULL,
+    UserId    UNIQUEIDENTIFIER NOT NULL,
+    RoleId    UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Roles(RoleId),
+    PRIMARY KEY (TenantId, UserId, RoleId),
+    FOREIGN KEY (TenantId, UserId) REFERENCES tenancy.TenantUsers(TenantId, UserId)
+);
+
+CREATE TABLE tenancy.TenantQuotas (
+    TenantId                    UNIQUEIDENTIFIER PRIMARY KEY REFERENCES tenancy.Tenants(TenantId),
+    MaxActiveRuns               INT     NOT NULL DEFAULT 50,
+    MaxTokensPerDay             BIGINT  NOT NULL DEFAULT 5000000,
+    MaxCredentialLeasesPerHour  INT     NOT NULL DEFAULT 500
+);
+```
+
+### 4.2 `registry`
+
+```sql
+CREATE TABLE registry.WorkflowDefinitions (
+    WorkflowId   UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    TenantId     UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
+    Name         NVARCHAR(200) NOT NULL,
+    Description  NVARCHAR(1000) NULL,
+    CreatedBy    UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    CreatedAt    DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT UQ_WorkflowDefinitions_TenantName UNIQUE (TenantId, Name),
+    INDEX IX_WorkflowDefinitions_Tenant (TenantId)
+);
+
+-- Immutable once Status leaves 'Draft' — enforced by trigger, see §6.
+CREATE TABLE registry.WorkflowVersions (
+    WorkflowVersionId  UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    WorkflowId         UNIQUEIDENTIFIER NOT NULL REFERENCES registry.WorkflowDefinitions(WorkflowId),
+    VersionNumber      INT NOT NULL,
+    GraphDocument      NVARCHAR(MAX) NOT NULL,
+    ContentHash        BINARY(32) NOT NULL,
+    Status             NVARCHAR(20) NOT NULL REFERENCES ref.WorkflowVersionStatusCodes(StatusCode),
+    AuthorId           UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    CreatedAt          DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT UQ_WorkflowVersions_WorkflowNumber UNIQUE (WorkflowId, VersionNumber),
+    INDEX IX_WorkflowVersions_Workflow_Status (WorkflowId, Status)
+);
+
+-- Current promoted pointer per (workflow, environment) — one row, overwritten on promote/rollback.
+CREATE TABLE registry.WorkflowPromotions (
+    WorkflowId         UNIQUEIDENTIFIER NOT NULL REFERENCES registry.WorkflowDefinitions(WorkflowId),
+    Environment        NVARCHAR(20) NOT NULL REFERENCES ref.EnvironmentCodes(EnvironmentCode),
+    PromotedVersionId  UNIQUEIDENTIFIER NOT NULL REFERENCES registry.WorkflowVersions(WorkflowVersionId),
+    PromotedAt         DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    PRIMARY KEY (WorkflowId, Environment)
+);
+
+-- Append-only audit trail — never updated, only inserted. Current state lives in WorkflowPromotions.
+CREATE TABLE registry.PromotionHistory (
+    PromotionHistoryId  UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    WorkflowId          UNIQUEIDENTIFIER NOT NULL REFERENCES registry.WorkflowDefinitions(WorkflowId),
+    Environment         NVARCHAR(20) NOT NULL REFERENCES ref.EnvironmentCodes(EnvironmentCode),
+    FromVersionId       UNIQUEIDENTIFIER NULL REFERENCES registry.WorkflowVersions(WorkflowVersionId),
+    ToVersionId         UNIQUEIDENTIFIER NOT NULL REFERENCES registry.WorkflowVersions(WorkflowVersionId),
+    PerformedBy         UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    Action              NVARCHAR(10) NOT NULL CHECK (Action IN ('Promote', 'Rollback')),
+    PerformedAt         DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    INDEX IX_PromotionHistory_Workflow (WorkflowId, Environment, PerformedAt)
+);
+
+-- What credential scopes a given version is authorized to request — read by the Credential Broker's policy check.
+CREATE TABLE registry.CredentialScopeDeclarations (
+    WorkflowVersionId  UNIQUEIDENTIFIER NOT NULL REFERENCES registry.WorkflowVersions(WorkflowVersionId),
+    TargetType         NVARCHAR(50) NOT NULL,
+    ScopeName          NVARCHAR(100) NOT NULL,
+    PRIMARY KEY (WorkflowVersionId, TargetType, ScopeName)
+);
+
+CREATE TABLE registry.Triggers (
+    TriggerId    UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    WorkflowId   UNIQUEIDENTIFIER NOT NULL REFERENCES registry.WorkflowDefinitions(WorkflowId),
+    TriggerType  NVARCHAR(30) NOT NULL, -- 'Cron' | 'Webhook' | 'FileArrival' | 'QueueMessage'
+    ConfigJson   NVARCHAR(MAX) NOT NULL,
+    IsEnabled    BIT NOT NULL DEFAULT 1,
+    INDEX IX_Triggers_Workflow (WorkflowId)
+);
+```
+
+### 4.3 `execution`
+
+```sql
+-- Thin pointer row. Full replay-safe history is owned by Durable Task Framework's
+-- own instance-store tables (DurableTask.SqlServer) — this row correlates the two.
+CREATE TABLE execution.RunHistory (
+    RunId              UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    TenantId           UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
+    WorkflowVersionId  UNIQUEIDENTIFIER NOT NULL REFERENCES registry.WorkflowVersions(WorkflowVersionId),
+    TriggerId          UNIQUEIDENTIFIER NULL REFERENCES registry.Triggers(TriggerId),
+    Status             NVARCHAR(20) NOT NULL REFERENCES ref.RunStatusCodes(StatusCode),
+    DtfInstanceId      NVARCHAR(100) NOT NULL,
+    StartedAt          DATETIME2 NULL,
+    CompletedAt        DATETIME2 NULL,
+    CONSTRAINT UQ_RunHistory_DtfInstance UNIQUE (DtfInstanceId),
+    INDEX IX_RunHistory_Tenant_Status (TenantId, Status),
+    INDEX IX_RunHistory_WorkflowVersion (WorkflowVersionId)
+);
+
+-- Split from RunHistory: input payloads can be large and are written once,
+-- read rarely — keeping them off the frequently-scanned status row is a
+-- deliberate vertical partition, not a normalization requirement.
+CREATE TABLE execution.RunInputs (
+    RunId             UNIQUEIDENTIFIER PRIMARY KEY REFERENCES execution.RunHistory(RunId),
+    InputPayloadJson  NVARCHAR(MAX) NOT NULL
+);
+
+CREATE TABLE execution.RunOutputs (
+    RunId              UNIQUEIDENTIFIER PRIMARY KEY REFERENCES execution.RunHistory(RunId),
+    OutputPayloadJson  NVARCHAR(MAX) NULL,
+    ErrorCategory      NVARCHAR(50) NULL, -- Transient | ToolFailure | CredentialFailure | BusinessLogicFailure
+    ErrorDetail        NVARCHAR(MAX) NULL
+);
+
+-- DENORMALIZED READ PROJECTION — see §5.1. Rebuilt from DTF's own history;
+-- never treated as authoritative for replay.
+CREATE TABLE execution.NodeExecutionLog (
+    NodeExecutionId  UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    RunId            UNIQUEIDENTIFIER NOT NULL REFERENCES execution.RunHistory(RunId),
+    NodeId           NVARCHAR(100) NOT NULL,
+    NodeType         NVARCHAR(100) NOT NULL,
+    Status           NVARCHAR(20) NOT NULL,
+    StartedAt        DATETIME2 NOT NULL,
+    CompletedAt      DATETIME2 NULL,
+    INDEX IX_NodeExecutionLog_Run (RunId),
+    INDEX IX_NodeExecutionLog_TypeStatus (NodeType, Status)
+);
+```
+
+### 4.4 `hitl`
+
+```sql
+CREATE TABLE hitl.ApprovalTasks (
+    ApprovalTaskId  UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    RunId           UNIQUEIDENTIFIER NOT NULL REFERENCES execution.RunHistory(RunId),
+    NodeId          NVARCHAR(100) NOT NULL,
+    Status          NVARCHAR(20) NOT NULL REFERENCES ref.ApprovalStatusCodes(StatusCode),
+    AssigneeRule    NVARCHAR(200) NOT NULL,
+    SlaDeadline     DATETIME2 NOT NULL,
+    ResolvedBy      UNIQUEIDENTIFIER NULL REFERENCES tenancy.Users(UserId),
+    Decision        NVARCHAR(20) NULL CHECK (Decision IN ('Approved', 'Rejected')),
+    Comment         NVARCHAR(1000) NULL,
+    ResolvedAt      DATETIME2 NULL,
+    CreatedAt       DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    INDEX IX_ApprovalTasks_Run (RunId),
+    INDEX IX_ApprovalTasks_Pending (Status, SlaDeadline) WHERE Status = 'Pending'
+);
+
+-- 1:many off ApprovalTasks — a task can be notified, re-notified, and escalated.
+CREATE TABLE hitl.NotificationLog (
+    NotificationId   UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    ApprovalTaskId   UNIQUEIDENTIFIER NOT NULL REFERENCES hitl.ApprovalTasks(ApprovalTaskId),
+    Channel          NVARCHAR(30) NOT NULL, -- 'Email' | 'Teams' | 'Slack'
+    SentTo           NVARCHAR(256) NOT NULL,
+    SentAt           DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    DeliveryStatus   NVARCHAR(20) NOT NULL,
+    INDEX IX_NotificationLog_Task (ApprovalTaskId)
+);
+
+CREATE TABLE hitl.SlaEscalations (
+    EscalationId    UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    ApprovalTaskId  UNIQUEIDENTIFIER NOT NULL REFERENCES hitl.ApprovalTasks(ApprovalTaskId),
+    EscalatedTo     UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    EscalatedAt     DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    Reason          NVARCHAR(200) NOT NULL
+);
+```
+
+### 4.5 `security`
+
+```sql
+-- Insert-only. No application role holds UPDATE/DELETE grants on this table (see §6).
+CREATE TABLE security.CredentialAuditLog (
+    AuditId      UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    RunId        UNIQUEIDENTIFIER NOT NULL REFERENCES execution.RunHistory(RunId),
+    TargetType   NVARCHAR(50) NOT NULL,
+    ScopeName    NVARCHAR(100) NOT NULL,
+    Decision     NVARCHAR(10) NOT NULL REFERENCES ref.CredentialDecisionCodes(DecisionCode),
+    Reason       NVARCHAR(200) NULL,
+    IssuedAt     DATETIME2 NULL,
+    ExpiresAt    DATETIME2 NULL,
+    RevokedAt    DATETIME2 NULL,
+    INDEX IX_CredentialAuditLog_Run (RunId)
+);
+
+-- Pointer only — the recording bytes live in the Object Store.
+CREATE TABLE security.SessionRecordingIndex (
+    SessionRecordingId  UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    RunId               UNIQUEIDENTIFIER NOT NULL REFERENCES execution.RunHistory(RunId),
+    NodeId              NVARCHAR(100) NOT NULL,
+    TargetType          NVARCHAR(50) NOT NULL,
+    StoragePath         NVARCHAR(500) NOT NULL,
+    StartedAt           DATETIME2 NOT NULL,
+    EndedAt             DATETIME2 NULL,
+    INDEX IX_SessionRecordingIndex_Run (RunId)
+);
+```
+
+### 4.6 `knowledge`
+
+```sql
+-- TenantId NULL = a shared/global bundle available to every tenant.
+CREATE TABLE knowledge.KnowledgeBundles (
+    BundleId      UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    TenantId      UNIQUEIDENTIFIER NULL REFERENCES tenancy.Tenants(TenantId),
+    Name          NVARCHAR(200) NOT NULL,
+    SourceUri     NVARCHAR(500) NOT NULL,
+    Format        NVARCHAR(20) NOT NULL CHECK (Format IN ('OKF', 'VectorIndex')),
+    Version       NVARCHAR(50) NOT NULL,
+    RegisteredAt  DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+);
+
+-- Pointer only — the artifact bytes live in the Object Store.
+CREATE TABLE knowledge.RunArtifacts (
+    ArtifactId    UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    RunId         UNIQUEIDENTIFIER NOT NULL REFERENCES execution.RunHistory(RunId),
+    NodeId        NVARCHAR(100) NOT NULL,
+    ArtifactType  NVARCHAR(30) NOT NULL CHECK (ArtifactType IN ('Screenshot', 'File', 'Transcript')),
+    StoragePath   NVARCHAR(500) NOT NULL,
+    CreatedAt     DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    INDEX IX_RunArtifacts_Run (RunId)
+);
+```
+
+### 4.7 `connectors`
+
+```sql
+CREATE TABLE connectors.ConnectorRegistry (
+    ConnectorId    UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    ConnectorType  NVARCHAR(100) NOT NULL,
+    DisplayName    NVARCHAR(200) NOT NULL,
+    Version        NVARCHAR(50) NOT NULL,
+    CONSTRAINT UQ_ConnectorRegistry_Type UNIQUE (ConnectorType)
+);
+
+-- Normalized rather than a JSON/CSV column — makes "find every connector
+-- supporting screenshot capture" a plain join instead of a string search.
+CREATE TABLE connectors.ConnectorCapabilities (
+    ConnectorId  UNIQUEIDENTIFIER NOT NULL REFERENCES connectors.ConnectorRegistry(ConnectorId),
+    Capability   NVARCHAR(50) NOT NULL, -- 'Screenshot' | 'ScreenRecording' | 'FileUpload' | ...
+    PRIMARY KEY (ConnectorId, Capability)
+);
+```
+
+### 4.8 `observability`
+
+```sql
+-- DENORMALIZED AGGREGATE — see §5.2. Rolled up from spans recorded in
+-- Arize/OTel, not the source of truth for individual call traces.
+CREATE TABLE observability.CostLedger (
+    CostLedgerId      UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    RunId             UNIQUEIDENTIFIER NOT NULL REFERENCES execution.RunHistory(RunId),
+    TenantId          UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
+    Provider          NVARCHAR(50) NOT NULL,
+    Model             NVARCHAR(100) NOT NULL,
+    PromptTokens      INT NOT NULL,
+    CompletionTokens  INT NOT NULL,
+    CostUsd           DECIMAL(10,4) NOT NULL,
+    RecordedAt        DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    INDEX IX_CostLedger_Tenant_Recorded (TenantId, RecordedAt),
+    INDEX IX_CostLedger_Run (RunId)
+);
+```
+
+---
+
+## 5. Normalization notes
+
+### 5.1 What's in 3NF, and why
+
+- **1NF** — every column holds a single atomic value. The one place a list naturally wants to appear — a connector's capabilities — is pulled into its own `connectors.ConnectorCapabilities` table instead of a comma-separated column, precisely so it stays queryable and atomic.
+- **2NF** — every non-key attribute depends on the *whole* primary key. This matters most for composite-key tables: `tenancy.TenantUserRoles (TenantId, UserId, RoleId)` carries no attribute besides the key itself, so 2NF is trivially satisfied. Every other table uses a single-column surrogate key, which removes partial-dependency risk by construction.
+- **3NF** — no non-key attribute depends on another non-key attribute. This is why `execution.RunHistory` stores `TenantId` and `WorkflowVersionId` as foreign keys rather than also caching `TenantName` or `WorkflowName` on the row — those names are transitively reachable through a join, and duplicating them would mean an update anomaly the moment a workflow is renamed.
+
+### 5.2 The two deliberate exceptions
+
+- **`execution.NodeExecutionLog`** is a denormalized projection of Durable Task Framework's own event-sourced orchestration history. DTF's history format is optimized for replay, not for `WHERE NodeType = 'X' AND Status = 'Failed'`-style reporting queries. This table exists solely to make the console's search and analytics views fast; if it and DTF's history ever disagree, DTF's history is correct and this table is rebuilt from it.
+- **`observability.CostLedger`** is a rolled-up aggregate of spans that live in Arize/OTel, not in SQL Server. It exists to make per-tenant budget enforcement and billing queries a simple SQL aggregate instead of a call out to the telemetry backend on every check. The full per-call trace, with prompt/response content, is never duplicated here — only the numbers needed for cost accounting.
+
+Both are documented in their `CREATE TABLE` comment so a future migration never "fixes" them into a foreign-keyed relationship that would defeat their purpose.
+
+---
+
+## 6. Cross-cutting integrity rules
+
+- **Tenant scoping.** Every table that isn't a `ref.*` lookup or the global `tenancy.Users` carries a `TenantId` — directly, or transitively through `RunId`/`WorkflowId`/`WorkflowVersionId`. This is what the Multi-Tenancy library's EF Core global query filters key off; a table missing this chain is a bug, not a design choice, and should fail a startup-time schema check.
+- **Immutability of promoted versions.** `registry.WorkflowVersions.GraphDocument` must not change once `Status` leaves `Draft`. Enforce this with an `INSTEAD OF UPDATE` trigger that rejects any update touching `GraphDocument` where the row's current `Status <> 'Draft'`, as a database-level backstop to the application-layer guard already described in the component spec.
+- **Insert-only audit tables.** `security.CredentialAuditLog` and `registry.PromotionHistory` should have `UPDATE` and `DELETE` revoked from every application database role except a break-glass admin role — enforced with `DENY UPDATE, DELETE ON security.CredentialAuditLog TO [app_role]`, not left to convention.
+- **Cross-database caveat.** If the Credential Broker is deployed as a genuinely separate database for network isolation (see the blueprint's placement decision), `security.CredentialAuditLog.RunId` becomes a *logical* reference rather than an enforced `FOREIGN KEY` — reconciliation between the two databases then needs a periodic consistency check rather than relying on the constraint.
+
+---
+
+## 7. Checklist
+
+**Design & build**
+- [ ] Every table's owning service matches the schema map in §2 — no service is granted write access outside its own schema
+- [ ] Every categorical/status column is an FK into a `ref.*` table, not a `CHECK`-constrained string
+- [ ] Every tenant-scoped table participates in the `TenantId` chain the Multi-Tenancy library's query filters depend on
+- [ ] `NodeExecutionLog` and `CostLedger` are documented as rebuildable projections in code, not just in this file
+
+**Integrity & security**
+- [ ] `WorkflowVersions` immutability trigger in place and tested
+- [ ] `UPDATE`/`DELETE` explicitly denied on `CredentialAuditLog` and `PromotionHistory` at the database-role level
+- [ ] Sensitive columns (none currently store secrets directly, but `RunInputs`/`RunOutputs` may carry data pulled from a mainframe) evaluated for column-level encryption per tenant data-classification policy
+
+**Performance & ops**
+- [ ] Every index in §4 validated against real query plans from `IWorkflowRunReader`/`IApprovalTaskQuery` before going live — an unused index is pure write-cost
+- [ ] Retention/archiving job defined for `execution.RunHistory`, `NodeExecutionLog`, and `observability.CostLedger` per tenant-configured retention window
+- [ ] Migration test suite runs schema changes against a populated (not empty) database before every release
