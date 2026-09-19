@@ -10,6 +10,10 @@ description: Tier 1 — turn the normalized schema in data-model-specification.m
 - Depends on: Tier 0 sign-off
 - Blocks: every Tier 2 chunk (all of them read or write this schema)
 
+## Known gotcha from Tier 0
+
+`build-walking-skeleton`'s "Findings fed back from implementation" section (bottom of its own `SKILL.md`) found that ASP.NET Core templates default to `<InvariantGlobalization>true</InvariantGlobalization>`, which breaks `Microsoft.Data.SqlClient` with a `CultureNotFoundException` at connection-open time. If this chunk ships any host/executable that opens a real SQL connection (a migration runner, a seed-data CLI), check that setting before you hit the same wall.
+
 ## Source of truth
 - `planning/data-model-specification.md` — full DDL (§4), normalization rationale (§5), integrity rules (§6), data dictionary (§8)
 - `planning/data-model-specification.html` — ER diagrams, for visual cross-check against the migration output
