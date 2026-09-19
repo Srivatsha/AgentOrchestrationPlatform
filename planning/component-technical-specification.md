@@ -99,6 +99,25 @@ Two components with more than one delivery mechanism (the Agent Runner/Executor'
 
 This is checked mechanically at Architect post-completion review: `Domain.csproj` has zero `ProjectReference` elements and no forbidden `PackageReference`; `Application.csproj` references only `Domain`; `Infrastructure.csproj` references `Application`; `Api`/`Worker` reference both, and `Program.cs` is the only file outside `Infrastructure` itself importing an Infrastructure namespace. A component that violates this graph is `Needs Revision` regardless of whether its functional tests pass.
 
+### Logging convention: NLog, never the bare console provider
+
+Code depends on `Microsoft.Extensions.Logging.ILogger<T>` — that abstraction doesn't change, and DIP still applies: nothing calls a concrete logging type directly. What changes is the provider wired up behind it. **`Console.WriteLine`/`Console.Write` and ASP.NET Core's/Generic Host's default console logging provider are both forbidden anywhere in the solution.** The platform's logging provider is **NLog** (`NLog.Extensions.Logging` for Web API/Worker hosts), configured with multiple targets, not just a console line:
+
+- A **Console** target (NLog's own, not `builder.Logging.AddConsole()`) for local development.
+- A **File** target (rolling by size or day) for anything running outside an interactive terminal — every Worker/Api host needs this, since a Runner process that only logged to a console nobody's watching is exactly the failure mode that makes a crash-and-restart hard to diagnose after the fact.
+- Room left, per target, for a centralized sink to be added later without touching call sites — a Splunk HTTP Event Collector target or equivalent, which is `build-observability-library`'s concern to wire in when that chunk lands (see that component's spec — NLog targets are where structured logs physically go; OpenTelemetry tracing/metrics is a separate, complementary concern for correlation and spans, not a replacement for this).
+
+Wiring, at the composition root only (`Program.cs`, per the Project structure convention above — this is Infrastructure-touching configuration, so it belongs at the same boundary as every other concrete wiring decision):
+
+```csharp
+// Program.cs — composition root. NLog replaces the default provider entirely;
+// application code still only ever sees ILogger<T>.
+builder.Logging.ClearProviders();
+builder.Host.UseNLog();
+```
+
+Every component's own `nlog.config` (or code-based `LoggingConfiguration`) lives in that component's `Api`/`Worker` project — it's host-specific configuration, not something `Domain`/`Application`/`Infrastructure` should know exists. This is checked at Architect post-completion review the same way the project structure graph is: grep for `Console.Write`/`Console.WriteLine` and for `AddConsole()` (the Microsoft.Extensions.Logging one, not NLog's) — either one found outside a test project is `Needs Revision`.
+
 ---
 
 ## Table of contents

@@ -1,7 +1,7 @@
 {
   "lastUpdated": "2026-09-18T05:00:00Z",
   "chunks": [
-    { "id": "build-walking-skeleton", "tier": "0", "status": "Not started", "assignedAgent": null },
+    { "id": "build-walking-skeleton", "tier": "0", "status": "In Progress", "assignedAgent": "Doctor Strange" },
     { "id": "build-data-model-migrations", "tier": "1", "status": "Not started", "assignedAgent": null },
     { "id": "build-multitenancy-library", "tier": "1", "status": "Not started", "assignedAgent": null },
     { "id": "build-observability-library", "tier": "1", "status": "Not started", "assignedAgent": null },
@@ -23,10 +23,26 @@
     {
       "name": "Jarvis",
       "type": "manager",
-      "chunk": null,
-      "status": "Standing By",
+      "chunk": "build-walking-skeleton",
+      "status": "Dispatched Tier 0",
       "presence": "Standing By",
       "startedAt": null
+    },
+    {
+      "name": "Doctor Strange",
+      "type": "architect",
+      "chunk": "build-walking-skeleton",
+      "status": "In Progress (pre-start approved, awaiting post-completion)",
+      "presence": "Online",
+      "startedAt": "2026-09-18T05:10:00Z"
+    },
+    {
+      "name": "Nick Fury",
+      "type": "team-member",
+      "chunk": "build-walking-skeleton",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-09-18T05:12:00Z"
     },
     {
       "name": "Vision",

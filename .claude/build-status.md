@@ -8,7 +8,7 @@ A chunk is ready to start once every chunk in its `Depends on` list (see the chu
 
 | Chunk | Tier | Pre-Start | Post-Completion | Revision cycles | Notes |
 |---|---|---|---|---|---|
-| build-walking-skeleton | 0 | Not started | Not started | 0 | |
+| build-walking-skeleton | 0 | Approved | Not started | 0 | Architect Doctor Strange: pre-start clear (no deps; scope matches component-technical-specification.md §3/§4/§7/§10, data-model-specification.md §4.2/4.3, platform-flow-atlas.html §02; no scope collision). Team Member Nick Fury dispatched to implement. |
 | build-data-model-migrations | 1 | Not started | Not started | 0 | |
 | build-multitenancy-library | 1 | Not started | Not started | 0 | |
 | build-observability-library | 1 | Not started | Not started | 0 | |
