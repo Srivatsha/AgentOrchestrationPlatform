@@ -1,0 +1,35 @@
+// File: CredentialDenyReason.cs
+// The specific, structured reason behind a Deny decision - one value per check
+// IPolicyEvaluator.EvaluateAsync performs, in the order component-technical-specification.md
+// §11 lists them. Kept as a structured enum (in addition to the free-form reason string the
+// spec's PolicyDecision carries) precisely so the "tested against fixtures for every Deny
+// reason" item in §11's Testing checklist can assert on a specific reason rather than
+// pattern-matching prose.
+
+namespace AgentPlatform.CredentialBroker.Domain.Enums;
+
+/// <summary>Why a policy evaluation produced <see cref="PolicyDecisionResult.Deny"/>.</summary>
+public enum CredentialDenyReason
+{
+    /// <summary>Not a deny - only meaningful alongside <see cref="PolicyDecisionResult.Allow"/>.</summary>
+    None,
+
+    /// <summary>
+    /// No <c>execution.RunHistory</c> row exists for the requested RunId at all. Kept distinct
+    /// from <see cref="RunNotActive"/> because <c>security.CredentialAuditLog.RunId</c> is a
+    /// real, enforced <c>FOREIGN KEY REFERENCES execution.RunHistory(RunId)</c> - there is no
+    /// row this reason could reference, so a Deny for this reason cannot be written into that
+    /// table at all (see CredentialBrokerService.cs's RequestAsync for the one deliberate
+    /// exception to "every denial gets an audit row," and why it's safe).
+    /// </summary>
+    RunNotFound,
+
+    /// <summary>A real run exists but is not in a Running status (e.g. Completed, Cancelled).</summary>
+    RunNotActive,
+
+    /// <summary>The run's workflow version never declared this credential scope at authoring time.</summary>
+    ScopeNotAuthorized,
+
+    /// <summary>The tenant has reached (or exceeded) its MaxCredentialLeasesPerHour quota.</summary>
+    QuotaExceeded
+}

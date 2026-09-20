@@ -1,0 +1,46 @@
+// File: Program.cs
+// The composition root - the ONLY file in this project (and the only place in the whole
+// component) allowed to reference Infrastructure's namespace directly, per the Project
+// structure convention. Wires NLog as the logging provider and Infrastructure's real,
+// SQL-Server-backed CredentialBroker registration into DI, then maps the two credential
+// endpoints. No policy/audit/backend logic belongs here - see CredentialEndpoints.cs and
+// CredentialBrokerServiceCollectionExtensions.cs for where that actually lives.
+//
+// DEPLOYMENT BOUNDARY NOTE (component-technical-specification.md §11's Do-not list and the
+// blueprint's placement decision): this process is meant to run as its own service, reachable
+// only from the execution-plane network segment - never co-located with build-web-api-gateway.
+// There is no real network to isolate on this single development machine, so that boundary is
+// not something this Program.cs can enforce by itself; it is enforced at the deployment layer
+// (infra/k8s/base/execution/credential-broker-deployment.yaml's network-segment label,
+// infra/terraform/network-policy.tf's credential_broker_isolation NetworkPolicy). This
+// comment - and the Kestrel binding in appsettings.json - documents the intended boundary so a
+// future deploy of this Api project is never accidentally placed on the Web API's ingress path.
+
+using AgentPlatform.CredentialBroker.Api.Endpoints;
+using AgentPlatform.CredentialBroker.Infrastructure.DependencyInjection;
+
+using NLog.Web;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Logging convention: Console.WriteLine and the bare AddConsole() provider are forbidden
+// solution-wide. Clear whatever default providers the host wired and replace them with NLog,
+// configured via nlog.config with Console + rolling File targets.
+builder.Logging.ClearProviders();
+builder.Host.UseNLog();
+
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen();
+builder.Services.AddCredentialBroker(builder.Configuration);
+
+var app = builder.Build();
+
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
+
+app.MapCredentialEndpoints();
+
+app.Run();

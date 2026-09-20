@@ -1,13 +1,13 @@
 {
-  "lastUpdated": "2026-09-19T21:10:00Z",
+  "lastUpdated": "2026-09-19T23:05:00Z",
   "chunks": [
     { "id": "build-walking-skeleton", "tier": "0", "status": "Completed", "assignedAgent": "Doctor Strange" },
     { "id": "build-data-model-migrations", "tier": "1", "status": "Completed", "assignedAgent": "Shuri" },
     { "id": "build-multitenancy-library", "tier": "1", "status": "Completed", "assignedAgent": "Black Widow" },
     { "id": "build-observability-library", "tier": "1", "status": "Completed", "assignedAgent": "War Machine" },
     { "id": "build-devops-infrastructure", "tier": "1", "status": "Completed", "assignedAgent": "Star-Lord" },
-    { "id": "build-workflow-registry", "tier": "2", "status": "Not started", "assignedAgent": null },
-    { "id": "build-credential-broker", "tier": "2", "status": "Not started", "assignedAgent": null },
+    { "id": "build-workflow-registry", "tier": "2", "status": "In Progress", "assignedAgent": "Quicksilver" },
+    { "id": "build-credential-broker", "tier": "2", "status": "Completed", "assignedAgent": "Black Panther" },
     { "id": "build-llm-gateway", "tier": "2", "status": "Not started", "assignedAgent": null },
     { "id": "build-agent-toolkit", "tier": "2", "status": "Not started", "assignedAgent": null },
     { "id": "build-approvals-hitl", "tier": "2", "status": "Not started", "assignedAgent": null },
@@ -123,6 +123,38 @@
       "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-09-19T19:30:00Z"
+    },
+    {
+      "name": "Daredevil",
+      "type": "architect",
+      "chunk": "build-credential-broker",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-09-19T21:35:00Z"
+    },
+    {
+      "name": "Black Panther",
+      "type": "security-agent",
+      "chunk": "build-credential-broker",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-09-19T21:35:00Z"
+    },
+    {
+      "name": "Winter Soldier",
+      "type": "architect",
+      "chunk": "build-workflow-registry",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-09-19T21:40:00Z"
+    },
+    {
+      "name": "Quicksilver",
+      "type": "data-engineer-agent",
+      "chunk": "build-workflow-registry",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-09-19T21:40:00Z"
     }
   ]
 }
