@@ -1,8 +1,16 @@
 // File: IsolationTestDbContext.cs
 // The real DbContext the isolation test runs against a real SQL Server database. It exercises
 // this library's actual ApplyTenantFilters extension exactly the way a consuming service's own
-// DbContext would - one line in OnModelCreating - which is the whole point of the isolation
-// test: prove the library's own mechanism, not a hand-rolled substitute for it.
+// DbContext would - which is the whole point of the isolation test: prove the library's own
+// mechanism, not a hand-rolled substitute for it.
+//
+// It implements IHasTenantContextAccessor and its DbContextOptionsBuilder usage calls
+// UseTenantAwareModelCaching() (see the callers in TenantIsolationTests) - both are the
+// documented, required companion steps to ApplyTenantFilters, per
+// TenantAwareModelCacheKeyFactory's file header. Omitting either one reproduces the exact
+// cross-tenant leak this chunk's isolation test caught during development: without them, EF
+// Core freezes whichever tenant's request happens to build the model first and serves that
+// tenant's data to every other tenant forever.
 
 using Microsoft.EntityFrameworkCore;
 
@@ -16,7 +24,7 @@ namespace AgentPlatform.MultiTenancy.Tests.TestDoubles;
 /// reference entity, with this library's tenant query filter applied exactly as a real
 /// consuming service would apply it.
 /// </summary>
-public sealed class IsolationTestDbContext : DbContext
+public sealed class IsolationTestDbContext : DbContext, IHasTenantContextAccessor
 {
     private readonly ITenantContextAccessor _accessor;
 
@@ -30,6 +38,9 @@ public sealed class IsolationTestDbContext : DbContext
     {
         _accessor = accessor;
     }
+
+    /// <inheritdoc />
+    public ITenantContextAccessor TenantContextAccessor => _accessor;
 
     /// <summary>Tenant-scoped test table #1.</summary>
     public DbSet<TestWorkflowDefinition> WorkflowDefinitions => Set<TestWorkflowDefinition>();

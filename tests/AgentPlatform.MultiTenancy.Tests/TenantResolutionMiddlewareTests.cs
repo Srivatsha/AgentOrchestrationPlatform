@@ -1,8 +1,21 @@
 // File: TenantResolutionMiddlewareTests.cs
 // Proves the two behaviors the Definition of Done actually cares about: (1) a resolving
-// strategy populates the accessor and lets the request through; (2) when every strategy misses,
-// the request is rejected outright (401) and the accessor is left unset - there is no code path
-// here by which a default tenant could reach downstream middleware.
+// strategy populates the accessor and lets the request through, in a way downstream
+// middleware/endpoints (running INSIDE the `next` delegate, before InvokeAsync itself returns)
+// can observe; (2) when every strategy misses, the request is rejected outright (401) and the
+// accessor is left unset - there is no code path here by which a default tenant could reach
+// downstream middleware.
+//
+// The two positive-path tests below deliberately read accessor.Current FROM WITHIN the `next`
+// delegate, not after `await middleware.InvokeAsync(...)` returns to this test method. That is
+// not a stylistic choice: TenantContextAccessor's AsyncLocal-backed storage (see that file's
+// header) correctly un-flows any value SetCurrent assigns once the async method that called
+// SetCurrent returns to ITS caller - exactly the same guarantee that keeps two real, separate
+// requests from seeing each other's tenant. A real downstream consumer always runs INSIDE the
+// call to `next(context)`, before InvokeAsync returns - never after - so asserting there is what
+// actually matches production usage; an earlier version of this test asserted AFTER InvokeAsync
+// returned and failed with TenantContextNotSetException, which was a bug in the test's
+// expectation, not in the middleware or the accessor.
 
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -29,17 +42,18 @@ public sealed class TenantResolutionMiddlewareTests
     {
         var expected = TenantId.New();
         var nextCalled = false;
-        var middleware = new TenantResolutionMiddleware(
-            next: _ => { nextCalled = true; return Task.CompletedTask; },
-            logger: NullLogger<TenantResolutionMiddleware>.Instance);
+        TenantId? observedByNext = null;
         var accessor = new TenantContextAccessor();
+        var middleware = new TenantResolutionMiddleware(
+            next: _ => { nextCalled = true; observedByNext = accessor.Current; return Task.CompletedTask; },
+            logger: NullLogger<TenantResolutionMiddleware>.Instance);
         ITenantResolutionStrategy[] strategies = { new FakeTenantResolutionStrategy(expected) };
         var context = new DefaultHttpContext();
 
         await middleware.InvokeAsync(context, strategies, accessor);
 
         Assert.True(nextCalled);
-        Assert.Equal(expected, accessor.Current);
+        Assert.Equal(expected, observedByNext);
     }
 
     /// <summary>
@@ -52,17 +66,18 @@ public sealed class TenantResolutionMiddlewareTests
     {
         var expected = TenantId.New();
         var nextCalled = false;
-        var middleware = new TenantResolutionMiddleware(
-            next: _ => { nextCalled = true; return Task.CompletedTask; },
-            logger: NullLogger<TenantResolutionMiddleware>.Instance);
+        TenantId? observedByNext = null;
         var accessor = new TenantContextAccessor();
+        var middleware = new TenantResolutionMiddleware(
+            next: _ => { nextCalled = true; observedByNext = accessor.Current; return Task.CompletedTask; },
+            logger: NullLogger<TenantResolutionMiddleware>.Instance);
         ITenantResolutionStrategy[] strategies = { new FakeTenantResolutionStrategy(null), new FakeTenantResolutionStrategy(expected) };
         var context = new DefaultHttpContext();
 
         await middleware.InvokeAsync(context, strategies, accessor);
 
         Assert.True(nextCalled);
-        Assert.Equal(expected, accessor.Current);
+        Assert.Equal(expected, observedByNext);
     }
 
     /// <summary>

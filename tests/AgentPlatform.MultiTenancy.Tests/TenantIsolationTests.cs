@@ -7,11 +7,38 @@
 // EF Core's InMemory provider does not even honor global query filters the same way the
 // SQL Server provider's query translation does, so using it here would prove nothing about the
 // real isolation guarantee.
+//
+// This suite uses the REAL AgentPlatform.MultiTenancy.Infrastructure.Middleware.TenantContextAccessor
+// (via InternalsVisibleTo, to reach its internal SetCurrent) rather than a hand-rolled test
+// double. That choice is not incidental: an earlier version of this suite used a simple
+// instance-field-backed double and every "query as tenant A" test failed against the real
+// database with an empty result set. Chasing that failure surfaced a genuine, two-part bug in
+// this library, only visible against a real DbContext:
+//   1. EF Core caches a DbContext's compiled model - including the query filter's captured
+//      accessor reference - per DbContext TYPE, building it exactly once for the process
+//      lifetime. TenantContextAccessor now backs its storage with a static AsyncLocal<TenantId?>
+//      (see that file's header) so that whichever accessor instance gets frozen into the model
+//      still reads the correct, currently-resolved value - necessary, but NOT sufficient on its
+//      own, as step 2 below proves.
+//   2. Proven with `ToQueryString()` diagnostics against real SQL Server: EF Core's query
+//      compiler evaluates a global query filter's captured closure and bakes the RESULT in as a
+//      literal SQL constant the first time that entity type's query shape ever compiles - it
+//      does not re-invoke the accessor's getter on later executions, UNLESS the closure is
+//      rooted at "this" (the DbContext instance itself), which a shared library's reflection-built
+//      filter (ApplyTenantFilters, called with the accessor as an ordinary parameter) structurally
+//      cannot produce. The real fix - TenantAwareModelCacheKeyFactory
+//      (Infrastructure/Persistence), which folds the current tenant into EF Core's model cache
+//      key so a different tenant forces a fresh model build - is installed on
+//      IsolationTestDbContext via IHasTenantContextAccessor + UseTenantAwareModelCaching() in
+//      every DbContextOptionsBuilder below, exactly as a real consuming service must.
+// Testing directly against the shipped accessor, not a double, is what makes this suite prove
+// the actual fix rather than a reimplementation of it that could quietly drift.
 
 using Microsoft.EntityFrameworkCore;
 
 using AgentPlatform.MultiTenancy.Domain.Exceptions;
 using AgentPlatform.MultiTenancy.Domain.ValueObjects;
+using AgentPlatform.MultiTenancy.Infrastructure.Middleware;
 using AgentPlatform.MultiTenancy.Infrastructure.Persistence;
 using AgentPlatform.MultiTenancy.Tests.TestDoubles;
 
@@ -50,15 +77,15 @@ public sealed class TenantIsolationTests : IAsyncLifetime
     {
         var options = new DbContextOptionsBuilder<IsolationTestDbContext>()
             .UseSqlServer(ConnectionString)
+            .UseTenantAwareModelCaching()
             .Options;
 
-        var seedingAccessor = new TestTenantContextAccessor { Current = _tenantA };
-        await using var context = new IsolationTestDbContext(options, seedingAccessor);
+        await using var context = new IsolationTestDbContext(options, new TenantContextAccessor());
         await context.Database.EnsureCreatedAsync();
 
         // Query filters only affect SELECT (LINQ query) translation, never change-tracked
-        // inserts, so seeding both tenants' rows through one context/accessor value needs no
-        // override here - AddRange/SaveChanges below writes exactly the rows given it.
+        // inserts, so seeding both tenants' rows through one context needs no override here -
+        // AddRange/SaveChanges below writes exactly the rows given it.
         context.WorkflowDefinitions.AddRange(
             new TestWorkflowDefinition { Id = Guid.NewGuid(), TenantId = _tenantA, Name = "tenant-a-workflow" },
             new TestWorkflowDefinition { Id = Guid.NewGuid(), TenantId = _tenantB, Name = "tenant-b-workflow" });
@@ -79,8 +106,8 @@ public sealed class TenantIsolationTests : IAsyncLifetime
     /// <summary>Drops the throwaway test database after each test.</summary>
     public async Task DisposeAsync()
     {
-        var options = new DbContextOptionsBuilder<IsolationTestDbContext>().UseSqlServer(ConnectionString).Options;
-        await using var context = new IsolationTestDbContext(options, new TestTenantContextAccessor { Current = _tenantA });
+        var options = new DbContextOptionsBuilder<IsolationTestDbContext>().UseSqlServer(ConnectionString).UseTenantAwareModelCaching().Options;
+        await using var context = new IsolationTestDbContext(options, new TenantContextAccessor());
         await context.Database.EnsureDeletedAsync();
     }
 
@@ -175,8 +202,8 @@ public sealed class TenantIsolationTests : IAsyncLifetime
     [Fact]
     public async Task IgnoreQueryFilters_ExplicitlyBypassesIsolation_ReturningBothTenants()
     {
-        var options = new DbContextOptionsBuilder<IsolationTestDbContext>().UseSqlServer(ConnectionString).Options;
-        await using var context = new IsolationTestDbContext(options, new TestTenantContextAccessor { Current = _tenantA });
+        var options = new DbContextOptionsBuilder<IsolationTestDbContext>().UseSqlServer(ConnectionString).UseTenantAwareModelCaching().Options;
+        await using var context = new IsolationTestDbContext(options, new TenantContextAccessor());
 
         // TENANT-ISOLATION-OVERRIDE: intentional cross-tenant read for this test's own assertion.
         var allRows = await context.WorkflowDefinitions.IgnoreQueryFilters().ToListAsync();
@@ -211,8 +238,8 @@ public sealed class TenantIsolationTests : IAsyncLifetime
     [Fact]
     public void ValidateTenantFiltersApplied_DoesNotThrowWhenFiltersAreApplied()
     {
-        var options = new DbContextOptionsBuilder<IsolationTestDbContext>().UseSqlServer(ConnectionString).Options;
-        using var context = new IsolationTestDbContext(options, new TestTenantContextAccessor { Current = _tenantA });
+        var options = new DbContextOptionsBuilder<IsolationTestDbContext>().UseSqlServer(ConnectionString).UseTenantAwareModelCaching().Options;
+        using var context = new IsolationTestDbContext(options, new TenantContextAccessor());
 
         var exception = Record.Exception(() => context.Model.ValidateTenantFiltersApplied());
 
@@ -227,7 +254,7 @@ public sealed class TenantIsolationTests : IAsyncLifetime
     [Fact]
     public void UnsetAccessor_ThrowsOnRead_RatherThanDefaulting()
     {
-        var accessor = new TestTenantContextAccessor();
+        var accessor = new TenantContextAccessor();
 
         Assert.Throws<TenantContextNotSetException>(() => accessor.Current);
     }
@@ -240,10 +267,27 @@ public sealed class TenantIsolationTests : IAsyncLifetime
     /// <param name="query">The query to run against the context.</param>
     /// <typeparam name="T">The query's result type.</typeparam>
     /// <returns>The query result, scoped to <paramref name="tenantId"/>.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Create a fresh TenantContextAccessor and call its internal SetCurrent - accessible
+    ///    here via InternalsVisibleTo, standing in for what TenantResolutionMiddleware would do
+    ///    for a real incoming request.
+    /// 2. Because this whole method is itself an async state machine, the AsyncLocal mutation
+    ///    SetCurrent makes is scoped to this call's own logical flow: once this method's Task
+    ///    completes and the caller resumes, the caller's ambient tenant reverts to whatever it
+    ///    was before calling this method (unset) - exactly mirroring how two real, separate
+    ///    incoming requests never see each other's resolved tenant. This is what lets a single
+    ///    test method call this helper multiple times, for different tenants, without them
+    ///    interfering with each other.
+    /// 3. Build the DbContext against the given tenant's now-populated accessor and run the query.
+    /// </remarks>
     private async Task<T> QueryAsAsync<T>(TenantId tenantId, Func<IsolationTestDbContext, Task<T>> query)
     {
-        var options = new DbContextOptionsBuilder<IsolationTestDbContext>().UseSqlServer(ConnectionString).Options;
-        await using var context = new IsolationTestDbContext(options, new TestTenantContextAccessor { Current = tenantId });
+        var accessor = new TenantContextAccessor();
+        accessor.SetCurrent(tenantId);
+
+        var options = new DbContextOptionsBuilder<IsolationTestDbContext>().UseSqlServer(ConnectionString).UseTenantAwareModelCaching().Options;
+        await using var context = new IsolationTestDbContext(options, accessor);
         return await query(context);
     }
 }

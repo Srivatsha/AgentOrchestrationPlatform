@@ -15,6 +15,18 @@
 //                                  never called ApplyTenantFilters for a newly added entity.
 // The second is what makes the isolation guarantee "enforceable, not just documented" (this
 // chunk's Deliverables) rather than a single call site a developer could forget or undo.
+//
+// REQUIRED COMPANION STEP - do not call ApplyTenantFilters without it: also implement
+// IHasTenantContextAccessor on the consuming DbContext and call
+// `optionsBuilder.UseTenantAwareModelCaching()` where the provider is configured. Proven during
+// this chunk's own build (see TenantAwareModelCacheKeyFactory.cs's file header and
+// TenantIsolationTests.cs's header for the full empirical account): a filter built by a shared
+// library's reflection-based extension - as ApplyTenantFilters necessarily is - closes over the
+// accessor as an ordinary captured object, not a "this"-rooted DbContext member access. EF Core
+// only re-evaluates the latter shape per query; the former gets evaluated once, at the first
+// query compile for a given entity type, and the resulting value is baked into the compiled
+// query as a literal - forever, for every tenant, until the process restarts - without the
+// paired cache-key factory forcing a rebuild per tenant.
 
 using System.Linq.Expressions;
 
@@ -39,10 +51,10 @@ public static class TenantQueryFilterExtensions
     /// <c>OnModelCreating</c>. Call this after every entity's own <c>Entity&lt;T&gt;()</c>
     /// configuration has been applied, so there is a query filter to protect.</param>
     /// <param name="accessor">The tenant context accessor whose <c>Current</c> value the filter
-    /// closes over. Because EF Core re-evaluates the filter expression per query (it is compiled
-    /// once but reads <c>accessor.Current</c> at execution time through the captured instance),
-    /// a single filter expression correctly scopes every query issued during the accessor's
-    /// lifetime, not just the value present at model-building time.</param>
+    /// closes over. <b>This alone is not sufficient for correct per-tenant behavior</b> - the
+    /// consuming DbContext must also implement <see cref="AgentPlatform.MultiTenancy.Application.Interfaces.IHasTenantContextAccessor"/>
+    /// and its options must call <c>UseTenantAwareModelCaching()</c>; see this file's header and
+    /// <see cref="TenantAwareModelCacheKeyFactory"/> for why.</param>
     /// <remarks>
     /// Steps:
     /// 1. For every entity type implementing IHasTenant, add a global

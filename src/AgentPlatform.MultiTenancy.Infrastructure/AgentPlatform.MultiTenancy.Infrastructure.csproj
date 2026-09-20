@@ -20,6 +20,17 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!--
+      The isolation test suite needs to call TenantContextAccessor.SetCurrent/ResetForTesting
+      directly (internal) to simulate per-request tenant resolution against a real DbContext
+      without standing up a full ASP.NET Core host - it exercises the actual shipped accessor,
+      not a re-implemented test double, which is what caught the AsyncLocal-vs-instance-field
+      bug documented in TenantContextAccessor.cs in the first place.
+    -->
+    <InternalsVisibleTo Include="AgentPlatform.MultiTenancy.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- The one place a concrete SDK/provider is referenced, per the Project structure convention. -->
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.10" />
     <!--
