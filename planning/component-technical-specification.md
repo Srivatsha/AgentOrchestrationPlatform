@@ -1011,6 +1011,12 @@ public static class TenantQueryFilterExtensions
 - [ ] `IgnoreQueryFilters()` usages are grep-able and require a code-review comment explaining why cross-tenant access is intentional at that call site
 - [ ] Per-tenant quotas (active runs, credential issuance rate) enforced through this library's context, not duplicated per service
 
+### Known limitation: `ApplyTenantFilters` only reaches entities with their own `TenantId` column
+
+Found and proven during `build-workflow-registry` (Tier 2). In the real schema (`data-model-specification.md` §4), only root-of-context tables carry `TenantId` directly — `WorkflowDefinitions`, `RunHistory`, `Tenants`/`KnowledgeBundles`/`CostLedger` themselves. Everything hanging off them (`WorkflowVersions`, `ApprovalTasks`, `CredentialAuditLog`, `NodeExecutionLog`, and most other child tables across every schema) links via `WorkflowId`/`RunId`, not a repeated `TenantId` column — `IHasTenant`'s global filter has nothing to attach to on those tables.
+
+This is not a bug to fix in this library; it's the normalization design working as intended (repeating `TenantId` on every child table would be exactly the kind of transitive-dependency duplication the data model's 3NF discussion argues against). The accepted, tested pattern instead: **a child table's isolation is enforced by always resolving through its tenant-filtered parent first** — e.g. `WorkflowRegistryDbContext` reaches `WorkflowVersions` only via a `WorkflowDefinitions` navigation that already carries the tenant filter, never via a direct `DbSet<WorkflowVersions>` query. Every chunk with a child table in this shape (`build-approvals-hitl` off `RunHistory`, `build-credential-broker`'s audit log off `RunHistory`, and others) should follow the same pattern and prove it with the same kind of real cross-tenant test `build-workflow-registry` wrote — not assume this library covers it for them automatically.
+
 **Security**
 - [ ] Resolution strategy order is fixed and documented (e.g. claim first, subdomain fallback) — ambiguity here is a tenant-isolation bug waiting to happen
 - [ ] A request that resolves to no tenant is rejected outright, never defaulted to a "default" tenant
