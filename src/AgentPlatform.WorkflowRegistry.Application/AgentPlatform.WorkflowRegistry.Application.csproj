@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Project structure convention: Application references Domain only, and carries no framework
+    packages of its own - System.Text.Json (used by Mapping/GraphDocumentJsonMapper.cs) ships as
+    part of the net8.0 shared framework, so it needs no PackageReference here.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.WorkflowRegistry.Application</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.WorkflowRegistry.Domain\AgentPlatform.WorkflowRegistry.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      Microsoft.Extensions.Logging.Abstractions is an interfaces-only metapackage (ILogger<T>,
+      no provider) - TriggerSchedulerService.cs depends on it for the same reason the Logging
+      convention requires ILogger<T> everywhere: DIP over a concrete provider, never a violation
+      of "no framework packages" (that rule targets EF Core/HTTP clients/provider SDKs, per the
+      convention's own parenthetical examples).
+    -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      TriggerSchedulerServiceTests (tests/AgentPlatform.WorkflowRegistry.Tests) exercises
+      TriggerSchedulerService's idempotency/fault-isolation behavior against fake
+      ITriggerDefinitionRepository/ITriggerFireLedger/IWorkflowRunTrigger doubles - it needs no
+      internal member, this is here only so a future internal helper doesn't require touching
+      this file again.
+    -->
+    <InternalsVisibleTo Include="AgentPlatform.WorkflowRegistry.Tests" />
+  </ItemGroup>
+
+</Project>

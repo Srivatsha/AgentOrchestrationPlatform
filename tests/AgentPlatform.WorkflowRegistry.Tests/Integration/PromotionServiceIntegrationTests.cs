@@ -1,0 +1,246 @@
+// File: PromotionServiceIntegrationTests.cs
+// Real-database integration tests for EfPromotionService against the actual
+// .\SRI/AgentPlatformDev registry.* tables. Covers this chunk's Definition of Done directly:
+// maker-checker enforcement (both directions - rejected same-user, accepted different-user),
+// rollback as a first-class operation (not "re-promote an old version by hand"), and the
+// immutability guard living in WorkflowRegistryDbContext.SaveChangesAsync (this service never
+// exercises it directly since it never sets GraphDocument, but ImmutabilityGuardIntegrationTests
+// proves the guard fires - this file proves PromoteAsync only ever touches Status).
+//
+// A second real tenancy.Users row is created per test run (and deleted in teardown) since the
+// shared dev seed data provides only one user, and maker-checker's "different approver" case
+// genuinely needs two.
+
+using AgentPlatform.MultiTenancy.Domain.ValueObjects;
+using AgentPlatform.WorkflowRegistry.Application.Interfaces;
+using AgentPlatform.WorkflowRegistry.Application.Mapping;
+using AgentPlatform.WorkflowRegistry.Application.Validation;
+using AgentPlatform.WorkflowRegistry.Domain.Entities;
+using AgentPlatform.WorkflowRegistry.Domain.Exceptions;
+using AgentPlatform.WorkflowRegistry.Domain.ValueObjects;
+using AgentPlatform.WorkflowRegistry.Infrastructure.Events;
+using AgentPlatform.WorkflowRegistry.Infrastructure.Persistence;
+using AgentPlatform.WorkflowRegistry.Infrastructure.Persistence.Records;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace AgentPlatform.WorkflowRegistry.Tests.Integration;
+
+/// <summary>Real-database tests for <see cref="EfPromotionService"/> - maker-checker, promotion
+/// history, and rollback.</summary>
+public class PromotionServiceIntegrationTests : IAsyncLifetime
+{
+    /// <summary>The workflow this test run's rows belong to.</summary>
+    private Guid _workflowId;
+
+    /// <summary>A second real <c>tenancy.Users</c> id, distinct from <see cref="TestSupport.DevUserId"/>.</summary>
+    private Guid _secondUserId;
+
+    /// <summary>Inserts a fresh, real <c>registry.WorkflowDefinitions</c> row and a second real
+    /// <c>tenancy.Users</c> row for this test run's maker-checker cases.</summary>
+    public async Task InitializeAsync()
+    {
+        _workflowId = Guid.NewGuid();
+        _secondUserId = Guid.NewGuid();
+
+        await using var context = TestSupport.BuildContext();
+
+        // A second real tenancy.Users row (raw SQL - tenancy.Users has no EF mapping in this
+        // component's own DbContext, since this component doesn't own that table) so
+        // maker-checker's "different approver" case has a genuinely different, real user id to
+        // satisfy the AuthorId/ApproverId -> tenancy.Users FK.
+        await context.Database.ExecuteSqlInterpolatedAsync($@"
+            INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName, CreatedAt)
+            VALUES ({_secondUserId}, {$"it-{_secondUserId:N}@agentplatform.local"}, {$"it-idp|{_secondUserId:N}"}, 'IT Approver', SYSUTCDATETIME())");
+
+        context.WorkflowDefinitions.Add(new WorkflowDefinitionRecord
+        {
+            WorkflowId = _workflowId,
+            TenantId = new TenantId(TestSupport.DevTenantId),
+            Name = $"IT-Promo-{_workflowId:N}",
+            CreatedBy = TestSupport.DevUserId,
+            CreatedAt = DateTime.UtcNow
+        });
+        await context.SaveChangesAsync();
+    }
+
+    /// <summary>Deletes every row (and the second test user) this test run created, in FK-safe order.</summary>
+    public async Task DisposeAsync()
+    {
+        await using var context = TestSupport.BuildContext();
+        context.PromotionHistory.RemoveRange(context.PromotionHistory.Where(h => h.WorkflowId == _workflowId));
+        context.WorkflowPromotions.RemoveRange(context.WorkflowPromotions.Where(p => p.WorkflowId == _workflowId));
+        context.WorkflowVersions.RemoveRange(context.WorkflowVersions.Where(v => v.WorkflowId == _workflowId));
+        await context.SaveChangesAsync();
+
+        context.WorkflowDefinitions.RemoveRange(context.WorkflowDefinitions.Where(d => d.WorkflowId == _workflowId));
+        await context.SaveChangesAsync();
+
+        await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM tenancy.Users WHERE UserId = {_secondUserId}");
+    }
+
+    /// <summary>Saves a minimal single-node draft version authored by <paramref name="authorId"/>.</summary>
+    private async Task<WorkflowVersionId> SaveDraftAsync(WorkflowRegistryDbContext context, string discriminant, Guid authorId)
+    {
+        var store = new EfWorkflowDefinitionStore(context, new DefaultGraphStructuralValidator(), TimeProvider.System);
+        var graph = new WorkflowGraphDocument(
+            "start",
+            new[] { new GraphNode("start", "noop", null, new Dictionary<string, string> { ["tag"] = discriminant }) },
+            Array.Empty<GraphEdge>());
+        return await store.SaveDraftAsync(new WorkflowId(_workflowId), graph, new UserId(authorId));
+    }
+
+    /// <summary>Builds an <see cref="EfPromotionService"/> acting as <see cref="TestSupport.DevTenantId"/>,
+    /// under the given (or a maker-checker-requiring default) policy.</summary>
+    private static EfPromotionService BuildService(WorkflowRegistryDbContext context, IPromotionPolicyProvider? policyProvider = null) =>
+        new(
+            context,
+            policyProvider ?? new AlwaysRequireMakerCheckerPolicyProvider(),
+            new FixedAccessor(TestSupport.DevTenantId),
+            new LoggingDomainEventPublisher(NullLogger<LoggingDomainEventPublisher>.Instance),
+            TimeProvider.System);
+
+    /// <summary>Promoting with an approver different from the author succeeds and flips the
+    /// version's status to Promoted.</summary>
+    [Fact]
+    public async Task PromoteAsync_WithDifferentApproverThanAuthor_Succeeds()
+    {
+        await using var context = TestSupport.BuildContext();
+        var versionId = await SaveDraftAsync(context, "v1", TestSupport.DevUserId);
+        var service = BuildService(context);
+
+        await service.PromoteAsync(versionId, EnvironmentName.Dev, new UserId(_secondUserId));
+
+        var promotion = await context.WorkflowPromotions.SingleAsync(p => p.WorkflowId == _workflowId && p.Environment == "Dev");
+        Assert.Equal(versionId.Value, promotion.PromotedVersionId);
+
+        var version = await context.WorkflowVersions.SingleAsync(v => v.WorkflowVersionId == versionId.Value);
+        Assert.Equal("Promoted", version.Status);
+    }
+
+    /// <summary>Promoting with the same user as both author and approver is rejected server-side,
+    /// and leaves the version's status untouched.</summary>
+    [Fact]
+    public async Task PromoteAsync_WithSameApproverAsAuthor_ThrowsMakerCheckerViolation()
+    {
+        await using var context = TestSupport.BuildContext();
+        var versionId = await SaveDraftAsync(context, "v1", TestSupport.DevUserId);
+        var service = BuildService(context);
+
+        await Assert.ThrowsAsync<MakerCheckerViolationException>(() =>
+            service.PromoteAsync(versionId, EnvironmentName.Dev, new UserId(TestSupport.DevUserId)));
+
+        var version = await context.WorkflowVersions.SingleAsync(v => v.WorkflowVersionId == versionId.Value);
+        Assert.Equal("Draft", version.Status);
+    }
+
+    /// <summary>When the tenant's policy does not require maker-checker separation, the same user
+    /// may author and approve a promotion.</summary>
+    [Fact]
+    public async Task PromoteAsync_WhenTenantPolicyDoesNotRequireMakerChecker_AllowsSameUser()
+    {
+        await using var context = TestSupport.BuildContext();
+        var versionId = await SaveDraftAsync(context, "v1", TestSupport.DevUserId);
+        var service = BuildService(context, new NeverRequireMakerCheckerPolicyProvider());
+
+        await service.PromoteAsync(versionId, EnvironmentName.Dev, new UserId(TestSupport.DevUserId));
+
+        var version = await context.WorkflowVersions.SingleAsync(v => v.WorkflowVersionId == versionId.Value);
+        Assert.Equal("Promoted", version.Status);
+    }
+
+    /// <summary>A successful promotion records one immutable <c>PromotionHistory</c> row naming
+    /// the approver and the promoted-to version, with no prior version for a first-ever promotion.</summary>
+    [Fact]
+    public async Task PromoteAsync_RecordsAnImmutablePromotionHistoryEntry()
+    {
+        await using var context = TestSupport.BuildContext();
+        var versionId = await SaveDraftAsync(context, "v1", TestSupport.DevUserId);
+        var service = BuildService(context);
+
+        await service.PromoteAsync(versionId, EnvironmentName.Dev, new UserId(_secondUserId));
+
+        var history = await context.PromotionHistory.SingleAsync(h => h.WorkflowId == _workflowId);
+        Assert.Null(history.FromVersionId);
+        Assert.Equal(versionId.Value, history.ToVersionId);
+        Assert.Equal("Promote", history.Action);
+        Assert.Equal(_secondUserId, history.PerformedBy);
+    }
+
+    /// <summary>Rolling back after two promotions reverts the environment's pointer to the first
+    /// version and records a Rollback history entry naming both versions.</summary>
+    [Fact]
+    public async Task RollbackAsync_AfterTwoPromotions_RevertsToTheFirstVersion()
+    {
+        await using var context = TestSupport.BuildContext();
+        var firstVersionId = await SaveDraftAsync(context, "v1", TestSupport.DevUserId);
+        var secondVersionId = await SaveDraftAsync(context, "v2", TestSupport.DevUserId);
+        var service = BuildService(context);
+
+        await service.PromoteAsync(firstVersionId, EnvironmentName.Dev, new UserId(_secondUserId));
+        await service.PromoteAsync(secondVersionId, EnvironmentName.Dev, new UserId(_secondUserId));
+
+        await service.RollbackAsync(new WorkflowId(_workflowId), EnvironmentName.Dev, new UserId(_secondUserId));
+
+        var promotion = await context.WorkflowPromotions.SingleAsync(p => p.WorkflowId == _workflowId && p.Environment == "Dev");
+        Assert.Equal(firstVersionId.Value, promotion.PromotedVersionId);
+
+        var rollbackHistory = await context.PromotionHistory
+            .Where(h => h.WorkflowId == _workflowId && h.Action == "Rollback")
+            .SingleAsync();
+        Assert.Equal(secondVersionId.Value, rollbackHistory.FromVersionId);
+        Assert.Equal(firstVersionId.Value, rollbackHistory.ToVersionId);
+    }
+
+    /// <summary>Rolling back after only one promotion ever occurred has no prior version to
+    /// revert to, and throws.</summary>
+    [Fact]
+    public async Task RollbackAsync_WithNoPriorPromotion_ThrowsNoRollbackTarget()
+    {
+        await using var context = TestSupport.BuildContext();
+        var versionId = await SaveDraftAsync(context, "v1", TestSupport.DevUserId);
+        var service = BuildService(context);
+
+        // Only one promotion has ever happened - there is no version before it to roll back to.
+        await service.PromoteAsync(versionId, EnvironmentName.Dev, new UserId(_secondUserId));
+
+        await Assert.ThrowsAsync<NoRollbackTargetException>(() =>
+            service.RollbackAsync(new WorkflowId(_workflowId), EnvironmentName.Dev, new UserId(_secondUserId)));
+    }
+
+    /// <summary>Rolling back an environment that was never promoted to at all throws.</summary>
+    [Fact]
+    public async Task RollbackAsync_WithNoPromotionAtAll_ThrowsNoRollbackTarget()
+    {
+        await using var context = TestSupport.BuildContext();
+        var service = BuildService(context);
+
+        await Assert.ThrowsAsync<NoRollbackTargetException>(() =>
+            service.RollbackAsync(new WorkflowId(_workflowId), EnvironmentName.Dev, new UserId(_secondUserId)));
+    }
+
+    /// <summary>Fixed-tenant <see cref="ITenantContextAccessor"/> double for these tests.</summary>
+    private sealed class FixedAccessor : AgentPlatform.MultiTenancy.Application.Interfaces.ITenantContextAccessor
+    {
+        /// <summary>Creates the double, fixing <see cref="Current"/> to <paramref name="tenantId"/>.</summary>
+        public FixedAccessor(Guid tenantId) => Current = new TenantId(tenantId);
+
+        /// <inheritdoc />
+        public TenantId Current { get; }
+    }
+
+    /// <summary><see cref="IPromotionPolicyProvider"/> double that always requires maker-checker separation.</summary>
+    private sealed class AlwaysRequireMakerCheckerPolicyProvider : IPromotionPolicyProvider
+    {
+        /// <inheritdoc />
+        public Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, CancellationToken cancellationToken = default) => Task.FromResult(true);
+    }
+
+    /// <summary><see cref="IPromotionPolicyProvider"/> double that never requires maker-checker separation.</summary>
+    private sealed class NeverRequireMakerCheckerPolicyProvider : IPromotionPolicyProvider
+    {
+        /// <inheritdoc />
+        public Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, CancellationToken cancellationToken = default) => Task.FromResult(false);
+    }
+}

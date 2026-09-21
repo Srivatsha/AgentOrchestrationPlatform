@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Project structure convention (component-technical-specification.md): Domain has zero
+    ProjectReference elements and no framework/package references beyond what's unavoidable.
+    This project deliberately does NOT reference AgentPlatform.MultiTenancy.Domain even though
+    this component's entities are tenant-scoped - see WorkflowDefinition.cs's file header for
+    why tenant identity is carried here as a raw Guid rather than the shared library's TenantId
+    value object, and why the real MultiTenancy library is instead wired in at the Infrastructure
+    boundary, where it belongs per this same convention.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.WorkflowRegistry.Domain</RootNamespace>
+  </PropertyGroup>
+
+</Project>

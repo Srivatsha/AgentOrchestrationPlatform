@@ -471,6 +471,29 @@ CREATE TABLE registry.Triggers (
     IsEnabled    BIT NOT NULL DEFAULT 1,
     INDEX IX_Triggers_Workflow (WorkflowId)
 );
+
+-- Added by build-workflow-registry (Tier 2): component-technical-specification.md §4's
+-- IPromotionService requires maker-checker separation "configurable per tenant policy," but no
+-- per-tenant policy table existed anywhere in this schema as originally specified. One row per
+-- tenant; a missing row means "use the secure default" (require maker-checker), evaluated in
+-- application code rather than a DB default this table doesn't need.
+CREATE TABLE registry.TenantPromotionPolicy (
+    TenantId             UNIQUEIDENTIFIER PRIMARY KEY REFERENCES tenancy.Tenants(TenantId),
+    RequireMakerChecker  BIT NOT NULL DEFAULT 1,
+    UpdatedAt            DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+);
+
+-- Added by build-workflow-registry (Tier 2): the durable idempotency ledger behind "trigger
+-- evaluation is idempotent - a scheduler restart re-firing a cron trigger must not double-start a
+-- run." An in-memory guard cannot survive the exact restart this requirement is about; the
+-- primary key itself is the concurrency guard (an insert violating it means this occurrence
+-- already fired), applying the "conditional update, never read-then-write" discipline to inserts.
+CREATE TABLE registry.TriggerFireLog (
+    TriggerId  UNIQUEIDENTIFIER NOT NULL REFERENCES registry.Triggers(TriggerId),
+    FireKey    NVARCHAR(100) NOT NULL,
+    FiredAt    DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    PRIMARY KEY (TriggerId, FireKey)
+);
 ```
 
 ### 4.3 `execution`

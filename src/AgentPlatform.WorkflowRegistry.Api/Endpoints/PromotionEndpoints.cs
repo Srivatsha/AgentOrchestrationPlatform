@@ -1,0 +1,105 @@
+// File: PromotionEndpoints.cs
+// Minimal API endpoints over IPromotionService - promote and rollback, both behind
+// TenantResolutionMiddleware. Neither endpoint accepts a request that could mutate a promoted
+// version's GraphDocument - there is no route or field for one - which is this chunk's primary
+// immutability guard at the Api boundary; WorkflowRegistryDbContext.SaveChangesAsync's own guard
+// is the second, independent enforcement point (see that file's header), and the database
+// trigger from build-data-model-migrations is the third.
+
+using AgentPlatform.WorkflowRegistry.Api.Contracts;
+using AgentPlatform.WorkflowRegistry.Application.Interfaces;
+using AgentPlatform.WorkflowRegistry.Domain.Exceptions;
+using AgentPlatform.WorkflowRegistry.Domain.ValueObjects;
+// The ASP.NET Core Web SDK's implicit usings pull in both Microsoft.AspNetCore.Hosting and
+// Microsoft.Extensions.Hosting, each of which also declares an EnvironmentName type - an alias
+// resolves the ambiguity in favor of this component's own value object.
+using EnvironmentName = AgentPlatform.WorkflowRegistry.Domain.ValueObjects.EnvironmentName;
+
+namespace AgentPlatform.WorkflowRegistry.Api.Endpoints;
+
+/// <summary>Maps the promote and rollback HTTP endpoints.</summary>
+public static class PromotionEndpoints
+{
+    /// <summary>
+    /// Registers this endpoint group against the application's route builder.
+    /// </summary>
+    /// <param name="app">The application to map endpoints onto.</param>
+    /// <returns>The same <paramref name="app"/>, for chaining.</returns>
+    public static IEndpointRouteBuilder MapPromotionEndpoints(this IEndpointRouteBuilder app)
+    {
+        app.MapPost("/api/v1/workflows/versions/{versionId:guid}/promote", PromoteAsync);
+        app.MapPost("/api/v1/workflows/{workflowId:guid}/rollback", RollbackAsync);
+
+        return app;
+    }
+
+    /// <summary>
+    /// Handles <c>POST /api/v1/workflows/versions/{versionId}/promote</c>.
+    /// </summary>
+    /// <param name="versionId">The version to promote, from the route.</param>
+    /// <param name="request">The target environment and approving user.</param>
+    /// <param name="service">The injected <see cref="IPromotionService"/>.</param>
+    /// <returns>204 on success; 404 if the version isn't visible to the current tenant; 400 for
+    /// an invalid environment; 409 on a maker-checker violation.</returns>
+    private static async Task<IResult> PromoteAsync(Guid versionId, PromoteHttpRequest request, IPromotionService service)
+    {
+        EnvironmentName env;
+        try
+        {
+            env = new EnvironmentName(request.Environment);
+        }
+        catch (ArgumentException ex)
+        {
+            return Results.BadRequest(new { error = ex.Message });
+        }
+
+        try
+        {
+            await service.PromoteAsync(new WorkflowVersionId(versionId), env, new UserId(request.ApproverId)).ConfigureAwait(false);
+            return Results.NoContent();
+        }
+        catch (WorkflowVersionNotFoundException)
+        {
+            return Results.NotFound();
+        }
+        catch (MakerCheckerViolationException ex)
+        {
+            return Results.Conflict(new { error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Handles <c>POST /api/v1/workflows/{workflowId}/rollback</c>.
+    /// </summary>
+    /// <param name="workflowId">The workflow whose environment is being rolled back, from the route.</param>
+    /// <param name="request">The environment and approving user.</param>
+    /// <param name="service">The injected <see cref="IPromotionService"/>.</param>
+    /// <returns>204 on success; 404 if there is no rollback target; 400 for an invalid
+    /// environment; 409 on a maker-checker violation.</returns>
+    private static async Task<IResult> RollbackAsync(Guid workflowId, RollbackHttpRequest request, IPromotionService service)
+    {
+        EnvironmentName env;
+        try
+        {
+            env = new EnvironmentName(request.Environment);
+        }
+        catch (ArgumentException ex)
+        {
+            return Results.BadRequest(new { error = ex.Message });
+        }
+
+        try
+        {
+            await service.RollbackAsync(new WorkflowId(workflowId), env, new UserId(request.ApproverId)).ConfigureAwait(false);
+            return Results.NoContent();
+        }
+        catch (NoRollbackTargetException ex)
+        {
+            return Results.NotFound(new { error = ex.Message });
+        }
+        catch (MakerCheckerViolationException ex)
+        {
+            return Results.Conflict(new { error = ex.Message });
+        }
+    }
+}
