@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.AgentHarness.Application</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.AgentHarness.Domain\AgentPlatform.AgentHarness.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      Interfaces-only metapackage, not a forbidden "framework package" under the Project
+      structure convention's own reading (see build-workflow-registry's and
+      build-multitenancy-library's identical, already-approved precedent) - AgentHarnessService
+      takes an ILogger<AgentHarnessService> for the loop's own diagnostics (iteration count,
+      compaction triggers) without pulling in a concrete logging provider.
+    -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Options" Version="8.0.2" />
+  </ItemGroup>
+
+</Project>

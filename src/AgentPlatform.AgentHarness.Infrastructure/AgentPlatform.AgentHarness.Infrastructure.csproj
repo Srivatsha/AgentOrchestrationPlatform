@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.AgentHarness.Infrastructure</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.AgentHarness.Application\AgentPlatform.AgentHarness.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      This component has no Api/Worker project of its own (see this project's file header and
+      the chunk's ledger entry for the rationale) - the same documented deviation already
+      approved twice for build-multitenancy-library and build-observability-library, both pure
+      libraries hosted in-process by whichever component calls them (here, the future
+      build-agent-runner-executor). AgentHarnessServiceCollectionExtensions.AddAgentHarness
+      stands in as the composition-root equivalent a consuming host's own Program.cs calls.
+      System.Text.Json is used by NormalizedJsonToolCallParser to parse the Gateway-normalized,
+      still-provider-shaped tool-call payload documented in ILlmClient/LlmResponse's own header;
+      it ships in the shared framework, so no PackageReference is needed for it on net8.0.
+    -->
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Options" Version="8.0.2" />
+  </ItemGroup>
+
+</Project>

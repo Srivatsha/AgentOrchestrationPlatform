@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.AgentHarness.Domain</RootNamespace>
+    <!--
+      Per component-technical-specification.md's Project structure convention: Domain carries
+      zero ProjectReference and no framework PackageReference. This project is pure C# (the
+      AgentContext/AgentTurn entities, TokenBudget/ParsedToolCall/ToolCallOutcome value objects,
+      and the AgentTurnRole enum) with no dependency on a provider SDK, EF Core, or ASP.NET Core -
+      every other layer of this component depends on Domain, never the reverse.
+    -->
+  </PropertyGroup>
+
+</Project>

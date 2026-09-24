@@ -1,0 +1,66 @@
+// File: the one IToolCallParser implementation this chunk ships. component-technical-specification.md
+// §8 asks for a parser "decoupled from any one provider's function-calling schema shape" (OCP);
+// this implementation expects LlmResponse.RawToolCallPayload to already be a JSON array in this
+// component's own normalized shape ([{ "id", "name", "argumentsJson" }, ...]) - the assumption
+// being that whatever adapts a specific provider's real function-calling schema onto ILlmClient
+// (the real Gateway integration, wired in at build-agent-runner-executor's composition root)
+// does that provider-specific translation once, there, rather than here. A future provider whose
+// native shape cannot be translated this cheaply is still an OCP-clean swap: implement a new
+// IToolCallParser and register it instead of this one, per this interface's own file header -
+// AgentHarnessService never changes.
+
+using System.Text.Json;
+using AgentPlatform.AgentHarness.Application.Interfaces;
+using AgentPlatform.AgentHarness.Application.Models;
+using AgentPlatform.AgentHarness.Domain.ValueObjects;
+
+namespace AgentPlatform.AgentHarness.Infrastructure.ToolCallParsing;
+
+/// <summary>
+/// Parses an <see cref="LlmResponse"/> whose <see cref="LlmResponse.RawToolCallPayload"/> is
+/// already a JSON array of <c>{ id, name, argumentsJson }</c> objects.
+/// </summary>
+public sealed class NormalizedJsonToolCallParser : IToolCallParser
+{
+    // System.Text.Json defaults to case-sensitive property matching, which would silently leave
+    // every field empty for a lowerCamelCase payload (the exact bug build-workflow-registry's
+    // own CronTriggerTests/WebhookTriggerTests already documented finding) - explicit here so
+    // this parser works with the conventional lowerCamelCase JSON its own doc comment promises.
+    /// <summary>Case-insensitive JSON options used to deserialize the normalized tool-call payload — see this file's header for why.</summary>
+    private static readonly JsonSerializerOptions SerializerOptions = new() { PropertyNameCaseInsensitive = true };
+
+    /// <summary>The wire shape one normalized tool-call entry is expected to deserialize into.</summary>
+    private sealed record RawToolCall(string Id, string Name, string ArgumentsJson);
+
+    /// <summary>
+    /// Parses the given response.
+    /// </summary>
+    /// <param name="response">The Gateway's normalized response for this turn.</param>
+    /// <returns>A final-answer result if there is no tool-call payload; otherwise a tool-calls result.</returns>
+    /// <exception cref="JsonException">Thrown when a non-empty payload is not valid JSON in the expected shape.</exception>
+    /// <remarks>
+    /// Steps:
+    /// 1. If RawToolCallPayload is null or empty, this is a final answer — return the assistant
+    ///    text (or an empty string if the model somehow returned neither, which is treated as an
+    ///    empty final answer rather than an error, since IToolCallParser's job is normalization,
+    ///    not response validation).
+    /// 2. Otherwise, deserialize the payload as a JSON array of normalized tool-call objects and
+    ///    map each into this component's own ParsedToolCall value object.
+    /// </remarks>
+    public ToolCallParseResult Parse(LlmResponse response)
+    {
+        if (string.IsNullOrWhiteSpace(response.RawToolCallPayload))
+        {
+            return ToolCallParseResult.FinalAnswer(response.AssistantText ?? string.Empty);
+        }
+
+        var rawCalls = JsonSerializer.Deserialize<List<RawToolCall>>(response.RawToolCallPayload, SerializerOptions)
+            ?? new List<RawToolCall>();
+
+        var parsedCalls = rawCalls
+            .Select(raw => new ParsedToolCall(raw.Id, raw.Name, raw.ArgumentsJson))
+            .ToList();
+
+        return ToolCallParseResult.ToolCallRequest(parsedCalls);
+    }
+}
