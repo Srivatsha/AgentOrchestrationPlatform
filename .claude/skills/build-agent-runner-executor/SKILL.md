@@ -18,6 +18,10 @@ description: Tier 2.5 — the integration point. Interprets a workflow graph as 
 ## Scope
 This is the walking skeleton's graph interpreter, extended: real node types backed by the now-real Harness/Toolkit/Runtime, the human-approval wait via `WaitForExternalEvent`, and the hard iteration-ceiling safety net.
 
+**Known integration gap, found during Tier 2 (`build-agent-toolkit`, ~2026-09-24):** `build-agent-toolkit` and `build-agent-runtime` each independently defined an `ISessionHandle` — neither is wrong, since `component-technical-specification.md` never fixes that interface's members, but the two shapes are incompatible as written. This chunk is exactly where that seam gets exercised for real (a Toolkit connector invoked mid-orchestration needs the session a Runtime-produced handle represents), so reconciling the two — either by writing a small adapter, or by proposing one canonical `ISessionHandle` shape and updating both chunks — is real, required first-step work here, not something to discover partway through. Read both chunks' own `ISessionHandle` file headers (they document their reasoning) before deciding which way to resolve it.
+
+**Other cross-chunk resolutions already precedented, worth knowing about**: `build-agent-harness` defined `ILlmClient`/`IToolInvoker` as its own ports mirroring `ILlmGateway`/`IToolConnector`'s real signatures (§9/§10), since §8 only named them in prose — this chunk will be gluing the real `ILlmGateway`/`IToolConnector` implementations to whatever calls into the Harness, so check whether Harness's mirrored ports need a thin adapter here too, or compose cleanly as-is.
+
 ## Deliverables
 - [ ] `IWorkflowOrchestrator.RunAsync` — zero direct I/O or non-determinism in the orchestrator function body, full stop; anything side-effecting happens inside an `INodeExecutor` invoked as a DTF activity
 - [ ] `INodeExecutor` implementations for every node type in the sample workflow (`platform-flow-atlas.html` §02): an action node (calls Harness or Toolkit), a decision node, and the human-approval node (`context.WaitForExternalEvent`, resolved by `build-approvals-hitl`)
