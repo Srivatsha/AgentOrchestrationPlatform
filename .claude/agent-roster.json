@@ -9,7 +9,7 @@
     { "id": "build-workflow-registry", "tier": "2", "status": "Completed", "assignedAgent": "Quicksilver" },
     { "id": "build-credential-broker", "tier": "2", "status": "Completed", "assignedAgent": "Black Panther" },
     { "id": "build-llm-gateway", "tier": "2", "status": "Not started", "assignedAgent": null },
-    { "id": "build-agent-toolkit", "tier": "2", "status": "In Progress", "assignedAgent": "Ant-Man" },
+    { "id": "build-agent-toolkit", "tier": "2", "status": "Completed", "assignedAgent": "Ant-Man" },
     { "id": "build-approvals-hitl", "tier": "2", "status": "Completed", "assignedAgent": "Wasp" },
     { "id": "build-agent-harness", "tier": "2", "status": "Completed", "assignedAgent": "Rocket" },
     { "id": "build-agent-runtime", "tier": "2", "status": "In Progress", "assignedAgent": "Thor" },
@@ -160,16 +160,16 @@
       "name": "Iron Fist",
       "type": "architect",
       "chunk": "build-agent-toolkit",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-09-20T00:00:00Z"
     },
     {
       "name": "Ant-Man",
       "type": "middleware-api-agent",
       "chunk": "build-agent-toolkit",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-09-20T00:00:00Z"
     },
     {

@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.AgentToolkit.Infrastructure</RootNamespace>
+    <!--
+      build-walking-skeleton's Tier 0 finding: the ASP.NET Core template default
+      InvariantGlobalization=true breaks Microsoft.Data.SqlClient (CultureNotFoundException at
+      connection-open time). This project opens real SQL Server connections
+      (AgentToolkitDbContext, for the connectors.* catalog), so it is pinned to false explicitly.
+    -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Per the Project structure convention: Infrastructure references Application only. -->
+    <ProjectReference Include="..\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      The contract test suite needs SimulatedHttpApiConnector's internal call-count/last-request
+      inspection surface, and OutboundUrlAllowlistPolicy's internal IP-classification helper, to
+      assert behavior precisely without expanding either's public contract.
+    -->
+    <InternalsVisibleTo Include="AgentPlatform.AgentToolkit.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The one place a concrete SDK/provider is referenced, per the Project structure convention. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.10" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="8.0.1" />
+    <!-- Named-client retry/circuit-breaker/timeout policies, per the spec's explicit "Polly" call-out. -->
+    <PackageReference Include="Microsoft.Extensions.Http.Polly" Version="8.0.10" />
+  </ItemGroup>
+
+</Project>

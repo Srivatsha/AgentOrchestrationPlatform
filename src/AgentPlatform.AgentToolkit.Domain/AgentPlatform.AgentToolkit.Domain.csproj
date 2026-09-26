@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.AgentToolkit.Domain</RootNamespace>
+    <!--
+      Per component-technical-specification.md's Project structure convention: Domain carries
+      zero ProjectReference and no framework PackageReference. This project is pure C# (the
+      connector error-classification enum, capability kinds, the ConnectorDefinition entity, and
+      connector-specific exceptions) with no dependency on EF Core, HttpClient, or any provider
+      SDK - every other layer of this component depends on Domain, never the reverse.
+    -->
+  </PropertyGroup>
+
+</Project>
