@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- See AgentPlatform.ApprovalsHitl.Infrastructure.csproj's header for why this is false. -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      This chunk's second delivery mechanism sharing the same Domain/Application/Infrastructure
+      core as the Api project, per the Project structure convention's multi-shell pattern: the SLA
+      monitor sweep has no HTTP surface of its own and no reason to run inside the same process as
+      the request-serving Api.
+    -->
+    <ProjectReference Include="..\AgentPlatform.ApprovalsHitl.Application\AgentPlatform.ApprovalsHitl.Application.csproj" />
+    <ProjectReference Include="..\AgentPlatform.ApprovalsHitl.Infrastructure\AgentPlatform.ApprovalsHitl.Infrastructure.csproj" />
+    <ProjectReference Include="..\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.0" />
+    <PackageReference Include="NLog.Extensions.Logging" Version="6.2.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="nlog.config" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

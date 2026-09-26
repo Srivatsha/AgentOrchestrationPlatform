@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Project structure convention (component-technical-specification.md): Domain has zero
+    ProjectReference elements and no framework/package references beyond what's unavoidable.
+    Tenant identity never appears here at all (unlike WorkflowDefinition.cs's raw-Guid TenantId) -
+    every entity in this component's own hitl.* schema is tenant-scoped only transitively, via
+    RunId -> execution.RunHistory, so Domain has no tenant column to carry in the first place; see
+    ApprovalsHitlDbContext.cs's header for where the real tenant-filtered-parent resolution lives.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.ApprovalsHitl.Domain</RootNamespace>
+  </PropertyGroup>
+
+</Project>

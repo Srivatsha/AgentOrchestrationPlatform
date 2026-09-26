@@ -10,7 +10,7 @@
     { "id": "build-credential-broker", "tier": "2", "status": "Completed", "assignedAgent": "Black Panther" },
     { "id": "build-llm-gateway", "tier": "2", "status": "Not started", "assignedAgent": null },
     { "id": "build-agent-toolkit", "tier": "2", "status": "In Progress", "assignedAgent": "Ant-Man" },
-    { "id": "build-approvals-hitl", "tier": "2", "status": "In Progress", "assignedAgent": "Wasp" },
+    { "id": "build-approvals-hitl", "tier": "2", "status": "Completed", "assignedAgent": "Wasp" },
     { "id": "build-agent-harness", "tier": "2", "status": "Completed", "assignedAgent": "Rocket" },
     { "id": "build-agent-runtime", "tier": "2", "status": "In Progress", "assignedAgent": "Thor" },
     { "id": "build-web-api-gateway", "tier": "2", "status": "In Progress", "assignedAgent": "Mister Fantastic" },
@@ -224,16 +224,16 @@
       "name": "Scarlet Witch",
       "type": "architect",
       "chunk": "build-approvals-hitl",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-09-20T00:20:00Z"
     },
     {
       "name": "Wasp",
       "type": "data-engineer-agent",
       "chunk": "build-approvals-hitl",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-09-20T00:20:00Z"
     }
   ]

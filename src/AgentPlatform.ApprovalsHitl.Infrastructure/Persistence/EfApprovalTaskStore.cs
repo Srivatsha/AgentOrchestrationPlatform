@@ -1,0 +1,186 @@
+// File: EfApprovalTaskStore.cs
+// The concrete IApprovalTaskStore - and the single most important file in this chunk. Every
+// tenant-scoped method resolves through the tenant-filtered `_db.RunHistory` DbSet first (see
+// ApprovalsHitlDbContext.cs's file header for the full account of why), and TryResolveAsync is a
+// single, atomic ExecuteUpdateAsync statement - never a load-mutate-SaveChanges sequence - so a
+// genuinely concurrent double call can only ever produce rowsAffected in {0, 1} for each caller,
+// with the database's own row-level locking (not application code) deciding which caller gets the
+// 1. This is what closes the double-resolve race at the database level, exactly as
+// component-technical-specification.md §5 and data-engineer-agent.md's "Atomic transactions"
+// section both require.
+//
+// InsertAsync does not pre-check that RunId resolves to a real, tenant-visible RunHistory row
+// before inserting: unlike build-credential-broker's externally-facing, deny-by-default security
+// boundary, CreateAsync's only real caller is the trusted internal orchestration engine that just
+// created (or already knows) the RunId it is pausing on - the real, already-migrated
+// NOT NULL FOREIGN KEY REFERENCES execution.RunHistory(RunId) constraint on hitl.ApprovalTasks
+// itself (data-model-specification.md §4.4) is the backstop for a malformed caller, surfacing as a
+// real DbUpdateException rather than a bespoke pre-check exception type - a deliberate scope
+// decision, not an oversight.
+
+namespace AgentPlatform.ApprovalsHitl.Infrastructure.Persistence;
+
+using Microsoft.EntityFrameworkCore;
+
+using AgentPlatform.ApprovalsHitl.Application.Interfaces;
+using AgentPlatform.ApprovalsHitl.Application.Models;
+using AgentPlatform.ApprovalsHitl.Domain.Entities;
+using AgentPlatform.ApprovalsHitl.Domain.Enums;
+using AgentPlatform.ApprovalsHitl.Domain.ValueObjects;
+using AgentPlatform.ApprovalsHitl.Infrastructure.Persistence.Records;
+
+/// <summary>EF Core-backed <see cref="IApprovalTaskStore"/>.</summary>
+public sealed class EfApprovalTaskStore : IApprovalTaskStore
+{
+    private readonly ApprovalsHitlDbContext _db;
+
+    /// <summary>Creates the store.</summary>
+    /// <param name="db">The tenant-scoped (for request-path methods) EF Core context.</param>
+    public EfApprovalTaskStore(ApprovalsHitlDbContext db)
+    {
+        _db = db;
+    }
+
+    /// <inheritdoc />
+    public async Task InsertAsync(ApprovalTask task)
+    {
+        var record = new ApprovalTaskRecord
+        {
+            ApprovalTaskId = task.ApprovalTaskId.Value,
+            RunId = task.RunId.Value,
+            NodeId = task.NodeId,
+            Status = task.Status.ToCode(),
+            AssigneeRule = task.AssigneeRule.ToString(),
+            SlaDeadline = task.SlaDeadline.UtcDateTime,
+            CreatedAt = task.CreatedAt.UtcDateTime,
+        };
+
+        _db.ApprovalTasks.Add(record);
+        await _db.SaveChangesAsync().ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Query hitl.ApprovalTasks by ApprovalTaskId, ANDed with an EXISTS subquery against the
+    ///    tenant-filtered `_db.RunHistory` DbSet joined on RunId - the ambient tenant's filter
+    ///    applies automatically to that subquery reference, so a task belonging to a different
+    ///    tenant is indistinguishable from one that plain doesn't exist.
+    /// 2. A miss returns null - both "genuinely doesn't exist" and "wrong tenant" cases collapse
+    ///    to the same result, by design (see ApprovalTaskNotFoundException.cs's header).
+    /// </remarks>
+    public async Task<ApprovalTask?> FindByIdAsync(ApprovalTaskId taskId)
+    {
+        var record = await _db.ApprovalTasks
+            .Where(t => t.ApprovalTaskId == taskId.Value && _db.RunHistory.Any(rh => rh.RunId == t.RunId))
+            .SingleOrDefaultAsync()
+            .ConfigureAwait(false);
+
+        return record is null ? null : ToDomain(record);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Run ONE atomic UPDATE ... WHERE ApprovalTaskId = @id AND Status = 'Pending' AND EXISTS
+    ///    (tenant-filtered RunHistory join) via ExecuteUpdateAsync - never a load-then-SaveChanges
+    ///    sequence. SQL Server's own row-level locking on this single statement is what genuinely
+    ///    closes the race: two concurrent callers racing this exact statement against the same row
+    ///    can never both see rowsAffected = 1.
+    /// 2. If rowsAffected = 1, this call won the race - return Resolved.
+    /// 3. Otherwise, a single diagnostic-only follow-up read (not a mutation, so it cannot
+    ///    reintroduce the race the step above already fully resolved) distinguishes "the row
+    ///    exists in my tenant but was already Resolved" (AlreadyResolved) from "no such row is
+    ///    visible to my tenant at all" (NotFound).
+    /// </remarks>
+    public async Task<ApprovalResolutionOutcome> TryResolveAsync(ApprovalTaskId taskId, ApprovalDecision decision, UserId resolver, string? comment, DateTimeOffset resolvedAt)
+    {
+        var rowsAffected = await _db.ApprovalTasks
+            .Where(t => t.ApprovalTaskId == taskId.Value
+                     && t.Status == ApprovalTaskStatus.Pending.ToCode()
+                     && _db.RunHistory.Any(rh => rh.RunId == t.RunId))
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(t => t.Status, ApprovalTaskStatus.Resolved.ToCode())
+                .SetProperty(t => t.ResolvedBy, resolver.Value)
+                .SetProperty(t => t.Decision, decision.ToCode())
+                .SetProperty(t => t.Comment, comment)
+                .SetProperty(t => t.ResolvedAt, resolvedAt.UtcDateTime))
+            .ConfigureAwait(false);
+
+        if (rowsAffected == 1)
+        {
+            return ApprovalResolutionOutcome.Resolved;
+        }
+
+        var visibleToTenant = await _db.ApprovalTasks
+            .Where(t => t.ApprovalTaskId == taskId.Value && _db.RunHistory.Any(rh => rh.RunId == t.RunId))
+            .AnyAsync()
+            .ConfigureAwait(false);
+
+        return visibleToTenant ? ApprovalResolutionOutcome.AlreadyResolved : ApprovalResolutionOutcome.NotFound;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Query hitl.ApprovalTasks directly - no RunHistory join, since this is a system-level,
+    ///    cross-tenant read and neither ApprovalTasks nor SlaEscalations implements IHasTenant
+    ///    (see ApprovalsHitlDbContext.cs's header): there is no filter here to bypass.
+    /// 2. Filter to Status = Pending and SlaDeadline in the past as of asOf.
+    /// 3. Exclude any task that already has at least one SlaEscalations row - "not yet escalated,"
+    ///    per this chunk's own escalate-once policy (see SlaMonitorSweepService.cs).
+    /// </remarks>
+    public async Task<IReadOnlyList<ApprovalTask>> GetBreachedUnescalatedPendingTasksAsync(DateTimeOffset asOf)
+    {
+        var pendingCode = ApprovalTaskStatus.Pending.ToCode();
+        var records = await _db.ApprovalTasks
+            .Where(t => t.Status == pendingCode
+                     && t.SlaDeadline < asOf.UtcDateTime
+                     && !_db.SlaEscalations.Any(e => e.ApprovalTaskId == t.ApprovalTaskId))
+            .ToListAsync()
+            .ConfigureAwait(false);
+
+        return records.Select(ToDomain).ToList();
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Read execution.RunHistory.TenantId for the given RunId with .IgnoreQueryFilters() -
+    ///    this method is called from both the request-scoped path (where the ambient tenant is
+    ///    already known to match, since the caller already resolved the task through the filtered
+    ///    DbSet) and the SLA sweep (which has no ambient tenant at all) - see this class's own
+    ///    file header and ApprovalsHitlDbContext.cs's for the full reasoning.
+    /// </remarks>
+    // TENANT-ISOLATION-OVERRIDE: this is a system-level lookup of a run's OWN tenant, called with
+    // no ambient tenant context from the SLA sweep (and redundantly-but-harmlessly from the
+    // request path, where the caller already proved tenant membership via a prior filtered read) -
+    // it is not a cross-tenant data leak, since the caller already holds (or is establishing) the
+    // RunId legitimately.
+    public async Task<Guid> GetOwningTenantIdAsync(RunId runId)
+    {
+        var tenantId = await _db.RunHistory
+            .IgnoreQueryFilters()
+            .Where(rh => rh.RunId == runId.Value)
+            .Select(rh => rh.TenantId)
+            .SingleAsync()
+            .ConfigureAwait(false);
+
+        return tenantId.Value;
+    }
+
+    /// <summary>Maps one EF-mapped <see cref="ApprovalTaskRecord"/> to its Domain <see cref="ApprovalTask"/>.</summary>
+    /// <param name="record">The record read back from the database.</param>
+    private static ApprovalTask ToDomain(ApprovalTaskRecord record) => new(
+        new ApprovalTaskId(record.ApprovalTaskId),
+        new RunId(record.RunId),
+        record.NodeId,
+        AssigneeRule.Parse(record.AssigneeRule),
+        ApprovalTaskStatusExtensions.ParseCode(record.Status),
+        record.SlaDeadline,
+        record.CreatedAt,
+        record.ResolvedBy is { } resolvedBy ? new UserId(resolvedBy) : null,
+        record.Decision is { } decision ? ApprovalDecisionExtensions.ParseCode(decision) : null,
+        record.Comment,
+        record.ResolvedAt);
+}

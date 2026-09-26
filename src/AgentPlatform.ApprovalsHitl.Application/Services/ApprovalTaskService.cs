@@ -1,0 +1,130 @@
+// File: ApprovalTaskService.cs
+// The concrete IApprovalTaskService - the use-case-level facade composing the SRP-segregated
+// IApprovalTaskStore/INotificationDispatcher/IApprovalAuthorizationService/IWorkflowEventPublisher
+// ports (component-technical-specification.md §5's SOLID section). This is the ONLY class in the
+// whole component that calls more than one of those ports together; every port itself stays
+// single-purpose.
+//
+// ResolveAsync's ordering is deliberate and load-bearing for this chunk's Definition of Done:
+// 1. FindByIdAsync (tenant-checked read) - NOT the race-guarded step; used only to learn the
+//    task's RunId/tenant/AssigneeRule so authorization can be checked BEFORE ever attempting the
+//    conditional update. Both racing callers may read the same Pending snapshot here - that's
+//    fine, because neither this read nor the authorization check that follows mutates anything.
+// 2. Authorization check against the snapshot read in step 1.
+// 3. TryResolveAsync - the ONE atomic, conditional UPDATE statement that actually decides who
+//    wins a genuine race. This is what step 1's read is explicitly NOT allowed to substitute for.
+// 4. Only on ApprovalResolutionOutcome.Resolved does this publish the workflow event - a caller
+//    that loses the race (AlreadyResolved) never re-signals an orchestration someone else's
+//    resolution already resumed.
+
+namespace AgentPlatform.ApprovalsHitl.Application.Services;
+
+using Microsoft.Extensions.Logging;
+
+using AgentPlatform.ApprovalsHitl.Application.Interfaces;
+using AgentPlatform.ApprovalsHitl.Application.Models;
+using AgentPlatform.ApprovalsHitl.Domain.Entities;
+using AgentPlatform.ApprovalsHitl.Domain.Enums;
+using AgentPlatform.ApprovalsHitl.Domain.Exceptions;
+using AgentPlatform.ApprovalsHitl.Domain.ValueObjects;
+
+/// <summary>The concrete <see cref="IApprovalTaskService"/>.</summary>
+public sealed class ApprovalTaskService : IApprovalTaskService
+{
+    private readonly IApprovalTaskStore _store;
+    private readonly INotificationDispatcher _dispatcher;
+    private readonly IApprovalAuthorizationService _authorizationService;
+    private readonly IWorkflowEventPublisher _eventPublisher;
+    private readonly TimeProvider _timeProvider;
+    private readonly ILogger<ApprovalTaskService> _logger;
+
+    /// <summary>Creates the service.</summary>
+    /// <param name="store">Persistence port for <c>hitl.ApprovalTasks</c>.</param>
+    /// <param name="dispatcher">Notification fan-out port.</param>
+    /// <param name="authorizationService">Resolve-permission check port.</param>
+    /// <param name="eventPublisher">Port signaling the paused orchestration.</param>
+    /// <param name="timeProvider">Source of the current time, injectable for deterministic tests.</param>
+    /// <param name="logger">Logger for diagnostics.</param>
+    public ApprovalTaskService(
+        IApprovalTaskStore store,
+        INotificationDispatcher dispatcher,
+        IApprovalAuthorizationService authorizationService,
+        IWorkflowEventPublisher eventPublisher,
+        TimeProvider timeProvider,
+        ILogger<ApprovalTaskService> logger)
+    {
+        _store = store;
+        _dispatcher = dispatcher;
+        _authorizationService = authorizationService;
+        _eventPublisher = eventPublisher;
+        _timeProvider = timeProvider;
+        _logger = logger;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Parse and validate the request's AssigneeRule text; construct a new Pending
+    ///    ApprovalTask with its SlaDeadline computed from the injected clock.
+    /// 2. Insert the row - this alone is this method's success condition.
+    /// 3. Dispatch notifications. DispatchAsync is documented to never throw; this call is still
+    ///    wrapped in its own try/catch as defense in depth, so even a defect in that contract can
+    ///    never turn into a failed task creation - satisfying the Deliverables' "task creation
+    ///    never fails because a notification channel is down" for real, not just by convention.
+    /// 4. Return the new task's id regardless of how step 3 went.
+    /// </remarks>
+    public async Task<ApprovalTaskId> CreateAsync(CreateApprovalTaskRequest request)
+    {
+        var assigneeRule = AssigneeRule.Parse(request.AssigneeRule);
+        var now = _timeProvider.GetUtcNow();
+        var task = ApprovalTask.Create(request.RunId, request.NodeId, assigneeRule, request.SlaWindow, now);
+
+        await _store.InsertAsync(task).ConfigureAwait(false);
+
+        try
+        {
+            var tenantId = await _store.GetOwningTenantIdAsync(task.RunId).ConfigureAwait(false);
+            await _dispatcher.DispatchAsync(task, tenantId, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // Defense in depth beyond INotificationDispatcher's own "never throws" contract - see
+            // this file's header. The task already exists; a notification-path defect must never
+            // surface as a CreateAsync failure.
+            _logger.LogError(ex, "Notification dispatch failed for approval task {ApprovalTaskId}; the task itself was created successfully.", task.ApprovalTaskId);
+        }
+
+        return task.ApprovalTaskId;
+    }
+
+    /// <inheritdoc />
+    public async Task ResolveAsync(ApprovalTaskId taskId, ApprovalDecision decision, UserId resolver, string? comment)
+    {
+        var task = await _store.FindByIdAsync(taskId).ConfigureAwait(false)
+            ?? throw new ApprovalTaskNotFoundException(taskId);
+
+        var tenantId = await _store.GetOwningTenantIdAsync(task.RunId).ConfigureAwait(false);
+
+        var authorized = await _authorizationService.CanResolveAsync(task, tenantId, resolver, CancellationToken.None).ConfigureAwait(false);
+        if (!authorized)
+        {
+            throw new ApprovalAuthorizationException(taskId, resolver);
+        }
+
+        var resolvedAt = _timeProvider.GetUtcNow();
+        var outcome = await _store.TryResolveAsync(taskId, decision, resolver, comment, resolvedAt).ConfigureAwait(false);
+
+        switch (outcome)
+        {
+            case ApprovalResolutionOutcome.Resolved:
+                await _eventPublisher.PublishApprovalResolvedAsync(task.RunId, taskId, decision, CancellationToken.None).ConfigureAwait(false);
+                break;
+            case ApprovalResolutionOutcome.AlreadyResolved:
+                throw new TaskAlreadyResolvedException(taskId);
+            case ApprovalResolutionOutcome.NotFound:
+                throw new ApprovalTaskNotFoundException(taskId);
+            default:
+                throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Unknown ApprovalResolutionOutcome.");
+        }
+    }
+}
