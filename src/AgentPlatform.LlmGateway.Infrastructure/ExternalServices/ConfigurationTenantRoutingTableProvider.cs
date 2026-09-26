@@ -1,0 +1,83 @@
+// File: ConfigurationTenantRoutingTableProvider.cs
+// The real ITenantRoutingTableProvider, reading LlmRoutingOptions. See that options type's header
+// for why routing preference is configuration rather than a database table.
+
+using AgentPlatform.LlmGateway.Application.Interfaces;
+using AgentPlatform.LlmGateway.Application.Models;
+using AgentPlatform.LlmGateway.Infrastructure.DependencyInjection;
+
+using Microsoft.Extensions.Options;
+
+namespace AgentPlatform.LlmGateway.Infrastructure.ExternalServices;
+
+/// <summary>
+/// Resolves a tenant's fallback chain from bound configuration, falling back to the
+/// platform-wide default chain only for a tenant with no override table declared at all.
+/// </summary>
+public sealed class ConfigurationTenantRoutingTableProvider : ITenantRoutingTableProvider
+{
+    private readonly LlmRoutingOptions _options;
+
+    /// <summary>Creates the provider over bound <see cref="LlmRoutingOptions"/>.</summary>
+    /// <param name="options">The configured default and per-tenant routing chains.</param>
+    public ConfigurationTenantRoutingTableProvider(IOptions<LlmRoutingOptions> options)
+    {
+        _options = options.Value;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Look up the tenant's override dictionary by its GUID string form.
+    /// 2. If the tenant has an override table AND it contains this exact complexity hint, use it.
+    /// 3. If the tenant has an override table but this hint is NOT in it, this is a deny, not a
+    ///    fall-through (SECURITY REVIEW FIX, hardening finding H4): a tenant who declared their own
+    ///    routing table did so for cost/compliance/data-residency reasons per
+    ///    component-technical-specification.md §9 Step 2, and ComplexityHint is an unvalidated,
+    ///    caller-supplied string (see LlmRequest.ComplexityHint's own doc) - silently falling
+    ///    through to the platform-wide default chain for a hint the tenant never configured could
+    ///    route that tenant's data to a provider they never approved. Deny-by-default wins here.
+    /// 4. Only a tenant with NO override table at all (never configured one) falls through to the
+    ///    platform-wide default chain for this hint, then to the "default" catch-all chain if even
+    ///    that is missing - a configuration error, not a per-request condition.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when a tenant WITH a declared override table has no entry for this complexity hint
+    /// (deny-by-default), or when a tenant with no override table has no matching platform default
+    /// and no "default" catch-all chain either (a configuration error).
+    /// </exception>
+    public IReadOnlyList<RoutingTableEntry> GetFallbackChain(Guid tenantId, string complexityHint)
+    {
+        var tenantKey = tenantId.ToString();
+
+        if (_options.TenantOverrides.TryGetValue(tenantKey, out var tenantChains))
+        {
+            if (tenantChains.TryGetValue(complexityHint, out var tenantChain))
+            {
+                return Map(tenantChain);
+            }
+
+            throw new InvalidOperationException(
+                $"Tenant {tenantId} has a declared LlmRouting override table but no entry for complexity hint '{complexityHint}' - denying rather than silently falling through to the platform default chain.");
+        }
+
+        if (_options.DefaultChainsByComplexityHint.TryGetValue(complexityHint, out var defaultChain))
+        {
+            return Map(defaultChain);
+        }
+
+        if (_options.DefaultChainsByComplexityHint.TryGetValue("default", out var catchAllChain))
+        {
+            return Map(catchAllChain);
+        }
+
+        throw new InvalidOperationException(
+            $"No LlmRouting configuration entry exists for complexity hint '{complexityHint}' and no 'default' catch-all chain is configured.");
+    }
+
+    /// <summary>Maps bound configuration candidates onto the Application-level <see cref="RoutingTableEntry"/> shape.</summary>
+    /// <param name="candidates">The configured candidates, in order.</param>
+    /// <returns>The same candidates as <see cref="RoutingTableEntry"/> values.</returns>
+    private static IReadOnlyList<RoutingTableEntry> Map(List<RoutingCandidateOptions> candidates) =>
+        candidates.Select(c => new RoutingTableEntry(c.ProviderId, c.ModelId)).ToList();
+}

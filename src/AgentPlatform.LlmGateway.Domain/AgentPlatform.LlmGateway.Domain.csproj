@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.LlmGateway.Domain</RootNamespace>
+  </PropertyGroup>
+
+  <!--
+    Per the Project structure convention (component-technical-specification.md): Domain has zero
+    ProjectReference elements and no framework/package references beyond what's unavoidable. This
+    project deliberately has neither ItemGroup - no dependency belongs here.
+  -->
+
+</Project>

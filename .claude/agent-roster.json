@@ -8,7 +8,7 @@
     { "id": "build-devops-infrastructure", "tier": "1", "status": "Completed", "assignedAgent": "Star-Lord" },
     { "id": "build-workflow-registry", "tier": "2", "status": "Completed", "assignedAgent": "Quicksilver" },
     { "id": "build-credential-broker", "tier": "2", "status": "Completed", "assignedAgent": "Black Panther" },
-    { "id": "build-llm-gateway", "tier": "2", "status": "Not started", "assignedAgent": null },
+    { "id": "build-llm-gateway", "tier": "2", "status": "Completed", "assignedAgent": "Captain Marvel" },
     { "id": "build-agent-toolkit", "tier": "2", "status": "Completed", "assignedAgent": "Ant-Man" },
     { "id": "build-approvals-hitl", "tier": "2", "status": "Completed", "assignedAgent": "Wasp" },
     { "id": "build-agent-harness", "tier": "2", "status": "Completed", "assignedAgent": "Rocket" },
@@ -235,6 +235,22 @@
       "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-09-20T00:20:00Z"
+    },
+    {
+      "name": "Beast",
+      "type": "architect",
+      "chunk": "build-llm-gateway",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-09-20T00:25:00Z"
+    },
+    {
+      "name": "Captain Marvel",
+      "type": "middleware-api-agent",
+      "chunk": "build-llm-gateway",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-09-20T00:25:00Z"
     }
   ]
 }

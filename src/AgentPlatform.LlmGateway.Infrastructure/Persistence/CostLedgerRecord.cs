@@ -1,0 +1,42 @@
+// File: CostLedgerRecord.cs
+// The EF Core persistence-shape mirror of observability.CostLedger, exactly as defined in
+// data-model-specification.md §4.8. This is this component's own table to both read and write
+// (no other chunk writes to observability.CostLedger) - see this project's own header notes on
+// why it is queried via explicit TenantId predicates rather than AgentPlatform.MultiTenancy's
+// global IHasTenant/ApplyTenantFilters mechanism (EfTenantTokenBudgetGuard.cs's header has the
+// full reasoning).
+
+namespace AgentPlatform.LlmGateway.Infrastructure.Persistence;
+
+/// <summary>
+/// Read/write-mapped shape of one row in <c>observability.CostLedger</c>.
+/// </summary>
+public sealed class CostLedgerRecord
+{
+    /// <summary>Surrogate primary key.</summary>
+    public Guid CostLedgerId { get; set; }
+
+    /// <summary>The run this call was made for. FK to execution.RunHistory(RunId).</summary>
+    public Guid RunId { get; set; }
+
+    /// <summary>The tenant this call is billed against. FK to tenancy.Tenants(TenantId).</summary>
+    public Guid TenantId { get; set; }
+
+    /// <summary>The provider that served the call (e.g. "anthropic", "openai").</summary>
+    public string Provider { get; set; } = string.Empty;
+
+    /// <summary>The specific model identifier used.</summary>
+    public string Model { get; set; } = string.Empty;
+
+    /// <summary>Tokens consumed by the prompt.</summary>
+    public int PromptTokens { get; set; }
+
+    /// <summary>Tokens consumed by the completion.</summary>
+    public int CompletionTokens { get; set; }
+
+    /// <summary>The call's estimated cost in US dollars.</summary>
+    public decimal CostUsd { get; set; }
+
+    /// <summary>When this row was recorded.</summary>
+    public DateTime RecordedAt { get; set; }
+}

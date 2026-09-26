@@ -1,0 +1,57 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.LlmGateway.Infrastructure</RootNamespace>
+    <!--
+      build-walking-skeleton's Tier 0 finding: the ASP.NET Core template default
+      InvariantGlobalization=true breaks Microsoft.Data.SqlClient (CultureNotFoundException at
+      connection-open time). This project opens real SQL Server connections (CostLedgerDbContext),
+      so it is pinned to false explicitly here, matching every other SQL-backed Infrastructure
+      project in this solution.
+    -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Per the Project structure convention: Infrastructure references Application only... -->
+    <ProjectReference Include="..\AgentPlatform.LlmGateway.Application\AgentPlatform.LlmGateway.Application.csproj" />
+    <!--
+      ...plus the two other Tier 1/2 real libraries this chunk depends on and must not duplicate:
+      AgentPlatform.MultiTenancy.Application (ITenantQuotaService/TenantQuota/TenantId - the
+      per-tenant budget source of truth) and AgentPlatform.Observability.Application
+      (IRedactionFilter/ILlmSpanEmitter/LlmCallTelemetry/NodeId - reused directly, never
+      reimplemented, per this chunk's own Do-not list). This mirrors exactly how
+      build-workflow-registry's own Infrastructure.csproj wires AgentPlatform.MultiTenancy.Infrastructure -
+      cross-component library dependencies are wired at the Infrastructure layer only.
+    -->
+    <ProjectReference Include="..\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
+    <ProjectReference Include="..\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The one place a concrete SDK/provider is referenced, per the Project structure convention. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.10" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="8.0.1" />
+    <!-- Real, in-box .NET rate limiting primitives (token-bucket with queued backoff) - see
+         ExternalServices/TokenBucketRateLimiter.cs. -->
+    <PackageReference Include="System.Threading.RateLimiting" Version="8.0.0" />
+    <!-- Circuit breaker, per middleware-api-agent.md's reliability guidance - see
+         ExternalServices/PollyCircuitBreakerGate.cs. -->
+    <PackageReference Include="Polly.Core" Version="8.4.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The provider-key-secret-store and Vault HTTP adapter tests need to construct these
+         classes directly with a mocked HttpMessageHandler and inspect internal request-shape
+         details, the same InternalsVisibleTo pattern build-credential-broker's own
+         Infrastructure.csproj already established. -->
+    <InternalsVisibleTo Include="AgentPlatform.LlmGateway.Tests" />
+  </ItemGroup>
+
+</Project>

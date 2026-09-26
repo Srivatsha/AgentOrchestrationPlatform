@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.LlmGateway.Application</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Per the Project structure convention: Application references Domain only. -->
+    <ProjectReference Include="..\AgentPlatform.LlmGateway.Domain\AgentPlatform.LlmGateway.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Interfaces-only metapackage, not a forbidden "framework package" - same DIP-permitted
+         exception build-workflow-registry's own Application.csproj already established. -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+</Project>

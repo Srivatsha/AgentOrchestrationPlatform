@@ -1,0 +1,90 @@
+// File: FakeLlmProviderClient.cs
+// The real, deterministic ILlmProviderClient this environment's Gateway-level tests actually run
+// against end to end - per this chunk's dispatch brief: "no real Anthropic/OpenAI/Azure OpenAI API
+// key is configured in this environment. Build ILlmProviderClient as a real, correct interface,
+// with a real fake/deterministic implementation for testing the Gateway's routing/rate-limiting/
+// redaction/budget logic end to end - that's the part that matters and is fully testable without a
+// live key." This is NOT a mock object (no test-framework mocking library involved) - it is a
+// real, fully-functional implementation of the same public contract every real adapter implements,
+// with deterministic, input-derived token counts/cost so assertions never depend on wall-clock or
+// randomness, and configurable fault injection so the fallback-chain/circuit-breaker DoD tests can
+// simulate a primary-provider outage deterministically.
+
+using AgentPlatform.LlmGateway.Application.Dtos;
+using AgentPlatform.LlmGateway.Application.Interfaces;
+using AgentPlatform.LlmGateway.Domain.Enums;
+using AgentPlatform.LlmGateway.Domain.Exceptions;
+
+namespace AgentPlatform.LlmGateway.Infrastructure.ExternalServices;
+
+/// <summary>
+/// A real, deterministic <see cref="ILlmProviderClient"/> for exercising the Gateway's own
+/// pipeline logic without any live provider. Every call is recorded in <see cref="ReceivedRequests"/>
+/// so tests can assert exactly what reached "the network" (e.g. to prove redaction ran first).
+/// </summary>
+public sealed class FakeLlmProviderClient : ILlmProviderClient
+{
+    private readonly List<LlmRequest> _receivedRequests = new();
+    private int _faultCallCount;
+
+    /// <inheritdoc/>
+    public string ProviderId { get; }
+
+    /// <summary>The model id this fake reports back on every successful call.</summary>
+    public string ModelId { get; }
+
+    /// <summary>
+    /// When set, the next <paramref name="FaultCountRemaining"/> calls to <see cref="CompleteAsync"/>
+    /// throw an <see cref="LlmProviderCallException"/> instead of succeeding - used to simulate a
+    /// primary-provider outage for the fallback-chain and circuit-breaker DoD tests.
+    /// </summary>
+    public int FaultCountRemaining { get; set; }
+
+    /// <summary>Every request this fake has received, in call order - inspected by tests to prove content (e.g. redaction) at the point of the "outbound call."</summary>
+    public IReadOnlyList<LlmRequest> ReceivedRequests => _receivedRequests;
+
+    /// <summary>Creates the fake under a given provider id, so multiple instances can model distinct fallback-chain entries.</summary>
+    /// <param name="providerId">The provider id this fake reports.</param>
+    /// <param name="modelId">The model id this fake reports back on every successful call.</param>
+    public FakeLlmProviderClient(string providerId, string modelId = "fake-model-v1")
+    {
+        ProviderId = providerId;
+        ModelId = modelId;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Record the request as received, before anything else - this is what
+    ///    RedactionOrderTests inspects to prove redaction already ran by this point.
+    /// 2. If FaultCountRemaining is positive, decrement it and throw, simulating an outage.
+    /// 3. Otherwise compute deterministic token counts from the request's content length (never
+    ///    random, never wall-clock-derived) and return a normalized, successful response.
+    /// </remarks>
+    /// <exception cref="LlmProviderCallException">Thrown while <see cref="FaultCountRemaining"/> is positive, simulating a provider outage.</exception>
+    public Task<LlmResponse> CompleteAsync(LlmRequest request, CancellationToken ct)
+    {
+        _receivedRequests.Add(request);
+
+        if (FaultCountRemaining > 0)
+        {
+            FaultCountRemaining--;
+            _faultCallCount++;
+            throw new LlmProviderCallException(ProviderId, isRateLimitError: false, $"Simulated outage for provider {ProviderId} (fault #{_faultCallCount}).");
+        }
+
+        var promptTokens = request.Messages.Sum(m => m.Content.Length) / 4;
+        var completionText = $"[fake-response to {request.Messages.Count} message(s)]";
+        var completionTokens = completionText.Length / 4;
+
+        return Task.FromResult(new LlmResponse(
+            ProviderId,
+            ModelId,
+            completionText,
+            Math.Max(promptTokens, 1),
+            Math.Max(completionTokens, 1),
+            TimeSpan.FromMilliseconds(5),
+            CostUsd: 0.0001m * Math.Max(promptTokens, 1),
+            BudgetStatus.Ok));
+    }
+}

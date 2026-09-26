@@ -1,0 +1,116 @@
+// File: DefaultModelRoutingPolicy.cs
+// The real IModelRoutingPolicy implementation, sitting in Application/Services per the Project
+// structure convention ("use-case orchestration - depends on Domain + its own Interfaces/ only,
+// never a concrete Infrastructure type"): both of its dependencies (ITenantRoutingTableProvider,
+// ICircuitBreakerGate, ILlmProviderRegistry) are Application-level ports: whatever concrete
+// config source or Polly wiring backs them lives in Infrastructure, never referenced here.
+
+using AgentPlatform.LlmGateway.Application.Dtos;
+using AgentPlatform.LlmGateway.Application.Interfaces;
+using AgentPlatform.LlmGateway.Application.Models;
+using AgentPlatform.LlmGateway.Domain.Exceptions;
+
+using Microsoft.Extensions.Logging;
+
+namespace AgentPlatform.LlmGateway.Application.Services;
+
+/// <summary>
+/// Provider registry lookup, kept as its own tiny port so <see cref="DefaultModelRoutingPolicy"/>
+/// depends on an interface rather than a concrete collection type - registered clients are
+/// supplied via DI at Infrastructure's composition-root extension.
+/// </summary>
+public interface ILlmProviderRegistry
+{
+    /// <summary>Looks up a registered provider client by id.</summary>
+    /// <param name="providerId">The provider id to look up.</param>
+    /// <returns>The matching client, or <see langword="null"/> if none is registered under that id.</returns>
+    ILlmProviderClient? TryGet(string providerId);
+}
+
+/// <summary>
+/// Resolves a route by reading the calling tenant's configured fallback chain and skipping any
+/// provider whose circuit is currently open.
+/// </summary>
+public sealed class DefaultModelRoutingPolicy : IModelRoutingPolicy
+{
+    private readonly ITenantRoutingTableProvider _routingTableProvider;
+    private readonly ICircuitBreakerGate _circuitBreakerGate;
+    private readonly ILlmProviderRegistry _providerRegistry;
+    private readonly ILogger<DefaultModelRoutingPolicy> _logger;
+
+    /// <summary>Creates the policy over its three collaborators.</summary>
+    /// <param name="routingTableProvider">Supplies each tenant's ordered fallback chain.</param>
+    /// <param name="circuitBreakerGate">Reports whether a given provider is currently circuit-broken.</param>
+    /// <param name="providerRegistry">Resolves a provider id to its registered client instance.</param>
+    /// <param name="logger">Logs fallback decisions.</param>
+    public DefaultModelRoutingPolicy(
+        ITenantRoutingTableProvider routingTableProvider,
+        ICircuitBreakerGate circuitBreakerGate,
+        ILlmProviderRegistry providerRegistry,
+        ILogger<DefaultModelRoutingPolicy> logger)
+    {
+        _routingTableProvider = routingTableProvider;
+        _circuitBreakerGate = circuitBreakerGate;
+        _providerRegistry = providerRegistry;
+        _logger = logger;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the calling node's declared complexity hint (e.g.
+    ///    "classification" vs "deep-reasoning") from LlmRequest.Metadata.
+    /// 2. Look up the tenant's configured routing table for that hint -
+    ///    tenants may pin specific models for cost or compliance reasons.
+    /// 3. If the preferred provider is circuit-broken (see reliability
+    ///    notes), fall back to the next configured provider in order.
+    /// 4. Return the resolved ILlmProviderClient plus the resolved model
+    ///    identifier to use.
+    /// </remarks>
+    public Task<ResolvedRoute> ResolveAsync(LlmRequest request)
+    {
+        IReadOnlyList<RoutingTableEntry> fallbackChain;
+        try
+        {
+            fallbackChain = _routingTableProvider.GetFallbackChain(request.TenantId, request.ComplexityHint);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // A deny-by-default routing-table rejection (a tenant with a declared override table
+            // and no entry for this hint - see ConfigurationTenantRoutingTableProvider's own header)
+            // is, from this caller's perspective, indistinguishable from "no provider is available
+            // for this request" - normalized into the same exception LlmGatewayService already
+            // handles gracefully, rather than letting a raw InvalidOperationException escape.
+            _logger.LogWarning(ex, "Routing table resolution denied for tenant {TenantId}, hint '{ComplexityHint}': {Message}", request.TenantId, request.ComplexityHint, ex.Message);
+            throw new NoAvailableLlmProviderException(Array.Empty<string>());
+        }
+
+        var attempted = new List<string>(fallbackChain.Count);
+
+        foreach (var candidate in fallbackChain)
+        {
+            attempted.Add(candidate.ProviderId);
+
+            if (_circuitBreakerGate.IsOpen(candidate.ProviderId))
+            {
+                _logger.LogWarning(
+                    "LLM provider {ProviderId} is circuit-broken; falling back to the next configured candidate for tenant {TenantId}.",
+                    candidate.ProviderId, request.TenantId);
+                continue;
+            }
+
+            var client = _providerRegistry.TryGet(candidate.ProviderId);
+            if (client is null)
+            {
+                _logger.LogWarning(
+                    "Routing table names provider {ProviderId} but no ILlmProviderClient is registered under that id; skipping.",
+                    candidate.ProviderId);
+                continue;
+            }
+
+            return Task.FromResult(new ResolvedRoute(client, candidate.ModelId));
+        }
+
+        throw new NoAvailableLlmProviderException(attempted);
+    }
+}
