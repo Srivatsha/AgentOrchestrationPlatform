@@ -12,7 +12,7 @@
     { "id": "build-agent-toolkit", "tier": "2", "status": "Completed", "assignedAgent": "Ant-Man" },
     { "id": "build-approvals-hitl", "tier": "2", "status": "Completed", "assignedAgent": "Wasp" },
     { "id": "build-agent-harness", "tier": "2", "status": "Completed", "assignedAgent": "Rocket" },
-    { "id": "build-agent-runtime", "tier": "2", "status": "In Progress", "assignedAgent": "Thor" },
+    { "id": "build-agent-runtime", "tier": "2", "status": "Completed", "assignedAgent": "Thor" },
     { "id": "build-web-api-gateway", "tier": "2", "status": "In Progress", "assignedAgent": "Mister Fantastic" },
     { "id": "build-agent-runner-executor", "tier": "2.5", "status": "Not started", "assignedAgent": null },
     { "id": "build-console-ui", "tier": "3", "status": "Not started", "assignedAgent": null },
@@ -192,16 +192,16 @@
       "name": "Captain America",
       "type": "architect",
       "chunk": "build-agent-runtime",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-09-20T00:10:00Z"
     },
     {
       "name": "Thor",
       "type": "security-agent",
       "chunk": "build-agent-runtime",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-09-20T00:10:00Z"
     },
     {

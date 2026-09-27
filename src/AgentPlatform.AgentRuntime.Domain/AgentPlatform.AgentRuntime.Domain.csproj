@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.AgentRuntime.Domain</RootNamespace>
+    <!--
+      Per component-technical-specification.md's Project structure convention: Domain carries
+      zero ProjectReference and no framework PackageReference. This project holds Agent
+      Runtime's own value objects (RunId, SessionId, CredentialScope), the AgentSession entity
+      (the rich, technology-agnostic lifecycle rules - including the "a session can never
+      outlive its credential lease" enforcement), and the two Domain-specific exceptions. No
+      shared kernel exists yet across components (the same gap build-credential-broker's and
+      build-observability-library's own Domain projects already recorded), so RunId/SessionId/
+      CredentialScope are minimal local value types scoped to this component's own contracts.
+    -->
+  </PropertyGroup>
+
+</Project>

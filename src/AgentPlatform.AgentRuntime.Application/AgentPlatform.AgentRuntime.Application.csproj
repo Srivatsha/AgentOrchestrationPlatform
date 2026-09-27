@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.AgentRuntime.Application</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Per the Project structure convention: Application references Domain only. -->
+    <ProjectReference Include="..\AgentPlatform.AgentRuntime.Domain\AgentPlatform.AgentRuntime.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      ILogger<T> is the one framework abstraction the convention allows this layer to depend on
+      directly (DIP) - not actually used by any Application-layer type yet in this chunk (no
+      Service class needed orchestration beyond what ISessionProvider implementations in
+      Infrastructure already do), kept for parity with the Broker's own Application project and
+      because SessionCapacityOptions binding lives here.
+    -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+</Project>

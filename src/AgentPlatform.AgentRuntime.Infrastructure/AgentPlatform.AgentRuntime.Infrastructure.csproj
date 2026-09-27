@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.AgentRuntime.Infrastructure</RootNamespace>
+    <!--
+      build-walking-skeleton's Tier 0 finding: the ASP.NET Core template default
+      InvariantGlobalization=true breaks Microsoft.Data.SqlClient (CultureNotFoundException at
+      connection-open time). This project opens real SQL Server connections
+      (AgentRuntimeDbContext), so it is pinned to false explicitly here.
+    -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Per the Project structure convention: Infrastructure references Application only. -->
+    <ProjectReference Include="..\AgentPlatform.AgentRuntime.Application\AgentPlatform.AgentRuntime.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      No Api/Worker project exists for this component - see AgentRuntimeServiceCollectionExtensions.cs's
+      own header for why (consumed in-process, same documented deviation as
+      build-multitenancy-library/build-observability-library). The test project needs
+      TcpSessionHandle's internal expiry-enforcement surface and AgentSession's package-visible
+      state to prove the lease-expiry and recording-ordering guarantees directly.
+    -->
+    <InternalsVisibleTo Include="AgentPlatform.AgentRuntime.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The one place concrete SDKs/providers are referenced, per the Project structure convention. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.10" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="8.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="8.0.2" />
+  </ItemGroup>
+
+</Project>

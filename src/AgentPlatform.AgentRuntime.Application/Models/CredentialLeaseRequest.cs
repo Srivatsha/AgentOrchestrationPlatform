@@ -1,0 +1,17 @@
+// File: CredentialLeaseRequest.cs
+// The Application-layer request shape ICredentialBrokerClient.RequestAsync takes - a plain
+// projection of build-credential-broker's own CredentialRequestContract wire shape, as seen
+// from this component's side of the HTTP boundary.
+
+namespace AgentPlatform.AgentRuntime.Application.Models;
+
+using AgentPlatform.AgentRuntime.Domain.ValueObjects;
+
+/// <summary>What this component asks the real Credential Broker for.</summary>
+/// <param name="RunId">The run this session is opened on behalf of.</param>
+/// <param name="Scope">The target type and scope name being requested.</param>
+/// <param name="RequestedTtl">
+/// An optional caller-requested TTL. <see langword="null"/> means "use the Broker's configured
+/// default." The Broker clamps this to its own hard maximum regardless of what is requested here.
+/// </param>
+public sealed record CredentialLeaseRequest(RunId RunId, CredentialScope Scope, TimeSpan? RequestedTtl);
