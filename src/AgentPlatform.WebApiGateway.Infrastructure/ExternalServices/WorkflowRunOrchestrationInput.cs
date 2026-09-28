@@ -1,0 +1,20 @@
+// File: WorkflowRunOrchestrationInput.cs
+// The exact input shape passed to the Durable Task Framework orchestration instance this
+// component schedules by name (see Application/Interfaces/IWorkflowRunDispatcher.cs's file
+// header for the full by-name integration contract). Kept as its own file, not inlined into the
+// dispatcher class, because it is effectively a wire contract with build-agent-runner-executor's
+// future orchestrator - whatever DTF-serializes this record's shape must be exactly what that
+// component's IWorkflowOrchestrator.RunAsync(OrchestrationContext, WorkflowRunInput) deserializes.
+// Carries only a version pointer and the input payload, never the full graph - the same
+// component-technical-specification.md §3 rationale for the (superseded, per this chunk's own
+// chat decision) message-bus design: "Runners fetch that from the Registry to avoid stale copies
+// in the queue."
+
+namespace AgentPlatform.WebApiGateway.Infrastructure.ExternalServices;
+
+/// <summary>
+/// The orchestration input this component schedules a Durable Task Framework instance with.
+/// </summary>
+/// <param name="WorkflowVersionId">The promoted version a future Runner should fetch and execute.</param>
+/// <param name="InputPayloadJson">The run's input payload, opaque to this component.</param>
+public sealed record WorkflowRunOrchestrationInput(Guid WorkflowVersionId, string InputPayloadJson);

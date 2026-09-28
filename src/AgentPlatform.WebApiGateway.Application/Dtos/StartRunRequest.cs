@@ -1,0 +1,24 @@
+// File: StartRunRequest.cs
+// The use-case input shape for IWorkflowRunService.StartRunAsync, independent of the Api layer's
+// wire format (Api/Contracts/StartRunHttpRequest.cs is mapped into this at the controller
+// boundary - a Domain/Application type is never bound directly from an HTTP body, per the
+// Project structure convention's Contracts/ boundary rule).
+//
+// Deliberately carries only WorkflowId + the input payload, not an explicit version or
+// environment: this component's own SKILL.md Steps text resolves "which version runs" from the
+// promotion pointer for the environment THIS API INSTANCE serves (configured once at startup,
+// never per-request) - see WorkflowRunOptions in Infrastructure/DependencyInjection for where
+// that configured environment actually lives. This is recorded here, not escalated, as the
+// resolution of a minor tension between §3's StartRunAsync doc comment ("Workflow ID, version,
+// and input payload") and its own Steps text ("reject if not promoted to the environment this API
+// instance serves") - the Steps text is the more specific, more operationally consistent of the
+// two, and is what this component implements.
+
+namespace AgentPlatform.WebApiGateway.Application.Dtos;
+
+/// <summary>Input to <see cref="Interfaces.IWorkflowRunService.StartRunAsync"/>.</summary>
+/// <param name="WorkflowId">The workflow to run. Its currently promoted version for this API
+/// instance's configured environment is what actually executes.</param>
+/// <param name="InputPayloadJson">The run's input payload, opaque to this component - passed
+/// through verbatim to the orchestration.</param>
+public sealed record StartRunRequest(Domain.ValueObjects.WorkflowId WorkflowId, string InputPayloadJson);

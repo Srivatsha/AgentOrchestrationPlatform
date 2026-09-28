@@ -1,0 +1,189 @@
+// File: Fakes.cs
+// Hand-written test doubles for every port WorkflowRunService/DtfReconcilingWorkflowRunReader
+// compose - matching this solution's existing convention (build-workflow-registry's own test
+// suite uses hand-written fakes, not a mocking library) of exercising the real class against
+// simple, inspectable doubles rather than a mock framework.
+
+using AgentPlatform.WebApiGateway.Application.Dtos;
+using AgentPlatform.WebApiGateway.Application.Interfaces;
+using AgentPlatform.WebApiGateway.Domain.Entities;
+using AgentPlatform.WebApiGateway.Domain.Enums;
+using AgentPlatform.WebApiGateway.Domain.Exceptions;
+using AgentPlatform.WebApiGateway.Domain.ValueObjects;
+
+namespace AgentPlatform.WebApiGateway.Tests.Unit;
+
+/// <summary>Fake <see cref="IPromotedWorkflowVersionResolver"/> - returns a fixed version, or throws if configured to.</summary>
+public sealed class FakePromotedWorkflowVersionResolver : IPromotedWorkflowVersionResolver
+{
+    /// <summary>The version this fake resolves to when <see cref="ThrowNotPromoted"/> is false.</summary>
+    public WorkflowVersionId? ResultVersion { get; set; } = new WorkflowVersionId(Guid.NewGuid());
+    /// <summary>When true, the next resolve call throws <see cref="WorkflowNotPromotedException"/> instead of returning <see cref="ResultVersion"/>.</summary>
+    public bool ThrowNotPromoted { get; set; }
+    /// <summary>The (workflowId, environment) pair the most recent call was made with, for assertions.</summary>
+    public (WorkflowId WorkflowId, EnvironmentName Environment)? LastCall { get; private set; }
+
+    /// <summary>Records the call and returns the scripted result or exception.</summary>
+    public Task<WorkflowVersionId> ResolvePromotedVersionAsync(WorkflowId workflowId, EnvironmentName environment, CancellationToken cancellationToken = default)
+    {
+        LastCall = (workflowId, environment);
+        if (ThrowNotPromoted)
+        {
+            throw new WorkflowNotPromotedException(workflowId.ToString(), environment.ToString());
+        }
+
+        return Task.FromResult(ResultVersion!.Value);
+    }
+}
+
+/// <summary>Fake <see cref="IRunQuotaGuard"/> - allows, or throws if configured to.</summary>
+public sealed class FakeRunQuotaGuard : IRunQuotaGuard
+{
+    /// <summary>When true, the next capacity check throws <see cref="RunQuotaExceededException"/>.</summary>
+    public bool ThrowQuotaExceeded { get; set; }
+    /// <summary>The tenant the most recent call was made with, for assertions.</summary>
+    public TenantId? LastTenantId { get; private set; }
+
+    /// <summary>Records the call and either succeeds or throws the scripted exception.</summary>
+    public Task EnsureCapacityAsync(TenantId tenantId, CancellationToken cancellationToken = default)
+    {
+        LastTenantId = tenantId;
+        if (ThrowQuotaExceeded)
+        {
+            throw new RunQuotaExceededException(tenantId.ToString());
+        }
+
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>Fake <see cref="IWorkflowRunRepository"/> - an in-memory store, inspectable by tests.</summary>
+public sealed class FakeWorkflowRunRepository : IWorkflowRunRepository
+{
+    /// <summary>Every run inserted via <see cref="InsertAsync"/>, in call order.</summary>
+    public List<(WorkflowRun Run, string InputPayloadJson)> Inserted { get; } = new();
+    /// <summary>Every run updated via <see cref="UpdateStatusAsync"/>, in call order.</summary>
+    public List<(WorkflowRun Run, string? OutputPayloadJson)> Updated { get; } = new();
+    /// <summary>The value <see cref="CountActiveRunsAsync"/> returns.</summary>
+    public int ActiveRunCountToReturn { get; set; }
+    /// <summary>The in-memory backing store, keyed by run id.</summary>
+    private readonly Dictionary<Guid, WorkflowRun> _byId = new();
+
+    /// <summary>Records the inserted run in both <see cref="Inserted"/> and the backing store.</summary>
+    public Task InsertAsync(WorkflowRun run, string inputPayloadJson, CancellationToken cancellationToken = default)
+    {
+        Inserted.Add((run, inputPayloadJson));
+        _byId[run.RunId.Value] = run;
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Looks up a run by id, scoped to the given tenant - mirrors the real repository's tenant-isolation contract.</summary>
+    public Task<WorkflowRun?> GetByIdAsync(RunId runId, TenantId tenantId, CancellationToken cancellationToken = default)
+    {
+        if (_byId.TryGetValue(runId.Value, out var run) && run.TenantId.Value == tenantId.Value)
+        {
+            return Task.FromResult<WorkflowRun?>(run);
+        }
+
+        return Task.FromResult<WorkflowRun?>(null);
+    }
+
+    /// <summary>Records the updated run in both <see cref="Updated"/> and the backing store.</summary>
+    public Task UpdateStatusAsync(WorkflowRun run, string? outputPayloadJson, CancellationToken cancellationToken = default)
+    {
+        Updated.Add((run, outputPayloadJson));
+        _byId[run.RunId.Value] = run;
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Returns the scripted <see cref="ActiveRunCountToReturn"/> value.</summary>
+    public Task<int> CountActiveRunsAsync(TenantId tenantId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(ActiveRunCountToReturn);
+}
+
+/// <summary>Fake <see cref="IWorkflowRunDispatcher"/> - records dispatch calls and returns a scripted status.</summary>
+public sealed class FakeWorkflowRunDispatcher : IWorkflowRunDispatcher
+{
+    /// <summary>Every run dispatched via <see cref="DispatchAsync"/>, in call order.</summary>
+    public List<(RunId RunId, WorkflowVersionId WorkflowVersionId, string InputPayloadJson)> Dispatched { get; } = new();
+    /// <summary>The scripted status/output pair <see cref="GetStatusAsync"/> returns - defaults to Running/null.</summary>
+    public (RunStatus? Status, string? OutputPayloadJson) StatusToReturn { get; set; } = (RunStatus.Running, null);
+
+    /// <summary>Records the dispatched run without contacting a real Durable Task Framework instance.</summary>
+    public Task DispatchAsync(RunId runId, WorkflowVersionId workflowVersionId, string inputPayloadJson, CancellationToken cancellationToken = default)
+    {
+        Dispatched.Add((runId, workflowVersionId, inputPayloadJson));
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Returns the scripted <see cref="StatusToReturn"/> value.</summary>
+    public Task<(RunStatus? Status, string? OutputPayloadJson)> GetStatusAsync(RunId runId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(StatusToReturn);
+}
+
+/// <summary>Fake <see cref="IWorkflowRunReader"/> - returns a scripted summary, or throws if configured to.</summary>
+public sealed class FakeWorkflowRunReader : IWorkflowRunReader
+{
+    /// <summary>The summary this fake returns when <see cref="ThrowNotFound"/> is false.</summary>
+    public RunSummary? ResultSummary { get; set; }
+    /// <summary>When true, the next read throws <see cref="RunNotFoundException"/> instead of returning <see cref="ResultSummary"/>.</summary>
+    public bool ThrowNotFound { get; set; }
+
+    /// <summary>Returns the scripted result or exception.</summary>
+    public Task<RunSummary> GetAsync(RunId runId, TenantId tenantId, CancellationToken cancellationToken = default)
+    {
+        if (ThrowNotFound)
+        {
+            throw new RunNotFoundException(runId.ToString());
+        }
+
+        return Task.FromResult(ResultSummary!);
+    }
+}
+
+/// <summary>Fake <see cref="IWorkflowRunService"/> for controller-level tests.</summary>
+public sealed class FakeWorkflowRunService : IWorkflowRunService
+{
+    /// <summary>The run id <see cref="StartRunAsync"/> returns when <see cref="StartException"/> is null.</summary>
+    public RunId? StartResult { get; set; }
+    /// <summary>When set, <see cref="StartRunAsync"/> faults with this exception instead of returning <see cref="StartResult"/>.</summary>
+    public Exception? StartException { get; set; }
+    /// <summary>The summary <see cref="GetRunAsync"/> returns when <see cref="GetException"/> is null.</summary>
+    public RunSummary? GetResult { get; set; }
+    /// <summary>When set, <see cref="GetRunAsync"/> faults with this exception instead of returning <see cref="GetResult"/>.</summary>
+    public Exception? GetException { get; set; }
+    /// <summary>The (request, tenantId) pair the most recent <see cref="StartRunAsync"/> call was made with, for assertions.</summary>
+    public (StartRunRequest Request, TenantId TenantId)? LastStartCall { get; private set; }
+    /// <summary>The (runId, tenantId) pair the most recent <see cref="GetRunAsync"/> call was made with, for assertions.</summary>
+    public (RunId RunId, TenantId TenantId)? LastGetCall { get; private set; }
+
+    /// <summary>Records the call and returns the scripted result or exception.</summary>
+    public Task<RunId> StartRunAsync(StartRunRequest request, TenantId tenantId)
+    {
+        LastStartCall = (request, tenantId);
+        return StartException is not null ? Task.FromException<RunId>(StartException) : Task.FromResult(StartResult!.Value);
+    }
+
+    /// <summary>Records the call and returns the scripted result or exception.</summary>
+    public Task<RunSummary> GetRunAsync(RunId runId, TenantId tenantId)
+    {
+        LastGetCall = (runId, tenantId);
+        return GetException is not null ? Task.FromException<RunSummary>(GetException) : Task.FromResult(GetResult!);
+    }
+}
+
+/// <summary>Fake <see cref="IApprovalTaskService"/> for controller-level tests.</summary>
+public sealed class FakeApprovalTaskService : IApprovalTaskService
+{
+    /// <summary>When set, <see cref="ResolveAsync"/> faults with this exception instead of completing successfully.</summary>
+    public Exception? ResolveException { get; set; }
+    /// <summary>The arguments the most recent <see cref="ResolveAsync"/> call was made with, for assertions.</summary>
+    public (ApprovalTaskId TaskId, ApprovalDecision Decision, UserId Resolver, string? Comment)? LastCall { get; private set; }
+
+    /// <summary>Records the call and either completes or throws the scripted exception.</summary>
+    public Task ResolveAsync(ApprovalTaskId taskId, ApprovalDecision decision, UserId resolver, string? comment)
+    {
+        LastCall = (taskId, decision, resolver, comment);
+        return ResolveException is not null ? Task.FromException(ResolveException) : Task.CompletedTask;
+    }
+}

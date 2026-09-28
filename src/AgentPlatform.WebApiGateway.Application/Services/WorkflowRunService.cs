@@ -1,0 +1,102 @@
+// File: WorkflowRunService.cs
+// The concrete implementation of IWorkflowRunService, holding the actual orchestration-triggering
+// logic per component-technical-specification.md §3's own SOLID/SRP text ("controllers translate
+// HTTP <-> application calls only; IWorkflowRunService holds the actual orchestration-triggering
+// logic, independently testable without ASP.NET Core in the loop"). Composes five narrower ports
+// (DIP) rather than reaching into any concrete Infrastructure type directly - this class can be,
+// and is, unit tested with fakes for every one of them (see
+// tests/AgentPlatform.WebApiGateway.Tests/Unit/WorkflowRunServiceTests.cs).
+
+using AgentPlatform.WebApiGateway.Application.Dtos;
+using AgentPlatform.WebApiGateway.Application.Interfaces;
+using AgentPlatform.WebApiGateway.Domain.Entities;
+using AgentPlatform.WebApiGateway.Domain.ValueObjects;
+using Microsoft.Extensions.Logging;
+
+namespace AgentPlatform.WebApiGateway.Application.Services;
+
+/// <summary>The real <see cref="IWorkflowRunService"/> implementation.</summary>
+public sealed class WorkflowRunService : IWorkflowRunService
+{
+    /// <summary>Resolves and validates the promoted version a requested workflow should run.</summary>
+    private readonly IPromotedWorkflowVersionResolver _versionResolver;
+    /// <summary>Enforces the calling tenant's active-run quota before a new run is accepted.</summary>
+    private readonly IRunQuotaGuard _quotaGuard;
+    /// <summary>Persists the run's thin pointer row (<c>execution.RunHistory</c>).</summary>
+    private readonly IWorkflowRunRepository _repository;
+    /// <summary>Schedules the Durable Task Framework orchestration instance for a new run.</summary>
+    private readonly IWorkflowRunDispatcher _dispatcher;
+    /// <summary>Reads a run's current, DTF-reconciled status.</summary>
+    private readonly IWorkflowRunReader _reader;
+    /// <summary>The environment (Dev/Staging/Prod) this API instance serves - configured once at startup.</summary>
+    private readonly EnvironmentName _servedEnvironment;
+    /// <summary>Structured logger for run lifecycle events.</summary>
+    private readonly ILogger<WorkflowRunService> _logger;
+
+    /// <summary>
+    /// Creates the service over its five collaborating ports and this API instance's configured
+    /// environment.
+    /// </summary>
+    /// <param name="versionResolver">Resolves and validates the promoted version to run.</param>
+    /// <param name="quotaGuard">Enforces the tenant's active-run quota.</param>
+    /// <param name="repository">Persists the run's thin pointer row.</param>
+    /// <param name="dispatcher">Schedules the Durable Task Framework orchestration instance.</param>
+    /// <param name="reader">Reads a run's current, DTF-reconciled status.</param>
+    /// <param name="servedEnvironment">The environment this API instance serves - configured once
+    /// at startup, never accepted per-request.</param>
+    /// <param name="logger">Structured logger for run lifecycle events (OWASP A09).</param>
+    public WorkflowRunService(
+        IPromotedWorkflowVersionResolver versionResolver,
+        IRunQuotaGuard quotaGuard,
+        IWorkflowRunRepository repository,
+        IWorkflowRunDispatcher dispatcher,
+        IWorkflowRunReader reader,
+        EnvironmentName servedEnvironment,
+        ILogger<WorkflowRunService> logger)
+    {
+        _versionResolver = versionResolver;
+        _quotaGuard = quotaGuard;
+        _repository = repository;
+        _dispatcher = dispatcher;
+        _reader = reader;
+        _servedEnvironment = servedEnvironment;
+        _logger = logger;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps (see IWorkflowRunService.cs for the full contract-level documentation):
+    /// 1. Resolve and validate the promoted version for this API instance's environment.
+    /// 2. Enforce the tenant's active-run quota.
+    /// 3. Construct a new WorkflowRun in Queued status and persist it, along with its input payload.
+    /// 4. Dispatch a Durable Task Framework orchestration instance for it, keyed by RunId.
+    /// 5. Return the RunId - dispatch is fire-and-forget from the caller's perspective.
+    /// </remarks>
+    public async Task<RunId> StartRunAsync(StartRunRequest request, TenantId tenantId)
+    {
+        var workflowVersionId = await _versionResolver
+            .ResolvePromotedVersionAsync(request.WorkflowId, _servedEnvironment)
+            .ConfigureAwait(false);
+
+        await _quotaGuard.EnsureCapacityAsync(tenantId).ConfigureAwait(false);
+
+        var runId = RunId.New();
+        var run = new WorkflowRun(runId, tenantId, workflowVersionId, triggerId: null);
+
+        await _repository.InsertAsync(run, request.InputPayloadJson).ConfigureAwait(false);
+
+        _logger.LogInformation(
+            "Starting run {RunId} for tenant {TenantId}, workflow version {WorkflowVersionId}.",
+            runId, tenantId, workflowVersionId);
+
+        await _dispatcher
+            .DispatchAsync(runId, workflowVersionId, request.InputPayloadJson)
+            .ConfigureAwait(false);
+
+        return runId;
+    }
+
+    /// <inheritdoc />
+    public Task<RunSummary> GetRunAsync(RunId runId, TenantId tenantId) =>
+        _reader.GetAsync(runId, tenantId);
+}

@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>AgentPlatform.WebApiGateway.Tests</RootNamespace>
+    <!-- See AgentPlatform.WebApiGateway.Infrastructure.csproj's header for why this is false:
+         this project's Integration/ tests open real connections to .\SRI. -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\AgentPlatform.WebApiGateway.Domain\AgentPlatform.WebApiGateway.Domain.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.WebApiGateway.Application\AgentPlatform.WebApiGateway.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.WebApiGateway.Infrastructure\AgentPlatform.WebApiGateway.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.WebApiGateway.Api\AgentPlatform.WebApiGateway.Api.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Domain\AgentPlatform.MultiTenancy.Domain.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.WorkflowRegistry.Domain\AgentPlatform.WorkflowRegistry.Domain.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.WorkflowRegistry.Application\AgentPlatform.WorkflowRegistry.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.WorkflowRegistry.Infrastructure\AgentPlatform.WorkflowRegistry.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.10" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.10" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="7.6.2" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <!--
+      A06 dependency audit (the dotnet CLI package vulnerability audit), run per
+      security-agent review of this chunk: System.IdentityModel.Tokens.Jwt transitively resolves
+      the same vulnerable System.Text.Json 6.0.9 (GHSA-8g4q-xg66-9fp4, High) flagged in the Api/
+      Infrastructure projects. Pinned here too, since NuGet resolves transitive versions per-project.
+    -->
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
+  </ItemGroup>
+
+</Project>

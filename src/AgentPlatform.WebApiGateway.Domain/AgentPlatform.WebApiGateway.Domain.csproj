@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Project structure convention: Domain has zero ProjectReference elements and no framework
+    PackageReference - only the plain .NET BCL types (Guid, DateTime, Exception) are used
+    anywhere in this project.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.WebApiGateway.Domain</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.WebApiGateway.Tests" />
+  </ItemGroup>
+
+</Project>

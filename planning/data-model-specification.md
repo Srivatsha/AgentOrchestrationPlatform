@@ -530,6 +530,26 @@ CREATE TABLE execution.RunOutputs (
     ErrorDetail        NVARCHAR(MAX) NULL
 );
 
+-- Added by build-web-api-gateway (Tier 2): component-technical-specification.md §3 requires
+-- "every write endpoint accepts an Idempotency-Key header and de-duplicates on it," but no such
+-- table existed here as originally written. Scoped entirely within execution.* (this component's
+-- own schema per this table's "Owned by" note above) — mirrors the same additive-table precedent
+-- registry.TenantPromotionPolicy/TriggerFireLog already set for build-workflow-registry. Keyed by
+-- (TenantId, Endpoint, IdempotencyKey), not the caller-supplied key alone, since a bare key string
+-- is only meaningful scoped to one tenant calling one endpoint; the composite PRIMARY KEY is the
+-- concurrency guard itself (insert-first-then-act), and the stored response lets a genuine retry
+-- receive the exact same response the original request produced.
+CREATE TABLE execution.IdempotencyKeys (
+    TenantId            UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
+    Endpoint            NVARCHAR(200)    NOT NULL,
+    IdempotencyKey      NVARCHAR(200)    NOT NULL,
+    RequestBodyHash     BINARY(32)       NOT NULL,
+    ResponseStatusCode  INT              NOT NULL,
+    ResponseBodyJson    NVARCHAR(MAX)    NULL,
+    CreatedAt           DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT PK_IdempotencyKeys PRIMARY KEY (TenantId, Endpoint, IdempotencyKey)
+);
+
 -- DENORMALIZED READ PROJECTION — see §5.1. Rebuilt from DTF's own history;
 -- never treated as authoritative for replay.
 CREATE TABLE execution.NodeExecutionLog (

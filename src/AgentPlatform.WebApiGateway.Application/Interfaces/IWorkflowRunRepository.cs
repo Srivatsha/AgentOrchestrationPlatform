@@ -1,0 +1,54 @@
+// File: IWorkflowRunRepository.cs
+// Persistence port for execution.RunHistory (this chunk's own owned table, per
+// component-technical-specification.md §14). Kept separate from IWorkflowRunReader (this folder)
+// per the ISP split component-technical-specification.md §3's SOLID section names explicitly:
+// "IWorkflowRunReader and IWorkflowRunDispatcher are separate interfaces" - this repository is a
+// third, lower-level seam beneath IWorkflowRunReader, letting WorkflowRunService depend on raw
+// persistence separately from the DTF-reconciling read path.
+
+using AgentPlatform.WebApiGateway.Domain.Entities;
+using AgentPlatform.WebApiGateway.Domain.ValueObjects;
+
+namespace AgentPlatform.WebApiGateway.Application.Interfaces;
+
+/// <summary>Persistence for <see cref="WorkflowRun"/> rows (<c>execution.RunHistory</c>).</summary>
+public interface IWorkflowRunRepository
+{
+    /// <summary>
+    /// Inserts a freshly constructed run (expected to be in <c>Queued</c> status) and its input
+    /// payload.
+    /// </summary>
+    /// <param name="run">The run to persist. Must be newly constructed, not yet inserted.</param>
+    /// <param name="inputPayloadJson">The run's input payload, persisted to <c>execution.RunInputs</c>.</param>
+    /// <param name="cancellationToken">Propagates cancellation of the underlying write.</param>
+    Task InsertAsync(WorkflowRun run, string inputPayloadJson, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reads a run by id, scoped to the given tenant.
+    /// </summary>
+    /// <param name="runId">The run to read.</param>
+    /// <param name="tenantId">The tenant the caller is authenticated as - a run belonging to a
+    /// different tenant is indistinguishable from one that does not exist (returns null in both
+    /// cases), never leaking cross-tenant existence.</param>
+    /// <param name="cancellationToken">Propagates cancellation of the underlying read.</param>
+    /// <returns>The matching <see cref="WorkflowRun"/>, or null if none exists for this tenant.</returns>
+    Task<WorkflowRun?> GetByIdAsync(RunId runId, TenantId tenantId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Persists a reconciled status (and, once terminal, the output payload) back onto an
+    /// existing run row.
+    /// </summary>
+    /// <param name="run">The run, with <see cref="WorkflowRun.ReconcileObservedStatus"/> already applied.</param>
+    /// <param name="outputPayloadJson">The run's output payload, if it just completed; otherwise null.</param>
+    /// <param name="cancellationToken">Propagates cancellation of the underlying write.</param>
+    Task UpdateStatusAsync(WorkflowRun run, string? outputPayloadJson, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Counts a tenant's currently active (non-terminal) runs, for <see cref="IRunQuotaGuard"/>
+    /// to evaluate against <c>tenancy.TenantQuotas.MaxActiveRuns</c>.
+    /// </summary>
+    /// <param name="tenantId">The tenant to count active runs for.</param>
+    /// <param name="cancellationToken">Propagates cancellation of the underlying read.</param>
+    /// <returns>The count of runs whose status is not one of Completed/Failed/Cancelled.</returns>
+    Task<int> CountActiveRunsAsync(TenantId tenantId, CancellationToken cancellationToken = default);
+}

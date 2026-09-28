@@ -1,0 +1,134 @@
+// File: RunsControllerTests.cs
+// Controller-level unit tests for RunsController against a fake IWorkflowRunService, per this
+// chunk's own Definition of Done. The real validator (StartRunHttpRequestValidator) is used
+// as-is - it has no dependencies of its own, so using the real thing here doubles as a validator test.
+
+using AgentPlatform.WebApiGateway.Api.Contracts;
+using AgentPlatform.WebApiGateway.Api.Controllers;
+using AgentPlatform.WebApiGateway.Api.Validation;
+using AgentPlatform.WebApiGateway.Application.Dtos;
+using AgentPlatform.WebApiGateway.Domain.Enums;
+using AgentPlatform.WebApiGateway.Domain.Exceptions;
+using AgentPlatform.WebApiGateway.Domain.ValueObjects;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Xunit;
+
+namespace AgentPlatform.WebApiGateway.Tests.Unit;
+
+/// <summary>Controller-level unit tests for RunsController - see this file's own header.</summary>
+public sealed class RunsControllerTests
+{
+    /// <summary>Builds a RunsController with a real request validator, a fake run service, and the given fake tenant accessor.</summary>
+    /// <param name="service">The fake <see cref="IWorkflowRunService"/> to inject.</param>
+    /// <param name="accessor">The fake ambient tenant accessor the controller resolves via <c>HttpContext.RequestServices</c>.</param>
+    private static RunsController BuildController(FakeWorkflowRunService service, FakeTenantContextAccessor accessor)
+    {
+        var controller = new RunsController(service, new StartRunHttpRequestValidator());
+        controller.ControllerContext = ControllerTestHelpers.BuildContext(accessor);
+        return controller;
+    }
+
+    /// <summary>Verifies a successful start returns 202 with the run id, and that the tenant passed to the service comes from claims, never the request body.</summary>
+    [Fact]
+    public async Task StartRun_HappyPath_Returns202_WithRunId_UsingTenantFromClaims_NeverFromBody()
+    {
+        var service = new FakeWorkflowRunService { StartResult = RunId.New() };
+        var accessor = new FakeTenantContextAccessor { Current = new AgentPlatform.MultiTenancy.Domain.ValueObjects.TenantId(Guid.NewGuid()) };
+        var controller = BuildController(service, accessor);
+
+        var result = await controller.StartRun(new StartRunHttpRequest(Guid.NewGuid().ToString(), "{}"), CancellationToken.None);
+
+        var accepted = Assert.IsType<AcceptedResult>(result);
+        var body = Assert.IsType<StartRunHttpResponse>(accepted.Value);
+        Assert.Equal(service.StartResult.Value.ToString(), body.RunId);
+
+        // The tenant the service was actually called with must be the one resolved from claims
+        // (the fake accessor), never anything derivable from the request body.
+        Assert.Equal(accessor.Current.Value, service.LastStartCall!.Value.TenantId.Value);
+    }
+
+    /// <summary>Verifies the real StartRunHttpRequestValidator rejects a malformed WorkflowId before the service is ever called.</summary>
+    [Fact]
+    public async Task StartRun_MalformedWorkflowId_ReturnsValidationProblem_NeverCallsService()
+    {
+        var service = new FakeWorkflowRunService();
+        var controller = BuildController(service, new FakeTenantContextAccessor());
+
+        var result = await controller.StartRun(new StartRunHttpRequest("not-a-guid", "{}"), CancellationToken.None);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Null(service.LastStartCall);
+    }
+
+    /// <summary>Verifies WorkflowNotPromotedException from the service maps to 404.</summary>
+    [Fact]
+    public async Task StartRun_WorkflowNotPromoted_Returns404()
+    {
+        var service = new FakeWorkflowRunService { StartException = new WorkflowNotPromotedException("wf", "Dev") };
+        var controller = BuildController(service, new FakeTenantContextAccessor());
+
+        var result = await controller.StartRun(new StartRunHttpRequest(Guid.NewGuid().ToString(), "{}"), CancellationToken.None);
+
+        var problem = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(StatusCodes.Status404NotFound, problem.StatusCode);
+    }
+
+    /// <summary>Verifies RunQuotaExceededException from the service maps to 429.</summary>
+    [Fact]
+    public async Task StartRun_QuotaExceeded_Returns429()
+    {
+        var service = new FakeWorkflowRunService { StartException = new RunQuotaExceededException("tenant") };
+        var controller = BuildController(service, new FakeTenantContextAccessor());
+
+        var result = await controller.StartRun(new StartRunHttpRequest(Guid.NewGuid().ToString(), "{}"), CancellationToken.None);
+
+        var problem = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(StatusCodes.Status429TooManyRequests, problem.StatusCode);
+    }
+
+    /// <summary>Verifies a successful read returns 200 with the Application-level RunSummary correctly mapped to its wire contract.</summary>
+    [Fact]
+    public async Task GetRun_HappyPath_Returns200_WithMappedSummary()
+    {
+        var runId = RunId.New();
+        var summary = new RunSummary(runId, RunStatus.Running, new WorkflowVersionId(Guid.NewGuid()), DateTime.UtcNow, null, null);
+        var service = new FakeWorkflowRunService { GetResult = summary };
+        var controller = BuildController(service, new FakeTenantContextAccessor());
+
+        var result = await controller.GetRun(runId.ToString());
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var body = Assert.IsType<RunSummaryHttpResponse>(ok.Value);
+        Assert.Equal(runId.ToString(), body.RunId);
+        Assert.Equal("Running", body.Status);
+    }
+
+    /// <summary>Verifies a malformed run id is rejected as 404 at the controller boundary, without ever calling the service.</summary>
+    [Fact]
+    public async Task GetRun_UnknownRunId_Returns404_WithoutCallingService()
+    {
+        var service = new FakeWorkflowRunService();
+        var controller = BuildController(service, new FakeTenantContextAccessor());
+
+        var result = await controller.GetRun("not-a-guid");
+
+        var problem = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(StatusCodes.Status404NotFound, problem.StatusCode);
+        Assert.Null(service.LastGetCall);
+    }
+
+    /// <summary>Verifies RunNotFoundException from the service maps to 404.</summary>
+    [Fact]
+    public async Task GetRun_NotFoundInService_Returns404()
+    {
+        var runId = RunId.New();
+        var service = new FakeWorkflowRunService { GetException = new RunNotFoundException(runId.ToString()) };
+        var controller = BuildController(service, new FakeTenantContextAccessor());
+
+        var result = await controller.GetRun(runId.ToString());
+
+        var problem = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(StatusCodes.Status404NotFound, problem.StatusCode);
+    }
+}

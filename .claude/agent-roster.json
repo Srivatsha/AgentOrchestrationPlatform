@@ -13,7 +13,7 @@
     { "id": "build-approvals-hitl", "tier": "2", "status": "Completed", "assignedAgent": "Wasp" },
     { "id": "build-agent-harness", "tier": "2", "status": "Completed", "assignedAgent": "Rocket" },
     { "id": "build-agent-runtime", "tier": "2", "status": "Completed", "assignedAgent": "Thor" },
-    { "id": "build-web-api-gateway", "tier": "2", "status": "In Progress", "assignedAgent": "Mister Fantastic" },
+    { "id": "build-web-api-gateway", "tier": "2", "status": "Completed", "assignedAgent": "Mister Fantastic" },
     { "id": "build-agent-runner-executor", "tier": "2.5", "status": "Not started", "assignedAgent": null },
     { "id": "build-console-ui", "tier": "3", "status": "Not started", "assignedAgent": null },
     { "id": "build-agent-studio-ui", "tier": "3", "status": "Not started", "assignedAgent": null },
@@ -208,16 +208,16 @@
       "name": "Ironheart",
       "type": "architect",
       "chunk": "build-web-api-gateway",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-09-20T00:15:00Z"
     },
     {
       "name": "Mister Fantastic",
       "type": "middleware-api-agent",
       "chunk": "build-web-api-gateway",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-09-20T00:15:00Z"
     },
     {

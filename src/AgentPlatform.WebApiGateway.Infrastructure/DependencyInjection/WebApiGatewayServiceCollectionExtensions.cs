@@ -1,0 +1,150 @@
+// File: WebApiGatewayServiceCollectionExtensions.cs
+// The single composition-root entry point the Api host calls, mirroring the pattern every other
+// Tier 2 component's own *ServiceCollectionExtensions establishes (WorkflowRegistryServiceCollectionExtensions,
+// MultiTenancyServiceCollectionExtensions). Wires this component's own EF Core context, the
+// Durable Task Framework client, the real Workflow Registry and Multi-Tenancy dependencies, and
+// every port this component defines to its concrete implementation - Program.cs stays a short,
+// declarative list of calls.
+
+using AgentPlatform.MultiTenancy.Application.Interfaces;
+using AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection;
+using AgentPlatform.MultiTenancy.Infrastructure.Persistence;
+using AgentPlatform.WebApiGateway.Application.Interfaces;
+using AgentPlatform.WebApiGateway.Application.Services;
+using AgentPlatform.WebApiGateway.Domain.ValueObjects;
+using AgentPlatform.WebApiGateway.Infrastructure.ExternalServices;
+using AgentPlatform.WebApiGateway.Infrastructure.HealthChecks;
+using AgentPlatform.WebApiGateway.Infrastructure.Persistence;
+using AgentPlatform.WorkflowRegistry.Infrastructure.DependencyInjection;
+using DurableTask.Core;
+using DurableTask.SqlServer;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Options;
+
+namespace AgentPlatform.WebApiGateway.Infrastructure.DependencyInjection;
+
+/// <summary>Registers this component's services against an <see cref="IServiceCollection"/>.</summary>
+public static class WebApiGatewayServiceCollectionExtensions
+{
+    /// <summary>
+    /// Registers every port this component defines against its concrete implementation, the real
+    /// Multi-Tenancy and Workflow Registry dependencies, and this component's own EF Core context
+    /// and Durable Task Framework client.
+    /// </summary>
+    /// <param name="services">The service collection to register against.</param>
+    /// <param name="configuration">
+    /// Used to resolve the shared SQL Server connection string, the <c>DurableTask</c> section,
+    /// and <c>Gateway:Environment</c> (which of <c>ref.EnvironmentCodes</c>' three values this API
+    /// instance serves - see EnvironmentName.cs for why this is configured once at startup, never
+    /// accepted per-request).
+    /// </param>
+    /// <returns>The same <paramref name="services"/> instance, for chaining.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Register the real Multi-Tenancy library (AddMultiTenancy) - this is the ONE registration
+    ///    of ITenantContextAccessor for the whole DI container; AddWorkflowRegistry below resolves
+    ///    the same instance, which is what lets this Gateway's and the Registry's tenant isolation
+    ///    stay consistent within one process.
+    /// 2. Register the real, already-Approved Workflow Registry (AddWorkflowRegistry) - this
+    ///    component references its real IWorkflowVersionReader directly, per this chunk's own
+    ///    dispatch brief, never reimplementing promotion logic.
+    /// 3. Register this component's own WebApiGatewayDbContext against the same connection string,
+    ///    with the same UseTenantAwareModelCaching companion call every tenant-isolated DbContext
+    ///    in this solution requires.
+    /// 4. Register the Durable Task Framework client side (SqlOrchestrationService exposed as both
+    ///    IOrchestrationService - so DurableTaskSchemaEnsureHostedService can provision the task
+    ///    hub - and IOrchestrationServiceClient, backing a TaskHubClient) under this component's
+    ///    OWN task hub name/options (DurableTaskDispatchOptions), distinct from Tier 0's.
+    /// 5. Register this component's own ports: IWorkflowRunRepository, IIdempotencyStore,
+    ///    IPromotedWorkflowVersionResolver, IRunQuotaGuard, IWorkflowRunDispatcher,
+    ///    IWorkflowRunReader, IWorkflowRunService, and the EnvironmentName singleton
+    ///    WorkflowRunService resolves the served environment from.
+    /// 6. Register the honest placeholder IApprovalTaskService (see
+    ///    UnavailableApprovalTaskService.cs's file header) until build-approvals-hitl lands a real one.
+    /// 7. Register the two real-dependency health checks (DatabaseHealthCheck,
+    ///    RegistryReachabilityHealthCheck) here, not in Program.cs, so the latter can reuse the
+    ///    already-validated connectionString directly instead of re-deriving it.
+    /// </remarks>
+    public static IServiceCollection AddWebApiGatewayCore(this IServiceCollection services, IConfiguration configuration)
+    {
+        // Fail fast at startup, per security-agent review of this chunk: a missing connection
+        // string must never silently fall back to a hardcoded local instance (with
+        // TrustServerCertificate baked in) - that fallback belongs only in
+        // appsettings.Development.json, never as an implicit code default, mirroring the identical
+        // treatment Program.cs already applies to Jwt:SigningKeyBase64.
+        var connectionString = configuration.GetConnectionString("Gateway");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException(
+                "ConnectionStrings:Gateway is not configured. Set it via appsettings, an environment " +
+                "variable, or user-secrets before starting this host.");
+        }
+
+        services.AddMultiTenancy(connectionString);
+        services.AddWorkflowRegistry(configuration);
+
+        services.AddDbContext<WebApiGatewayDbContext>(options =>
+        {
+            ((DbContextOptionsBuilder<WebApiGatewayDbContext>)options)
+                .UseSqlServer(connectionString)
+                .UseTenantAwareModelCaching();
+        });
+
+        services.Configure<DurableTaskDispatchOptions>(configuration.GetSection(DurableTaskDispatchOptions.SectionName));
+
+        services.AddSingleton(sp =>
+        {
+            var options = sp.GetRequiredService<IOptions<DurableTaskDispatchOptions>>().Value;
+            var settings = new SqlOrchestrationServiceSettings(connectionString, options.TaskHubName, options.SchemaName);
+            return new SqlOrchestrationService(settings);
+        });
+        services.AddSingleton<IOrchestrationService>(sp => sp.GetRequiredService<SqlOrchestrationService>());
+        services.AddSingleton<IOrchestrationServiceClient>(sp => sp.GetRequiredService<SqlOrchestrationService>());
+        services.AddSingleton(sp => new TaskHubClient(sp.GetRequiredService<IOrchestrationServiceClient>()));
+        services.AddHostedService<DurableTaskSchemaEnsureHostedService>();
+
+        services.AddScoped<IWorkflowRunRepository, EfWorkflowRunRepository>();
+        services.AddScoped<IIdempotencyStore, EfIdempotencyStore>();
+
+        // AddWorkflowRegistry registers IWorkflowDefinitionStore (which extends IWorkflowVersionReader
+        // per its own ISP split), but never separately exposes IWorkflowVersionReader as its own
+        // resolvable DI service type - registering it here, delegating to the same scoped
+        // IWorkflowDefinitionStore instance, is this component's own narrow binding, not a change
+        // to the Registry's own DI wiring.
+        services.AddScoped<AgentPlatform.WorkflowRegistry.Application.Interfaces.IWorkflowVersionReader>(
+            sp => sp.GetRequiredService<AgentPlatform.WorkflowRegistry.Application.Interfaces.IWorkflowDefinitionStore>());
+
+        services.AddScoped<IPromotedWorkflowVersionResolver>(sp => new EfPromotedWorkflowVersionResolver(
+            sp.GetRequiredService<AgentPlatform.WorkflowRegistry.Application.Interfaces.IWorkflowVersionReader>(),
+            connectionString,
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<EfPromotedWorkflowVersionResolver>>()));
+
+        services.AddScoped<IRunQuotaGuard, MultiTenancyRunQuotaGuard>();
+        services.AddScoped<IWorkflowRunDispatcher, DurableTaskWorkflowRunDispatcher>();
+        services.AddScoped<IWorkflowRunReader, DtfReconcilingWorkflowRunReader>();
+
+        // EnvironmentName is a struct, so the generic AddSingleton<TService> overloads (which
+        // require a reference type) don't apply - the non-generic, Type+object overload accepts
+        // a boxed struct instance directly, and DI unboxes it correctly when resolved as
+        // EnvironmentName by WorkflowRunService's constructor.
+        var servedEnvironment = new EnvironmentName(configuration["Gateway:Environment"] ?? "Dev");
+        services.AddSingleton(typeof(EnvironmentName), servedEnvironment);
+
+        services.AddScoped<IWorkflowRunService, WorkflowRunService>();
+        services.AddScoped<IApprovalTaskService, UnavailableApprovalTaskService>();
+
+        // Health checks against real dependencies, not just process liveness (§3 Deliverables).
+        // Registered here, not in Program.cs, so RegistryReachabilityHealthCheck can take the
+        // SAME already-validated connectionString directly (AddTypeActivatedCheck passes
+        // constructor args without independent DI resolution) rather than re-deriving and
+        // re-validating a connection string from IConfiguration a second, independent time.
+        services.AddHealthChecks()
+            .AddCheck<DatabaseHealthCheck>("database")
+            .AddTypeActivatedCheck<RegistryReachabilityHealthCheck>("registry-reachability", HealthStatus.Unhealthy, tags: Array.Empty<string>(), args: new object[] { connectionString });
+
+        return services;
+    }
+}

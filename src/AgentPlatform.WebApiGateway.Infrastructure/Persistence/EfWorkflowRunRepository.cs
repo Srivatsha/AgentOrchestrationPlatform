@@ -1,0 +1,159 @@
+// File: EfWorkflowRunRepository.cs
+// The concrete IWorkflowRunRepository implementation over WebApiGatewayDbContext. This is the one
+// class in this component that converts between Domain's WorkflowRun/RunStatus and the real
+// Multi-Tenancy library's TenantId on one side, and the EF-mapped WorkflowRunRecord on the other -
+// per the Project structure convention, Infrastructure is where that conversion belongs, never
+// Domain or Application.
+
+using AgentPlatform.MultiTenancy.Domain.ValueObjects;
+using AgentPlatform.WebApiGateway.Application.Interfaces;
+using AgentPlatform.WebApiGateway.Domain.Entities;
+using AgentPlatform.WebApiGateway.Domain.Enums;
+using AgentPlatform.WebApiGateway.Infrastructure.Persistence.Records;
+using Microsoft.EntityFrameworkCore;
+
+namespace AgentPlatform.WebApiGateway.Infrastructure.Persistence;
+
+/// <summary>EF Core-backed <see cref="IWorkflowRunRepository"/> over <c>execution.RunHistory</c>.</summary>
+public sealed class EfWorkflowRunRepository : IWorkflowRunRepository
+{
+    /// <summary>The scoped EF Core context to read and write through.</summary>
+    private readonly WebApiGatewayDbContext _dbContext;
+
+    /// <summary>Creates the repository over the given context.</summary>
+    /// <param name="dbContext">The scoped EF Core context to read and write through.</param>
+    public EfWorkflowRunRepository(WebApiGatewayDbContext dbContext)
+    {
+        _dbContext = dbContext;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Map the Domain WorkflowRun (already in Queued status) and its input payload into a
+    ///    WorkflowRunRecord + RunInputRecord pair, attached via the record's own Input navigation
+    ///    so both insert in a single SaveChangesAsync call.
+    /// 2. Add and save. The DtfInstanceId is set equal to RunId's string form - see RunId.cs's
+    ///    file header for why the two are the same value by design.
+    /// </remarks>
+    public async Task InsertAsync(Domain.Entities.WorkflowRun run, string inputPayloadJson, CancellationToken cancellationToken = default)
+    {
+        var record = new WorkflowRunRecord
+        {
+            RunId = run.RunId.Value,
+            TenantId = new TenantId(run.TenantId.Value),
+            WorkflowVersionId = run.WorkflowVersionId.Value,
+            TriggerId = run.TriggerId,
+            Status = run.Status.ToString(),
+            DtfInstanceId = run.RunId.ToString(),
+            StartedAt = run.StartedAt,
+            CompletedAt = run.CompletedAt,
+            Input = new RunInputRecord { RunId = run.RunId.Value, InputPayloadJson = inputPayloadJson }
+        };
+
+        _dbContext.WorkflowRuns.Add(record);
+        await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Query WorkflowRuns by RunId - the Multi-Tenancy library's global query filter already
+    ///    restricts this to the ambient resolved tenant, but this method ALSO takes an explicit
+    ///    tenantId parameter and checks it against the loaded row, as defense in depth: the
+    ///    interface's own tenant-scoping guarantee must hold even if a future caller somehow
+    ///    resolves this repository outside a request scope where the ambient filter is populated.
+    /// 2. Return null (never throw) if no row matches - RunNotFoundException is the caller's
+    ///    (IWorkflowRunReader's) responsibility to raise, not this repository's.
+    /// </remarks>
+    public async Task<Domain.Entities.WorkflowRun?> GetByIdAsync(Domain.ValueObjects.RunId runId, Domain.ValueObjects.TenantId tenantId, CancellationToken cancellationToken = default)
+    {
+        var record = await _dbContext.WorkflowRuns
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.RunId == runId.Value, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (record is null || record.TenantId.Value != tenantId.Value)
+        {
+            return null;
+        }
+
+        return ToDomain(record);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Load the tracked WorkflowRunRecord by RunId (tenant-filtered via the ambient accessor,
+    ///    same as GetByIdAsync).
+    /// 2. Update its Status/StartedAt/CompletedAt from the reconciled Domain entity.
+    /// 3. If an output payload was supplied, upsert the RunOutputRecord child row.
+    /// 4. Save - a single UPDATE (plus, on first completion, one INSERT for RunOutputs).
+    /// </remarks>
+    public async Task UpdateStatusAsync(Domain.Entities.WorkflowRun run, string? outputPayloadJson, CancellationToken cancellationToken = default)
+    {
+        var record = await _dbContext.WorkflowRuns
+            .Include(x => x.Output)
+            .FirstOrDefaultAsync(x => x.RunId == run.RunId.Value, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (record is null)
+        {
+            // The row was deleted or never existed by the time reconciliation tried to persist -
+            // nothing to update. This is a best-effort write (see IWorkflowRunReader.GetAsync's
+            // own Steps text: "not required for this read to succeed if it fails"), so this is
+            // logged upstream, never thrown from here.
+            return;
+        }
+
+        record.Status = run.Status.ToString();
+        record.StartedAt = run.StartedAt;
+        record.CompletedAt = run.CompletedAt;
+
+        if (outputPayloadJson is not null)
+        {
+            if (record.Output is null)
+            {
+                record.Output = new RunOutputRecord { RunId = run.RunId.Value, OutputPayloadJson = outputPayloadJson };
+            }
+            else
+            {
+                record.Output.OutputPayloadJson = outputPayloadJson;
+            }
+        }
+
+        await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Count WorkflowRuns rows for the given tenant whose Status is not one of the three
+    ///    terminal codes (Completed/Failed/Cancelled) - the ambient tenant filter already scopes
+    ///    this to the caller's own tenant; the explicit tenantId parameter is asserted equal to
+    ///    the ambient ITenantContextAccessor.Current by IRunQuotaGuard's own caller
+    ///    (WorkflowRunService), so no second filter is needed here.
+    /// </remarks>
+    public async Task<int> CountActiveRunsAsync(Domain.ValueObjects.TenantId tenantId, CancellationToken cancellationToken = default)
+    {
+        var tenant = new TenantId(tenantId.Value);
+        var terminalCodes = new[] { RunStatus.Completed.ToString(), RunStatus.Failed.ToString(), RunStatus.Cancelled.ToString() };
+
+        return await _dbContext.WorkflowRuns
+            .Where(x => x.TenantId == tenant && !terminalCodes.Contains(x.Status))
+            .CountAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Maps a persisted <see cref="WorkflowRunRecord"/> into its Domain representation.</summary>
+    /// <param name="record">The EF-mapped record just read.</param>
+    /// <returns>The equivalent <see cref="Domain.Entities.WorkflowRun"/>.</returns>
+    private static Domain.Entities.WorkflowRun ToDomain(WorkflowRunRecord record) => new(
+        new Domain.ValueObjects.RunId(record.RunId),
+        new Domain.ValueObjects.TenantId(record.TenantId.Value),
+        new Domain.ValueObjects.WorkflowVersionId(record.WorkflowVersionId),
+        record.TriggerId,
+        Enum.Parse<RunStatus>(record.Status),
+        record.StartedAt,
+        record.CompletedAt);
+}
