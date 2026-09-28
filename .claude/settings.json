@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/log-session-activity.js\" 2>/dev/null || true",
+            "timeout": 15,
+            "async": true,
+            "statusMessage": "Logging session activity for dashboard..."
+          }
+        ]
+      }
+    ]
+  }
+}
