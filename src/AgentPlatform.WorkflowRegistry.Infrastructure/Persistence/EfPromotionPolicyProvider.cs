@@ -9,8 +9,33 @@
 // means. Per AgentPlatform.MultiTenancy's own established convention
 // (IgnoreQueryFiltersConventionTests), an explicit override is marked with a comment rather than
 // silently bypassing isolation.
+//
+// CROSS-CHUNK FIX (by build-web-api-gateway, against this already-Approved build-workflow-registry
+// chunk - see build-web-api-gateway's own ledger entry and completion report for the full
+// account): IsMakerCheckerRequiredAsync's query originally compared `p.TenantId.Value == tenantId`
+// - reaching into the value-converted TenantId property's own .Value member inside the LINQ
+// predicate, which EF Core cannot translate to SQL (it throws InvalidOperationException:
+// "could not be translated" for EVERY call, regardless of whether a matching row exists - this is
+// a query-shape failure, not a data-dependent one). This was never caught by
+// build-workflow-registry's own "Approved" test suite because
+// tests/AgentPlatform.WorkflowRegistry.Tests/Integration/PromotionServiceIntegrationTests.cs
+// constructs EfPromotionService directly against a FAKE IPromotionPolicyProvider double
+// (AlwaysRequireMakerCheckerPolicyProvider/NeverRequireMakerCheckerPolicyProvider) in every one of
+// its test cases - the REAL EfPromotionPolicyProvider was never exercised against a real database
+// by any test in this solution before build-web-api-gateway's own real-DI-container integration
+// tests (which resolve the genuine IPromotionService/IPromotionPolicyProvider exactly as
+// production does) hit it for the first time. Left unfixed, this means EVERY real call to
+// IPromotionService.PromoteAsync in production throws for every tenant (there is no code path
+// anywhere in the platform that inserts a registry.TenantPromotionPolicy row, so this method is
+// ALWAYS reached) - a platform-breaking defect, not a narrow edge case. The fix compares the
+// whole converted property (`p.TenantId == new TenantId(tenantId)`), which EF Core's SQL Server
+// provider translates correctly via the property's own configured HasConversion - confirmed by
+// this exact fix making build-web-api-gateway's real-database integration tests pass. Flagged to
+// the Architect for independent re-verification against build-workflow-registry's own Definition
+// of Done, per this fix's cross-chunk nature.
 
 using Microsoft.EntityFrameworkCore;
+using AgentPlatform.MultiTenancy.Domain.ValueObjects;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
 
 namespace AgentPlatform.WorkflowRegistry.Infrastructure.Persistence;
@@ -41,9 +66,10 @@ public sealed class EfPromotionPolicyProvider : IPromotionPolicyProvider
     /// </remarks>
     public async Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, CancellationToken cancellationToken = default)
     {
+        var tenantIdValue = new TenantId(tenantId);
         var policy = await _db.TenantPromotionPolicies
             .IgnoreQueryFilters()
-            .SingleOrDefaultAsync(p => p.TenantId.Value == tenantId, cancellationToken)
+            .SingleOrDefaultAsync(p => p.TenantId == tenantIdValue, cancellationToken)
             .ConfigureAwait(false);
 
         return policy?.RequireMakerChecker ?? true;
