@@ -16,6 +16,10 @@ public sealed class DecisionNodeExecutorTests
 {
     private readonly DecisionNodeExecutor _sut = new();
 
+    /// <summary>Builds a <see cref="NodeContext"/> for a "DataValid"-style decision node from a compact test-only properties string.</summary>
+    /// <param name="properties">A <c>key=value;key=value</c> string, parsed by <see cref="ParseProperties"/>.</param>
+    /// <param name="previousOutputPayloadJson">The preceding node's structured output, which the decision evaluates against.</param>
+    /// <returns>A <see cref="NodeContext"/> ready to pass to <see cref="DecisionNodeExecutor.ExecuteAsync"/>.</returns>
     private static NodeContext BuildContext(string properties, string previousOutputPayloadJson) => new(
         RunId: Guid.NewGuid(),
         TenantId: Guid.NewGuid(),
@@ -26,6 +30,9 @@ public sealed class DecisionNodeExecutorTests
         PreviousOutputPayloadJson: previousOutputPayloadJson,
         ExternalEventPayloadJson: null);
 
+    /// <summary>Parses this test class's own compact <c>key=value;key=value</c> shorthand into the <see cref="IReadOnlyDictionary{TKey,TValue}"/> shape <see cref="NodeContext.Properties"/> expects.</summary>
+    /// <param name="csv">The compact properties string, e.g. <c>"Field=visitCount;Operator=GreaterThanOrEqual;ExpectedValue=2"</c>.</param>
+    /// <returns>The parsed property dictionary.</returns>
     private static IReadOnlyDictionary<string, string> ParseProperties(string csv)
     {
         var dict = new Dictionary<string, string>();

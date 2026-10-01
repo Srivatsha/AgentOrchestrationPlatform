@@ -42,6 +42,43 @@
 // really does pause the run) through a mechanism that is uniform across every node type, per this
 // chunk's own Do-not list - not a contradiction of §7's prose, a more literal reading of its own
 // "the same INodeExecutor contract every other node type uses" requirement elsewhere in this chunk's SKILL.md.
+//
+// REVISION CYCLE 1 FIX - THE EXTERNAL-EVENT RACE (found by Gamora, independently confirmed by
+// Nebula and the Architect): this file's own earlier draft claimed "by the time replay reaches the
+// point RunTask originally awaited this TCS, the corresponding history event has already been
+// replayed and the TCS is already completed, so the await returns immediately." That claim is
+// FALSE for the one case that actually matters in production: the FIRST time a given event is
+// raised, not a replay of it. OnEvent is not only invoked for already-recorded history during
+// replay - it is also invoked live, the instant a real "ApprovalResolved" event arrives over the
+// wire, regardless of whether RunTask has reached its WaitForExternalEventAsync call yet. The
+// classic engine does not serialize "RunTask reaches the await" before "OnEvent for that event
+// fires" - a fast real-world caller (ApprovalTaskService.ResolveAsync, raising the event the
+// instant a human resolves the task) can win that race easily, especially right after a process
+// restart where RunTask has to replay its entire history (every earlier ScheduleTask) before it
+// even reaches the WaitForExternalEvent call again. Trusting the old claim meant OnEvent's
+// then-only check ("does _pendingExternalEventName match?") silently discarded the event -
+// including when the field was still null - producing a SILENT, UNBOUNDED HANG: the
+// hitl.ApprovalTasks row reads "Resolved" forever while the run never progresses, with no durable
+// timer fallback and (previously) no logger anywhere in this class to even reveal it happened. The
+// exact same race can drop a REPLAYED EventRaised history event too, so an already-resolved run
+// can hang again after a second restart.
+//
+// THE FIX: buffer-then-consume. _pendingExternalEventWaits holds a TaskCompletionSource for every
+// event name currently awaited; _bufferedExternalEvents holds the payload of any event OnEvent
+// received for which nothing was awaiting yet. WaitForExternalEventAsync checks the buffer FIRST
+// and returns an already-available payload synchronously if present - closing the race outright,
+// not narrowing its window. OnEvent completes a matching pending wait if one exists, otherwise
+// buffers the payload (and logs a warning - see OnEvent's own remarks for why logging there, and
+// not in RunTask's body, does not compromise determinism) so a WaitForExternalEventAsync call that
+// hasn't been reached yet picks it up the instant it is. Both dictionaries are keyed by
+// (OrchestrationInstance.InstanceId, eventName), not event name alone: this orchestration object is
+// registered as a DI singleton and handed to DTF via NameValueObjectCreator (see this chunk's own
+// DI extensions header) as a single, reused instance, so without the instance-id component two
+// DIFFERENT runs concurrently awaiting the same generic event name (e.g. two in-flight
+// HumanApproval nodes in two different runs) could otherwise resolve or buffer into each other's
+// wait. This also, by construction, supports a second, later approval node in the same run: each
+// node's wait/event pair is scoped to this run's instance id and that occurrence's event name, and
+// entries are removed from both dictionaries the moment they are consumed.
 
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -49,6 +86,7 @@ using AgentPlatform.AgentRunner.Application.Interfaces;
 using AgentPlatform.AgentRunner.Application.Mapping;
 using AgentPlatform.AgentRunner.Application.Models;
 using DurableTask.Core;
+using Microsoft.Extensions.Logging;
 
 namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 
@@ -74,10 +112,33 @@ public sealed class WorkflowOrchestration : TaskOrchestration<WorkflowRunOutput,
     /// </summary>
     public const string ApprovalResolvedEventName = "ApprovalResolved";
 
-    /// <summary>The hard ceiling on node executions for a single run, independent of the graph author's own exit condition.</summary>
+    /// <summary>
+    /// The hard ceiling on node executions for a single run, independent of the graph author's own
+    /// exit condition.
+    /// </summary>
+    /// <remarks>
+    /// DELIBERATELY A CONST, NOT READ FROM <see cref="Options.AgentRunnerOptions"/> (§7 Step 5 says
+    /// the ceiling comes "from configuration" - read literally, this is a documented divergence,
+    /// not unnoticed drift). A const is the more replay-safe choice for a value every in-flight
+    /// orchestration's deterministic body consults on every single iteration:
+    /// - Configuration is NOT part of DTF's recorded history. If this value came from
+    ///   IOptions&lt;AgentRunnerOptions&gt; and an operator edited appsettings.json (or any config
+    ///   source) between an orchestration's original execution and a later replay of the same
+    ///   instance (e.g. after a Worker restart, or on a different Worker machine with slightly
+    ///   different configuration), IGraphInterpreter.GetNextStep could receive a DIFFERENT ceiling
+    ///   on replay than it did originally - silently corrupting the deterministic walk for a reason
+    ///   that is invisible in DTF's own history and nearly impossible to diagnose after the fact.
+    /// - A const value is baked into the compiled OrchestrationVersion ("1.0" above) itself:
+    ///   changing it is, correctly, a code change. Per this chunk's own versioning-strategy
+    ///   deliverable ("new logic ships under a new version identifier; in-flight runs finish on the
+    ///   old version"), raising or lowering the ceiling should ship as a new orchestration version,
+    ///   exactly like any other change to this orchestrator's decision-making - not as a
+    ///   configuration toggle an operator can flip under in-flight runs without a version bump.
+    /// </remarks>
     public const int MaxGraphIterations = 100;
 
     private readonly IGraphInterpreter _graphInterpreter;
+    private readonly ILogger<WorkflowOrchestration> _logger;
 
     // EXTERNAL-EVENT WAIT MECHANISM (correction to this file's own earlier draft, which assumed a
     // context.WaitForExternalEvent<T> helper method that does not exist on this package's
@@ -85,14 +146,12 @@ public sealed class WorkflowOrchestration : TaskOrchestration<WorkflowRunOutput,
     // the newer Microsoft.DurableTask SDK). The classic engine's own documented pattern (see
     // TaskOrchestration<TResult,TInput>.OnEvent) is: override OnEvent, and complete a
     // TaskCompletionSource keyed by the event name currently being awaited, which RunTask then
-    // awaits directly. This is replay-safe because the DTF dispatcher invokes OnEvent from the
-    // orchestration's own recorded history, in original order, on the same single-logical-thread
-    // synchronization context RunTask itself runs on (TaskOrchestrationExecutor's own
-    // TaskOrchestrationSynchronizationContext) - by the time replay reaches the point RunTask
-    // originally awaited this TCS, the corresponding history event has already been replayed and
-    // the TCS is already completed, so the await returns immediately without re-suspending.
-    private string? _pendingExternalEventName;
-    private TaskCompletionSource<string>? _pendingExternalEventTcs;
+    // awaits directly. See this file's own header ("REVISION CYCLE 1 FIX") for why a bare
+    // name-to-TCS map is NOT sufficient on its own, and for the buffer-then-consume fix applied
+    // here instead.
+    private readonly object _externalEventLock = new();
+    private readonly Dictionary<(string InstanceId, string EventName), TaskCompletionSource<string>> _pendingExternalEventWaits = new();
+    private readonly Dictionary<(string InstanceId, string EventName), string> _bufferedExternalEvents = new();
 
     /// <summary>Creates the orchestration with the pure graph-interpreting service it delegates routing decisions to.</summary>
     /// <param name="graphInterpreter">
@@ -100,9 +159,16 @@ public sealed class WorkflowOrchestration : TaskOrchestration<WorkflowRunOutput,
     /// deterministic orchestrator body because every method is a pure function of its arguments -
     /// see IGraphInterpreter.cs's own header.
     /// </param>
-    public WorkflowOrchestration(IGraphInterpreter graphInterpreter)
+    /// <param name="logger">
+    /// Structured logger used ONLY from <see cref="OnEvent"/> (never from <see cref="RunTask"/>'s
+    /// own body) - see <see cref="OnEvent"/>'s own remarks for why that split keeps the
+    /// deterministic orchestrator body free of logging side effects while still surfacing a
+    /// genuinely unmatched/buffered external event.
+    /// </param>
+    public WorkflowOrchestration(IGraphInterpreter graphInterpreter, ILogger<WorkflowOrchestration> logger)
     {
         _graphInterpreter = graphInterpreter;
+        _logger = logger;
     }
 
     /// <summary>
@@ -169,7 +235,7 @@ public sealed class WorkflowOrchestration : TaskOrchestration<WorkflowRunOutput,
 
             if (result.Status == NodeExecutionStatus.AwaitingExternalEvent)
             {
-                var eventPayload = await WaitForExternalEventAsync(result.ExternalEventName!).ConfigureAwait(true);
+                var eventPayload = await WaitForExternalEventAsync(context, result.ExternalEventName!).ConfigureAwait(true);
 
                 var resumedContext = nodeContext with { ExternalEventPayloadJson = eventPayload };
                 result = await context.ScheduleTask<NodeResult>(typeof(NodeExecutionActivity), resumedContext).ConfigureAwait(true);
@@ -185,31 +251,61 @@ public sealed class WorkflowOrchestration : TaskOrchestration<WorkflowRunOutput,
     }
 
     /// <summary>
-    /// Suspends the orchestration until <paramref name="eventName"/> is raised (see this file's
-    /// own header for why this is a TaskCompletionSource, not a built-in helper method).
+    /// Suspends the orchestration until <paramref name="eventName"/> is raised for this instance -
+    /// immediately, without suspending at all, if that event already arrived and was buffered by
+    /// <see cref="OnEvent"/> before this call was reached (see this file's own header, "REVISION
+    /// CYCLE 1 FIX", for the race this closes).
     /// </summary>
+    /// <param name="context">The DTF orchestration context - used only for <c>OrchestrationInstance.InstanceId</c>, to scope this wait to this run.</param>
     /// <param name="eventName">The external event name to wait for (e.g. <see cref="ApprovalResolvedEventName"/>).</param>
     /// <returns>The raised event's string payload.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Record the event name this orchestration is now waiting for, and create a fresh
-    ///    TaskCompletionSource - OnEvent below only completes it when the name matches.
-    /// 2. Await the TCS's Task directly (not context.ScheduleTask) - this is a pure in-memory
+    /// 1. Check <see cref="_bufferedExternalEvents"/> first, under the same lock OnEvent uses: if
+    ///    the event already arrived (e.g. a fast real-world caller raised it before RunTask's
+    ///    replay even reached this line), consume and return it immediately - no suspension, no TCS
+    ///    ever created for this occurrence.
+    /// 2. Otherwise, register a fresh TaskCompletionSource in <see cref="_pendingExternalEventWaits"/>
+    ///    keyed by (InstanceId, eventName) - OnEvent completes it when a matching event arrives.
+    /// 3. Await the TCS's Task directly (not context.ScheduleTask) - this is a pure in-memory
     ///    suspension point on the orchestration's own synchronization context, not an activity.
-    /// 3. Clear the pending-event fields once resolved, so a later, unrelated event of the same
-    ///    name (e.g. a second human-approval node later in the same run) starts a fresh wait.
+    /// 4. Remove the entry from <see cref="_pendingExternalEventWaits"/> once resolved, so a later,
+    ///    unrelated event of the same name (e.g. a second human-approval node later in the same
+    ///    run) starts a fresh wait rather than ever observing a stale TCS.
+    /// VISIBILITY: internal, not private (via this project's own InternalsVisibleTo grant to
+    /// AgentPlatform.AgentRunner.Tests), solely so WorkflowOrchestrationExternalEventTests.cs can
+    /// drive the exact event-arrives-before-wait-is-registered race deterministically and
+    /// synchronously - forcing that precise interleaving through a real, multi-process DTF host
+    /// (as WorkflowReplayTests.cs does for the rest of this chunk) would be inherently flaky, since
+    /// it depends on timing DTF itself does not expose a hook to control. This does not change
+    /// RunTask's own behavior or signature - RunTask still only ever calls this through its normal
+    /// internal call path.
     /// </remarks>
-    private Task<string> WaitForExternalEventAsync(string eventName)
+    internal Task<string> WaitForExternalEventAsync(OrchestrationContext context, string eventName)
     {
-        _pendingExternalEventName = eventName;
-        _pendingExternalEventTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        return AwaitAndClearAsync();
+        var key = (context.OrchestrationInstance.InstanceId, eventName);
 
-        async Task<string> AwaitAndClearAsync()
+        lock (_externalEventLock)
         {
-            var payload = await _pendingExternalEventTcs.Task.ConfigureAwait(true);
-            _pendingExternalEventName = null;
-            _pendingExternalEventTcs = null;
+            if (_bufferedExternalEvents.TryGetValue(key, out var bufferedPayload))
+            {
+                _bufferedExternalEvents.Remove(key);
+                return Task.FromResult(bufferedPayload);
+            }
+
+            var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pendingExternalEventWaits[key] = tcs;
+            return AwaitAndClearAsync(key, tcs);
+        }
+
+        async Task<string> AwaitAndClearAsync((string InstanceId, string EventName) waitKey, TaskCompletionSource<string> tcs)
+        {
+            var payload = await tcs.Task.ConfigureAwait(true);
+            lock (_externalEventLock)
+            {
+                _pendingExternalEventWaits.Remove(waitKey);
+            }
+
             return payload;
         }
     }
@@ -218,16 +314,48 @@ public sealed class WorkflowOrchestration : TaskOrchestration<WorkflowRunOutput,
     /// The classic Durable Task Framework hook invoked when an external event is raised for this
     /// orchestration instance (via <c>TaskHubClient.RaiseEventAsync</c> - see
     /// <c>DurableTaskWorkflowEventPublisher</c>). Replayed in original history order, on the same
-    /// synchronization context <see cref="RunTask"/> itself runs on - see this file's own header.
+    /// synchronization context <see cref="RunTask"/> itself runs on - see this file's own header,
+    /// "REVISION CYCLE 1 FIX", for why this can ALSO fire live, before <see cref="RunTask"/> has
+    /// reached the corresponding <see cref="WaitForExternalEventAsync"/> call, and why that is the
+    /// exact case this method's buffering exists to handle.
     /// </summary>
     /// <param name="context">The DTF orchestration context.</param>
     /// <param name="name">The raised event's name.</param>
     /// <param name="input">The raised event's string payload.</param>
+    /// <remarks>
+    /// LOGGING HERE, NOT IN RunTask's BODY: this method is a DTF-invoked callback, not part of
+    /// RunTask's own deterministic async method body - it never calls context.ScheduleTask or
+    /// awaits anything non-deterministic, and it makes no decision RunTask's own replay depends on
+    /// beyond completing/buffering a value either path already has to produce identically on
+    /// replay. A log line emitted here is a side observation of that fact, never an input to it, so
+    /// logging here cannot corrupt replay the way a logger call inside RunTask's own body could if
+    /// it ever influenced control flow. This is the one place this chunk's own Do-not list
+    /// ("zero direct I/O or non-determinism in the orchestrator function body") does not forbid a
+    /// logger: the Do-not list targets RunTask's own body, not this callback.
+    /// </remarks>
     public override void OnEvent(OrchestrationContext context, string name, string input)
     {
-        if (string.Equals(name, _pendingExternalEventName, StringComparison.Ordinal))
+        var key = (context.OrchestrationInstance.InstanceId, name);
+
+        lock (_externalEventLock)
         {
-            _pendingExternalEventTcs?.TrySetResult(input);
+            if (_pendingExternalEventWaits.TryGetValue(key, out var tcs))
+            {
+                _pendingExternalEventWaits.Remove(key);
+                tcs.TrySetResult(input);
+                return;
+            }
+
+            // Nothing is currently awaiting this event for this run - either a genuinely unmatched/
+            // stale event, or (the race this fix exists to close) the real resolution arrived before
+            // RunTask's replay reached its WaitForExternalEventAsync call for it. Buffer it either
+            // way, so a later-arriving wait for the SAME (InstanceId, eventName) key picks it up
+            // immediately instead of losing it - see WaitForExternalEventAsync's own remarks.
+            _bufferedExternalEvents[key] = input;
         }
+
+        _logger.LogWarning(
+            "OnEvent: no orchestration wait was registered yet for event {EventName} on run {InstanceId}; buffering its payload for the next WaitForExternalEventAsync call on this run (if any ever occurs).",
+            name, context.OrchestrationInstance.InstanceId);
     }
 }

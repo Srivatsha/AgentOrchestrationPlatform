@@ -16,6 +16,10 @@ public sealed class TerminalNodeExecutorTests
 {
     private readonly TerminalNodeExecutor _sut = new();
 
+    /// <summary>Builds a <see cref="NodeContext"/> for a terminal node with the given configured properties (e.g. <c>Outcome</c>) and prior output to carry forward.</summary>
+    /// <param name="properties">This terminal node's own configured properties.</param>
+    /// <param name="previousOutput">The preceding node's structured output, which a terminal node carries forward verbatim.</param>
+    /// <returns>A <see cref="NodeContext"/> ready to pass to <see cref="TerminalNodeExecutor.ExecuteAsync"/>.</returns>
     private static NodeContext BuildContext(IReadOnlyDictionary<string, string> properties, string? previousOutput) => new(
         RunId: Guid.NewGuid(),
         TenantId: Guid.NewGuid(),

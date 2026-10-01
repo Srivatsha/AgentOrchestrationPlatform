@@ -42,6 +42,9 @@ public sealed class HumanApprovalNodeExecutorTests
             throw new NotSupportedException();
     }
 
+    /// <summary>Builds a <see cref="NodeContext"/> for the "HumanApproval" node, either for its first invocation (<paramref name="externalEventPayloadJson"/> null) or its second, post-resolution one.</summary>
+    /// <param name="externalEventPayloadJson">The resolved event's payload for a second invocation, or null for the first.</param>
+    /// <returns>A <see cref="NodeContext"/> ready to pass to <see cref="HumanApprovalNodeExecutor.ExecuteAsync"/>.</returns>
     private static NodeContext BuildContext(string? externalEventPayloadJson) => new(
         RunId: Guid.NewGuid(),
         TenantId: Guid.NewGuid(),
@@ -98,5 +101,51 @@ public sealed class HumanApprovalNodeExecutorTests
 
         Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
         Assert.Contains(rawPayload.Trim('"'), result.OutputPayloadJson);
+    }
+
+    /// <summary>
+    /// REVISION CYCLE 1: the second invocation also resolves correctly from
+    /// <see cref="Infrastructure.ExternalServices.DurableTaskWorkflowEventPublisher"/>'s own,
+    /// current wire shape - a JSON object carrying both the decision code and the resolved
+    /// approval task's id (see that class's own header for why the task id was added) - not just
+    /// the legacy bare/quoted-string shapes the theory above covers.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_SecondInvocation_ResolvesFromJsonObjectPayloadWithTaskId()
+    {
+        var fakeService = new FakeApprovalTaskService();
+        var sut = new HumanApprovalNodeExecutor(fakeService, NullLogger<HumanApprovalNodeExecutor>.Instance);
+        var payload = $"{{\"decisionCode\":\"Approved\",\"approvalTaskId\":\"{Guid.NewGuid()}\"}}";
+        var context = BuildContext(externalEventPayloadJson: payload);
+
+        var result = await sut.ExecuteAsync(context, CancellationToken.None);
+
+        Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
+        Assert.Contains("Approved", result.OutputPayloadJson);
+    }
+
+    /// <summary>
+    /// REGRESSION TEST (REVISION CYCLE 1): proves the executor resolves correctly from the EXACT
+    /// wire shape <see cref="Infrastructure.ExternalServices.DurableTaskWorkflowEventPublisher"/>
+    /// actually produces - <c>System.Text.Json</c>'s default <c>JsonSerializer.Serialize</c> (no
+    /// naming policy configured) emits a .NET record's own PascalCase property names verbatim
+    /// ("DecisionCode"/"ApprovalTaskId"), NOT camelCase. A case-sensitive property lookup on the
+    /// consuming side silently failed to match this real shape and handed the whole undecoded JSON
+    /// object to <c>ApprovalDecisionExtensions.ParseCode</c> - caught only by actually running
+    /// WorkflowReplayTests.cs end to end against the real publisher (every run failed with "Unknown
+    /// Decision value"), not by the lowercase-keyed test above, which happened to dodge the bug.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_SecondInvocation_ResolvesFromRealPublisherPascalCasePayload()
+    {
+        var fakeService = new FakeApprovalTaskService();
+        var sut = new HumanApprovalNodeExecutor(fakeService, NullLogger<HumanApprovalNodeExecutor>.Instance);
+        var payload = $"{{\"DecisionCode\":\"Approved\",\"ApprovalTaskId\":\"{Guid.NewGuid()}\"}}";
+        var context = BuildContext(externalEventPayloadJson: payload);
+
+        var result = await sut.ExecuteAsync(context, CancellationToken.None);
+
+        Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
+        Assert.Contains("\"decision\":\"Approved\"", result.OutputPayloadJson);
     }
 }

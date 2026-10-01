@@ -34,6 +34,8 @@ public sealed class ToolkitActionNodeExecutorRealIntegrationTests
 {
     private readonly CredentialBrokerProcessFixture _credentialBroker;
 
+    /// <summary>Creates the test class with the collection-shared real Credential Broker process fixture every test method's own checkout needs.</summary>
+    /// <param name="credentialBroker">The real, separately-started Credential Broker process this run's checkout is issued against.</param>
     public ToolkitActionNodeExecutorRealIntegrationTests(CredentialBrokerProcessFixture credentialBroker)
     {
         _credentialBroker = credentialBroker;

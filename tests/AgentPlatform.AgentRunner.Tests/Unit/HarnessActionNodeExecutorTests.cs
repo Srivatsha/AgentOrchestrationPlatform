@@ -38,6 +38,11 @@ public sealed class HarnessActionNodeExecutorTests
         }
     }
 
+    /// <summary>Builds a <see cref="NodeContext"/> for a "Validate"/"Fix Transform"-style harness node with the given configuration/prior-output/visit-count combination.</summary>
+    /// <param name="properties">This node's own configured properties (e.g. <c>TaskInput</c>, <c>SystemInstructions</c>).</param>
+    /// <param name="previousOutput">The preceding node's structured output, or null.</param>
+    /// <param name="visitCount">This node's own visit count for this run, as the orchestrator would compute it.</param>
+    /// <returns>A <see cref="NodeContext"/> ready to pass to <see cref="HarnessActionNodeExecutor.ExecuteAsync"/>.</returns>
     private static NodeContext BuildContext(IReadOnlyDictionary<string, string> properties, string? previousOutput, int visitCount) => new(
         RunId: Guid.NewGuid(),
         TenantId: Guid.NewGuid(),

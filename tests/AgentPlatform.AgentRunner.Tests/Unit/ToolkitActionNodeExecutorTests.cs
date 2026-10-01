@@ -106,6 +106,8 @@ public sealed class ToolkitActionNodeExecutorTests
         public IReadOnlyCollection<string> GetRegisteredConnectorTypes() => new[] { "HttpApi" };
     }
 
+    /// <summary>Builds a fixed <see cref="NodeContext"/> for an "ExtractData"-style toolkit.http node, pointed at a local test-only target URL.</summary>
+    /// <returns>A <see cref="NodeContext"/> ready to pass to <see cref="ToolkitActionNodeExecutor.ExecuteAsync"/>.</returns>
     private static NodeContext BuildContext() => new(
         RunId: Guid.NewGuid(),
         TenantId: Guid.NewGuid(),

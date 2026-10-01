@@ -22,6 +22,8 @@ public sealed class ToolkitInvokerAdapterRealIntegrationTests
 {
     private readonly CredentialBrokerProcessFixture _credentialBroker;
 
+    /// <summary>Creates the test class with the collection-shared real Credential Broker process fixture this adapter's own real pipeline call needs.</summary>
+    /// <param name="credentialBroker">The real, separately-started Credential Broker process this run's checkout is issued against.</param>
     public ToolkitInvokerAdapterRealIntegrationTests(CredentialBrokerProcessFixture credentialBroker)
     {
         _credentialBroker = credentialBroker;

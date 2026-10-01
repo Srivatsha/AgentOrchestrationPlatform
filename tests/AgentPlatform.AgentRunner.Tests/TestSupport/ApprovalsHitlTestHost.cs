@@ -53,6 +53,9 @@ public sealed class ApprovalsHitlTestHost : IAsyncDisposable
     /// <summary>The single tenant every request against this host is unconditionally attributed to.</summary>
     public Guid TenantId { get; }
 
+    /// <summary>Creates the host shell with its fixed listen address/tenant - internal state only; <see cref="StartAsync"/> does the actual composition and listening.</summary>
+    /// <param name="port">The dedicated TCP port this host listens on.</param>
+    /// <param name="tenantId">The single tenant every request against this host is unconditionally attributed to.</param>
     private ApprovalsHitlTestHost(int port, Guid tenantId)
     {
         BaseAddress = $"http://localhost:{port}";

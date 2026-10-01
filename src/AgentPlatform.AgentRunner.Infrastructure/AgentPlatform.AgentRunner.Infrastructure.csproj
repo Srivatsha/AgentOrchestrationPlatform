@@ -45,6 +45,10 @@
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
     <PackageReference Include="Microsoft.Extensions.Http.Polly" Version="8.0.10" />
+    <!-- Retry pipeline around DurableTaskWorkflowEventPublisher's RaiseEventAsync call - see that
+         file's own header. Same package/version this solution's own precedent
+         (PollyCircuitBreakerGate.cs, AgentPlatform.LlmGateway.Infrastructure) already uses. -->
+    <PackageReference Include="Polly.Core" Version="8.4.2" />
     <!--
       A06 dependency audit: this project transitively resolves the same vulnerable
       System.Text.Json 6.0.9 (GHSA-8g4q-xg66-9fp4, High) every other Tier 2 Infrastructure project
