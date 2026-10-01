@@ -1,0 +1,136 @@
+// File: HumanApprovalNodeExecutor.cs
+// The "approval.human" node type - the sample workflow's "Human Approval" node
+// (platform-flow-atlas.html §02: "HITL wait - pauses the run"). Per this chunk's own Do-not list
+// ("Do not special-case the human-approval node's wait mechanism outside the same INodeExecutor
+// contract every other node type uses"), this executor is a perfectly ordinary INodeExecutor -
+// the pause itself is entirely WorkflowOrchestration.cs's generic AwaitingExternalEvent handling
+// (see that file's own header), never special-cased here or in the interpreter's core loop.
+//
+// TWO-INVOCATION PROTOCOL (mirrors WorkflowOrchestration.cs's own remarks):
+// - First invocation (NodeContext.ExternalEventPayloadJson == null): create the real approval
+//   task via IApprovalTaskService.CreateAsync (a real HTTP call to ApprovalsHitl.Api - see
+//   HttpApprovalTaskServiceClient.cs's own header for its current, disclosed authentication gap),
+//   then return NodeResult.AwaitingExternalEvent so the orchestrator suspends.
+// - Second invocation (ExternalEventPayloadJson populated, after the orchestrator's own
+//   context.WaitForExternalEvent resolved): read the resolved decision code ("Approved"/
+//   "Rejected", exactly as DurableTaskWorkflowEventPublisher.cs raises it) and produce the node's
+//   real Succeeded routing outcome, carrying the decision forward as structured output for the
+//   downstream "Approved?" decision node to branch on.
+//
+// IDEMPOTENCY: NOT idempotent on the first invocation, disclosed rather than silently assumed
+// (same honest caveat ToolkitActionNodeExecutor/HarnessActionNodeExecutor document): if the host
+// process crashes after CreateAsync's HTTP call succeeds but before DTF durably records this
+// activity's AwaitingExternalEvent result, a replay re-invokes this executor from scratch and
+// creates a SECOND approval task for the same node. The second invocation (after the wait
+// resolves) IS idempotent - it is a pure read of the already-resolved event payload.
+namespace AgentPlatform.AgentRunner.Infrastructure.NodeExecutors;
+
+using System.Text.Json;
+
+using AgentPlatform.ApprovalsHitl.Application.Interfaces;
+using AgentPlatform.ApprovalsHitl.Application.Models;
+using AgentPlatform.ApprovalsHitl.Domain.Enums;
+using AgentPlatform.ApprovalsHitl.Domain.ValueObjects;
+using AgentPlatform.AgentRunner.Application.Interfaces;
+using AgentPlatform.AgentRunner.Application.Models;
+using AgentPlatform.AgentRunner.Domain.Enums;
+using AgentPlatform.AgentRunner.Infrastructure.Options;
+using AgentPlatform.AgentRunner.Infrastructure.Orchestration;
+using Microsoft.Extensions.Logging;
+
+/// <summary>Executor for an <c>"approval.human"</c> node - a real HITL gate, paused via the orchestrator's generic external-event mechanism.</summary>
+public sealed class HumanApprovalNodeExecutor : INodeExecutor
+{
+    /// <summary>The node type this executor handles.</summary>
+    public const string NodeType = "approval.human";
+
+    private readonly IApprovalTaskService _approvalTaskService;
+    private readonly ILogger<HumanApprovalNodeExecutor> _logger;
+
+    /// <summary>Creates the executor over the real Approvals task service.</summary>
+    /// <param name="approvalTaskService">The real <see cref="IApprovalTaskService"/> (this chunk's own <see cref="HttpApprovalTaskServiceClient"/>).</param>
+    /// <param name="logger">Structured logger for approval-gate lifecycle events.</param>
+    public HumanApprovalNodeExecutor(IApprovalTaskService approvalTaskService, ILogger<HumanApprovalNodeExecutor> logger)
+    {
+        _approvalTaskService = approvalTaskService;
+        _logger = logger;
+    }
+
+    /// <inheritdoc/>
+    public bool CanHandle(string nodeType) => string.Equals(nodeType, NodeType, StringComparison.Ordinal);
+
+    /// <inheritdoc/>
+    public async Task<NodeResult> ExecuteAsync(NodeContext context, CancellationToken cancellationToken)
+    {
+        if (context.ExternalEventPayloadJson is not null)
+        {
+            return ResolveFromEventPayload(context);
+        }
+
+        var options = HumanApprovalNodeOptions.FromProperties(context.Properties);
+
+        try
+        {
+            var taskId = await _approvalTaskService.CreateAsync(new CreateApprovalTaskRequest(
+                new RunId(context.RunId),
+                context.NodeId,
+                options.AssigneeRule,
+                TimeSpan.FromMinutes(options.SlaWindowMinutes))).ConfigureAwait(false);
+
+            _logger.LogInformation("Node {NodeId}: created approval task {ApprovalTaskId}; awaiting resolution.", context.NodeId, taskId.Value);
+
+            return NodeResult.AwaitingExternalEvent(context.NodeId, WorkflowOrchestration.ApprovalResolvedEventName, $"Awaiting human approval (task {taskId.Value}).");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Node {NodeId}: failed to create the approval task.", context.NodeId);
+            return NodeResult.Failed(context.NodeId, NodeErrorCategory.Transient, $"Failed to create approval task: {ex.Message}");
+        }
+    }
+
+    /// <summary>Produces this node's real routing outcome once the human's decision has resolved.</summary>
+    /// <param name="context">The node's context, with <see cref="NodeContext.ExternalEventPayloadJson"/> populated.</param>
+    /// <returns>
+    /// A <see cref="NodeResult"/> always reporting <see cref="NodeExecutionStatus.Succeeded"/> - the
+    /// approval PROCESS succeeded in obtaining a decision regardless of which way it went; the
+    /// downstream "Approved?" decision node (not this executor) is what branches Approved-vs-Rejected.
+    /// </returns>
+    private NodeResult ResolveFromEventPayload(NodeContext context)
+    {
+        var decisionCode = NormalizeDecisionCode(context.ExternalEventPayloadJson!);
+        var decision = ApprovalDecisionExtensions.ParseCode(decisionCode);
+
+        var outputPayloadJson = JsonSerializer.Serialize(new { decision = decision.ToCode() });
+
+        _logger.LogInformation("Node {NodeId}: approval resolved as {Decision}.", context.NodeId, decision);
+
+        return NodeResult.Succeeded(context.NodeId, outputPayloadJson, outputSummary: $"Approval resolved: {decision}.");
+    }
+
+    /// <summary>
+    /// Normalizes the raw external-event payload DTF hands <c>OnEvent</c>/<c>ExternalEventPayloadJson</c>
+    /// with, which may be a bare code ("Approved") or that same code JSON-quoted ("\"Approved\""),
+    /// depending on how the raiser serialized it (see DurableTaskWorkflowEventPublisher.cs and
+    /// WorkflowOrchestration.OnEvent's own remarks for why this classic-engine wire shape is not
+    /// fully specified by this package's own documentation) - resolved defensively here rather than
+    /// assuming one shape and failing confusingly on the other.
+    /// </summary>
+    /// <param name="rawPayload">The raw payload as received.</param>
+    /// <returns>The unwrapped decision code string.</returns>
+    private static string NormalizeDecisionCode(string rawPayload)
+    {
+        if (rawPayload.Length >= 2 && rawPayload[0] == '"' && rawPayload[^1] == '"')
+        {
+            try
+            {
+                return JsonSerializer.Deserialize<string>(rawPayload) ?? rawPayload;
+            }
+            catch (JsonException)
+            {
+                // Fall through - treat as a literal string that merely happens to start/end with a quote.
+            }
+        }
+
+        return rawPayload;
+    }
+}

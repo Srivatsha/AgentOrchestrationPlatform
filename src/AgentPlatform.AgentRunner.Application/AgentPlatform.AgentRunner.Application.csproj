@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.AgentRunner.Application</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Application references Domain only, per the Project structure convention. -->
+    <ProjectReference Include="..\AgentPlatform.AgentRunner.Domain\AgentPlatform.AgentRunner.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- System.Text.Json ships in the net8.0 shared framework - no extra PackageReference needed
+         for GraphDocumentMapper's JSON round-trip (matching build-workflow-registry's own
+         GraphDocumentJsonMapper precedent). -->
+  </ItemGroup>
+
+</Project>

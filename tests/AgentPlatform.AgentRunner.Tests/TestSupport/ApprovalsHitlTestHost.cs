@@ -1,0 +1,163 @@
+// File: ApprovalsHitlTestHost.cs
+// A REAL, separate-port Kestrel host composing build-approvals-hitl's own real Application +
+// Infrastructure + Api.Endpoints code (never a fake/mock IApprovalTaskService) - built by THIS
+// test project's own composition root rather than by reusing ApprovalsHitl.Api's own Program.cs,
+// for exactly one, disclosed reason: HttpApprovalTaskServiceClient.cs's own header documents that
+// ApprovalsHitl.Api's Program.cs wires app.UseTenantResolution() but never wires any
+// authentication middleware, so every real request to its endpoints resolves no tenant and is
+// rejected 401 in that already-Approved chunk's current, shipped state - a defect in that chunk,
+// not something this chunk may fix by editing ApprovalsHitl's own files. This host stands up the
+// exact same real endpoint/application/persistence code, with a test-only claims-setting
+// middleware ahead of UseTenantResolution (the same class of stand-in
+// HumanApprovalNodeExecutor.cs's own header already names as this chunk's disclosed workaround),
+// so this chunk's own real HttpApprovalTaskServiceClient can be exercised for real, end to end,
+// over a genuine TCP connection a separately-started, hard-killable Worker process can also reach.
+//
+// Also overrides IWorkflowEventPublisher with this chunk's own real DurableTaskWorkflowEventPublisher
+// (AddApprovalsHitl's own default is InMemoryWorkflowEventPublisher, which nothing outside its own
+// process could ever observe) - pointed at the SAME real SQL-backed DTF task hub the replay test's
+// Worker process runs against, so a human "approving" a task through this host raises a REAL DTF
+// external event against the REAL, separately-hosted orchestration instance, exactly like
+// production ApprovalsHitl would once wired to use this class (see that class's own header).
+
+namespace AgentPlatform.AgentRunner.Tests.TestSupport;
+
+using System.Net.Http.Json;
+using System.Security.Claims;
+
+using AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
+using AgentPlatform.ApprovalsHitl.Api.Contracts;
+using AgentPlatform.ApprovalsHitl.Api.Endpoints;
+using AgentPlatform.ApprovalsHitl.Application.Interfaces;
+using AgentPlatform.ApprovalsHitl.Infrastructure.DependencyInjection;
+using AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection;
+
+using DurableTask.Core;
+using DurableTask.SqlServer;
+
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+/// <summary>Owns one real, running, in-process ApprovalsHitl host for a single test's/test class's own tenant.</summary>
+public sealed class ApprovalsHitlTestHost : IAsyncDisposable
+{
+    private WebApplication? _app;
+
+    /// <summary>The base address this test run's Worker process (or direct HttpClient) should point <c>ApprovalsHitlBaseAddress</c> at.</summary>
+    public string BaseAddress { get; }
+
+    /// <summary>The single tenant every request against this host is unconditionally attributed to.</summary>
+    public Guid TenantId { get; }
+
+    private ApprovalsHitlTestHost(int port, Guid tenantId)
+    {
+        BaseAddress = $"http://localhost:{port}";
+        TenantId = tenantId;
+    }
+
+    /// <summary>
+    /// Builds and starts a real Kestrel host on <paramref name="port"/>, composing ApprovalsHitl's
+    /// real Application/Infrastructure/Api.Endpoints code around a fixed ambient tenant and a real
+    /// <see cref="DurableTaskWorkflowEventPublisher"/> pointed at <paramref name="taskHubName"/>.
+    /// </summary>
+    /// <param name="port">The dedicated TCP port to bind Kestrel to.</param>
+    /// <param name="tenantId">The single tenant this host's test-only claims middleware attributes every request to.</param>
+    /// <param name="taskHubName">The real DTF task hub name the overridden IWorkflowEventPublisher raises events against - must match the test's own dispatched orchestration's task hub.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Build a WebApplication with no launch profile/appsettings dependency - every setting
+    ///    this component needs is supplied via in-memory configuration or defaults.
+    /// 2. Register the real AddMultiTenancy/AddApprovalsHitl services, then override
+    ///    IWorkflowEventPublisher with the real DurableTaskWorkflowEventPublisher (see this file's
+    ///    own header for why the library's own in-memory default is unobservable across processes).
+    /// 3. Insert the test-only claims-setting middleware immediately before UseTenantResolution -
+    ///    this is the ONLY departure from ApprovalsHitl.Api's own real Program.cs, and it exists
+    ///    entirely in this test project, never in ApprovalsHitl's own source.
+    /// 4. Map the real ApprovalTaskEndpoints and start listening.
+    /// </remarks>
+    public static async Task<ApprovalsHitlTestHost> StartAsync(int port, Guid tenantId, string taskHubName)
+    {
+        var host = new ApprovalsHitlTestHost(port, tenantId);
+
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = Environments.Development });
+        builder.WebHost.UseUrls(host.BaseAddress);
+        builder.Logging.ClearProviders();
+        builder.Logging.AddDebug();
+
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:ApprovalsHitl"] = SqlTestSupport.ConnectionString,
+                ["ConnectionStrings:Tenancy"] = SqlTestSupport.ConnectionString,
+            })
+            .Build();
+
+        builder.Services.AddMultiTenancy(SqlTestSupport.ConnectionString);
+        builder.Services.AddApprovalsHitl(configuration);
+
+        // Real DTF client, pointed at the same SQL-backed task hub the replay test's Worker uses -
+        // overrides AddApprovalsHitl's own InMemoryWorkflowEventPublisher default (see this file's header).
+        builder.Services.AddSingleton(sp =>
+        {
+            var settings = new SqlOrchestrationServiceSettings(SqlTestSupport.ConnectionString, taskHubName, "dt");
+            return new SqlOrchestrationService(settings);
+        });
+        builder.Services.AddSingleton<IOrchestrationServiceClient>(sp => sp.GetRequiredService<SqlOrchestrationService>());
+        builder.Services.AddSingleton(sp => new TaskHubClient(sp.GetRequiredService<IOrchestrationServiceClient>()));
+        builder.Services.AddSingleton<IWorkflowEventPublisher, DurableTaskWorkflowEventPublisher>();
+
+        var app = builder.Build();
+        host._app = app;
+
+        // TEST-ONLY departure from ApprovalsHitl.Api's own real Program.cs (see this file's own
+        // header): injects a fixed tenant_id claim so the real ClaimBasedTenantResolutionStrategy
+        // (already registered by AddMultiTenancy, unmodified) resolves a tenant exactly like it
+        // would behind a real authentication layer production never actually wired up for this
+        // already-Approved chunk.
+        app.Use(async (context, next) =>
+        {
+            var identity = new ClaimsIdentity(new[] { new Claim("tenant_id", tenantId.ToString()) }, "TestAuth");
+            context.User = new ClaimsPrincipal(identity);
+            await next(context).ConfigureAwait(false);
+        });
+
+        app.UseTenantResolution();
+        app.MapApprovalTaskEndpoints();
+
+        await app.StartAsync().ConfigureAwait(false);
+        return host;
+    }
+
+    /// <summary>
+    /// Resolves a pending task over a real HTTP call to this host's own
+    /// <c>POST /api/v1/approval-tasks/{id}/resolve</c> endpoint - the same request path a real,
+    /// authorized human's browser session would take, real tenant-filtered persistence and real
+    /// authorization check included. Raises a real DTF external event via this host's own
+    /// <see cref="DurableTaskWorkflowEventPublisher"/> override on success.
+    /// </summary>
+    /// <param name="taskId">The task to resolve.</param>
+    /// <param name="decisionCode">"Approved" or "Rejected".</param>
+    /// <param name="resolverUserId">A user this host's own seeded data has already granted resolve authorization to (e.g. via the override role).</param>
+    public async Task ResolveTaskAsync(Guid taskId, string decisionCode, Guid resolverUserId)
+    {
+        using var client = new HttpClient { BaseAddress = new Uri(BaseAddress) };
+        var response = await client.PostAsJsonAsync(
+            $"/api/v1/approval-tasks/{taskId}/resolve",
+            new ResolveApprovalTaskContract(decisionCode, resolverUserId, Comment: "Resolved by AgentPlatform.AgentRunner.Tests")).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+    }
+
+    /// <summary>Stops the real Kestrel host.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        if (_app is not null)
+        {
+            await _app.StopAsync().ConfigureAwait(false);
+            await _app.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+}

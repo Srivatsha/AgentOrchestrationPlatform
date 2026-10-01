@@ -1,0 +1,208 @@
+// File: AgentRunnerInfrastructureServiceCollectionExtensions.cs
+// The single composition-root entry point the Worker host's Program.cs calls - mirrors every
+// other Tier 2 component's own *ServiceCollectionExtensions. Split into a "core" half (the
+// interpreter, every INodeExecutor, and every adapter onto the real Harness/Toolkit/Runtime/
+// LlmGateway/ApprovalsHitl/WorkflowRegistry components this chunk composes for the first time)
+// and a "worker host" half (the DTF TaskHubWorker dequeue loop itself) - a future thin Api shell
+// over the same core (per the Project structure convention's note that this component may grow
+// one) would call AddAgentRunnerInfrastructureCore alone, never the worker-host half.
+//
+// GATEWAY DISPATCH CONTRACT, all three constraints enforced here (see WorkflowOrchestration.cs's
+// own header for the full rationale of each):
+// (a) WorkflowOrchestration is registered via NameValueObjectCreator<TaskOrchestration>, under
+//     OrchestrationName/OrchestrationVersion - never DefaultObjectCreator.
+// (b) AgentRunnerOptions.TaskHubName defaults to "AgentPlatform" - the Gateway's own task hub.
+// (c) WorkflowRunInput's shape (Infrastructure/Orchestration/WorkflowRunInput.cs) already matches
+//     the Gateway's WorkflowRunOrchestrationInput field-for-field - nothing to wire here, but
+//     asserted equal in this chunk's own integration test so a future edit cannot silently drift.
+namespace AgentPlatform.AgentRunner.Infrastructure.DependencyInjection;
+
+using AgentPlatform.AgentHarness.Application.Interfaces;
+using AgentPlatform.AgentHarness.Infrastructure.DependencyInjection;
+using AgentPlatform.AgentRunner.Application.Interfaces;
+using AgentPlatform.AgentRunner.Application.Services;
+using AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
+using AgentPlatform.AgentRunner.Infrastructure.NodeExecutors;
+using AgentPlatform.AgentRunner.Infrastructure.Options;
+using AgentPlatform.AgentRunner.Infrastructure.Orchestration;
+using AgentPlatform.AgentRuntime.Application.Interfaces;
+using AgentPlatform.AgentRuntime.Application.Options;
+using AgentPlatform.AgentRuntime.Infrastructure.ExternalServices;
+using AgentPlatform.AgentRuntime.Infrastructure.SessionManagement;
+using AgentPlatform.AgentToolkit.Application.Interfaces;
+using AgentPlatform.AgentToolkit.Infrastructure.DependencyInjection;
+using AgentPlatform.ApprovalsHitl.Application.Interfaces;
+using AgentPlatform.LlmGateway.Application.Interfaces;
+using AgentPlatform.LlmGateway.Infrastructure.DependencyInjection;
+using AgentPlatform.LlmGateway.Infrastructure.ExternalServices;
+using AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection;
+using AgentPlatform.Observability.Infrastructure.DependencyInjection;
+using DurableTask.Core;
+using DurableTask.SqlServer;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+/// <summary>Registers this component's Application/Infrastructure services and its composition of every real dependency chunk.</summary>
+public static class AgentRunnerInfrastructureServiceCollectionExtensions
+{
+    /// <summary>
+    /// Registers the graph interpreter, every real <see cref="INodeExecutor"/>, and every adapter
+    /// this chunk composes onto the real Workflow Registry/Agent Harness/Agent Toolkit/Agent
+    /// Runtime/LLM Gateway/Approvals-HITL components - everything both a Worker and a future thin
+    /// Api shell need.
+    /// </summary>
+    /// <param name="services">The service collection to register into.</param>
+    /// <param name="configuration">
+    /// The host's configuration. Reads <c>ConnectionStrings:AgentRunner</c> (the shared
+    /// <c>.\SRI\AgentPlatformDev</c> database every table this component reads/joins lives in),
+    /// <c>DurableTask</c> (bound to <see cref="AgentRunnerOptions"/>), <c>AgentToolkit</c>,
+    /// <c>LlmRouting</c>, <c>Observability</c>, <c>SessionCapacity</c>,
+    /// <c>CredentialBrokerBaseAddress</c>, and <c>ApprovalsHitlBaseAddress</c>.
+    /// </param>
+    /// <returns>The same <paramref name="services"/> instance, for chaining.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve the shared connection string and bind AgentRunnerOptions (task hub name/schema).
+    /// 2. Register the DTF SQL orchestration service/client and a TaskHubClient over it - shared by
+    ///    every downstream adapter that needs to create or query orchestration instances
+    ///    (DurableTaskWorkflowEventPublisher) as well as by the worker-host half below.
+    /// 3. Register this component's own pure Application services (IEdgeConditionEvaluator,
+    ///    IGraphInterpreter) and its real IWorkflowGraphSource (RegistryWorkflowGraphSource).
+    /// 4. Compose Agent Runtime's real collaborators (ICredentialBrokerClient, capacity governor)
+    ///    plus this chunk's own new "HttpApi" ISessionProvider (HttpApiSessionProvider) - see that
+    ///    file's own header for why this is a NEW ISessionProvider, not an edit to Agent Runtime.
+    /// 5. Register the real Agent Toolkit (AddAgentToolkit) for IConnectorRegistry/HttpApiConnector.
+    /// 6. Register Observability + Multi-Tenancy (AddLlmGateway's own required call order) then the
+    ///    real LLM Gateway (AddLlmGateway) plus a real, deterministic FakeLlmProviderClient - no
+    ///    live provider key exists in this environment, per that class's own header.
+    /// 7. Register the real Agent Harness (AddAgentHarness) plus this chunk's own
+    ///    LlmGatewayClientAdapter/ToolkitInvokerAdapter onto it.
+    /// 8. Register the real Approvals-HITL client (HttpApprovalTaskServiceClient) and this
+    ///    component's own DurableTaskWorkflowEventPublisher.
+    /// 9. Register every real INodeExecutor and INodeExecutorRegistry.
+    /// </remarks>
+    public static IServiceCollection AddAgentRunnerInfrastructureCore(this IServiceCollection services, IConfiguration configuration)
+    {
+        var connectionString = configuration.GetConnectionString("AgentRunner")
+            ?? @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;";
+
+        services.Configure<AgentRunnerOptions>(configuration.GetSection(AgentRunnerOptions.SectionName));
+
+        services.AddSingleton(sp =>
+        {
+            var options = sp.GetRequiredService<IOptions<AgentRunnerOptions>>().Value;
+            var settings = new SqlOrchestrationServiceSettings(connectionString, options.TaskHubName, options.SchemaName)
+            {
+                WorkItemLockTimeout = TimeSpan.FromSeconds(options.WorkItemLockTimeoutSeconds)
+            };
+            return new SqlOrchestrationService(settings);
+        });
+        services.AddSingleton<IOrchestrationService>(sp => sp.GetRequiredService<SqlOrchestrationService>());
+        services.AddSingleton<IOrchestrationServiceClient>(sp => sp.GetRequiredService<SqlOrchestrationService>());
+        services.AddSingleton(sp => new TaskHubClient(sp.GetRequiredService<IOrchestrationServiceClient>()));
+
+        services.AddSingleton<IEdgeConditionEvaluator, EdgeConditionEvaluatorService>();
+        services.AddSingleton<IGraphInterpreter, GraphInterpreterService>();
+        services.AddSingleton<IWorkflowGraphSource>(sp =>
+            new RegistryWorkflowGraphSource(connectionString, sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<RegistryWorkflowGraphSource>>()));
+
+        // Agent Runtime's own real collaborators, composed directly (not via AddAgentRuntime,
+        // which would also register TcpLoopbackSessionProvider as ISessionProvider - this
+        // component only ever needs the "HttpApi" target type's provider).
+        services.Configure<SessionCapacityOptions>(configuration.GetSection(SessionCapacityOptions.SectionName));
+        services.AddSingleton(sp => sp.GetRequiredService<IOptions<SessionCapacityOptions>>().Value);
+        services.AddSingleton<TimeProvider>(TimeProvider.System);
+        services.AddSingleton<ISessionCapacityGovernor, SemaphoreSessionCapacityGovernor>();
+
+        var credentialBrokerBaseAddress = configuration["CredentialBrokerBaseAddress"] ?? "http://localhost:8443";
+        services.AddHttpClient<ICredentialBrokerClient, HttpCredentialBrokerClient>(client =>
+        {
+            client.BaseAddress = new Uri(credentialBrokerBaseAddress);
+        });
+
+        services.AddSingleton<HttpApiSessionProvider>();
+        services.AddSingleton<ISessionProvider>(sp => sp.GetRequiredService<HttpApiSessionProvider>());
+
+        services.AddAgentToolkit(configuration);
+
+        services.AddObservability(configuration);
+        var tenancyConnectionString = configuration.GetConnectionString("Tenancy") ?? connectionString;
+        services.AddMultiTenancy(tenancyConnectionString);
+        services.AddLlmGateway(configuration, connectionString);
+        services.AddSingleton<ILlmProviderClient>(new FakeLlmProviderClient("fake-provider"));
+        services.Configure<LlmRoutingOptions>(configuration.GetSection(LlmRoutingOptions.SectionName));
+
+        services.AddAgentHarness();
+        services.AddSingleton<ILlmClient, LlmGatewayClientAdapter>();
+        services.AddSingleton<IToolInvoker, ToolkitInvokerAdapter>();
+
+        var approvalsHitlBaseAddress = configuration["ApprovalsHitlBaseAddress"] ?? "http://localhost:5299";
+        services.AddHttpClient<IApprovalTaskService, HttpApprovalTaskServiceClient>(client =>
+        {
+            client.BaseAddress = new Uri(approvalsHitlBaseAddress);
+        });
+        services.AddSingleton<IWorkflowEventPublisher, DurableTaskWorkflowEventPublisher>();
+
+        services.AddSingleton<INodeExecutor, ToolkitActionNodeExecutor>();
+        services.AddSingleton<INodeExecutor, HarnessActionNodeExecutor>();
+        services.AddSingleton<INodeExecutor, DecisionNodeExecutor>();
+        services.AddSingleton<INodeExecutor, HumanApprovalNodeExecutor>();
+        services.AddSingleton<INodeExecutor, TerminalNodeExecutor>();
+        services.AddSingleton<INodeExecutorRegistry, DefaultNodeExecutorRegistry>();
+
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the DTF <see cref="TaskHubWorker"/> itself - the orchestration/activity dequeue
+    /// loop - and the hosted service that starts/stops it. Only the Worker's composition root
+    /// calls this.
+    /// </summary>
+    /// <param name="services">The service collection to register into; must already have <see cref="AddAgentRunnerInfrastructureCore"/> applied.</param>
+    /// <returns>The same <paramref name="services"/> instance, for chaining.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Register LoadGraphActivity/NodeExecutionActivity/WorkflowOrchestration as singletons, so
+    ///    their constructor-injected dependencies are resolved once by DI.
+    /// 2. Build a TaskHubWorker over the shared IOrchestrationService, registering
+    ///    WorkflowOrchestration via NameValueObjectCreator&lt;TaskOrchestration&gt;(OrchestrationName,
+    ///    OrchestrationVersion, instance) - constraint (a) from this chunk's pre-start review;
+    ///    DefaultObjectCreator would register under the CLR type name instead, leaving every
+    ///    Gateway-scheduled run unclaimed forever.
+    /// 3. Register AgentRunnerWorkerHostedService.
+    /// </remarks>
+    public static IServiceCollection AddAgentRunnerWorkerHost(this IServiceCollection services)
+    {
+        services.AddSingleton<LoadGraphActivity>();
+        services.AddSingleton<NodeExecutionActivity>();
+        services.AddSingleton<WorkflowOrchestration>();
+
+        services.AddSingleton(sp =>
+        {
+            var orchestrationService = sp.GetRequiredService<IOrchestrationService>();
+            var worker = new TaskHubWorker(orchestrationService);
+
+            var workflowOrchestrationInstance = sp.GetRequiredService<WorkflowOrchestration>();
+            worker.AddTaskOrchestrations(new ObjectCreator<TaskOrchestration>[]
+            {
+                new NameValueObjectCreator<TaskOrchestration>(
+                    WorkflowOrchestration.OrchestrationName,
+                    WorkflowOrchestration.OrchestrationVersion,
+                    workflowOrchestrationInstance)
+            });
+
+            worker.AddTaskActivities(new TaskActivity[]
+            {
+                sp.GetRequiredService<LoadGraphActivity>(),
+                sp.GetRequiredService<NodeExecutionActivity>()
+            });
+
+            return worker;
+        });
+
+        services.AddHostedService<AgentRunnerWorkerHostedService>();
+
+        return services;
+    }
+}
