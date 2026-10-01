@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-10-01T18:41:55.923Z",
+  "lastUpdated": "2026-10-01T18:45:13.820Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -197,8 +197,8 @@
       "name": "Hawkeye",
       "type": "architect",
       "chunk": "build-agent-studio-ui",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-10-01T12:15:43Z"
     },
     {
@@ -381,7 +381,7 @@
       "name": "Storm",
       "type": "ui-ux-ax-agent",
       "chunk": "build-agent-studio-ui",
-      "status": "Needs Revision",
+      "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-10-01T12:21:00Z"
     }

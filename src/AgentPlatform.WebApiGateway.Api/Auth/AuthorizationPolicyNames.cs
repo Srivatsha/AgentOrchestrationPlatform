@@ -19,4 +19,13 @@ public static class AuthorizationPolicyNames
 
     /// <summary>Required to call <c>POST /api/v1/approvals/{'{'}taskId{'}'}/resolve</c> - an Approver or Admin role claim.</summary>
     public const string CanResolveApproval = "CanResolveApproval";
+
+    /// <summary>
+    /// Required to call <c>GET /api/v1/connector-catalog</c> - any authenticated role (Operator,
+    /// Viewer, Approver, Admin). Kept as its own named policy, distinct from
+    /// <see cref="CanReadRun"/>, even though the current role set is identical - the catalog is a
+    /// different resource (Studio's node palette, not a run), so a future narrowing of either
+    /// policy's role set never accidentally couples to the other (OCP).
+    /// </summary>
+    public const string CanReadConnectorCatalog = "CanReadConnectorCatalog";
 }

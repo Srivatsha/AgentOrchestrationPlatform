@@ -1,0 +1,56 @@
+// File: tailwind.config.js
+// Maps Tailwind's theme keys onto the shared design-token custom properties defined in
+// frontend/design-tokens/tokens.css, exactly as that file's own README prescribes, and identical
+// to frontend/console/tailwind.config.js -- Console and Studio read as one product, so this file
+// deliberately mirrors that one rather than inventing its own value set. This file does not
+// define a single literal color/size value itself -- every value here is a `var(...)` reference
+// into the one token source both apps share, so a theme change (light/dark, or a future rebrand)
+// happens by editing tokens.css once, never by editing this file or any component.
+
+/** @type {import('tailwindcss').Config} */
+export default {
+  content: ['./index.html', './src/**/*.{ts,tsx}'],
+  theme: {
+    extend: {
+      colors: {
+        bg: 'var(--color-bg)',
+        surface: 'var(--color-surface)',
+        'surface-2': 'var(--color-surface-2)',
+        'surface-raised': 'var(--color-surface-raised)',
+        ink: 'var(--color-ink)',
+        'ink-soft': 'var(--color-ink-soft)',
+        'ink-muted': 'var(--color-ink-muted)',
+        line: 'var(--color-line)',
+        border: 'var(--color-border)',
+        accent: 'var(--color-accent)',
+        'accent-ink': 'var(--color-accent-ink)',
+        'accent-tint': 'var(--color-accent-tint)',
+        success: 'var(--color-success)',
+        'success-tint': 'var(--color-success-tint)',
+        danger: 'var(--color-danger)',
+        'danger-tint': 'var(--color-danger-tint)',
+        warning: 'var(--color-warning)',
+        'warning-tint': 'var(--color-warning-tint)',
+      },
+      fontFamily: {
+        sans: ['var(--font-body)'],
+        display: ['var(--font-display)'],
+        mono: ['var(--font-mono)'],
+      },
+      fontSize: {
+        xs: 'var(--text-xs)',
+        sm: 'var(--text-sm)',
+        base: 'var(--text-base)',
+        lg: 'var(--text-lg)',
+        xl: 'var(--text-xl)',
+        '2xl': 'var(--text-2xl)',
+      },
+      borderRadius: {
+        sm: 'var(--radius-sm)',
+        md: 'var(--radius-md)',
+        lg: 'var(--radius-lg)',
+      },
+    },
+  },
+  plugins: [],
+};

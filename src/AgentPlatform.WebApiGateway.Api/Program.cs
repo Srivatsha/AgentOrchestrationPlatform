@@ -4,8 +4,8 @@
 // authentication against this component's own dev-only token issuer (see Auth/JwtOptions.cs's
 // file header for the full placeholder-pending-a-real-IdP account), claims-based policy
 // authorization, the real Multi-Tenancy tenant-resolution pipeline, this component's own services
-// (via AddWebApiGatewayCore), health checks against real dependencies, and OpenAPI. No business
-// logic belongs here.
+// (via AddWebApiGatewayCore), health checks against real dependencies, named-origin CORS for the
+// Console/Studio browser SPAs, and OpenAPI. No business logic belongs here.
 
 using System.Text;
 using AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection;
@@ -109,7 +109,24 @@ builder.Services
 builder.Services.AddAuthorizationBuilder()
     .AddPolicy(AuthorizationPolicyNames.CanStartRun, p => p.RequireClaim("role", PlatformRoles.Operator, PlatformRoles.Admin))
     .AddPolicy(AuthorizationPolicyNames.CanReadRun, p => p.RequireClaim("role", PlatformRoles.Operator, PlatformRoles.Viewer, PlatformRoles.Approver, PlatformRoles.Admin))
-    .AddPolicy(AuthorizationPolicyNames.CanResolveApproval, p => p.RequireClaim("role", PlatformRoles.Approver, PlatformRoles.Admin));
+    .AddPolicy(AuthorizationPolicyNames.CanResolveApproval, p => p.RequireClaim("role", PlatformRoles.Approver, PlatformRoles.Admin))
+    .AddPolicy(AuthorizationPolicyNames.CanReadConnectorCatalog, p => p.RequireClaim("role", PlatformRoles.Operator, PlatformRoles.Viewer, PlatformRoles.Approver, PlatformRoles.Admin));
+
+// --- CORS: Console and Studio are both browser SPAs served from a different origin than this
+// Api (Vite dev servers on their own localhost ports; a real deployment would serve them from a
+// CDN/static host origin too). Named, explicit origins only - never AllowAnyOrigin, which would
+// defeat the bearer-token model's own protection. build-agent-studio-ui's dispatch brief is the
+// first chunk to actually need this Gateway called from a running browser session (Studio's
+// connector-catalog palette fetch); build-console-ui will read from the same allowlist as its own
+// dev server origin lands on a port, per that chunk's own future wiring.
+const string BrowserClientsCorsPolicy = "BrowserClients";
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy(BrowserClientsCorsPolicy, policy => policy
+        .WithOrigins("http://localhost:5173", "http://localhost:4173", "http://localhost:5174")
+        .AllowAnyHeader()
+        .AllowAnyMethod());
+});
 
 // --- Input validation (OWASP A03/§3 Security checklist).
 builder.Services.AddScoped<IValidator<StartRunHttpRequest>, StartRunHttpRequestValidator>();
@@ -158,6 +175,10 @@ if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger
     app.UseSwagger();
     app.UseSwaggerUI();
 }
+
+// CORS must run before authentication/authorization so a preflight OPTIONS request (sent with no
+// Authorization header) is answered correctly rather than rejected by the auth pipeline.
+app.UseCors(BrowserClientsCorsPolicy);
 
 app.UseAuthentication();
 

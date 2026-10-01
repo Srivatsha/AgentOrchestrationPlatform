@@ -6,6 +6,8 @@
 // every port this component defines to its concrete implementation - Program.cs stays a short,
 // declarative list of calls.
 
+using AgentPlatform.AgentToolkit.Application.Interfaces;
+using AgentPlatform.AgentToolkit.Infrastructure.Persistence;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection;
 using AgentPlatform.MultiTenancy.Infrastructure.Persistence;
@@ -67,6 +69,17 @@ public static class WebApiGatewayServiceCollectionExtensions
     /// 7. Register the two real-dependency health checks (DatabaseHealthCheck,
     ///    RegistryReachabilityHealthCheck) here, not in Program.cs, so the latter can reuse the
     ///    already-validated connectionString directly instead of re-deriving it.
+    /// 8. Register the Agent Toolkit's real AgentToolkitDbContext + IConnectorCatalogStore, for
+    ///    GET /api/v1/connector-catalog (build-agent-studio-ui's dispatch brief, Architect
+    ///    decision (3)) - deliberately NOT the Toolkit's own AddAgentToolkit(configuration)
+    ///    extension, which additionally wires the real/simulated HttpApiConnector, their Polly
+    ///    retry/circuit-breaker policies, and an outbound-SSRF-checked HttpClient: machinery this
+    ///    read-only catalog endpoint has no use for and that would saddle this Gateway process
+    ///    with an unrelated "AgentToolkit" configuration section and outbound HTTP surface it
+    ///    otherwise has no reason to own. Registering just the DbContext and the real
+    ///    EfConnectorCatalogStore against it is the same "reference the real class directly,
+    ///    never re-implement its query" discipline as EfPromotedWorkflowVersionResolver above -
+    ///    it is the Toolkit's own, unmodified DbContext/store pair, not a second EF model.
     /// </remarks>
     public static IServiceCollection AddWebApiGatewayCore(this IServiceCollection services, IConfiguration configuration)
     {
@@ -135,6 +148,10 @@ public static class WebApiGatewayServiceCollectionExtensions
 
         services.AddScoped<IWorkflowRunService, WorkflowRunService>();
         services.AddScoped<IApprovalTaskService, UnavailableApprovalTaskService>();
+
+        // Step 8 - see this method's own remarks for why the full AddAgentToolkit() is not used.
+        services.AddDbContext<AgentToolkitDbContext>(options => options.UseSqlServer(connectionString));
+        services.AddScoped<IConnectorCatalogStore, EfConnectorCatalogStore>();
 
         // Health checks against real dependencies, not just process liveness (§3 Deliverables).
         // Registered here, not in Program.cs, so RegistryReachabilityHealthCheck can take the

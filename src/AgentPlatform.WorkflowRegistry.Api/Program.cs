@@ -23,7 +23,27 @@ var tenancyConnectionString = builder.Configuration.GetConnectionString("Tenancy
 builder.Services.AddMultiTenancy(tenancyConnectionString);
 builder.Services.AddWorkflowRegistry(builder.Configuration);
 
+// --- CORS (Architect decision (4), recorded at build-agent-studio-ui's revision cycle 1):
+// Studio is a browser SPA calling this Api's own save-draft endpoint directly (HttpWorkflowPublishClient
+// in frontend/studio) from a different origin (its Vite dev server), so without a CORS policy the
+// browser blocks the publish request before it is ever sent. Mirrors
+// AgentPlatform.WebApiGateway.Api/Program.cs's own BrowserClientsCorsPolicy exactly: named, explicit
+// origins only, never AllowAnyOrigin, which would defeat the bearer-token model's own protection.
+const string BrowserClientsCorsPolicy = "BrowserClients";
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy(BrowserClientsCorsPolicy, policy => policy
+        .WithOrigins("http://localhost:5173", "http://localhost:4173", "http://localhost:5174")
+        .AllowAnyHeader()
+        .AllowAnyMethod());
+});
+
 var app = builder.Build();
+
+// CORS must run before tenant resolution (and any future authentication) so a preflight OPTIONS
+// request (sent with no Authorization header) is answered correctly rather than rejected by that
+// pipeline - same ordering rationale as the Gateway's own Program.cs.
+app.UseCors(BrowserClientsCorsPolicy);
 
 // Tenant resolution applies to every route EXCEPT the webhook trigger endpoint: a webhook caller
 // authenticates via the trigger's own shared secret (see WebhookEndpoints.cs's header), never a
