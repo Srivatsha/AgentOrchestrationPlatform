@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-09-19T23:45:00Z",
+  "lastUpdated": "2026-09-30T00:00:00Z",
   "chunks": [
     { "id": "build-walking-skeleton", "tier": "0", "status": "Completed", "assignedAgent": "Doctor Strange" },
     { "id": "build-data-model-migrations", "tier": "1", "status": "Completed", "assignedAgent": "Shuri" },
@@ -14,7 +14,7 @@
     { "id": "build-agent-harness", "tier": "2", "status": "Completed", "assignedAgent": "Rocket" },
     { "id": "build-agent-runtime", "tier": "2", "status": "Completed", "assignedAgent": "Thor" },
     { "id": "build-web-api-gateway", "tier": "2", "status": "Completed", "assignedAgent": "Mister Fantastic" },
-    { "id": "build-agent-runner-executor", "tier": "2.5", "status": "Not started", "assignedAgent": null },
+    { "id": "build-agent-runner-executor", "tier": "2.5", "status": "In Progress", "assignedAgent": "Iron Man" },
     { "id": "build-console-ui", "tier": "3", "status": "Not started", "assignedAgent": null },
     { "id": "build-agent-studio-ui", "tier": "3", "status": "Not started", "assignedAgent": null },
     { "id": "build-agent-dashboard", "tier": "Utility", "status": "Completed", "assignedAgent": "Spider-Man" }
@@ -251,6 +251,38 @@
       "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-09-20T00:25:00Z"
+    },
+    {
+      "name": "Miles Morales",
+      "type": "architect",
+      "chunk": "build-agent-runner-executor",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-09-28T10:12:00Z"
+    },
+    {
+      "name": "Iron Man",
+      "type": "middleware-api-agent",
+      "chunk": "build-agent-runner-executor",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-09-28T10:12:00Z"
+    },
+    {
+      "name": "Gamora",
+      "type": "data-engineer-agent",
+      "chunk": "build-agent-runner-executor",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-09-30T00:00:00Z"
+    },
+    {
+      "name": "Nebula",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-agent-runner-executor",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-09-30T00:00:00Z"
     }
   ]
 }
