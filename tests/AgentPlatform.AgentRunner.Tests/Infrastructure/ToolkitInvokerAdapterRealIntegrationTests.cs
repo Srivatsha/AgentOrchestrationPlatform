@@ -1,0 +1,65 @@
+// File: ToolkitInvokerAdapterRealIntegrationTests.cs
+// Real end-to-end proof for ToolkitInvokerAdapter (the Agent Harness's IToolInvoker port, adapted
+// onto the real Agent Toolkit/Runtime/Credential-Broker pipeline) - that file's own header claims
+// this coverage; this is where it is actually delivered, the same real-Credential-Broker-process +
+// real-public-HTTP-target pattern ToolkitActionNodeExecutorRealIntegrationTests.cs already
+// establishes. SCOPE NOTE (same as that adapter's own header): the sample workflow's own Harness
+// nodes never produce a mid-turn tool call (FakeLlmProviderClient never returns one), so this
+// adapter is never exercised via the sample workflow path itself - this test is this chunk's own
+// deliberate, direct proof that the adapter works for real regardless.
+namespace AgentPlatform.AgentRunner.Tests.Infrastructure;
+
+using AgentPlatform.AgentHarness.Application.Interfaces;
+using AgentPlatform.AgentHarness.Application.Models;
+using AgentPlatform.AgentRunner.Tests.TestSupport;
+using Microsoft.Extensions.DependencyInjection;
+
+using Xunit;
+
+/// <summary>Exercises the real <see cref="ToolkitInvokerAdapter"/> against the real Credential Broker + Agent Toolkit pipeline, over a real public HTTP target.</summary>
+[Collection(CredentialBrokerCollection.Name)]
+public sealed class ToolkitInvokerAdapterRealIntegrationTests
+{
+    private readonly CredentialBrokerProcessFixture _credentialBroker;
+
+    public ToolkitInvokerAdapterRealIntegrationTests(CredentialBrokerProcessFixture credentialBroker)
+    {
+        _credentialBroker = credentialBroker;
+    }
+
+    /// <summary>A real tool call through the real Toolkit/Runtime/Credential-Broker pipeline, dispatched exactly the way a Harness tool-call loop would, succeeds against a real public HTTP target.</summary>
+    [Fact]
+    public async Task InvokeAsync_RealPipeline_SucceedsAgainstRealHttpTarget()
+    {
+        await using var connection = await SqlTestSupport.OpenConnectionAsync();
+        var tenantId = await SqlTestSupport.SeedTenantAsync(connection, $"agentrunner-it-{Guid.NewGuid():N}");
+        await SqlTestSupport.SeedTenantQuotaAsync(connection, tenantId);
+        var graphJson = SqlTestSupport.BuildGraphDocumentJson(
+            "Start",
+            new[] { new SqlTestSupport.GraphNodeSeed("Start", "harness.turn", new Dictionary<string, string>()) },
+            Array.Empty<SqlTestSupport.GraphEdgeSeed>());
+        var workflowVersionId = await SqlTestSupport.SeedWorkflowVersionAsync(connection, tenantId, $"agentrunner-it-workflow-{Guid.NewGuid():N}", graphJson);
+        await SqlTestSupport.SeedCredentialScopeDeclarationAsync(connection, workflowVersionId, "HttpApi", "invoke");
+        var runId = Guid.NewGuid();
+        await SqlTestSupport.SeedRunHistoryAsync(connection, runId, tenantId, workflowVersionId);
+
+        var configuration = AgentRunnerTestHostFactory.BuildConfiguration(
+            taskHubName: $"agentrunner-it-{Guid.NewGuid():N}",
+            credentialBrokerBaseAddress: _credentialBroker.BaseAddress,
+            approvalsHitlBaseAddress: "http://localhost:1");
+        var provider = AgentRunnerTestHostFactory.BuildServiceProvider(configuration);
+        var sut = provider.GetRequiredService<IToolInvoker>();
+
+        var request = new ToolInvocationRequest(
+            RunId: runId,
+            ToolCallId: "call-1",
+            ToolName: "HttpApi",
+            ArgumentsJson: """{"method":"GET","url":"https://api.github.com/zen"}""");
+
+        var result = await sut.InvokeAsync(request, CancellationToken.None);
+
+        Assert.True(result.Succeeded, $"Expected success but got ErrorKind={result.ErrorKind}");
+        Assert.Equal("call-1", result.ToolCallId);
+        Assert.Contains("\"statusCode\":200", result.ResultJson);
+    }
+}
