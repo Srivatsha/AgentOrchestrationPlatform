@@ -1,0 +1,39 @@
+/**
+ * File: main.tsx
+ * App entry point. Imports the shared token stylesheet before any component styles (per
+ * `tokens.css`'s README), then conditionally starts the MSW mock worker -- gated behind
+ * `VITE_USE_MOCKS`, off by default, never started in a real/production build -- before rendering
+ * the app, so the two mocked routes (`GET /api/v1/runs`, `GET /api/v1/approvals`) are intercepted
+ * from the very first request rather than racing the app's own initial fetches.
+ */
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import './index.css';
+import App from './App.tsx';
+
+/**
+ * Starts the MSW mock worker when explicitly opted into via `VITE_USE_MOCKS=true`.
+ * @returns A promise that resolves once the worker is ready (or immediately, if mocks are off).
+ * @remarks
+ * Steps:
+ * 1. Read `VITE_USE_MOCKS` from Vite's env -- defaults to off, so a real run never mocks anything.
+ * 2. Dynamically import the browser worker only when needed, so it never ships in a build where
+ *    mocking is disabled.
+ * 3. Start it in `onUnhandledRequest: 'bypass'` mode -- every route this app doesn't explicitly
+ *    mock (dev-auth, run detail, approval resolve) passes straight through to the real gateway.
+ */
+async function enableMocksIfConfigured(): Promise<void> {
+  if (import.meta.env.VITE_USE_MOCKS !== 'true') {
+    return;
+  }
+  const { mockWorker } = await import('./api/mocks/browser');
+  await mockWorker.start({ onUnhandledRequest: 'bypass' });
+}
+
+enableMocksIfConfigured().then(() => {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+});

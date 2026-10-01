@@ -1,0 +1,84 @@
+/**
+ * File: errors.ts
+ * The one error type every client interface throws on a non-2xx response, so callers (hooks,
+ * components) can branch on `status`/`kind` instead of parsing a raw `Response` themselves.
+ */
+
+/** Coarse classification layered on top of the raw HTTP status, used for UI branching. */
+export type ApiErrorKind =
+  | 'already-resolved' // 409 on approval resolve -- an expected race, not a failure
+  | 'service-unavailable' // 503 -- a real backing service isn't wired up yet
+  | 'not-found' // 404
+  | 'forbidden' // 403 -- a server-side RBAC denial (the UI guard is advisory only)
+  | 'unauthenticated' // 401
+  | 'validation' // 400 / 422
+  | 'network' // fetch itself failed (offline, DNS, CORS, etc.)
+  | 'unknown';
+
+/**
+ * Thrown by every `IWorkflowRunReadClient`/`IApprovalClient` implementation on failure. Carries
+ * enough structure that a component can render "already handled" for a 409 without the client
+ * layer leaking a raw `Response` or exception message into UI code.
+ */
+export class ApiError extends Error {
+  public readonly status: number | null;
+  public readonly kind: ApiErrorKind;
+
+  /**
+   * Builds a typed API error from an HTTP response (or a network-level failure).
+   * @param message Human-readable message, safe to show directly in an error state.
+   * @param status The HTTP status code, or `null` if the request never reached the server.
+   * @param kind The coarse classification used for UI branching.
+   */
+  constructor(message: string, status: number | null, kind: ApiErrorKind) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.kind = kind;
+  }
+
+  /**
+   * Classifies a `Response` into an `ApiError`, reading the ProblemDetails `title` the gateway's
+   * `Problem(...)` helper always populates when present.
+   * @param response The failed response (status outside 200-299).
+   * @returns A constructed `ApiError` describing it.
+   * @remarks
+   * Steps:
+   * 1. Attempt to parse a ProblemDetails JSON body for a human-readable `title`.
+   * 2. Map the status code to an `ApiErrorKind` the UI already knows how to render.
+   * 3. Fall back to the response's status text if no ProblemDetails body is present.
+   */
+  static async fromResponse(response: Response): Promise<ApiError> {
+    let title: string | null = null;
+    try {
+      const body = (await response.clone().json()) as { title?: string };
+      title = body?.title ?? null;
+    } catch {
+      // Not a JSON/ProblemDetails body -- fall through to the generic message below.
+    }
+
+    const kind = ApiError.kindForStatus(response.status);
+    return new ApiError(title ?? response.statusText ?? `Request failed (${response.status})`, response.status, kind);
+  }
+
+  /** Maps a raw HTTP status to the coarse `ApiErrorKind` the UI branches on. */
+  private static kindForStatus(status: number): ApiErrorKind {
+    switch (status) {
+      case 401:
+        return 'unauthenticated';
+      case 403:
+        return 'forbidden';
+      case 404:
+        return 'not-found';
+      case 409:
+        return 'already-resolved';
+      case 503:
+        return 'service-unavailable';
+      case 400:
+      case 422:
+        return 'validation';
+      default:
+        return 'unknown';
+    }
+  }
+}

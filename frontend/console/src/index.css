@@ -1,0 +1,51 @@
+/*
+  File: index.css
+  App entry stylesheet. Imports the one shared token source (frontend/design-tokens/tokens.css)
+  before Tailwind's own layers, per that file's README ("Import tokens.css once at the app's
+  entry point, before any component styles"), then the three Tailwind layers. No literal color/
+  spacing/font value belongs in this file or any component file -- everything flows from the
+  imported custom properties via tailwind.config.js.
+*/
+@import '../../design-tokens/tokens.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    @apply bg-bg text-ink;
+    color-scheme: light dark;
+  }
+
+  body {
+    @apply font-sans text-base m-0;
+  }
+
+  /* Visible focus ring for every keyboard-focusable element -- an enterprise ops console is
+     operated by people who tab through it all day, not a marketing page where focus rings are
+     an afterthought. */
+  :focus-visible {
+    @apply outline-none ring-2 ring-accent ring-offset-2 ring-offset-bg;
+  }
+}
+
+@layer components {
+  /* Scannable data table, shared by the run list and the approval inbox -- dense rows, not a
+     card grid, per the enterprise data-density bar. */
+  .data-table {
+    @apply w-full border-collapse text-sm;
+  }
+
+  .data-table th {
+    @apply text-left font-medium text-ink-soft uppercase tracking-wide text-xs px-3 py-2 border-b border-line sticky top-0 bg-surface;
+  }
+
+  .data-table td {
+    @apply px-3 py-2 border-b border-line align-middle;
+  }
+
+  .data-table tbody tr:hover {
+    @apply bg-surface-2;
+  }
+}
