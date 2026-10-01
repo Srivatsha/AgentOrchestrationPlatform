@@ -1,0 +1,135 @@
+/*
+  File: tokens.css
+  The single, fixed design-token source for both Console and Studio
+  (build-console-ui, build-agent-studio-ui). Neither app invents its own
+  palette/type scale/spacing — both Tailwind configs extend their theme
+  from these CSS custom properties, the same way the two apps otherwise
+  share nothing but must still read as one product.
+
+  Why this file exists before either app does: Tier 2.5 shipped two
+  independently-defined, incompatible ISessionHandle interfaces because
+  two chunks built in parallel had no single source to converge on. This
+  file is that single source for the one seam Console/Studio would
+  otherwise hit the same way (a shared look two parallel chunks would
+  each have to invent).
+
+  Usage: in each app's tailwind.config.js, map Tailwind's theme keys to
+  these custom properties (e.g. colors: { bg: 'var(--color-bg)', ... }),
+  and import this file once at the app's root (before any component
+  styles). Do not hardcode a hex value in a component — add a token here
+  first if one is missing, then reference it.
+
+  Three states, not two: an explicit light/dark choice stamps
+  data-theme="light"/"dark" on <html>; the default "system" setting
+  stamps neither, so :root and the prefers-color-scheme query below are
+  what most viewers actually see.
+*/
+
+:root {
+  /* Surfaces */
+  --color-bg: #F4F6F8;
+  --color-surface: #FFFFFF;
+  --color-surface-2: #E8EDF1;
+  --color-surface-raised: #FFFFFF;
+
+  /* Text */
+  --color-ink: #16202B;
+  --color-ink-soft: #57677A;
+  --color-ink-muted: #8295A6;
+
+  /* Structure */
+  --color-line: #D7E0E7;
+  --color-border: #C7D2DA;
+
+  /* Brand accent — a confident, slightly teal-shifted blue, deliberately
+     not Tailwind's default blue-600, so the product doesn't read as
+     templated */
+  --color-accent: #2563A6;
+  --color-accent-ink: #FFFFFF;
+  --color-accent-tint: #DCEAF6;
+
+  /* Semantic status — separate from the brand accent; used for run/task
+     state, never for decoration. Maps directly onto the run-state
+     machine in platform-flow-atlas.html and the ref.RunStatusCodes /
+     ref.ApprovalStatusCodes tables: Completed/Approved -> success,
+     Failed/Rejected -> danger, Running/In Progress -> accent,
+     Paused/Retrying -> warning, Not Started/Cancelled -> neutral (ink-muted) */
+  --color-success: #1E7F4F;
+  --color-success-tint: #DCF1E6;
+  --color-danger: #B3261E;
+  --color-danger-tint: #F6DCDA;
+  --color-warning: #92600E;
+  --color-warning-tint: #F6EADC;
+
+  /* Typography — Segoe UI / Cascadia Code, matching every planning
+     document in this repo, so the product and its own documentation
+     read as one platform, not two */
+  --font-body: "Segoe UI", -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, "SFMono-Regular", ui-monospace, monospace;
+
+  /* Type scale (rem) */
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.9375rem;
+  --text-lg: 1.0625rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.625rem;
+
+  /* Spacing/radius */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --color-bg: #11151B;
+    --color-surface: #1A2028;
+    --color-surface-2: #212832;
+    --color-surface-raised: #232B35;
+
+    --color-ink: #E8ECF0;
+    --color-ink-soft: #9AA7B4;
+    --color-ink-muted: #6C7A88;
+
+    --color-line: #303A45;
+    --color-border: #3A4652;
+
+    --color-accent: #6FB3E0;
+    --color-accent-ink: #0B1E27;
+    --color-accent-tint: #1E3540;
+
+    --color-success: #4FBF86;
+    --color-success-tint: #163327;
+    --color-danger: #E2746C;
+    --color-danger-tint: #3A1F1D;
+    --color-warning: #D9A54B;
+    --color-warning-tint: #332818;
+  }
+}
+
+:root[data-theme="dark"] {
+  --color-bg: #11151B;
+  --color-surface: #1A2028;
+  --color-surface-2: #212832;
+  --color-surface-raised: #232B35;
+
+  --color-ink: #E8ECF0;
+  --color-ink-soft: #9AA7B4;
+  --color-ink-muted: #6C7A88;
+
+  --color-line: #303A45;
+  --color-border: #3A4652;
+
+  --color-accent: #6FB3E0;
+  --color-accent-ink: #0B1E27;
+  --color-accent-tint: #1E3540;
+
+  --color-success: #4FBF86;
+  --color-success-tint: #163327;
+  --color-danger: #E2746C;
+  --color-danger-tint: #3A1F1D;
+  --color-warning: #D9A54B;
+  --color-warning-tint: #332818;
+}
