@@ -82,6 +82,15 @@ public sealed class TestOrchestrationContext : OrchestrationContext
 /// </summary>
 public sealed class WorkflowOrchestrationExternalEventTests
 {
+    /// <summary>
+    /// Builds a <see cref="WorkflowOrchestration"/> suitable for exercising <c>OnEvent</c> and
+    /// <c>WaitForExternalEventAsync</c> directly, with a null <see cref="IGraphInterpreter"/> since
+    /// those two members never call it.
+    /// </summary>
+    /// <param name="logger">
+    /// Out parameter receiving the <see cref="CapturingLogger{T}"/> created for this SUT, so callers
+    /// can assert on logged entries (e.g. the buffered-event diagnostic) after exercising the SUT.
+    /// </param>
     private static WorkflowOrchestration CreateSut(out CapturingLogger<WorkflowOrchestration> logger)
     {
         logger = new CapturingLogger<WorkflowOrchestration>();
