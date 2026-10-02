@@ -1344,7 +1344,13 @@ queue itself has no graph, no nodes, and no DTF orchestration behind it.
   item) is separate from `IQueueMaintenanceService` (the abandoned-item sweep) — three different
   callers (a workflow node, an external worker, a background job) each depend on exactly one.
 - **OCP** — a new claim strategy (priority-weighted vs. strict FIFO) implements `IQueueClaimStrategy`
-  and is selected per queue at creation time, without touching `IQueueConsumer`'s contract.
+  without touching `IQueueConsumer`'s contract. **Corrected 2026-10-02** (`build-queues-service`
+  pre-start, Architect Nightcrawler): `queues.WorkQueues` has no column to persist a per-queue
+  strategy choice, and `IX_QueueItems_Claimable` supports only priority-then-`CreatedAt` ordering —
+  the data model doesn't yet support "selected per queue at creation time." One
+  `IQueueClaimStrategy` implementation (priority, then `CreatedAt`) applies platform-wide for now;
+  the seam exists so a second implementation and a per-queue selector column can be added later
+  without touching `IQueueConsumer`, not so one is expected at first build.
 - **LSP** — every `IQueueClaimStrategy` returns the same `QueueItem?` shape (null meaning "nothing
   claimable right now," never an exception for the empty-queue case).
 - **ISP** — `IQueueConsumer.ClaimNextAsync`/`CompleteAsync`/`FailAsync` is the entire surface a
@@ -1384,8 +1390,18 @@ public interface IQueueConsumer
     ///    reasoning already proven in IApprovalTaskService.ResolveAsync.
     /// 2. Stamp ProcessedByConsumerId and StartedAt atomically with the
     ///    claim, in the same statement.
+    /// 3. queues.QueueItems carries no TenantId of its own (§5.1's 3NF
+    ///    argument — it would be functionally dependent on QueueId,
+    ///    duplicating a value reachable through the parent row). Because
+    ///    this UPDATE is necessarily raw SQL (no ORM can express an
+    ///    UPDATE...TOP(1)...ORDER BY...OUTPUT in one statement), it
+    ///    bypasses the Multi-Tenancy library's EF query filters entirely
+    ///    — the WHERE clause must itself join queues.WorkQueues and
+    ///    require WorkQueues.TenantId = the caller's tenant, the same
+    ///    through-the-tenant-filtered-parent pattern build-approvals-hitl
+    ///    already proved for hitl.ApprovalTasks (EfApprovalTaskStore).
     /// </remarks>
-    Task<QueueItem?> ClaimNextAsync(Guid queueId, Guid consumerId);
+    Task<QueueItem?> ClaimNextAsync(Guid queueId, Guid consumerId, Guid tenantId);
 
     /// <remarks>Conditional update WHERE Status = 'InProgress' AND
     /// ProcessedByConsumerId = @consumerId — a consumer can only complete
@@ -1416,16 +1432,30 @@ public interface IQueueMaintenanceService
 - [ ] `ClaimNextAsync` is a single atomic statement — no implementation may read candidate rows
       then issue a separate UPDATE
 - [ ] `MaxRetries` is enforced in `FailAsync` itself, not left to the caller to check and re-add manually
-- [ ] Queue and item rows carry an optional `ProjectId` (§15) in addition to mandatory `TenantId`
+- [ ] `queues.WorkQueues` carries `TenantId` (mandatory) and `ProjectId` (§15, optional); `queues.QueueItems`
+      carries neither directly — correct per §5.1's 3NF argument, not an omission; every item-level
+      query reaches tenant/project scope through its parent `WorkQueues` row, never a cached copy
+- [ ] New migration script (schema + both tables + the filtered unique index + `ref.QueueItemStatusCodes`
+      seed + `app_role` grant) is this chunk's own deliverable — it is not created by any other chunk
 
 **Security**
 - [ ] A consumer can only complete/fail the specific item it holds the current claim on — enforced
       by the conditional update's `ProcessedByConsumerId` predicate, not by trusting the caller's
       self-reported item id alone
+- [ ] `ClaimNextAsync`'s raw-SQL UPDATE joins `queues.WorkQueues` and requires its `TenantId` match
+      the caller's — this is the one write path in this chunk that bypasses the Multi-Tenancy
+      library's EF query filters by necessity, so the tenant check must be written into the SQL
+      itself, not assumed from a filter that doesn't apply here
+- [ ] `IQueueWriter`/`IQueueConsumer` mutations require `queues.manage`, checked through
+      `IPermissionChecker` (§18) — code against that interface's signature now; do not block
+      starting on that sibling chunk's own completion
 
 **Testing**
 - [ ] Concurrency test: N consumers racing `ClaimNextAsync` against a queue with fewer than N items
       — every item claimed exactly once, zero double-claims
+- [ ] Cross-tenant test: tenant B's `ClaimNextAsync` call against tenant A's queue id claims nothing
+      — proven by assertion, the identical isolation proof `build-approvals-hitl` already gave for
+      `hitl.ApprovalTasks`
 - [ ] `IQueueMaintenanceService` tested with a fake clock, not real elapsed time, mirroring the SLA
       monitor's own test discipline
 - [ ] Idempotent-add test: two `AddItemAsync` calls with the same `Reference` return the same `ItemId`
@@ -1440,9 +1470,23 @@ Typed, named configuration values a workflow or UI can look up by name — UiPat
 scoped to a tenant and optionally a project, with project-level values overriding tenant-level
 defaults of the same name. Non-secret types (`Text`/`Integer`/`Bool`/`Json`) are owned and stored
 here directly. The `Credential` type is a pointer only: this service never stores, returns, or
-logs a secret value itself — it stores a `CredentialScope` name and delegates every actual
-retrieval to the existing Credential Broker (§11), preserving that component's sole-secrets-store
-role rather than standing up a second one.
+logs a secret value itself — it stores the `(TargetType, ScopeName)` pair the real
+`CredentialScope` value object (§11) requires and delegates every actual retrieval to the
+existing Credential Broker, preserving that component's sole-secrets-store role rather than
+standing up a second one.
+
+**Corrected 2026-10-02** (found during `build-assets-service` pre-start review, Architect Moon
+Knight): the Broker's shipped `CredentialScope` is a required `(TargetType, ScopeName)` pair, not
+a single name — a one-string pointer cannot construct one. There is also no tenant-level "scope
+catalog" to validate a pointer against at write time: `registry.CredentialScopeDeclarations` is
+keyed per `(WorkflowVersionId, TargetType, ScopeName)`, so authorization is necessarily evaluated
+by the Broker's own `IPolicyEvaluator` at request time, against the *calling run's* workflow
+version — not something this service can or should pre-validate when an asset is created. This
+service depends on `ICredentialBroker` the same way Agent Runtime does: its own
+`ICredentialBrokerClient` + local mirror types over HTTP (never a direct in-process reference to
+the Broker's assembly, per §11's "never co-located" deployment rule) — architect.md 6a's
+real-implementation test is a real integration test against an actually-running Broker process
+through that client, the same proof Agent Runtime's own chunk already gave.
 
 ### SOLID application
 - **SRP** — `IAssetReader` (runtime lookup) is separate from `IAssetWriter` (management) — a
@@ -1481,9 +1525,13 @@ public interface IAssetReader
     Task<bool> GetBoolAsync(string name, Guid? projectId);
     Task<JsonDocument> GetJsonAsync(string name, Guid? projectId);
 
-    /// <remarks>Delegates entirely to ICredentialBroker.RequestAsync using
-    /// this asset's stored CredentialScope — this method itself never
-    /// touches a secret value, only resolves which scope to request.</remarks>
+    /// <remarks>Builds a CredentialScope from this asset's stored
+    /// (TargetType, ScopeName) pair and delegates entirely to
+    /// ICredentialBrokerClient.RequestAsync — this method itself never
+    /// touches a secret value, and never validates the pair against any
+    /// catalog of its own: whether the pair is actually authorized for
+    /// runId's workflow version is the Broker's own IPolicyEvaluator's
+    /// call to make, at request time, not this service's.</remarks>
     Task<CredentialLease> GetCredentialAsync(string name, Guid? projectId, Guid runId);
 }
 
@@ -1495,10 +1543,13 @@ public interface IAssetWriter
     Task UpsertBoolAsync(string name, Guid? projectId, bool value);
     Task UpsertJsonAsync(string name, Guid? projectId, JsonDocument value);
 
-    /// <remarks>Stores only the CredentialScope name — the secret itself
-    /// is never passed through this service; it must already exist as a
-    /// scope the Credential Broker recognizes.</remarks>
-    Task UpsertCredentialPointerAsync(string name, Guid? projectId, string credentialScope);
+    /// <remarks>Stores only the (TargetType, ScopeName) pair — the secret
+    /// itself is never passed through this service. No catalog check is
+    /// performed here (none exists to check against; see the Responsibility
+    /// section's 2026-10-02 correction) — an unauthorized pointer simply
+    /// Denies, fail-closed, the first time GetCredentialAsync is actually
+    /// called for a real run.</remarks>
+    Task UpsertCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName);
 
     Task DeleteAsync(string name, Guid? projectId);
 }
@@ -1510,22 +1561,29 @@ public interface IAssetWriter
 - [ ] Project-level-overrides-tenant-level lookup order is implemented once, inside `IAssetReader`,
       not re-derived per caller
 - [ ] `assets.Assets` has no column capable of holding a raw secret — the `Credential` type's only
-      value column is a scope-name string, enforced by the table shape itself, not application
-      discipline alone
+      value columns are the `TargetType`/`ScopeName` pair, enforced by the table shape itself, not
+      application discipline alone
+- [ ] New migration script (schema + `Assets` table + `ref.AssetTypeCodes` seed + `app_role` grant)
+      is this chunk's own deliverable — it is not created by any other chunk
 
 **Security**
 - [ ] `GetCredentialAsync`'s full call (asset lookup → Broker request) is audit-logged exactly once,
       by the Broker's own `IAuditLogger` (§11) — this service does not keep a second, parallel audit
       trail that could drift from it
-- [ ] `IAssetWriter` mutations require `assets.manage` (§18), re-checked server-side
+- [ ] `IAssetWriter` mutations require `assets.manage`, checked through `IPermissionChecker` (§18) —
+      code against that interface's signature now; do not block starting on that sibling chunk's own
+      completion
 
 **Testing**
 - [ ] Override test: a project-level `Text` asset shadows a tenant-level one of the same name; a
       different project without its own override still sees the tenant-level value
 - [ ] Type-mismatch test: calling `GetIntegerAsync` on a `Text`-typed asset throws
       `AssetTypeMismatchException`, never silently coerces
-- [ ] `GetCredentialAsync` is covered by a real integration test against the real `ICredentialBroker`
-      implementation, not only a fake — per the real-implementation-testing rule (architect.md 6a)
+- [ ] `GetCredentialAsync` is covered by a real integration test against the real Credential Broker
+      process through this chunk's own `ICredentialBrokerClient`, not only a fake substituted in
+      test setup — per the real-implementation-testing rule (architect.md 6a)
+- [ ] A real unauthorized-caller test confirms `IAssetWriter` mutations are rejected server-side
+      when the caller lacks `assets.manage`
 
 ---
 
@@ -1537,9 +1595,27 @@ service's authorization filter instead of each reimplementing its own role check
 `tenancy.Roles`/`tenancy.TenantUserRoles` tables already shipped in Tier 1 (§12's companion data
 model) by adding `tenancy.Permissions` and `tenancy.RolePermissions`: a role becomes a named,
 describable bundle of fine-grained permission codes — the product-facing term for this bundle is
-**persona** (Administrator, Project Owner, Developer, Approver, Viewer are the seeded defaults,
-matching the route-guard levels §1 already named before this service existed to enforce them for
-real).
+**persona**.
+
+**Corrected 2026-10-02** (found during `build-identity-access-service` pre-start review, Architect
+Cyclops, against the real `.\SRI`/`AgentPlatformDev` database): `tenancy.Roles` was already seeded
+in Tier 1 with four rows under a live `UQ_Roles_Name` constraint — `Viewer`, `Author`, `Approver`,
+`Admin` — with real assignments already against them (45 `Admin`, 13 `Approver` at review time,
+including the dev-seed user). The original draft of this section invented a five-name set
+(Administrator/Project Owner/Developer/Approver/Viewer) that both collides with that constraint
+and silently renames `Admin`, which `build-approvals-hitl` already depends on by that exact string
+(`ApprovalsHitlOptions.OverrideRoleName`/`EscalationRoleName` both default to the literal `"Admin"`).
+**The reconciled, binding persona set reuses the four existing role names as-is and adds exactly
+one new row:** `Admin`, `Author`, `Approver`, `Viewer` (unchanged, get `RolePermissions` rows
+attached to their existing `RoleId`s — never re-inserted, never renamed) plus **`Project Owner`**
+(new — the only plain `INSERT`, needed because project-scoped resource management has no
+pre-existing role). This is a zero-blast-radius reconciliation: no existing row changes identity,
+`build-approvals-hitl`'s defaults keep resolving correctly, and the 45 existing `Admin` assignments
+become meaningful the moment `RolePermissions` rows exist for that role. The **last-Administrator
+guard keys on the role literally named `Admin`** — not an invented "Administrator" string. (§1's
+own route-guard checklist already named `viewer`/`author`/`approver`/`admin` — four names; this
+service's contribution is enforcing them for real, plus the one new `Project Owner` persona for
+project-scoped management.)
 
 ### SOLID application
 - **SRP** — `IPersonaCatalog` (list personas and their permissions) is separate from
@@ -1601,9 +1677,10 @@ public interface IPersonaAssignmentService
 ### Checklist
 
 **Design & build**
-- [ ] Seeded default personas (Administrator, Project Owner, Developer, Approver, Viewer) ship as
-      `ref`-style seed data in the same migration pass that adds `tenancy.Permissions`/
-      `tenancy.RolePermissions`, matching the existing seed-data pattern for every other `ref.*` table
+- [ ] `tenancy.Permissions`/`tenancy.RolePermissions` created and seeded in the same migration pass;
+      `RolePermissions` rows attach to the existing `Admin`/`Author`/`Approver`/`Viewer` `RoleId`s
+      (looked up by `Name`, never re-inserted) plus one new `INSERT` for `Project Owner` — per the
+      2026-10-02 reconciliation above, not the originally-drafted five-name set
 - [ ] Every other service's `*.Api` project replaces any ad hoc role check with a call through
       `IPermissionChecker` — this is a revision item against any chunk found still checking roles
       its own way, logged the same as any other cross-chunk finding, not silently patched
@@ -1615,8 +1692,9 @@ public interface IPersonaAssignmentService
 - [ ] `AssignAsync`/`RevokeAsync` themselves require the caller to hold `personas.manage` —
       checked through `IPermissionChecker` itself, so persona management is self-hosting rather than
       exempt from its own model
-- [ ] A user can never revoke their own last Administrator persona in a tenant that would leave it
-      with zero Administrators — an explicit guard, not an accident of the generic revoke path
+- [ ] A user can never revoke the last `Admin`-persona assignment in a tenant that would leave it
+      with zero Admins — an explicit guard keyed on the literal role name `Admin`, not an accident
+      of the generic revoke path
 - [ ] No endpoint anywhere computes an authorization decision from a client-supplied role/persona
       claim without re-checking `IPermissionChecker` server-side — a JWT claim is a hint for the UI,
       never the authority (same principle §1 already states for publish/approve/promote)
@@ -1624,8 +1702,8 @@ public interface IPersonaAssignmentService
 **Testing**
 - [ ] Every seeded persona's permission set is asserted explicitly in a test, not just "it exists" —
       a regression that silently drops a permission from a persona must fail a test, not ship unnoticed
-- [ ] Last-Administrator guard is tested directly: revoking the sole Administrator in a tenant is
-      rejected; revoking one of two is allowed
+- [ ] Last-Admin guard is tested directly: revoking the sole `Admin`-persona assignment in a tenant
+      is rejected; revoking one of two is allowed
 - [ ] `IPermissionChecker` tested against a real `tenancy.RolePermissions` table via a real
       implementation, not only a fake substituted in test setup (architect.md 6a)
 

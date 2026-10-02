@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-10-02T16:31:14.341Z",
+  "lastUpdated": "2026-10-02T16:40:49.492Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -106,25 +106,25 @@
     {
       "id": "build-projects-service",
       "tier": "4",
-      "status": "Not started",
-      "assignedAgent": null
+      "status": "In Progress",
+      "assignedAgent": "Hulk"
     },
     {
       "id": "build-queues-service",
       "tier": "4",
-      "status": "Not started",
+      "status": "Blocked",
       "assignedAgent": null
     },
     {
       "id": "build-assets-service",
       "tier": "4",
-      "status": "Not started",
+      "status": "Blocked",
       "assignedAgent": null
     },
     {
       "id": "build-identity-access-service",
       "tier": "4",
-      "status": "Not started",
+      "status": "Blocked",
       "assignedAgent": null
     },
     {
@@ -141,6 +141,14 @@
     }
   ],
   "agents": [
+    {
+      "name": "Moon Knight",
+      "type": "architect",
+      "chunk": "build-assets-service",
+      "status": "Blocked - pre-start review found 4 brief/spec mismatches; no specialist spawned",
+      "presence": "Offline",
+      "startedAt": "2026-10-02T16:32:40.737Z"
+    },
     {
       "name": "Jarvis",
       "type": "manager",
@@ -420,6 +428,38 @@
       "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-10-01T12:21:00Z"
+    },
+    {
+      "name": "Nova",
+      "type": "architect",
+      "chunk": "build-projects-service",
+      "status": "In Progress - pre-start approved, specialist dispatched",
+      "presence": "Online",
+      "startedAt": "2026-10-02T16:35:00.174Z"
+    },
+    {
+      "name": "Hulk",
+      "type": "data-engineer-agent",
+      "chunk": "build-projects-service",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-10-02T16:35:00.174Z"
+    },
+    {
+      "name": "Cyclops",
+      "type": "architect",
+      "chunk": "build-identity-access-service",
+      "status": "Blocked - pre-start: spec §18/§4.1 persona seed conflicts with shipped tenancy.Roles seed; escalation logged, no specialist dispatched",
+      "presence": "Offline",
+      "startedAt": "2026-10-02T16:32:31Z"
+    },
+    {
+      "name": "Nightcrawler",
+      "type": "architect",
+      "chunk": "build-queues-service",
+      "status": "Blocked - pre-start review: data model §4.1 UQ_QueueItems_Queue_Reference is unimplementable as written (verified on real SQL Server); returned to Manager with 4 further brief corrections; no specialist dispatched. Registered first as Moon Knight 16:32:25Z, renamed after a concurrent-write name collision with the build-assets-service Architect that claimed the same name 15s later.",
+      "presence": "Offline",
+      "startedAt": "2026-10-02T16:32:25.182Z"
     }
   ]
 }

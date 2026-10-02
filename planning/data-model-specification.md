@@ -775,31 +775,49 @@ CREATE TABLE queues.QueueItems (
     DueDate                 DATETIME2 NULL,
     OutputData              NVARCHAR(MAX) NULL,
     ExceptionMessage        NVARCHAR(MAX) NULL,
-    CONSTRAINT UQ_QueueItems_Queue_Reference UNIQUE (QueueId, Reference),
     INDEX IX_QueueItems_Claimable (QueueId, StatusId, Priority, CreatedAt)
 );
 
+-- Corrected 2026-10-02 (build-queues-service pre-start, Architect Nightcrawler, verified
+-- empirically against the real .\SRI instance): SQL Server treats multiple NULLs as duplicates
+-- in a table-level UNIQUE constraint, so `UNIQUE (QueueId, Reference)` as a constraint would
+-- permit at most one reference-less item per queue ever — while AddItemAsync's Reference is
+-- optional and a null Reference is the ordinary, unlimited case. A filtered unique index (same
+-- idiom this file already uses at §4.4's `IX_ApprovalTasks_Pending`) is the fix: it only applies
+-- the constraint to rows where Reference is actually provided.
+CREATE UNIQUE INDEX UQ_QueueItems_Queue_Reference ON queues.QueueItems(QueueId, Reference) WHERE Reference IS NOT NULL;
+
 -- Owned by: Assets Service. Exactly one of TextValue/IntegerValue/BoolValue/JsonValue is non-null
--- per AssetTypeId; CredentialScope is non-null only when AssetTypeId = Credential. This table
--- never gains a column capable of holding a raw secret — see component spec §17's checklist.
+-- per AssetTypeId; CredentialTargetType/CredentialScopeName are both non-null, together, only
+-- when AssetTypeId = Credential. This table never gains a column capable of holding a raw secret
+-- — see component spec §17's checklist.
+--
+-- Corrected 2026-10-02 (build-assets-service pre-start, Architect Moon Knight): the Credential
+-- Broker's real CredentialScope value object is a required (TargetType, ScopeName) pair, not a
+-- single name (AgentPlatform.CredentialBroker.Domain.ValueObjects.CredentialScope.cs) — a single
+-- NVARCHAR column could not construct one. Two columns, not an encoded single string, so no
+-- parsing convention needs inventing at this high-blast-radius seam.
 CREATE TABLE assets.Assets (
-    AssetId          UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
-    TenantId         UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
-    ProjectId        UNIQUEIDENTIFIER NULL REFERENCES projects.Projects(ProjectId),
-    Name             NVARCHAR(200) NOT NULL,
-    AssetTypeId      TINYINT NOT NULL REFERENCES ref.AssetTypeCodes(AssetTypeId),
-    TextValue        NVARCHAR(MAX) NULL,
-    IntegerValue     BIGINT NULL,
-    BoolValue        BIT NULL,
-    JsonValue        NVARCHAR(MAX) NULL,
-    CredentialScope  NVARCHAR(200) NULL, -- pointer into the Credential Broker's own scope catalog
-    CreatedAt        DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
-    UpdatedAt        DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    AssetId                UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    TenantId               UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
+    ProjectId              UNIQUEIDENTIFIER NULL REFERENCES projects.Projects(ProjectId),
+    Name                   NVARCHAR(200) NOT NULL,
+    AssetTypeId            TINYINT NOT NULL REFERENCES ref.AssetTypeCodes(AssetTypeId),
+    TextValue              NVARCHAR(MAX) NULL,
+    IntegerValue           BIGINT NULL,
+    BoolValue              BIT NULL,
+    JsonValue              NVARCHAR(MAX) NULL,
+    CredentialTargetType   NVARCHAR(100) NULL, -- CredentialScope.TargetType; set together with ScopeName or not at all
+    CredentialScopeName    NVARCHAR(200) NULL, -- CredentialScope.ScopeName
+    CreatedAt              DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    UpdatedAt              DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
     CONSTRAINT UQ_Assets_Tenant_Project_Name UNIQUE (TenantId, ProjectId, Name)
 );
 
--- Owned by: Multi-Tenancy / Web API (same owner as tenancy.Roles already does). A Permission is
--- a fine-grained code; a persona (tenancy.Roles row) is a named bundle of them via RolePermissions.
+-- Owned by: Identity & Access Service (lives in the pre-existing tenancy schema alongside
+-- tenancy.Roles, which Multi-Tenancy still owns — this table's owning *service* is the newer
+-- chunk layered on top, per component spec §18). A Permission is a fine-grained code; a persona
+-- (tenancy.Roles row) is a named bundle of them via RolePermissions.
 CREATE TABLE tenancy.Permissions (
     PermissionId UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
     Code         NVARCHAR(100) NOT NULL,
@@ -815,11 +833,22 @@ CREATE TABLE tenancy.RolePermissions (
 
 **New `ref.*` seed tables** (same pattern as every other categorical column in §4): `ref.ProjectStatusCodes`
 (`Active`, `Archived`), `ref.QueueItemStatusCodes` (`New`, `InProgress`, `Successful`, `Failed`,
-`Abandoned`), `ref.AssetTypeCodes` (`Text`, `Integer`, `Bool`, `Json`, `Credential`). Default
-persona seed rows (`tenancy.Roles` + `tenancy.Permissions` + `tenancy.RolePermissions`:
-Administrator, Project Owner, Developer, Approver, Viewer, with permission codes such as
-`runs.view`, `runs.start`, `approvals.resolve`, `projects.manage`, `queues.manage`,
-`assets.manage`, `personas.manage`) ship in the same migration pass, per component spec §18's checklist.
+`Abandoned`), `ref.AssetTypeCodes` (`Text`, `Integer`, `Bool`, `Json`, `Credential`).
+
+**Persona seed data — corrected 2026-10-02** (found live against `.\SRI`/`AgentPlatformDev` during
+`build-identity-access-service` pre-start, Architect Cyclops): `tenancy.Roles` already carries four
+seeded rows from Tier 1's `0002_Tenancy.sql` under a live `UQ_Roles_Name` constraint — `Viewer`,
+`Author`, `Approver`, `Admin` — with 45 real `Admin` and 13 real `Approver` assignments already in
+place. The seed pass for `tenancy.Permissions`/`tenancy.RolePermissions` must **not** insert a
+competing five-name set (the original draft's `Administrator`/`Project Owner`/`Developer` would
+both collide with the unique constraint and orphan `build-approvals-hitl`'s `OverrideRoleName`/
+`EscalationRoleName`, which default to the literal string `"Admin"`). Instead: `RolePermissions`
+rows attach to the **existing** `Admin`/`Author`/`Approver`/`Viewer` `RoleId`s (looked up by
+`Name`, never re-inserted or renamed), and exactly **one** new role is `INSERT`ed —
+`Project Owner` — since project-scoped management has no pre-existing row to reuse. Permission
+codes: `runs.view`, `runs.start`, `approvals.resolve`, `projects.manage`, `queues.manage`,
+`assets.manage`, `personas.manage`, granted per role per component spec §18's reconciled table.
+Ships in the same migration pass, per §18's checklist.
 
 ---
 
