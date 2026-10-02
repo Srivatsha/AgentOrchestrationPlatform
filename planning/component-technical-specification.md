@@ -1307,9 +1307,11 @@ public interface IProjectMembershipService
 ### Checklist
 
 **Design & build**
-- [ ] `ProjectId` columns added to `registry.WorkflowDefinitions`, `queues.WorkQueues`, and
-      `assets.Assets` via additive, nullable-FK migrations only — no existing `Approved` chunk's
-      tables are dropped or recreated, per the data model's append-only migration discipline
+- [ ] `registry.WorkflowDefinitions` — an existing, `Approved` table — gains `ProjectId` via an
+      additive, nullable-FK `ALTER TABLE ... ADD` only, never a drop/recreate. `queues.WorkQueues`
+      and `assets.Assets` carry `ProjectId` inline from their own brand-new `CREATE TABLE`
+      statements (owned by `build-queues-service`/`build-assets-service` respectively) — this
+      chunk never alters either, since neither exists yet when this chunk's migration applies
 - [ ] Deleting a project is never exposed — only archive; nothing in this platform hard-deletes a
       row another service's history references
 - [ ] `IProjectReader.FindAsync` is the only accepted way for another service to validate a
@@ -1367,8 +1369,9 @@ public interface IQueueWriter
     /// <remarks>
     /// Steps:
     /// 1. If Reference is provided, this is an insert-first idempotent
-    ///    add: a UNIQUE (QueueId, Reference) constraint makes a retried
-    ///    add with the same Reference a no-op (return the existing
+    ///    add: a filtered unique index on (QueueId, Reference) WHERE
+    ///    Reference IS NOT NULL makes a retried add with the same
+    ///    Reference a no-op (return the existing
     ///    ItemId), the same insert-first pattern already proven in
     ///    IApprovalTaskService.CreateAsync and the Gateway's run-start
     ///    idempotency key.
