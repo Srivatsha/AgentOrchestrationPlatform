@@ -33,6 +33,12 @@
 | `knowledge` | Data & Knowledge layer | Knowledge bundle registry, run artifact pointers |
 | `connectors` | Agent Toolkit | Connector registry and declared capabilities |
 | `observability` | Observability library | Cost/token ledger for billing and budget enforcement |
+| `projects` | Projects Service | Project grouping and membership (added 2026-10-02) |
+| `queues` | Work Queues Service | Transactional work-item queues (added 2026-10-02) |
+| `assets` | Assets Service | Typed config values; credential-type rows are pointers only (added 2026-10-02) |
+
+`tenancy` additionally gains `Permissions`/`RolePermissions` (added 2026-10-02, §4.1 below) —
+still owned by the same Multi-Tenancy/Web API service, not a new schema.
 
 ---
 
@@ -702,6 +708,121 @@ CREATE TABLE observability.CostLedger (
 
 ---
 
+## 4.1 Added 2026-10-02 — Projects, Work Queues, Assets, and RBAC extension
+
+New scope backing `component-technical-specification.md` §§15–19 (the orchestrator-console
+expansion). These are **new, additive DbUp scripts** layered onto the already-`Approved`
+`build-data-model-migrations` chunk — no existing script, table, or trigger from §4 above is
+modified. `registry.WorkflowDefinitions`, `queues.WorkQueues`, and `assets.Assets` each gain a
+nullable `ProjectId` via `ALTER TABLE ... ADD`, never a recreated table.
+
+```sql
+-- Owned by: Projects Service
+CREATE TABLE projects.Projects (
+    ProjectId    UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    TenantId     UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
+    Name         NVARCHAR(200) NOT NULL,
+    Description  NVARCHAR(1000) NULL,
+    StatusId     TINYINT NOT NULL REFERENCES ref.ProjectStatusCodes(StatusId),
+    CreatedBy    UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    CreatedAt    DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT UQ_Projects_Tenant_Name UNIQUE (TenantId, Name),
+    INDEX IX_Projects_Tenant (TenantId)
+);
+
+-- Owned by: Projects Service. Persona (RoleId) is the assignment's grant, per §18 — not a
+-- project-local role of its own.
+CREATE TABLE projects.ProjectMembers (
+    ProjectId  UNIQUEIDENTIFIER NOT NULL REFERENCES projects.Projects(ProjectId),
+    UserId     UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    RoleId     UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Roles(RoleId),
+    AddedAt    DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    PRIMARY KEY (ProjectId, UserId)
+);
+
+-- Additive: existing table, new nullable column. Workflows with ProjectId = NULL remain valid
+-- and visible under "all projects" — this is not a breaking change to any Tier 1/2 chunk.
+ALTER TABLE registry.WorkflowDefinitions ADD ProjectId UNIQUEIDENTIFIER NULL
+    CONSTRAINT FK_WorkflowDefinitions_Project REFERENCES projects.Projects(ProjectId);
+
+-- Owned by: Work Queues Service
+CREATE TABLE queues.WorkQueues (
+    QueueId      UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    TenantId     UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
+    ProjectId    UNIQUEIDENTIFIER NULL REFERENCES projects.Projects(ProjectId),
+    Name         NVARCHAR(200) NOT NULL,
+    MaxRetries   INT NOT NULL DEFAULT 3,
+    CreatedAt    DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT UQ_WorkQueues_Tenant_Name UNIQUE (TenantId, Name),
+    INDEX IX_WorkQueues_Tenant (TenantId)
+);
+
+-- Owned by: Work Queues Service. ClaimNextAsync (component spec §16) issues one conditional
+-- UPDATE against this table keyed on (QueueId, StatusId) — the IX_QueueItems_Claimable index
+-- below is exactly that query's access path, not a speculative index.
+CREATE TABLE queues.QueueItems (
+    ItemId                  UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    QueueId                 UNIQUEIDENTIFIER NOT NULL REFERENCES queues.WorkQueues(QueueId),
+    StatusId                TINYINT NOT NULL REFERENCES ref.QueueItemStatusCodes(StatusId),
+    Priority                INT NOT NULL DEFAULT 0,
+    SpecificContent         NVARCHAR(MAX) NOT NULL, -- validated JSON
+    Reference               NVARCHAR(400) NULL,     -- idempotent-add key; see §16 IQueueWriter
+    RetryCount              INT NOT NULL DEFAULT 0,
+    ProcessedByConsumerId   UNIQUEIDENTIFIER NULL,
+    CreatedAt               DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    StartedAt               DATETIME2 NULL,
+    EndedAt                 DATETIME2 NULL,
+    DueDate                 DATETIME2 NULL,
+    OutputData              NVARCHAR(MAX) NULL,
+    ExceptionMessage        NVARCHAR(MAX) NULL,
+    CONSTRAINT UQ_QueueItems_Queue_Reference UNIQUE (QueueId, Reference),
+    INDEX IX_QueueItems_Claimable (QueueId, StatusId, Priority, CreatedAt)
+);
+
+-- Owned by: Assets Service. Exactly one of TextValue/IntegerValue/BoolValue/JsonValue is non-null
+-- per AssetTypeId; CredentialScope is non-null only when AssetTypeId = Credential. This table
+-- never gains a column capable of holding a raw secret — see component spec §17's checklist.
+CREATE TABLE assets.Assets (
+    AssetId          UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    TenantId         UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
+    ProjectId        UNIQUEIDENTIFIER NULL REFERENCES projects.Projects(ProjectId),
+    Name             NVARCHAR(200) NOT NULL,
+    AssetTypeId      TINYINT NOT NULL REFERENCES ref.AssetTypeCodes(AssetTypeId),
+    TextValue        NVARCHAR(MAX) NULL,
+    IntegerValue     BIGINT NULL,
+    BoolValue        BIT NULL,
+    JsonValue        NVARCHAR(MAX) NULL,
+    CredentialScope  NVARCHAR(200) NULL, -- pointer into the Credential Broker's own scope catalog
+    CreatedAt        DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    UpdatedAt        DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT UQ_Assets_Tenant_Project_Name UNIQUE (TenantId, ProjectId, Name)
+);
+
+-- Owned by: Multi-Tenancy / Web API (same owner as tenancy.Roles already does). A Permission is
+-- a fine-grained code; a persona (tenancy.Roles row) is a named bundle of them via RolePermissions.
+CREATE TABLE tenancy.Permissions (
+    PermissionId UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    Code         NVARCHAR(100) NOT NULL,
+    CONSTRAINT UQ_Permissions_Code UNIQUE (Code)
+);
+
+CREATE TABLE tenancy.RolePermissions (
+    RoleId       UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Roles(RoleId),
+    PermissionId UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Permissions(PermissionId),
+    PRIMARY KEY (RoleId, PermissionId)
+);
+```
+
+**New `ref.*` seed tables** (same pattern as every other categorical column in §4): `ref.ProjectStatusCodes`
+(`Active`, `Archived`), `ref.QueueItemStatusCodes` (`New`, `InProgress`, `Successful`, `Failed`,
+`Abandoned`), `ref.AssetTypeCodes` (`Text`, `Integer`, `Bool`, `Json`, `Credential`). Default
+persona seed rows (`tenancy.Roles` + `tenancy.Permissions` + `tenancy.RolePermissions`:
+Administrator, Project Owner, Developer, Approver, Viewer, with permission codes such as
+`runs.view`, `runs.start`, `approvals.resolve`, `projects.manage`, `queues.manage`,
+`assets.manage`, `personas.manage`) ship in the same migration pass, per component spec §18's checklist.
+
+---
+
 ## 5. Normalization notes
 
 ### 5.1 What's in 3NF, and why
@@ -745,3 +866,6 @@ Both are documented in their `CREATE TABLE` comment so a future migration never 
 - [ ] Every index in §4 validated against real query plans from `IWorkflowRunReader`/`IApprovalTaskQuery` before going live — an unused index is pure write-cost
 - [ ] Retention/archiving job defined for `execution.RunHistory`, `NodeExecutionLog`, and `observability.CostLedger` per tenant-configured retention window
 - [ ] Migration test suite runs schema changes against a populated (not empty) database before every release
+- [ ] (Added 2026-10-02) `projects`/`queues`/`assets` schemas and the `ProjectId` additive columns applied via new DbUp scripts only — re-running the full script set against a database already at the Tier 3 baseline is idempotent and leaves every pre-existing row untouched
+- [ ] (Added 2026-10-02) `assets.Assets` has no column capable of holding a raw secret value — verified by schema inspection, not application-code discipline alone
+- [ ] (Added 2026-10-02) `queues.QueueItems`'s `IX_QueueItems_Claimable` index is validated against `IQueueConsumer.ClaimNextAsync`'s real query plan before going live, per the same rule already applied to every other index in this file

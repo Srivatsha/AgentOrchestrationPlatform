@@ -11,7 +11,7 @@ You are coordinating the build of the platform described in `planning/*`. Your j
 
 - `planning/orchestration-platform-blueprint.html` — what's missing and why, prioritized
 - `planning/platform-flow-atlas.html` — architecture, sample workflow, run-state machine, persona flow
-- `planning/component-technical-specification.md` — interfaces, SOLID rationale, per-component checklist (§1–§14)
+- `planning/component-technical-specification.md` — interfaces, SOLID rationale, per-component checklist (§1–§14 original scope; §§15–19 added 2026-10-02 for the orchestrator-console expansion — see Tier 4/4.5/5 below)
 - `planning/data-model-specification.md` / `.html` — normalized schema, ER diagrams, data dictionary
 
 ## Why tiers, not one big parallel fan-out
@@ -38,6 +38,16 @@ Fourteen components built fully in parallel with no shared foundation guarantees
 | 2.5 | `build-agent-runner-executor` | `workflow-registry`, `agent-harness`, `agent-toolkit`, `agent-runtime` substantially done, not just stubbed | none — this is the integration point |
 | 3 | `build-console-ui` | `web-api-gateway` contract (an OpenAPI stub is enough to start) | `build-agent-studio-ui` |
 | 3 | `build-agent-studio-ui` | `web-api-gateway` contract (an OpenAPI stub is enough to start) | `build-console-ui` |
+| 4 | `build-projects-service` | Tier 1 (`data-model-migrations`, `multitenancy-library`) | other Tier 4 |
+| 4 | `build-queues-service` | Tier 1 | other Tier 4 |
+| 4 | `build-assets-service` | Tier 1, `build-credential-broker` (Tier 2, delegates to it for `Credential`-type assets) | other Tier 4 |
+| 4 | `build-identity-access-service` | Tier 1 (`multitenancy-library` owns `tenancy.Roles`, which this extends) | other Tier 4 |
+| 4.5 | `build-platform-dashboard` | all of Tier 4, plus `build-web-api-gateway`, `build-observability-library`, `build-agent-runtime` (Tier 1/2, already `Approved`) | none — reads across every Tier 4 schema, same integration-seam reasoning as Tier 2.5 |
+| 5 | `build-console-orchestrator-modules` | Tier 4, `build-platform-dashboard`, `build-console-ui` (Tier 3, already `Approved` — this chunk extends the same app) | none |
+
+**Added 2026-10-02.** Net-new scope (orchestrator-console parity: Projects, Queues, Assets,
+Personas/RBAC, a landing Dashboard — see `component-technical-specification.md` §§15–19), not a
+correction to anything already built. No Tier 0–3 chunk's verdict is reopened by this addition.
 
 ## Naming & the agent roster
 
@@ -75,6 +85,12 @@ The Architect doesn't spawn the generic `team-member` for every chunk — it rou
 | `build-console-ui` | `ui-ux-ax-agent` | — |
 | `build-agent-studio-ui` | `ui-ux-ax-agent` | — |
 | `build-agent-dashboard` (utility) | `ui-ux-ax-agent` | — |
+| `build-projects-service` | `data-engineer-agent` | `security-agent` (cross-tenant project-id probing) |
+| `build-queues-service` | `data-engineer-agent` | `qa-test-engineer-agent` (claim-race concurrency) |
+| `build-assets-service` | `middleware-api-agent` | `security-agent` (delegates to Credential Broker) |
+| `build-identity-access-service` | `data-engineer-agent` | `security-agent` (authorization-correctness is the entire point of this chunk) |
+| `build-platform-dashboard` | `middleware-api-agent` | `observability-monitoring-agent` (rolls up `CostLedger`/telemetry) |
+| `build-console-orchestrator-modules` | `ui-ux-ax-agent` | — |
 
 A mandatory reviewer's sign-off is required before the Architect can mark a chunk `Post-Completion: Approved` — a blocking finding from a reviewer is handled exactly like an Architect-found gap: a `Needs Revision` cycle back to the primary specialist, counted against the same 3-cycle cap.
 
@@ -86,6 +102,7 @@ Dispatch is executed by three roles defined in `.claude/agents/`, not ad hoc: **
 2. For each subsequent tier, invoke the Manager agent. It computes the ready set from the ledger, spawns one Architect (pre-start) per ready chunk in parallel, and each Architect that approves spawns its own Team Member. Wait for the whole tier to reach `Post-Completion: Approved` (or `Escalated`) before the Manager moves to the next tier.
 3. Tier 2 chunks that depend on another Tier 2 chunk's *interface* (not its implementation) should code against the interface signatures already fixed in `component-technical-specification.md` — that's precisely why those interfaces were specified in full. Do not block on another Tier 2 chunk finishing to start one that only needs its contract.
 4. `build-agent-runner-executor` is the exception: it's the seam where the graph interpreter actually calls Harness, Toolkit, and Runtime for real. Don't start it until those three show `Post-Completion: Approved` in the ledger, and expect it to surface integration bugs the interface-level work couldn't catch.
+5. `build-platform-dashboard` (Tier 4.5) is the second such seam: it's the first thing in the platform reading across Projects/Queues/Assets/RBAC plus the pre-existing Runs/Approvals/CostLedger data in one place. Don't start it until all four Tier 4 chunks are `Approved` — unlike Tier 2's interface-only parallelism, a read-aggregator genuinely needs the real schemas to query against, not just their contracts.
 
 ## Definition of overall done
 

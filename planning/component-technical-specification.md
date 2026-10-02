@@ -46,7 +46,7 @@ The samples throughout this document are written to that standard; apply the sam
 
 ### Project structure convention: Clean Architecture, enforced by the project reference graph
 
-Every backend component with real logic — Workflow Registry, Approvals/HITL, Credential Broker, Agent Runtime, Agent Runner/Executor, Agent Harness, LLM Gateway, Agent Toolkit, Multi-Tenancy Library, Observability Library, and the .NET Web API — is four projects, not one. The enforcement mechanism is the project reference graph itself, not a code-review convention: Domain physically cannot see Infrastructure because no `ProjectReference` wires it that way.
+Every backend component with real logic — Workflow Registry, Approvals/HITL, Credential Broker, Agent Runtime, Agent Runner/Executor, Agent Harness, LLM Gateway, Agent Toolkit, Multi-Tenancy Library, Observability Library, the .NET Web API, Projects Service, Work Queues Service, Assets Service, and Identity & Access Service — is four projects, not one. The enforcement mechanism is the project reference graph itself, not a code-review convention: Domain physically cannot see Infrastructure because no `ProjectReference` wires it that way.
 
 ```
 <Component>.Domain/            no ProjectReference to anything; no package reference beyond
@@ -136,6 +136,18 @@ Every component's own `nlog.config` (or code-based `LoggingConfiguration`) lives
 12. [Multi-Tenancy Library](#12-multi-tenancy-library)
 13. [Observability Library](#13-observability-library)
 14. [Data Model (SQL Server)](#14-data-model-sql-server)
+15. [Projects Service](#15-projects-service)
+16. [Work Queues Service](#16-work-queues-service)
+17. [Assets Service](#17-assets-service)
+18. [Identity & Access Service (Personas / RBAC)](#18-identity--access-service-personas--rbac)
+19. [Platform Dashboard (Metrics Aggregation)](#19-platform-dashboard-metrics-aggregation)
+
+**Added 2026-10-02**, after Tier 3's Console shipped and was judged too narrow against the
+orchestrator-console vision (run list/detail + approval inbox only — no projects, queues,
+assets, personas, or a landing dashboard). §§15–19 are net-new scope, not a correction to
+anything already `Approved`; nothing in §§1–14 changes as a result, and no already-`Approved`
+chunk is reopened. §1 (Console) gets a short addendum at its end describing the new UI
+modules these back, rather than a rewrite of its already-built, already-approved contracts.
 
 ---
 
@@ -213,6 +225,43 @@ export interface IApprovalClient {
 **Testing**
 - [ ] Component tests mock `IApiClient` interfaces, never the network layer directly
 - [ ] E2E test covers the approval race condition (two tabs resolving the same task)
+
+### Addendum (2026-10-02): orchestrator-console modules
+
+The original scope above (run list/detail, approval inbox) is `Approved` and unchanged — this
+addendum describes **additional** modules a follow-on build chunk (`build-console-orchestrator-modules`,
+see master-build-orchestrator) adds to the same app, consuming the four new services in §§15–18 and
+the dashboard reads in §19. Same SOLID/client-interface discipline applies: each module gets its own
+narrow client interface (`IProjectClient`, `IQueueClient`, `IAssetClient`, `IPersonaClient`,
+`IDashboardClient`), injected the same way `IWorkflowRunReadClient`/`IApprovalClient` already are —
+no new pattern, just more of the same one.
+
+- **Dashboard (landing page)** — replaces the bare run list as the default route. Run/approval/queue
+  summary cards plus an agent-activity panel, all backed by `IDashboardClient` (§19). Read-only; no
+  new write path.
+- **Projects** — list/create/archive projects; a project switcher in `AppShell` scopes every other
+  module's queries (runs, queues, assets) to the selected project, mirroring how `TenantContext`
+  already scopes everything to a tenant. "All projects" remains a valid, explicit selection — scoping
+  is additive, never a hidden default that hides data.
+- **Queues** — list queues, inspect item status/retry history, manually add or re-queue an item. The
+  queue-detail view's item table is the one new place in this app doing high-frequency polling
+  (processing items move fast) — must use the same optimistic/reconciled pattern as approval
+  resolution, not a naive full re-fetch on an interval.
+- **Assets** — list/create/edit typed assets (Text/Integer/Bool/Json); Credential-type assets show
+  only their name and scope, **never** a value or a reveal control — the Console has no code path
+  that can see a secret, by construction, matching the Credential Broker's own boundary.
+- **Personas (RBAC)** — list personas (roles) and their granted permissions; assign/revoke a persona
+  for a user. Every mutating action here re-checks `personas.manage` server-side per §18's own
+  checklist — this is the one module where a client-side mistake has the highest blast radius, so the
+  server-side-authority rule (already stated above for publish/approve/promote) applies hardest here.
+
+**Checklist additions**
+- [ ] Project switcher state lives in the same place `TenantContext` already lives (URL or session,
+      not a second ad hoc store) and every new module's client reads it the same way
+- [ ] No module queries across tenants or across projects implicitly — an "all projects" view is an
+      explicit server-side query parameter, not a client-side merge of per-project calls
+- [ ] Persona assignment UI never locally computes "can this user do X" for anything beyond hiding a
+      button — every mutating call re-validates server-side and surfaces a 403 as a real error state
 
 ---
 
@@ -1187,3 +1236,483 @@ CREATE TABLE CredentialAuditLog (
 **Testing**
 - [ ] Migration tests run against a representative data volume, not an empty database, before any schema change ships
 - [ ] Index usage verified against the actual query patterns in `IWorkflowRunReader`/`IApprovalTaskQuery` — an index nobody's query plan uses is a maintenance cost with no benefit
+
+---
+
+## 15. Projects Service
+
+### Responsibility
+A grouping context above workflows, runs, queues, and assets — the UI-facing unit everything else
+scopes to, the same role UiPath's "Folder" plays. Owns `projects.Projects` and
+`projects.ProjectMembers` only; it does not own workflows, runs, queues, or assets themselves —
+those remain owned by their existing services and merely carry an optional `ProjectId` pointer
+added by an additive migration (§15 DDL note below). A project is an organizing label its owner can
+apply, not a second tenancy boundary — tenant isolation (§12) is unaffected and sits above it.
+
+### SOLID application
+- **SRP** — `IProjectService` (CRUD on the project itself) is separate from `IProjectMembershipService`
+  (who belongs to it, with what persona) — a caller that only lists projects for a picker never links
+  against membership-management capability.
+- **OCP** — new project-scoped resource types (a future "Project Dashboard" widget, say) register
+  against the project by `ProjectId` alone; this service never grows a new method per consumer.
+- **LSP** — "no project" (`ProjectId == null`) and "a specific project" are both valid, uniformly
+  handled values everywhere a `ProjectId?` is accepted — never a special-cased null check scattered
+  per caller.
+- **ISP** — read (`IProjectReader`, used by every other service's scoping query) is separate from
+  write (`IProjectService`, used only by the Console's project-management module).
+- **DIP** — every other service depends on `IProjectReader` to validate a `ProjectId` belongs to the
+  caller's tenant before accepting it as a scope filter; none of them re-implements that check.
+
+### Core contracts
+
+```csharp
+/// <summary>Read-only project lookups — the seam every other scoped service depends on.</summary>
+public interface IProjectReader
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Look up the project by id.
+    /// 2. Return null if it doesn't exist OR belongs to a different
+    ///    tenant than the caller's current TenantContext — the two
+    ///    cases are indistinguishable to the caller, by design, so a
+    ///    cross-tenant project id can never be used to probe existence.
+    /// </remarks>
+    Task<ProjectSummary?> FindAsync(Guid projectId);
+
+    Task<IReadOnlyList<ProjectSummary>> ListForTenantAsync();
+}
+
+/// <summary>Project lifecycle management — Console's project-management module only.</summary>
+public interface IProjectService
+{
+    Task<Guid> CreateAsync(string name, string? description);
+
+    /// <remarks>Archiving is soft — ProjectId references on workflows/queues/assets are never
+    /// cascaded or nulled; an archived project's resources stay queryable, just hidden from the
+    /// default "active projects" list.</remarks>
+    Task ArchiveAsync(Guid projectId);
+}
+
+/// <summary>Project membership, scoped by persona (see §18) rather than a project-local role.</summary>
+public interface IProjectMembershipService
+{
+    Task AddMemberAsync(Guid projectId, Guid userId, Guid personaRoleId);
+
+    Task RemoveMemberAsync(Guid projectId, Guid userId);
+
+    Task<IReadOnlyList<ProjectMember>> ListMembersAsync(Guid projectId);
+}
+```
+
+### Checklist
+
+**Design & build**
+- [ ] `ProjectId` columns added to `registry.WorkflowDefinitions`, `queues.WorkQueues`, and
+      `assets.Assets` via additive, nullable-FK migrations only — no existing `Approved` chunk's
+      tables are dropped or recreated, per the data model's append-only migration discipline
+- [ ] Deleting a project is never exposed — only archive; nothing in this platform hard-deletes a
+      row another service's history references
+- [ ] `IProjectReader.FindAsync` is the only accepted way for another service to validate a
+      `ProjectId` — no service queries `projects.Projects` directly via its own EF model
+
+**Security**
+- [ ] Cross-tenant project id probing returns an identical "not found" whether the project doesn't
+      exist or belongs to another tenant (see contract remarks above) — never a distinguishable 403
+- [ ] `IProjectMembershipService` writes require the caller to hold `projects.manage` (§18) in the
+      target project's tenant, re-checked server-side on every call
+
+**Testing**
+- [ ] Isolation test: tenant A can never `FindAsync` tenant B's project id, confirmed by assertion,
+      not by absence of a failing test
+- [ ] Archiving a project does not orphan or cascade-delete any workflow/queue/asset row referencing it
+
+---
+
+## 16. Work Queues Service
+
+### Responsibility
+Transactional work-item queues — UiPath's "Queues" concept — as a distinct execution paradigm
+alongside this platform's own cyclic-graph workflows: a queue holds discrete units of work a
+consumer (an agent session, or any external worker) claims one at a time, processes, and reports a
+terminal outcome for, with automatic retry up to a configured ceiling. This is additive scope, not a
+replacement for graph-based execution — a workflow node can both read from and write to a queue
+(e.g. `toolkit.http` fetches a batch and fans it into a queue; a separate node drains it), but the
+queue itself has no graph, no nodes, and no DTF orchestration behind it.
+
+### SOLID application
+- **SRP** — `IQueueWriter` (add items) is separate from `IQueueConsumer` (claim/complete/fail an
+  item) is separate from `IQueueMaintenanceService` (the abandoned-item sweep) — three different
+  callers (a workflow node, an external worker, a background job) each depend on exactly one.
+- **OCP** — a new claim strategy (priority-weighted vs. strict FIFO) implements `IQueueClaimStrategy`
+  and is selected per queue at creation time, without touching `IQueueConsumer`'s contract.
+- **LSP** — every `IQueueClaimStrategy` returns the same `QueueItem?` shape (null meaning "nothing
+  claimable right now," never an exception for the empty-queue case).
+- **ISP** — `IQueueConsumer.ClaimNextAsync`/`CompleteAsync`/`FailAsync` is the entire surface a
+  worker needs; it never pulls in `IQueueWriter`'s add-item capability.
+- **DIP** — the claim/complete path depends on `IQueueClaimStrategy` and the conditional-update
+  persistence abstraction, never a hardcoded `ORDER BY`/`UPDATE` inline in the service.
+
+### Core contracts
+
+```csharp
+/// <summary>Adds work items to a queue. Called by workflow nodes and external producers.</summary>
+public interface IQueueWriter
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. If Reference is provided, this is an insert-first idempotent
+    ///    add: a UNIQUE (QueueId, Reference) constraint makes a retried
+    ///    add with the same Reference a no-op (return the existing
+    ///    ItemId), the same insert-first pattern already proven in
+    ///    IApprovalTaskService.CreateAsync and the Gateway's run-start
+    ///    idempotency key.
+    /// 2. New items start in QueueItemStatus.New, never any other status.
+    /// </remarks>
+    Task<Guid> AddItemAsync(Guid queueId, string specificContentJson, string? reference, int priority, DateTime? dueDate);
+}
+
+/// <summary>Claims, completes, or fails items. Called by whatever is consuming the queue.</summary>
+public interface IQueueConsumer
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Claim exactly one item via a single conditional UPDATE
+    ///    (WHERE Status = 'New' AND QueueId = @queueId, ordered by the
+    ///    configured IQueueClaimStrategy, TOP(1), OUTPUT the claimed
+    ///    row) — never read-then-write; two concurrent consumers racing
+    ///    for the same item must never both succeed, the identical
+    ///    reasoning already proven in IApprovalTaskService.ResolveAsync.
+    /// 2. Stamp ProcessedByConsumerId and StartedAt atomically with the
+    ///    claim, in the same statement.
+    /// </remarks>
+    Task<QueueItem?> ClaimNextAsync(Guid queueId, Guid consumerId);
+
+    /// <remarks>Conditional update WHERE Status = 'InProgress' AND
+    /// ProcessedByConsumerId = @consumerId — a consumer can only complete
+    /// or fail the specific item it claimed, never another consumer's.</remarks>
+    Task CompleteAsync(Guid itemId, Guid consumerId, string? outputJson);
+
+    /// <remarks>On failure, increments RetryCount; if it has not reached
+    /// the queue's configured MaxRetries, resets Status to New (eligible
+    /// to be claimed again) rather than Failed.</remarks>
+    Task FailAsync(Guid itemId, Guid consumerId, string exceptionMessage);
+}
+
+/// <summary>Background sweep recovering items stuck InProgress past a stale threshold.</summary>
+public interface IQueueMaintenanceService
+{
+    /// <remarks>Mirrors the SLA monitor pattern from Approvals/HITL: driven
+    /// by an injected clock abstraction so it is testable without real
+    /// elapsed time. An item InProgress longer than the threshold is
+    /// treated as an abandoned consumer (crashed/killed) and requeued
+    /// exactly like an explicit FailAsync.</remarks>
+    Task RequeueAbandonedItemsAsync(TimeSpan staleThreshold);
+}
+```
+
+### Checklist
+
+**Design & build**
+- [ ] `ClaimNextAsync` is a single atomic statement — no implementation may read candidate rows
+      then issue a separate UPDATE
+- [ ] `MaxRetries` is enforced in `FailAsync` itself, not left to the caller to check and re-add manually
+- [ ] Queue and item rows carry an optional `ProjectId` (§15) in addition to mandatory `TenantId`
+
+**Security**
+- [ ] A consumer can only complete/fail the specific item it holds the current claim on — enforced
+      by the conditional update's `ProcessedByConsumerId` predicate, not by trusting the caller's
+      self-reported item id alone
+
+**Testing**
+- [ ] Concurrency test: N consumers racing `ClaimNextAsync` against a queue with fewer than N items
+      — every item claimed exactly once, zero double-claims
+- [ ] `IQueueMaintenanceService` tested with a fake clock, not real elapsed time, mirroring the SLA
+      monitor's own test discipline
+- [ ] Idempotent-add test: two `AddItemAsync` calls with the same `Reference` return the same `ItemId`
+      and create exactly one row
+
+---
+
+## 17. Assets Service
+
+### Responsibility
+Typed, named configuration values a workflow or UI can look up by name — UiPath's "Assets" —
+scoped to a tenant and optionally a project, with project-level values overriding tenant-level
+defaults of the same name. Non-secret types (`Text`/`Integer`/`Bool`/`Json`) are owned and stored
+here directly. The `Credential` type is a pointer only: this service never stores, returns, or
+logs a secret value itself — it stores a `CredentialScope` name and delegates every actual
+retrieval to the existing Credential Broker (§11), preserving that component's sole-secrets-store
+role rather than standing up a second one.
+
+### SOLID application
+- **SRP** — `IAssetReader` (runtime lookup) is separate from `IAssetWriter` (management) — a
+  workflow node resolving an asset at execution time never links against create/update/delete
+  capability.
+- **OCP** — a new asset type is added as a new `AssetType` enum member plus a new typed getter on
+  `IAssetReader`; existing getters and their callers are unaffected.
+- **LSP** — every typed getter (`GetTextAsync`, `GetIntegerAsync`, ...) throws the same
+  `AssetTypeMismatchException` shape when the stored type doesn't match what was asked for — never
+  a silent null or a type-specific exception per getter.
+- **ISP** — `IAssetReader` (read) and `IAssetWriter` (write) are separate interfaces; a component
+  reading `Credential`-type assets (via `GetCredentialAsync`) never needs to see the raw value
+  because the return type is `CredentialLease` (§11's own type), not a string.
+- **DIP** — `GetCredentialAsync` depends on `ICredentialBroker` (§11); this service has no direct
+  Vault/CyberArk client of its own.
+
+### Core contracts
+
+```csharp
+/// <summary>Runtime asset lookup. The only asset capability a workflow node depends on.</summary>
+public interface IAssetReader
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Look up by (TenantId, ProjectId, Name) first; if ProjectId was
+    ///    supplied and no project-level row exists, fall back to
+    ///    (TenantId, ProjectId = null, Name) — the tenant-level default.
+    /// 2. If no row exists at either scope, throw AssetNotFoundException
+    ///    — never return a default value silently.
+    /// 3. If the row's AssetType doesn't match the requested getter,
+    ///    throw AssetTypeMismatchException naming both the stored and
+    ///    requested type.
+    /// </remarks>
+    Task<string> GetTextAsync(string name, Guid? projectId);
+    Task<long> GetIntegerAsync(string name, Guid? projectId);
+    Task<bool> GetBoolAsync(string name, Guid? projectId);
+    Task<JsonDocument> GetJsonAsync(string name, Guid? projectId);
+
+    /// <remarks>Delegates entirely to ICredentialBroker.RequestAsync using
+    /// this asset's stored CredentialScope — this method itself never
+    /// touches a secret value, only resolves which scope to request.</remarks>
+    Task<CredentialLease> GetCredentialAsync(string name, Guid? projectId, Guid runId);
+}
+
+/// <summary>Asset management — Console's assets module only.</summary>
+public interface IAssetWriter
+{
+    Task UpsertTextAsync(string name, Guid? projectId, string value);
+    Task UpsertIntegerAsync(string name, Guid? projectId, long value);
+    Task UpsertBoolAsync(string name, Guid? projectId, bool value);
+    Task UpsertJsonAsync(string name, Guid? projectId, JsonDocument value);
+
+    /// <remarks>Stores only the CredentialScope name — the secret itself
+    /// is never passed through this service; it must already exist as a
+    /// scope the Credential Broker recognizes.</remarks>
+    Task UpsertCredentialPointerAsync(string name, Guid? projectId, string credentialScope);
+
+    Task DeleteAsync(string name, Guid? projectId);
+}
+```
+
+### Checklist
+
+**Design & build**
+- [ ] Project-level-overrides-tenant-level lookup order is implemented once, inside `IAssetReader`,
+      not re-derived per caller
+- [ ] `assets.Assets` has no column capable of holding a raw secret — the `Credential` type's only
+      value column is a scope-name string, enforced by the table shape itself, not application
+      discipline alone
+
+**Security**
+- [ ] `GetCredentialAsync`'s full call (asset lookup → Broker request) is audit-logged exactly once,
+      by the Broker's own `IAuditLogger` (§11) — this service does not keep a second, parallel audit
+      trail that could drift from it
+- [ ] `IAssetWriter` mutations require `assets.manage` (§18), re-checked server-side
+
+**Testing**
+- [ ] Override test: a project-level `Text` asset shadows a tenant-level one of the same name; a
+      different project without its own override still sees the tenant-level value
+- [ ] Type-mismatch test: calling `GetIntegerAsync` on a `Text`-typed asset throws
+      `AssetTypeMismatchException`, never silently coerces
+- [ ] `GetCredentialAsync` is covered by a real integration test against the real `ICredentialBroker`
+      implementation, not only a fake — per the real-implementation-testing rule (architect.md 6a)
+
+---
+
+## 18. Identity & Access Service (Personas / RBAC)
+
+### Responsibility
+The one source of truth for "can this user do this, in this tenant" — read by every other
+service's authorization filter instead of each reimplementing its own role check. Builds on the
+`tenancy.Roles`/`tenancy.TenantUserRoles` tables already shipped in Tier 1 (§12's companion data
+model) by adding `tenancy.Permissions` and `tenancy.RolePermissions`: a role becomes a named,
+describable bundle of fine-grained permission codes — the product-facing term for this bundle is
+**persona** (Administrator, Project Owner, Developer, Approver, Viewer are the seeded defaults,
+matching the route-guard levels §1 already named before this service existed to enforce them for
+real).
+
+### SOLID application
+- **SRP** — `IPersonaCatalog` (list personas and their permissions) is separate from
+  `IPersonaAssignmentService` (assign/revoke a persona for a user) is separate from
+  `IPermissionChecker` (the hot-path "does this caller have this permission" query every other
+  service's filter calls).
+- **OCP** — a new permission code is added to `ref`-style seed data and attached to a persona via
+  `RolePermissions`; no code change is needed in any service that already depends on
+  `IPermissionChecker` for an existing code.
+- **LSP** — `IPermissionChecker.HasPermissionAsync` returns `false` for an unknown user, an unknown
+  permission code, or a genuinely-denied grant alike — never an exception for any of the three,
+  so every calling authorization filter can treat the result uniformly.
+- **ISP** — a service that only needs to gate its own endpoints depends on `IPermissionChecker`
+  alone; it never links against persona-management (`IPersonaAssignmentService`) just to ask "can
+  this user do X."
+- **DIP** — every `*.Api` project's authorization policies evaluate through `IPermissionChecker`;
+  none of them queries `tenancy.RolePermissions` directly.
+
+### Core contracts
+
+```csharp
+/// <summary>The hot-path check every other service's authorization filter depends on.</summary>
+public interface IPermissionChecker
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve the caller's assigned persona(s) for TenantId from
+    ///    tenancy.TenantUserRoles.
+    /// 2. Return true iff any assigned persona's RolePermissions include
+    ///    the requested PermissionCode.
+    /// 3. Never throws for an unknown user/code/tenant combination —
+    ///    returns false, so a caller never needs a try/catch just to
+    ///    gate a button or an endpoint.
+    /// </remarks>
+    Task<bool> HasPermissionAsync(Guid tenantId, Guid userId, string permissionCode);
+}
+
+/// <summary>Read-only catalog of personas and what each one grants. Console's Personas module.</summary>
+public interface IPersonaCatalog
+{
+    Task<IReadOnlyList<Persona>> ListPersonasAsync(Guid tenantId);
+}
+
+/// <summary>Assign or revoke a persona for a user. Every mutating call here is the highest-blast-
+/// radius write in the platform's UI surface — see §1's addendum.</summary>
+public interface IPersonaAssignmentService
+{
+    /// <remarks>Writing TenantUserRoles directly — this is additive (a
+    /// user may hold more than one persona at once); it is not a
+    /// single-slot "set the role" operation.</remarks>
+    Task AssignAsync(Guid tenantId, Guid userId, Guid personaRoleId);
+
+    Task RevokeAsync(Guid tenantId, Guid userId, Guid personaRoleId);
+
+    Task<IReadOnlyList<Persona>> ListAssignedAsync(Guid tenantId, Guid userId);
+}
+```
+
+### Checklist
+
+**Design & build**
+- [ ] Seeded default personas (Administrator, Project Owner, Developer, Approver, Viewer) ship as
+      `ref`-style seed data in the same migration pass that adds `tenancy.Permissions`/
+      `tenancy.RolePermissions`, matching the existing seed-data pattern for every other `ref.*` table
+- [ ] Every other service's `*.Api` project replaces any ad hoc role check with a call through
+      `IPermissionChecker` — this is a revision item against any chunk found still checking roles
+      its own way, logged the same as any other cross-chunk finding, not silently patched
+- [ ] `IPermissionChecker.HasPermissionAsync` is cacheable per (tenantId, userId) for the lifetime
+      of a single request — it must not become an extra round-trip on every authorization check in
+      a hot path, but the cache is request-scoped only, never cross-request
+
+**Security**
+- [ ] `AssignAsync`/`RevokeAsync` themselves require the caller to hold `personas.manage` —
+      checked through `IPermissionChecker` itself, so persona management is self-hosting rather than
+      exempt from its own model
+- [ ] A user can never revoke their own last Administrator persona in a tenant that would leave it
+      with zero Administrators — an explicit guard, not an accident of the generic revoke path
+- [ ] No endpoint anywhere computes an authorization decision from a client-supplied role/persona
+      claim without re-checking `IPermissionChecker` server-side — a JWT claim is a hint for the UI,
+      never the authority (same principle §1 already states for publish/approve/promote)
+
+**Testing**
+- [ ] Every seeded persona's permission set is asserted explicitly in a test, not just "it exists" —
+      a regression that silently drops a permission from a persona must fail a test, not ship unnoticed
+- [ ] Last-Administrator guard is tested directly: revoking the sole Administrator in a tenant is
+      rejected; revoking one of two is allowed
+- [ ] `IPermissionChecker` tested against a real `tenancy.RolePermissions` table via a real
+      implementation, not only a fake substituted in test setup (architect.md 6a)
+
+---
+
+## 19. Platform Dashboard (Metrics Aggregation)
+
+### Responsibility
+A read-only rollup surface for the Console's new landing page (§1 addendum): run status counts,
+approval SLA health, queue throughput, cost/token spend, and agent session activity, each scoped
+to the current tenant and optional project. This is **not a new service with its own tables** — it
+is a set of new controllers hosted in the already-`Approved` Web API Gateway (§3), reading across
+`execution.RunHistory`, `hitl.ApprovalTasks`, `queues.QueueItems`, `observability.CostLedger`, and
+Agent Runtime's session table. Adding read-only controllers to an already-approved component is the
+same kind of additive change already made once for the connector-catalog endpoint in Tier 3 — it
+does not reopen that chunk's verdict.
+
+### SOLID application
+- **SRP** — one query method per metric family (`GetRunSummaryAsync`, `GetApprovalSlaSummaryAsync`,
+  `GetQueueThroughputAsync`, `GetCostSummaryAsync`, `GetAgentActivitySummaryAsync`) rather than one
+  "get everything" god-method — the Dashboard UI calls only the cards it actually renders.
+- **OCP** — a new metric card is added as a new method on `IPlatformMetricsService`; existing
+  methods and their callers are untouched.
+- **LSP** — every method accepts the same `(TenantId, ProjectId?, TimeWindow)` shape and returns an
+  empty/zeroed result for a window with no data — never an exception for "nothing happened in this
+  window," which is an entirely ordinary outcome, not an error.
+- **ISP** — N/A beyond the per-metric-family split above; there is no broader capability to
+  over-expose here since every method is read-only by construction.
+- **DIP** — `IPlatformMetricsService`'s implementation depends on each owning schema's existing
+  read abstractions (`IWorkflowRunReader`-style interfaces already defined per component) rather
+  than issuing raw cross-schema SQL itself, so it never becomes a second, divergent way to read
+  data another service already owns reading.
+
+### Core contracts
+
+```csharp
+/// <summary>Read-only cross-schema rollups for the Console's dashboard. Never writes anything.</summary>
+public interface IPlatformMetricsService
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve the effective RunHistory scope: TenantId always,
+    ///    WorkflowDefinitions.ProjectId additionally when ProjectId is
+    ///    supplied (joining through the tenant-filtered parent, per
+    ///    §12's known-limitation pattern — never a direct ProjectId
+    ///    column assumption on a child table that doesn't have one).
+    /// 2. Count rows per RunStatus within the window; compute success
+    ///    rate as Completed / (Completed + Failed), excluding
+    ///    still-Running/Queued rows from the denominator.
+    /// </remarks>
+    Task<RunSummary> GetRunSummaryAsync(Guid tenantId, Guid? projectId, TimeWindow window);
+
+    /// <remarks>Pending count, breached-SLA count (SlaDeadline passed
+    /// while still Pending), and median resolution time
+    /// (ResolvedAt - CreatedAt) over resolved tasks in the window.</remarks>
+    Task<ApprovalSlaSummary> GetApprovalSlaSummaryAsync(Guid tenantId, TimeWindow window);
+
+    Task<QueueThroughputSummary> GetQueueThroughputAsync(Guid tenantId, Guid? queueId, TimeWindow window);
+
+    /// <remarks>Rolls up observability.CostLedger — this method adds no
+    /// new cost-tracking logic of its own, it only aggregates what the
+    /// Observability library (§13) already records.</remarks>
+    Task<CostSummary> GetCostSummaryAsync(Guid tenantId, TimeWindow window);
+
+    Task<AgentActivitySummary> GetAgentActivitySummaryAsync(Guid tenantId, TimeWindow window);
+}
+```
+
+### Checklist
+
+**Design & build**
+- [ ] Every method is read-only — a code-review/grep check confirms zero `INSERT`/`UPDATE`/`DELETE`
+      anywhere in this controller set, matching its "aggregator, not an owner" responsibility
+- [ ] Cross-schema joins go through each owning component's existing tenant-filtered read path
+      (`IWorkflowRunReader` and equivalents), never a raw `DbContext` reaching directly into another
+      schema's tables
+- [ ] Each summary method tolerates a window with zero matching rows and returns a
+      zeroed/empty result rather than null or an exception
+
+**Security**
+- [ ] Every method requires the caller to hold at least `runs.view` (§18) in the requested tenant;
+      a `ProjectId` filter additionally requires the project to resolve via `IProjectReader` (§15)
+      for the caller's own tenant — the same cross-tenant-probe protection as §15's own checklist
+
+**Testing**
+- [ ] Each summary method tested with a seeded window containing a representative mix (some
+      Completed, some Failed, some still Running) and asserted against hand-computed expected values,
+      not just "it returns 200"
+- [ ] `GetRunSummaryAsync` with a `ProjectId` filter tested against two projects' runs in the same
+      tenant, confirming cross-project leakage is zero

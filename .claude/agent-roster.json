@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-10-01T18:45:13.820Z",
+  "lastUpdated": "2026-10-02T16:31:14.341Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -88,13 +88,13 @@
     {
       "id": "build-console-ui",
       "tier": "3",
-      "status": "Needs Revision",
+      "status": "Approved",
       "assignedAgent": "Wolverine"
     },
     {
       "id": "build-agent-studio-ui",
       "tier": "3",
-      "status": "Needs Revision",
+      "status": "Approved",
       "assignedAgent": "Storm"
     },
     {
@@ -102,6 +102,42 @@
       "tier": "Utility",
       "status": "Completed",
       "assignedAgent": "Spider-Man"
+    },
+    {
+      "id": "build-projects-service",
+      "tier": "4",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-queues-service",
+      "tier": "4",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-assets-service",
+      "tier": "4",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-identity-access-service",
+      "tier": "4",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-platform-dashboard",
+      "tier": "4.5",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-console-orchestrator-modules",
+      "tier": "5",
+      "status": "Not started",
+      "assignedAgent": null
     }
   ],
   "agents": [
