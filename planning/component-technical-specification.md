@@ -1499,9 +1499,10 @@ through that client, the same proof Agent Runtime's own chunk already gave.
   a silent null or a type-specific exception per getter.
 - **ISP** — `IAssetReader` (read) and `IAssetWriter` (write) are separate interfaces; a component
   reading `Credential`-type assets (via `GetCredentialAsync`) never needs to see the raw value
-  because the return type is `CredentialLease` (§11's own type), not a string.
-- **DIP** — `GetCredentialAsync` depends on `ICredentialBroker` (§11); this service has no direct
-  Vault/CyberArk client of its own.
+  because the return type is this chunk's own mirror `CredentialLease` type, not a string.
+- **DIP** — `GetCredentialAsync` depends on this chunk's own `ICredentialBrokerClient` (an HTTP
+  port, mirroring Agent Runtime's — see the correction above); this service has no direct
+  Vault/CyberArk client of its own, and no in-process reference to the Broker's assembly either.
 
 ### Core contracts
 

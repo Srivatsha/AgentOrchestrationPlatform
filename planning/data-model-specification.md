@@ -713,8 +713,10 @@ CREATE TABLE observability.CostLedger (
 New scope backing `component-technical-specification.md` §§15–19 (the orchestrator-console
 expansion). These are **new, additive DbUp scripts** layered onto the already-`Approved`
 `build-data-model-migrations` chunk — no existing script, table, or trigger from §4 above is
-modified. `registry.WorkflowDefinitions`, `queues.WorkQueues`, and `assets.Assets` each gain a
-nullable `ProjectId` via `ALTER TABLE ... ADD`, never a recreated table.
+modified. `registry.WorkflowDefinitions` — an existing table — gains a nullable `ProjectId` via
+`ALTER TABLE ... ADD`, never a recreated table. `queues.WorkQueues` and `assets.Assets` are
+brand-new tables created fresh by their own chunks, with `ProjectId` inline from the start — no
+`ALTER` involved for either.
 
 ```sql
 -- Owned by: Projects Service
@@ -847,7 +849,9 @@ rows attach to the **existing** `Admin`/`Author`/`Approver`/`Viewer` `RoleId`s (
 `Name`, never re-inserted or renamed), and exactly **one** new role is `INSERT`ed —
 `Project Owner` — since project-scoped management has no pre-existing row to reuse. Permission
 codes: `runs.view`, `runs.start`, `approvals.resolve`, `projects.manage`, `queues.manage`,
-`assets.manage`, `personas.manage`, granted per role per component spec §18's reconciled table.
+`assets.manage`, `personas.manage`, granted per role per the exact matrix in
+`build-identity-access-service/SKILL.md`'s Deliverables (the authoritative grant table — §18
+itself names the mechanism, not the per-role grants).
 Ships in the same migration pass, per §18's checklist.
 
 ---
