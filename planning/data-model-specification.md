@@ -734,18 +734,41 @@ CREATE TABLE projects.Projects (
 
 -- Owned by: Projects Service. Persona (RoleId) is the assignment's grant, per §18 — not a
 -- project-local role of its own.
+--
+-- Corrected 2026-10-02 (build-projects-service post-completion, Architect Luke Cage + security
+-- reviewer Blade, escalation E2): the original draft FK'd UserId straight to the global
+-- tenancy.Users, so a caller with projects.manage in tenant A could grant project membership to
+-- a user who only exists in tenant B — harmless today, a live privilege-escalation path the
+-- moment build-platform-dashboard/build-console-orchestrator-modules read ProjectMembers as an
+-- authorization source. Fixed by adding TenantId and FK'ing (TenantId, UserId) to the composite
+-- tenancy.TenantUsers(TenantId, UserId) instead — a user must actually belong to the tenant to be
+-- added. This closes "is this user in this tenant at all" at the database level; "does this
+-- project also belong to that tenant" is the application-layer check EfProjectMemberStore's own
+-- tenant-scoped MERGE already has to make (the same fix as revision item R5).
 CREATE TABLE projects.ProjectMembers (
     ProjectId  UNIQUEIDENTIFIER NOT NULL REFERENCES projects.Projects(ProjectId),
-    UserId     UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    TenantId   UNIQUEIDENTIFIER NOT NULL,
+    UserId     UNIQUEIDENTIFIER NOT NULL,
     RoleId     UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Roles(RoleId),
     AddedAt    DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
-    PRIMARY KEY (ProjectId, UserId)
+    PRIMARY KEY (ProjectId, UserId),
+    CONSTRAINT FK_ProjectMembers_TenantUser FOREIGN KEY (TenantId, UserId) REFERENCES tenancy.TenantUsers(TenantId, UserId)
 );
 
 -- Additive: existing table, new nullable column. Workflows with ProjectId = NULL remain valid
 -- and visible under "all projects" — this is not a breaking change to any Tier 1/2 chunk.
 ALTER TABLE registry.WorkflowDefinitions ADD ProjectId UNIQUEIDENTIFIER NULL
     CONSTRAINT FK_WorkflowDefinitions_Project REFERENCES projects.Projects(ProjectId);
+
+-- DOCUMENTED ADDITION (build-projects-service, not in this section's original DDL draft): an
+-- index on the new FK column, added alongside it in the same migration script
+-- (0014_Projects_SchemaAndTables.sql). An unindexed foreign key on a frequently-joined column is a
+-- deadlock/scan amplifier under load, not just a performance nit, and the entire point of this
+-- additive column is to let a later reader (build-console-orchestrator-modules' workflow list,
+-- scoped by ProjectId) filter on it directly — an anticipated query pattern from a later chunk,
+-- not one build-projects-service itself issues, flagged here per this section's own
+-- data-dictionary discipline rather than added silently.
+CREATE INDEX IX_WorkflowDefinitions_Project ON registry.WorkflowDefinitions(ProjectId);
 
 -- Owned by: Work Queues Service
 CREATE TABLE queues.WorkQueues (

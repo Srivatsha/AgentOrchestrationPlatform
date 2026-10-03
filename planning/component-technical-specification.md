@@ -99,6 +99,8 @@ Two components with more than one delivery mechanism (the Agent Runner/Executor'
 
 This is checked mechanically at Architect post-completion review: `Domain.csproj` has zero `ProjectReference` elements and no forbidden `PackageReference`; `Application.csproj` references only `Domain`; `Infrastructure.csproj` references `Application`; `Api`/`Worker` reference both, and `Program.cs` is the only file outside `Infrastructure` itself importing an Infrastructure namespace. A component that violates this graph is `Needs Revision` regardless of whether its functional tests pass.
 
+**Clarified 2026-10-02** (`build-projects-service` post-completion, escalation E3): "`Application.csproj` references only `Domain`" means *its own* `Domain`, and was found under-specified the moment a second component needed an ambient cross-cutting port — three of four Tier 4 chunks independently added a reference from their own `Application` project to `AgentPlatform.MultiTenancy.Application`, for `ITenantContextAccessor`. This is **permitted**, and the rule is now explicit: **an `Application` project may additionally reference another component's `Application` project only when what it's reaching for is a pure abstraction — an interface and its plain data types, nothing that drags a concrete `Infrastructure` dependency along transitively.** `AgentPlatform.MultiTenancy.Application` qualifies today in spirit but not yet in fact — Luke Cage's review found its `ITenantResolutionStrategy` interface types over `HttpContext`, which pulls a `FrameworkReference` to `Microsoft.AspNetCore.App` along for the ride into every Application project that references it. That's a pre-existing gap in `build-multitenancy-library`, not something any Tier 4 chunk introduced or needs to fix — but it means a future `AddDomain`-style check for "Domain/Application never carries a web-framework reference" needs to look *transitively*, not just at a project's own direct `PackageReference`/`FrameworkReference` list. A genuinely reference-free shared kernel for the handful of cross-cutting ambient ports every component keeps reinventing (`ITenantContextAccessor`, and now each Tier 4 chunk's own `ICallerContextAccessor`/`IPermissionChecker` mirror) is worth doing eventually, but is explicitly **not** required before any current chunk can be `Approved` — it would touch every component that already references `MultiTenancy.Application`, which is a platform-wide refactor, not a Tier 4 cleanup item.
+
 ### Logging convention: NLog, never the bare console provider
 
 Code depends on `Microsoft.Extensions.Logging.ILogger<T>` — that abstraction doesn't change, and DIP still applies: nothing calls a concrete logging type directly. What changes is the provider wired up behind it. **`Console.WriteLine`/`Console.Write` and ASP.NET Core's/Generic Host's default console logging provider are both forbidden anywhere in the solution.** The platform's logging provider is **NLog** (`NLog.Extensions.Logging` for Web API/Worker hosts), configured with multiple targets, not just a console line:
@@ -1285,11 +1287,21 @@ public interface IProjectReader
 /// <summary>Project lifecycle management — Console's project-management module only.</summary>
 public interface IProjectService
 {
+    /// <remarks>Corrected 2026-10-02 (post-completion escalation E1, Architect Luke Cage +
+    /// security reviewer Blade): the original draft left both methods on this interface
+    /// ungated, reasoning that endpoint authorization belongs to the hosting *.Api layer — but
+    /// that makes this library-only chunk a confused deputy the moment any host forgets to gate
+    /// it, and every other Tier 4 write surface (IAssetWriter, IQueueWriter/IQueueConsumer,
+    /// IPersonaAssignmentService) already enforces its own permission check at this layer, not
+    /// just the host's. Both methods now require projects.manage, checked through
+    /// IPermissionChecker, for consistency and defense in depth — this is not deferred to a
+    /// future chunk remembering to add it.</remarks>
     Task<Guid> CreateAsync(string name, string? description);
 
     /// <remarks>Archiving is soft — ProjectId references on workflows/queues/assets are never
     /// cascaded or nulled; an archived project's resources stay queryable, just hidden from the
-    /// default "active projects" list.</remarks>
+    /// default "active projects" list. Requires projects.manage, checked through
+    /// IPermissionChecker, same as CreateAsync.</remarks>
     Task ArchiveAsync(Guid projectId);
 }
 
@@ -1320,13 +1332,23 @@ public interface IProjectMembershipService
 **Security**
 - [ ] Cross-tenant project id probing returns an identical "not found" whether the project doesn't
       exist or belongs to another tenant (see contract remarks above) — never a distinguishable 403
-- [ ] `IProjectMembershipService` writes require the caller to hold `projects.manage` (§18) in the
-      target project's tenant, re-checked server-side on every call
+- [ ] `IProjectService.CreateAsync`/`ArchiveAsync` **and** `IProjectMembershipService` writes all
+      require the caller to hold `projects.manage` (§18), checked through `IPermissionChecker` at
+      this layer — not deferred to the hosting `*.Api` project (corrected 2026-10-02, escalation E1)
+- [ ] `projects.ProjectMembers.UserId` is tenant-contained — `(TenantId, UserId)` FKs the composite
+      `tenancy.TenantUsers(TenantId, UserId)`, not the global `tenancy.Users` alone, so a caller
+      cannot grant membership to a user who doesn't actually belong to that tenant (corrected
+      2026-10-02, escalation E2); the store's own write additionally verifies the target project
+      belongs to the same tenant before writing — the FK alone cannot express that second check
 
 **Testing**
 - [ ] Isolation test: tenant A can never `FindAsync` tenant B's project id, confirmed by assertion,
       not by absence of a failing test
 - [ ] Archiving a project does not orphan or cascade-delete any workflow/queue/asset row referencing it
+- [ ] A real unauthorized-caller test confirms `CreateAsync`/`ArchiveAsync` are rejected server-side
+      when the caller lacks `projects.manage` — not just `IProjectMembershipService`'s writes
+- [ ] A real cross-tenant test confirms a membership write targeting a user from a different tenant
+      than the project is rejected, not just a user who doesn't exist at all
 
 ---
 

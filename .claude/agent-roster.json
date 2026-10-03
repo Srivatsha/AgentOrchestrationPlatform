@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-10-02T16:40:49.492Z",
+  "lastUpdated": "2026-10-02T16:54:44.039Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -106,26 +106,26 @@
     {
       "id": "build-projects-service",
       "tier": "4",
-      "status": "In Progress",
+      "status": "Needs Revision",
       "assignedAgent": "Hulk"
     },
     {
       "id": "build-queues-service",
       "tier": "4",
-      "status": "Blocked",
-      "assignedAgent": null
+      "status": "In Progress",
+      "assignedAgent": "Psylocke"
     },
     {
       "id": "build-assets-service",
       "tier": "4",
-      "status": "Blocked",
-      "assignedAgent": null
+      "status": "In Progress",
+      "assignedAgent": "Jean Grey"
     },
     {
       "id": "build-identity-access-service",
       "tier": "4",
-      "status": "Blocked",
-      "assignedAgent": null
+      "status": "In Progress",
+      "assignedAgent": "Colossus"
     },
     {
       "id": "build-platform-dashboard",
@@ -141,6 +141,54 @@
     }
   ],
   "agents": [
+    {
+      "name": "Gambit",
+      "type": "architect",
+      "chunk": "build-queues-service",
+      "status": "In Progress - pre-start re-review APPROVED after Nightcrawler's Blocked; all four spec/brief corrections re-verified (filtered unique index proven empirically on the live instance); specialist dispatched",
+      "presence": "Online",
+      "startedAt": "2026-10-02T16:58:13.353Z"
+    },
+    {
+      "name": "Psylocke",
+      "type": "data-engineer-agent",
+      "chunk": "build-queues-service",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-10-02T16:58:13.353Z"
+    },
+    {
+      "name": "Jean Grey",
+      "type": "middleware-api-agent",
+      "chunk": "build-assets-service",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-10-02T16:54:44.039Z"
+    },
+    {
+      "name": "Mockingbird",
+      "type": "architect",
+      "chunk": "build-assets-service",
+      "status": "In Progress - pre-start re-review #2 APPROVED (all four of Moon Knight's blocking findings verified fixed in spec §17 / data model §4.1 / SKILL.md); specialist Jean Grey dispatched. Registered first as Silver Surfer at 16:47:04.136Z and renamed: three Architects independently claimed that one name within 20s (queues 16:46:51, this chunk 16:47:04, identity 16:47:11) and the identity-access sibling had already written the roster entry under it, so I renamed rather than leave two Online agents sharing a name - same resolution Nightcrawler/Gambit applied to the earlier collision.",
+      "presence": "Online",
+      "startedAt": "2026-10-02T16:47:04.136Z"
+    },
+    {
+      "name": "Silver Surfer",
+      "type": "architect",
+      "chunk": "build-identity-access-service",
+      "status": "In Progress - pre-start re-review APPROVED (2026-10-02 spec correction verified live against the real AgentPlatformDev database; supersedes Cyclops Blocked); specialist Colossus dispatched",
+      "presence": "Online",
+      "startedAt": "2026-10-02T16:47:11.794Z"
+    },
+    {
+      "name": "Colossus",
+      "type": "data-engineer-agent",
+      "chunk": "build-identity-access-service",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-10-02T16:47:11.794Z"
+    },
     {
       "name": "Moon Knight",
       "type": "architect",
@@ -433,17 +481,33 @@
       "name": "Nova",
       "type": "architect",
       "chunk": "build-projects-service",
-      "status": "In Progress - pre-start approved, specialist dispatched",
-      "presence": "Online",
+      "status": "Completed - pre-start phase only (Approved, specialist Hulk dispatched); post-completion phase handled by Architect Luke Cage",
+      "presence": "Offline",
       "startedAt": "2026-10-02T16:35:00.174Z"
     },
     {
       "name": "Hulk",
       "type": "data-engineer-agent",
       "chunk": "build-projects-service",
-      "status": "In Progress",
+      "status": "Needs Revision (post-completion review #1, Architect Luke Cage) - re-dispatched for revision cycle 1 with 6 listed items (two architect.md 6a untested-real-implementation gaps, two documentation-convention gaps, one tenant-scoping fix on the ProjectMembers MERGE from security-agent Blade, one inaccurate csproj rationale). Presence deliberately left Online rather than flipped Offline: the same specialist was re-spawned in the same turn and is actively working the revision list.",
       "presence": "Online",
       "startedAt": "2026-10-02T16:35:00.174Z"
+    },
+    {
+      "name": "Luke Cage",
+      "type": "architect",
+      "chunk": "build-projects-service",
+      "status": "Completed - post-completion review #1: NEEDS REVISION (revision cycle 1). Verified independently rather than on report: full-solution build clean, 32/32 tests re-run, migration idempotency and live schema re-proven on the local SRI instance (AgentPlatformDev), spec 15 interfaces zero drift, Do-not list and logging convention clean. Mandatory additional reviewer security-agent (Blade) consulted first and returned no blocking findings. 6 revision items returned to Hulk; 3 planning/convention-level items escalated to the Manager (15 Security checklist gap on Create/Archive gating, 4.1 ProjectMembers.UserId tenant containment, Application-layer cross-component reference convention).",
+      "presence": "Offline",
+      "startedAt": "2026-10-02T17:01:30.189Z"
+    },
+    {
+      "name": "Blade",
+      "type": "security-agent",
+      "chunk": "build-projects-service",
+      "status": "Completed - mandatory additional reviewer (cross-tenant project-id probing) for post-completion review #1. Verdict: APPROVE-WITH-FOLLOW-UPS, no blocking findings. Confirmed read/write probing indistinguishability against the real database, fail-closed IPermissionChecker DI posture, least-privilege migration grants and no hard-delete path; raised one local fix (tenant-scoped MERGE in EfProjectMemberStore.UpsertAsync, folded into the revision list) and two spec-level escalations.",
+      "presence": "Offline",
+      "startedAt": "2026-10-02T17:03:00.000Z"
     },
     {
       "name": "Cyclops",
