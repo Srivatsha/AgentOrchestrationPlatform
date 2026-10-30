@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Project structure convention (component-technical-specification.md): Domain has zero
+    ProjectReference elements and no framework/package references beyond what's unavoidable -
+    matching build-projects-service's Domain.csproj precedent exactly. Every method on this chunk's
+    public interfaces (IPermissionChecker/IPersonaCatalog/IPersonaAssignmentService, component spec
+    §18) already takes TenantId/UserId as a raw Guid parameter, so there is no ambient-tenant
+    judgment call to make here the way build-projects-service had to for IProjectService.CreateAsync -
+    see AgentPlatform.IdentityAccess.Application's own csproj header for the one place this chunk
+    *does* introduce a new ambient port (ICallerContextAccessor), and why.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.IdentityAccess.Domain</RootNamespace>
+  </PropertyGroup>
+
+</Project>

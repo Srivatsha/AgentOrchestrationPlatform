@@ -1,0 +1,102 @@
+// File: PersonaSeedDataIntegrationTests.cs
+// Real-database proof of this chunk's own Definition of Done items that are about the MIGRATION's
+// shape, not about any one service method:
+//   - "A test confirms the four existing RoleIds are unchanged (same ids as before this migration)
+//     and that exactly one new row (Project Owner) was inserted - not four renames plus one insert."
+//   - "Every persona's exact permission set is asserted explicitly in a test."
+//   - "A test confirms build-approvals-hitl's existing 'Admin'-keyed OverrideRoleName/
+//     EscalationRoleName defaults still resolve correctly against tenancy.Roles after this chunk's
+//     migration runs."
+// The four RoleId literals below were confirmed live against the real .\SRI/AgentPlatformDev
+// database during this chunk's pre-start review (Architect Silver Surfer, 2026-10-02) - this test
+// asserts against those exact values, not merely "four rows exist."
+
+namespace AgentPlatform.IdentityAccess.Tests.Integration;
+
+using Microsoft.Data.SqlClient;
+
+using AgentPlatform.ApprovalsHitl.Application.Options;
+using AgentPlatform.IdentityAccess.Infrastructure.Persistence;
+
+using Xunit;
+
+public sealed class PersonaSeedDataIntegrationTests
+{
+    private static readonly Guid AdminRoleId = Guid.Parse("C497DC2A-1164-4A58-8861-96B7AC91C274");
+    private static readonly Guid ApproverRoleId = Guid.Parse("04CE6ADC-97B7-40C9-AE22-83BC0796E356");
+    private static readonly Guid AuthorRoleId = Guid.Parse("C87CA8E6-F4EC-43ED-A83A-400DE1414E87");
+    private static readonly Guid ViewerRoleId = Guid.Parse("0C5CB5D0-78F5-4C46-8F9E-829956416605");
+
+    [Fact]
+    public async Task TenancyRoles_FourExistingRoleIds_AreUnchanged_AndExactlyOneNewProjectOwnerRowExists()
+    {
+        await using var connection = new SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+
+        Assert.Equal(AdminRoleId, await TestSupport.GetRoleIdAsync(connection, "Admin"));
+        Assert.Equal(ApproverRoleId, await TestSupport.GetRoleIdAsync(connection, "Approver"));
+        Assert.Equal(AuthorRoleId, await TestSupport.GetRoleIdAsync(connection, "Author"));
+        Assert.Equal(ViewerRoleId, await TestSupport.GetRoleIdAsync(connection, "Viewer"));
+
+        // Exactly one new row ("Project Owner") - never a rename of, or an additional competing row
+        // alongside, any of the four above.
+        await using var countCommand = connection.CreateCommand();
+        countCommand.CommandText = "SELECT COUNT(*) FROM tenancy.Roles;";
+        var totalRoleCount = (int)(await countCommand.ExecuteScalarAsync())!;
+        Assert.Equal(5, totalRoleCount);
+
+        // Resolvable by name, and distinct from all four pre-existing ids.
+        var projectOwnerRoleId = await TestSupport.GetRoleIdAsync(connection, "Project Owner");
+        Assert.NotEqual(Guid.Empty, projectOwnerRoleId);
+        Assert.DoesNotContain(projectOwnerRoleId, new[] { AdminRoleId, ApproverRoleId, AuthorRoleId, ViewerRoleId });
+    }
+
+    [Fact]
+    public async Task EveryPersona_ExactPermissionSet_IsAssertedExplicitly()
+    {
+        await using var db = TestSupport.BuildContext();
+        var reader = new EfPersonaDefinitionReader(db);
+
+        var personas = await reader.ListAllPersonasAsync();
+        var byName = personas.ToDictionary(p => p.Name);
+
+        Assert.Equal(5, personas.Count);
+
+        AssertPermissionSet(byName["Admin"].PermissionCodes,
+            "runs.view", "runs.start", "approvals.resolve", "projects.manage", "queues.manage", "assets.manage", "personas.manage");
+
+        AssertPermissionSet(byName["Project Owner"].PermissionCodes,
+            "runs.view", "runs.start", "approvals.resolve", "projects.manage", "queues.manage", "assets.manage");
+
+        AssertPermissionSet(byName["Author"].PermissionCodes,
+            "runs.view", "runs.start", "queues.manage", "assets.manage");
+
+        AssertPermissionSet(byName["Approver"].PermissionCodes,
+            "runs.view", "approvals.resolve");
+
+        AssertPermissionSet(byName["Viewer"].PermissionCodes,
+            "runs.view");
+    }
+
+    [Fact]
+    public async Task ApprovalsHitlOptions_DefaultRoleNames_StillResolve_AgainstTheUnchangedAdminRoleId()
+    {
+        // Genuine cross-check against the real ApprovalsHitlOptions type (not a hardcoded "Admin"
+        // string asserted against itself) - proves this chunk's migration never orphans
+        // build-approvals-hitl's own literal-"Admin"-keyed defaults.
+        var defaults = new ApprovalsHitlOptions();
+        Assert.Equal("Admin", defaults.OverrideRoleName);
+        Assert.Equal("Admin", defaults.EscalationRoleName);
+
+        await using var connection = new SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+
+        var resolvedRoleId = await TestSupport.GetRoleIdAsync(connection, defaults.OverrideRoleName);
+        Assert.Equal(AdminRoleId, resolvedRoleId);
+    }
+
+    private static void AssertPermissionSet(IReadOnlyList<string> actual, params string[] expected)
+    {
+        Assert.Equal(expected.OrderBy(c => c, StringComparer.Ordinal), actual.OrderBy(c => c, StringComparer.Ordinal));
+    }
+}

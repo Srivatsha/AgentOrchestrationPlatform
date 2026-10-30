@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>AgentPlatform.IdentityAccess.Tests</RootNamespace>
+    <!-- See AgentPlatform.IdentityAccess.Infrastructure.csproj's header for why this is false:
+         this project's Integration/ tests open real connections to .\SRI. -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\AgentPlatform.IdentityAccess.Domain\AgentPlatform.IdentityAccess.Domain.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.IdentityAccess.Application\AgentPlatform.IdentityAccess.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.IdentityAccess.Infrastructure\AgentPlatform.IdentityAccess.Infrastructure.csproj" />
+    <!--
+      Test-only cross-chunk reference, not a production dependency anywhere in this chunk's own
+      src/ projects: Integration/ApprovalsHitlCompatibilityIntegrationTests.cs reads the REAL
+      ApprovalsHitlOptions.OverrideRoleName/EscalationRoleName default values, to prove this
+      chunk's own migration never breaks that sibling's literal "Admin"-keyed defaults - a genuine
+      cross-check against the real type, not a hardcoded "Admin" string asserted against itself.
+    -->
+    <ProjectReference Include="..\..\src\AgentPlatform.ApprovalsHitl.Application\AgentPlatform.ApprovalsHitl.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.10" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+</Project>

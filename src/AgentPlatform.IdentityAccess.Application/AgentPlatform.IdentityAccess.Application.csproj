@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Project structure convention: Application carries no framework packages beyond
+    interfaces-only metapackages (ILogger<T> abstraction, never a concrete provider) - matching
+    build-approvals-hitl's Application.csproj precedent. UNLIKE build-projects-service's Application
+    layer, this one does NOT reference AgentPlatform.MultiTenancy.Application: every method on this
+    chunk's own fixed public interfaces (IPermissionChecker.HasPermissionAsync,
+    IPersonaAssignmentService.AssignAsync/RevokeAsync/ListAssignedAsync, IPersonaCatalog.
+    ListPersonasAsync - component-technical-specification.md §18) already takes TenantId as an
+    explicit Guid parameter, so there is no ambient-tenant gap to close the way
+    build-projects-service's ProjectService.CreateAsync had. No ProjectReference to
+    AgentPlatform.MultiTenancy.* appears anywhere in this chunk.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.IdentityAccess.Application</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.IdentityAccess.Domain\AgentPlatform.IdentityAccess.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.IdentityAccess.Tests" />
+  </ItemGroup>
+
+</Project>
