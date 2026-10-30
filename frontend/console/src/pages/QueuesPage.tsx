@@ -3,6 +3,10 @@
  * The Queues module: list/create queues, expand a row to see its items, add an item -- against
  * the real build-queues-service (Tier 4) endpoints, including the real claim-race fix proven in
  * `EfQueueConsumer.cs`.
+ *
+ * Added 2026-10-30 (flat project scoping): takes an optional `projectId` prop, same precedent as
+ * AssetsPage.tsx - the standalone `/queues` route renders this unfiltered; a Project's own Queues
+ * tab renders it scoped to that project, for both listing and new-queue creation.
  */
 import { useState } from 'react';
 import { useQueues } from '../hooks/useQueues';
@@ -12,8 +16,8 @@ import { QueueItemsPanel } from '../components/QueueItemsPanel';
 import { IconChevronDown, IconChevronRight, IconPlus, IconQueues } from '../components/icons';
 import { ApiError } from '../api/errors';
 
-export function QueuesPage() {
-  const { queues, isLoading, error, refresh } = useQueues();
+export function QueuesPage({ projectId = null }: { projectId?: string | null } = {}) {
+  const { queues, isLoading, error, refresh } = useQueues(projectId);
   const { queueClient } = useClients();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
@@ -26,7 +30,7 @@ export function QueuesPage() {
     setFormError(null);
     setSubmitting(true);
     try {
-      await queueClient.createQueue(name.trim(), Number(maxRetries) || 0, null);
+      await queueClient.createQueue(name.trim(), Number(maxRetries) || 0, projectId);
       setShowCreate(false);
       setName('');
       setMaxRetries('3');

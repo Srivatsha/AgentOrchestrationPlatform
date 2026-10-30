@@ -61,8 +61,12 @@ public interface IWorkflowRunRepository
     /// <param name="tenantId">The tenant to list runs for.</param>
     /// <param name="pageSize">Maximum rows to return.</param>
     /// <param name="offset">Rows to skip - a simple offset cursor, adequate for this list's scale and not worth a keyset-pagination scheme.</param>
+    /// <param name="projectId">Added 2026-10-30 (flat project scoping): when given, narrows the
+    /// list to runs of workflows belonging to this project (resolved via
+    /// registry.WorkflowVersions/WorkflowDefinitions); when null, unfiltered, exactly the prior
+    /// behavior.</param>
     /// <param name="cancellationToken">Propagates cancellation of the underlying read.</param>
     /// <returns>Up to <paramref name="pageSize"/> runs, ordered by StartedAt descending (a run that
     /// has not yet started sorts first, as the most immediately relevant to an operator).</returns>
-    Task<IReadOnlyList<WorkflowRun>> ListAsync(TenantId tenantId, int pageSize, int offset, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<WorkflowRun>> ListAsync(TenantId tenantId, int pageSize, int offset, Guid? projectId = null, CancellationToken cancellationToken = default);
 }

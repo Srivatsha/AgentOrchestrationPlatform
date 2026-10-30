@@ -125,7 +125,12 @@ public static class WebApiGatewayServiceCollectionExtensions
         services.AddSingleton(sp => new TaskHubClient(sp.GetRequiredService<IOrchestrationServiceClient>()));
         services.AddHostedService<DurableTaskSchemaEnsureHostedService>();
 
-        services.AddScoped<IWorkflowRunRepository, EfWorkflowRunRepository>();
+        // Added 2026-10-30 (flat project scoping): EfWorkflowRunRepository now also takes the
+        // Registry's connection string (same physical database, reused exactly like
+        // EfPromotedWorkflowVersionResolver below) for ListAsync's optional project filter - a
+        // factory registration rather than the parameterless AddScoped<T, TImpl>() this used before.
+        services.AddScoped<IWorkflowRunRepository>(sp => new EfWorkflowRunRepository(
+            sp.GetRequiredService<WebApiGatewayDbContext>(), connectionString));
         services.AddScoped<IIdempotencyStore, EfIdempotencyStore>();
 
         // AddWorkflowRegistry registers IWorkflowDefinitionStore (which extends IWorkflowVersionReader

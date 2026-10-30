@@ -33,8 +33,10 @@ export interface QueueItemSummary {
 
 /** Contract for the Queues module. */
 export interface IQueueClient {
-  /** Lists every queue in the ambient tenant, each with live per-status item counts. */
-  listQueues(): Promise<WorkQueueSummary[]>;
+  /** Lists queues in the ambient tenant, each with live per-status item counts. Added
+   * 2026-10-30 (flat project scoping): with `projectId` given, narrowed to that project's own
+   * queues; with it omitted/null, unfiltered. */
+  listQueues(projectId?: string | null): Promise<WorkQueueSummary[]>;
 
   /** Creates a queue. Server-side requires `queues.manage`. */
   createQueue(name: string, maxRetries: number, projectId: string | null): Promise<{ queueId: string }>;

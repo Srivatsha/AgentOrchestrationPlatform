@@ -100,8 +100,8 @@ public sealed class FakeWorkflowRunRepository : IWorkflowRunRepository
     public Task<int> CountActiveRunsAsync(TenantId tenantId, CancellationToken cancellationToken = default) =>
         Task.FromResult(ActiveRunCountToReturn);
 
-    /// <summary>Lists the in-memory backing store's runs for the given tenant, newest-StartedAt-first, paged by offset/pageSize.</summary>
-    public Task<IReadOnlyList<WorkflowRun>> ListAsync(TenantId tenantId, int pageSize, int offset, CancellationToken cancellationToken = default)
+    /// <summary>Lists the in-memory backing store's runs for the given tenant, newest-StartedAt-first, paged by offset/pageSize. Ignores `projectId` - no test exercises this fake's project filter.</summary>
+    public Task<IReadOnlyList<WorkflowRun>> ListAsync(TenantId tenantId, int pageSize, int offset, Guid? projectId = null, CancellationToken cancellationToken = default)
     {
         IReadOnlyList<WorkflowRun> page = _byId.Values
             .Where(r => r.TenantId.Value == tenantId.Value)
@@ -156,8 +156,8 @@ public sealed class FakeWorkflowRunReader : IWorkflowRunReader
     /// <summary>The page <see cref="ListAsync"/> returns - defaults to empty so a test that only exercises <see cref="GetAsync"/> doesn't have to configure one.</summary>
     public IReadOnlyList<RunSummary> ListResult { get; set; } = Array.Empty<RunSummary>();
 
-    /// <summary>Returns the scripted <see cref="ListResult"/>.</summary>
-    public Task<IReadOnlyList<RunSummary>> ListAsync(TenantId tenantId, int pageSize, int offset, CancellationToken cancellationToken = default) =>
+    /// <summary>Returns the scripted <see cref="ListResult"/>. Ignores `projectId` - no test exercises this fake's project filter.</summary>
+    public Task<IReadOnlyList<RunSummary>> ListAsync(TenantId tenantId, int pageSize, int offset, Guid? projectId = null, CancellationToken cancellationToken = default) =>
         Task.FromResult(ListResult);
 }
 

@@ -39,6 +39,14 @@ public sealed class WorkflowDefinition
     /// <summary>An optional human-readable description.</summary>
     public string? Description { get; }
 
+    /// <summary>The owning <c>projects.Projects.ProjectId</c>, or null for a workflow not grouped
+    /// under any project. Added 2026-10-30 (flat project scoping) - mirrors the already-migrated
+    /// nullable <c>registry.WorkflowDefinitions.ProjectId</c> column (0014_Projects_SchemaAndTables.sql),
+    /// which existed in the schema but was never read or written anywhere in this component until
+    /// now. A raw <see cref="Guid"/>, not a Projects-service value type, for the same Domain-purity
+    /// reason <see cref="TenantId"/> is a raw Guid here - see this file's own header.</summary>
+    public Guid? ProjectId { get; }
+
     /// <summary>The user who created this workflow definition.</summary>
     public ValueObjects.UserId CreatedBy { get; }
 
@@ -52,6 +60,7 @@ public sealed class WorkflowDefinition
     /// <param name="tenantId">The owning tenant's raw GUID.</param>
     /// <param name="name">Non-empty display name.</param>
     /// <param name="description">Optional description.</param>
+    /// <param name="projectId">The owning project's raw GUID, or null if ungrouped.</param>
     /// <param name="createdBy">The creating user.</param>
     /// <param name="createdAtUtc">Creation timestamp, in UTC.</param>
     /// <exception cref="ArgumentException">Thrown when <paramref name="name"/> is null/whitespace
@@ -61,6 +70,7 @@ public sealed class WorkflowDefinition
         Guid tenantId,
         string name,
         string? description,
+        Guid? projectId,
         ValueObjects.UserId createdBy,
         DateTime createdAtUtc)
     {
@@ -78,6 +88,7 @@ public sealed class WorkflowDefinition
         TenantId = tenantId;
         Name = name;
         Description = description;
+        ProjectId = projectId;
         CreatedBy = createdBy;
         CreatedAtUtc = createdAtUtc;
     }

@@ -15,7 +15,9 @@ export interface UseAssetsResult {
   refresh(): void;
 }
 
-export function useAssets(): UseAssetsResult {
+/** Added 2026-10-30 (flat project scoping): `projectId` optionally narrows the list, the same
+ * `refreshToken`-driven shape as every other list hook in this app. */
+export function useAssets(projectId?: string | null): UseAssetsResult {
   const { assetClient } = useClients();
   const [assets, setAssets] = useState<AssetSummary[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -28,7 +30,7 @@ export function useAssets(): UseAssetsResult {
     setError(null);
 
     assetClient
-      .listAssets()
+      .listAssets(projectId)
       .then((result) => {
         if (!cancelled) setAssets(result);
       })
@@ -42,7 +44,7 @@ export function useAssets(): UseAssetsResult {
     return () => {
       cancelled = true;
     };
-  }, [assetClient, refreshToken]);
+  }, [assetClient, projectId, refreshToken]);
 
   const refresh = useCallback(() => setRefreshToken((t) => t + 1), []);
 

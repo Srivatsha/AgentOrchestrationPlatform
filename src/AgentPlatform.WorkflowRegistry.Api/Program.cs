@@ -1,13 +1,18 @@
 // File: Program.cs
 // The Api's composition root - the only file in this project (alongside the Worker's own
 // Program.cs) allowed to reference Infrastructure's namespace directly, per the Project
-// structure convention. Wires NLog, the real Multi-Tenancy library (tenant resolution +
-// isolation), this component's own services, and the three endpoint groups. No business logic
-// belongs here.
+// structure convention. Wires NLog, real JWT bearer token VALIDATION (added 2026-10-30 - see
+// Auth/JwtValidationOptions.cs's own header for the real, pre-existing bug this fixes: this host
+// never validated a bearer token at all, so no real browser request could ever resolve a tenant),
+// the real Multi-Tenancy library (tenant resolution + isolation), this component's own services,
+// and the three endpoint groups. No business logic belongs here.
 
 using AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection;
+using AgentPlatform.WorkflowRegistry.Api.Auth;
 using AgentPlatform.WorkflowRegistry.Api.Endpoints;
 using AgentPlatform.WorkflowRegistry.Infrastructure.DependencyInjection;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Tokens;
 using NLog.Web;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -16,6 +21,39 @@ var builder = WebApplication.CreateBuilder(args);
 // solution-wide. NLog replaces the default provider entirely.
 builder.Logging.ClearProviders();
 builder.Host.UseNLog();
+
+// --- Authentication: validates bearer tokens issued by the Gateway's own DevTokenIssuer - see
+// Auth/JwtValidationOptions.cs's own header for why this host only validates, never issues.
+var jwtOptions = builder.Configuration.GetSection(JwtValidationOptions.SectionName).Get<JwtValidationOptions>() ?? new JwtValidationOptions();
+if (string.IsNullOrWhiteSpace(jwtOptions.SigningKeyBase64))
+{
+    throw new InvalidOperationException(
+        "Jwt:SigningKeyBase64 is not configured. Set it via appsettings, an environment variable, " +
+        "or user-secrets before starting this host - see Auth/JwtValidationOptions.cs. It must match " +
+        "the Gateway's own Jwt:SigningKeyBase64 exactly.");
+}
+
+builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        // MapInboundClaims = false, exactly matching the Gateway's own rationale (see that
+        // component's Program.cs): AgentPlatform.MultiTenancy's ClaimBasedTenantResolutionStrategy
+        // reads "tenant_id" literally, which ASP.NET Core's legacy inbound-claim-type remapping
+        // would otherwise rewrite to an XML-namespace URI.
+        options.MapInboundClaims = false;
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = jwtOptions.Issuer,
+            ValidateAudience = true,
+            ValidAudience = jwtOptions.Audience,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = new SymmetricSecurityKey(Convert.FromBase64String(jwtOptions.SigningKeyBase64)),
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromSeconds(30),
+        };
+    });
 
 var tenancyConnectionString = builder.Configuration.GetConnectionString("Tenancy")
     ?? @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;";
@@ -40,10 +78,18 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
-// CORS must run before tenant resolution (and any future authentication) so a preflight OPTIONS
-// request (sent with no Authorization header) is answered correctly rather than rejected by that
-// pipeline - same ordering rationale as the Gateway's own Program.cs.
+// CORS must run before authentication/tenant resolution so a preflight OPTIONS request (sent with
+// no Authorization header) is answered correctly rather than rejected by that pipeline - same
+// ordering rationale as the Gateway's own Program.cs.
 app.UseCors(BrowserClientsCorsPolicy);
+
+// Authentication must run before tenant resolution (it reads validated claims off HttpContext.User)
+// - same ordering rationale as the Gateway's own Program.cs. Skipped for the webhook endpoint for
+// the same reason tenant resolution is skipped for it below (a shared-secret caller, no bearer
+// token to present).
+app.UseWhen(
+    context => !context.Request.Path.StartsWithSegments("/api/v1/triggers"),
+    branch => branch.UseAuthentication());
 
 // Tenant resolution applies to every route EXCEPT the webhook trigger endpoint: a webhook caller
 // authenticates via the trigger's own shared secret (see WebhookEndpoints.cs's header), never a

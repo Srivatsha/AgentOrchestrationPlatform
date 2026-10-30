@@ -5,9 +5,11 @@
 // component-technical-specification.md's own "Application/Interfaces: the ports... Infrastructure
 // implements them" framing describes for every component's persistence-shaped interfaces.
 
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
 using AgentPlatform.WorkflowRegistry.Application.Mapping;
+using AgentPlatform.WorkflowRegistry.Application.Models;
 using AgentPlatform.WorkflowRegistry.Domain.Entities;
 using AgentPlatform.WorkflowRegistry.Domain.Enums;
 using AgentPlatform.WorkflowRegistry.Domain.Exceptions;
@@ -19,6 +21,10 @@ namespace AgentPlatform.WorkflowRegistry.Infrastructure.Persistence;
 /// <summary>EF Core-backed <see cref="IWorkflowDefinitionStore"/>.</summary>
 public sealed class EfWorkflowDefinitionStore : IWorkflowDefinitionStore
 {
+    /// <summary>SQL Server error numbers for a UNIQUE index/constraint violation - matching
+    /// build-projects-service's EfProjectStore.cs precedent for the identical translation.</summary>
+    private static readonly int[] UniqueConstraintViolationErrorNumbers = { 2627, 2601 };
+
     private readonly WorkflowRegistryDbContext _db;
     private readonly IGraphStructuralValidator _validator;
     private readonly TimeProvider _timeProvider;
@@ -35,6 +41,65 @@ public sealed class EfWorkflowDefinitionStore : IWorkflowDefinitionStore
         _db = db;
         _validator = validator;
         _timeProvider = timeProvider;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve the ambient tenant from the DbContext's own IHasTenantContextAccessor -
+    ///    identical source the global query filter itself resolves from, so a newly inserted row
+    ///    is immediately visible to this same tenant's subsequent reads.
+    /// 2. Insert, letting the real UQ_WorkflowDefinitions_TenantName constraint be the actual
+    ///    backstop for name collisions (never a check-then-insert race) - matching
+    ///    EfProjectStore.InsertAsync's identical precedent.
+    /// </remarks>
+    public async Task<WorkflowId> CreateAsync(string name, string? description, Guid? projectId, UserId createdBy)
+    {
+        var tenantId = _db.TenantContextAccessor.Current.Value;
+        var newWorkflowId = WorkflowId.New();
+
+        _db.WorkflowDefinitions.Add(new WorkflowDefinitionRecord
+        {
+            WorkflowId = newWorkflowId.Value,
+            TenantId = new AgentPlatform.MultiTenancy.Domain.ValueObjects.TenantId(tenantId),
+            Name = name,
+            Description = description,
+            ProjectId = projectId,
+            CreatedBy = createdBy.Value,
+            CreatedAt = _timeProvider.GetUtcNow().UtcDateTime,
+        });
+
+        try
+        {
+            await _db.SaveChangesAsync().ConfigureAwait(false);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: var number } && UniqueConstraintViolationErrorNumbers.Contains(number))
+        {
+            throw new WorkflowNameAlreadyExistsException(tenantId, name);
+        }
+
+        return newWorkflowId;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Reads through the tenant-filtered WorkflowDefinitions DbSet, optionally narrowed
+    /// to one project - the same tenant isolation every other read in this store relies on.</remarks>
+    public async Task<IReadOnlyList<WorkflowSummary>> ListAsync(Guid? projectId)
+    {
+        var query = _db.WorkflowDefinitions.AsNoTracking().AsQueryable();
+        if (projectId.HasValue)
+        {
+            query = query.Where(d => d.ProjectId == projectId.Value);
+        }
+
+        var records = await query
+            .OrderByDescending(d => d.CreatedAt)
+            .ToListAsync()
+            .ConfigureAwait(false);
+
+        return records
+            .Select(d => new WorkflowSummary(d.WorkflowId, d.Name, d.Description, d.ProjectId, d.CreatedAt))
+            .ToList();
     }
 
     /// <inheritdoc />

@@ -27,10 +27,47 @@ public static class WorkflowDefinitionEndpoints
     /// <returns>The same <paramref name="app"/>, for chaining.</returns>
     public static IEndpointRouteBuilder MapWorkflowDefinitionEndpoints(this IEndpointRouteBuilder app)
     {
+        app.MapPost("/api/v1/workflows", CreateAsync);
+        app.MapGet("/api/v1/workflows", ListAsync);
         app.MapPost("/api/v1/workflows/{workflowId:guid}/versions/draft", SaveDraftAsync);
         app.MapGet("/api/v1/workflows/{workflowId:guid}/promoted", GetPromotedGraphAsync);
 
         return app;
+    }
+
+    /// <summary>
+    /// Added 2026-10-30 (flat project scoping): handles <c>POST /api/v1/workflows</c> - creates a
+    /// brand-new, empty workflow definition. Previously there was no way to create one at all; a
+    /// Console "+ New workflow" action calls this before Studio opens the (empty) graph to author.
+    /// </summary>
+    /// <param name="request">Name, optional description/project, and the creating user.</param>
+    /// <param name="store">The injected <see cref="IWorkflowDefinitionStore"/>.</param>
+    /// <returns>201 with the new workflow's id; 409 if the name is already taken in this tenant.</returns>
+    private static async Task<IResult> CreateAsync(CreateWorkflowHttpRequest request, IWorkflowDefinitionStore store)
+    {
+        try
+        {
+            var workflowId = await store.CreateAsync(request.Name, request.Description, request.ProjectId, new UserId(request.CreatedBy)).ConfigureAwait(false);
+            return Results.Created($"/api/v1/workflows/{workflowId.Value}", new CreateWorkflowHttpResponse(workflowId.Value));
+        }
+        catch (WorkflowNameAlreadyExistsException ex)
+        {
+            return Results.Conflict(new { error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Added 2026-10-30 (flat project scoping): handles <c>GET /api/v1/workflows?projectId=</c> -
+    /// lists workflow definitions for the current tenant, optionally narrowed to one project.
+    /// Backs a Project's "Workflows" tab.
+    /// </summary>
+    /// <param name="projectId">Optional project filter, from the query string.</param>
+    /// <param name="store">The injected <see cref="IWorkflowDefinitionStore"/>.</param>
+    private static async Task<IResult> ListAsync(Guid? projectId, IWorkflowDefinitionStore store)
+    {
+        var summaries = await store.ListAsync(projectId).ConfigureAwait(false);
+        var response = summaries.Select(s => new WorkflowSummaryHttpDto(s.WorkflowId, s.Name, s.Description, s.ProjectId, s.CreatedAtUtc)).ToList();
+        return Results.Ok(response);
     }
 
     /// <summary>

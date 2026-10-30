@@ -3,6 +3,7 @@
 // unchanged in signature. Implemented in Infrastructure/Persistence/EfWorkflowDefinitionStore.cs
 // against the real registry.WorkflowDefinitions/WorkflowVersions tables.
 
+using AgentPlatform.WorkflowRegistry.Application.Models;
 using AgentPlatform.WorkflowRegistry.Domain.Entities;
 using AgentPlatform.WorkflowRegistry.Domain.ValueObjects;
 
@@ -14,6 +15,30 @@ namespace AgentPlatform.WorkflowRegistry.Application.Interfaces;
 /// </summary>
 public interface IWorkflowDefinitionStore : IWorkflowVersionReader
 {
+    /// <summary>
+    /// Added 2026-10-30 (flat project scoping): creates a brand-new, empty workflow definition -
+    /// previously there was no way to create one at all (SaveDraftAsync has always required the
+    /// row to already exist, by design, and nothing else ever inserted one). This is what a
+    /// Console "+ New workflow" action calls before Studio ever gets to author a graph for it.
+    /// </summary>
+    /// <param name="name">Display name, unique within the calling tenant.</param>
+    /// <param name="description">Optional description.</param>
+    /// <param name="projectId">The owning project, or null to leave ungrouped.</param>
+    /// <param name="createdBy">The creating user.</param>
+    /// <returns>The newly created workflow's identity.</returns>
+    /// <exception cref="Domain.Exceptions.WorkflowNameAlreadyExistsException">Thrown when
+    /// <paramref name="name"/> is already taken within the calling tenant.</exception>
+    Task<WorkflowId> CreateAsync(string name, string? description, Guid? projectId, UserId createdBy);
+
+    /// <summary>
+    /// Added 2026-10-30 (flat project scoping): lists workflow definitions for the current tenant,
+    /// optionally narrowed to one project - backs a Project's "Workflows" tab.
+    /// </summary>
+    /// <param name="projectId">When given, only workflows belonging to this project; when null,
+    /// every workflow visible to the current tenant.</param>
+    /// <returns>Matching workflows, newest first.</returns>
+    Task<IReadOnlyList<WorkflowSummary>> ListAsync(Guid? projectId);
+
     /// <summary>
     /// Saves a new draft version of a workflow graph.
     /// </summary>

@@ -30,6 +30,12 @@ public sealed class WorkflowDefinitionRecord : IHasTenant
     /// <summary>Optional description.</summary>
     public string? Description { get; set; }
 
+    /// <summary>The owning <c>projects.Projects.ProjectId</c>, or null for a workflow not grouped
+    /// under any project. Added 2026-10-30 (flat project scoping) - see
+    /// WorkflowDefinition.cs's (Domain) own header for why this column existed, unused, since
+    /// 0014_Projects_SchemaAndTables.sql.</summary>
+    public Guid? ProjectId { get; set; }
+
     /// <summary>The creating user's id.</summary>
     public Guid CreatedBy { get; set; }
 

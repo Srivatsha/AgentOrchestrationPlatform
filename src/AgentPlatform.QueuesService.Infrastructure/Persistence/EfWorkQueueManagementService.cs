@@ -65,9 +65,15 @@ public sealed class EfWorkQueueManagementService : IWorkQueueManagementService
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<WorkQueueSummary>> ListQueuesAsync()
+    public async Task<IReadOnlyList<WorkQueueSummary>> ListQueuesAsync(Guid? projectId = null)
     {
-        var queues = await _db.WorkQueues.AsNoTracking().ToListAsync().ConfigureAwait(false);
+        var query = _db.WorkQueues.AsNoTracking().AsQueryable();
+        if (projectId.HasValue)
+        {
+            query = query.Where(q => q.ProjectId == projectId.Value);
+        }
+
+        var queues = await query.ToListAsync().ConfigureAwait(false);
         var summaries = new List<WorkQueueSummary>(queues.Count);
 
         foreach (var q in queues)

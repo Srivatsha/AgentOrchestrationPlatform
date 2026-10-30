@@ -48,6 +48,8 @@ public interface IWorkflowRunReader
     /// <param name="tenantId">The tenant to list runs for.</param>
     /// <param name="pageSize">Maximum rows to return.</param>
     /// <param name="offset">Simple offset cursor - see IWorkflowRunRepository.ListAsync's own remarks.</param>
+    /// <param name="projectId">Added 2026-10-30 (flat project scoping): optional project filter -
+    /// see IWorkflowRunRepository.ListAsync's own remarks.</param>
     /// <param name="cancellationToken">Propagates cancellation of the underlying read.</param>
-    Task<IReadOnlyList<RunSummary>> ListAsync(TenantId tenantId, int pageSize, int offset, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<RunSummary>> ListAsync(TenantId tenantId, int pageSize, int offset, Guid? projectId = null, CancellationToken cancellationToken = default);
 }

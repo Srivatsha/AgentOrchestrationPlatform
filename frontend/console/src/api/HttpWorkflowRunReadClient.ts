@@ -21,10 +21,13 @@ interface RunSummaryPageHttpResponse {
  * chunk's "no second tenant-resolution mechanism" boundary. */
 export class HttpWorkflowRunReadClient implements IWorkflowRunReadClient {
   /** @inheritdoc */
-  async listRuns(cursor: string | null, pageSize: number): Promise<RunSummaryPage> {
+  async listRuns(cursor: string | null, pageSize: number, projectId?: string | null): Promise<RunSummaryPage> {
     const params = new URLSearchParams({ pageSize: String(pageSize) });
     if (cursor) {
       params.set('cursor', cursor);
+    }
+    if (projectId) {
+      params.set('projectId', projectId);
     }
     const page = await apiFetch<RunSummaryPageHttpResponse>(`/api/v1/runs?${params.toString()}`);
     return {

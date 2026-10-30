@@ -21,6 +21,18 @@
 
   <ItemGroup>
     <PackageReference Include="NLog.Web.AspNetCore" Version="6.2.1" />
+    <!--
+      Added 2026-10-30: this host never previously validated a bearer token at all (see Auth/
+      JwtValidationOptions.cs's own header) - every authenticated browser request has always
+      failed tenant resolution, a real pre-existing bug this fixes, not a new requirement.
+    -->
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.10" />
+    <!--
+      Same A06 dependency-audit pin as AgentPlatform.WebApiGateway.Api.csproj's own: this package's
+      Microsoft.IdentityModel.* graph transitively resolves a vulnerable System.Text.Json 6.0.9
+      (GHSA-8g4q-xg66-9fp4) without this override.
+    -->
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
   </ItemGroup>
 
   <ItemGroup>

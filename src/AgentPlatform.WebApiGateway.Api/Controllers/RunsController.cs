@@ -105,15 +105,16 @@ public sealed class RunsController : ControllerBase
     /// </summary>
     /// <param name="cursor">Opaque offset cursor from a previous page's response, or absent for the first page.</param>
     /// <param name="pageSize">Rows per page, clamped to [1, 200].</param>
+    /// <param name="projectId">Added 2026-10-30 (flat project scoping): optional project filter.</param>
     [HttpGet]
     [Authorize(Policy = AuthorizationPolicyNames.CanReadRun)]
-    public async Task<IActionResult> ListRuns([FromQuery] string? cursor, [FromQuery] int pageSize = 50)
+    public async Task<IActionResult> ListRuns([FromQuery] string? cursor, [FromQuery] int pageSize = 50, [FromQuery] Guid? projectId = null)
     {
         var tenantId = ResolveTenantId();
         var clampedPageSize = Math.Clamp(pageSize, 1, 200);
         var offset = int.TryParse(cursor, out var parsedOffset) && parsedOffset >= 0 ? parsedOffset : 0;
 
-        var runs = await _runReader.ListAsync(tenantId, clampedPageSize, offset).ConfigureAwait(false);
+        var runs = await _runReader.ListAsync(tenantId, clampedPageSize, offset, projectId).ConfigureAwait(false);
         var nextCursor = runs.Count == clampedPageSize ? (offset + clampedPageSize).ToString() : null;
 
         return Ok(new RunSummaryPageHttpResponse(runs.Select(ToHttpResponse).ToList(), nextCursor));

@@ -12,7 +12,11 @@ using AgentPlatform.AssetsService.Application.Models;
 /// Projects/Queues.</summary>
 public interface IAssetManagementReader
 {
-    /// <summary>Lists every asset visible to the ambient tenant (tenant-level defaults and every
-    /// project-level override), newest-updated first.</summary>
-    Task<IReadOnlyList<AssetSummary>> ListAssetsAsync();
+    /// <summary>Lists assets visible to the ambient tenant, newest-updated first. Added
+    /// 2026-10-30 (flat project scoping): with <paramref name="projectId"/> given, narrowed to
+    /// that project's own rows only (the console's per-project Assets tab); with it null,
+    /// unfiltered - tenant-level defaults and every project-level override, exactly the prior
+    /// behavior.</summary>
+    /// <param name="projectId">Optional project filter.</param>
+    Task<IReadOnlyList<AssetSummary>> ListAssetsAsync(Guid? projectId = null);
 }

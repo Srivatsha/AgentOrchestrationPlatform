@@ -12,12 +12,14 @@ import { RunDetailPage } from './pages/RunDetailPage';
 import { ApprovalInboxPage } from './pages/ApprovalInboxPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { ProjectsPage } from './pages/ProjectsPage';
+import { ProjectDetailPage } from './pages/ProjectDetailPage';
 import { QueuesPage } from './pages/QueuesPage';
 import { AssetsPage } from './pages/AssetsPage';
 import { PersonasPage } from './pages/PersonasPage';
 import { WorkflowStudioPage } from './studio/pages/WorkflowStudioPage';
 import { RouteGuard } from './auth/RouteGuard';
 import { TenantProvider } from './auth/TenantContext';
+import { SelectedProjectProvider } from './projects/ProjectContext';
 
 // Added 2026-10-29 (Tier 5): the four new orchestrator-console modules (Projects/Queues/Assets/
 // Personas) are gated identically to Runs -- any authenticated role may reach the route and view
@@ -34,7 +36,9 @@ export const router = createBrowserRouter([
     path: '/',
     element: (
       <TenantProvider>
-        <AppShell />
+        <SelectedProjectProvider>
+          <AppShell />
+        </SelectedProjectProvider>
       </TenantProvider>
     ),
     children: [
@@ -76,6 +80,16 @@ export const router = createBrowserRouter([
         element: (
           <RouteGuard roles={ANY_AUTHENTICATED_ROLE}>
             <ProjectsPage />
+          </RouteGuard>
+        ),
+      },
+      {
+        // Added 2026-10-30 (flat project scoping): a project's own Workflows/Assets/Queues/Runs
+        // tabs - see ProjectDetailPage.tsx's own header.
+        path: 'projects/:projectId',
+        element: (
+          <RouteGuard roles={ANY_AUTHENTICATED_ROLE}>
+            <ProjectDetailPage />
           </RouteGuard>
         ),
       },

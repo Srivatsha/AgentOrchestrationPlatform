@@ -28,9 +28,14 @@ public sealed class WorkflowDefinitionRecordConfiguration : IEntityTypeConfigura
 
         builder.Property(x => x.Name).HasMaxLength(200).IsRequired();
         builder.Property(x => x.Description).HasMaxLength(1000);
+        // Added 2026-10-30 (flat project scoping): maps the nullable ProjectId column
+        // 0014_Projects_SchemaAndTables.sql already added via ALTER TABLE - no schema change
+        // needed here, only this EF mapping, which never previously existed.
+        builder.Property(x => x.ProjectId);
         builder.Property(x => x.CreatedAt).IsRequired();
 
         builder.HasIndex(x => x.TenantId).HasDatabaseName("IX_WorkflowDefinitions_Tenant");
         builder.HasIndex(x => new { x.TenantId, x.Name }).IsUnique().HasDatabaseName("UQ_WorkflowDefinitions_TenantName");
+        builder.HasIndex(x => x.ProjectId).HasDatabaseName("IX_WorkflowDefinitions_Project");
     }
 }

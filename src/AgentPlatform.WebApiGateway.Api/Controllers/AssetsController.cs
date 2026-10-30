@@ -29,9 +29,11 @@ public sealed class AssetsController : ControllerBase
         _writer = writer;
     }
 
-    /// <summary>Lists every asset visible to the ambient tenant. Credential-type rows never carry a value.</summary>
+    /// <summary>Lists assets visible to the ambient tenant, optionally narrowed to one project via
+    /// <c>?projectId=</c> (added 2026-10-30, flat project scoping). Credential-type rows never
+    /// carry a value.</summary>
     [HttpGet]
-    public async Task<IActionResult> List() => Ok(await _reader.ListAssetsAsync().ConfigureAwait(false));
+    public async Task<IActionResult> List([FromQuery] Guid? projectId) => Ok(await _reader.ListAssetsAsync(projectId).ConfigureAwait(false));
 
     /// <summary>Creates or updates one asset. Requires <c>assets.manage</c>; dispatches to the one
     /// typed IAssetWriter method matching <see cref="UpsertAssetRequest.AssetTypeName"/>.</summary>

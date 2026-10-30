@@ -20,9 +20,11 @@ export interface UseWorkflowRunsResult {
  * Loads the first page of runs for the current tenant (tenant scoping happens server-side; this
  * hook never attaches a tenant id itself).
  * @param pageSize How many runs to request per page.
+ * @param projectId Added 2026-10-30 (flat project scoping): when given, narrows the list to runs
+ * of workflows belonging to this project.
  * @returns The current page's runs, loading/error state, and a manual refresh trigger.
  */
-export function useWorkflowRuns(pageSize = 50): UseWorkflowRunsResult {
+export function useWorkflowRuns(pageSize = 50, projectId?: string | null): UseWorkflowRunsResult {
   const { workflowRunReadClient } = useClients();
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -35,7 +37,7 @@ export function useWorkflowRuns(pageSize = 50): UseWorkflowRunsResult {
     setError(null);
 
     workflowRunReadClient
-      .listRuns(null, pageSize)
+      .listRuns(null, pageSize, projectId)
       .then((page) => {
         if (!cancelled) {
           setRuns(page.items);
@@ -55,7 +57,7 @@ export function useWorkflowRuns(pageSize = 50): UseWorkflowRunsResult {
     return () => {
       cancelled = true;
     };
-  }, [workflowRunReadClient, pageSize, refreshToken]);
+  }, [workflowRunReadClient, pageSize, projectId, refreshToken]);
 
   const refresh = useCallback(() => setRefreshToken((t) => t + 1), []);
 

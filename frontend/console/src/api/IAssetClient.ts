@@ -21,8 +21,9 @@ export interface AssetSummary {
 
 /** Contract for the Assets module. */
 export interface IAssetClient {
-  /** Lists every asset visible to the ambient tenant. */
-  listAssets(): Promise<AssetSummary[]>;
+  /** Lists assets visible to the ambient tenant. Added 2026-10-30 (flat project scoping): with
+   * `projectId` given, narrowed to that project's own assets; with it omitted/null, unfiltered. */
+  listAssets(projectId?: string | null): Promise<AssetSummary[]>;
 
   /** Creates or updates a non-Credential asset. */
   upsertValue(name: string, projectId: string | null, assetTypeName: 'Text' | 'Integer' | 'Bool' | 'Json', value: string): Promise<void>;

@@ -11,8 +11,9 @@ import type { AssetSummary, IAssetClient } from './IAssetClient';
 /** HTTP-backed `IAssetClient`. */
 export class HttpAssetClient implements IAssetClient {
   /** @inheritdoc */
-  listAssets(): Promise<AssetSummary[]> {
-    return apiFetch<AssetSummary[]>('/api/v1/assets');
+  listAssets(projectId?: string | null): Promise<AssetSummary[]> {
+    const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+    return apiFetch<AssetSummary[]>(`/api/v1/assets${qs}`);
   }
 
   /** @inheritdoc */

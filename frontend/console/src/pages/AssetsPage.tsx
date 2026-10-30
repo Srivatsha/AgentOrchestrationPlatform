@@ -5,6 +5,11 @@
  * scope pair -- never a value or a reveal control, by construction: `AssetSummary.valuePreview`
  * is always null for them (see `IAssetClient.ts`'s own header), so there is no code path in this
  * component capable of displaying a secret.
+ *
+ * Added 2026-10-30 (flat project scoping): takes an optional `projectId` prop. The standalone
+ * `/assets` route renders this with no prop (unfiltered, exactly the prior behavior); a Project's
+ * own Assets tab renders it with that project's id, which both narrows the list and scopes
+ * newly-created assets to that project instead of the tenant-wide default.
  */
 import { useState } from 'react';
 import { useAssets } from '../hooks/useAssets';
@@ -16,8 +21,8 @@ import { ApiError } from '../api/errors';
 
 const TYPE_OPTIONS: AssetTypeName[] = ['Text', 'Integer', 'Bool', 'Json', 'Credential'];
 
-export function AssetsPage() {
-  const { assets, isLoading, error, refresh } = useAssets();
+export function AssetsPage({ projectId = null }: { projectId?: string | null } = {}) {
+  const { assets, isLoading, error, refresh } = useAssets(projectId);
   const { assetClient } = useClients();
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState('');
@@ -34,9 +39,9 @@ export function AssetsPage() {
     setSubmitting(true);
     try {
       if (assetType === 'Credential') {
-        await assetClient.upsertCredentialPointer(name.trim(), null, credentialTargetType.trim(), credentialScopeName.trim());
+        await assetClient.upsertCredentialPointer(name.trim(), projectId, credentialTargetType.trim(), credentialScopeName.trim());
       } else {
-        await assetClient.upsertValue(name.trim(), null, assetType, value);
+        await assetClient.upsertValue(name.trim(), projectId, assetType, value);
       }
       setShowCreate(false);
       setName('');
@@ -54,7 +59,7 @@ export function AssetsPage() {
   async function handleDelete(assetName: string) {
     setDeletingName(assetName);
     try {
-      await assetClient.deleteAsset(assetName, null);
+      await assetClient.deleteAsset(assetName, projectId);
       refresh();
     } finally {
       setDeletingName(null);

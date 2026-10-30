@@ -12,13 +12,19 @@
 // GraphSimulator, the undo/redo graph store, the real HttpWorkflowPublishClient, the real
 // connector-catalog hook) - see this file's own inline comments for what changed in the port vs.
 // frontend/studio's original (publish's auth adaptation, the layout restructure, the new chat
-// panel) and workflow-studio/README-less equivalent: there is no "list workflows in a project"
-// endpoint in the Workflow Registry yet (verified by reading its Endpoints/*.cs - only
-// save-draft/get-promoted/promote/rollback/webhook exist), so this page is honest about that gap
-// rather than pretending Projects and workflow ids are linked server-side.
+// panel).
+//
+// Updated 2026-10-30 (flat project scoping): registry.WorkflowDefinitions.ProjectId is now real,
+// read and written end to end (see workflowDefinitionClient.ts and the Registry's own
+// WorkflowDefinitionEndpoints.cs), so the left pane's project selection is no longer decorative -
+// it reads/writes the app-wide SelectedProjectContext (the same selection the AppShell's top-right
+// dropdown and a Project's own Workflows tab use), and an incoming `?workflowId=` query param
+// (set by that Workflows tab's "Open in Studio" action) prefills the workflow id automatically.
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useProjects } from '../../hooks/useProjects';
+import { useSelectedProject } from '../../projects/ProjectContext';
 import { IconPlus, IconSparkles } from '../../components/icons';
 import { Dialog } from '../../components/Dialog';
 import { ATLAS_SAMPLE_GRAPH } from '../domain/__fixtures__/atlasSampleGraph';
@@ -93,12 +99,25 @@ const chatClient = new HttpWorkflowStudioChatClient();
 export function WorkflowStudioPage() {
   const { session } = useAuth();
   const { projects, isLoading: projectsLoading } = useProjects();
+  const { selectedProjectId, setSelectedProjectId } = useSelectedProject();
+  const [searchParams] = useSearchParams();
   const catalog = useConnectorCatalog();
   const store = useGraphStore(EMPTY_GRAPH);
 
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
-  const [workflowId, setWorkflowId] = useState('');
+  const [workflowId, setWorkflowId] = useState(() => searchParams.get('workflowId') ?? '');
   const [recentWorkflowIds, setRecentWorkflowIds] = useState<string[]>(() => readRecentWorkflowIds());
+
+  // A workflow opened from a Project's "Workflows" tab arrives as ?workflowId= - prefill and
+  // record it the same way opening one from the recent-id list does. Only reacts to the URL
+  // param changing (e.g. navigating here again with a different id), never overwrites an id the
+  // author has since typed over by hand.
+  useEffect(() => {
+    const fromUrl = searchParams.get('workflowId');
+    if (fromUrl) {
+      setWorkflowId(fromUrl);
+      setRecentWorkflowIds(recordRecentWorkflowId(fromUrl));
+    }
+  }, [searchParams]);
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -278,7 +297,8 @@ export function WorkflowStudioPage() {
             </div>
           )}
           <p className="text-[11px] text-ink-muted mt-2">
-            Workflows aren't yet linked to projects in the Registry - open one here by id.
+            Selecting a project here also updates the project dropdown in the top bar. New workflows are usually
+            opened from a project's own Workflows tab; this field is for opening one directly by id.
           </p>
         </div>
       </aside>

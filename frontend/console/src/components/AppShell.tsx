@@ -13,15 +13,13 @@ import { useState, type ReactNode } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useTenantId } from '../auth/TenantContext';
+import { ProjectDropdown } from './ProjectDropdown';
 import {
   IconApprovals,
-  IconAssets,
   IconChevronsLeft,
   IconDashboard,
   IconPersonas,
   IconProjects,
-  IconQueues,
-  IconRuns,
   IconSignOut,
   IconStudio,
 } from './icons';
@@ -120,29 +118,23 @@ export function AppShell() {
             </NavGroup>
 
             {/*
-              Regrouped 2026-10-30 per the user's requested lifecycle taxonomy (Build / Design /
-              Automation / Deploy / Maintain / Admin), replacing the prior Orchestration/Automation/
-              Administration grouping. Design = authoring a workflow visually; Build = the resources
-              a workflow is built from (its grouping Project, its typed config/credential Assets);
-              Automation = the running, executing side (live Runs, transactional Queues); Maintain =
-              keeping a running process healthy (HITL Approvals); Admin = platform-level setup
-              (Personas/roles). "Deploy" has no page yet -- this platform's only promotion surface
-              today is the Workflow Registry's promote/rollback endpoints, with no Console UI over
-              them -- so that group is deliberately left out below rather than shown empty; add it
-              back here once a real environment-promotion page exists.
+              Regrouped 2026-10-30 (flat project scoping): Assets/Queues/Runs are no longer their
+              own top-level nav items -- per the user's own request, each now lives as a horizontal
+              tab inside its owning Project (see ProjectDetailPage.tsx), so "Build"/"Automation"
+              would otherwise collapse to zero or one item each. What remains is flatter: Design
+              (author a workflow visually), Projects (the one place to reach a project's own
+              Workflows/Assets/Queues/Runs tabs), Maintain (HITL Approvals, deliberately still
+              cross-project - see ProjectContext.tsx's own header), Admin (platform-level setup).
+              The standalone /assets, /queues, /runs routes still exist and still work unfiltered
+              (AssetsPage/QueuesPage/RunListPage's own `projectId` prop defaults to null) - only
+              their sidebar entries moved, nothing was deleted.
             */}
             <NavGroup label="Design" collapsed={collapsed}>
               <NavItem to="/workflow-studio" label="Workflow Studio" icon={<IconStudio size={18} />} collapsed={collapsed} />
             </NavGroup>
 
-            <NavGroup label="Build" collapsed={collapsed}>
+            <NavGroup label="Projects" collapsed={collapsed}>
               <NavItem to="/projects" label="Projects" icon={<IconProjects size={18} />} collapsed={collapsed} />
-              <NavItem to="/assets" label="Assets" icon={<IconAssets size={18} />} collapsed={collapsed} />
-            </NavGroup>
-
-            <NavGroup label="Automation" collapsed={collapsed}>
-              <NavItem to="/runs" label="Runs" icon={<IconRuns size={18} />} collapsed={collapsed} />
-              <NavItem to="/queues" label="Queues" icon={<IconQueues size={18} />} collapsed={collapsed} />
             </NavGroup>
 
             <NavGroup label="Maintain" collapsed={collapsed}>
@@ -204,6 +196,9 @@ export function AppShell() {
                 </span>
               )}
             </div>
+            {/* Top-right project selector, per the user's own request - shared across Workflow
+                Studio and this header; see ProjectDropdown.tsx's own header. */}
+            <ProjectDropdown />
           </header>
 
           <main id="main-content" className="flex-1 overflow-y-auto p-6">

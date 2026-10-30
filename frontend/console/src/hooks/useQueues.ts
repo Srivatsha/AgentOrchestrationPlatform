@@ -15,7 +15,9 @@ export interface UseQueuesResult {
   refresh(): void;
 }
 
-export function useQueues(): UseQueuesResult {
+/** Added 2026-10-30 (flat project scoping): `projectId` optionally narrows the list, the same
+ * `refreshToken`-driven shape as every other list hook in this app. */
+export function useQueues(projectId?: string | null): UseQueuesResult {
   const { queueClient } = useClients();
   const [queues, setQueues] = useState<WorkQueueSummary[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -28,7 +30,7 @@ export function useQueues(): UseQueuesResult {
     setError(null);
 
     queueClient
-      .listQueues()
+      .listQueues(projectId)
       .then((result) => {
         if (!cancelled) setQueues(result);
       })
@@ -42,7 +44,7 @@ export function useQueues(): UseQueuesResult {
     return () => {
       cancelled = true;
     };
-  }, [queueClient, refreshToken]);
+  }, [queueClient, projectId, refreshToken]);
 
   const refresh = useCallback(() => setRefreshToken((t) => t + 1), []);
 

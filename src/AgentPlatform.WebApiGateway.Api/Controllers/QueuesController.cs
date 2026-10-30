@@ -26,9 +26,11 @@ public sealed class QueuesController : ControllerBase
         _writer = writer;
     }
 
-    /// <summary>Lists every queue in the ambient tenant, each with live per-status item counts.</summary>
+    /// <summary>Lists queues in the ambient tenant, each with live per-status item counts,
+    /// optionally narrowed to one project via <c>?projectId=</c> (added 2026-10-30, flat project
+    /// scoping).</summary>
     [HttpGet]
-    public async Task<IActionResult> List() => Ok(await _management.ListQueuesAsync().ConfigureAwait(false));
+    public async Task<IActionResult> List([FromQuery] Guid? projectId) => Ok(await _management.ListQueuesAsync(projectId).ConfigureAwait(false));
 
     /// <summary>Creates a queue. Requires <c>queues.manage</c>.</summary>
     [HttpPost]

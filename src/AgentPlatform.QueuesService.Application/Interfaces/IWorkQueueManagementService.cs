@@ -20,10 +20,14 @@ public interface IWorkQueueManagementService
     /// </remarks>
     Task<Guid> CreateQueueAsync(string name, int maxRetries, Guid? projectId);
 
-    /// <summary>Lists every queue in the ambient tenant, with a live per-status item count for each
-    /// - read-only, not gated behind queues.manage (same "reads are open, writes are gated"
-    /// asymmetry component-technical-specification.md §15 already established for Projects).</summary>
-    Task<IReadOnlyList<WorkQueueSummary>> ListQueuesAsync();
+    /// <summary>Lists queues in the ambient tenant, with a live per-status item count for each -
+    /// read-only, not gated behind queues.manage (same "reads are open, writes are gated"
+    /// asymmetry component-technical-specification.md §15 already established for Projects).
+    /// Added 2026-10-30 (flat project scoping): with <paramref name="projectId"/> given, narrowed
+    /// to that project's own queues (the console's per-project Queues tab); with it null,
+    /// unfiltered, exactly the prior behavior.</summary>
+    /// <param name="projectId">Optional project filter.</param>
+    Task<IReadOnlyList<WorkQueueSummary>> ListQueuesAsync(Guid? projectId = null);
 
     /// <summary>Lists items in one queue, newest first. Read-only; the queue must belong to the
     /// ambient tenant or this throws QueueNotFoundException, collapsing "wrong tenant" and

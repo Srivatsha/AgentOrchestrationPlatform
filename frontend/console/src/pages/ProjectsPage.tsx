@@ -5,6 +5,7 @@
  * real 403 from the server, surfaced here as an error state, never silently hidden client-side.
  */
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useProjects } from '../hooks/useProjects';
 import { useClients } from '../clients/ClientProvider';
 import { Dialog } from '../components/Dialog';
@@ -95,7 +96,11 @@ export function ProjectsPage() {
             <tbody>
               {active.map((p) => (
                 <tr key={p.projectId}>
-                  <td className="font-medium text-ink">{p.name}</td>
+                  <td className="font-medium text-ink">
+                    <Link to={`/projects/${p.projectId}`} className="hover:text-accent hover:underline">
+                      {p.name}
+                    </Link>
+                  </td>
                   <td className="text-ink-soft">{p.description || '—'}</td>
                   <td className="text-ink-soft">{formatDate(p.createdAt)}</td>
                   <td>

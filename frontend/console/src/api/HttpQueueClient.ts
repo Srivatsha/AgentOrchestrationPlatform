@@ -8,8 +8,9 @@ import type { IQueueClient, QueueItemSummary, WorkQueueSummary } from './IQueueC
 /** HTTP-backed `IQueueClient`. */
 export class HttpQueueClient implements IQueueClient {
   /** @inheritdoc */
-  listQueues(): Promise<WorkQueueSummary[]> {
-    return apiFetch<WorkQueueSummary[]>('/api/v1/queues');
+  listQueues(projectId?: string | null): Promise<WorkQueueSummary[]> {
+    const suffix = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+    return apiFetch<WorkQueueSummary[]>(`/api/v1/queues${suffix}`);
   }
 
   /** @inheritdoc */

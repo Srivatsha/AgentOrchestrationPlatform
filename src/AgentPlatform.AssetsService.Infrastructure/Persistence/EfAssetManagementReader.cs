@@ -24,9 +24,15 @@ public sealed class EfAssetManagementReader : IAssetManagementReader
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<AssetSummary>> ListAssetsAsync()
+    public async Task<IReadOnlyList<AssetSummary>> ListAssetsAsync(Guid? projectId = null)
     {
-        var records = await _db.Assets.AsNoTracking()
+        var query = _db.Assets.AsNoTracking().AsQueryable();
+        if (projectId.HasValue)
+        {
+            query = query.Where(a => a.ProjectId == projectId.Value);
+        }
+
+        var records = await query
             .OrderByDescending(a => a.UpdatedAt)
             .ToListAsync()
             .ConfigureAwait(false);
