@@ -119,19 +119,37 @@ export function AppShell() {
               <NavItem to="/dashboard" label="Dashboard" icon={<IconDashboard size={18} />} collapsed={collapsed} />
             </NavGroup>
 
-            <NavGroup label="Orchestration" collapsed={collapsed}>
+            {/*
+              Regrouped 2026-10-30 per the user's requested lifecycle taxonomy (Build / Design /
+              Automation / Deploy / Maintain / Admin), replacing the prior Orchestration/Automation/
+              Administration grouping. Design = authoring a workflow visually; Build = the resources
+              a workflow is built from (its grouping Project, its typed config/credential Assets);
+              Automation = the running, executing side (live Runs, transactional Queues); Maintain =
+              keeping a running process healthy (HITL Approvals); Admin = platform-level setup
+              (Personas/roles). "Deploy" has no page yet -- this platform's only promotion surface
+              today is the Workflow Registry's promote/rollback endpoints, with no Console UI over
+              them -- so that group is deliberately left out below rather than shown empty; add it
+              back here once a real environment-promotion page exists.
+            */}
+            <NavGroup label="Design" collapsed={collapsed}>
               <NavItem to="/workflow-studio" label="Workflow Studio" icon={<IconStudio size={18} />} collapsed={collapsed} />
-              <NavItem to="/runs" label="Runs" icon={<IconRuns size={18} />} collapsed={collapsed} />
-              <NavItem to="/approvals" label="Approvals" icon={<IconApprovals size={18} />} collapsed={collapsed} />
             </NavGroup>
 
-            <NavGroup label="Automation" collapsed={collapsed}>
+            <NavGroup label="Build" collapsed={collapsed}>
               <NavItem to="/projects" label="Projects" icon={<IconProjects size={18} />} collapsed={collapsed} />
-              <NavItem to="/queues" label="Queues" icon={<IconQueues size={18} />} collapsed={collapsed} />
               <NavItem to="/assets" label="Assets" icon={<IconAssets size={18} />} collapsed={collapsed} />
             </NavGroup>
 
-            <NavGroup label="Administration" collapsed={collapsed}>
+            <NavGroup label="Automation" collapsed={collapsed}>
+              <NavItem to="/runs" label="Runs" icon={<IconRuns size={18} />} collapsed={collapsed} />
+              <NavItem to="/queues" label="Queues" icon={<IconQueues size={18} />} collapsed={collapsed} />
+            </NavGroup>
+
+            <NavGroup label="Maintain" collapsed={collapsed}>
+              <NavItem to="/approvals" label="Approvals" icon={<IconApprovals size={18} />} collapsed={collapsed} />
+            </NavGroup>
+
+            <NavGroup label="Admin" collapsed={collapsed}>
               <NavItem to="/personas" label="Personas" icon={<IconPersonas size={18} />} collapsed={collapsed} />
             </NavGroup>
           </nav>
