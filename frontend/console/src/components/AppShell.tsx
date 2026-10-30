@@ -120,7 +120,7 @@ export function AppShell() {
             {/*
               Regrouped 2026-10-30 (flat project scoping): Assets/Queues/Runs are no longer their
               own top-level nav items -- per the user's own request, each now lives as a horizontal
-              tab inside its owning Project (see ProjectDetailPage.tsx), so "Build"/"Automation"
+              tab inside its owning Project (see ProjectsPage.tsx), so "Build"/"Automation"
               would otherwise collapse to zero or one item each. What remains is flatter: Design
               (author a workflow visually), Projects (the one place to reach a project's own
               Workflows/Assets/Queues/Runs tabs), Maintain (HITL Approvals, deliberately still

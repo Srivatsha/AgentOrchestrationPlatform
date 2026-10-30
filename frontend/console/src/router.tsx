@@ -12,7 +12,6 @@ import { RunDetailPage } from './pages/RunDetailPage';
 import { ApprovalInboxPage } from './pages/ApprovalInboxPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { ProjectsPage } from './pages/ProjectsPage';
-import { ProjectDetailPage } from './pages/ProjectDetailPage';
 import { QueuesPage } from './pages/QueuesPage';
 import { AssetsPage } from './pages/AssetsPage';
 import { PersonasPage } from './pages/PersonasPage';
@@ -84,12 +83,14 @@ export const router = createBrowserRouter([
         ),
       },
       {
-        // Added 2026-10-30 (flat project scoping): a project's own Workflows/Assets/Queues/Runs
-        // tabs - see ProjectDetailPage.tsx's own header.
+        // Added 2026-10-30 (flat project scoping), redesigned same day per user feedback: a
+        // direct link to one project - ProjectsPage itself handles both this and the bare
+        // `/projects` path (see that file's own header), picking the first project when no id is
+        // given in the URL.
         path: 'projects/:projectId',
         element: (
           <RouteGuard roles={ANY_AUTHENTICATED_ROLE}>
-            <ProjectDetailPage />
+            <ProjectsPage />
           </RouteGuard>
         ),
       },

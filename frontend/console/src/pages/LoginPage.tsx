@@ -25,16 +25,16 @@ export function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   /**
-   * Submits the dev sign-in form and, on success, guarantees the caller lands on `/runs` with a
-   * session already installed in `AuthContext` -- never a redirect racing ahead of the session.
+   * Submits the dev sign-in form and, on success, guarantees the caller lands on `/dashboard` with
+   * a session already installed in `AuthContext` -- never a redirect racing ahead of the session.
    * @param e The form submit event; always prevented so the browser never performs a full navigation.
    * @remarks
    * Steps:
    * 1. Prevent the default form submission and clear any previous error.
    * 2. Set `isSubmitting` so the submit button disables and shows "Signing in…" for the duration.
    * 3. Call `signIn` with the entered `userId`/`tenantId`/`role`, awaiting the real dev token issuer.
-   * 4. On success, navigate to `/runs`, replacing the login entry so back-navigation doesn't return
-   *    the user to the sign-in form.
+   * 4. On success, navigate to `/dashboard`, replacing the login entry so back-navigation doesn't
+   *    return the user to the sign-in form.
    * 5. On failure, set a user-facing error message -- the server's own message for an `ApiError`,
    *    or a generic fallback for anything else -- without navigating.
    * 6. Regardless of outcome, clear `isSubmitting` in a `finally` so the button never stays disabled.
@@ -45,7 +45,7 @@ export function LoginPage() {
     setIsSubmitting(true);
     try {
       await signIn({ userId, tenantId, role });
-      navigate('/runs', { replace: true });
+      navigate('/dashboard', { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Sign-in failed.');
     } finally {
