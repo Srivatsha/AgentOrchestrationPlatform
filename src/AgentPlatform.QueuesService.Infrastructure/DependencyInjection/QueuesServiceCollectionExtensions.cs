@@ -1,0 +1,69 @@
+// File: QueuesServiceCollectionExtensions.cs
+// The single composition-root entry point a consuming host calls to wire this chunk in - matching
+// build-projects-service's own ProjectsServiceCollectionExtensions.cs precedent.
+//
+// NOT REGISTERED HERE, BY DESIGN: IPermissionChecker. This chunk's own IPermissionChecker.cs is a
+// local mirror of build-identity-access-service's canonical interface (see that file's header) - no
+// concrete implementation of it ships from this project. The consuming host's own composition root
+// MUST register a real IPermissionChecker before resolving IQueueWriter/IQueueConsumer, or DI will
+// throw at the first resolution attempt rather than silently no-op the authorization check.
+
+namespace AgentPlatform.QueuesService.Infrastructure.DependencyInjection;
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+using AgentPlatform.MultiTenancy.Infrastructure.Persistence; // for UseTenantAwareModelCaching
+using AgentPlatform.QueuesService.Application.Interfaces;
+using AgentPlatform.QueuesService.Infrastructure.Context;
+using AgentPlatform.QueuesService.Infrastructure.Persistence;
+
+/// <summary>
+/// Registers the Work Queues Service's EF Core context, ambient caller accessor, and
+/// <see cref="IQueueWriter"/>/<see cref="IQueueConsumer"/>/<see cref="IQueueMaintenanceService"/>
+/// implementations against an <see cref="IServiceCollection"/>.
+/// </summary>
+public static class QueuesServiceCollectionExtensions
+{
+    /// <summary>
+    /// Registers everything this chunk owns except <see cref="IPermissionChecker"/> - see this
+    /// file's header for why that one port is deliberately left to the consuming host.
+    /// </summary>
+    /// <param name="services">The service collection to register against.</param>
+    /// <param name="connectionString">The SQL Server connection string for <c>QueuesDbContext</c>.</param>
+    /// <returns>The same <paramref name="services"/> instance, for chaining.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Register QueuesDbContext with UseSqlServer and UseTenantAwareModelCaching - the required
+    ///    companion call per TenantQueryFilterExtensions.ApplyTenantFilters' own header, without
+    ///    which WorkQueueRecord's global tenant filter would be baked in for only the first tenant
+    ///    ever resolved.
+    /// 2. Register the scoped CallerContextAccessor, exposed both as its concrete type (so a future
+    ///    hosting middleware can call SetCurrent) and as ICallerContextAccessor.
+    /// 3. Register TimeProvider.System and the three EF-backed services this chunk owns.
+    /// </remarks>
+    public static IServiceCollection AddQueuesService(this IServiceCollection services, string connectionString)
+    {
+        // AddDbContext's own configuration delegate is typed as the non-generic
+        // DbContextOptionsBuilder, but UseTenantAwareModelCaching is a generic extension on
+        // DbContextOptionsBuilder<TContext> - the explicit cast below is required, matching
+        // build-projects-service's own ProjectsServiceCollectionExtensions.cs precedent for the
+        // identical shape.
+        services.AddDbContext<QueuesDbContext>(options =>
+        {
+            ((DbContextOptionsBuilder<QueuesDbContext>)options)
+                .UseSqlServer(connectionString)
+                .UseTenantAwareModelCaching();
+        });
+
+        services.AddScoped<CallerContextAccessor>();
+        services.AddScoped<ICallerContextAccessor>(sp => sp.GetRequiredService<CallerContextAccessor>());
+
+        services.AddSingleton(TimeProvider.System);
+        services.AddScoped<IQueueWriter, EfQueueWriter>();
+        services.AddScoped<IQueueConsumer, EfQueueConsumer>();
+        services.AddScoped<IQueueMaintenanceService, EfQueueMaintenanceService>();
+
+        return services;
+    }
+}

@@ -1,0 +1,92 @@
+// File: QueueClaimQueryPlanIntegrationTests.cs
+// Real-database proof of this chunk's Definition of Done: "IX_QueueItems_Claimable's real query
+// plan checked against ClaimNextAsync's actual SQL (e.g. via SET STATISTICS XML / execution plan
+// inspection), not assumed from the column list alone." Runs SET STATISTICS XML ON immediately
+// before executing EfQueueConsumer.ClaimNextSql ITSELF (internal, exposed via InternalsVisibleTo -
+// see that constant's own header) against a real, populated queues.QueueItems table, then parses
+// the real showplan XML SQL Server returns and asserts IX_QueueItems_Claimable is the index the
+// optimizer actually chose - never assumed from the column list alone.
+
+namespace AgentPlatform.QueuesService.Tests.Integration;
+
+using System.Data;
+using System.Xml.Linq;
+
+using Microsoft.Data.SqlClient;
+
+using AgentPlatform.QueuesService.Infrastructure.Persistence;
+
+using Xunit;
+
+public sealed class QueueClaimQueryPlanIntegrationTests
+{
+    [Fact]
+    public async Task ClaimNextSql_RealExecutionPlan_UsesIxQueueItemsClaimable()
+    {
+        await using var connection = new SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+
+        var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT QueryPlan {Guid.NewGuid():N}");
+        var queueId = await TestSupport.SeedQueueAsync(connection, tenantId, $"Query Plan Queue {Guid.NewGuid():N}");
+
+        // A realistic volume of competing rows (several other queues' items too), so the optimizer
+        // has a genuine reason to prefer an index seek over a table scan - a single-row table would
+        // let any plan "pass" this assertion for the wrong reason.
+        for (var i = 0; i < 50; i++)
+        {
+            await TestSupport.SeedQueueItemAsync(connection, queueId, "{}", priority: i % 5);
+        }
+
+        var otherQueueId = await TestSupport.SeedQueueAsync(connection, tenantId, $"Query Plan Other Queue {Guid.NewGuid():N}");
+        for (var i = 0; i < 50; i++)
+        {
+            await TestSupport.SeedQueueItemAsync(connection, otherQueueId, "{}", priority: i % 5);
+        }
+
+        await using var statsOnCommand = connection.CreateCommand();
+        statsOnCommand.CommandText = "SET STATISTICS XML ON;";
+        await statsOnCommand.ExecuteNonQueryAsync();
+
+        try
+        {
+            await using var claimCommand = connection.CreateCommand();
+            claimCommand.CommandText = EfQueueConsumer.ClaimNextSql;
+            claimCommand.CommandType = CommandType.Text;
+            claimCommand.Parameters.AddWithValue("@QueueId", queueId);
+            claimCommand.Parameters.AddWithValue("@TenantId", tenantId);
+            claimCommand.Parameters.AddWithValue("@ConsumerId", Guid.NewGuid());
+            claimCommand.Parameters.AddWithValue("@Now", DateTime.UtcNow);
+            claimCommand.Parameters.AddWithValue("@NewStatusId", (byte)1);
+            claimCommand.Parameters.AddWithValue("@InProgressStatusId", (byte)2);
+
+            await using var reader = await claimCommand.ExecuteReaderAsync();
+
+            // First result set: the OUTPUT clause's claimed row(s).
+            var claimedAnything = await reader.ReadAsync();
+            Assert.True(claimedAnything, "Expected the seeded queue to have a claimable item.");
+
+            // Second result set: the real showplan XML SQL Server generated for the statement just executed.
+            var movedToPlan = await reader.NextResultAsync();
+            Assert.True(movedToPlan, "Expected a second result set containing the STATISTICS XML showplan.");
+            Assert.True(await reader.ReadAsync(), "Expected one showplan XML row.");
+
+            var planXml = reader.GetString(0);
+            var plan = XDocument.Parse(planXml);
+
+            var indexNames = plan.Descendants()
+                .Where(e => e.Name.LocalName is "Object")
+                .Select(e => (string?)e.Attribute("Index"))
+                .Where(name => name is not null)
+                .Select(name => name!.Trim('[', ']'))
+                .ToList();
+
+            Assert.Contains("IX_QueueItems_Claimable", indexNames);
+        }
+        finally
+        {
+            await using var statsOffCommand = connection.CreateCommand();
+            statsOffCommand.CommandText = "SET STATISTICS XML OFF;";
+            await statsOffCommand.ExecuteNonQueryAsync();
+        }
+    }
+}

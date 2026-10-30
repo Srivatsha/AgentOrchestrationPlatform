@@ -1,0 +1,55 @@
+// File: CallerContextAccessor.cs
+// The concrete, host-populated implementation of ICallerContextAccessor - see that interface's
+// header for why this ambient port exists at all. Modeled directly on
+// AgentPlatform.MultiTenancy.Infrastructure.Middleware.TenantContextAccessor and
+// build-projects-service's own identical CallerContextAccessor.cs precedent, including the static
+// AsyncLocal<Guid?> backing store for the same reason: it scopes "who is calling" to the logical
+// call flow (one ASP.NET Core request, or one orchestration step), exactly like the tenant slot.
+
+using AgentPlatform.QueuesService.Application.Interfaces;
+
+namespace AgentPlatform.QueuesService.Infrastructure.Context;
+
+/// <summary>Host-populated implementation of <see cref="ICallerContextAccessor"/>. See this file's
+/// header for why a static <see cref="AsyncLocal{T}"/> backs it.</summary>
+public sealed class CallerContextAccessor : ICallerContextAccessor
+{
+    private static readonly AsyncLocal<Guid?> AmbientCaller = new();
+
+    /// <inheritdoc />
+    public Guid CurrentUserId => AmbientCaller.Value
+        ?? throw new InvalidOperationException("No caller has been resolved for this request/scope. The hosting layer must call CallerContextAccessor.SetCurrent after authenticating the caller.");
+
+    /// <summary>
+    /// Populates the ambient caller for the current request/scope's logical call flow. Called
+    /// exactly once per request by the hosting layer, after authenticating the caller.
+    /// </summary>
+    /// <param name="userId">The authenticated caller's user id.</param>
+    /// <exception cref="ArgumentException">Thrown if <paramref name="userId"/> is <see cref="Guid.Empty"/>.</exception>
+    /// <exception cref="InvalidOperationException">Thrown if called more than once within the
+    /// same logical call flow without an intervening reset - a scope's caller must never change
+    /// mid-request.</exception>
+    public void SetCurrent(Guid userId)
+    {
+        if (userId == Guid.Empty)
+        {
+            throw new ArgumentException("A caller identity cannot be Guid.Empty.", nameof(userId));
+        }
+
+        if (AmbientCaller.Value is not null)
+        {
+            throw new InvalidOperationException(
+                "CallerContextAccessor.SetCurrent was called more than once for the same request " +
+                "flow. The resolved caller for a request must never change mid-request.");
+        }
+
+        AmbientCaller.Value = userId;
+    }
+
+    /// <summary>
+    /// Clears the ambient caller for the current logical call flow. Test-only: production code
+    /// never needs to "un-resolve" a caller mid-request, but a test simulating multiple sequential
+    /// requests within one physical async flow needs a clean slate per simulated request.
+    /// </summary>
+    public static void ResetForTesting() => AmbientCaller.Value = null;
+}
