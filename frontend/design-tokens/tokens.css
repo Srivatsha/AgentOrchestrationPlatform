@@ -26,10 +26,14 @@
 */
 
 :root {
-  /* Surfaces */
-  --color-bg: #F4F6F8;
+  /* Surfaces — corrected 2026-10-30 per explicit direction: white, not grey-tinted. The page
+     background and card surfaces are the same white; separation between them comes from
+     --color-line borders and shadow, never a background-color step, so the product reads as
+     clean white rather than the previous grey-on-grey. surface-2 (hover/secondary fills) keeps a
+     faint cool tint so an active/hover state is still visible against pure white. */
+  --color-bg: #FFFFFF;
   --color-surface: #FFFFFF;
-  --color-surface-2: #E8EDF1;
+  --color-surface-2: #F1F6FB;
   --color-surface-raised: #FFFFFF;
 
   /* Text */
@@ -38,15 +42,15 @@
   --color-ink-muted: #8295A6;
 
   /* Structure */
-  --color-line: #D7E0E7;
-  --color-border: #C7D2DA;
+  --color-line: #E3E9EF;
+  --color-border: #CBD6E0;
 
-  /* Brand accent — a confident, slightly teal-shifted blue, deliberately
-     not Tailwind's default blue-600, so the product doesn't read as
-     templated */
-  --color-accent: #2563A6;
+  /* Brand accent — corrected 2026-10-30: true azure blue (#0078D4, the same hue family as
+     Microsoft's own "Azure" brand blue), replacing the previous teal-shifted blue, per explicit
+     direction. */
+  --color-accent: #0078D4;
   --color-accent-ink: #FFFFFF;
-  --color-accent-tint: #DCEAF6;
+  --color-accent-tint: #DEEFFB;
 
   /* Semantic status — separate from the brand accent; used for run/task
      state, never for decoration. Maps directly onto the run-state

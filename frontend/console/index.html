@@ -1,5 +1,12 @@
 <!doctype html>
-<html lang="en">
+<!--
+  data-theme="light" added 2026-10-30 per explicit direction: this product is light-themed,
+  white + azure blue, regardless of the viewer's OS/browser dark-mode preference. See
+  frontend/design-tokens/tokens.css's own header -- this is the one supported way to override
+  the system-adaptive default (an explicit choice stamps data-theme on <html>; the absence of one
+  is what lets prefers-color-scheme take over).
+-->
+<html lang="en" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
