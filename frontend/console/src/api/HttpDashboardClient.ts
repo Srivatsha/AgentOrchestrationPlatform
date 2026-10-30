@@ -5,12 +5,17 @@
  * this client is never mock-backed.
  */
 import { apiFetch } from './httpClient';
-import type { DashboardSummary, IDashboardClient } from './IDashboardClient';
+import type { DashboardSummary, IDashboardClient, ProjectMetricsSummary } from './IDashboardClient';
 
 /** HTTP-backed `IDashboardClient`. */
 export class HttpDashboardClient implements IDashboardClient {
   /** @inheritdoc */
   async getSummary(windowDays: number): Promise<DashboardSummary> {
     return apiFetch<DashboardSummary>(`/api/v1/dashboard/summary?windowDays=${windowDays}`);
+  }
+
+  /** @inheritdoc */
+  async getProjectMetrics(projectId: string): Promise<ProjectMetricsSummary> {
+    return apiFetch<ProjectMetricsSummary>(`/api/v1/projects/${encodeURIComponent(projectId)}/metrics`);
   }
 }

@@ -16,9 +16,22 @@ export interface DashboardSummary {
   agentActivity: { activeSessionCount: number; totalSessionCountInWindow: number };
 }
 
+/** One project's all-time metrics, matching `ProjectMetricsSummary` on the Gateway exactly. Added
+ * 2026-10-30 (flat project scoping), per the user's own request to replace the Projects page's
+ * selection cards with overall metrics for whichever project is selected. */
+export interface ProjectMetricsSummary {
+  workflowCount: number;
+  runs: { queued: number; running: number; paused: number; completed: number; failed: number; cancelled: number; successRatePercent: number | null };
+  assetCount: number;
+  queueItems: { newCount: number; inProgressCount: number; successfulCount: number; failedCount: number };
+}
+
 /** Read-only contract for the Dashboard landing page. */
 export interface IDashboardClient {
   /** Fetches every Dashboard card's data for the ambient tenant in one call.
    * @param windowDays How many days back the window covers. */
   getSummary(windowDays: number): Promise<DashboardSummary>;
+
+  /** Fetches one project's all-time metrics (workflow count, run status breakdown, asset count, queue item counts). */
+  getProjectMetrics(projectId: string): Promise<ProjectMetricsSummary>;
 }

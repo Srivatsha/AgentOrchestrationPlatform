@@ -21,4 +21,13 @@ public interface IPlatformMetricsService
     ///    for that family, never null or an exception - "nothing happened" is an ordinary outcome.
     /// </remarks>
     Task<DashboardSummary> GetDashboardSummaryAsync(Guid tenantId, DateTimeOffset windowStart);
+
+    /// <summary>
+    /// Added 2026-10-30 (flat project scoping): all-time metric rollups for one project - see
+    /// <see cref="ProjectMetricsSummary"/>'s own header for why this is all-time rather than a
+    /// rolling window, and why it reuses <see cref="RunSummary"/>/<see cref="QueueThroughputSummary"/>.
+    /// </summary>
+    /// <param name="tenantId">The tenant the caller is authenticated as - every query is additionally scoped by this, never by projectId alone.</param>
+    /// <param name="projectId">The project to roll up metrics for.</param>
+    Task<ProjectMetricsSummary> GetProjectMetricsAsync(Guid tenantId, Guid projectId);
 }

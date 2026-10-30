@@ -54,3 +54,17 @@ public sealed record DashboardSummary(
     QueueThroughputSummary Queues,
     CostSummary Cost,
     AgentActivitySummary AgentActivity);
+
+/// <summary>
+/// Added 2026-10-30 (flat project scoping), per the user's own request to replace the Projects
+/// page's selection cards with "overall metrics - # of workflows, success vs failures, Assets,
+/// queue item counts" for whichever project the top-right dropdown has selected. All-time counts
+/// (unlike <see cref="DashboardSummary"/>'s rolling window), scoped to one project - reuses
+/// <see cref="RunSummary"/> and <see cref="QueueThroughputSummary"/>'s existing shapes rather than
+/// inventing new ones for the same two concepts.
+/// </summary>
+/// <param name="WorkflowCount">registry.WorkflowDefinitions rows under this project.</param>
+/// <param name="Runs">All-time run-status counts for runs of this project's workflows.</param>
+/// <param name="AssetCount">assets.Assets rows under this project.</param>
+/// <param name="QueueItems">All-time queue-item-status counts across this project's own queues.</param>
+public sealed record ProjectMetricsSummary(int WorkflowCount, RunSummary Runs, int AssetCount, QueueThroughputSummary QueueItems);

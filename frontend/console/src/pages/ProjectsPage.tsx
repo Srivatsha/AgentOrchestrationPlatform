@@ -4,31 +4,31 @@
  * endpoints. Create/Archive are server-authoritative -- a caller lacking `projects.manage` gets a
  * real 403 from the server, surfaced here as an error state, never silently hidden client-side.
  *
- * Redesigned 2026-10-30 per the user's own feedback on the first cut of this page: "Grid is not
- * necessary, turn the metadata as cards above the tabs, have first project selected and display
- * the details." This replaces the old create/archive-only table (which pushed project detail onto
- * a separate `/projects/:projectId` route, ProjectDetailPage.tsx, now folded into this file and
- * deleted) with one page: a row of compact project cards for picking a project (first one
- * auto-selected), and the selected project's Workflows/Assets/Queues/Runs tabs rendered directly
- * below. Still answers to both `/projects` and `/projects/:projectId` (the latter for direct
- * links/bookmarks - see router.tsx) through the same component.
+ * Redesigned 2026-10-30, twice, per the user's own feedback:
+ * 1. First cut: a plain create/archive table linking out to a separate `/projects/:projectId`
+ *    detail route.
+ * 2. Replaced the table with a row of selectable project cards above the Workflows/Assets/Queues/
+ *    Runs tabs (ProjectDetailPage.tsx folded in, deleted).
+ * 3. This cut: "we dont need project selection cards, projects are already selectable in the
+ *    dropdown" -- selection now comes entirely from the shared top-right `SelectedProjectContext`
+ *    (ProjectDropdown.tsx), not a second, page-local picker. In place of the cards, this page shows
+ *    the selected project's own all-time metrics (useProjectMetrics.ts - workflow count, run
+ *    success/failure, asset count, queue item counts) as a `StatTile` row above the tabs.
  */
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useProjects } from '../hooks/useProjects';
+import { useProjectMetrics } from '../hooks/useProjectMetrics';
 import { useClients } from '../clients/ClientProvider';
 import { useSelectedProject } from '../projects/ProjectContext';
 import { Dialog } from '../components/Dialog';
-import { IconArchive, IconPlus, IconProjects } from '../components/icons';
+import { StatTile } from '../components/StatTile';
+import { IconActivity, IconArchive, IconAssets, IconPlus, IconProjects, IconQueues, IconStudio } from '../components/icons';
 import { ApiError } from '../api/errors';
 import { AssetsPage } from './AssetsPage';
 import { QueuesPage } from './QueuesPage';
 import { RunListPage } from './RunListPage';
 import { ProjectWorkflowsTab } from '../studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab';
-
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleString();
-}
 
 type TabKey = 'workflows' | 'assets' | 'queues' | 'runs';
 
@@ -44,41 +44,31 @@ export function ProjectsPage() {
   const navigate = useNavigate();
   const { projects, isLoading, error, refresh } = useProjects();
   const { projectClient } = useClients();
-  const { setSelectedProjectId: setGlobalSelectedProjectId } = useSelectedProject();
+  const { selectedProjectId, setSelectedProjectId } = useSelectedProject();
+  const { metrics, isLoading: metricsLoading } = useProjectMetrics(selectedProjectId);
 
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [archivingId, setArchivingId] = useState<string | null>(null);
-  const [selectedProjectId, setSelectedProjectIdState] = useState<string | null>(routeProjectId ?? null);
+  const [archiving, setArchiving] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>('workflows');
 
   const active = projects.filter((p) => p.statusCode === 'Active');
 
-  // Selection priority: an explicit `/projects/:projectId` route param always wins; otherwise,
-  // once the list has loaded, default to the first active project so there is never an
-  // empty-feeling page when projects already exist. Either way, the global SelectedProjectContext
-  // is kept in sync too, so the top-right dropdown always agrees with which card is highlighted
-  // here - never "No project selected" while a card clearly is.
+  // Selection priority: an explicit `/projects/:projectId` route param always wins (keeps direct
+  // links working); otherwise, once the list has loaded, default to the first active project so
+  // the page is never empty-feeling when projects already exist. Writes into the shared
+  // SelectedProjectContext directly - there is no second, page-local selection state any more.
   useEffect(() => {
     if (routeProjectId) {
-      setSelectedProjectIdState(routeProjectId);
-      setGlobalSelectedProjectId(routeProjectId);
+      setSelectedProjectId(routeProjectId);
     } else if (!selectedProjectId && active.length > 0) {
-      setSelectedProjectIdState(active[0].projectId);
-      setGlobalSelectedProjectId(active[0].projectId);
+      setSelectedProjectId(active[0].projectId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [routeProjectId, active.length]);
-
-  function selectProject(projectId: string) {
-    setSelectedProjectIdState(projectId);
-    setGlobalSelectedProjectId(projectId);
-    setActiveTab('workflows');
-    navigate(`/projects/${projectId}`, { replace: true });
-  }
 
   async function handleCreate() {
     setFormError(null);
@@ -89,7 +79,9 @@ export function ProjectsPage() {
       setName('');
       setDescription('');
       refresh();
-      selectProject(projectId);
+      setSelectedProjectId(projectId);
+      setActiveTab('workflows');
+      navigate(`/projects/${projectId}`, { replace: true });
     } catch (e) {
       setFormError(e instanceof ApiError ? e.message : 'Failed to create project.');
     } finally {
@@ -98,15 +90,15 @@ export function ProjectsPage() {
   }
 
   async function handleArchive(projectId: string) {
-    setArchivingId(projectId);
+    setArchiving(true);
     try {
       await projectClient.archiveProject(projectId);
       if (selectedProjectId === projectId) {
-        setSelectedProjectIdState(null);
+        setSelectedProjectId(null);
       }
       refresh();
     } finally {
-      setArchivingId(null);
+      setArchiving(false);
     }
   }
 
@@ -139,52 +131,45 @@ export function ProjectsPage() {
         </div>
       )}
 
-      {active.length > 0 && (
-        <div className="flex flex-wrap gap-3">
-          {active.map((p) => {
-            const isSelected = selectedProjectId === p.projectId;
-            return (
-              <div
-                key={p.projectId}
-                role="button"
-                tabIndex={0}
-                onClick={() => selectProject(p.projectId)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    selectProject(p.projectId);
-                  }
-                }}
-                className={`w-64 flex-shrink-0 cursor-pointer rounded-md border p-3 text-left transition-colors ${
-                  isSelected ? 'border-accent bg-accent-tint' : 'border-line bg-surface hover:bg-surface-2'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <span className={`font-medium ${isSelected ? 'text-accent' : 'text-ink'}`}>{p.name}</span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void handleArchive(p.projectId);
-                    }}
-                    disabled={archivingId === p.projectId}
-                    title="Archive"
-                    aria-label={`Archive ${p.name}`}
-                    className="flex-shrink-0 text-ink-muted hover:text-danger"
-                  >
-                    <IconArchive size={14} />
-                  </button>
-                </div>
-                <p className="mt-1 truncate text-xs text-ink-soft">{p.description || 'No description'}</p>
-                <p className="mt-1 text-[11px] text-ink-muted">{formatDate(p.createdAt)}</p>
-              </div>
-            );
-          })}
-        </div>
+      {!isLoading && !error && active.length > 0 && !selectedProject && (
+        <p className="text-sm text-ink-soft">Select a project from the dropdown above.</p>
       )}
 
       {selectedProject && (
         <>
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-ink">{selectedProject.name}</h2>
+              {selectedProject.description && <p className="text-sm text-ink-soft">{selectedProject.description}</p>}
+            </div>
+            <button type="button" onClick={() => handleArchive(selectedProject.projectId)} disabled={archiving} className="btn-danger-text">
+              <IconArchive size={14} />
+              {archiving ? 'Archiving…' : 'Archive project'}
+            </button>
+          </div>
+
+          {metricsLoading && <p className="text-sm text-ink-soft">Loading metrics…</p>}
+          {metrics && (
+            <section aria-label="Project metrics" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <StatTile label="Workflows" value={metrics.workflowCount} icon={<IconStudio size={18} />} />
+              <StatTile
+                label="Run success rate"
+                value={metrics.runs.successRatePercent !== null ? `${metrics.runs.successRatePercent.toFixed(0)}%` : '—'}
+                sub={`${metrics.runs.completed} succeeded · ${metrics.runs.failed} failed`}
+                icon={<IconActivity size={18} />}
+                tone={metrics.runs.successRatePercent === null ? 'default' : metrics.runs.successRatePercent >= 90 ? 'success' : 'warning'}
+              />
+              <StatTile label="Assets" value={metrics.assetCount} icon={<IconAssets size={18} />} />
+              <StatTile
+                label="Queue items"
+                value={metrics.queueItems.newCount + metrics.queueItems.inProgressCount}
+                sub={`${metrics.queueItems.successfulCount} done · ${metrics.queueItems.failedCount} failed`}
+                icon={<IconQueues size={18} />}
+                tone={metrics.queueItems.failedCount > 0 ? 'warning' : 'default'}
+              />
+            </section>
+          )}
+
           <div className="border-b border-line">
             <nav className="flex gap-1" aria-label="Project sections">
               {TABS.map((tab) => (

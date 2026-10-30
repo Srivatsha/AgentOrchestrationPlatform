@@ -7,8 +7,10 @@
 // (no separate wire-Contracts layer) - a deliberate simplification over RunsController's own
 // Contracts/ split, reasonable for a first pass over five new, not-yet-externally-published routes.
 
+using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.ProjectsService.Application.Interfaces;
 using AgentPlatform.ProjectsService.Domain.Exceptions;
+using AgentPlatform.WebApiGateway.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -23,13 +25,24 @@ public sealed class ProjectsController : ControllerBase
     private readonly IProjectReader _reader;
     private readonly IProjectService _service;
     private readonly IProjectMembershipService _membership;
+    /// <summary>Added 2026-10-30 (flat project scoping), for <see cref="GetMetrics"/> only.</summary>
+    private readonly IPlatformMetricsService _metrics;
+    /// <summary>Added 2026-10-30 (flat project scoping), for <see cref="GetMetrics"/> only.</summary>
+    private readonly ITenantContextAccessor _tenantContext;
 
     /// <summary>Creates the controller.</summary>
-    public ProjectsController(IProjectReader reader, IProjectService service, IProjectMembershipService membership)
+    public ProjectsController(
+        IProjectReader reader,
+        IProjectService service,
+        IProjectMembershipService membership,
+        IPlatformMetricsService metrics,
+        ITenantContextAccessor tenantContext)
     {
         _reader = reader;
         _service = service;
         _membership = membership;
+        _metrics = metrics;
+        _tenantContext = tenantContext;
     }
 
     /// <summary>Lists every active project visible to the ambient tenant.</summary>
@@ -72,6 +85,19 @@ public sealed class ProjectsController : ControllerBase
         {
             return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Added 2026-10-30 (flat project scoping), per the user's own request: all-time metric
+    /// rollups for this project - workflow count, run-status breakdown, asset count, queue-item
+    /// counts - for the Projects page's metrics panel. Read-only, not gated behind
+    /// <c>projects.manage</c>, same "reads are open" precedent as <see cref="ListMembers"/>.
+    /// </summary>
+    [HttpGet("{projectId:guid}/metrics")]
+    public async Task<IActionResult> GetMetrics(Guid projectId)
+    {
+        var summary = await _metrics.GetProjectMetricsAsync(_tenantContext.Current.Value, projectId).ConfigureAwait(false);
+        return Ok(summary);
     }
 
     /// <summary>Lists a project's members. Read-only, not gated behind <c>projects.manage</c>.</summary>

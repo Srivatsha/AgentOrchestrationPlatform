@@ -44,6 +44,106 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
         return new DashboardSummary(runs, approvals, queues, cost, agentActivity);
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Count registry.WorkflowDefinitions under this project - a narrow, read-only cross-schema
+    ///    query over the same physical database, the same established pattern
+    ///    EfPromotedWorkflowVersionResolver.cs/EfWorkflowRunRepository.cs already use for reading
+    ///    registry.* tables from this component.
+    /// 2. Count all-time run-status rows via the same execution.RunHistory -> registry.WorkflowVersions
+    ///    -> registry.WorkflowDefinitions join EfWorkflowRunRepository.ListAsync's own project filter
+    ///    uses, grouped by Status instead of listing rows.
+    /// 3. Count assets.Assets under this project.
+    /// 4. Count queues.QueueItems under this project's own queues.
+    /// Every query is additionally scoped by tenantId, never by projectId alone - a projectId that
+    /// resolves to another tenant's project returns all-zero counts, the same safe "nothing visible"
+    /// outcome as any other cross-tenant miss in this codebase.
+    /// </remarks>
+    public async Task<ProjectMetricsSummary> GetProjectMetricsAsync(Guid tenantId, Guid projectId)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync().ConfigureAwait(false);
+
+        var workflowCount = await GetWorkflowCountAsync(connection, tenantId, projectId).ConfigureAwait(false);
+        var runs = await GetProjectRunSummaryAsync(connection, tenantId, projectId).ConfigureAwait(false);
+        var assetCount = await GetAssetCountAsync(connection, tenantId, projectId).ConfigureAwait(false);
+        var queueItems = await GetProjectQueueThroughputSummaryAsync(connection, tenantId, projectId).ConfigureAwait(false);
+
+        return new ProjectMetricsSummary(workflowCount, runs, assetCount, queueItems);
+    }
+
+    private static async Task<int> GetWorkflowCountAsync(SqlConnection connection, Guid tenantId, Guid projectId)
+    {
+        const string sql = "SELECT COUNT(*) FROM registry.WorkflowDefinitions WHERE TenantId = @TenantId AND ProjectId = @ProjectId;";
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@TenantId", tenantId);
+        command.Parameters.AddWithValue("@ProjectId", projectId);
+        return (int)await command.ExecuteScalarAsync().ConfigureAwait(false);
+    }
+
+    private static async Task<RunSummary> GetProjectRunSummaryAsync(SqlConnection connection, Guid tenantId, Guid projectId)
+    {
+        const string sql = @"
+            SELECT rh.Status, COUNT(*) AS Cnt
+            FROM execution.RunHistory rh
+            JOIN registry.WorkflowVersions wv ON wv.WorkflowVersionId = rh.WorkflowVersionId
+            JOIN registry.WorkflowDefinitions wd ON wd.WorkflowId = wv.WorkflowId
+            WHERE rh.TenantId = @TenantId AND wd.ProjectId = @ProjectId
+            GROUP BY rh.Status;";
+
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@TenantId", tenantId);
+        command.Parameters.AddWithValue("@ProjectId", projectId);
+        await using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
+        while (await reader.ReadAsync().ConfigureAwait(false))
+        {
+            counts[reader.GetString(0)] = reader.GetInt32(1);
+        }
+
+        int Count(string status) => counts.GetValueOrDefault(status);
+        var running = Count("Running") + Count("Dispatched") + Count("Retrying");
+        var completed = Count("Completed");
+        var failed = Count("Failed");
+        double? successRate = (completed + failed) > 0 ? 100.0 * completed / (completed + failed) : null;
+
+        return new RunSummary(Count("Queued"), running, Count("Paused"), completed, failed, Count("Cancelled"), successRate);
+    }
+
+    private static async Task<int> GetAssetCountAsync(SqlConnection connection, Guid tenantId, Guid projectId)
+    {
+        const string sql = "SELECT COUNT(*) FROM assets.Assets WHERE TenantId = @TenantId AND ProjectId = @ProjectId;";
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@TenantId", tenantId);
+        command.Parameters.AddWithValue("@ProjectId", projectId);
+        return (int)await command.ExecuteScalarAsync().ConfigureAwait(false);
+    }
+
+    private static async Task<QueueThroughputSummary> GetProjectQueueThroughputSummaryAsync(SqlConnection connection, Guid tenantId, Guid projectId)
+    {
+        const string sql = @"
+            SELECT i.StatusId, COUNT(*) AS Cnt
+            FROM queues.QueueItems i
+            JOIN queues.WorkQueues q ON q.QueueId = i.QueueId
+            WHERE q.TenantId = @TenantId AND q.ProjectId = @ProjectId
+            GROUP BY i.StatusId;";
+
+        var counts = new Dictionary<byte, int>();
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@TenantId", tenantId);
+        command.Parameters.AddWithValue("@ProjectId", projectId);
+        await using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
+        while (await reader.ReadAsync().ConfigureAwait(false))
+        {
+            counts[reader.GetByte(0)] = reader.GetInt32(1);
+        }
+
+        int Count(byte statusId) => counts.GetValueOrDefault(statusId);
+        // 1=New, 2=InProgress, 3=Successful, 4=Failed - ref.QueueItemStatusCodes, same as GetQueueThroughputSummaryAsync above.
+        return new QueueThroughputSummary(Count(1), Count(2), Count(3), Count(4));
+    }
+
     private static async Task<RunSummary> GetRunSummaryAsync(SqlConnection connection, Guid tenantId, DateTimeOffset windowStart)
     {
         const string sql = @"
