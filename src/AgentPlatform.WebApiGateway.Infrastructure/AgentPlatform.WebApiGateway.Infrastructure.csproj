@@ -54,6 +54,16 @@
     <ProjectReference Include="..\AgentPlatform.QueuesService.Infrastructure\AgentPlatform.QueuesService.Infrastructure.csproj" />
     <ProjectReference Include="..\AgentPlatform.AssetsService.Infrastructure\AgentPlatform.AssetsService.Infrastructure.csproj" />
     <ProjectReference Include="..\AgentPlatform.IdentityAccess.Infrastructure\AgentPlatform.IdentityAccess.Infrastructure.csproj" />
+    <!--
+      Added 2026-10-30 (Workflow Studio AI chat): the real LLM Gateway pipeline
+      (AgentPlatform.LlmGateway.Infrastructure's AddLlmGateway) requires AddObservability() to have
+      already run on the same service collection (for IRedactionFilter/ILlmSpanEmitter) -
+      referencing both Infrastructure projects here, transitively pulling in their Application/
+      Domain types, mirrors the same "reference the real component directly" pattern as every
+      other ProjectReference in this group.
+    -->
+    <ProjectReference Include="..\AgentPlatform.Observability.Infrastructure\AgentPlatform.Observability.Infrastructure.csproj" />
+    <ProjectReference Include="..\AgentPlatform.LlmGateway.Infrastructure\AgentPlatform.LlmGateway.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

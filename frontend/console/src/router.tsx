@@ -15,6 +15,7 @@ import { ProjectsPage } from './pages/ProjectsPage';
 import { QueuesPage } from './pages/QueuesPage';
 import { AssetsPage } from './pages/AssetsPage';
 import { PersonasPage } from './pages/PersonasPage';
+import { WorkflowStudioPage } from './studio/pages/WorkflowStudioPage';
 import { RouteGuard } from './auth/RouteGuard';
 import { TenantProvider } from './auth/TenantContext';
 
@@ -99,6 +100,18 @@ export const router = createBrowserRouter([
         element: (
           <RouteGuard roles={ANY_AUTHENTICATED_ROLE}>
             <PersonasPage />
+          </RouteGuard>
+        ),
+      },
+      {
+        // Added 2026-10-30: Agent Studio, merged into Console as "Workflow Studio" so Developers,
+        // HITL approvers, and Ops all work in one platform. Gated the same way as the other new
+        // modules -- the real authorization boundary is server-side (Workflow Registry's own
+        // tenant resolution on save-draft), not this client-side route guard.
+        path: 'workflow-studio',
+        element: (
+          <RouteGuard roles={ANY_AUTHENTICATED_ROLE}>
+            <WorkflowStudioPage />
           </RouteGuard>
         ),
       },

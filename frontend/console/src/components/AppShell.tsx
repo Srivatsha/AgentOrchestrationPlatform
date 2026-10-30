@@ -23,6 +23,7 @@ import {
   IconQueues,
   IconRuns,
   IconSignOut,
+  IconStudio,
 } from './icons';
 
 const SIDEBAR_COLLAPSED_KEY = 'console.sidebarCollapsed';
@@ -119,6 +120,7 @@ export function AppShell() {
             </NavGroup>
 
             <NavGroup label="Orchestration" collapsed={collapsed}>
+              <NavItem to="/workflow-studio" label="Workflow Studio" icon={<IconStudio size={18} />} collapsed={collapsed} />
               <NavItem to="/runs" label="Runs" icon={<IconRuns size={18} />} collapsed={collapsed} />
               <NavItem to="/approvals" label="Approvals" icon={<IconApprovals size={18} />} collapsed={collapsed} />
             </NavGroup>

@@ -204,3 +204,23 @@ export function IconInbox(props: IconProps) {
     </svg>
   );
 }
+
+export function IconStudio(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="6" cy="12" r="2.25" />
+      <circle cx="18" cy="6" r="2.25" />
+      <circle cx="18" cy="18" r="2.25" />
+      <path d="M8 11l8-3.5M8 13l8 3.5" />
+    </svg>
+  );
+}
+
+export function IconSparkles(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M11 3l1.3 3.8L16 8l-3.7 1.2L11 13l-1.3-3.8L6 8l3.7-1.2L11 3Z" />
+      <path d="M18 14l.8 2.2L21 17l-2.2.8L18 20l-.8-2.2L15 17l2.2-.8L18 14Z" />
+    </svg>
+  );
+}

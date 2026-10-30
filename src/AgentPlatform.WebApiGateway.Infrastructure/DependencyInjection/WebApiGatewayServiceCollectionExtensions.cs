@@ -10,6 +10,8 @@ using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.AgentToolkit.Infrastructure.Persistence;
 using AgentPlatform.AssetsService.Infrastructure.DependencyInjection;
 using AgentPlatform.IdentityAccess.Infrastructure.DependencyInjection;
+using AgentPlatform.LlmGateway.Infrastructure.DependencyInjection;
+using AgentPlatform.Observability.Infrastructure.DependencyInjection;
 using AgentPlatform.ProjectsService.Infrastructure.DependencyInjection;
 using AgentPlatform.QueuesService.Infrastructure.DependencyInjection;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
@@ -179,6 +181,27 @@ public static class WebApiGatewayServiceCollectionExtensions
         // own header for why this is read-only and does not touch the still-deferred ResolveAsync wiring.
         services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.IApprovalTaskListReader>(
             _ => new EfApprovalTaskListReader(connectionString));
+
+        // Added 2026-10-30 (Workflow Studio AI chat): the real LLM Gateway pipeline, wired into
+        // this host for the first time (previously only AgentRunner.Infrastructure called
+        // AddLlmGateway). AddObservability() must run first (AddLlmGateway's own required call
+        // order - see LlmGatewayServiceCollectionExtensions.cs's header); AddMultiTenancy already
+        // ran above, satisfying the other half of that requirement. The cost ledger lives in the
+        // same database as everything else in this Gateway, so the already-validated
+        // "Gateway" connection string is reused rather than deriving a second one.
+        // No real provider API key exists anywhere in this environment (no Vault server is
+        // reachable, and this platform never sources production keys from appsettings/env vars) -
+        // AddInMemoryProviderKeySecretStore is seeded empty, deliberately. A chat request therefore
+        // genuinely reaches the real Anthropic provider adapter and genuinely fails at the
+        // key-fetch step (ProviderApiKeyDelegatingHandler -> KeyNotFoundException, wrapped by
+        // PollyCircuitBreakerGate into LlmProviderCallException), which LlmGatewayService turns into
+        // a structured LlmResponse { IsError: true, ErrorMessage: "No API key configured..." } -
+        // never a fabricated completion. See WorkflowStudioChatController.cs for how that honest
+        // failure is surfaced to Console's chat panel.
+        services.AddObservability(configuration);
+        services.AddLlmGateway(configuration, connectionString);
+        services.AddAnthropicProviderClient();
+        services.AddInMemoryProviderKeySecretStore(new Dictionary<string, string>());
 
         // Health checks against real dependencies, not just process liveness (§3 Deliverables).
         // Registered here, not in Program.cs, so RegistryReachabilityHealthCheck can take the
