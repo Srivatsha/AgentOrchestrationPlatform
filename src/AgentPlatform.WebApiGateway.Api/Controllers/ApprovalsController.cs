@@ -30,15 +30,49 @@ public sealed class ApprovalsController : ControllerBase
     private readonly IApprovalTaskService _approvalTaskService;
     /// <summary>Rejects a malformed <see cref="ResolveApprovalHttpRequest"/> before it reaches <see cref="_approvalTaskService"/>.</summary>
     private readonly IValidator<ResolveApprovalHttpRequest> _resolveValidator;
+    /// <summary>Added 2026-10-30, for <see cref="ListPending"/> only - see IApprovalTaskListReader.cs's own header.</summary>
+    private readonly IApprovalTaskListReader _listReader;
 
     /// <summary>Creates the controller over the (currently mirrored/placeholder) approval task service and its request validator.</summary>
     /// <param name="approvalTaskService">See this file's own header for the mirror/placeholder status of this dependency.</param>
     /// <param name="resolveValidator">Rejects a malformed <see cref="ResolveApprovalHttpRequest"/> before it reaches <paramref name="approvalTaskService"/>.</param>
-    public ApprovalsController(IApprovalTaskService approvalTaskService, IValidator<ResolveApprovalHttpRequest> resolveValidator)
+    /// <param name="listReader">Read-only listing, used only by <see cref="ListPending"/>.</param>
+    public ApprovalsController(IApprovalTaskService approvalTaskService, IValidator<ResolveApprovalHttpRequest> resolveValidator, IApprovalTaskListReader listReader)
     {
         _approvalTaskService = approvalTaskService;
         _resolveValidator = resolveValidator;
+        _listReader = listReader;
     }
+
+    /// <summary>
+    /// Added 2026-10-30: lists Pending approval tasks for the ambient tenant. The
+    /// <paramref name="assignee"/> query parameter is accepted (matching §1's
+    /// `listPendingTasks(assignee)` contract) but not yet filtered on - see
+    /// `IApprovalTaskListReader.cs`'s own header for why AssigneeRule cannot yet be resolved
+    /// against a literal user id.
+    /// </summary>
+    [HttpGet]
+    [Authorize(Policy = AuthorizationPolicyNames.CanReadRun)]
+    public async Task<IActionResult> ListPending([FromQuery] string? assignee)
+    {
+        var tenantId = ResolveTenantId();
+        var tasks = await _listReader.ListPendingAsync(tenantId).ConfigureAwait(false);
+
+        return Ok(tasks.Select(t => new ApprovalTaskHttpResponse(
+            t.TaskId,
+            t.RunId,
+            assignee ?? t.AssigneeRule,
+            $"Approval required at node '{t.NodeId}'",
+            t.CreatedAt,
+            t.SlaDeadline,
+            t.Status)));
+    }
+
+    /// <summary>Resolves the calling tenant from the ambient, claims-populated Multi-Tenancy accessor.</summary>
+    private TenantId ResolveTenantId() =>
+        new(HttpContext.RequestServices
+            .GetRequiredService<AgentPlatform.MultiTenancy.Application.Interfaces.ITenantContextAccessor>()
+            .Current.Value);
 
     /// <summary>
     /// Resolves a pending approval task.

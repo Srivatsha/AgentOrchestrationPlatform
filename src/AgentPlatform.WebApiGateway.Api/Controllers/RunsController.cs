@@ -26,14 +26,20 @@ public sealed class RunsController : ControllerBase
     private readonly IWorkflowRunService _runService;
     /// <summary>Rejects a malformed <see cref="StartRunHttpRequest"/> before it reaches <see cref="_runService"/>.</summary>
     private readonly IValidator<StartRunHttpRequest> _startRunValidator;
+    /// <summary>Added 2026-10-30, for <see cref="ListRuns"/> only -- a reporting/list concern depends
+    /// on the reader directly, per component-technical-specification.md §3's own ISP reasoning
+    /// ("a reporting endpoint depends only on the reader"), not through <see cref="_runService"/>.</summary>
+    private readonly IWorkflowRunReader _runReader;
 
     /// <summary>Creates the controller over the application-layer run service and its request validator.</summary>
     /// <param name="runService">Holds the actual orchestration-triggering logic; this controller never bypasses it.</param>
     /// <param name="startRunValidator">Rejects a malformed <see cref="StartRunHttpRequest"/> before it reaches <paramref name="runService"/> (OWASP A03/input validation).</param>
-    public RunsController(IWorkflowRunService runService, IValidator<StartRunHttpRequest> startRunValidator)
+    /// <param name="runReader">Read-only access used only by <see cref="ListRuns"/>.</param>
+    public RunsController(IWorkflowRunService runService, IValidator<StartRunHttpRequest> startRunValidator, IWorkflowRunReader runReader)
     {
         _runService = runService;
         _startRunValidator = startRunValidator;
+        _runReader = runReader;
     }
 
     /// <summary>
@@ -90,6 +96,27 @@ public sealed class RunsController : ControllerBase
         {
             return Problem(statusCode: StatusCodes.Status429TooManyRequests, title: ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Added 2026-10-30: lists the ambient tenant's runs, newest-first. See
+    /// IWorkflowRunReader.ListAsync's own remarks for why this does not reconcile every row
+    /// against live DTF state the way GetRun does for one run.
+    /// </summary>
+    /// <param name="cursor">Opaque offset cursor from a previous page's response, or absent for the first page.</param>
+    /// <param name="pageSize">Rows per page, clamped to [1, 200].</param>
+    [HttpGet]
+    [Authorize(Policy = AuthorizationPolicyNames.CanReadRun)]
+    public async Task<IActionResult> ListRuns([FromQuery] string? cursor, [FromQuery] int pageSize = 50)
+    {
+        var tenantId = ResolveTenantId();
+        var clampedPageSize = Math.Clamp(pageSize, 1, 200);
+        var offset = int.TryParse(cursor, out var parsedOffset) && parsedOffset >= 0 ? parsedOffset : 0;
+
+        var runs = await _runReader.ListAsync(tenantId, clampedPageSize, offset).ConfigureAwait(false);
+        var nextCursor = runs.Count == clampedPageSize ? (offset + clampedPageSize).ToString() : null;
+
+        return Ok(new RunSummaryPageHttpResponse(runs.Select(ToHttpResponse).ToList(), nextCursor));
     }
 
     /// <summary>

@@ -51,4 +51,18 @@ public interface IWorkflowRunRepository
     /// <param name="cancellationToken">Propagates cancellation of the underlying read.</param>
     /// <returns>The count of runs whose status is not one of Completed/Failed/Cancelled.</returns>
     Task<int> CountActiveRunsAsync(TenantId tenantId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Added 2026-10-30: lists a tenant's runs, newest-first, for the Console's run-list view.
+    /// Not part of component-technical-specification.md §3's original scope (that chunk's own
+    /// Depends-on line explicitly authorized Console to start against a stub for this exact gap);
+    /// added once the Console's actual run-list page needed real data instead of MSW mocks.
+    /// </summary>
+    /// <param name="tenantId">The tenant to list runs for.</param>
+    /// <param name="pageSize">Maximum rows to return.</param>
+    /// <param name="offset">Rows to skip - a simple offset cursor, adequate for this list's scale and not worth a keyset-pagination scheme.</param>
+    /// <param name="cancellationToken">Propagates cancellation of the underlying read.</param>
+    /// <returns>Up to <paramref name="pageSize"/> runs, ordered by StartedAt descending (a run that
+    /// has not yet started sorts first, as the most immediately relevant to an operator).</returns>
+    Task<IReadOnlyList<WorkflowRun>> ListAsync(TenantId tenantId, int pageSize, int offset, CancellationToken cancellationToken = default);
 }

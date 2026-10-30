@@ -9,6 +9,7 @@ using System.Security.Claims;
 using AgentPlatform.WebApiGateway.Api.Contracts;
 using AgentPlatform.WebApiGateway.Api.Controllers;
 using AgentPlatform.WebApiGateway.Api.Validation;
+using AgentPlatform.WebApiGateway.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Domain.Enums;
 using AgentPlatform.WebApiGateway.Domain.Exceptions;
 using AgentPlatform.WebApiGateway.Domain.ValueObjects;
@@ -25,9 +26,10 @@ public sealed class ApprovalsControllerTests
     /// <summary>Builds an ApprovalsController with a real request validator, a fake approval service, and a "sub" claim standing in for the authenticated caller.</summary>
     /// <param name="service">The fake <see cref="IApprovalTaskService"/> to inject.</param>
     /// <param name="userId">The user id to embed as the authenticated caller's "sub" claim.</param>
-    private static ApprovalsController BuildController(FakeApprovalTaskService service, Guid userId)
+    /// <param name="listReader">The fake <see cref="IApprovalTaskListReader"/> to inject, used only by <see cref="ApprovalsController.ListPending"/> - defaults to a fresh empty fake for tests that don't exercise it.</param>
+    private static ApprovalsController BuildController(FakeApprovalTaskService service, Guid userId, FakeApprovalTaskListReader? listReader = null)
     {
-        var controller = new ApprovalsController(service, new ResolveApprovalHttpRequestValidator());
+        var controller = new ApprovalsController(service, new ResolveApprovalHttpRequestValidator(), listReader ?? new FakeApprovalTaskListReader());
         controller.ControllerContext = ControllerTestHelpers.BuildContext(
             new FakeTenantContextAccessor(),
             new Claim(JwtRegisteredClaimNames.Sub, userId.ToString()));
@@ -101,5 +103,29 @@ public sealed class ApprovalsControllerTests
 
         var problem = Assert.IsType<ObjectResult>(result);
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, problem.StatusCode);
+    }
+
+    /// <summary>Added 2026-10-30: verifies ListPending maps the reader's items onto the wire
+    /// contract and resolves the tenant from the ambient accessor, not the request.</summary>
+    [Fact]
+    public async Task ListPending_HappyPath_Returns200_WithMappedItems()
+    {
+        var taskId = Guid.NewGuid();
+        var runId = Guid.NewGuid();
+        var createdAt = DateTime.UtcNow.AddHours(-1);
+        var slaDeadline = DateTime.UtcNow.AddHours(23);
+        var item = new ApprovalTaskListItem(taskId.ToString(), runId.ToString(), "Approver", "human-approval-1", "Pending", createdAt, slaDeadline);
+        var listReader = new FakeApprovalTaskListReader { Items = new[] { item } };
+        var controller = BuildController(new FakeApprovalTaskService(), Guid.NewGuid(), listReader);
+
+        var result = await controller.ListPending(assignee: null);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var items = Assert.IsAssignableFrom<IEnumerable<ApprovalTaskHttpResponse>>(ok.Value).ToList();
+        Assert.Single(items);
+        Assert.Equal(taskId.ToString(), items[0].TaskId);
+        Assert.Equal(runId.ToString(), items[0].RunId);
+        Assert.Equal("Pending", items[0].Status);
+        Assert.Contains("human-approval-1", items[0].Reason);
     }
 }

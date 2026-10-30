@@ -37,4 +37,17 @@ public interface IWorkflowRunReader
     /// 4. Map the (possibly just-reconciled) WorkflowRun into a RunSummary and return it.
     /// </remarks>
     Task<RunSummary> GetAsync(RunId runId, TenantId tenantId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Added 2026-10-30: lists a tenant's runs, newest-first, for the Console's run-list view.
+    /// Deliberately returns each row's last-persisted status rather than reconciling every row
+    /// against live Durable Task Framework state the way GetAsync does for one run - doing that
+    /// for a whole page would be N live DTF queries per list request, not worth the cost for an
+    /// overview list; a reader who opens a specific run still gets the live-reconciled GetAsync.
+    /// </summary>
+    /// <param name="tenantId">The tenant to list runs for.</param>
+    /// <param name="pageSize">Maximum rows to return.</param>
+    /// <param name="offset">Simple offset cursor - see IWorkflowRunRepository.ListAsync's own remarks.</param>
+    /// <param name="cancellationToken">Propagates cancellation of the underlying read.</param>
+    Task<IReadOnlyList<RunSummary>> ListAsync(TenantId tenantId, int pageSize, int offset, CancellationToken cancellationToken = default);
 }

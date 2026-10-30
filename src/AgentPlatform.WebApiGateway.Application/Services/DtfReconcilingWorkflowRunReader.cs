@@ -60,4 +60,13 @@ public sealed class DtfReconcilingWorkflowRunReader : IWorkflowRunReader
 
         return new RunSummary(run.RunId, run.Status, run.WorkflowVersionId, run.StartedAt, run.CompletedAt, outputPayloadJson);
     }
+
+    /// <inheritdoc />
+    /// <remarks>Maps each persisted row directly - see this interface's own remarks for why this
+    /// list does not reconcile every row against live DTF state the way GetAsync does for one run.</remarks>
+    public async Task<IReadOnlyList<RunSummary>> ListAsync(TenantId tenantId, int pageSize, int offset, CancellationToken cancellationToken = default)
+    {
+        var runs = await _repository.ListAsync(tenantId, pageSize, offset, cancellationToken).ConfigureAwait(false);
+        return runs.Select(run => new RunSummary(run.RunId, run.Status, run.WorkflowVersionId, run.StartedAt, run.CompletedAt, null)).ToList();
+    }
 }

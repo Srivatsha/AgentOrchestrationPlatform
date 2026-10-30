@@ -30,3 +30,10 @@ public sealed record RunSummaryHttpResponse(
     DateTime? StartedAt,
     DateTime? CompletedAt,
     string? OutputPayloadJson);
+
+/// <summary>Added 2026-10-30. Response body for <c>GET /api/v1/runs</c> -- matches the shape
+/// Console's `HttpWorkflowRunReadClient.ts` has specified since Tier 3 (`RunSummaryPageHttpResponse`),
+/// now backed for real.</summary>
+/// <param name="Items">This page's run summaries.</param>
+/// <param name="NextCursor">An opaque cursor for the next page, or null if this was the last page.</param>
+public sealed record RunSummaryPageHttpResponse(IReadOnlyList<RunSummaryHttpResponse> Items, string? NextCursor);

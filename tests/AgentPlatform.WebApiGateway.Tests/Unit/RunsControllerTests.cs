@@ -7,6 +7,7 @@ using AgentPlatform.WebApiGateway.Api.Contracts;
 using AgentPlatform.WebApiGateway.Api.Controllers;
 using AgentPlatform.WebApiGateway.Api.Validation;
 using AgentPlatform.WebApiGateway.Application.Dtos;
+using AgentPlatform.WebApiGateway.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Domain.Enums;
 using AgentPlatform.WebApiGateway.Domain.Exceptions;
 using AgentPlatform.WebApiGateway.Domain.ValueObjects;
@@ -22,9 +23,10 @@ public sealed class RunsControllerTests
     /// <summary>Builds a RunsController with a real request validator, a fake run service, and the given fake tenant accessor.</summary>
     /// <param name="service">The fake <see cref="IWorkflowRunService"/> to inject.</param>
     /// <param name="accessor">The fake ambient tenant accessor the controller resolves via <c>HttpContext.RequestServices</c>.</param>
-    private static RunsController BuildController(FakeWorkflowRunService service, FakeTenantContextAccessor accessor)
+    /// <param name="reader">The fake <see cref="IWorkflowRunReader"/> to inject, used only by <see cref="RunsController.ListRuns"/> - defaults to a fresh empty fake for tests that don't exercise it.</param>
+    private static RunsController BuildController(FakeWorkflowRunService service, FakeTenantContextAccessor accessor, FakeWorkflowRunReader? reader = null)
     {
-        var controller = new RunsController(service, new StartRunHttpRequestValidator());
+        var controller = new RunsController(service, new StartRunHttpRequestValidator(), reader ?? new FakeWorkflowRunReader());
         controller.ControllerContext = ControllerTestHelpers.BuildContext(accessor);
         return controller;
     }
@@ -130,5 +132,40 @@ public sealed class RunsControllerTests
 
         var problem = Assert.IsType<ObjectResult>(result);
         Assert.Equal(StatusCodes.Status404NotFound, problem.StatusCode);
+    }
+
+    /// <summary>Added 2026-10-30: verifies ListRuns maps the reader's page onto the wire contract,
+    /// and computes NextCursor only when a full page was returned.</summary>
+    [Fact]
+    public async Task ListRuns_HappyPath_Returns200_WithMappedPage_AndNextCursorWhenFull()
+    {
+        var runId = RunId.New();
+        var summary = new RunSummary(runId, RunStatus.Completed, new WorkflowVersionId(Guid.NewGuid()), DateTime.UtcNow, DateTime.UtcNow, null);
+        var reader = new FakeWorkflowRunReader { ListResult = new[] { summary } };
+        var controller = BuildController(new FakeWorkflowRunService(), new FakeTenantContextAccessor(), reader);
+
+        var result = await controller.ListRuns(cursor: null, pageSize: 1);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var page = Assert.IsType<RunSummaryPageHttpResponse>(ok.Value);
+        Assert.Single(page.Items);
+        Assert.Equal(runId.ToString(), page.Items[0].RunId);
+        // pageSize=1 and exactly 1 row returned -> the reader may have more, so a cursor is offered.
+        Assert.Equal("1", page.NextCursor);
+    }
+
+    /// <summary>Verifies a short page (fewer rows than requested) is correctly reported as the last page.</summary>
+    [Fact]
+    public async Task ListRuns_ShortPage_ReturnsNullNextCursor()
+    {
+        var reader = new FakeWorkflowRunReader { ListResult = Array.Empty<RunSummary>() };
+        var controller = BuildController(new FakeWorkflowRunService(), new FakeTenantContextAccessor(), reader);
+
+        var result = await controller.ListRuns(cursor: null, pageSize: 50);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var page = Assert.IsType<RunSummaryPageHttpResponse>(ok.Value);
+        Assert.Empty(page.Items);
+        Assert.Null(page.NextCursor);
     }
 }

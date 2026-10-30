@@ -99,6 +99,19 @@ public sealed class FakeWorkflowRunRepository : IWorkflowRunRepository
     /// <summary>Returns the scripted <see cref="ActiveRunCountToReturn"/> value.</summary>
     public Task<int> CountActiveRunsAsync(TenantId tenantId, CancellationToken cancellationToken = default) =>
         Task.FromResult(ActiveRunCountToReturn);
+
+    /// <summary>Lists the in-memory backing store's runs for the given tenant, newest-StartedAt-first, paged by offset/pageSize.</summary>
+    public Task<IReadOnlyList<WorkflowRun>> ListAsync(TenantId tenantId, int pageSize, int offset, CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<WorkflowRun> page = _byId.Values
+            .Where(r => r.TenantId.Value == tenantId.Value)
+            .OrderByDescending(r => r.StartedAt ?? DateTime.MaxValue)
+            .Skip(offset)
+            .Take(pageSize)
+            .ToList();
+
+        return Task.FromResult(page);
+    }
 }
 
 /// <summary>Fake <see cref="IWorkflowRunDispatcher"/> - records dispatch calls and returns a scripted status.</summary>
@@ -139,6 +152,13 @@ public sealed class FakeWorkflowRunReader : IWorkflowRunReader
 
         return Task.FromResult(ResultSummary!);
     }
+
+    /// <summary>The page <see cref="ListAsync"/> returns - defaults to empty so a test that only exercises <see cref="GetAsync"/> doesn't have to configure one.</summary>
+    public IReadOnlyList<RunSummary> ListResult { get; set; } = Array.Empty<RunSummary>();
+
+    /// <summary>Returns the scripted <see cref="ListResult"/>.</summary>
+    public Task<IReadOnlyList<RunSummary>> ListAsync(TenantId tenantId, int pageSize, int offset, CancellationToken cancellationToken = default) =>
+        Task.FromResult(ListResult);
 }
 
 /// <summary>Fake <see cref="IWorkflowRunService"/> for controller-level tests.</summary>
@@ -185,5 +205,21 @@ public sealed class FakeApprovalTaskService : IApprovalTaskService
     {
         LastCall = (taskId, decision, resolver, comment);
         return ResolveException is not null ? Task.FromException(ResolveException) : Task.CompletedTask;
+    }
+}
+
+/// <summary>Fake <see cref="IApprovalTaskListReader"/> for controller-level tests. Added 2026-10-30.</summary>
+public sealed class FakeApprovalTaskListReader : IApprovalTaskListReader
+{
+    /// <summary>The items this fake returns - defaults to empty so a test that doesn't care about listing doesn't have to configure one.</summary>
+    public IReadOnlyList<ApprovalTaskListItem> Items { get; set; } = Array.Empty<ApprovalTaskListItem>();
+    /// <summary>The tenant id the most recent call was made with, for assertions.</summary>
+    public TenantId? LastTenantId { get; private set; }
+
+    /// <summary>Records the call and returns the scripted <see cref="Items"/>.</summary>
+    public Task<IReadOnlyList<ApprovalTaskListItem>> ListPendingAsync(TenantId tenantId)
+    {
+        LastTenantId = tenantId;
+        return Task.FromResult(Items);
     }
 }

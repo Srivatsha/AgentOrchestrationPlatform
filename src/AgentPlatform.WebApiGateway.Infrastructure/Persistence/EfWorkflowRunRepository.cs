@@ -145,6 +145,33 @@ public sealed class EfWorkflowRunRepository : IWorkflowRunRepository
             .ConfigureAwait(false);
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Query WorkflowRuns filtered to tenantId (the Multi-Tenancy library's ambient global
+    ///    query filter also applies, but the explicit predicate here matches GetByIdAsync's own
+    ///    defense-in-depth stance rather than relying solely on ambient state).
+    /// 2. Order by StartedAt descending, nulls (not-yet-started runs) sorted first - the most
+    ///    immediately relevant rows for an operator scanning the list.
+    /// 3. Skip/Take for the simple offset-cursor pagination this list uses.
+    /// </remarks>
+    public async Task<IReadOnlyList<Domain.Entities.WorkflowRun>> ListAsync(Domain.ValueObjects.TenantId tenantId, int pageSize, int offset, CancellationToken cancellationToken = default)
+    {
+        var tenant = new TenantId(tenantId.Value);
+
+        var records = await _dbContext.WorkflowRuns
+            .AsNoTracking()
+            .Where(x => x.TenantId == tenant)
+            .OrderByDescending(x => x.StartedAt ?? DateTime.MaxValue)
+            .ThenByDescending(x => x.RunId)
+            .Skip(offset)
+            .Take(pageSize)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return records.Select(ToDomain).ToList();
+    }
+
     /// <summary>Maps a persisted <see cref="WorkflowRunRecord"/> into its Domain representation.</summary>
     /// <param name="record">The EF-mapped record just read.</param>
     /// <returns>The equivalent <see cref="Domain.Entities.WorkflowRun"/>.</returns>
