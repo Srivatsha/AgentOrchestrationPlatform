@@ -41,6 +41,19 @@
       above.
     -->
     <ProjectReference Include="..\AgentPlatform.AgentToolkit.Infrastructure\AgentPlatform.AgentToolkit.Infrastructure.csproj" />
+    <!--
+      Added 2026-10-29 (Tier 5, build-console-orchestrator-modules): the four Tier 4 orchestrator-
+      console services. Each ships its own local IPermissionChecker mirror interface rather than a
+      reference to AgentPlatform.IdentityAccess.Application's canonical one (see each chunk's own
+      IPermissionChecker.cs header) - this project's composition root bridges that with three small
+      adapter classes (see DependencyInjection/PermissionCheckerAdapters.cs) rather than resolving
+      the mismatch inside any of the four chunks themselves, none of which knew about the others at
+      build time.
+    -->
+    <ProjectReference Include="..\AgentPlatform.ProjectsService.Infrastructure\AgentPlatform.ProjectsService.Infrastructure.csproj" />
+    <ProjectReference Include="..\AgentPlatform.QueuesService.Infrastructure\AgentPlatform.QueuesService.Infrastructure.csproj" />
+    <ProjectReference Include="..\AgentPlatform.AssetsService.Infrastructure\AgentPlatform.AssetsService.Infrastructure.csproj" />
+    <ProjectReference Include="..\AgentPlatform.IdentityAccess.Infrastructure\AgentPlatform.IdentityAccess.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -190,7 +190,16 @@ app.UseWhen(
     context => !context.Request.Path.StartsWithSegments("/api/v1/dev-auth")
         && !context.Request.Path.StartsWithSegments("/health")
         && !context.Request.Path.StartsWithSegments("/swagger"),
-    branch => branch.UseTenantResolution());
+    branch =>
+    {
+        branch.UseTenantResolution();
+
+        // Added 2026-10-29 (Tier 5): populates all four Tier 4 chunks' host-populated
+        // ICallerContextAccessor for this request - see CallerContextMiddlewareExtensions.cs's
+        // own header for why one shared middleware, placed right after tenant resolution, rather
+        // than a per-controller claim lookup.
+        branch.UseTier4CallerContextPopulation();
+    });
 
 app.UseAuthorization();
 

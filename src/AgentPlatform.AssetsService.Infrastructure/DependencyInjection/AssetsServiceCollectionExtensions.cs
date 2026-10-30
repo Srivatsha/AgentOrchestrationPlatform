@@ -100,6 +100,7 @@ public static class AssetsServiceCollectionExtensions
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<IAssetReader, AssetReaderService>();
         services.AddScoped<IAssetWriter, AssetWriterService>();
+        services.AddScoped<IAssetManagementReader, EfAssetManagementReader>();
 
         return services;
     }

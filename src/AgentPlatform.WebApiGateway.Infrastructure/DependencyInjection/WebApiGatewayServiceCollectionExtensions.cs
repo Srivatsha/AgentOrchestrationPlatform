@@ -8,6 +8,10 @@
 
 using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.AgentToolkit.Infrastructure.Persistence;
+using AgentPlatform.AssetsService.Infrastructure.DependencyInjection;
+using AgentPlatform.IdentityAccess.Infrastructure.DependencyInjection;
+using AgentPlatform.ProjectsService.Infrastructure.DependencyInjection;
+using AgentPlatform.QueuesService.Infrastructure.DependencyInjection;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection;
 using AgentPlatform.MultiTenancy.Infrastructure.Persistence;
@@ -152,6 +156,29 @@ public static class WebApiGatewayServiceCollectionExtensions
         // Step 8 - see this method's own remarks for why the full AddAgentToolkit() is not used.
         services.AddDbContext<AgentToolkitDbContext>(options => options.UseSqlServer(connectionString));
         services.AddScoped<IConnectorCatalogStore, EfConnectorCatalogStore>();
+
+        // Added 2026-10-29 (Tier 5, build-console-orchestrator-modules): the four Tier 4
+        // orchestrator-console services, wired in as this Gateway's own composition root per each
+        // chunk's own "the consuming host must register IPermissionChecker" instruction - the real,
+        // canonical one comes from AddIdentityAccess below, and PermissionCheckerAdapters.cs bridges
+        // the other three chunks' local mirror interfaces to it (see that file's header for why
+        // three adapters are needed instead of one shared interface).
+        services.AddProjectsService(connectionString);
+        services.AddQueuesService(connectionString);
+        services.AddAssetsService(configuration);
+        services.AddIdentityAccess(connectionString);
+
+        services.AddScoped<AgentPlatform.ProjectsService.Application.Interfaces.IPermissionChecker, ProjectsPermissionCheckerAdapter>();
+        services.AddScoped<AgentPlatform.QueuesService.Application.Interfaces.IPermissionChecker, QueuesPermissionCheckerAdapter>();
+        services.AddScoped<AgentPlatform.AssetsService.Application.Interfaces.IPermissionChecker, AssetsPermissionCheckerAdapter>();
+
+        services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.IPlatformMetricsService>(
+            _ => new EfPlatformMetricsService(connectionString));
+
+        // Added 2026-10-30: real GET /api/v1/approvals list backing - see IApprovalTaskListReader.cs's
+        // own header for why this is read-only and does not touch the still-deferred ResolveAsync wiring.
+        services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.IApprovalTaskListReader>(
+            _ => new EfApprovalTaskListReader(connectionString));
 
         // Health checks against real dependencies, not just process liveness (§3 Deliverables).
         // Registered here, not in Program.cs, so RegistryReachabilityHealthCheck can take the

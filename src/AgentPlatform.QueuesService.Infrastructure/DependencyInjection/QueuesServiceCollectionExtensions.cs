@@ -63,6 +63,7 @@ public static class QueuesServiceCollectionExtensions
         services.AddScoped<IQueueWriter, EfQueueWriter>();
         services.AddScoped<IQueueConsumer, EfQueueConsumer>();
         services.AddScoped<IQueueMaintenanceService, EfQueueMaintenanceService>();
+        services.AddScoped<IWorkQueueManagementService, EfWorkQueueManagementService>();
 
         return services;
     }
