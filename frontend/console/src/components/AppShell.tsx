@@ -1,27 +1,71 @@
 /**
  * File: AppShell.tsx
- * The authenticated app's chrome: a top bar (tenant/session/sign-out) plus a left nav. Kept as
- * one shell component (rather than scattering nav links across every page) so the product reads
- * as one consistent console no matter which route is active, and so keyboard focus order is
- * predictable (skip link -> nav -> page content) on every page.
+ * The authenticated app's chrome: a collapsible, grouped left nav plus a top bar (tenant/session/
+ * sign-out). Kept as one shell component (rather than scattering nav links across every page) so
+ * the product reads as one consistent console no matter which route is active, and so keyboard
+ * focus order is predictable (skip link -> nav -> page content) on every page.
+ *
+ * The collapse state is a per-viewer convenience persisted to `localStorage` only -- never state
+ * that needs to be shared or read back by anything else, per this app's own browser-storage
+ * discipline (tokens stay in-memory; this is purely "which way did I leave the sidebar").
  */
+import { useState, type ReactNode } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useTenantId } from '../auth/TenantContext';
+import {
+  IconApprovals,
+  IconAssets,
+  IconChevronsLeft,
+  IconDashboard,
+  IconPersonas,
+  IconProjects,
+  IconQueues,
+  IconRuns,
+  IconSignOut,
+} from './icons';
 
-/** One left-nav link, active-state-aware. */
-function NavItem({ to, label }: { to: string; label: string }) {
+const SIDEBAR_COLLAPSED_KEY = 'console.sidebarCollapsed';
+
+function readPersistedCollapsed(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** One left-nav link, active-state-aware, with an icon and (when expanded) a label. */
+function NavItem({ to, label, icon, collapsed }: { to: string; label: string; icon: ReactNode; collapsed: boolean }) {
   return (
     <NavLink
       to={to}
+      title={collapsed ? label : undefined}
       className={({ isActive }) =>
-        `block rounded-sm px-3 py-2 text-sm font-medium ${
-          isActive ? 'bg-accent-tint text-accent' : 'text-ink-soft hover:bg-surface-2 hover:text-ink'
+        `group flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+          isActive
+            ? 'bg-accent-tint text-accent'
+            : 'text-ink-soft hover:bg-surface-2 hover:text-ink'
         }`
       }
     >
-      {label}
+      <span className="flex-none">{icon}</span>
+      {!collapsed && <span className="truncate">{label}</span>}
     </NavLink>
+  );
+}
+
+/** A labeled group of nav items, with a small-caps section header (hidden when collapsed). */
+function NavGroup({ label, collapsed, children }: { label: string; collapsed: boolean; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1">
+      {!collapsed && (
+        <div className="px-3 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+          {label}
+        </div>
+      )}
+      {children}
+    </div>
   );
 }
 
@@ -29,9 +73,24 @@ function NavItem({ to, label }: { to: string; label: string }) {
 export function AppShell() {
   const { session, signOut } = useAuth();
   const tenantId = useTenantId();
+  const [collapsed, setCollapsed] = useState(readPersistedCollapsed);
+
+  function toggleCollapsed() {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? '1' : '0');
+      } catch {
+        // Best-effort only -- a private/blocked-storage browser just loses the preference across reloads.
+      }
+      return next;
+    });
+  }
+
+  const initial = session?.userId?.trim().charAt(0).toUpperCase() || '?';
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col bg-bg">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:m-2 focus:rounded-sm focus:bg-accent focus:px-3 focus:py-2 focus:text-accent-ink"
@@ -39,40 +98,98 @@ export function AppShell() {
         Skip to main content
       </a>
 
-      <header className="flex items-center justify-between border-b border-line bg-surface px-4 py-2">
-        <div className="flex items-center gap-3">
-          <span className="font-display font-semibold text-ink">Agent Orchestration Console</span>
-          {tenantId && (
-            <span className="font-mono text-xs text-ink-muted" title="Current tenant">
-              tenant: {tenantId}
-            </span>
-          )}
-        </div>
-        {session && (
-          <div className="flex items-center gap-3 text-sm">
-            <span className="text-ink-soft">
-              {session.userId} <span className="text-ink-muted">({session.role})</span>
-            </span>
-            <button
-              type="button"
-              onClick={signOut}
-              className="rounded-sm border border-border px-2 py-1 text-xs font-medium text-ink-soft hover:bg-surface-2"
-            >
-              Sign out
-            </button>
-          </div>
-        )}
-      </header>
-
       <div className="flex flex-1">
-        <nav aria-label="Primary" className="w-48 flex-none border-r border-line bg-surface px-2 py-4 flex flex-col gap-1">
-          <NavItem to="/runs" label="Runs" />
-          <NavItem to="/approvals" label="Approvals" />
-        </nav>
+        <aside
+          className={`flex flex-none flex-col border-r border-line bg-surface transition-[width] duration-150 ${
+            collapsed ? 'w-16' : 'w-60'
+          }`}
+        >
+          <div className={`flex items-center gap-2 border-b border-line px-4 py-4 ${collapsed ? 'justify-center px-2' : ''}`}>
+            <span className="flex h-7 w-7 flex-none items-center justify-center rounded-md bg-accent font-display text-sm font-bold text-accent-ink">
+              A
+            </span>
+            {!collapsed && (
+              <span className="truncate font-display text-sm font-semibold text-ink">Agent Orchestration</span>
+            )}
+          </div>
 
-        <main id="main-content" className="flex-1 p-6 bg-bg">
-          <Outlet />
-        </main>
+          <nav aria-label="Primary" className="flex flex-1 flex-col gap-1 overflow-y-auto px-2 py-2">
+            <NavGroup label="Overview" collapsed={collapsed}>
+              <NavItem to="/dashboard" label="Dashboard" icon={<IconDashboard size={18} />} collapsed={collapsed} />
+            </NavGroup>
+
+            <NavGroup label="Orchestration" collapsed={collapsed}>
+              <NavItem to="/runs" label="Runs" icon={<IconRuns size={18} />} collapsed={collapsed} />
+              <NavItem to="/approvals" label="Approvals" icon={<IconApprovals size={18} />} collapsed={collapsed} />
+            </NavGroup>
+
+            <NavGroup label="Automation" collapsed={collapsed}>
+              <NavItem to="/projects" label="Projects" icon={<IconProjects size={18} />} collapsed={collapsed} />
+              <NavItem to="/queues" label="Queues" icon={<IconQueues size={18} />} collapsed={collapsed} />
+              <NavItem to="/assets" label="Assets" icon={<IconAssets size={18} />} collapsed={collapsed} />
+            </NavGroup>
+
+            <NavGroup label="Administration" collapsed={collapsed}>
+              <NavItem to="/personas" label="Personas" icon={<IconPersonas size={18} />} collapsed={collapsed} />
+            </NavGroup>
+          </nav>
+
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="flex items-center gap-2 border-t border-line px-4 py-3 text-xs font-medium text-ink-muted hover:bg-surface-2 hover:text-ink-soft"
+          >
+            <IconChevronsLeft size={16} className={collapsed ? 'rotate-180' : ''} />
+            {!collapsed && <span>Collapse</span>}
+          </button>
+
+          {session && (
+            <div className={`flex items-center gap-2.5 border-t border-line px-3 py-3 ${collapsed ? 'justify-center px-2' : ''}`}>
+              <span
+                className="flex h-8 w-8 flex-none items-center justify-center rounded-full bg-accent-tint font-display text-sm font-semibold text-accent"
+                aria-hidden="true"
+              >
+                {initial}
+              </span>
+              {!collapsed && (
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-medium text-ink">{session.userId}</div>
+                  <div className="truncate text-xs text-ink-muted">{session.role}</div>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={signOut}
+                aria-label="Sign out"
+                title="Sign out"
+                className="flex-none rounded-md p-1.5 text-ink-muted hover:bg-surface-2 hover:text-danger"
+              >
+                <IconSignOut size={16} />
+              </button>
+            </div>
+          )}
+        </aside>
+
+        <div className="flex flex-1 flex-col">
+          <header className="flex items-center justify-between border-b border-line bg-surface px-6 py-3">
+            <div className="flex items-center gap-2 text-sm">
+              {tenantId && (
+                <span
+                  className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2.5 py-1 font-mono text-xs text-ink-soft"
+                  title="Current tenant"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />
+                  {tenantId}
+                </span>
+              )}
+            </div>
+          </header>
+
+          <main id="main-content" className="flex-1 overflow-y-auto p-6">
+            <Outlet />
+          </main>
+        </div>
       </div>
     </div>
   );

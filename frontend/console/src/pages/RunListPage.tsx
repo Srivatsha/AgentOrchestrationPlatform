@@ -1,12 +1,8 @@
 /**
  * File: RunListPage.tsx
- * MOCK-BACKED: `GET /api/v1/runs` does not exist on the real gateway yet (the paged list §1
- * specifies was never built, per §3's own scope -- logged in `.claude/build-status.md`'s
- * `build-console-ui` row and its 2026-10-01 Escalation log entry). `useWorkflowRuns` calls the real contract's URL
- * unconditionally; in this environment that call is intercepted by MSW (see
- * `src/api/mocks/handlers.ts`) rather than silently failing. Four of the rows this page renders
- * ARE real `execution.RunHistory` rows under the dev tenant -- clicking one opens the real,
- * server-backed run-detail page.
+ * Corrected 2026-10-30: `GET /api/v1/runs` is now real (RunsController.ListRuns, backed by
+ * IWorkflowRunReader.ListAsync over execution.RunHistory) -- no longer MSW-mocked. Every row this
+ * page renders is a real run; clicking one opens the real, server-backed run-detail page.
  */
 import { RunTable } from '../components/RunTable';
 import { useWorkflowRuns } from '../hooks/useWorkflowRuns';
@@ -31,11 +27,6 @@ export function RunListPage() {
           Refresh
         </button>
       </div>
-
-      <p className="text-xs text-ink-muted" role="note">
-        This list is backed by a mock -- the gateway has no paged run-list endpoint yet. Open a run to see real,
-        server-backed detail.
-      </p>
 
       {isLoading && <p className="text-ink-soft text-sm">Loading runs…</p>}
       {error && (

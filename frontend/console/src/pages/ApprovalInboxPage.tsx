@@ -1,12 +1,12 @@
 /**
  * File: ApprovalInboxPage.tsx
- * MOCK-BACKED list, REAL resolve: `listPendingTasks` is intercepted by MSW (the gateway has no
- * list-pending-approvals endpoint at all -- see `.claude/build-status.md`'s `build-console-ui`
- * row and its 2026-10-01 Escalation log entry), but `resolve`
- * always calls the real `POST /api/v1/approvals/{taskId}/resolve`, which is wired to
- * `UnavailableApprovalTaskService` and genuinely returns 503 today. That 503 surfaces here as an
- * honest error on the task row, never as a faked success -- per this chunk's instruction that a
- * failed real call must never silently fall back to mock data.
+ * Corrected 2026-10-30: `listPendingTasks` now calls the real `GET /api/v1/approvals`
+ * (ApprovalsController.ListPending, backed by a real cross-schema read over hitl.ApprovalTasks) --
+ * no longer MSW-mocked. `resolve` still calls the real `POST /api/v1/approvals/{taskId}/resolve`,
+ * which remains wired to `UnavailableApprovalTaskService` and genuinely returns 503 today -- that
+ * is the one piece of this page still a known, disclosed gap (the real build-approvals-hitl
+ * resolve-path wiring, deferred separately). That 503 surfaces here as an honest error on the task
+ * row, never as a faked success.
  */
 import { ApprovalTaskList } from '../components/ApprovalTaskList';
 import { useApprovalTasks } from '../hooks/useApprovalTasks';
@@ -41,9 +41,8 @@ export function ApprovalInboxPage() {
       </div>
 
       <p className="text-xs text-ink-muted" role="note">
-        This list is backed by a mock -- the gateway has no pending-approvals endpoint yet. Resolving a task DOES
-        call the real gateway, which currently returns 503 (its approvals backing service isn't wired up) -- that
-        error, when it happens, is shown below, never silently hidden.
+        This list is real, live data. Resolving a task currently returns 503 -- the approvals backing service isn't
+        wired up yet -- and that error is shown below, never silently hidden.
       </p>
 
       {isLoading && <p className="text-ink-soft text-sm">Loading approvals…</p>}

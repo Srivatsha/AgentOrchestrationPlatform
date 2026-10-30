@@ -1,0 +1,45 @@
+/**
+ * File: IProjectClient.ts
+ * Added 2026-10-29 (Tier 5). Contract for the Projects module, against the real Gateway routes
+ * backed by build-projects-service (Tier 4).
+ */
+
+/** One project, matching `ProjectSummary` on the Gateway. */
+export interface ProjectSummary {
+  projectId: string;
+  tenantId: string;
+  name: string;
+  description: string | null;
+  statusCode: 'Active' | 'Archived';
+  createdBy: string;
+  createdAt: string;
+}
+
+/** One project membership grant, matching `ProjectMember` on the Gateway. */
+export interface ProjectMember {
+  projectId: string;
+  userId: string;
+  personaRoleId: string;
+  addedAt: string;
+}
+
+/** Contract for the Projects module. */
+export interface IProjectClient {
+  /** Lists every active project visible to the ambient tenant. */
+  listProjects(): Promise<ProjectSummary[]>;
+
+  /** Creates a project. Server-side requires `projects.manage`; a 403 surfaces as `ApiError`. */
+  createProject(name: string, description: string | null): Promise<{ projectId: string }>;
+
+  /** Archives a project (soft, idempotent). */
+  archiveProject(projectId: string): Promise<void>;
+
+  /** Lists a project's members. */
+  listMembers(projectId: string): Promise<ProjectMember[]>;
+
+  /** Grants a persona to a user on a project. */
+  addMember(projectId: string, userId: string, personaRoleId: string): Promise<void>;
+
+  /** Revokes a user's membership on a project. */
+  removeMember(projectId: string, userId: string): Promise<void>;
+}

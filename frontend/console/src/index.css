@@ -48,4 +48,30 @@
   .data-table tbody tr:hover {
     @apply bg-surface-2;
   }
+
+  /* Shared surface card -- the Dashboard's stat tiles, every module's list panel, and every
+     create/manage dialog's body all sit on this same raised, bordered surface. */
+  .card {
+    @apply rounded-lg border border-line bg-surface p-4 shadow-sm;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink hover:opacity-90 disabled:opacity-50;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm font-medium text-ink-soft hover:bg-surface-2 disabled:opacity-50;
+  }
+
+  .btn-danger-text {
+    @apply inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-danger hover:bg-danger-tint;
+  }
+
+  .field-label {
+    @apply mb-1 block text-xs font-medium uppercase tracking-wide text-ink-soft;
+  }
+
+  .field-input {
+    @apply w-full rounded-sm border border-border bg-surface px-2.5 py-1.5 text-sm text-ink;
+  }
 }

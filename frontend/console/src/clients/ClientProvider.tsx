@@ -10,13 +10,28 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { HttpApprovalClient } from '../api/HttpApprovalClient';
 import { HttpWorkflowRunReadClient } from '../api/HttpWorkflowRunReadClient';
+import { HttpDashboardClient } from '../api/HttpDashboardClient';
+import { HttpProjectClient } from '../api/HttpProjectClient';
+import { HttpQueueClient } from '../api/HttpQueueClient';
+import { HttpAssetClient } from '../api/HttpAssetClient';
+import { HttpPersonaClient } from '../api/HttpPersonaClient';
 import type { IApprovalClient } from '../api/IApprovalClient';
 import type { IWorkflowRunReadClient } from '../api/IWorkflowRunReadClient';
+import type { IDashboardClient } from '../api/IDashboardClient';
+import type { IProjectClient } from '../api/IProjectClient';
+import type { IQueueClient } from '../api/IQueueClient';
+import type { IAssetClient } from '../api/IAssetClient';
+import type { IPersonaClient } from '../api/IPersonaClient';
 
-/** The two client interfaces every data-fetching hook in this app depends on. */
+/** Every client interface a data-fetching hook in this app depends on. */
 export interface Clients {
   workflowRunReadClient: IWorkflowRunReadClient;
   approvalClient: IApprovalClient;
+  dashboardClient: IDashboardClient;
+  projectClient: IProjectClient;
+  queueClient: IQueueClient;
+  assetClient: IAssetClient;
+  personaClient: IPersonaClient;
 }
 
 const ClientContext = createContext<Clients | null>(null);
@@ -26,16 +41,23 @@ function defaultClients(): Clients {
   return {
     workflowRunReadClient: new HttpWorkflowRunReadClient(),
     approvalClient: new HttpApprovalClient(),
+    dashboardClient: new HttpDashboardClient(),
+    projectClient: new HttpProjectClient(),
+    queueClient: new HttpQueueClient(),
+    assetClient: new HttpAssetClient(),
+    personaClient: new HttpPersonaClient(),
   };
 }
 
 /**
  * Provides client instances to the tree.
- * @param clients Overrides the default real clients -- tests pass hand-written fakes here.
+ * @param clients Partially overrides the default real clients -- tests pass hand-written fakes
+ * for the interfaces they exercise; any field left out falls back to its real HTTP implementation
+ * (harmless in a unit test, since an untouched page never calls it).
  * @param children The subtree that will consume `useClients`.
  */
-export function ClientProvider({ clients, children }: { clients?: Clients; children: ReactNode }) {
-  const value = useMemo(() => clients ?? defaultClients(), [clients]);
+export function ClientProvider({ clients, children }: { clients?: Partial<Clients>; children: ReactNode }) {
+  const value = useMemo(() => ({ ...defaultClients(), ...clients }), [clients]);
   return <ClientContext.Provider value={value}>{children}</ClientContext.Provider>;
 }
 

@@ -1,0 +1,44 @@
+/**
+ * File: HttpProjectClient.ts
+ * The real `IProjectClient` implementation, against the real Gateway routes in `ProjectsController.cs`.
+ */
+import { apiFetch } from './httpClient';
+import type { IProjectClient, ProjectMember, ProjectSummary } from './IProjectClient';
+
+/** HTTP-backed `IProjectClient`. */
+export class HttpProjectClient implements IProjectClient {
+  /** @inheritdoc */
+  listProjects(): Promise<ProjectSummary[]> {
+    return apiFetch<ProjectSummary[]>('/api/v1/projects');
+  }
+
+  /** @inheritdoc */
+  createProject(name: string, description: string | null): Promise<{ projectId: string }> {
+    return apiFetch('/api/v1/projects', { method: 'POST', body: { name, description } });
+  }
+
+  /** @inheritdoc */
+  archiveProject(projectId: string): Promise<void> {
+    return apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/archive`, { method: 'POST' });
+  }
+
+  /** @inheritdoc */
+  listMembers(projectId: string): Promise<ProjectMember[]> {
+    return apiFetch<ProjectMember[]>(`/api/v1/projects/${encodeURIComponent(projectId)}/members`);
+  }
+
+  /** @inheritdoc */
+  addMember(projectId: string, userId: string, personaRoleId: string): Promise<void> {
+    return apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/members`, {
+      method: 'POST',
+      body: { userId, personaRoleId },
+    });
+  }
+
+  /** @inheritdoc */
+  removeMember(projectId: string, userId: string): Promise<void> {
+    return apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+    });
+  }
+}

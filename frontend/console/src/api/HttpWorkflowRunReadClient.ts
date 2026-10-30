@@ -1,13 +1,8 @@
 /**
  * File: HttpWorkflowRunReadClient.ts
- * The real `IWorkflowRunReadClient` implementation, written against the gateway contract as
- * specified in component-technical-specification.md §1 -- including `listRuns`, which the real
- * gateway does not expose today (see `.claude/build-status.md`'s `build-console-ui` row and its
- * 2026-10-01 Escalation log entry for the logged cross-document gap). This file always calls the real `GET /api/v1/runs` URL; when the gateway
- * genuinely lacks that route, MSW intercepts the request at the network boundary in mock mode
- * (see `src/api/mocks/`) -- this client itself never branches on "is this mocked."  Swapping the
- * gateway's real endpoint in later is therefore a config change (turn `VITE_USE_MOCKS` off), not
- * a rewrite of this file.
+ * The real `IWorkflowRunReadClient` implementation, against the gateway contract specified in
+ * component-technical-specification.md §1. Corrected 2026-10-30: `listRuns` now calls a real
+ * `GET /api/v1/runs` (RunsController.ListRuns) -- no longer a gap MSW had to stand in for.
  */
 import { apiFetch } from './httpClient';
 import { buildTimelineFromSummary, toRunSummary } from './mapping';

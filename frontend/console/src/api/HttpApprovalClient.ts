@@ -32,9 +32,10 @@ export class HttpApprovalClient implements IApprovalClient {
    * @inheritdoc
    * @remarks
    * Steps:
-   * 1. Call `GET /api/v1/approvals?assignee={assignee}` -- the assumed real-contract shape for
-   *    §1's `listPendingTasks`; the gateway does not expose this route yet, so this call is
-   *    intercepted by MSW in mock mode (see `src/api/mocks/`).
+   * 1. Call the real `GET /api/v1/approvals?assignee={assignee}` (ApprovalsController.ListPending,
+   *    corrected 2026-10-30 -- no longer MSW-mocked). The server does not yet filter on
+   *    `assignee` itself (see that controller's own doc comment); every pending task in the
+   *    tenant comes back.
    * 2. Parse ISO date strings into `Date` objects for `createdAt`/`slaDueAt`.
    */
   async listPendingTasks(assignee: string): Promise<ApprovalTask[]> {
