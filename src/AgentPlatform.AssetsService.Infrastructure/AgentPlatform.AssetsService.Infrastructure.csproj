@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.AssetsService.Infrastructure</RootNamespace>
+    <!--
+      build-walking-skeleton's Tier 0 finding, propagated to every project opening a real SQL
+      connection since: ASP.NET Core's InvariantGlobalization=true default breaks
+      Microsoft.Data.SqlClient with CultureNotFoundException at connection-open time. This
+      project's AssetsDbContext opens real connections to `.\SRI`/AgentPlatformDev.
+    -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.AssetsService.Application\AgentPlatform.AssetsService.Application.csproj" />
+    <!--
+      Real project dependency on Tier 1's Multi-Tenancy library, matching every other component's
+      Infrastructure.csproj precedent: ITenantContextAccessor for the ambient tenant,
+      IHasTenant/TenantQueryFilterExtensions.ApplyTenantFilters for the EF Core global query filter
+      attached to AssetRecord (the one table in this schema, which carries a real TenantId column),
+      TenantAwareModelCachingExtensions for the paired model-cache fix, TenantId as the strongly
+      typed identifier - never reimplemented.
+    -->
+    <ProjectReference Include="..\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.AssetsService.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The one place concrete SDKs/providers are referenced, per the Project structure convention. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.10" />
+    <!-- Referenced directly (not only transitively via EntityFrameworkCore.SqlServer): a future
+         unique-constraint-violation translation on EfAssetStore's upsert race fallback catches
+         SqlException by error number, the same explicit-reference rationale as
+         build-projects-service's EfProjectStore.cs and build-webapigateway-infrastructure's
+         EfIdempotencyStore.cs. -->
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="8.0.1" />
+    <!-- Named-client retry/circuit-breaker/timeout policies around the real Credential Broker HTTP
+         call, per team-member.md's explicit "Polly" call-out: a degraded Broker must not cascade. -->
+    <PackageReference Include="Microsoft.Extensions.Http.Polly" Version="8.0.10" />
+  </ItemGroup>
+
+</Project>

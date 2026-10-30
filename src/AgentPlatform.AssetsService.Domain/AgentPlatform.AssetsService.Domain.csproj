@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Project structure convention (component-technical-specification.md): Domain has zero
+    ProjectReference elements and no framework/package references beyond what's unavoidable.
+    TenantId/ProjectId are carried as raw Guid here (never AgentPlatform.MultiTenancy.Domain's
+    TenantId value object, nor AgentPlatform.ProjectsService.Domain's ProjectId) - matching
+    build-projects-service's Project.cs precedent exactly: a typed value object for a
+    cross-cutting identity belongs to the Infrastructure-level persistence record (which
+    legitimately depends on the Multi-Tenancy library so TenantQueryFilterExtensions can find
+    it), never to Domain.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.AssetsService.Domain</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.AssetsService.Tests" />
+  </ItemGroup>
+
+</Project>

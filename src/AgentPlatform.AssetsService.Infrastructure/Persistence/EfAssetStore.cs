@@ -1,0 +1,196 @@
+// File: EfAssetStore.cs
+// The concrete IAssetStore. Every query below runs through AssetsDbContext.Assets - the
+// ambient-tenant-filtered DbSet - never .IgnoreQueryFilters(), so a (projectId, name) pair never
+// resolves to a different tenant's row; this mirrors build-projects-service's EfProjectReader.cs
+// precedent for the identical "zero special-case code" cross-tenant guarantee.
+//
+// UPSERT STRATEGY. assets.Assets has no native SQL Server MERGE wrapper in this codebase yet, and
+// this is an admin-surface write path (Console's assets module), not a hot concurrent one - so a
+// straightforward find-then-branch (update if found, insert if not) is used, exactly like
+// build-projects-service's EfProjectStore.InsertAsync relies on the real UNIQUE constraint as the
+// backstop rather than a check-then-insert race guard. The one real race window (two concurrent
+// callers upserting the SAME brand-new (TenantId, ProjectId, Name) key) is closed by catching the
+// UQ_Assets_Tenant_Project_Name violation on the losing INSERT and retrying it as an UPDATE against
+// the row the winner just created - never silently dropping the losing caller's write.
+//
+// WRITING ONLY THE RELEVANT COLUMN, PER TYPE. Every Upsert* method below sets exactly the one value
+// column (or the two credential columns together) matching its own AssetType and explicitly nulls
+// every other value column - the same "exactly one slot populated" invariant Domain's Asset
+// constructor validates on the read side is maintained here on the write side, so a row can never
+// drift into a mixed, ambiguous shape (e.g. both TextValue and IntegerValue populated after a type
+// change via re-upsert under a different method).
+
+namespace AgentPlatform.AssetsService.Infrastructure.Persistence;
+
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+
+using AgentPlatform.AssetsService.Application.Interfaces;
+using AgentPlatform.AssetsService.Domain.Entities;
+using AgentPlatform.AssetsService.Domain.Enums;
+using AgentPlatform.AssetsService.Infrastructure.Persistence.Records;
+using AgentPlatform.MultiTenancy.Domain.ValueObjects;
+
+/// <summary>EF Core-backed <see cref="IAssetStore"/>.</summary>
+public sealed class EfAssetStore : IAssetStore
+{
+    /// <summary>SQL Server error numbers for a UNIQUE index/constraint violation - matching
+    /// build-projects-service's EfProjectStore.cs precedent for the identical translation.</summary>
+    private static readonly int[] UniqueConstraintViolationErrorNumbers = { 2627, 2601 };
+
+    private readonly AssetsDbContext _db;
+
+    /// <summary>Creates the store.</summary>
+    /// <param name="db">The tenant-scoped EF Core context.</param>
+    public EfAssetStore(AssetsDbContext db)
+    {
+        _db = db;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Query assets.Assets by (ProjectId, Name) through the ambient-tenant-filtered DbSet.
+    /// 2. A miss - genuinely nonexistent at this exact scope OR a different tenant's row,
+    ///    structurally indistinguishable here - returns null (the caller, AssetReaderService, is
+    ///    the one that decides whether to fall back to the tenant-level scope or throw
+    ///    AssetNotFoundException).
+    /// 3. A hit is reconstructed into the Domain Asset shape, which independently re-validates the
+    ///    row's own invariants.
+    /// </remarks>
+    public async Task<Asset?> FindAsync(Guid? projectId, string name)
+    {
+        var record = await _db.Assets
+            .SingleOrDefaultAsync(a => a.ProjectId == projectId && a.Name == name)
+            .ConfigureAwait(false);
+
+        return record is null ? null : ToAsset(record);
+    }
+
+    /// <inheritdoc />
+    public Task UpsertTextAsync(Guid? projectId, string name, string value, DateTimeOffset now) =>
+        UpsertAsync(projectId, name, AssetType.Text, textValue: value, integerValue: null, boolValue: null, jsonValue: null, credentialTargetType: null, credentialScopeName: null, now);
+
+    /// <inheritdoc />
+    public Task UpsertIntegerAsync(Guid? projectId, string name, long value, DateTimeOffset now) =>
+        UpsertAsync(projectId, name, AssetType.Integer, textValue: null, integerValue: value, boolValue: null, jsonValue: null, credentialTargetType: null, credentialScopeName: null, now);
+
+    /// <inheritdoc />
+    public Task UpsertBoolAsync(Guid? projectId, string name, bool value, DateTimeOffset now) =>
+        UpsertAsync(projectId, name, AssetType.Bool, textValue: null, integerValue: null, boolValue: value, jsonValue: null, credentialTargetType: null, credentialScopeName: null, now);
+
+    /// <inheritdoc />
+    public Task UpsertJsonAsync(Guid? projectId, string name, string jsonValue, DateTimeOffset now) =>
+        UpsertAsync(projectId, name, AssetType.Json, textValue: null, integerValue: null, boolValue: null, jsonValue: jsonValue, credentialTargetType: null, credentialScopeName: null, now);
+
+    /// <inheritdoc />
+    public Task UpsertCredentialPointerAsync(Guid? projectId, string name, string targetType, string scopeName, DateTimeOffset now) =>
+        UpsertAsync(projectId, name, AssetType.Credential, textValue: null, integerValue: null, boolValue: null, jsonValue: null, credentialTargetType: targetType, credentialScopeName: scopeName, now);
+
+    /// <inheritdoc />
+    /// <remarks>Idempotent: deleting a row that does not exist at this scope is a benign no-op, never an error.</remarks>
+    public async Task DeleteAsync(Guid? projectId, string name)
+    {
+        await _db.Assets
+            .Where(a => a.ProjectId == projectId && a.Name == name)
+            .ExecuteDeleteAsync()
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Finds the row at the given scope and updates its value columns, or inserts a brand-new row
+    /// if none exists - see this file's header for the race-handling fallback.
+    /// </summary>
+    private async Task UpsertAsync(
+        Guid? projectId,
+        string name,
+        AssetType type,
+        string? textValue,
+        long? integerValue,
+        bool? boolValue,
+        string? jsonValue,
+        string? credentialTargetType,
+        string? credentialScopeName,
+        DateTimeOffset now)
+    {
+        var existing = await _db.Assets
+            .SingleOrDefaultAsync(a => a.ProjectId == projectId && a.Name == name)
+            .ConfigureAwait(false);
+
+        if (existing is not null)
+        {
+            ApplyValue(existing, type, textValue, integerValue, boolValue, jsonValue, credentialTargetType, credentialScopeName, now);
+            await _db.SaveChangesAsync().ConfigureAwait(false);
+            return;
+        }
+
+        var tenantId = _db.TenantContextAccessor.Current;
+        var record = new AssetRecord
+        {
+            AssetId = Guid.NewGuid(),
+            TenantId = tenantId,
+            ProjectId = projectId,
+            Name = name,
+            CreatedAt = now.UtcDateTime,
+        };
+        ApplyValue(record, type, textValue, integerValue, boolValue, jsonValue, credentialTargetType, credentialScopeName, now);
+
+        _db.Assets.Add(record);
+
+        try
+        {
+            await _db.SaveChangesAsync().ConfigureAwait(false);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: var number } && UniqueConstraintViolationErrorNumbers.Contains(number))
+        {
+            // Lost a race against a concurrent insert of the same (TenantId, ProjectId, Name) key -
+            // detach the failed insert and retry once as an update against the row the winner just
+            // committed, so this caller's write is never silently dropped.
+            _db.Entry(record).State = EntityState.Detached;
+
+            var winner = await _db.Assets
+                .SingleAsync(a => a.ProjectId == projectId && a.Name == name)
+                .ConfigureAwait(false);
+            ApplyValue(winner, type, textValue, integerValue, boolValue, jsonValue, credentialTargetType, credentialScopeName, now);
+            await _db.SaveChangesAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Sets exactly the value column(s) matching <paramref name="type"/> on <paramref name="record"/>, explicitly nulling every other value column.</summary>
+    private static void ApplyValue(
+        AssetRecord record,
+        AssetType type,
+        string? textValue,
+        long? integerValue,
+        bool? boolValue,
+        string? jsonValue,
+        string? credentialTargetType,
+        string? credentialScopeName,
+        DateTimeOffset now)
+    {
+        record.AssetTypeId = type.ToTypeId();
+        record.TextValue = textValue;
+        record.IntegerValue = integerValue;
+        record.BoolValue = boolValue;
+        record.JsonValue = jsonValue;
+        record.CredentialTargetType = credentialTargetType;
+        record.CredentialScopeName = credentialScopeName;
+        record.UpdatedAt = now.UtcDateTime;
+    }
+
+    /// <summary>Maps one EF-mapped <see cref="AssetRecord"/> to its Domain <see cref="Asset"/>, which independently re-validates the row's own shape invariant.</summary>
+    private static Asset ToAsset(AssetRecord record) => new(
+        new Domain.ValueObjects.AssetId(record.AssetId),
+        record.TenantId.Value,
+        record.ProjectId,
+        record.Name,
+        AssetTypeExtensions.ParseTypeId(record.AssetTypeId),
+        record.TextValue,
+        record.IntegerValue,
+        record.BoolValue,
+        record.JsonValue,
+        record.CredentialTargetType,
+        record.CredentialScopeName,
+        record.CreatedAt,
+        record.UpdatedAt);
+}
