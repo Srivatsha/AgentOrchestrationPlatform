@@ -1,0 +1,48 @@
+// File: FakeProjectMemberStore.cs
+// In-memory IProjectMemberStore test double - lets ProjectMembershipServiceTests prove the
+// authorization-then-existence check order and the no-mutation-on-denial guarantee without EF Core.
+
+namespace AgentPlatform.ProjectsService.Tests.Fakes;
+
+using AgentPlatform.ProjectsService.Application.Interfaces;
+using AgentPlatform.ProjectsService.Application.Models;
+
+/// <summary>In-memory <see cref="IProjectMemberStore"/> double for Application-layer unit tests.</summary>
+public sealed class FakeProjectMemberStore : IProjectMemberStore
+{
+    /// <summary>The value <see cref="ProjectExistsInTenantAsync"/> returns. Defaults to true.</summary>
+    public bool ProjectExists { get; set; } = true;
+
+    /// <summary>Every <see cref="ProjectMember"/> passed to <see cref="UpsertAsync"/>, in call order.</summary>
+    public List<ProjectMember> Upserted { get; } = new();
+
+    /// <summary>Every (ProjectId, UserId) pair passed to <see cref="RemoveAsync"/>, in call order.</summary>
+    public List<(Guid ProjectId, Guid UserId)> RemovalAttempts { get; } = new();
+
+    /// <summary>The value <see cref="RemoveAsync"/> returns. Defaults to true.</summary>
+    public bool RemoveResultToReturn { get; set; } = true;
+
+    /// <summary>The list <see cref="ListAsync"/> returns.</summary>
+    public List<ProjectMember> MembersToReturn { get; set; } = new();
+
+    /// <inheritdoc />
+    public Task<bool> ProjectExistsInTenantAsync(Guid projectId) => Task.FromResult(ProjectExists);
+
+    /// <inheritdoc />
+    public Task UpsertAsync(ProjectMember member)
+    {
+        Upserted.Add(member);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task<bool> RemoveAsync(Guid projectId, Guid userId)
+    {
+        RemovalAttempts.Add((projectId, userId));
+        return Task.FromResult(RemoveResultToReturn);
+    }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<ProjectMember>> ListAsync(Guid projectId) =>
+        Task.FromResult<IReadOnlyList<ProjectMember>>(MembersToReturn);
+}

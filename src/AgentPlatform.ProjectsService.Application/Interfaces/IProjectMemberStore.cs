@@ -1,0 +1,45 @@
+// File: IProjectMemberStore.cs
+// Persistence port for projects.ProjectMembers, composed by ProjectMembershipService. Like
+// build-approvals-hitl's hitl.ApprovalTasks, projects.ProjectMembers carries no TenantId column of
+// its own (data-model-specification.md §4.1); every method here that touches a specific
+// ProjectId resolves it transitively through the ambient-tenant-filtered projects.Projects table
+// first (see EfProjectMemberStore.cs's header) - the identical "resolve through the real,
+// filtered parent" pattern build-workflow-registry proved for WorkflowVersions and
+// build-approvals-hitl proved for ApprovalTasks/RunHistory.
+
+namespace AgentPlatform.ProjectsService.Application.Interfaces;
+
+using AgentPlatform.ProjectsService.Application.Models;
+
+/// <summary>Write/read-side persistence for <c>projects.ProjectMembers</c>.</summary>
+public interface IProjectMemberStore
+{
+    /// <summary>Whether <paramref name="projectId"/> resolves to a real project visible to the
+    /// ambient tenant - the existence/isolation check every method below relies on being performed
+    /// first by the calling service.</summary>
+    /// <param name="projectId">The candidate project id.</param>
+    Task<bool> ProjectExistsInTenantAsync(Guid projectId);
+
+    /// <summary>
+    /// Idempotently grants (or re-grants, updating the persona) membership - a single, atomic
+    /// MERGE statement, never a read-then-decide-insert-or-update sequence, since
+    /// <c>projects.ProjectMembers</c>'s primary key is <c>(ProjectId, UserId)</c> and a user may
+    /// hold only one persona grant per project at a time.
+    /// </summary>
+    /// <param name="member">The membership grant to upsert.</param>
+    Task UpsertAsync(ProjectMember member);
+
+    /// <summary>
+    /// Removes a membership grant via a single conditional DELETE. Idempotent: removing a user who
+    /// is not (or no longer) a member is a benign no-op, not an error.
+    /// </summary>
+    /// <param name="projectId">The project to remove the member from.</param>
+    /// <param name="userId">The member to remove.</param>
+    /// <returns><see langword="true"/> if a row was actually deleted; <see langword="false"/> if
+    /// no matching membership row existed.</returns>
+    Task<bool> RemoveAsync(Guid projectId, Guid userId);
+
+    /// <summary>Lists every membership grant for a project.</summary>
+    /// <param name="projectId">The project whose members to list.</param>
+    Task<IReadOnlyList<ProjectMember>> ListAsync(Guid projectId);
+}

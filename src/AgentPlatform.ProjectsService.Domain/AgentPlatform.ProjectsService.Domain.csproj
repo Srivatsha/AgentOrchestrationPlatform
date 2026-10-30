@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Project structure convention (component-technical-specification.md): Domain has zero
+    ProjectReference elements and no framework/package references beyond what's unavoidable.
+    TenantId/CreatedBy are carried as raw Guid here (never AgentPlatform.MultiTenancy.Domain's
+    TenantId value object) - matching build-workflow-registry's WorkflowDefinition.cs precedent
+    exactly, per that chunk's own Infrastructure record header: tenant identity as a typed value
+    object belongs to the Infrastructure-level persistence record (which legitimately depends on
+    the Multi-Tenancy library so TenantQueryFilterExtensions can find it), never to Domain.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.ProjectsService.Domain</RootNamespace>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,36 @@
+// File: FakeProjectStore.cs
+// In-memory IProjectStore test double - records every InsertAsync call and lets a test
+// pre-program TryArchiveAsync's outcome, so ProjectServiceTests can assert ProjectService's own
+// orchestration logic in isolation from EF Core.
+
+namespace AgentPlatform.ProjectsService.Tests.Fakes;
+
+using AgentPlatform.ProjectsService.Application.Interfaces;
+using AgentPlatform.ProjectsService.Domain.Entities;
+
+/// <summary>In-memory <see cref="IProjectStore"/> double for Application-layer unit tests.</summary>
+public sealed class FakeProjectStore : IProjectStore
+{
+    /// <summary>Every <see cref="Project"/> passed to <see cref="InsertAsync"/>, in call order.</summary>
+    public List<Project> Inserted { get; } = new();
+
+    /// <summary>The outcome <see cref="TryArchiveAsync"/> returns on its next call.</summary>
+    public ProjectArchiveOutcome ArchiveOutcomeToReturn { get; set; } = ProjectArchiveOutcome.Archived;
+
+    /// <summary>The ProjectId most recently passed to <see cref="TryArchiveAsync"/>, or null if never called.</summary>
+    public Guid? LastArchiveRequestedProjectId { get; private set; }
+
+    /// <inheritdoc />
+    public Task InsertAsync(Project project)
+    {
+        Inserted.Add(project);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task<ProjectArchiveOutcome> TryArchiveAsync(Guid projectId)
+    {
+        LastArchiveRequestedProjectId = projectId;
+        return Task.FromResult(ArchiveOutcomeToReturn);
+    }
+}
