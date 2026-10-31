@@ -43,6 +43,22 @@ describe('graphHistoryReducer', () => {
     expect(afterRedoNoOp).toBe(afterAddC);
   });
 
+  it('ADD_NODE_WITH_EDGE adds both the node and its edge as one atomic history step', () => {
+    const initial = createInitialHistory(emptyGraph);
+    const afterAdd = graphHistoryReducer(initial, {
+      type: 'ADD_NODE_WITH_EDGE',
+      node: { nodeId: 'B', nodeType: 'terminal', properties: {} },
+      edge: { edgeId: 'e1', fromNodeId: 'A', toNodeId: 'B', conditionType: 'Always' },
+    });
+
+    expect(afterAdd.present.nodes.map((n) => n.nodeId)).toEqual(['A', 'B']);
+    expect(afterAdd.present.edges).toEqual([{ edgeId: 'e1', fromNodeId: 'A', toNodeId: 'B', conditionType: 'Always' }]);
+
+    // One UNDO removes BOTH the node and its edge - a single logical action, not two.
+    const afterUndo = graphHistoryReducer(afterAdd, { type: 'UNDO' });
+    expect(afterUndo.present).toEqual(emptyGraph);
+  });
+
   it('REMOVE_NODE also removes every edge touching that node (no dangling edges left behind)', () => {
     const graphWithEdge: WorkflowGraph = {
       startNodeId: 'A',

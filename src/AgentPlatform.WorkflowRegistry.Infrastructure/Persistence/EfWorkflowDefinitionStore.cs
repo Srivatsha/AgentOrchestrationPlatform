@@ -173,6 +173,36 @@ public sealed class EfWorkflowDefinitionStore : IWorkflowDefinitionStore
     /// Steps:
     /// 1. Resolve the owning WorkflowDefinitionRecord through the tenant-filtered
     ///    WorkflowDefinitions DbSet first, exactly as SaveDraftAsync does.
+    /// 2. Read the highest-VersionNumber row whose Status is still 'Draft' - a null result means
+    ///    this workflow has never had a draft saved (nodes.Add exists with zero WorkflowVersions
+    ///    rows right after CreateAsync, or every version has since been promoted past Draft), and
+    ///    this method returns null rather than throwing for that ordinary case.
+    /// 3. Parse the stored GraphDocument JSON back into a structurally-validated WorkflowGraphDocument.
+    /// </remarks>
+    public async Task<WorkflowGraphDocument?> GetLatestDraftGraphAsync(WorkflowId workflowId)
+    {
+        var definitionExists = await _db.WorkflowDefinitions
+            .AnyAsync(d => d.WorkflowId == workflowId.Value)
+            .ConfigureAwait(false);
+        if (!definitionExists)
+        {
+            throw new WorkflowNotFoundException(workflowId);
+        }
+
+        var currentDraft = await _db.WorkflowVersions
+            .Where(v => v.WorkflowId == workflowId.Value && v.Status == "Draft")
+            .OrderByDescending(v => v.VersionNumber)
+            .FirstOrDefaultAsync()
+            .ConfigureAwait(false);
+
+        return currentDraft is null ? null : GraphDocumentJsonMapper.FromJson(currentDraft.GraphDocument);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve the owning WorkflowDefinitionRecord through the tenant-filtered
+    ///    WorkflowDefinitions DbSet first, exactly as SaveDraftAsync does.
     /// 2. Look up the current WorkflowPromotions pointer for (workflowId, environment); a miss
     ///    means this workflow has never been promoted to this environment.
     /// 3. Load the pointed-to WorkflowVersionRecord and parse its GraphDocument JSON back into a

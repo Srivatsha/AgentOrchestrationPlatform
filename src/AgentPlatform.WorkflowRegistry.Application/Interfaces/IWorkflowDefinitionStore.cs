@@ -62,4 +62,20 @@ public interface IWorkflowDefinitionStore : IWorkflowVersionReader
     /// 4. Return the new version identifier.
     /// </remarks>
     Task<WorkflowVersionId> SaveDraftAsync(WorkflowId workflowId, WorkflowGraphDocument graph, UserId author);
+
+    /// <summary>
+    /// Added 2026-10-30 (Workflow Studio UX pass): reads back the current (latest, by
+    /// VersionNumber) Draft-status graph for a workflow, if one exists. Previously there was no
+    /// way at all to reopen a previously-saved draft for editing - SaveDraftAsync is write-only,
+    /// and GetPromotedGraphAsync only ever returns a PROMOTED version. Studio needs this to make
+    /// switching between workflows (its own Workflows resource panel) actually load each one's
+    /// real saved state, rather than just swapping which id the next Publish targets.
+    /// </summary>
+    /// <param name="workflowId">The workflow to read.</param>
+    /// <returns>The latest draft's graph document, or null if this workflow has never had a draft
+    /// saved (a brand-new workflow, right after CreateAsync) - not an exception, since "nothing
+    /// saved yet" is an ordinary, expected state for a freshly created workflow.</returns>
+    /// <exception cref="Domain.Exceptions.WorkflowNotFoundException">Thrown when
+    /// <paramref name="workflowId"/> does not resolve to a workflow visible to the current tenant.</exception>
+    Task<WorkflowGraphDocument?> GetLatestDraftGraphAsync(WorkflowId workflowId);
 }

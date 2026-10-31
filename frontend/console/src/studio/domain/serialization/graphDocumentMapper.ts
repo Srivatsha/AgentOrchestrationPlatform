@@ -73,6 +73,24 @@ export function toSaveDraftHttpRequest(graph: WorkflowGraph, authorId: string): 
  *    field the real DTO itself carries.
  */
 export function fromSaveDraftHttpRequest(json: SaveDraftHttpRequestJson): WorkflowGraph {
+  return fromGraphDocumentJson(json);
+}
+
+/** The wire shape `GET /api/v1/workflows/{id}/versions/draft` and `/promoted` return - identical
+ * to {@link SaveDraftHttpRequestJson} minus `authorId` (a request-only field, never part of a
+ * stored/returned graph document). Added 2026-10-30 (Workflow Studio UX pass) so Studio can load
+ * a previously-saved draft back into the canvas - see workflowDefinitionClient.ts's own header for
+ * why this previously had no caller at all. */
+export interface GraphDocumentHttpResponseJson {
+  startNodeId: string;
+  nodes: SaveDraftHttpRequestJson['nodes'];
+  edges: SaveDraftHttpRequestJson['edges'];
+}
+
+/** Parses a `GraphDocumentHttpResponseJson` (no `authorId`) into a `WorkflowGraph` - the shared
+ * core {@link fromSaveDraftHttpRequest} also delegates to, since both wire shapes carry identical
+ * node/edge fields. */
+export function fromGraphDocumentJson(json: GraphDocumentHttpResponseJson): WorkflowGraph {
   return {
     startNodeId: json.startNodeId,
     nodes: json.nodes.map((n) => ({

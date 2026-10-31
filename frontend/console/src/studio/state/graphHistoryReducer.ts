@@ -18,6 +18,11 @@ export interface HistoryState {
 export type GraphAction =
   | { type: 'LOAD_GRAPH'; graph: WorkflowGraph }
   | { type: 'ADD_NODE'; node: GraphNode }
+  /** Added 2026-10-30 (Workflow Studio UX pass): the inline "add next step" popover's own action
+   * (AddNextNodeMenu.tsx) - adds a node AND the edge connecting it from an existing node in one
+   * atomic history step, so one Undo removes the whole "added step" the author just took, not just
+   * half of it. */
+  | { type: 'ADD_NODE_WITH_EDGE'; node: GraphNode; edge: GraphEdge }
   | { type: 'UPDATE_NODE_PROPERTIES'; nodeId: string; properties: Record<string, string>; displayName?: string }
   | { type: 'REMOVE_NODE'; nodeId: string }
   | { type: 'ADD_EDGE'; edge: GraphEdge }
@@ -92,6 +97,9 @@ function applyGraphEdit(graph: WorkflowGraph, action: Exclude<GraphAction, { typ
   switch (action.type) {
     case 'ADD_NODE':
       return { ...graph, nodes: [...graph.nodes, action.node] };
+
+    case 'ADD_NODE_WITH_EDGE':
+      return { ...graph, nodes: [...graph.nodes, action.node], edges: [...graph.edges, action.edge] };
 
     case 'UPDATE_NODE_PROPERTIES':
       return {

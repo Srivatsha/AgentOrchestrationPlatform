@@ -9,10 +9,11 @@
 // same code path real usage does via @testing-library/react's fireEvent.click, without simulating
 // multi-step drag gestures jsdom cannot faithfully reproduce anyway.
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { findCycles } from '../../domain/validation/cycles';
 import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
 import type { WorkflowGraph } from '../../domain/types';
+import { AddNextNodeMenu } from './AddNextNodeMenu';
 import { EdgeLine } from './EdgeLine';
 import { computeLayout } from './layout';
 import { NodeShape } from './NodeShape';
@@ -26,6 +27,9 @@ export interface GraphCanvasProps {
   readonly nodeIdsWithBlockingIssues: ReadonlySet<string>;
   readonly onSelectNode: (nodeId: string) => void;
   readonly onSelectEdge: (edgeId: string) => void;
+  /** Added 2026-10-30 (Workflow Studio UX pass): called when the author picks a type from the
+   * inline "add next step" popover opened from a node - see AddNextNodeMenu.tsx's own header. */
+  readonly onAddNextNode: (fromNodeId: string, typeId: string) => void;
 }
 
 /**
@@ -49,9 +53,11 @@ export function GraphCanvas({
   nodeIdsWithBlockingIssues,
   onSelectNode,
   onSelectEdge,
+  onAddNextNode,
 }: GraphCanvasProps) {
   const positions = useMemo(() => computeLayout(graph), [graph]);
   const cycles = useMemo(() => findCycles(graph), [graph]);
+  const [addMenuForNodeId, setAddMenuForNodeId] = useState<string | null>(null);
 
   const maxX = Math.max(400, ...Array.from(positions.values()).map((p) => p.x + 260));
   const maxY = Math.max(300, ...Array.from(positions.values()).map((p) => p.y + 140));
@@ -61,7 +67,7 @@ export function GraphCanvas({
       role="img"
       aria-label="Workflow graph canvas"
       viewBox={`0 0 ${maxX} ${maxY}`}
-      className="w-full h-full bg-bg"
+      className="w-full h-full overflow-visible bg-bg"
       data-testid="graph-canvas"
     >
       <defs>
@@ -114,9 +120,29 @@ export function GraphCanvas({
             isSelected={selectedNodeId === node.nodeId}
             hasBlockingIssue={nodeIdsWithBlockingIssues.has(node.nodeId)}
             onSelect={onSelectNode}
+            onRequestAddNext={(nodeId) => setAddMenuForNodeId(nodeId)}
           />
         );
       })}
+
+      {addMenuForNodeId &&
+        (() => {
+          const anchorPosition = positions.get(addMenuForNodeId);
+          if (!anchorPosition) {
+            return null;
+          }
+          return (
+            <AddNextNodeMenu
+              anchorPosition={anchorPosition}
+              nodeTypes={nodeTypes}
+              onClose={() => setAddMenuForNodeId(null)}
+              onSelectType={(typeId) => {
+                onAddNextNode(addMenuForNodeId, typeId);
+                setAddMenuForNodeId(null);
+              }}
+            />
+          );
+        })()}
     </svg>
   );
 }

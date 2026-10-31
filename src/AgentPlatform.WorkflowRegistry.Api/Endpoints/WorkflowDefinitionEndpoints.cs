@@ -30,6 +30,7 @@ public static class WorkflowDefinitionEndpoints
         app.MapPost("/api/v1/workflows", CreateAsync);
         app.MapGet("/api/v1/workflows", ListAsync);
         app.MapPost("/api/v1/workflows/{workflowId:guid}/versions/draft", SaveDraftAsync);
+        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/draft", GetLatestDraftGraphAsync);
         app.MapGet("/api/v1/workflows/{workflowId:guid}/promoted", GetPromotedGraphAsync);
 
         return app;
@@ -105,6 +106,53 @@ public static class WorkflowDefinitionEndpoints
         catch (WorkflowGraphValidationException ex)
         {
             return Results.UnprocessableEntity(new { error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Added 2026-10-30 (Workflow Studio UX pass): handles
+    /// <c>GET /api/v1/workflows/{workflowId}/versions/draft</c> - reads back the current draft
+    /// graph, if one has ever been saved. See <see cref="IWorkflowDefinitionStore.GetLatestDraftGraphAsync"/>
+    /// for why this previously did not exist at all.
+    /// </summary>
+    /// <param name="workflowId">The workflow, from the route.</param>
+    /// <param name="store">The injected <see cref="IWorkflowDefinitionStore"/>.</param>
+    /// <returns>200 with the latest draft graph; 204 (no body) if this workflow has never had a
+    /// draft saved; 404 if the workflow isn't visible to the current tenant.</returns>
+    private static async Task<IResult> GetLatestDraftGraphAsync(Guid workflowId, IWorkflowDefinitionStore store)
+    {
+        try
+        {
+            var graph = await store.GetLatestDraftGraphAsync(new WorkflowId(workflowId)).ConfigureAwait(false);
+            if (graph is null)
+            {
+                return Results.NoContent();
+            }
+
+            var response = new GraphDocumentHttpResponse
+            {
+                StartNodeId = graph.StartNodeId,
+                Nodes = graph.Nodes.Select(n => new GraphNodeHttpDto
+                {
+                    NodeId = n.NodeId,
+                    NodeType = n.NodeType,
+                    DisplayName = n.DisplayName,
+                    Properties = n.Properties.ToDictionary(kv => kv.Key, kv => kv.Value)
+                }).ToList(),
+                Edges = graph.Edges.Select(e => new GraphEdgeHttpDto
+                {
+                    EdgeId = e.EdgeId,
+                    FromNodeId = e.FromNodeId,
+                    ToNodeId = e.ToNodeId,
+                    ConditionType = e.ConditionType
+                }).ToList()
+            };
+
+            return Results.Ok(response);
+        }
+        catch (WorkflowNotFoundException)
+        {
+            return Results.NotFound();
         }
     }
 

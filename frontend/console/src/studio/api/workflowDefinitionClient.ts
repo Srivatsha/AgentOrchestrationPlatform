@@ -8,6 +8,8 @@
 // URL (its own CORS policy already allows Console's origin), never a manually-minted token.
 
 import { apiFetch } from '../../api/httpClient';
+import { fromGraphDocumentJson, type GraphDocumentHttpResponseJson } from '../domain/serialization/graphDocumentMapper';
+import type { WorkflowGraph } from '../domain/types';
 import { WORKFLOW_REGISTRY_BASE_URL } from './config';
 
 /** One workflow definition, matching `WorkflowSummaryHttpDto` on the Registry. */
@@ -19,13 +21,19 @@ export interface WorkflowDefinitionSummary {
   createdAtUtc: string;
 }
 
-/** Contract for creating and listing workflow definitions against the real Registry. */
+/** Contract for creating, listing, and loading workflow definitions against the real Registry. */
 export interface IWorkflowDefinitionClient {
   /** Creates a brand-new, empty workflow definition. Throws `ApiError` with status 409 if the name is already taken in this tenant. */
   createWorkflow(name: string, description: string | null, projectId: string | null, createdBy: string): Promise<{ workflowId: string }>;
 
   /** Lists workflow definitions, optionally narrowed to one project. */
   listWorkflows(projectId?: string | null): Promise<WorkflowDefinitionSummary[]>;
+
+  /** Added 2026-10-30 (Workflow Studio UX pass): fetches the current draft graph for a workflow,
+   * or `null` if it has never had a draft saved (a brand-new workflow) - see
+   * `IWorkflowDefinitionStore.GetLatestDraftGraphAsync`'s own header for why this previously had
+   * no endpoint, and no caller, at all. */
+  getLatestDraft(workflowId: string): Promise<WorkflowGraph | null>;
 }
 
 /** The real HTTP implementation, calling the Registry's own endpoints directly. */
@@ -42,5 +50,13 @@ export class HttpWorkflowDefinitionClient implements IWorkflowDefinitionClient {
   listWorkflows(projectId?: string | null): Promise<WorkflowDefinitionSummary[]> {
     const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
     return apiFetch<WorkflowDefinitionSummary[]>(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows${qs}`);
+  }
+
+  /** @inheritdoc */
+  async getLatestDraft(workflowId: string): Promise<WorkflowGraph | null> {
+    const response = await apiFetch<GraphDocumentHttpResponseJson | undefined>(
+      `${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/versions/draft`,
+    );
+    return response ? fromGraphDocumentJson(response) : null;
   }
 }

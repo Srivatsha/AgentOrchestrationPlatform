@@ -74,4 +74,40 @@
   .field-input {
     @apply w-full rounded-sm border border-border bg-surface px-2.5 py-1.5 text-sm text-ink;
   }
+
+  /*
+    Added 2026-10-30 (Workflow Studio UX pass, "smooth transition" on node/edge creation). Relies
+    on React's own mount/key semantics rather than tracked "just added" state: GraphCanvas keys
+    each node/edge <g> by its own nodeId/edgeId, so a brand-new element gets a genuinely fresh DOM
+    mount (this animation fires once, on that mount) while an existing element re-rendering (e.g.
+    on selection change) never re-mounts and never replays it.
+  */
+  .studio-node-enter {
+    animation: studio-node-enter 220ms ease-out;
+    transform-origin: center;
+  }
+
+  .studio-edge-enter {
+    animation: studio-edge-enter 220ms ease-out;
+  }
+}
+
+@keyframes studio-node-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes studio-edge-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }

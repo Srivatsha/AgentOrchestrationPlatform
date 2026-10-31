@@ -73,7 +73,7 @@ export function EdgeLine({ edgeId, conditionType, fromPosition, toPosition, isCy
           onSelect(edgeId);
         }
       }}
-      className="cursor-pointer focus:outline-none"
+      className="studio-edge-enter cursor-pointer focus:outline-none"
     >
       <path d={path} fill="none" className={colorClass} strokeWidth={isSelected ? 3 : 1.5} markerEnd="url(#studio-arrowhead)" />
       {labelText && (

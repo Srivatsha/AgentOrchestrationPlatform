@@ -1,8 +1,10 @@
 // File: StudioToolbar.tsx
-// Undo/redo, connect-mode toggle, the sample-graph loader, and the Publish action - Publish is
-// disabled until IGraphValidator returns zero blocking issues, per component-technical-
-// specification.md §2's own Design & build checklist ("Publish button disabled until
-// IGraphValidator returns zero blocking issues") and this chunk's Scope.
+// Undo/redo, connect-mode toggle, the sample-graph loader, the config-JSON drawer toggle, and the
+// Publish action - Publish is disabled until IGraphValidator returns zero blocking issues, per
+// component-technical-specification.md §2's own Design & build checklist ("Publish button
+// disabled until IGraphValidator returns zero blocking issues") and this chunk's Scope.
+
+import { IconCode } from '../../../components/icons';
 
 export type PublishUiState =
   | { readonly kind: 'idle' }
@@ -22,6 +24,10 @@ export interface StudioToolbarProps {
   readonly onPublish: () => void;
   readonly publishState: PublishUiState;
   readonly onLoadSample: () => void;
+  /** Added 2026-10-30 (Workflow Studio UX pass): toggles WorkflowConfigDrawer, showing the
+   * current graph's real JSON wire shape. */
+  readonly configDrawerOpen: boolean;
+  readonly onToggleConfigDrawer: () => void;
 }
 
 /**
@@ -46,6 +52,8 @@ export function StudioToolbar({
   onPublish,
   publishState,
   onLoadSample,
+  configDrawerOpen,
+  onToggleConfigDrawer,
 }: StudioToolbarProps) {
   const publishDisabled = blockingIssueCount > 0 || publishState.kind === 'publishing';
   const publishTitle =
@@ -75,6 +83,17 @@ export function StudioToolbar({
 
       <button type="button" onClick={onLoadSample} className="text-sm px-2 py-1 rounded-sm border border-border bg-surface text-ink">
         Load atlas §02 sample
+      </button>
+
+      <button
+        type="button"
+        onClick={onToggleConfigDrawer}
+        aria-pressed={configDrawerOpen}
+        title="Show the current graph's real JSON configuration"
+        className={`flex items-center gap-1.5 text-sm px-2 py-1 rounded-sm border ${configDrawerOpen ? 'border-accent text-accent' : 'border-border text-ink'} bg-surface`}
+      >
+        <IconCode size={14} />
+        View config
       </button>
 
       <div className="flex-1" />

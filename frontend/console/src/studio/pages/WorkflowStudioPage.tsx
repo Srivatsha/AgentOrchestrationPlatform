@@ -1,29 +1,38 @@
 // File: WorkflowStudioPage.tsx
 // Agent Studio, merged into Console as "Workflow Studio" (2026-10-30), per the user's own layout
-// spec: a VS-Code-style three-pane screen -
-//   left  - the orchestration platform's own Projects nav, for context on which project this
-//           workflow is being edited in;
+// spec: a VS-Code-style screen -
+//   left  - a read-only browser of the selected project's own Workflows/Assets/Queues
+//           (StudioResourcesPanel), replacing the original Projects-nav left pane;
 //   center - the entire workflow graph (StudioToolbar + GraphCanvas, BPMN-style node cards);
 //   right - an AI-assisted chat window for editing the workflow (WorkflowStudioChatPanel), with
 //           the node property/edge/validation/simulation inspectors collapsed into a drawer above
 //           it rather than a fourth persistent column, so the chat stays the dominant view.
 //
-// Composes the same real pieces frontend/studio's own StudioPage.tsx did (GraphValidator/
-// GraphSimulator, the undo/redo graph store, the real HttpWorkflowPublishClient, the real
-// connector-catalog hook) - see this file's own inline comments for what changed in the port vs.
-// frontend/studio's original (publish's auth adaptation, the layout restructure, the new chat
-// panel).
+// Updated 2026-10-30 (Workflow Studio UX pass), per the user's own four-part feedback:
+// 1. "Remove the inner left pane, since project selection is available on top" - the old Projects
+//    list + raw workflow-id text box are gone. Project selection lives solely in the shared
+//    SelectedProjectContext (the AppShell's top-right dropdown); workflow selection now happens by
+//    clicking a workflow in the new left StudioResourcesPanel, or via an incoming `?workflowId=`
+//    query param (set by a Project's "Workflows" tab).
+// 2. "Not user friendly node generation... seamless like Flowable" - replaced the old "open a
+//    Dialog, pick a type, then separately toggle Connect mode and click two nodes" flow with a
+//    single-click inline popover per node (AddNextNodeMenu.tsx, NodeShape.tsx's own "+" trigger)
+//    that creates the node AND its connecting edge in one atomic action (ADD_NODE_WITH_EDGE), with
+//    a real CSS mount animation on the new node/edge (index.css's studio-node-enter/edge-enter).
+//    The old modal palette ("+ Add node" below) stays, for the different case of an intentionally
+//    disconnected node to wire up later.
+// 3. "After workflow is generated, show a small snippet of the yaml or json" - StudioToolbar's new
+//    "View config" toggle opens WorkflowConfigDrawer, the real JSON wire shape.
+// 4. "All Project resources should be available in studio during design, assets, queues etc" -
+//    StudioResourcesPanel's Assets/Queues tabs.
 //
-// Updated 2026-10-30 (flat project scoping): registry.WorkflowDefinitions.ProjectId is now real,
-// read and written end to end (see workflowDefinitionClient.ts and the Registry's own
-// WorkflowDefinitionEndpoints.cs), so the left pane's project selection is no longer decorative -
-// it reads/writes the app-wide SelectedProjectContext (the same selection the AppShell's top-right
-// dropdown and a Project's own Workflows tab use), and an incoming `?workflowId=` query param
-// (set by that Workflows tab's "Open in Studio" action) prefills the workflow id automatically.
+// Also newly real: opening a workflow (from the URL param or the resources panel) now actually
+// loads its last-saved draft graph via the new GET .../versions/draft endpoint
+// (workflowDefinitionClient.ts's own header explains why this previously did not exist at all -
+// SaveDraftAsync was write-only).
 
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { useProjects } from '../../hooks/useProjects';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useSelectedProject } from '../../projects/ProjectContext';
 import { IconPlus, IconSparkles } from '../../components/icons';
 import { Dialog } from '../../components/Dialog';
@@ -33,22 +42,22 @@ import { GraphSimulator } from '../domain/simulation/GraphSimulator';
 import type { SimulationResult } from '../domain/simulation/IGraphSimulator';
 import { GraphValidator } from '../domain/validation/GraphValidator';
 import { GraphCanvas } from '../components/Canvas/GraphCanvas';
+import { WorkflowConfigDrawer } from '../components/ConfigDrawer/WorkflowConfigDrawer';
 import { EdgeInspector } from '../components/PropertyEditor/EdgeInspector';
 import { NodePropertyEditor } from '../components/PropertyEditor/NodePropertyEditor';
 import { NodePalette } from '../components/Palette/NodePalette';
+import { StudioResourcesPanel } from '../components/ResourcesPanel/StudioResourcesPanel';
 import { SimulationPanel } from '../components/SimulationPanel/SimulationPanel';
 import { StudioToolbar, type PublishUiState } from '../components/Toolbar/StudioToolbar';
 import { ValidationPanel } from '../components/ValidationPanel/ValidationPanel';
 import { WorkflowStudioChatPanel } from '../components/ChatPanel/WorkflowStudioChatPanel';
 import { useConnectorCatalog } from '../state/useConnectorCatalog';
 import { useGraphStore } from '../state/useGraphStore';
+import { ApiError } from '../../api/errors';
 import { HttpWorkflowPublishClient } from '../api/publishClient';
 import { HttpWorkflowStudioChatClient } from '../api/workflowStudioChatClient';
+import { HttpWorkflowDefinitionClient } from '../api/workflowDefinitionClient';
 import { useAuth } from '../../auth/AuthContext';
-
-/** `localStorage` key for the device-local "recently opened workflow id" list - a client-side convenience, never server data (see this file's own header for why no real list endpoint exists yet). */
-const RECENT_WORKFLOW_IDS_KEY = 'workflow-studio-recent-ids';
-const MAX_RECENT_WORKFLOW_IDS = 8;
 
 /** The initial, trivially-valid graph a fresh Studio session starts from: a single, reachable terminal node. */
 const EMPTY_GRAPH: WorkflowGraph = {
@@ -69,55 +78,22 @@ function generateNodeId(existingIds: ReadonlySet<string>, typeId: string): strin
   return candidate;
 }
 
-/** Reads the device-local recent-workflow-id list, newest first. Never throws on malformed/absent storage. */
-function readRecentWorkflowIds(): string[] {
-  try {
-    const raw = window.localStorage.getItem(RECENT_WORKFLOW_IDS_KEY);
-    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
-    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
-/** Records `workflowId` as most-recently-opened, capped at `MAX_RECENT_WORKFLOW_IDS`. */
-function recordRecentWorkflowId(workflowId: string): string[] {
-  const existing = readRecentWorkflowIds().filter((id) => id !== workflowId);
-  const next = [workflowId, ...existing].slice(0, MAX_RECENT_WORKFLOW_IDS);
-  try {
-    window.localStorage.setItem(RECENT_WORKFLOW_IDS_KEY, JSON.stringify(next));
-  } catch {
-    // Best-effort only - a full/blocked localStorage must never break authoring.
-  }
-  return next;
-}
-
 const publishClient = new HttpWorkflowPublishClient();
 const chatClient = new HttpWorkflowStudioChatClient();
+const workflowDefinitionClient = new HttpWorkflowDefinitionClient();
 
-/** The full Workflow Studio screen: left nav, center canvas, right AI chat. */
+/** The full Workflow Studio screen: left resources pane, center canvas, right AI chat. */
 export function WorkflowStudioPage() {
   const { session } = useAuth();
-  const { projects, isLoading: projectsLoading } = useProjects();
-  const { selectedProjectId, setSelectedProjectId } = useSelectedProject();
+  const { selectedProjectId } = useSelectedProject();
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const catalog = useConnectorCatalog();
   const store = useGraphStore(EMPTY_GRAPH);
 
   const [workflowId, setWorkflowId] = useState(() => searchParams.get('workflowId') ?? '');
-  const [recentWorkflowIds, setRecentWorkflowIds] = useState<string[]>(() => readRecentWorkflowIds());
-
-  // A workflow opened from a Project's "Workflows" tab arrives as ?workflowId= - prefill and
-  // record it the same way opening one from the recent-id list does. Only reacts to the URL
-  // param changing (e.g. navigating here again with a different id), never overwrites an id the
-  // author has since typed over by hand.
-  useEffect(() => {
-    const fromUrl = searchParams.get('workflowId');
-    if (fromUrl) {
-      setWorkflowId(fromUrl);
-      setRecentWorkflowIds(recordRecentWorkflowId(fromUrl));
-    }
-  }, [searchParams]);
+  const [draftLoading, setDraftLoading] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -126,6 +102,7 @@ export function WorkflowStudioPage() {
   const [simulationResult, setSimulationResult] = useState<SimulationResult | null>(null);
   const [publishState, setPublishState] = useState<PublishUiState>({ kind: 'idle' });
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
+  const [configDrawerOpen, setConfigDrawerOpen] = useState(false);
 
   const nodeTypes = catalog.status === 'loading' ? undefined : catalog.registry;
 
@@ -142,6 +119,54 @@ export function WorkflowStudioPage() {
   const selectedNode = store.graph.nodes.find((n) => n.nodeId === selectedNodeId) ?? null;
   const selectedEdge = store.graph.edges.find((e) => e.edgeId === selectedEdgeId) ?? null;
   const graphJson = useMemo(() => JSON.stringify(store.graph), [store.graph]);
+
+  /** Opens a different workflow: updates the URL (so a refresh keeps it) and lets the effect below
+   * load its real saved draft. */
+  function handleOpenWorkflow(id: string): void {
+    navigate(`/workflow-studio?workflowId=${encodeURIComponent(id)}`, { replace: true });
+  }
+
+  // Loads the real, previously-saved draft graph whenever the workflow id changes (from the URL,
+  // e.g. a Project's "Workflows" tab, or StudioResourcesPanel) - see this file's own header for
+  // why this previously just left whatever graph happened to already be on screen. A brand-new
+  // workflow (zero draft versions saved yet) resolves to EMPTY_GRAPH, not an error.
+  useEffect(() => {
+    const fromUrl = searchParams.get('workflowId');
+    const id = fromUrl ?? '';
+    setWorkflowId(id);
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    setSimulationResult(null);
+    setPublishState({ kind: 'idle' });
+    setDraftError(null);
+
+    if (!id) {
+      store.dispatch({ type: 'LOAD_GRAPH', graph: EMPTY_GRAPH });
+      return;
+    }
+
+    let cancelled = false;
+    setDraftLoading(true);
+    workflowDefinitionClient
+      .getLatestDraft(id)
+      .then((graph) => {
+        if (cancelled) return;
+        store.dispatch({ type: 'LOAD_GRAPH', graph: graph ?? EMPTY_GRAPH });
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setDraftError(err instanceof ApiError ? err.message : 'Failed to load this workflow.');
+        store.dispatch({ type: 'LOAD_GRAPH', graph: EMPTY_GRAPH });
+      })
+      .finally(() => {
+        if (!cancelled) setDraftLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   /** Handles a node click: in connect mode, the first click picks the source and the second completes the edge; otherwise it just selects the node for editing. */
   function handleSelectNode(nodeId: string): void {
@@ -179,7 +204,9 @@ export function WorkflowStudioPage() {
     setSelectedNodeId(null);
   }
 
-  /** Adds a new node of the given registered type at a freshly generated, collision-free id, then selects it for immediate editing and closes the add-node popover. */
+  /** Adds a new, DISCONNECTED node of the given registered type - the modal palette's own flow,
+   * kept for intentionally authoring a node to wire up later (e.g. a second branch start), distinct
+   * from the inline "add next step" flow below which always connects immediately. */
   function handleAddNode(typeId: string): void {
     const existingIds = new Set(store.graph.nodes.map((n) => n.nodeId));
     const nodeId = generateNodeId(existingIds, typeId);
@@ -191,6 +218,34 @@ export function WorkflowStudioPage() {
     setSelectedNodeId(nodeId);
     setSelectedEdgeId(null);
     setIsPaletteOpen(false);
+  }
+
+  /**
+   * The inline "add next step" flow (AddNextNodeMenu.tsx, opened from a node's own "+" trigger in
+   * NodeShape.tsx): creates the new node AND connects it from `fromNodeId` in one atomic
+   * ADD_NODE_WITH_EDGE action, then selects the new node for immediate editing - one click, one
+   * undo step, no modal.
+   */
+  function handleAddNextNode(fromNodeId: string, typeId: string): void {
+    const existingIds = new Set(store.graph.nodes.map((n) => n.nodeId));
+    const nodeId = generateNodeId(existingIds, typeId);
+    const definition = nodeTypes?.get(typeId);
+
+    const existingEdgeIds = new Set(store.graph.edges.map((e) => e.edgeId));
+    let n = 1;
+    let edgeId = `e-${fromNodeId}-${nodeId}-${n}`;
+    while (existingEdgeIds.has(edgeId)) {
+      n += 1;
+      edgeId = `e-${fromNodeId}-${nodeId}-${n}`;
+    }
+
+    store.dispatch({
+      type: 'ADD_NODE_WITH_EDGE',
+      node: { nodeId, nodeType: typeId, displayName: definition?.displayName ?? typeId, properties: {} },
+      edge: { edgeId, fromNodeId, toNodeId: nodeId, conditionType: 'Always' },
+    });
+    setSelectedNodeId(nodeId);
+    setSelectedEdgeId(null);
   }
 
   /** Replaces the current graph document wholesale with the real atlas §02 / WorkflowReplayTests fixture, resetting selection, any prior simulation trace, and any prior publish result. */
@@ -208,26 +263,19 @@ export function WorkflowStudioPage() {
     setSimulationResult(simulator.run(store.graph));
   }
 
-  /** Opens a workflow id for editing, recording it in the device-local recent list. Does not fetch anything server-side yet - there is no "load existing draft" endpoint, only save-draft (see this file's own header). */
-  function handleOpenWorkflowId(id: string): void {
-    setWorkflowId(id);
-    setRecentWorkflowIds(recordRecentWorkflowId(id));
-  }
-
   /**
    * Submits the current graph document as a new draft version via the real HttpWorkflowPublishClient.
    *
    * Steps:
-   * 1. Require a non-empty workflow id (Studio has no "create workflow" flow of its own - the id
-   *    must already exist in the Registry for this call to succeed).
+   * 1. Require a non-empty workflow id (open one from the left panel or a Project's Workflows tab first).
    * 2. Call IWorkflowPublishClient.saveDraft under the real signed-in session's own user id (no
    *    dev token is minted - see publishClient.ts's own header for why).
-   * 3. Map its three real outcomes to the toolbar's own PublishUiState, record the id as recently
-   *    opened on success, never leaving the UI in a silent/ambiguous "publishing forever" state.
+   * 3. Map its three real outcomes to the toolbar's own PublishUiState, never leaving the UI in a
+   *    silent/ambiguous "publishing forever" state.
    */
   async function handlePublish(): Promise<void> {
     if (!workflowId.trim()) {
-      setPublishState({ kind: 'failed', message: 'Enter a workflow id to publish to.' });
+      setPublishState({ kind: 'failed', message: 'Open a workflow first - pick one from the left panel or a Project\'s Workflows tab.' });
       return;
     }
     setPublishState({ kind: 'publishing' });
@@ -236,7 +284,6 @@ export function WorkflowStudioPage() {
       const result = await publishClient.saveDraft(workflowId.trim(), store.graph, authorId);
       if (result.kind === 'saved') {
         setPublishState({ kind: 'succeeded', workflowVersionId: result.workflowVersionId });
-        setRecentWorkflowIds(recordRecentWorkflowId(workflowId.trim()));
       } else if (result.kind === 'workflow-not-found') {
         setPublishState({ kind: 'failed', message: `Workflow "${workflowId}" was not found for this tenant.` });
       } else {
@@ -249,59 +296,7 @@ export function WorkflowStudioPage() {
 
   return (
     <div className="flex h-full -m-6">
-      {/* Left pane: the orchestration platform's own Projects nav, for context on this workflow. */}
-      <aside className="w-60 flex-shrink-0 border-r border-line bg-surface-2 overflow-y-auto flex flex-col">
-        <div className="p-3 border-b border-line">
-          <h2 className="text-xs uppercase tracking-wide text-ink-soft font-semibold">Projects</h2>
-        </div>
-        <div className="flex-1 overflow-y-auto p-2 flex flex-col gap-1">
-          {projectsLoading && <p className="text-xs text-ink-soft px-2">Loading…</p>}
-          {!projectsLoading && projects.length === 0 && <p className="text-xs text-ink-soft px-2">No projects yet.</p>}
-          {projects.map((project) => (
-            <button
-              key={project.projectId}
-              type="button"
-              onClick={() => setSelectedProjectId(project.projectId)}
-              className={`text-left text-sm px-2.5 py-1.5 rounded-sm ${
-                selectedProjectId === project.projectId ? 'bg-accent-tint text-accent font-medium' : 'text-ink hover:bg-surface'
-              }`}
-            >
-              {project.name}
-            </button>
-          ))}
-        </div>
-
-        <div className="p-3 border-t border-line">
-          <h2 className="text-xs uppercase tracking-wide text-ink-soft font-semibold mb-2">Workflow</h2>
-          <input
-            type="text"
-            value={workflowId}
-            onChange={(e) => setWorkflowId(e.target.value)}
-            placeholder="00000000-0000-0000-0000-000000000000"
-            className="field-input w-full text-xs mb-2"
-          />
-          {recentWorkflowIds.length > 0 && (
-            <div className="flex flex-col gap-1">
-              <span className="text-[11px] text-ink-muted">Recently opened on this device</span>
-              {recentWorkflowIds.map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => handleOpenWorkflowId(id)}
-                  className="text-left text-[11px] font-mono text-ink-soft hover:text-accent truncate"
-                  title={id}
-                >
-                  {id}
-                </button>
-              ))}
-            </div>
-          )}
-          <p className="text-[11px] text-ink-muted mt-2">
-            Selecting a project here also updates the project dropdown in the top bar. New workflows are usually
-            opened from a project's own Workflows tab; this field is for opening one directly by id.
-          </p>
-        </div>
-      </aside>
+      <StudioResourcesPanel selectedProjectId={selectedProjectId} currentWorkflowId={workflowId} onOpenWorkflow={handleOpenWorkflow} />
 
       {/* Center pane: the entire workflow canvas. */}
       <div className="flex-1 min-w-0 flex flex-col">
@@ -319,6 +314,8 @@ export function WorkflowStudioPage() {
           onPublish={() => void handlePublish()}
           publishState={publishState}
           onLoadSample={handleLoadSample}
+          configDrawerOpen={configDrawerOpen}
+          onToggleConfigDrawer={() => setConfigDrawerOpen((v) => !v)}
         />
 
         <div className="flex items-center gap-2 px-2 py-1.5 border-b border-line bg-surface-2">
@@ -327,8 +324,23 @@ export function WorkflowStudioPage() {
             onClick={() => setIsPaletteOpen(true)}
             className="btn-secondary px-2.5 py-1 text-xs flex items-center gap-1.5"
           >
-            <IconPlus size={14} /> Add node
+            <IconPlus size={14} /> Add disconnected node
           </button>
+          <span className="text-xs text-ink-muted">
+            Tip: hover any node and click its <span className="text-accent">+</span> to add and connect the next step in one click.
+          </span>
+          <div className="flex-1" />
+          {draftLoading && <span className="text-xs text-ink-soft">Loading workflow…</span>}
+          {draftError && (
+            <span className="text-xs text-danger" role="alert">
+              {draftError}
+            </span>
+          )}
+          {!draftLoading && !draftError && workflowId && (
+            <span className="font-mono text-[11px] text-ink-muted" title={workflowId}>
+              {workflowId}
+            </span>
+          )}
         </div>
 
         <div className="flex-1 min-h-0 overflow-auto">
@@ -340,8 +352,11 @@ export function WorkflowStudioPage() {
             nodeIdsWithBlockingIssues={nodeIdsWithBlockingIssues}
             onSelectNode={handleSelectNode}
             onSelectEdge={handleSelectEdge}
+            onAddNextNode={handleAddNextNode}
           />
         </div>
+
+        {configDrawerOpen && <WorkflowConfigDrawer graph={store.graph} onClose={() => setConfigDrawerOpen(false)} />}
       </div>
 
       {/* Right pane: inspectors (only when something needs attention) above the AI chat. */}
@@ -389,7 +404,7 @@ export function WorkflowStudioPage() {
       </aside>
 
       {isPaletteOpen && (
-        <Dialog title="Add a node" onClose={() => setIsPaletteOpen(false)}>
+        <Dialog title="Add a disconnected node" onClose={() => setIsPaletteOpen(false)}>
           <div className="flex items-center gap-2 mb-3 text-sm text-ink-soft">
             <IconSparkles size={14} /> Or ask the AI assistant to suggest one.
           </div>

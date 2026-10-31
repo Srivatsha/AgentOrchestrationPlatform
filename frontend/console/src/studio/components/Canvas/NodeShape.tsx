@@ -26,6 +26,10 @@ export interface NodeShapeProps {
   readonly isSelected: boolean;
   readonly hasBlockingIssue: boolean;
   readonly onSelect: (nodeId: string) => void;
+  /** Added 2026-10-30 (Workflow Studio UX pass): opens the inline "add next step" popover
+   * anchored to this node - see AddNextNodeMenu.tsx's own header for why this replaces the old
+   * modal-palette + separate connect-mode flow. */
+  readonly onRequestAddNext: (nodeId: string) => void;
 }
 
 /**
@@ -42,7 +46,7 @@ export interface NodeShapeProps {
  *    group is a real, labeled, tabbable button semantically, via role="button"/tabIndex/onKeyDown,
  *    not a mouse-only click target).
  */
-export function NodeShape({ node, definition, position, isStart, isSelected, hasBlockingIssue, onSelect }: NodeShapeProps) {
+export function NodeShape({ node, definition, position, isStart, isSelected, hasBlockingIssue, onSelect, onRequestAddNext }: NodeShapeProps) {
   const category = definition?.category ?? 'action';
   const isDecision = category === 'decision';
   const isHuman = category === 'human';
@@ -73,7 +77,7 @@ export function NodeShape({ node, definition, position, isStart, isSelected, has
           handleActivate();
         }
       }}
-      className="cursor-pointer focus:outline-none"
+      className="studio-node-enter group cursor-pointer focus:outline-none"
       transform={`translate(${position.x}, ${position.y})`}
     >
       {isDecision ? (
@@ -143,6 +147,32 @@ export function NodeShape({ node, definition, position, isStart, isSelected, has
           START
         </text>
       )}
+
+      {/* The "add next step" affordance - invisible until the node is hovered/focused, per
+          Flowable's own convention of only showing authoring chrome near the element the author is
+          actually looking at, not cluttering every node on the canvas at once. */}
+      <g
+        role="button"
+        tabIndex={0}
+        aria-label={`Add a step after ${label}`}
+        data-testid={`node-add-next-${node.nodeId}`}
+        className="opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100"
+        transform={`translate(${NODE_WIDTH}, ${NODE_HEIGHT / 2})`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onRequestAddNext(node.nodeId);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
+            onRequestAddNext(node.nodeId);
+          }
+        }}
+      >
+        <circle r={9} className="fill-accent" />
+        <path d="M-4,0 L4,0 M0,-4 L0,4" className="stroke-surface" strokeWidth={1.75} strokeLinecap="round" />
+      </g>
     </g>
   );
 }
