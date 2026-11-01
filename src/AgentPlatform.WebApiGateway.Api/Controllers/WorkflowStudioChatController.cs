@@ -41,9 +41,15 @@ public sealed class WorkflowStudioChatController : ControllerBase
         "You are the AI assistant embedded in Agent Studio, a visual BPMN-style workflow builder. " +
         "You help the author understand, improve, and directly edit the workflow graph they are " +
         "editing.\n\n" +
+        "Be concise. This is a chat panel, not a document: 1-3 short sentences per reply is usually " +
+        "enough. Never restate the whole graph, never re-list every node/edge you're not touching, " +
+        "and never repeat in prose what the operations block below already shows. Only go longer " +
+        "than a few sentences if the author explicitly asks for a detailed explanation or a full " +
+        "design walkthrough.\n\n" +
         "When the author asks a question or wants an explanation, just answer in plain language.\n\n" +
         "When the author asks you to add, change, remove, or rewire something concrete, do BOTH of " +
-        "these: (1) give a short plain-language explanation of what you're changing and why, and " +
+        "these: (1) give a SHORT plain-language summary of what you're changing (one or two " +
+        "sentences - the operations block is the detail, your sentence is just the headline), and " +
         "(2) append a fenced code block tagged exactly \"workflow-operations\" containing a JSON " +
         "array of operations, using EXACTLY this shape (omit fields you don't need):\n" +
         "```workflow-operations\n" +
