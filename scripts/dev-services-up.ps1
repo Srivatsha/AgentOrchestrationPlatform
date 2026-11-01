@@ -13,24 +13,37 @@
 #      warning, not a hard failure, since the services below will simply fail
 #      their own first real query if it isn't, with a clearer error than this
 #      script could give up front.
-#   2. Stop whatever process is currently bound to the Gateway/Registry ports,
+#   2. Close the three PowerShell WINDOWS this script itself opened on its
+#      last run, not just the process inside them - added 2026-11-01 per the
+#      user's own request ("update the script to close the existing terminals
+#      and start"). Each window's own process id is recorded in
+#      .dev-services-windows.json (gitignored, machine-local) right after it's
+#      opened below; this step reads that file back and closes each one, so a
+#      re-run never leaves a pile of dead, empty terminal windows behind.
+#      Killing the window does NOT kill the `dotnet run`/`npm run dev`
+#      process running inside it (Windows doesn't cascade Stop-Process to
+#      children by default) - that's still step 3's job.
+#   3. Stop whatever process is currently bound to the Gateway/Registry ports,
 #      if any. This is not cleanup for its own sake: every one of these
 #      services is a long-running `dotnet run`, and a stale instance from
 #      before your latest edit is exactly what silently serves old behavior
 #      and makes a real change look like it did nothing. Re-running this
 #      script after every change is how you avoid that.
-#   3. `dotnet build` the whole solution once, unless -SkipBuild is passed -
+#   4. `dotnet build` the whole solution once, unless -SkipBuild is passed -
 #      so a real compile error is caught here, as a clear failure, instead of
 #      surfacing later as a confusing MSB3026/MSB3027 file-lock error from a
 #      `dotnet run --no-build` racing a half-finished build.
-#   4. Start the Gateway, the Registry, and the Console dev server, each in
+#   5. Start the Gateway, the Registry, and the Console dev server, each in
 #      its own visible PowerShell window (not a hidden background job) so
 #      their real logs - including the Console dev server's actual chosen
-#      port, which shifts if 5173 is already taken - stay on screen.
-#   5. Poll each one until it actually answers HTTP, not a fixed sleep.
+#      port, which shifts if 5173 is already taken - stay on screen. Each
+#      window's own process id is saved back to .dev-services-windows.json
+#      for step 2 to find on the NEXT run.
+#   6. Poll each one until it actually answers HTTP, not a fixed sleep.
 #
-# Every step is safe to re-run: stopping an already-stopped process is a
-# no-op, and starting fresh after stopping is the whole point.
+# Every step is safe to re-run: closing an already-closed window, stopping an
+# already-stopped process, and starting fresh after stopping are all no-ops/
+# the whole point.
 
 [CmdletBinding()]
 param(
@@ -48,10 +61,34 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
+$windowStateFile = Join-Path $PSScriptRoot ".dev-services-windows.json"
 
 function Write-Step {
     param([string]$Message)
     Write-Host "==> $Message" -ForegroundColor Cyan
+}
+
+# Closes the actual terminal windows this script opened on its last run (see this file's own
+# header, step 2) - reads the PIDs .dev-services-windows.json recorded, not a port/process-name
+# guess, so it only ever touches windows THIS script itself opened.
+function Close-TrackedWindows {
+    if (-not (Test-Path $windowStateFile)) {
+        return
+    }
+    $tracked = Get-Content $windowStateFile -Raw | ConvertFrom-Json
+    # Only these three properties are window PIDs - ConsolePort (read separately, by the Console
+    # port-cleanup step below) is not a process id and must not be passed to Stop-Process.
+    foreach ($label in @('Gateway', 'Registry', 'Console')) {
+        $windowPid = $tracked.$label
+        if (-not $windowPid) {
+            continue
+        }
+        $proc = Get-Process -Id $windowPid -ErrorAction SilentlyContinue
+        if ($proc) {
+            Write-Host "    Closing previous $label terminal window (PID $windowPid)" -ForegroundColor Yellow
+            Stop-Process -Id $windowPid -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 function Test-SqlInstanceReachable {
@@ -135,9 +172,20 @@ if (Test-SqlInstanceReachable -Instance $SqlInstance) {
     Write-Warning "    Could not reach $SqlInstance - if that's wrong, run scripts\dev-up.ps1 first. Continuing anyway: the services below will fail their first real query with a clearer error if this is a real problem."
 }
 
-Write-Step "Stopping any stale Gateway/Registry instances"
+Write-Step "Closing previously opened terminal windows"
+$previousState = if (Test-Path $windowStateFile) { Get-Content $windowStateFile -Raw | ConvertFrom-Json } else { $null }
+Close-TrackedWindows
+
+Write-Step "Stopping any stale Gateway/Registry/Console instances"
 Stop-ProcessOnPort -Port $GatewayPort -Label "Gateway"
 Stop-ProcessOnPort -Port $RegistryPort -Label "Registry"
+# The Console dev server's port is dynamic (Vite picks the next free one from 5173 if taken), so
+# unlike Gateway/Registry there's no fixed port to target here on a first run - only once a previous
+# run recorded which one it actually landed on (closing the window above never kills this process;
+# Windows doesn't cascade Stop-Process to children).
+if ($previousState -and $previousState.ConsolePort) {
+    Stop-ProcessOnPort -Port $previousState.ConsolePort -Label "Console"
+}
 
 if (-not $SkipBuild) {
     Write-Step "Building the solution"
@@ -156,27 +204,37 @@ if (-not $SkipBuild) {
 }
 
 Write-Step "Starting the Web API Gateway (http://localhost:$GatewayPort)"
-Start-Process powershell -ArgumentList @(
+$gatewayWindow = Start-Process powershell -ArgumentList @(
     '-NoExit', '-Command',
     "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.WebApiGateway.Api/AgentPlatform.WebApiGateway.Api.csproj --urls http://localhost:$GatewayPort --no-build"
-) -WindowStyle Normal
+) -WindowStyle Normal -PassThru
 
 Write-Step "Starting the Workflow Registry API (http://localhost:$RegistryPort)"
-Start-Process powershell -ArgumentList @(
+$registryWindow = Start-Process powershell -ArgumentList @(
     '-NoExit', '-Command',
     "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.WorkflowRegistry.Api/AgentPlatform.WorkflowRegistry.Api.csproj --urls http://localhost:$RegistryPort --no-build"
-) -WindowStyle Normal
+) -WindowStyle Normal -PassThru
 
 Write-Step "Starting the Console (Studio UI) dev server"
-Start-Process powershell -ArgumentList @(
+$consoleWindow = Start-Process powershell -ArgumentList @(
     '-NoExit', '-Command',
     "cd '$repoRoot\frontend\console'; npm run dev"
-) -WindowStyle Normal
+) -WindowStyle Normal -PassThru
 
 Write-Step "Waiting for all three to come up"
 Wait-ForHttp -Url "http://localhost:$GatewayPort/health" -Label "Gateway" | Out-Null
 Wait-ForHttp -Url "http://localhost:$RegistryPort/health" -Label "Registry" | Out-Null
 $consolePort = Wait-ForConsole
+
+# Record this run's window PIDs (and the Console's actual port, which is only known now) so the
+# NEXT run can close these exact windows and free this exact port - see Close-TrackedWindows and
+# this file's own header, steps 2-3.
+@{
+    Gateway     = $gatewayWindow.Id
+    Registry    = $registryWindow.Id
+    Console     = $consoleWindow.Id
+    ConsolePort = $consolePort
+} | ConvertTo-Json | Set-Content -Path $windowStateFile -Encoding utf8
 
 Write-Host ""
 Write-Host "Done. Three windows are now running:" -ForegroundColor Green
@@ -189,4 +247,5 @@ if ($consolePort) {
 }
 Write-Host ""
 Write-Host "Re-run this script (.\scripts\dev-services-up.ps1) any time after making a change -" -ForegroundColor Yellow
-Write-Host "it stops any stale instance first, so you're always validating against your latest code." -ForegroundColor Yellow
+Write-Host "it closes these three windows and frees their ports first, so you're always looking at" -ForegroundColor Yellow
+Write-Host "fresh windows running your latest code, never a pile of stale ones." -ForegroundColor Yellow

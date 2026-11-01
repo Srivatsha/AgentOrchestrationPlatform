@@ -14,6 +14,12 @@ logs/
 .env.*
 !.env.example
 
+# Machine-local runtime state for scripts/dev-services-up.ps1/.sh - window
+# PIDs and the Console dev server's last chosen port, never meaningful on a
+# different machine or after a reboot.
+scripts/.dev-services-windows.json
+scripts/.logs/
+
 # Terraform: local state/plan files and per-environment tfvars (may carry a
 # subscription ID or kubeconfig context name) never belong in git - only the
 # *.tfvars.example templates under infra/terraform/environments/ are tracked.
