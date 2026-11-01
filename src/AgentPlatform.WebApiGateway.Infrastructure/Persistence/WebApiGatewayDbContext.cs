@@ -5,6 +5,15 @@
 // exactly like every other Tier 2 component's own DbContext (WorkflowRegistryDbContext,
 // CredentialBrokerDbContext) - never a locally reimplemented equivalent, per this chunk's own
 // dispatch brief.
+//
+// BROADENED 2026-11-01: this context now also owns every studio.* table
+// (0020_Studio_ChatSchemaAndTables.sql), backing Workflow Studio's AI chat session persistence
+// (the user's own request: "store all conversations/sessions, per user, per project... can be
+// shared to different team members"). This is a deliberate decision to reuse this SAME DbContext/
+// connection rather than stand up a second one - both execution.* and studio.* live in the same
+// physical database this component already owns, and ChatSessionRecord needs the identical
+// IHasTenant + ApplyTenantFilters treatment WorkflowRunRecord already gets, so a second context
+// would duplicate that wiring for no isolation benefit.
 
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.MultiTenancy.Infrastructure.Persistence;
@@ -14,7 +23,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AgentPlatform.WebApiGateway.Infrastructure.Persistence;
 
-/// <summary>EF Core context for every table this component owns under the <c>execution</c> schema.</summary>
+/// <summary>EF Core context for every table this component owns under the <c>execution</c> and <c>studio</c> schemas.</summary>
 public sealed class WebApiGatewayDbContext : DbContext, IHasTenantContextAccessor
 {
     /// <inheritdoc />
@@ -27,6 +36,15 @@ public sealed class WebApiGatewayDbContext : DbContext, IHasTenantContextAccesso
     /// <c>execution.IdempotencyKeys</c>.
     /// </summary>
     public DbSet<IdempotencyKeyRecord> IdempotencyKeys => Set<IdempotencyKeyRecord>();
+
+    /// <summary><c>studio.ChatSessions</c> - the root-of-context table for Workflow Studio chat session persistence. See this file's own header for why it lives on this same context.</summary>
+    public DbSet<ChatSessionRecord> ChatSessions => Set<ChatSessionRecord>();
+
+    /// <summary><c>studio.ChatMessages</c> - reached only via <see cref="ChatSessionRecord.Messages"/> or a SessionId-scoped query issued after the owning session has already passed the tenant filter, never independently.</summary>
+    public DbSet<ChatMessageRecord> ChatMessages => Set<ChatMessageRecord>();
+
+    /// <summary><c>studio.ChatSessionShares</c> - the M:N associative rows backing session sharing.</summary>
+    public DbSet<ChatSessionShareRecord> ChatSessionShares => Set<ChatSessionShareRecord>();
 
     /// <summary>
     /// Creates the context, capturing the ambient tenant accessor both for
@@ -49,15 +67,16 @@ public sealed class WebApiGatewayDbContext : DbContext, IHasTenantContextAccesso
     /// <param name="modelBuilder">The model builder EF Core provides.</param>
     /// <remarks>
     /// Steps:
-    /// 1. Apply every IEntityTypeConfiguration in this assembly (one per execution.* table this
-    ///    component owns).
+    /// 1. Apply every IEntityTypeConfiguration in this assembly (one per execution.*/studio.*
+    ///    table this component owns).
     /// 2. Call ApplyTenantFilters, which walks the now-configured model for every IHasTenant
-    ///    entity type (here: WorkflowRunRecord, IdempotencyKeyRecord - both carry TenantId
-    ///    directly) and attaches the real Multi-Tenancy library's global query filter to it.
-    ///    RunInputRecord/RunOutputRecord carry no TenantId of their own and are reached only via
-    ///    WorkflowRunRecord's navigation properties, so they need no filter of their own - the
-    ///    same "resolve through the tenant-filtered parent" pattern documented on
-    ///    WorkflowRunRecord.cs.
+    ///    entity type (here: WorkflowRunRecord, IdempotencyKeyRecord, and now ChatSessionRecord -
+    ///    all three carry TenantId directly) and attaches the real Multi-Tenancy library's global
+    ///    query filter to it. RunInputRecord/RunOutputRecord/ChatMessageRecord/
+    ///    ChatSessionShareRecord carry no TenantId of their own and are reached only via their
+    ///    owning parent's navigation properties, so they need no filter of their own - the same
+    ///    "resolve through the tenant-filtered parent" pattern documented on WorkflowRunRecord.cs
+    ///    and ChatSessionRecord.cs.
     /// </remarks>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -67,6 +86,9 @@ public sealed class WebApiGatewayDbContext : DbContext, IHasTenantContextAccesso
         modelBuilder.ApplyConfiguration(new RunInputRecordConfiguration());
         modelBuilder.ApplyConfiguration(new RunOutputRecordConfiguration());
         modelBuilder.ApplyConfiguration(new IdempotencyKeyRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new ChatSessionRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new ChatMessageRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new ChatSessionShareRecordConfiguration());
 
         modelBuilder.ApplyTenantFilters(TenantContextAccessor);
     }

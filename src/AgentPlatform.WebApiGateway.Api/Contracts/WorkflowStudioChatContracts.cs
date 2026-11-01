@@ -23,10 +23,21 @@ public sealed record WorkflowStudioChatMessageHttpRequest(string Role, string Co
 /// typeIds/properties instead of inventing them. Optional/empty is tolerated (an older client, or
 /// a session with no connector catalog loaded yet) - the model simply gets no type catalog that turn.
 /// </param>
+/// <param name="SessionId">
+/// Added 2026-11-01, backing the user's own request to persist chat sessions ("store all
+/// conversations/sessions, per user, per project, to resume and make edits later, can be shared
+/// to different team members"). Optional, strictly backward-compatible: when
+/// <see langword="null"/> (an older client, or a chat turn the author never saved as a session),
+/// WorkflowStudioChatController.Chat's behavior is byte-for-byte unchanged from before this
+/// session-persistence feature existed - no write happens. When supplied, it must already be a
+/// session the caller owns or was shared (created via POST /api/v1/workflow-studio/sessions) -
+/// this endpoint never creates a session implicitly.
+/// </param>
 public sealed record WorkflowStudioChatHttpRequest(
     string WorkflowGraphJson,
     IReadOnlyList<WorkflowStudioChatMessageHttpRequest> Messages,
-    string? AvailableNodeTypesDescription = null);
+    string? AvailableNodeTypesDescription = null,
+    Guid? SessionId = null);
 
 /// <summary>
 /// The response body. Always HTTP 200 when the Gateway pipeline itself ran (ILlmGateway.CompleteAsync

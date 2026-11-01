@@ -67,9 +67,9 @@ public static class WebApiGatewayServiceCollectionExtensions
     ///    hub - and IOrchestrationServiceClient, backing a TaskHubClient) under this component's
     ///    OWN task hub name/options (DurableTaskDispatchOptions), distinct from Tier 0's.
     /// 5. Register this component's own ports: IWorkflowRunRepository, IIdempotencyStore,
-    ///    IPromotedWorkflowVersionResolver, IRunQuotaGuard, IWorkflowRunDispatcher,
-    ///    IWorkflowRunReader, IWorkflowRunService, and the EnvironmentName singleton
-    ///    WorkflowRunService resolves the served environment from.
+    ///    IChatSessionStore, IPromotedWorkflowVersionResolver, IRunQuotaGuard,
+    ///    IWorkflowRunDispatcher, IWorkflowRunReader, IWorkflowRunService, and the EnvironmentName
+    ///    singleton WorkflowRunService resolves the served environment from.
     /// 6. Register the honest placeholder IApprovalTaskService (see
     ///    UnavailableApprovalTaskService.cs's file header) until build-approvals-hitl lands a real one.
     /// 7. Register the two real-dependency health checks (DatabaseHealthCheck,
@@ -132,6 +132,11 @@ public static class WebApiGatewayServiceCollectionExtensions
         services.AddScoped<IWorkflowRunRepository>(sp => new EfWorkflowRunRepository(
             sp.GetRequiredService<WebApiGatewayDbContext>(), connectionString));
         services.AddScoped<IIdempotencyStore, EfIdempotencyStore>();
+
+        // Added 2026-11-01 (Workflow Studio chat session persistence): registered right next to
+        // this context's other EF-backed store, IIdempotencyStore, per this method's own pattern
+        // of grouping every port backed by WebApiGatewayDbContext together.
+        services.AddScoped<IChatSessionStore, EfChatSessionStore>();
 
         // AddWorkflowRegistry registers IWorkflowDefinitionStore (which extends IWorkflowVersionReader
         // per its own ISP split), but never separately exposes IWorkflowVersionReader as its own

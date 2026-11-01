@@ -11,11 +11,18 @@
 // one configured, a chat request genuinely fails at the key-fetch step, surfaced honestly as
 // WorkflowStudioChatHttpResponse { IsError: true, ErrorMessage: "No API key configured..." } -
 // this endpoint never fabricates a completion to paper over that gap, with or without a key set.
+//
+// Updated 2026-11-01: optionally persists this turn via IChatSessionStore when the caller
+// supplies a SessionId (see WorkflowStudioChatHttpRequest.SessionId's own doc comment) - backing
+// the user's own request to be able to "resume and make edits later." This is strictly additive:
+// when SessionId is absent, nothing below this comment's new code path runs, and this action's
+// behavior is byte-for-byte identical to before this feature existed.
 
 using AgentPlatform.LlmGateway.Application.Dtos;
 using AgentPlatform.LlmGateway.Application.Interfaces;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Api.Contracts;
+using AgentPlatform.WebApiGateway.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -82,13 +89,20 @@ public sealed class WorkflowStudioChatController : ControllerBase
     /// involved the request actually is - see that interface's own header for why this caller
     /// specifically needs one.</summary>
     private readonly IPromptComplexityClassifier _complexityClassifier;
+    /// <summary>Added 2026-11-01: persists this turn when the caller supplies a SessionId - see this file's own header and <see cref="WorkflowStudioChatHttpRequest.SessionId"/>'s own doc comment.</summary>
+    private readonly IChatSessionStore _chatSessionStore;
 
     /// <summary>Creates the controller.</summary>
-    public WorkflowStudioChatController(ILlmGateway llmGateway, ITenantContextAccessor tenantContext, IPromptComplexityClassifier complexityClassifier)
+    public WorkflowStudioChatController(
+        ILlmGateway llmGateway,
+        ITenantContextAccessor tenantContext,
+        IPromptComplexityClassifier complexityClassifier,
+        IChatSessionStore chatSessionStore)
     {
         _llmGateway = llmGateway;
         _tenantContext = tenantContext;
         _complexityClassifier = complexityClassifier;
+        _chatSessionStore = chatSessionStore;
     }
 
     /// <summary>
@@ -117,6 +131,14 @@ public sealed class WorkflowStudioChatController : ControllerBase
     ///    per call, since it only tags a telemetry span (no FK depends on it).
     /// 4. Call ILlmGateway.CompleteAsync and map its result (which is never a thrown exception for
     ///    a provider-side failure - see that interface's own doc comment) to the HTTP response.
+    /// 5. When request.SessionId is supplied AND the call succeeded (IsError is false), append the
+    ///    new user message (the last entry of request.Messages, per that property's own doc
+    ///    comment) then the assistant's reply to that session, in that order, via
+    ///    IChatSessionStore.AppendMessageAsync. Deliberately NOT done on a failed/error response:
+    ///    an error reply is not a real assistant turn worth replaying later, and the user's own
+    ///    message is still visible in the client's own in-memory conversation state for them to
+    ///    retry - persisting a half-turn (user message with no real reply) would make resuming
+    ///    that session misleading. This is a judgment call, not specified further by the brief.
     /// </remarks>
     [HttpPost("chat")]
     public async Task<IActionResult> Chat([FromBody] WorkflowStudioChatHttpRequest request, CancellationToken ct)
@@ -148,6 +170,14 @@ public sealed class WorkflowStudioChatController : ControllerBase
             Messages: messages);
 
         var response = await _llmGateway.CompleteAsync(llmRequest, ct).ConfigureAwait(false);
+
+        if (request.SessionId is { } sessionId && !response.IsError)
+        {
+            var tenantId = _tenantContext.Current.Value;
+            var newUserMessage = request.Messages[^1];
+            await _chatSessionStore.AppendMessageAsync(sessionId, tenantId, newUserMessage.Role, newUserMessage.Content, ct).ConfigureAwait(false);
+            await _chatSessionStore.AppendMessageAsync(sessionId, tenantId, "assistant", response.CompletionText ?? string.Empty, ct).ConfigureAwait(false);
+        }
 
         return Ok(new WorkflowStudioChatHttpResponse(
             CompletionText: response.IsError ? null : response.CompletionText,
