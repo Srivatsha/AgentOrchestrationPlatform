@@ -73,6 +73,31 @@ who runs this with Docker Desktop actually running should see it complete
 without further changes; if it doesn't, that's a real gap in this chunk to
 report back, not an expected outcome.
 
+## Starting the application services (Gateway, Registry, Console UI)
+
+`dev-up` only brings up infra (SQL Server/Vault) plus schema migrations - it
+deliberately stops short of starting any application process. For day-to-day
+validation of Web API Gateway / Workflow Registry / Console (Studio UI)
+changes, use its sibling script instead, and re-run it after every change
+you want to see live - it stops any stale instance on those ports first, so
+you're never validating against old code:
+
+```powershell
+# Windows
+.\scripts\dev-services-up.ps1
+```
+
+```bash
+# macOS/Linux
+./scripts/dev-services-up.sh
+```
+
+This builds the solution once, then starts the Gateway (`http://localhost:5000`),
+the Workflow Registry API (`http://localhost:5130`), and the Console dev
+server, polling each until it actually answers before printing a summary.
+Pass `-SkipBuild` (PowerShell) / `SKIP_BUILD=true` (Bash) to restart without
+rebuilding. See either script's own header comment for the full detail.
+
 ## Running the walking skeleton after `dev-up`
 
 ```bash
