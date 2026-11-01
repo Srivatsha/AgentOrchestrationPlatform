@@ -18,19 +18,28 @@ const ROW_HEIGHT = 110;
 const LEFT_MARGIN = 40;
 const TOP_MARGIN = 40;
 
+/** Which way the graph's main flow reads - added 2026-11-01 per the user's own request ("is it
+ * possible to [have] vertical flows"). A pure rendering preference, never stored on WorkflowGraph
+ * itself (no x/y is - see this file's own header), so switching it is always non-destructive. */
+export type LayoutDirection = 'horizontal' | 'vertical';
+
 /**
  * Computes a simple layered (BFS-depth) layout: the start node's depth is 0, every other
  * reachable node's depth is one more than its shallowest predecessor, and unreachable nodes are
- * placed in one trailing column so they are still visible (and visually obviously disconnected)
+ * placed in one trailing column/row so they are still visible (and visually obviously disconnected)
  * rather than silently overlapping another node at the origin.
  *
  * Steps:
- * 1. BFS from startNodeId, recording each node's depth (its column) the first time it is reached.
- * 2. Within a column, place nodes in the order they were first discovered, evenly spaced by row.
+ * 1. BFS from startNodeId, recording each node's depth (its "layer") the first time it is reached.
+ * 2. Within a layer, place nodes in the order they were first discovered, evenly spaced along the
+ *    cross axis. In "horizontal" direction (the original, default behavior), layer -> column (x)
+ *    and sibling order -> row (y) - the flow reads left to right. In "vertical", layer -> row (y)
+ *    and sibling order -> column (x) - the flow reads top to bottom instead. Only which axis each
+ *    number maps to changes; the BFS/grouping logic itself is identical either way.
  * 3. Any node never reached by the BFS (the validator's own UNREACHABLE_NODE case) goes into one
- *    extra trailing column, so an invalid graph still renders every node somewhere.
+ *    extra trailing layer, so an invalid graph still renders every node somewhere.
  */
-export function computeLayout(graph: WorkflowGraph): ReadonlyMap<string, NodePosition> {
+export function computeLayout(graph: WorkflowGraph, direction: LayoutDirection = 'horizontal'): ReadonlyMap<string, NodePosition> {
   const adjacency = new Map<string, string[]>();
   for (const node of graph.nodes) {
     adjacency.set(node.nodeId, []);
@@ -62,10 +71,15 @@ export function computeLayout(graph: WorkflowGraph): ReadonlyMap<string, NodePos
   const positions = new Map<string, NodePosition>();
 
   for (const node of graph.nodes) {
-    const column = depthByNode.get(node.nodeId) ?? unreachableColumn;
-    const row = rowCountByColumn.get(column) ?? 0;
-    rowCountByColumn.set(column, row + 1);
-    positions.set(node.nodeId, { x: LEFT_MARGIN + column * COLUMN_WIDTH, y: TOP_MARGIN + row * ROW_HEIGHT });
+    const layer = depthByNode.get(node.nodeId) ?? unreachableColumn;
+    const siblingIndex = rowCountByColumn.get(layer) ?? 0;
+    rowCountByColumn.set(layer, siblingIndex + 1);
+    positions.set(
+      node.nodeId,
+      direction === 'horizontal'
+        ? { x: LEFT_MARGIN + layer * COLUMN_WIDTH, y: TOP_MARGIN + siblingIndex * ROW_HEIGHT }
+        : { x: LEFT_MARGIN + siblingIndex * COLUMN_WIDTH, y: TOP_MARGIN + layer * ROW_HEIGHT },
+    );
   }
 
   return positions;

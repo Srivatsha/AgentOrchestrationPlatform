@@ -42,6 +42,7 @@ import { GraphSimulator } from '../domain/simulation/GraphSimulator';
 import type { SimulationResult } from '../domain/simulation/IGraphSimulator';
 import { GraphValidator } from '../domain/validation/GraphValidator';
 import { GraphCanvas } from '../components/Canvas/GraphCanvas';
+import type { LayoutDirection } from '../components/Canvas/layout';
 import { WorkflowConfigDrawer } from '../components/ConfigDrawer/WorkflowConfigDrawer';
 import { EdgeInspector } from '../components/PropertyEditor/EdgeInspector';
 import { NodePropertyEditor } from '../components/PropertyEditor/NodePropertyEditor';
@@ -130,6 +131,11 @@ export function WorkflowStudioPage() {
   const [autosaveStatus, setAutosaveStatus] = useState<AutosaveStatus>({ kind: 'idle' });
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
   const [configDrawerOpen, setConfigDrawerOpen] = useState(false);
+  // Added 2026-11-01, per the user's own request ("is it possible to [have] vertical flows") - a
+  // pure canvas rendering preference, not part of the saved graph document (see layout.ts's own
+  // LayoutDirection doc comment), so it intentionally resets to the default on reload rather than
+  // persisting - exactly like zoom.
+  const [layoutDirection, setLayoutDirection] = useState<LayoutDirection>('horizontal');
 
   // Tracks the JSON of whatever was last successfully saved (by either an explicit Publish click
   // or the autosave loop below), so a graph that hasn't actually changed since then - most notably
@@ -458,6 +464,8 @@ export function WorkflowStudioPage() {
           onLoadSample={handleLoadSample}
           configDrawerOpen={configDrawerOpen}
           onToggleConfigDrawer={() => setConfigDrawerOpen((v) => !v)}
+          layoutDirection={layoutDirection}
+          onToggleLayoutDirection={() => setLayoutDirection((d) => (d === 'horizontal' ? 'vertical' : 'horizontal'))}
         />
 
         <div className="flex items-center gap-2 px-2 py-1.5 border-b border-line bg-surface-2">
@@ -495,6 +503,7 @@ export function WorkflowStudioPage() {
             onSelectNode={handleSelectNode}
             onSelectEdge={handleSelectEdge}
             onAddNextNode={handleAddNextNode}
+            direction={layoutDirection}
           />
         </div>
 

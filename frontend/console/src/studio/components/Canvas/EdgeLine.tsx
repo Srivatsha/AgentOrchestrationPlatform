@@ -9,7 +9,7 @@
 // carries the literal "retry loop" suffix on its label, exactly matching atlas §02's own text.
 
 import type { EdgeConditionType } from '../../domain/types';
-import type { NodePosition } from './layout';
+import type { LayoutDirection, NodePosition } from './layout';
 import { computeBoundaryPoint, nodeCenter, type NodeShapeKind } from './nodeBoundary';
 
 /** Props for one rendered edge. */
@@ -25,6 +25,10 @@ export interface EdgeLineProps {
   readonly toShapeKind: NodeShapeKind;
   readonly isCycleMember: boolean;
   readonly isLoopClose: boolean;
+  /** The canvas's current flow direction - added 2026-11-01 for vertical-flow support, so a
+   * loop-closing edge curves OUT of the way of the main flow regardless of which axis that is:
+   * upward (off the Y axis) in "horizontal" flow, leftward (off the X axis) in "vertical" flow. */
+  readonly direction: LayoutDirection;
   readonly isSelected: boolean;
   readonly onSelect: (edgeId: string) => void;
 }
@@ -54,6 +58,7 @@ export function EdgeLine({
   toShapeKind,
   isCycleMember,
   isLoopClose,
+  direction,
   isSelected,
   onSelect,
 }: EdgeLineProps) {
@@ -72,8 +77,17 @@ export function EdgeLine({
   const colorClass = isCycleMember ? 'stroke-accent' : isSelected ? 'stroke-accent' : 'stroke-ink-soft';
   const labelColorClass = isCycleMember ? 'fill-accent' : 'fill-ink-soft';
 
-  const path = isLoopClose
-    ? `M ${fromX} ${fromY} Q ${(fromX + toX) / 2} ${Math.min(fromY, toY) - 60}, ${toX} ${toY}`
+  // The loop-closing curve bows OUT of the way of the main flow axis: upward (off Y) when the flow
+  // itself reads left-to-right, leftward (off X) when it reads top-to-bottom - either way, off to
+  // the side the main flow does NOT travel along, so it never overlaps the straight edges.
+  const controlPoint = isLoopClose
+    ? direction === 'horizontal'
+      ? { x: (fromX + toX) / 2, y: Math.min(fromY, toY) - 60 }
+      : { x: Math.min(fromX, toX) - 60, y: (fromY + toY) / 2 }
+    : null;
+
+  const path = controlPoint
+    ? `M ${fromX} ${fromY} Q ${controlPoint.x} ${controlPoint.y}, ${toX} ${toY}`
     : `M ${fromX} ${fromY} L ${toX} ${toY}`;
 
   // A loop-closing edge always gets the literal "retry loop" annotation, even when its own
@@ -81,8 +95,8 @@ export function EdgeLine({
   // loop-back edge) - every other "Always" edge stays unlabeled, matching atlas §02's own
   // convention that only a conditional (or loop-forming) edge carries a text label at all.
   const labelText = isLoopClose ? `${conditionType} (retry loop)` : conditionType === 'Always' ? null : conditionType;
-  const labelX = (fromX + toX) / 2;
-  const labelY = isLoopClose ? Math.min(fromY, toY) - 56 : (fromY + toY) / 2 - 6;
+  const labelX = controlPoint ? controlPoint.x : (fromX + toX) / 2;
+  const labelY = controlPoint ? controlPoint.y + 4 : (fromY + toY) / 2 - 6;
 
   return (
     <g

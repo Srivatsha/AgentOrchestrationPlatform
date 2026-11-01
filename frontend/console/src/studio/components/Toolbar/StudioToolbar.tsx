@@ -5,6 +5,7 @@
 // disabled until IGraphValidator returns zero blocking issues") and this chunk's Scope.
 
 import { IconCode } from '../../../components/icons';
+import type { LayoutDirection } from '../Canvas/layout';
 
 export type PublishUiState =
   | { readonly kind: 'idle' }
@@ -41,6 +42,12 @@ export interface StudioToolbarProps {
   readonly onPublish: () => void;
   readonly publishState: PublishUiState;
   readonly onLoadSample: () => void;
+  /** Added 2026-11-01, per the user's own request ("is it possible to [have] vertical flows"):
+   * the canvas's current flow reading direction, and the toggle to flip it. A pure rendering
+   * preference - see layout.ts's own LayoutDirection doc comment for why it's never persisted on
+   * the graph document itself. */
+  readonly layoutDirection: LayoutDirection;
+  readonly onToggleLayoutDirection: () => void;
   /** Added 2026-10-30 (Workflow Studio UX pass): toggles WorkflowConfigDrawer, showing the
    * current graph's real JSON wire shape. */
   readonly configDrawerOpen: boolean;
@@ -61,6 +68,8 @@ export interface StudioToolbarProps {
  * 2. A "Connect nodes" toggle button reflecting connect-mode state via aria-pressed.
  * 3. The Publish button: disabled whenever blockingIssueCount > 0 OR a publish is already in
  *    flight; its own label/title always states WHY it's disabled, never just greyed out silently.
+ * 4. A "Horizontal/Vertical" toggle flips GraphCanvas's flow direction (layoutDirection), reflected
+ *    via aria-pressed exactly like the Connect-nodes toggle.
  */
 export function StudioToolbar({
   canUndo,
@@ -76,6 +85,8 @@ export function StudioToolbar({
   configDrawerOpen,
   onToggleConfigDrawer,
   autosaveStatus,
+  layoutDirection,
+  onToggleLayoutDirection,
 }: StudioToolbarProps) {
   const publishDisabled = blockingIssueCount > 0 || publishState.kind === 'publishing';
   const publishTitle =
@@ -105,6 +116,16 @@ export function StudioToolbar({
 
       <button type="button" onClick={onLoadSample} className="text-sm px-2 py-1 rounded-sm border border-border bg-surface text-ink">
         Load atlas §02 sample
+      </button>
+
+      <button
+        type="button"
+        onClick={onToggleLayoutDirection}
+        aria-pressed={layoutDirection === 'vertical'}
+        title={`Flow reads ${layoutDirection === 'horizontal' ? 'left to right' : 'top to bottom'} - click to switch.`}
+        className={`text-sm px-2 py-1 rounded-sm border ${layoutDirection === 'vertical' ? 'border-accent text-accent' : 'border-border text-ink'} bg-surface`}
+      >
+        {layoutDirection === 'horizontal' ? '→ Horizontal' : '↓ Vertical'}
       </button>
 
       <button
