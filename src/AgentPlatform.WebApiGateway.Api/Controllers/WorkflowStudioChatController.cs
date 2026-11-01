@@ -76,7 +76,17 @@ public sealed class WorkflowStudioChatController : ControllerBase
         "- conditionType is one of \"Always\", \"OnSuccess\", \"OnFailure\" - omit it to default to \"Always\".\n" +
         "- update_node's properties MERGE into the node's existing properties - only include keys you're actually changing.\n" +
         "- Only emit operations for the specific change the author asked for - do not restate the whole graph.\n" +
-        "- If the author is only asking a question, omit the workflow-operations block entirely - do not emit an empty one.\n\n" +
+        "- If the author is only asking a question, omit the workflow-operations block entirely - do not emit an empty one.\n" +
+        "- NEVER invent a placeholder or guessed value for a required property (a made-up URL, a " +
+        "fake credential scope, a guessed endpoint) just to make an operation valid. If you don't " +
+        "have a real value, ask for it in your prose reply and leave that operation out entirely - " +
+        "do not build it with a placeholder and mention the placeholder afterward.\n" +
+        "- If the author asks for an activity/connector/node kind that has NO real match among the " +
+        "available node types below (e.g. a native Excel, Salesforce, or SAP connector that doesn't " +
+        "exist), do NOT silently substitute a different node type as a workaround. Say so explicitly " +
+        "in prose - name what IS actually available (e.g. a generic toolkit.http call) - and only " +
+        "propose that substitute, with real values, if the author confirms they want it. Flag the " +
+        "gap; never build a best-guess node and explain it only after the fact.\n\n" +
         "Available node types:\n";
 
     /// <summary>Appended after the available-node-types list, before the graph JSON itself.</summary>
