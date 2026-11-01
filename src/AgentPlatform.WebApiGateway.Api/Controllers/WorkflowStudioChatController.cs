@@ -5,12 +5,12 @@
 // accounting -> telemetry) - wired into this Gateway host for the first time by this change (see
 // WebApiGatewayServiceCollectionExtensions.cs's own comment on AddObservability/AddLlmGateway).
 //
-// No real LLM provider API key exists anywhere in this environment (no Vault server is
-// reachable; this platform never sources production keys from appsettings/env vars - see
-// AddInMemoryProviderKeySecretStore's call site). Every real chat request therefore genuinely
-// reaches the Anthropic provider adapter and genuinely fails at the key-fetch step. That is
-// surfaced here as an honest WorkflowStudioChatHttpResponse { IsError: true, ErrorMessage: "No API
-// key configured..." } - this endpoint never fabricates a completion to paper over that gap.
+// No LLM provider key was ever committed, and none is sourced from appsettings/env vars (see
+// AddInMemoryProviderKeySecretStore's call site) - a real key is instead set locally via
+// `dotnet user-secrets set "LlmProviderKeys:anthropic" "<key>"`, read at Gateway startup. Without
+// one configured, a chat request genuinely fails at the key-fetch step, surfaced honestly as
+// WorkflowStudioChatHttpResponse { IsError: true, ErrorMessage: "No API key configured..." } -
+// this endpoint never fabricates a completion to paper over that gap, with or without a key set.
 
 using AgentPlatform.LlmGateway.Application.Dtos;
 using AgentPlatform.LlmGateway.Application.Interfaces;
@@ -43,12 +43,18 @@ public sealed class WorkflowStudioChatController : ControllerBase
 
     private readonly ILlmGateway _llmGateway;
     private readonly ITenantContextAccessor _tenantContext;
+    /// <summary>Added 2026-10-31: picks a real ComplexityHint per turn from the conversation's own
+    /// content, instead of a single fixed hint for every chat message regardless of how simple or
+    /// involved the request actually is - see that interface's own header for why this caller
+    /// specifically needs one.</summary>
+    private readonly IPromptComplexityClassifier _complexityClassifier;
 
     /// <summary>Creates the controller.</summary>
-    public WorkflowStudioChatController(ILlmGateway llmGateway, ITenantContextAccessor tenantContext)
+    public WorkflowStudioChatController(ILlmGateway llmGateway, ITenantContextAccessor tenantContext, IPromptComplexityClassifier complexityClassifier)
     {
         _llmGateway = llmGateway;
         _tenantContext = tenantContext;
+        _complexityClassifier = complexityClassifier;
     }
 
     /// <summary>
@@ -61,10 +67,18 @@ public sealed class WorkflowStudioChatController : ControllerBase
     /// 1. Reject an empty message list outright (400) - there is no turn to run.
     /// 2. Prepend the fixed system prompt (with the current graph JSON) to the caller-supplied
     ///    conversation, building the normalized LlmRequest.
-    /// 3. RunId/NodeId are synthesized per call (Guid.NewGuid()), not read from any real workflow
-    ///    run - authoring-time chat has no run or node of its own. This still gives the cost
-    ///    ledger and telemetry spans a distinguishable identity per call without impersonating a
-    ///    real execution.
+    /// 2a. Classify the resulting conversation via IPromptComplexityClassifier - a short, narrow
+    ///    request (e.g. "rename this node") routes to the cheap/fast tier; a longer or structurally
+    ///    involved request (e.g. "redesign this workflow to handle three failure branches"), or a
+    ///    conversation already carrying a lot of context (a large embedded graph, a long thread),
+    ///    routes to the frontier tier - both tiers, and which real model backs each, are entirely a
+    ///    LlmRouting:DefaultChainsByComplexityHint config change (appsettings), never a code change.
+    /// 3. RunId is an honest null - authoring-time chat has no real workflow run, and a synthesized
+    ///    Guid.NewGuid() previously stood in for one, which genuinely broke once a real LLM call
+    ///    succeeded far enough to reach observability.CostLedger's RunId foreign key (fixed
+    ///    2026-10-31 by making that column nullable - see
+    ///    0019_Observability_CostLedgerRunIdNullable.sql's own header). NodeId is still synthesized
+    ///    per call, since it only tags a telemetry span (no FK depends on it).
     /// 4. Call ILlmGateway.CompleteAsync and map its result (which is never a thrown exception for
     ///    a provider-side failure - see that interface's own doc comment) to the HTTP response.
     /// </remarks>
@@ -82,11 +96,13 @@ public sealed class WorkflowStudioChatController : ControllerBase
         };
         messages.AddRange(request.Messages.Select(m => new LlmMessage(m.Role, m.Content)));
 
+        var complexityHint = _complexityClassifier.Classify(messages);
+
         var llmRequest = new LlmRequest(
-            RunId: Guid.NewGuid(),
+            RunId: null,
             TenantId: _tenantContext.Current.Value,
             NodeId: Guid.NewGuid(),
-            ComplexityHint: "workflow-authoring-chat",
+            ComplexityHint: complexityHint,
             Messages: messages);
 
         var response = await _llmGateway.CompleteAsync(llmRequest, ct).ConfigureAwait(false);

@@ -73,10 +73,10 @@ public sealed class FixedTenantTokenBudgetGuard : ITenantTokenBudgetGuard
     private readonly BudgetStatus _recordStatus;
 
     /// <summary>Every call this guard has recorded, for assertions on what the Gateway reported.</summary>
-    public List<(Guid TenantId, Guid RunId, int PromptTokens, int CompletionTokens)> RecordedCalls { get; } = new();
+    public List<(Guid TenantId, Guid? RunId, int PromptTokens, int CompletionTokens)> RecordedCalls { get; } = new();
 
     /// <summary>Every pre-call check this guard has answered, for assertions on whether the Gateway consulted it.</summary>
-    public List<(Guid TenantId, Guid RunId)> CheckedCalls { get; } = new();
+    public List<(Guid TenantId, Guid? RunId)> CheckedCalls { get; } = new();
 
     /// <summary>Creates the fake, using the same status for both the pre-call check and the post-call record+evaluate (the common case: nothing is exceeded until this test's own scripted outcome, whichever call site produces it).</summary>
     /// <param name="status">The status both <see cref="CheckBudgetAsync"/> and <see cref="RecordAndEvaluateAsync"/> return.</param>
@@ -94,14 +94,14 @@ public sealed class FixedTenantTokenBudgetGuard : ITenantTokenBudgetGuard
     }
 
     /// <inheritdoc/>
-    public Task<BudgetStatus> CheckBudgetAsync(Guid tenantId, Guid runId, long? runTokenBudgetTokens, CancellationToken ct)
+    public Task<BudgetStatus> CheckBudgetAsync(Guid tenantId, Guid? runId, long? runTokenBudgetTokens, CancellationToken ct)
     {
         CheckedCalls.Add((tenantId, runId));
         return Task.FromResult(_checkStatus);
     }
 
     /// <inheritdoc/>
-    public Task<BudgetStatus> RecordAndEvaluateAsync(Guid tenantId, Guid runId, string provider, string model, int promptTokens, int completionTokens, decimal costUsd, long? runTokenBudgetTokens, CancellationToken ct)
+    public Task<BudgetStatus> RecordAndEvaluateAsync(Guid tenantId, Guid? runId, string provider, string model, int promptTokens, int completionTokens, decimal costUsd, long? runTokenBudgetTokens, CancellationToken ct)
     {
         RecordedCalls.Add((tenantId, runId, promptTokens, completionTokens));
         return Task.FromResult(_recordStatus);

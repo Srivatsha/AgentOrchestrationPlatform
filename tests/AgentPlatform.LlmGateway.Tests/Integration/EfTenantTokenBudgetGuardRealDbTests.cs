@@ -120,6 +120,38 @@ public sealed class EfTenantTokenBudgetGuardRealDbTests : IClassFixture<CostLedg
     }
 
     /// <summary>
+    /// Real bug found 2026-10-31 (see 0019_Observability_CostLedgerRunIdNullable.sql's own
+    /// header): Workflow Studio's authoring-time chat has no real workflow run, so its RunId is
+    /// genuinely null - this proves a null RunId writes a real CostLedger row (the FK violation
+    /// this fixes would have thrown before SaveChangesAsync even returned) and that a run-level
+    /// budget ceiling is safely skipped (never evaluated, never exceeded) when there is no run to
+    /// scope it to, even when the caller still supplies one.
+    /// </summary>
+    [Fact]
+    public async Task RecordAndEvaluateAsync_NullRunId_WritesRealNullableCostLedgerRow_RunLevelCheckSkipped()
+    {
+        var guard = BuildRealGuard(DateTimeOffset.UtcNow);
+
+        var status = await guard.RecordAndEvaluateAsync(
+            _fixture.NormalTenantId, runId: null, "anthropic", "claude-sonnet-5-5",
+            promptTokens: 10, completionTokens: 5, costUsd: 0.001m, runTokenBudgetTokens: 1, CancellationToken.None);
+
+        // A run-level ceiling of 1 would normally be exceeded immediately by 15 tokens - Ok here
+        // proves the run-level check was genuinely skipped, not evaluated-and-happened-to-pass.
+        Assert.Equal(BudgetStatus.Ok, status);
+
+        await using var connection = new SqlConnection(CostLedgerIntegrationFixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM observability.CostLedger WHERE TenantId = @TenantId AND RunId IS NULL AND Model = @Model;";
+        command.Parameters.AddWithValue("@TenantId", _fixture.NormalTenantId);
+        command.Parameters.AddWithValue("@Model", "claude-sonnet-5-5");
+        var rowCount = (int)(await command.ExecuteScalarAsync())!;
+
+        Assert.True(rowCount >= 1);
+    }
+
+    /// <summary>
     /// Tenant isolation, proven for real (data-model-specification.md §12's own isolation-testing
     /// requirement, applied to this component's explicit-predicate mechanism instead of the
     /// ambient global filter - see EfTenantTokenBudgetGuard.cs's header for why) - and made

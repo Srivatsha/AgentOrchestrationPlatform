@@ -32,21 +32,27 @@ public interface ITenantTokenBudgetGuard
     /// calls are refused before any cost is incurred, not merely reported after the fact.
     /// </summary>
     /// <param name="tenantId">The tenant to check.</param>
-    /// <param name="runId">The run to check, if a run-level ceiling applies.</param>
+    /// <param name="runId">The run to check, if a run-level ceiling applies. Null when the call has
+    /// no real run (e.g. Workflow Studio's authoring-time chat) - the run-level check is then
+    /// skipped entirely, regardless of <paramref name="runTokenBudgetTokens"/>, since there is no
+    /// run to scope it to.</param>
     /// <param name="runTokenBudgetTokens">The caller-supplied per-run ceiling, or <see langword="null"/> if none is configured for this run.</param>
     /// <param name="ct">Propagates cancellation of the underlying database read.</param>
     /// <returns>
     /// <see cref="BudgetStatus.TenantDailyBudgetExceeded"/> or <see cref="BudgetStatus.RunBudgetExceeded"/>
     /// if prior calls already reached or passed the respective ceiling; otherwise <see cref="BudgetStatus.Ok"/>.
     /// </returns>
-    Task<BudgetStatus> CheckBudgetAsync(Guid tenantId, Guid runId, long? runTokenBudgetTokens, CancellationToken ct);
+    Task<BudgetStatus> CheckBudgetAsync(Guid tenantId, Guid? runId, long? runTokenBudgetTokens, CancellationToken ct);
 
     /// <summary>
     /// Writes one <c>observability.CostLedger</c> row for a completed call, then evaluates the
     /// tenant's and (if supplied) the run's cumulative token usage against their ceilings.
     /// </summary>
     /// <param name="tenantId">The tenant to record and evaluate against.</param>
-    /// <param name="runId">The run this call belongs to.</param>
+    /// <param name="runId">The run this call belongs to, or null when there is no real run (e.g.
+    /// Workflow Studio's authoring-time chat) - the written CostLedger row's own RunId is then
+    /// null too (nullable since 0019_Observability_CostLedgerRunIdNullable.sql), and the
+    /// run-level budget check is skipped.</param>
     /// <param name="provider">The provider that served the call.</param>
     /// <param name="model">The model identifier used.</param>
     /// <param name="promptTokens">Tokens consumed by the prompt.</param>
@@ -64,7 +70,7 @@ public interface ITenantTokenBudgetGuard
     /// </returns>
     Task<BudgetStatus> RecordAndEvaluateAsync(
         Guid tenantId,
-        Guid runId,
+        Guid? runId,
         string provider,
         string model,
         int promptTokens,

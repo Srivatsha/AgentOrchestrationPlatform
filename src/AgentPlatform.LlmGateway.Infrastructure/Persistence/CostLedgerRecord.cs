@@ -16,8 +16,11 @@ public sealed class CostLedgerRecord
     /// <summary>Surrogate primary key.</summary>
     public Guid CostLedgerId { get; set; }
 
-    /// <summary>The run this call was made for. FK to execution.RunHistory(RunId).</summary>
-    public Guid RunId { get; set; }
+    /// <summary>The run this call was made for, or null for a call with no real run (e.g.
+    /// Workflow Studio's authoring-time chat). Nullable FK to execution.RunHistory(RunId) since
+    /// 0019_Observability_CostLedgerRunIdNullable.sql - see that script's own header for the real
+    /// bug (an FK violation) this fixes.</summary>
+    public Guid? RunId { get; set; }
 
     /// <summary>The tenant this call is billed against. FK to tenancy.Tenants(TenantId).</summary>
     public Guid TenantId { get; set; }

@@ -67,6 +67,14 @@ public static class LlmGatewayServiceCollectionExtensions
 
         services.TryAddSingleton(TimeProvider.System);
 
+        // Added 2026-10-31: the real, default IPromptComplexityClassifier - see that interface's
+        // own header for why this exists (a caller whose complexity isn't already fixed by its own
+        // node/call-site type, unlike every other real caller in this codebase). TryAdd, not Add,
+        // so a consuming host can still register its own implementation (e.g. a smarter classifier
+        // later) ahead of this call and have it win - the same swappable-default pattern
+        // TryAddSingleton(TimeProvider.System) just above already establishes in this method.
+        services.TryAddSingleton<IPromptComplexityClassifier, HeuristicPromptComplexityClassifier>();
+
         services.AddScoped<IPromptRedactor, ObservabilityPromptRedactorAdapter>();
         services.AddScoped<ILlmCallTelemetryPublisher, ObservabilityLlmCallTelemetryPublisherAdapter>();
         services.AddScoped<ITenantTokenBudgetGuard, EfTenantTokenBudgetGuard>();

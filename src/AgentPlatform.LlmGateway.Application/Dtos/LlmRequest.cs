@@ -21,8 +21,11 @@ namespace AgentPlatform.LlmGateway.Application.Dtos;
 /// The normalized request every part of the Gateway pipeline (redaction, routing, rate limiting,
 /// the provider call itself, budget enforcement, telemetry) operates on.
 /// </summary>
-/// <param name="RunId">The workflow run this call belongs to. Never re-derived - the caller (Agent
-/// Harness) supplies it from its own ambient run context.</param>
+/// <param name="RunId">The workflow run this call belongs to, or null when there is no real run -
+/// Workflow Studio's authoring-time chat (WorkflowStudioChatController.cs) is the one caller that
+/// passes null today, since a graph being edited has no execution. Never re-derived - the caller
+/// (Agent Harness, for a real execution; Workflow Studio, for authoring-time chat) supplies it from
+/// its own context, honestly, rather than a synthesized Guid standing in for "no run."</param>
 /// <param name="TenantId">The tenant this call is billed and budgeted against.</param>
 /// <param name="NodeId">The workflow graph node that triggered this call, attached to the emitted
 /// telemetry span.</param>
@@ -49,7 +52,7 @@ namespace AgentPlatform.LlmGateway.Application.Dtos;
 /// <param name="Metadata">Free-form key/value pairs a provider adapter or routing policy may read
 /// for provider-specific hints. Never used to carry anything redaction-sensitive.</param>
 public sealed record LlmRequest(
-    Guid RunId,
+    Guid? RunId,
     Guid TenantId,
     Guid NodeId,
     string ComplexityHint,

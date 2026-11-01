@@ -36,12 +36,18 @@ using Microsoft.Extensions.Logging;
 /// </summary>
 public sealed class AnthropicMessagesLlmProviderClient : ILlmProviderClient
 {
-    /// <summary>Per-million-token USD rates for models this adapter knows about, keyed by model id. Unlisted models fall back to <see cref="DefaultInputRatePerMillionTokensUsd"/>/<see cref="DefaultOutputRatePerMillionTokensUsd"/>.</summary>
+    /// <summary>Per-million-token USD rates for models this adapter knows about, keyed by model id. Unlisted models fall back to <see cref="DefaultInputRatePerMillionTokensUsd"/>/<see cref="DefaultOutputRatePerMillionTokensUsd"/>.
+    /// Updated 2026-10-31: keys corrected to the real model ids this environment's LlmRouting
+    /// config actually resolves to (claude-sonnet-5-5/claude-haiku-5-5, not the earlier
+    /// claude-sonnet-5/claude-haiku-5, which no routing table entry has ever pointed at) - a real
+    /// call previously always missed this table and silently fell back to the generic default
+    /// rate for both tiers, which would have understated the real cost difference the whole
+    /// cheap-vs-frontier routing split exists to capture.</summary>
     private static readonly IReadOnlyDictionary<string, (decimal InputPerMillion, decimal OutputPerMillion)> RateCard =
         new Dictionary<string, (decimal, decimal)>
         {
-            ["claude-sonnet-5"] = (3.00m, 15.00m),
-            ["claude-haiku-5"] = (0.80m, 4.00m)
+            ["claude-sonnet-5-5"] = (3.00m, 15.00m),
+            ["claude-haiku-5-5"] = (0.80m, 4.00m)
         };
 
     // SECURITY REVIEW HARDENING (H6): an unlisted model previously fell back to one flat rate
@@ -83,9 +89,18 @@ public sealed class AnthropicMessagesLlmProviderClient : ILlmProviderClient
     /// <exception cref="LlmProviderCallException">Thrown on any HTTP failure, non-success status, or unparseable response - normalizes Anthropic's own failure shape (including 429 rate-limit responses, flagged via IsRateLimitError) into the Gateway's uniform provider-failure type.</exception>
     public async Task<LlmResponse> CompleteAsync(LlmRequest request, CancellationToken ct)
     {
+        // In practice always set: LlmGatewayService.CompleteAsync Step 4 unconditionally binds
+        // Metadata["model"] from the resolved route before this client ever runs - this fallback
+        // only guards a caller that somehow reaches this adapter directly, bypassing the Gateway.
+        // DEFAULT BUMPED 2026-10-31: 1024 was too tight once tested against a real Claude 5 model
+        // for the first time - see this method's own Step 3 comment on extended-thinking content
+        // blocks consuming part of this same token budget before the actual text block even
+        // starts. 4096 leaves real room for both on a "deep-reasoning"-tier call without the
+        // response being cut off mid-thought (stop_reason "max_tokens") before any text block
+        // appears at all.
         var modelId = request.Metadata is not null && request.Metadata.TryGetValue("model", out var requestedModel)
             ? requestedModel
-            : "claude-sonnet-5";
+            : "claude-sonnet-5-5";
 
         var systemPrompt = string.Join("\n", request.Messages.Where(m => m.Role == "system").Select(m => m.Content));
         var conversationMessages = request.Messages
@@ -95,7 +110,7 @@ public sealed class AnthropicMessagesLlmProviderClient : ILlmProviderClient
 
         var anthropicRequest = new AnthropicMessagesRequest(
             Model: modelId,
-            MaxTokens: request.MaxOutputTokens ?? 1024,
+            MaxTokens: request.MaxOutputTokens ?? 4096,
             System: string.IsNullOrEmpty(systemPrompt) ? null : systemPrompt,
             Messages: conversationMessages);
 
@@ -126,7 +141,21 @@ public sealed class AnthropicMessagesLlmProviderClient : ILlmProviderClient
         var body = await response.Content.ReadFromJsonAsync<AnthropicMessagesResponse>(cancellationToken: ct).ConfigureAwait(false)
             ?? throw new LlmProviderCallException(ProviderId, isRateLimitError: false, "Anthropic Messages API response body could not be parsed.");
 
-        var completionText = body.Content?.FirstOrDefault()?.Text ?? string.Empty;
+        // REAL BUG FOUND 2026-10-31, once a real Claude 5 model was reached for the first time:
+        // Anthropic's content array is not always one plain text block. A Claude 5 model returns
+        // a "thinking" block FIRST (type "thinking", field "thinking", no "text" field) followed
+        // by the actual "type":"text" block - confirmed directly against the live API. The
+        // previous Content?.FirstOrDefault()?.Text silently grabbed the thinking block's null Text
+        // field every time, so every real completion from a thinking-capable model came back as an
+        // empty string despite CompletionTokens correctly reflecting real spend - the call
+        // genuinely succeeded and genuinely cost money, but its answer was silently discarded.
+        // Concatenating every "text"-typed block (never a "thinking"/"redacted_thinking"/other
+        // block) is correct for both a thinking-enabled response (skip the thinking block, keep
+        // the text block) and a plain, no-thinking response (exactly one text block, unchanged
+        // behavior from before this fix).
+        var completionText = string.Concat((body.Content ?? Array.Empty<AnthropicContentBlock>())
+            .Where(b => b.Type == "text")
+            .Select(b => b.Text ?? string.Empty));
         var promptTokens = body.Usage?.InputTokens ?? 0;
         var completionTokens = body.Usage?.OutputTokens ?? 0;
 
@@ -155,8 +184,14 @@ public sealed class AnthropicMessagesLlmProviderClient : ILlmProviderClient
         [property: JsonPropertyName("content")] AnthropicContentBlock[]? Content,
         [property: JsonPropertyName("usage")] AnthropicUsage? Usage);
 
-    /// <summary>One block of Anthropic's real "content" array (this adapter only reads text blocks).</summary>
-    private sealed record AnthropicContentBlock([property: JsonPropertyName("text")] string? Text);
+    /// <summary>One block of Anthropic's real "content" array. Known real block types include
+    /// "text" (this adapter's only interest), "thinking"/"redacted_thinking" (extended-thinking
+    /// output, field "thinking" not "text" - deliberately NOT mapped here, so Text stays null and
+    /// such a block is correctly skipped), and "tool_use" (irrelevant until this adapter supports
+    /// tool calling). Only Type and Text are modeled; other block-specific fields are ignored.</summary>
+    private sealed record AnthropicContentBlock(
+        [property: JsonPropertyName("type")] string Type,
+        [property: JsonPropertyName("text")] string? Text);
 
     /// <summary>Anthropic's real token-usage shape.</summary>
     private sealed record AnthropicUsage(

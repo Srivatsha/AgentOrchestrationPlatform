@@ -54,6 +54,31 @@ public sealed class AnthropicMessagesLlmProviderClientTests
         Assert.Equal("anthropic", response.ProviderId);
     }
 
+    /// <summary>
+    /// Real bug found 2026-10-31 against the live API: a Claude 5 model's response content array
+    /// is not always one plain text block - a thinking-enabled model returns a "thinking" block
+    /// (field "thinking", no "text") BEFORE the real "text" block. The previous
+    /// Content?.FirstOrDefault()?.Text silently returned an empty string for every such response
+    /// (grabbing the thinking block's null Text), even though the call succeeded and genuinely
+    /// cost real tokens - this proves the fix: only "text"-typed blocks are read, in order,
+    /// skipping any "thinking"/other block ahead of or after them.
+    /// </summary>
+    [Fact]
+    public async Task CompleteAsync_ThinkingBlockPrecedesTextBlock_OnlyTextBlockContentIsReturned()
+    {
+        const string responseJson = """
+        {"content":[{"type":"thinking","thinking":"Let me consider this..."},{"type":"text","text":"Here is my answer."}],"usage":{"input_tokens":20,"output_tokens":30}}
+        """;
+        var handler = FakeHttpMessageHandler.WithFixedResponse(HttpStatusCode.OK, responseJson);
+        var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://api.anthropic.com") };
+        var client = new AnthropicMessagesLlmProviderClient(httpClient, NullLogger<AnthropicMessagesLlmProviderClient>.Instance);
+
+        var response = await client.CompleteAsync(BuildRequest("hi"), CancellationToken.None);
+
+        Assert.Equal("Here is my answer.", response.CompletionText);
+        Assert.Equal(30, response.CompletionTokens); // the real spend is still recorded even though only the text block's content is surfaced
+    }
+
     /// <summary>Anthropic's Messages API takes system prompts via a top-level "system" field, not inside the "messages" array - proves this adapter maps a "system"-role LlmMessage accordingly.</summary>
     [Fact]
     public async Task CompleteAsync_SystemMessage_IsSentAsTopLevelSystemField_NotInMessagesArray()

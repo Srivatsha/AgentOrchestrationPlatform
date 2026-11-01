@@ -87,7 +87,7 @@ public sealed class EfTenantTokenBudgetGuard : ITenantTokenBudgetGuard
     ///    refused before incurring cost, per component-technical-specification.md §9's own Design
     ///    &amp; Build checklist ("enforced here, not left to after-the-fact billing review").
     /// </remarks>
-    public Task<BudgetStatus> CheckBudgetAsync(Guid tenantId, Guid runId, long? runTokenBudgetTokens, CancellationToken ct) =>
+    public Task<BudgetStatus> CheckBudgetAsync(Guid tenantId, Guid? runId, long? runTokenBudgetTokens, CancellationToken ct) =>
         EvaluateAsync(tenantId, runId, runTokenBudgetTokens, ct);
 
     /// <inheritdoc/>
@@ -103,7 +103,7 @@ public sealed class EfTenantTokenBudgetGuard : ITenantTokenBudgetGuard
     /// </remarks>
     public async Task<BudgetStatus> RecordAndEvaluateAsync(
         Guid tenantId,
-        Guid runId,
+        Guid? runId,
         string provider,
         string model,
         int promptTokens,
@@ -136,7 +136,9 @@ public sealed class EfTenantTokenBudgetGuard : ITenantTokenBudgetGuard
     /// <see cref="RecordAndEvaluateAsync"/> (write, then evaluate the now-updated sums).
     /// </summary>
     /// <param name="tenantId">The tenant to evaluate.</param>
-    /// <param name="runId">The run to evaluate, if a run-level ceiling applies.</param>
+    /// <param name="runId">The run to evaluate, if a run-level ceiling applies. Null when the call
+    /// has no real run - the run-level check is then always skipped, regardless of
+    /// <paramref name="runTokenBudgetTokens"/>.</param>
     /// <param name="runTokenBudgetTokens">The caller-supplied per-run ceiling, or <see langword="null"/>.</param>
     /// <param name="ct">Propagates cancellation.</param>
     /// <returns>The resolved <see cref="BudgetStatus"/>.</returns>
@@ -146,16 +148,17 @@ public sealed class EfTenantTokenBudgetGuard : ITenantTokenBudgetGuard
     ///    date, filtered explicitly by TenantId (see this file's header for why no global filter
     ///    is used), and ask the real ITenantQuotaService whether that sum is still within
     ///    tenancy.TenantQuotas.MaxTokensPerDay.
-    /// 2. If a per-run budget was supplied, separately sum this run's own tokens, filtered by BOTH
-    ///    TenantId AND RunId together (see this file's header, security review finding B4 - never
-    ///    RunId alone) and compare directly against it - no shared service exists for a per-run
-    ///    ceiling since no such column exists in the schema (see LlmRequest.RunTokenBudgetTokens's
-    ///    own doc comment).
+    /// 2. If a per-run budget was supplied AND a real run id is present, separately sum this run's
+    ///    own tokens, filtered by BOTH TenantId AND RunId together (see this file's header,
+    ///    security review finding B4 - never RunId alone) and compare directly against it - no
+    ///    shared service exists for a per-run ceiling since no such column exists in the schema
+    ///    (see LlmRequest.RunTokenBudgetTokens's own doc comment). Skipped entirely when runId is
+    ///    null (no run to scope a run-level ceiling to).
     /// 3. Return TenantDailyBudgetExceeded if the tenant check failed, else RunBudgetExceeded if
     ///    the run check failed, else Ok - tenant is checked first since a request that already
     ///    ignores tenant-level limits is the more severe condition to surface.
     /// </remarks>
-    private async Task<BudgetStatus> EvaluateAsync(Guid tenantId, Guid runId, long? runTokenBudgetTokens, CancellationToken ct)
+    private async Task<BudgetStatus> EvaluateAsync(Guid tenantId, Guid? runId, long? runTokenBudgetTokens, CancellationToken ct)
     {
         var todayStart = _timeProvider.GetUtcNow().UtcDateTime.Date;
         var tokensConsumedToday = await _dbContext.CostLedgers
@@ -170,10 +173,10 @@ public sealed class EfTenantTokenBudgetGuard : ITenantTokenBudgetGuard
             return BudgetStatus.TenantDailyBudgetExceeded;
         }
 
-        if (runTokenBudgetTokens is { } runBudget)
+        if (runTokenBudgetTokens is { } runBudget && runId is { } realRunId)
         {
             var tokensConsumedThisRun = await _dbContext.CostLedgers
-                .Where(r => r.TenantId == tenantId && r.RunId == runId)
+                .Where(r => r.TenantId == tenantId && r.RunId == realRunId)
                 .SumAsync(r => (long)r.PromptTokens + r.CompletionTokens, ct)
                 .ConfigureAwait(false);
 
