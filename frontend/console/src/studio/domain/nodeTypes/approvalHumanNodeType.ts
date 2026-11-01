@@ -15,8 +15,14 @@ import { validateAgainstSchema } from './schemaValidation';
 export const APPROVAL_HUMAN_TYPE_ID = 'approval.human';
 
 const schema: JsonSchema = {
-  AssigneeRule: { type: 'string', title: 'Assignee rule', required: true, description: 'e.g. "role:Approver" - who the real Approvals service routes this task to.' },
-  SlaWindowMinutes: { type: 'number', title: 'SLA window (minutes)', required: true, description: 'The deadline shown to the approver and surfaced on the run timeline - never buried, per this chunk\'s own AX requirement.' },
+  AssigneeRule: { type: 'string', title: 'Assignee rule', required: true, role: 'config', description: 'e.g. "role:Approver" - who the real Approvals service routes this task to.' },
+  SlaWindowMinutes: { type: 'number', title: 'SLA window (minutes)', required: true, role: 'config', description: 'The deadline shown to the approver and surfaced on the run timeline - never buried, per this chunk\'s own AX requirement.' },
+};
+
+/** What a Human Approval node produces once resolved - authoring-time documentation only, see getOutputSchema's own doc comment on INodeTypeDefinition. */
+const outputSchema: JsonSchema = {
+  Decision: { type: 'enum', title: 'Decision', role: 'output', enumValues: ['Approved', 'Rejected'] },
+  Comment: { type: 'string', title: 'Approver comment', role: 'output' },
 };
 
 /** The "approval.human" node type definition. */
@@ -27,6 +33,8 @@ export const approvalHumanNodeType: INodeTypeDefinition = {
   subLabel: 'HITL wait — pauses the run',
   /** Exposes this type's fixed property schema (AssigneeRule/SlaWindowMinutes) to the property editor and schema validation. */
   getPropertySchema: () => schema,
+  /** Exposes the Decision/Comment this node type produces once resolved - see this method's own doc comment on INodeTypeDefinition for why this is authoring-time-only. */
+  getOutputSchema: () => outputSchema,
   /**
    * Validates a Human Approval node's properties and its two structural rules.
    *

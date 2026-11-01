@@ -11,7 +11,9 @@ import type { INodeTypeDefinition, JsonSchema } from './INodeTypeDefinition';
 export const TERMINAL_TYPE_ID = 'terminal';
 
 const schema: JsonSchema = {
-  Outcome: { type: 'enum', title: 'Outcome', default: 'Succeeded', enumValues: ['Succeeded', 'Failed'] },
+  // Tagged 'config' - an authored, fixed choice (not per-run data and not something this node
+  // produces as output - a terminal ends the run, it doesn't hand anything to a downstream node).
+  Outcome: { type: 'enum', title: 'Outcome', default: 'Succeeded', role: 'config', enumValues: ['Succeeded', 'Failed'] },
 };
 
 /** The "terminal" node type definition. */

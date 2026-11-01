@@ -19,21 +19,82 @@ export interface NodePropertyEditorProps {
   readonly onDelete: () => void;
 }
 
+/** One schema field + its key, as iterated by renderField/renderFieldGroup below. */
+type SchemaEntry = readonly [string, ReturnType<INodeTypeDefinition['getPropertySchema']>[string]];
+
 /**
- * Renders one labeled input per schema field, plus the display-name field and the node-level
- * actions (set as start / delete).
+ * Renders one editable field (label + enum `<select>` or plain `<input>`, wired to the node's
+ * current properties value) - factored out so the Input and Config sections below share identical
+ * rendering, differing only in which properties they're handed.
+ */
+function renderEditableField(
+  [key, field]: SchemaEntry,
+  node: GraphNode,
+  onPropertyChange: (key: string, value: string) => void,
+) {
+  const inputId = `prop-${node.nodeId}-${key}`;
+  const currentValue = node.properties[key] ?? field.default ?? '';
+  return (
+    <div key={key} className="flex flex-col gap-1">
+      <label htmlFor={inputId} className="text-xs text-ink-soft">
+        {field.title}
+        {field.required && <span className="text-danger"> *</span>}
+      </label>
+      {field.type === 'enum' ? (
+        <select
+          id={inputId}
+          value={currentValue}
+          onChange={(e: ChangeEvent<HTMLSelectElement>) => onPropertyChange(key, e.target.value)}
+          className="border border-border rounded-sm px-2 py-1 text-sm bg-surface text-ink"
+        >
+          <option value="">— choose —</option>
+          {(field.enumValues ?? []).map((value) => (
+            <option key={value} value={value}>
+              {value}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <input
+          id={inputId}
+          type={field.type === 'number' ? 'number' : 'text'}
+          value={currentValue}
+          onChange={(e: ChangeEvent<HTMLInputElement>) => onPropertyChange(key, e.target.value)}
+          className="border border-border rounded-sm px-2 py-1 text-sm bg-surface text-ink"
+        />
+      )}
+      {field.description && <p className="text-xs text-ink-muted">{field.description}</p>}
+    </div>
+  );
+}
+
+/**
+ * Renders one labeled input per schema field, grouped into "Input"/"Config" subsections by each
+ * field's declared `role` (see INodeTypeDefinition.ts's own doc comment on why every property
+ * must declare one), plus a read-only "Output" section listing what the node type produces (when
+ * it declares `getOutputSchema()`), plus the display-name field and the node-level actions (set
+ * as start / delete).
  *
  * Steps:
  * 1. Render the display name as a plain text field - it is not part of any node type's own schema
  *    (every node type shares it), so it is handled once here rather than duplicated per schema.
- * 2. For each schema field, render a `<select>` for "enum" fields (populated from enumValues - for
- *    toolkit.http's ConnectorType this is the real catalog) and a plain `<input>` otherwise,
- *    wired to the node's current properties value, falling back to the schema's own default.
- * 3. Every input carries a real, associated `<label>` (via htmlFor/id) - no icon-only or
+ * 2. Split getPropertySchema()'s entries by `role` into "input" and "config" groups, and render
+ *    each under its own subheading - this is purely a display grouping, not a change to how a
+ *    field is validated or saved, so both groups still call the same onPropertyChange.
+ * 3. If the node type defines `getOutputSchema()`, render its fields read-only (name + type only,
+ *    no input control) below the editable sections - these aren't user-settable, they describe
+ *    what the node hands back once a real execution engine exists (see getOutputSchema's own doc
+ *    comment on INodeTypeDefinition for why nothing wires this today).
+ * 4. Every input carries a real, associated `<label>` (via htmlFor/id) - no icon-only or
  *    unlabeled control, per this chunk's accessibility bar.
  */
 export function NodePropertyEditor({ node, definition, isStart, onPropertyChange, onDisplayNameChange, onSetAsStart, onDelete }: NodePropertyEditorProps) {
   const schema = definition?.getPropertySchema() ?? {};
+  const outputSchema = definition?.getOutputSchema?.();
+  const entries = Object.entries(schema);
+  const inputFields = entries.filter(([, field]) => field.role === 'input');
+  const configFields = entries.filter(([, field]) => field.role === 'config');
+  const outputEntries = outputSchema ? Object.entries(outputSchema) : [];
 
   return (
     <div className="flex flex-col gap-3 p-3" data-testid="node-property-editor">
@@ -50,42 +111,32 @@ export function NodePropertyEditor({ node, definition, isStart, onPropertyChange
         />
       </div>
 
-      {Object.entries(schema).map(([key, field]) => {
-        const inputId = `prop-${node.nodeId}-${key}`;
-        const currentValue = node.properties[key] ?? field.default ?? '';
-        return (
-          <div key={key} className="flex flex-col gap-1">
-            <label htmlFor={inputId} className="text-xs text-ink-soft">
-              {field.title}
-              {field.required && <span className="text-danger"> *</span>}
-            </label>
-            {field.type === 'enum' ? (
-              <select
-                id={inputId}
-                value={currentValue}
-                onChange={(e: ChangeEvent<HTMLSelectElement>) => onPropertyChange(key, e.target.value)}
-                className="border border-border rounded-sm px-2 py-1 text-sm bg-surface text-ink"
-              >
-                <option value="">— choose —</option>
-                {(field.enumValues ?? []).map((value) => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input
-                id={inputId}
-                type={field.type === 'number' ? 'number' : 'text'}
-                value={currentValue}
-                onChange={(e: ChangeEvent<HTMLInputElement>) => onPropertyChange(key, e.target.value)}
-                className="border border-border rounded-sm px-2 py-1 text-sm bg-surface text-ink"
-              />
-            )}
-            {field.description && <p className="text-xs text-ink-muted">{field.description}</p>}
-          </div>
-        );
-      })}
+      {inputFields.length > 0 && (
+        <div className="flex flex-col gap-3" data-testid="node-property-input-section">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Input</h3>
+          {inputFields.map((entry) => renderEditableField(entry, node, onPropertyChange))}
+        </div>
+      )}
+
+      {configFields.length > 0 && (
+        <div className="flex flex-col gap-3" data-testid="node-property-config-section">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Config</h3>
+          {configFields.map((entry) => renderEditableField(entry, node, onPropertyChange))}
+        </div>
+      )}
+
+      {outputEntries.length > 0 && (
+        <div className="flex flex-col gap-2 pt-2 border-t border-line" data-testid="node-property-output-section">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Output</h3>
+          <p className="text-xs text-ink-muted">What this node produces when it runs (read-only - not user-settable).</p>
+          {outputEntries.map(([key, field]) => (
+            <div key={key} className="flex items-baseline justify-between gap-2 text-sm">
+              <span className="text-ink">{field.title}</span>
+              <span className="text-xs text-ink-soft">{field.type}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="flex gap-2 pt-2 border-t border-line">
         <button

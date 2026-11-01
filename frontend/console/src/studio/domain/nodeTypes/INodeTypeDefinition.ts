@@ -23,6 +23,20 @@ export interface JsonSchemaProperty {
   readonly enumValues?: readonly string[];
   /** Short help text shown under the field in PropertyEditor. */
   readonly description?: string;
+  /**
+   * Declares what this property IS, for getPropertySchema() fields:
+   * - 'input' -- per-run data the node acts on (e.g. toolkit.http's Url/Body), the kind of value a
+   *   real execution engine would eventually wire from an upstream node's declared output.
+   * - 'config' -- authored once, fixed for every run of this node (e.g. an HTTP Method, an SLA
+   *   window) -- never sourced from another node.
+   * A field returned from getOutputSchema() instead uses 'output' -- the role is moot there (an
+   * output field is never user-editable), but every JsonSchemaProperty must declare SOME role so a
+   * reviewer can see each property's classification was a deliberate choice, never an omission.
+   * This is authoring-time documentation only: no execution engine reads this field today (the
+   * Tier 2.5 Agent Runner/Executor is out of scope here) -- it exists purely so Studio's property
+   * editor and the AI Assist chat can discover and explain/configure a node type's shape.
+   */
+  readonly role: 'input' | 'config' | 'output';
 }
 
 /** A node type's full property schema: one entry per property key. */
@@ -47,6 +61,14 @@ export interface INodeTypeDefinition {
 
   /** JSON Schema used to render and validate the node's property editor. */
   getPropertySchema(): JsonSchema;
+
+  /**
+   * Describes what this node type produces when it runs, for authoring-time documentation only -
+   * no execution engine currently consumes this (see this method's own call sites: PropertyEditor's
+   * read-only "Output" section and the AI chat's node-type description). Omit entirely (undefined)
+   * for a node type that produces nothing a downstream node could reference (e.g. a pure router).
+   */
+  getOutputSchema?(): JsonSchema;
 
   /**
    * Validates one node instance beyond generic schema validation.

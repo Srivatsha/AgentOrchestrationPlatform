@@ -18,8 +18,14 @@ const schema: JsonSchema = {
     type: 'string',
     title: 'System instructions',
     required: true,
-    description: 'The prompt the real Agent Harness + LLM Gateway executes for this turn.',
+    role: 'config',
+    description: 'The prompt the real Agent Harness + LLM Gateway executes for this turn - authored once at design time, not per-run data, so it is config rather than input.',
   },
+};
+
+/** What a harness.turn node produces when it runs - authoring-time documentation only, see getOutputSchema's own doc comment on INodeTypeDefinition. */
+const outputSchema: JsonSchema = {
+  Reply: { type: 'string', title: 'Model reply', role: 'output' },
 };
 
 /** The "harness.turn" node type definition - a fixed schema, so it needs no catalog/parameters unlike toolkit.http. */
@@ -30,6 +36,8 @@ export const harnessTurnNodeType: INodeTypeDefinition = {
   subLabel: 'Agent Harness reasoning step',
   /** Exposes this type's fixed property schema (just SystemInstructions) to the property editor and schema validation. */
   getPropertySchema: () => schema,
+  /** Exposes the Reply this node type produces - see this method's own doc comment on INodeTypeDefinition for why this is authoring-time-only. */
+  getOutputSchema: () => outputSchema,
   /** Delegates entirely to schemaValidation.ts's generic property-schema check - a harness.turn node has no graph-shape constraint of its own (unlike a decision's outgoing-edge rule or a terminal's no-outgoing-edge rule): it is an ordinary mid-graph action step, so a populated SystemInstructions field is the only thing that makes it valid. */
   validate(node: GraphNode, _graph: WorkflowGraph): ValidationIssue[] {
     return validateAgainstSchema(node, schema, HARNESS_TURN_TYPE_ID);

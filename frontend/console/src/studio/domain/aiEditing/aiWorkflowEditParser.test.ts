@@ -5,17 +5,22 @@
 // network - a fake two-entry NodeTypeRegistry stands in for the real connector-catalog-backed one.
 
 import { describe, expect, it } from 'vitest';
-import type { INodeTypeDefinition } from '../nodeTypes/INodeTypeDefinition';
+import type { INodeTypeDefinition, JsonSchema } from '../nodeTypes/INodeTypeDefinition';
 import type { NodeTypeRegistry } from '../nodeTypes/registry';
 import type { WorkflowGraph } from '../types';
 import { describeNodeTypesForPrompt, parseAiWorkflowEditBlock } from './aiWorkflowEditParser';
 
-function fakeNodeType(typeId: string, category: INodeTypeDefinition['category'] = 'action'): INodeTypeDefinition {
+function fakeNodeType(
+  typeId: string,
+  category: INodeTypeDefinition['category'] = 'action',
+  options?: { readonly propertySchema?: JsonSchema; readonly outputSchema?: JsonSchema },
+): INodeTypeDefinition {
   return {
     typeId,
     category,
     displayName: typeId,
-    getPropertySchema: () => ({}),
+    getPropertySchema: () => options?.propertySchema ?? {},
+    getOutputSchema: options?.outputSchema ? () => options.outputSchema as JsonSchema : undefined,
     validate: () => [],
   };
 }
@@ -170,5 +175,46 @@ describe('describeNodeTypesForPrompt', () => {
     const description = describeNodeTypesForPrompt(nodeTypes);
     expect(description).toContain('"decision"');
     expect(description).toContain('"toolkit.http"');
+  });
+
+  it('splits a node type\'s properties into inputs/config sections by their declared role, and appends an outputs section when getOutputSchema is defined', () => {
+    const registryWithRoles: NodeTypeRegistry = new Map([
+      [
+        'toolkit.http',
+        fakeNodeType('toolkit.http', 'action', {
+          propertySchema: {
+            Url: { type: 'string', title: 'URL', required: true, role: 'input' },
+            Method: { type: 'enum', title: 'Method', role: 'config', enumValues: ['GET', 'POST'] },
+          },
+          outputSchema: {
+            StatusCode: { type: 'number', title: 'Status code', role: 'output' },
+          },
+        }),
+      ],
+    ]);
+
+    const description = describeNodeTypesForPrompt(registryWithRoles);
+
+    expect(description).toContain('inputs: Url (required): string');
+    expect(description).toContain('config: Method: enum one of [GET, POST]');
+    expect(description).toContain('outputs: StatusCode: number');
+  });
+
+  it('omits an outputs section entirely for a node type with no getOutputSchema (e.g. a pure router like decision)', () => {
+    const registryNoOutput: NodeTypeRegistry = new Map([
+      [
+        'decision',
+        fakeNodeType('decision', 'decision', {
+          propertySchema: {
+            Field: { type: 'string', title: 'Field', required: true, role: 'input' },
+          },
+        }),
+      ],
+    ]);
+
+    const description = describeNodeTypesForPrompt(registryNoOutput);
+
+    expect(description).toContain('inputs: Field (required): string');
+    expect(description).not.toContain('outputs:');
   });
 });

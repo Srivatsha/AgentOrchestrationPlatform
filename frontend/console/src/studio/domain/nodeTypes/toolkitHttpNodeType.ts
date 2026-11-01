@@ -30,17 +30,24 @@ export const TOOLKIT_HTTP_TYPE_ID = 'toolkit.http';
  */
 export function buildToolkitHttpNodeType(catalogConnectorTypes: readonly string[]): INodeTypeDefinition {
   const schema: JsonSchema = {
-    Url: { type: 'string', title: 'URL', required: true, description: 'Absolute target URL, checked against the outbound allowlist by the real connector.' },
-    Method: { type: 'enum', title: 'HTTP Method', default: 'GET', enumValues: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
-    Body: { type: 'string', title: 'Request body (optional)' },
+    Url: { type: 'string', title: 'URL', required: true, role: 'input', description: 'Absolute target URL, checked against the outbound allowlist by the real connector.' },
+    Body: { type: 'string', title: 'Request body (optional)', role: 'input' },
+    Method: { type: 'enum', title: 'HTTP Method', default: 'GET', role: 'config', enumValues: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
     ConnectorType: {
       type: 'enum',
       title: 'Connector',
       default: 'HttpApi',
+      role: 'config',
       enumValues: catalogConnectorTypes,
       description: 'Which real Agent Toolkit connector handles this call - populated from the real connector catalog.',
     },
-    ScopeName: { type: 'string', title: 'Credential scope', default: 'invoke' },
+    ScopeName: { type: 'string', title: 'Credential scope', default: 'invoke', role: 'config' },
+  };
+
+  /** What a toolkit.http node produces when it runs - authoring-time documentation only, see getOutputSchema's own doc comment on INodeTypeDefinition. */
+  const outputSchema: JsonSchema = {
+    StatusCode: { type: 'number', title: 'Status code', role: 'output' },
+    Body: { type: 'string', title: 'Response body', role: 'output' },
   };
 
   return {
@@ -50,6 +57,8 @@ export function buildToolkitHttpNodeType(catalogConnectorTypes: readonly string[
     subLabel: 'Agent Toolkit connector call',
     /** Exposes this type's fixed property schema (Url/Method/Body/ConnectorType/ScopeName, with ConnectorType's enum seeded from the real catalog above) to the property editor and schema validation. */
     getPropertySchema: () => schema,
+    /** Exposes the StatusCode/Body this node type produces - see this method's own doc comment on INodeTypeDefinition for why this is authoring-time-only. */
+    getOutputSchema: () => outputSchema,
     /** Delegates entirely to schemaValidation.ts's generic property-schema check - a toolkit.http node has no graph-shape constraint of its own (unlike a decision's outgoing-edge rule or a terminal's no-outgoing-edge rule): any URL/method/connector combination is equally valid regardless of where the node sits in the graph. */
     validate(node: GraphNode, _graph: WorkflowGraph): ValidationIssue[] {
       return validateAgainstSchema(node, schema, TOOLKIT_HTTP_TYPE_ID);

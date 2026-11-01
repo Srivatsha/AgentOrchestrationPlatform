@@ -15,17 +15,19 @@ import { validateAgainstSchema } from './schemaValidation';
 export const DECISION_TYPE_ID = 'decision';
 
 const schema: JsonSchema = {
-  Field: { type: 'string', title: 'Field', required: true, description: 'The output field this decision inspects.' },
+  Field: { type: 'string', title: 'Field', required: true, role: 'input', description: 'The output field this decision inspects.' },
   Operator: {
     type: 'enum',
     title: 'Operator',
     required: true,
+    role: 'config',
     enumValues: ['Equals', 'NotEquals', 'GreaterThan', 'GreaterThanOrEqual', 'LessThan', 'LessThanOrEqual'],
   },
-  ExpectedValue: { type: 'string', title: 'Expected value', required: true },
+  ExpectedValue: { type: 'string', title: 'Expected value', required: true, role: 'config' },
   [MAX_ITERATIONS_PROPERTY_KEY]: {
     type: 'number',
     title: 'Max iterations (optional)',
+    role: 'config',
     description: 'If this decision guards a loop, an explicit cap on how many times the loop may re-enter before validation requires a non-Always escape edge instead.',
   },
 };

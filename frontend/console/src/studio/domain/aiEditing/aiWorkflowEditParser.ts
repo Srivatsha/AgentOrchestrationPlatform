@@ -226,19 +226,47 @@ export function parseAiWorkflowEditBlock(replyText: string, graph: WorkflowGraph
   return { kind: 'applicable', actions, summary };
 }
 
-/** Builds the compact "available node types" description the system prompt embeds, generated live from the registry (never hardcoded - see registry.ts's own OCP note: a new node type needs no change here). */
+/** Renders one JsonSchemaProperty as "Key (required): type one of [...]" for describeNodeTypesForPrompt's own per-role groupings below. */
+function describeField(key: string, prop: { readonly required?: boolean; readonly type: string; readonly enumValues?: readonly string[] }): string {
+  return `${key}${prop.required ? ' (required)' : ''}: ${prop.type}${prop.enumValues ? ` one of [${prop.enumValues.join(', ')}]` : ''}`;
+}
+
+/**
+ * Builds the compact "available node types" description the system prompt embeds, generated live
+ * from the registry (never hardcoded - see registry.ts's own OCP note: a new node type needs no
+ * change here).
+ *
+ * Steps:
+ * 1. For each registered node type, split its getPropertySchema() entries by their declared
+ *    `role` into "inputs" (per-run data the node acts on) and "config" (fixed, authored-once
+ *    settings) - the whole point of tagging `role` on every property (see
+ *    INodeTypeDefinition.ts's own doc comment) is so the model can tell an author which fields
+ *    it should treat as this node's data contract versus its fixed configuration.
+ * 2. If the node type declares `getOutputSchema()`, append an "outputs" section describing what
+ *    it produces - authoring-time documentation only (see getOutputSchema's own doc comment); no
+ *    execution engine wires these to anything today, but naming them lets the model explain to
+ *    the author what a node will hand back once a real engine exists.
+ * 3. Join every node type's one-line description, one per line, so the whole catalog fits
+ *    compactly in the system prompt.
+ */
 export function describeNodeTypesForPrompt(nodeTypes: NodeTypeRegistry): string {
   return Array.from(nodeTypes.values())
     .map((def) => {
       const schema = def.getPropertySchema();
-      const propEntries = Object.entries(schema);
-      const props =
-        propEntries.length === 0
-          ? 'no properties'
-          : propEntries
-              .map(([key, prop]) => `${key}${prop.required ? ' (required)' : ''}: ${prop.type}${prop.enumValues ? ` one of [${prop.enumValues.join(', ')}]` : ''}`)
-              .join('; ');
-      return `- "${def.typeId}" (${def.category}) "${def.displayName}" - properties: ${props}`;
+      const entries = Object.entries(schema);
+      const inputEntries = entries.filter(([, prop]) => prop.role === 'input');
+      const configEntries = entries.filter(([, prop]) => prop.role === 'config');
+
+      const inputsPart = inputEntries.length > 0 ? `inputs: ${inputEntries.map(([key, prop]) => describeField(key, prop)).join('; ')}` : null;
+      const configPart = configEntries.length > 0 ? `config: ${configEntries.map(([key, prop]) => describeField(key, prop)).join('; ')}` : null;
+      const sections = [inputsPart, configPart].filter((s): s is string => s !== null);
+      const propsDescription = sections.length > 0 ? sections.join(' — ') : 'no properties';
+
+      const outputSchema = def.getOutputSchema?.();
+      const outputEntries = outputSchema ? Object.entries(outputSchema) : [];
+      const outputsPart = outputEntries.length > 0 ? ` — outputs: ${outputEntries.map(([key, prop]) => describeField(key, prop)).join('; ')}` : '';
+
+      return `- "${def.typeId}" (${def.category}) "${def.displayName}" - ${propsDescription}${outputsPart}`;
     })
     .join('\n');
 }
