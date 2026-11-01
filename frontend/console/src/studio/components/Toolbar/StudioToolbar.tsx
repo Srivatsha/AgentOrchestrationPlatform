@@ -12,6 +12,23 @@ export type PublishUiState =
   | { readonly kind: 'succeeded'; readonly workflowVersionId: string }
   | { readonly kind: 'failed'; readonly message: string };
 
+/**
+ * Autosave's own status, separate from {@link PublishUiState}: an explicit Publish click and the
+ * page's background autosave loop both call the same IWorkflowPublishClient.saveDraft, but they
+ * are reported to the author separately so a background autosave's "Draft saved" never gets
+ * confused with - or overwrites the visibility of - feedback from an action the author just took.
+ */
+export type AutosaveStatus =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'pending' }
+  | { readonly kind: 'saving' }
+  | { readonly kind: 'saved' }
+  | { readonly kind: 'failed'; readonly message: string }
+  /** The graph currently has a structural issue (e.g. a disconnected node) the real Workflow
+   * Registry would reject even as a draft - autosave is paused, not failing, until it's fixed. See
+   * WorkflowStudioPage.tsx's STRUCTURAL_VALIDATION_CODES for exactly which issues trigger this. */
+  | { readonly kind: 'blocked' };
+
 /** Props for the toolbar. */
 export interface StudioToolbarProps {
   readonly canUndo: boolean;
@@ -28,6 +45,10 @@ export interface StudioToolbarProps {
    * current graph's real JSON wire shape. */
   readonly configDrawerOpen: boolean;
   readonly onToggleConfigDrawer: () => void;
+  /** Added 2026-11-01, per the user's own feedback that a workflow should autosave as a draft
+   * rather than requiring an explicit click every time: the background autosave loop's own status,
+   * rendered separately from publishState so the two never read as the same event. */
+  readonly autosaveStatus: AutosaveStatus;
 }
 
 /**
@@ -54,6 +75,7 @@ export function StudioToolbar({
   onLoadSample,
   configDrawerOpen,
   onToggleConfigDrawer,
+  autosaveStatus,
 }: StudioToolbarProps) {
   const publishDisabled = blockingIssueCount > 0 || publishState.kind === 'publishing';
   const publishTitle =
@@ -97,6 +119,22 @@ export function StudioToolbar({
       </button>
 
       <div className="flex-1" />
+
+      <span role="status" className="text-xs text-ink-muted min-w-[6rem] flex items-center gap-1">
+        {autosaveStatus.kind === 'pending' && 'Draft edited…'}
+        {autosaveStatus.kind === 'saving' && 'Saving draft…'}
+        {autosaveStatus.kind === 'saved' && '✓ Draft saved'}
+        {autosaveStatus.kind === 'blocked' && (
+          <span className="text-warning" title="Fix the connectivity issue below to resume autosaving.">
+            Not autosaved - fix errors
+          </span>
+        )}
+        {autosaveStatus.kind === 'failed' && (
+          <span className="text-danger" title={autosaveStatus.message}>
+            Autosave failed
+          </span>
+        )}
+      </span>
 
       <button
         type="button"

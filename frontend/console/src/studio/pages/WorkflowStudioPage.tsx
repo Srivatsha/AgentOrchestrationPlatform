@@ -31,7 +31,7 @@
 // (workflowDefinitionClient.ts's own header explains why this previously did not exist at all -
 // SaveDraftAsync was write-only).
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useSelectedProject } from '../../projects/ProjectContext';
 import { IconPlus, IconSparkles } from '../../components/icons';
@@ -48,7 +48,7 @@ import { NodePropertyEditor } from '../components/PropertyEditor/NodePropertyEdi
 import { NodePalette } from '../components/Palette/NodePalette';
 import { StudioResourcesPanel } from '../components/ResourcesPanel/StudioResourcesPanel';
 import { SimulationPanel } from '../components/SimulationPanel/SimulationPanel';
-import { StudioToolbar, type PublishUiState } from '../components/Toolbar/StudioToolbar';
+import { StudioToolbar, type AutosaveStatus, type PublishUiState } from '../components/Toolbar/StudioToolbar';
 import { ValidationPanel } from '../components/ValidationPanel/ValidationPanel';
 import { WorkflowStudioChatPanel } from '../components/ChatPanel/WorkflowStudioChatPanel';
 import { useConnectorCatalog } from '../state/useConnectorCatalog';
@@ -59,6 +59,31 @@ import { HttpWorkflowPublishClient } from '../api/publishClient';
 import { HttpWorkflowStudioChatClient } from '../api/workflowStudioChatClient';
 import { HttpWorkflowDefinitionClient } from '../api/workflowDefinitionClient';
 import { useAuth } from '../../auth/AuthContext';
+
+/** How long to wait after the last graph change before autosaving - long enough that a burst of
+ * edits (e.g. an AI-applied batch immediately followed by a property tweak) coalesces into one
+ * save, short enough that closing the tab a few seconds later still has a real draft behind it. */
+const AUTOSAVE_DEBOUNCE_MS = 1500;
+
+/**
+ * Added 2026-11-01: the exact subset of GraphValidator's own 'blocking' issue codes that mirror
+ * what the real Workflow Registry's own WorkflowGraphDocument constructor rejects at save time -
+ * confirmed by reading that type's own doc comment and code (empty graph, bad start node id, a
+ * dangling edge, or a node unreachable from start - structural soundness only). Every OTHER
+ * blocking code (a missing required property, a decision with no outgoing edge, etc.) is a
+ * node-type-schema completeness concern the Registry doesn't even model - it stores an opaque
+ * graph document and only validates structure, never a specific node type's property schema.
+ *
+ * This distinction is why autosave is gated on THIS narrower set rather than on blockingIssueCount
+ * as a whole the way the explicit Publish button is: gating on every blocking issue would mean
+ * autosave almost never fires during ordinary mid-authoring (a freshly added node is blocking -
+ * MISSING_REQUIRED_PROPERTY - until its fields are filled in, which is precisely the in-progress
+ * state a draft is supposed to tolerate), while never gating at all means autosave attempts a save
+ * the Registry will hard-reject with a 422 - discovered live by Playwright-verifying this feature
+ * against a deliberately disconnected node (Studio's own "Add disconnected node" flow, an
+ * intentionally-supported mid-authoring state).
+ */
+const STRUCTURAL_VALIDATION_CODES: ReadonlySet<string> = new Set(['NO_START_NODE', 'DANGLING_EDGE', 'UNREACHABLE_NODE']);
 
 /** The initial, trivially-valid graph a fresh Studio session starts from: a single, reachable terminal node. */
 const EMPTY_GRAPH: WorkflowGraph = {
@@ -102,8 +127,19 @@ export function WorkflowStudioPage() {
   const [pendingSourceNodeId, setPendingSourceNodeId] = useState<string | null>(null);
   const [simulationResult, setSimulationResult] = useState<SimulationResult | null>(null);
   const [publishState, setPublishState] = useState<PublishUiState>({ kind: 'idle' });
+  const [autosaveStatus, setAutosaveStatus] = useState<AutosaveStatus>({ kind: 'idle' });
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
   const [configDrawerOpen, setConfigDrawerOpen] = useState(false);
+
+  // Tracks the JSON of whatever was last successfully saved (by either an explicit Publish click
+  // or the autosave loop below), so a graph that hasn't actually changed since then - most notably
+  // right after loading a workflow's own just-saved draft - never triggers a redundant save. A ref,
+  // not state: reading/writing it must never itself cause a render.
+  const lastSavedGraphJsonRef = useRef<string | null>(null);
+  // Serializes every real save (explicit or auto) through one flag, so an autosave firing mid-way
+  // through an explicit Publish (or vice versa) waits rather than racing it into two concurrent
+  // POSTs for the same workflow.
+  const isSavingRef = useRef(false);
 
   const nodeTypes = catalog.status === 'loading' ? undefined : catalog.registry;
 
@@ -114,6 +150,12 @@ export function WorkflowStudioPage() {
   const blockingIssues = useMemo(() => issues.filter((i) => i.severity === 'blocking'), [issues]);
   const nodeIdsWithBlockingIssues = useMemo(
     () => new Set(blockingIssues.map((i) => i.nodeId).filter((id): id is string => id !== undefined)),
+    [blockingIssues],
+  );
+  // See STRUCTURAL_VALIDATION_CODES's own doc comment for why autosave is gated on this narrower
+  // set rather than on blockingIssues as a whole.
+  const hasStructuralBlockingIssue = useMemo(
+    () => blockingIssues.some((i) => STRUCTURAL_VALIDATION_CODES.has(i.code)),
     [blockingIssues],
   );
 
@@ -139,10 +181,14 @@ export function WorkflowStudioPage() {
     setSelectedEdgeId(null);
     setSimulationResult(null);
     setPublishState({ kind: 'idle' });
+    setAutosaveStatus({ kind: 'idle' });
     setDraftError(null);
 
     if (!id) {
       store.dispatch({ type: 'LOAD_GRAPH', graph: EMPTY_GRAPH });
+      // No workflow to autosave against - null (as opposed to a JSON string) means "nothing to
+      // compare against," which the autosave effect below also treats as "don't save."
+      lastSavedGraphJsonRef.current = null;
       return;
     }
 
@@ -152,12 +198,19 @@ export function WorkflowStudioPage() {
       .getLatestDraft(id)
       .then((graph) => {
         if (cancelled) return;
-        store.dispatch({ type: 'LOAD_GRAPH', graph: graph ?? EMPTY_GRAPH });
+        const loaded = graph ?? EMPTY_GRAPH;
+        store.dispatch({ type: 'LOAD_GRAPH', graph: loaded });
+        // What we just loaded IS the latest saved draft - seed the comparison baseline so autosave
+        // doesn't immediately fire a no-op save for content that's already saved.
+        lastSavedGraphJsonRef.current = JSON.stringify(loaded);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
         setDraftError(err instanceof ApiError ? err.message : 'Failed to load this workflow.');
         store.dispatch({ type: 'LOAD_GRAPH', graph: EMPTY_GRAPH });
+        // The real draft failed to load - do NOT seed the baseline to EMPTY_GRAPH's JSON, or a
+        // subsequent edit's autosave could silently overwrite a draft we never actually saw.
+        lastSavedGraphJsonRef.current = null;
       })
       .finally(() => {
         if (!cancelled) setDraftLoading(false);
@@ -295,12 +348,21 @@ export function WorkflowStudioPage() {
       setPublishState({ kind: 'failed', message: 'Open a workflow first - pick one from the left panel or a Project\'s Workflows tab.' });
       return;
     }
+    if (isSavingRef.current) {
+      // The autosave loop below (or another explicit click) is already saving this exact moment -
+      // let it finish rather than racing a second concurrent POST for the same workflow.
+      return;
+    }
+    isSavingRef.current = true;
     setPublishState({ kind: 'publishing' });
+    const graphAtSaveTime = store.graph;
     try {
       const authorId = session?.userId ?? '';
-      const result = await publishClient.saveDraft(workflowId.trim(), store.graph, authorId);
+      const result = await publishClient.saveDraft(workflowId.trim(), graphAtSaveTime, authorId);
       if (result.kind === 'saved') {
         setPublishState({ kind: 'succeeded', workflowVersionId: result.workflowVersionId });
+        lastSavedGraphJsonRef.current = JSON.stringify(graphAtSaveTime);
+        setAutosaveStatus({ kind: 'idle' });
       } else if (result.kind === 'workflow-not-found') {
         setPublishState({ kind: 'failed', message: `Workflow "${workflowId}" was not found for this tenant.` });
       } else {
@@ -308,8 +370,70 @@ export function WorkflowStudioPage() {
       }
     } catch (err) {
       setPublishState({ kind: 'failed', message: err instanceof Error ? err.message : 'Unknown error.' });
+    } finally {
+      isSavingRef.current = false;
     }
   }
+
+  /**
+   * Added 2026-11-01, per the user's own feedback: "workflow should be saved in draft status,
+   * users don't have to start out every single time." Debounced background save of the current
+   * graph as a new draft version, reusing the exact same IWorkflowPublishClient.saveDraft the
+   * explicit Publish button calls - so closing the tab (or the browser crashing) a few seconds
+   * after the last real edit never loses more than AUTOSAVE_DEBOUNCE_MS of work, without the
+   * author having to remember to click anything.
+   *
+   * NOT gated on blockingIssueCount as a whole the way the explicit Publish button is - a draft is,
+   * by definition, allowed to be incomplete, and most mid-authoring states (a freshly added node
+   * with an empty required field) ARE blocking by that measure yet perfectly fine to autosave; the
+   * Registry doesn't even check node-type property completeness. It IS gated on the narrower
+   * hasStructuralBlockingIssue, because those specific codes are exactly what the real Registry's
+   * WorkflowGraphDocument constructor rejects with a 422 regardless of Draft vs Published status -
+   * see STRUCTURAL_VALIDATION_CODES's own doc comment for how this was discovered and why it's
+   * scoped this way rather than either extreme (gate on everything, or gate on nothing).
+   */
+  useEffect(() => {
+    if (!workflowId.trim() || draftLoading) return;
+
+    const currentJson = JSON.stringify(store.graph);
+    if (currentJson === lastSavedGraphJsonRef.current) return; // nothing has actually changed
+
+    if (hasStructuralBlockingIssue) {
+      // The Registry would hard-reject this exact shape no matter what - don't even attempt the
+      // call. This clears itself automatically on the next graph change once the author fixes it
+      // (e.g. connects the node), since this effect re-runs on every store.graph change.
+      setAutosaveStatus({ kind: 'blocked' });
+      return;
+    }
+
+    setAutosaveStatus({ kind: 'pending' });
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        if (isSavingRef.current) return; // an explicit Publish is mid-flight right now - the next edit (or this debounce re-firing once it's done) will catch up
+        isSavingRef.current = true;
+        setAutosaveStatus({ kind: 'saving' });
+        try {
+          const authorId = session?.userId ?? '';
+          const result = await publishClient.saveDraft(workflowId.trim(), store.graph, authorId);
+          if (result.kind === 'saved') {
+            lastSavedGraphJsonRef.current = currentJson;
+            setAutosaveStatus({ kind: 'saved' });
+          } else if (result.kind === 'workflow-not-found') {
+            setAutosaveStatus({ kind: 'failed', message: 'Workflow not found for this tenant.' });
+          } else {
+            setAutosaveStatus({ kind: 'failed', message: result.error });
+          }
+        } catch (err) {
+          setAutosaveStatus({ kind: 'failed', message: err instanceof Error ? err.message : 'Unknown error.' });
+        } finally {
+          isSavingRef.current = false;
+        }
+      })();
+    }, AUTOSAVE_DEBOUNCE_MS);
+
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store.graph, workflowId, draftLoading, hasStructuralBlockingIssue]);
 
   return (
     <div className="flex h-full -m-6">
@@ -330,6 +454,7 @@ export function WorkflowStudioPage() {
           blockingIssueCount={blockingIssues.length}
           onPublish={() => void handlePublish()}
           publishState={publishState}
+          autosaveStatus={autosaveStatus}
           onLoadSample={handleLoadSample}
           configDrawerOpen={configDrawerOpen}
           onToggleConfigDrawer={() => setConfigDrawerOpen((v) => !v)}
