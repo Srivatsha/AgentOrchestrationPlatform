@@ -49,8 +49,11 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
   }
 
   return (
-    <aside className="flex w-64 flex-shrink-0 flex-col border-r border-line bg-surface-2">
-      <nav className="flex border-b border-line" aria-label="Project resources">
+    // min-h-0 below is load-bearing - see WorkflowStudioChatPanel.tsx's own header for why a
+    // flex-grow child needs it explicitly to scroll instead of growing its container (and the
+    // whole page) to fit a long list.
+    <aside className="flex w-64 flex-shrink-0 flex-col border-r border-line bg-surface-2 min-h-0">
+      <nav className="flex flex-shrink-0 border-b border-line" aria-label="Project resources">
         {TABS.map((tab) => (
           <button
             key={tab.key}
@@ -66,7 +69,7 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
         ))}
       </nav>
 
-      <div className="flex-1 overflow-y-auto p-2">
+      <div className="flex-1 min-h-0 overflow-y-auto p-2">
         {activeTab === 'workflows' && (
           <div className="flex flex-col gap-1">
             {workflowsLoading && <p className="px-2 text-xs text-ink-soft">Loading…</p>}

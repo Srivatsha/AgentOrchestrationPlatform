@@ -89,7 +89,18 @@ export function AppShell() {
   const initial = session?.userId?.trim().charAt(0).toUpperCase() || '?';
 
   return (
-    <div className="min-h-screen flex flex-col bg-bg">
+    // Fixed to the real viewport height (h-screen + overflow-hidden), not min-h-screen - per a
+    // real bug found 2026-11-01 (Workflow Studio's chat panel: a long AI reply grew the whole
+    // page instead of scrolling inside its own pane, pushing the left/center panes out of view).
+    // Root cause: min-h-screen lets this shell grow taller than the viewport with its content, so
+    // <main>'s own flex-1 overflow-y-auto never actually had a bounded height to clip against -
+    // every descendant's internal scroll areas were silently defeated the same way, on every
+    // page, not just Studio. With a fixed h-screen root (plus min-h-0 on both nested flex rows
+    // below, the standard fix for Flexbox's own default min-height:auto on a flex item, which
+    // otherwise refuses to shrink a flex-grow child below its content's size), <main> becomes the
+    // one real scrolling region for every page: the left nav and top header now stay pinned while
+    // only page content scrolls, instead of the whole document (nav included) scrolling away.
+    <div className="h-screen overflow-hidden flex flex-col bg-bg">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:m-2 focus:rounded-sm focus:bg-accent focus:px-3 focus:py-2 focus:text-accent-ink"
@@ -97,7 +108,7 @@ export function AppShell() {
         Skip to main content
       </a>
 
-      <div className="flex flex-1">
+      <div className="flex flex-1 min-h-0">
         <aside
           className={`flex flex-none flex-col border-r border-line bg-surface transition-[width] duration-150 ${
             collapsed ? 'w-16' : 'w-60'
@@ -112,7 +123,7 @@ export function AppShell() {
             )}
           </div>
 
-          <nav aria-label="Primary" className="flex flex-1 flex-col gap-1 overflow-y-auto px-2 py-2">
+          <nav aria-label="Primary" className="flex flex-1 min-h-0 flex-col gap-1 overflow-y-auto px-2 py-2">
             <NavGroup label="Overview" collapsed={collapsed}>
               <NavItem to="/dashboard" label="Dashboard" icon={<IconDashboard size={18} />} collapsed={collapsed} />
             </NavGroup>
@@ -183,7 +194,7 @@ export function AppShell() {
           )}
         </aside>
 
-        <div className="flex flex-1 flex-col">
+        <div className="flex flex-1 min-h-0 flex-col">
           <header className="flex items-center justify-between border-b border-line bg-surface px-6 py-3">
             <div className="flex items-center gap-2 text-sm">
               {tenantId && (
@@ -201,7 +212,7 @@ export function AppShell() {
             <ProjectDropdown />
           </header>
 
-          <main id="main-content" className="flex-1 overflow-y-auto p-6">
+          <main id="main-content" className="flex-1 min-h-0 overflow-y-auto p-6">
             <Outlet />
           </main>
         </div>

@@ -59,13 +59,18 @@ export function WorkflowStudioChatPanel({ client, graphJson }: WorkflowStudioCha
   }
 
   return (
-    <div className="flex flex-col h-full">
-      <div className="flex items-center gap-2 px-3 py-2.5 border-b border-line">
+    // min-h-0 on the transcript below is load-bearing, not decorative: without it, a flex-grow
+    // child defaults to min-height:auto (never shrinks below its own content's size), so a single
+    // long AI reply grew this whole panel - and with it the page - instead of scrolling inside its
+    // own bounded area. See AppShell.tsx's own header for the matching root-level fix; this is the
+    // same bug, one level deeper. flex-shrink-0 on the header/composer keeps them pinned.
+    <div className="flex flex-col h-full min-h-0">
+      <div className="flex flex-shrink-0 items-center gap-2 px-3 py-2.5 border-b border-line">
         <IconSparkles size={16} className="text-accent" />
         <h2 className="text-sm font-display font-semibold text-ink">AI Assistant</h2>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-3 py-3 flex flex-col gap-2.5">
+      <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 flex flex-col gap-2.5">
         {messages.length === 0 && (
           <p className="text-xs text-ink-soft">
             Ask me to explain this workflow, suggest a node to add, or review it for issues.
@@ -89,7 +94,7 @@ export function WorkflowStudioChatPanel({ client, graphJson }: WorkflowStudioCha
       </div>
 
       <form
-        className="flex items-end gap-2 p-2.5 border-t border-line"
+        className="flex flex-shrink-0 items-end gap-2 p-2.5 border-t border-line"
         onSubmit={(e) => {
           e.preventDefault();
           void handleSend();
