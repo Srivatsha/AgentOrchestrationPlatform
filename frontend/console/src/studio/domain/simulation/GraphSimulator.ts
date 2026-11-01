@@ -42,6 +42,14 @@ export class GraphSimulator implements IGraphSimulator {
    *    itself should have already caught, but the simulator must never throw), or the safety
    *    ceiling is hit (haltedReason "safety-ceiling-exceeded" - proves even a validation-bypassed
    *    unbounded cycle cannot hang this dry run).
+   *
+   *    EXCEPTION (added 2026-11-01, fixing a real reported bug - see terminalNodeType.ts's matching
+   *    exemption for the full why): when the CURRENT node is graph.startNodeId itself and it has a
+   *    real outgoing edge, this step does NOT halt - it continues to the edge-picking logic like any
+   *    other node, since that combination means this terminal-typed node is playing the role of the
+   *    graph's entry point, not its end. A start node with zero outgoing edges (the untouched
+   *    default "Start / End" placeholder) still halts immediately as "reached-terminal", exactly as
+   *    before - this exception changes nothing about that trivial, intentional case.
    */
   run(graph: WorkflowGraph): SimulationResult {
     const nodesById = new Map(graph.nodes.map((n) => [n.nodeId, n]));
@@ -70,13 +78,15 @@ export class GraphSimulator implements IGraphSimulator {
       const { matched, summary } = simulateNodeOutcome(node, definition, visitNumber, cycles);
       steps.push({ nodeId: node.nodeId, nodeType: node.nodeType, visitNumber, outcome: matched ? 'succeeded' : 'failed', summary });
 
-      if (definition?.category === 'control') {
+      const outgoing = graph.edges.filter((e) => e.fromNodeId === node.nodeId);
+      const isStartActingAsEntryPoint = node.nodeId === graph.startNodeId && outgoing.length > 0;
+
+      if (definition?.category === 'control' && !isStartActingAsEntryPoint) {
         haltedReason = 'reached-terminal';
         currentId = null;
         break;
       }
 
-      const outgoing = graph.edges.filter((e) => e.fromNodeId === node.nodeId);
       const nextEdge = pickEdge(outgoing, matched);
       if (!nextEdge) {
         haltedReason = 'dead-end';

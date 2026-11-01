@@ -44,6 +44,41 @@ describe('GraphSimulator', () => {
     expect(['Completed', 'Rejected']).toContain(result.finalNodeId);
   });
 
+  it('does NOT immediately halt at a "terminal"-typed start node that has a real outgoing edge - the real reported bug: Studio\'s own default "Start / End" placeholder is nodeType terminal, so simulation must still continue past it once the author wires something after it', () => {
+    const graphWithTerminalStart: WorkflowGraph = {
+      startNodeId: 'start',
+      nodes: [
+        { nodeId: 'start', nodeType: 'terminal', properties: {} }, // Studio's own EMPTY_GRAPH shape, exactly
+        { nodeId: 'do_work', nodeType: 'harness.turn', properties: { SystemInstructions: 'go' } },
+        { nodeId: 'done', nodeType: 'terminal', properties: {} },
+      ],
+      edges: [
+        { edgeId: 'e1', fromNodeId: 'start', toNodeId: 'do_work', conditionType: 'Always' },
+        { edgeId: 'e2', fromNodeId: 'do_work', toNodeId: 'done', conditionType: 'Always' },
+      ],
+    };
+
+    const result = simulator.run(graphWithTerminalStart);
+
+    expect(result.steps.map((s) => s.nodeId)).toEqual(['start', 'do_work', 'done']);
+    expect(result.haltedReason).toBe('reached-terminal');
+    expect(result.finalNodeId).toBe('done');
+  });
+
+  it('still halts immediately as "reached-terminal" for the untouched default graph (terminal-typed start node, zero outgoing edges) - the exemption above must not change this trivial, intentional case', () => {
+    const untouchedDefaultGraph: WorkflowGraph = {
+      startNodeId: 'start',
+      nodes: [{ nodeId: 'start', nodeType: 'terminal', properties: {} }],
+      edges: [],
+    };
+
+    const result = simulator.run(untouchedDefaultGraph);
+
+    expect(result.steps).toEqual([{ nodeId: 'start', nodeType: 'terminal', visitNumber: 1, outcome: 'succeeded', summary: expect.any(String) }]);
+    expect(result.haltedReason).toBe('reached-terminal');
+    expect(result.finalNodeId).toBe('start');
+  });
+
   it('a cycle with no declared cap and no non-Always escape still halts via the safety ceiling, never hanging', () => {
     const unboundedLoop: WorkflowGraph = {
       startNodeId: 'A',
