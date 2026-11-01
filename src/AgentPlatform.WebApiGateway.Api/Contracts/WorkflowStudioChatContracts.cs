@@ -15,7 +15,18 @@ public sealed record WorkflowStudioChatMessageHttpRequest(string Role, string Co
 /// <summary>The request body for a workflow-authoring chat turn.</summary>
 /// <param name="WorkflowGraphJson">The current graph document, serialized exactly as Studio's own graphDocumentMapper produces it - given to the model as authoring context, never persisted by this endpoint.</param>
 /// <param name="Messages">The conversation so far, oldest first, ending with the new user message.</param>
-public sealed record WorkflowStudioChatHttpRequest(string WorkflowGraphJson, IReadOnlyList<WorkflowStudioChatMessageHttpRequest> Messages);
+/// <param name="AvailableNodeTypesDescription">
+/// Added 2026-11-01, per the user's own request that the assistant be able to build/edit the
+/// workflow directly: a compact, client-generated-from-the-live-registry description of every
+/// node type the assistant may propose adding (see Console's aiWorkflowEditParser.ts
+/// describeNodeTypesForPrompt), embedded into the system prompt so the model proposes real, valid
+/// typeIds/properties instead of inventing them. Optional/empty is tolerated (an older client, or
+/// a session with no connector catalog loaded yet) - the model simply gets no type catalog that turn.
+/// </param>
+public sealed record WorkflowStudioChatHttpRequest(
+    string WorkflowGraphJson,
+    IReadOnlyList<WorkflowStudioChatMessageHttpRequest> Messages,
+    string? AvailableNodeTypesDescription = null);
 
 /// <summary>
 /// The response body. Always HTTP 200 when the Gateway pipeline itself ran (ILlmGateway.CompleteAsync

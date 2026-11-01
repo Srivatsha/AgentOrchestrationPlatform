@@ -53,6 +53,7 @@ import { ValidationPanel } from '../components/ValidationPanel/ValidationPanel';
 import { WorkflowStudioChatPanel } from '../components/ChatPanel/WorkflowStudioChatPanel';
 import { useConnectorCatalog } from '../state/useConnectorCatalog';
 import { useGraphStore } from '../state/useGraphStore';
+import type { GraphAction } from '../state/graphHistoryReducer';
 import { ApiError } from '../../api/errors';
 import { HttpWorkflowPublishClient } from '../api/publishClient';
 import { HttpWorkflowStudioChatClient } from '../api/workflowStudioChatClient';
@@ -248,6 +249,22 @@ export function WorkflowStudioPage() {
     setSelectedEdgeId(null);
   }
 
+  /**
+   * Added 2026-11-01, per the user's own request: "based on the chat box, ai should be able to
+   * build/edit/update the workflow nodes." Applies a validated batch of AI-proposed operations
+   * (already translated to real GraphAction values and already checked against the live graph/
+   * node-type registry by WorkflowStudioChatPanel's own parseAiWorkflowEditBlock - this function
+   * trusts that validation, the same way handleAddNextNode trusts its own caller) as one atomic,
+   * undoable APPLY_BATCH dispatch, then clears selection and any now-stale publish result exactly
+   * like any other wholesale graph change.
+   */
+  function handleApplyAiBatch(actions: readonly GraphAction[]): void {
+    store.dispatch({ type: 'APPLY_BATCH', actions: actions as Exclude<GraphAction, { type: 'LOAD_GRAPH' | 'UNDO' | 'REDO' | 'APPLY_BATCH' }>[] });
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    setPublishState({ kind: 'idle' });
+  }
+
   /** Replaces the current graph document wholesale with the real atlas §02 / WorkflowReplayTests fixture, resetting selection, any prior simulation trace, and any prior publish result. */
   function handleLoadSample(): void {
     store.dispatch({ type: 'LOAD_GRAPH', graph: ATLAS_SAMPLE_GRAPH });
@@ -399,7 +416,13 @@ export function WorkflowStudioPage() {
         )}
 
         <div className="flex-1 min-h-0">
-          <WorkflowStudioChatPanel client={chatClient} graphJson={graphJson} />
+          <WorkflowStudioChatPanel
+            client={chatClient}
+            graphJson={graphJson}
+            graph={store.graph}
+            nodeTypes={nodeTypes ?? new Map()}
+            onApplyBatch={handleApplyAiBatch}
+          />
         </div>
       </aside>
 

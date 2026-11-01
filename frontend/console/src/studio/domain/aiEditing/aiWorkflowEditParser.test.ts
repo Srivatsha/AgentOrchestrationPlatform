@@ -1,0 +1,174 @@
+// File: aiWorkflowEditParser.test.ts
+// Proves parseAiWorkflowEditBlock's own documented contract: extract -> parse -> validate every
+// operation against the live graph/node-type registry -> apply NOTHING if any operation is
+// invalid, otherwise return the equivalent real GraphAction list. Entirely pure-logic, no React/
+// network - a fake two-entry NodeTypeRegistry stands in for the real connector-catalog-backed one.
+
+import { describe, expect, it } from 'vitest';
+import type { INodeTypeDefinition } from '../nodeTypes/INodeTypeDefinition';
+import type { NodeTypeRegistry } from '../nodeTypes/registry';
+import type { WorkflowGraph } from '../types';
+import { describeNodeTypesForPrompt, parseAiWorkflowEditBlock } from './aiWorkflowEditParser';
+
+function fakeNodeType(typeId: string, category: INodeTypeDefinition['category'] = 'action'): INodeTypeDefinition {
+  return {
+    typeId,
+    category,
+    displayName: typeId,
+    getPropertySchema: () => ({}),
+    validate: () => [],
+  };
+}
+
+const nodeTypes: NodeTypeRegistry = new Map([
+  ['decision', fakeNodeType('decision', 'decision')],
+  ['toolkit.http', fakeNodeType('toolkit.http', 'action')],
+]);
+
+const baseGraph: WorkflowGraph = {
+  startNodeId: 'start',
+  nodes: [{ nodeId: 'start', nodeType: 'terminal', displayName: 'Start / End', properties: {} }],
+  edges: [],
+};
+
+function wrap(json: unknown): string {
+  return `Here's what I'd do:\n\`\`\`workflow-operations\n${JSON.stringify(json)}\n\`\`\`\nLet me know if you want changes.`;
+}
+
+describe('parseAiWorkflowEditBlock', () => {
+  it('returns { kind: "none" } for an ordinary reply with no operations block', () => {
+    const result = parseAiWorkflowEditBlock('The Start/End node is where execution begins and ends.', baseGraph, nodeTypes);
+    expect(result).toEqual({ kind: 'none' });
+  });
+
+  it('returns { kind: "invalid" } for malformed JSON inside the block, applying nothing', () => {
+    const result = parseAiWorkflowEditBlock('```workflow-operations\n{not valid json\n```', baseGraph, nodeTypes);
+    expect(result.kind).toBe('invalid');
+  });
+
+  it('parses a valid add_node + add_edge batch into the equivalent real GraphActions', () => {
+    const reply = wrap([
+      { op: 'add_node', nodeId: 'check_input', nodeType: 'decision', displayName: 'Input valid?' },
+      { op: 'add_edge', fromNodeId: 'start', toNodeId: 'check_input', conditionType: 'Always' },
+    ]);
+
+    const result = parseAiWorkflowEditBlock(reply, baseGraph, nodeTypes);
+
+    expect(result.kind).toBe('applicable');
+    if (result.kind !== 'applicable') return;
+    expect(result.actions).toEqual([
+      { type: 'ADD_NODE', node: { nodeId: 'check_input', nodeType: 'decision', displayName: 'Input valid?', properties: {} } },
+      { type: 'ADD_EDGE', edge: { edgeId: expect.any(String), fromNodeId: 'start', toNodeId: 'check_input', conditionType: 'Always' } },
+    ]);
+    expect(result.summary).toContain('1 node');
+    expect(result.summary).toContain('1 edge');
+  });
+
+  it('rejects an unknown node type and applies nothing', () => {
+    const reply = wrap([{ op: 'add_node', nodeId: 'n1', nodeType: 'not-a-real-type' }]);
+    const result = parseAiWorkflowEditBlock(reply, baseGraph, nodeTypes);
+    expect(result.kind).toBe('invalid');
+    if (result.kind !== 'invalid') return;
+    expect(result.errors[0]).toContain('not-a-real-type');
+  });
+
+  it('rejects an edge referencing a node that does not exist, applying NOTHING from the batch (not even the valid earlier operation)', () => {
+    const reply = wrap([
+      { op: 'add_node', nodeId: 'n1', nodeType: 'decision' },
+      { op: 'add_edge', fromNodeId: 'n1', toNodeId: 'does_not_exist', conditionType: 'Always' },
+    ]);
+    const result = parseAiWorkflowEditBlock(reply, baseGraph, nodeTypes);
+    expect(result.kind).toBe('invalid');
+  });
+
+  it('allows a later operation in the SAME batch to reference a node added by an earlier operation', () => {
+    const reply = wrap([
+      { op: 'add_node', nodeId: 'n1', nodeType: 'decision' },
+      { op: 'add_node', nodeId: 'n2', nodeType: 'toolkit.http' },
+      { op: 'add_edge', fromNodeId: 'n1', toNodeId: 'n2' },
+      { op: 'set_start_node', nodeId: 'n1' },
+    ]);
+    const result = parseAiWorkflowEditBlock(reply, baseGraph, nodeTypes);
+    expect(result.kind).toBe('applicable');
+    if (result.kind !== 'applicable') return;
+    expect(result.actions.some((a) => a.type === 'SET_START_NODE' && a.nodeId === 'n1')).toBe(true);
+  });
+
+  it('auto-renames a proposed nodeId that collides with an existing node, and remaps later references to it within the same batch', () => {
+    const graphWithStart: WorkflowGraph = baseGraph; // already has nodeId "start"
+    const reply = wrap([
+      { op: 'add_node', nodeId: 'start', nodeType: 'decision', displayName: 'Collides with the real start node' },
+      { op: 'add_edge', fromNodeId: 'start', toNodeId: 'start', conditionType: 'Always' }, // refers to the PROPOSED "start" (the new node), not the real one
+    ]);
+
+    const result = parseAiWorkflowEditBlock(reply, graphWithStart, nodeTypes);
+
+    expect(result.kind).toBe('applicable');
+    if (result.kind !== 'applicable') return;
+    const addNodeAction = result.actions.find((a) => a.type === 'ADD_NODE');
+    expect(addNodeAction).toBeDefined();
+    if (addNodeAction?.type !== 'ADD_NODE') return;
+    expect(addNodeAction.node.nodeId).not.toBe('start'); // renamed, since "start" already exists
+
+    const addEdgeAction = result.actions.find((a) => a.type === 'ADD_EDGE');
+    expect(addEdgeAction).toBeDefined();
+    if (addEdgeAction?.type !== 'ADD_EDGE') return;
+    // Both ends of the edge resolve to the NEWLY-added (renamed) node, proving the remap worked -
+    // not the pre-existing "start" node the proposed id collided with.
+    expect(addEdgeAction.edge.fromNodeId).toBe(addNodeAction.node.nodeId);
+    expect(addEdgeAction.edge.toNodeId).toBe(addNodeAction.node.nodeId);
+  });
+
+  it('parses update_node, remove_node, and remove_edge against an existing graph', () => {
+    const graph: WorkflowGraph = {
+      startNodeId: 'start',
+      nodes: [
+        { nodeId: 'start', nodeType: 'terminal', properties: {} },
+        { nodeId: 'dead_end', nodeType: 'decision', properties: {} },
+      ],
+      edges: [{ edgeId: 'e1', fromNodeId: 'start', toNodeId: 'dead_end', conditionType: 'Always' }],
+    };
+    const reply = wrap([
+      { op: 'update_node', nodeId: 'start', displayName: 'Begin', properties: { Note: 'x' } },
+      { op: 'remove_edge', edgeId: 'e1' },
+      { op: 'remove_node', nodeId: 'dead_end' },
+    ]);
+
+    const result = parseAiWorkflowEditBlock(reply, graph, nodeTypes);
+
+    expect(result.kind).toBe('applicable');
+    if (result.kind !== 'applicable') return;
+    expect(result.actions).toEqual([
+      { type: 'UPDATE_NODE_PROPERTIES', nodeId: 'start', properties: { Note: 'x' }, displayName: 'Begin' },
+      { type: 'REMOVE_EDGE', edgeId: 'e1' },
+      { type: 'REMOVE_NODE', nodeId: 'dead_end' },
+    ]);
+  });
+
+  it('rejects remove_edge referencing an edgeId that does not exist', () => {
+    const reply = wrap([{ op: 'remove_edge', edgeId: 'not-a-real-edge' }]);
+    const result = parseAiWorkflowEditBlock(reply, baseGraph, nodeTypes);
+    expect(result.kind).toBe('invalid');
+  });
+
+  it('defaults an omitted or unrecognized conditionType to "Always"', () => {
+    const reply = wrap([
+      { op: 'add_node', nodeId: 'n1', nodeType: 'decision' },
+      { op: 'add_edge', fromNodeId: 'start', toNodeId: 'n1' }, // conditionType omitted
+    ]);
+    const result = parseAiWorkflowEditBlock(reply, baseGraph, nodeTypes);
+    expect(result.kind).toBe('applicable');
+    if (result.kind !== 'applicable') return;
+    const addEdgeAction = result.actions.find((a) => a.type === 'ADD_EDGE');
+    if (addEdgeAction?.type !== 'ADD_EDGE') throw new Error('expected an ADD_EDGE action');
+    expect(addEdgeAction.edge.conditionType).toBe('Always');
+  });
+});
+
+describe('describeNodeTypesForPrompt', () => {
+  it('lists every registered type id, generated live from the registry rather than hardcoded', () => {
+    const description = describeNodeTypesForPrompt(nodeTypes);
+    expect(description).toContain('"decision"');
+    expect(description).toContain('"toolkit.http"');
+  });
+});

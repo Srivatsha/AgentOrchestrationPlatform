@@ -1,0 +1,244 @@
+// File: aiWorkflowEditParser.ts
+// Added 2026-11-01, per the user's own request: "based on the chat box, ai should be able to
+// build/edit/update the workflow nodes." Parses a structured "workflow-operations" JSON block out
+// of the AI assistant's reply text and translates it into real GraphAction values - the SAME
+// action vocabulary the manual canvas/toolbar/property-editor UI already dispatches through, so an
+// AI-proposed change is not a second, parallel mutation path: it goes through the identical
+// undo/redo history and the identical eventual server-side GraphValidator on Publish as any
+// hand-made edit. Pure logic, no React/network - independently testable, and deliberately
+// over-cautious: EVERY operation in a batch is validated before ANY of them is applied (see
+// parseAiWorkflowEditBlock's own remarks), so a partially-malformed response from the model can
+// never leave the graph in a half-edited, confusing state.
+
+import type { EdgeConditionType, GraphEdge, GraphNode, WorkflowGraph } from '../types';
+import type { NodeTypeRegistry } from '../nodeTypes/registry';
+import type { GraphAction } from '../../state/graphHistoryReducer';
+
+/** The fenced-code-block language tag the system prompt instructs the model to use - see WorkflowStudioChatController.cs's own SystemPromptPrefix. */
+const OPERATIONS_BLOCK_LANGUAGE_TAG = 'workflow-operations';
+
+/** One operation the model may propose, one-to-one with a GraphAction variant (minus LOAD_GRAPH/UNDO/REDO/APPLY_BATCH, which the model never proposes directly). */
+export type AiGraphOperation =
+  | { op: 'add_node'; nodeId: string; nodeType: string; displayName?: string; properties?: Record<string, string> }
+  | { op: 'add_edge'; edgeId?: string; fromNodeId: string; toNodeId: string; conditionType?: string }
+  | { op: 'update_node'; nodeId: string; displayName?: string; properties?: Record<string, string> }
+  | { op: 'remove_node'; nodeId: string }
+  | { op: 'remove_edge'; edgeId: string }
+  | { op: 'set_start_node'; nodeId: string };
+
+/** The result of extracting+validating one AI reply's proposed operations. */
+export type AiWorkflowEditResult =
+  | { readonly kind: 'none' } // the reply had no operations block at all - an ordinary question/explanation turn.
+  | { readonly kind: 'invalid'; readonly errors: readonly string[] } // a block was present but failed validation - nothing is applied.
+  | { readonly kind: 'applicable'; readonly actions: readonly GraphAction[]; readonly summary: string };
+
+const VALID_CONDITION_TYPES: readonly EdgeConditionType[] = ['Always', 'OnSuccess', 'OnFailure'];
+
+/**
+ * Extracts the fenced ```workflow-operations block from an assistant reply, if any.
+ * @param replyText The assistant's full reply text, prose and all.
+ * @returns The block's raw JSON content, or null if no such block is present.
+ */
+function extractOperationsBlockJson(replyText: string): string | null {
+  const pattern = new RegExp('```' + OPERATIONS_BLOCK_LANGUAGE_TAG + '\\s*([\\s\\S]*?)```', 'i');
+  const match = pattern.exec(replyText);
+  return match ? match[1].trim() : null;
+}
+
+/** Generates a node/edge id guaranteed not to collide with `existingIds`, derived from `base`. */
+function generateCollisionFreeId(existingIds: ReadonlySet<string>, base: string): string {
+  const safeBase = base.replace(/[^a-zA-Z0-9_]/g, '_') || 'node';
+  if (!existingIds.has(safeBase)) {
+    return safeBase;
+  }
+  let n = 2;
+  let candidate = `${safeBase}_${n}`;
+  while (existingIds.has(candidate)) {
+    n += 1;
+    candidate = `${safeBase}_${n}`;
+  }
+  return candidate;
+}
+
+/**
+ * Parses and validates an assistant reply's proposed workflow edits.
+ *
+ * Steps:
+ * 1. Extract the fenced operations block; `{ kind: 'none' }` if absent (most turns are just
+ *    conversation).
+ * 2. Parse it as JSON; `{ kind: 'invalid' }` on a parse failure.
+ * 3. Walk every operation in order, maintaining a running set of "ids known so far" (pre-existing
+ *    graph ids, plus ids added earlier in this same batch) - an operation referencing an unknown
+ *    id, an unknown nodeType, or a malformed shape adds to an error list rather than throwing.
+ * 4. If ANY operation failed, return every collected error and apply NOTHING - a half-valid batch
+ *    is never partially applied, so the graph can never end up in a confusing in-between state
+ *    because the model got one operation out of ten wrong.
+ * 5. On success, return the equivalent GraphAction list (ready for a single APPLY_BATCH dispatch)
+ *    plus a short, human-readable summary of what changed, for the chat transcript's own
+ *    confirmation bubble.
+ */
+export function parseAiWorkflowEditBlock(replyText: string, graph: WorkflowGraph, nodeTypes: NodeTypeRegistry): AiWorkflowEditResult {
+  const blockJson = extractOperationsBlockJson(replyText);
+  if (blockJson === null) {
+    return { kind: 'none' };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(blockJson);
+  } catch {
+    return { kind: 'invalid', errors: ['The proposed changes were not valid JSON, so nothing was applied.'] };
+  }
+
+  if (!Array.isArray(parsed)) {
+    return { kind: 'invalid', errors: ['The proposed changes must be a JSON array of operations.'] };
+  }
+
+  const errors: string[] = [];
+  const actions: GraphAction[] = [];
+  const knownNodeIds = new Set(graph.nodes.map((n) => n.nodeId));
+  const knownEdgeIds = new Set(graph.edges.map((e) => e.edgeId));
+  const idRemap = new Map<string, string>(); // model-proposed nodeId -> actually-applied nodeId, for collisions only
+  const addedCount = { nodes: 0, edges: 0 };
+  let updatedCount = 0;
+  let removedCount = 0;
+
+  function resolveNodeId(rawId: string, opIndex: number, field: string): string | null {
+    const resolved = idRemap.get(rawId) ?? rawId;
+    if (!knownNodeIds.has(resolved)) {
+      errors.push(`Operation ${opIndex + 1}: "${field}" references node "${rawId}", which doesn't exist yet.`);
+      return null;
+    }
+    return resolved;
+  }
+
+  (parsed as unknown[]).forEach((raw, index) => {
+    if (typeof raw !== 'object' || raw === null || !('op' in raw)) {
+      errors.push(`Operation ${index + 1}: not a valid operation object.`);
+      return;
+    }
+    const operation = raw as AiGraphOperation;
+
+    switch (operation.op) {
+      case 'add_node': {
+        if (!operation.nodeType || !nodeTypes.has(operation.nodeType)) {
+          errors.push(`Operation ${index + 1}: unknown node type "${operation.nodeType}".`);
+          return;
+        }
+        if (!operation.nodeId || typeof operation.nodeId !== 'string') {
+          errors.push(`Operation ${index + 1}: "add_node" requires a nodeId.`);
+          return;
+        }
+        const appliedId = knownNodeIds.has(operation.nodeId) ? generateCollisionFreeId(knownNodeIds, operation.nodeId) : operation.nodeId;
+        idRemap.set(operation.nodeId, appliedId);
+        knownNodeIds.add(appliedId);
+        const node: GraphNode = {
+          nodeId: appliedId,
+          nodeType: operation.nodeType,
+          displayName: operation.displayName,
+          properties: operation.properties ?? {},
+        };
+        actions.push({ type: 'ADD_NODE', node });
+        addedCount.nodes += 1;
+        return;
+      }
+
+      case 'add_edge': {
+        const fromId = resolveNodeId(operation.fromNodeId, index, 'fromNodeId');
+        const toId = resolveNodeId(operation.toNodeId, index, 'toNodeId');
+        if (fromId === null || toId === null) return;
+
+        const conditionType: EdgeConditionType =
+          operation.conditionType && (VALID_CONDITION_TYPES as readonly string[]).includes(operation.conditionType)
+            ? (operation.conditionType as EdgeConditionType)
+            : 'Always';
+
+        const edgeId =
+          operation.edgeId && !knownEdgeIds.has(operation.edgeId)
+            ? operation.edgeId
+            : generateCollisionFreeId(knownEdgeIds, `e_${fromId}_${toId}`);
+        knownEdgeIds.add(edgeId);
+
+        const edge: GraphEdge = { edgeId, fromNodeId: fromId, toNodeId: toId, conditionType };
+        actions.push({ type: 'ADD_EDGE', edge });
+        addedCount.edges += 1;
+        return;
+      }
+
+      case 'update_node': {
+        const nodeId = resolveNodeId(operation.nodeId, index, 'nodeId');
+        if (nodeId === null) return;
+        actions.push({
+          type: 'UPDATE_NODE_PROPERTIES',
+          nodeId,
+          properties: operation.properties ?? {},
+          displayName: operation.displayName,
+        });
+        updatedCount += 1;
+        return;
+      }
+
+      case 'remove_node': {
+        const nodeId = resolveNodeId(operation.nodeId, index, 'nodeId');
+        if (nodeId === null) return;
+        actions.push({ type: 'REMOVE_NODE', nodeId });
+        knownNodeIds.delete(nodeId);
+        removedCount += 1;
+        return;
+      }
+
+      case 'remove_edge': {
+        const resolvedEdgeId = operation.edgeId;
+        if (!knownEdgeIds.has(resolvedEdgeId)) {
+          errors.push(`Operation ${index + 1}: "edgeId" references edge "${resolvedEdgeId}", which doesn't exist.`);
+          return;
+        }
+        actions.push({ type: 'REMOVE_EDGE', edgeId: resolvedEdgeId });
+        knownEdgeIds.delete(resolvedEdgeId);
+        removedCount += 1;
+        return;
+      }
+
+      case 'set_start_node': {
+        const nodeId = resolveNodeId(operation.nodeId, index, 'nodeId');
+        if (nodeId === null) return;
+        actions.push({ type: 'SET_START_NODE', nodeId });
+        return;
+      }
+
+      default: {
+        errors.push(`Operation ${index + 1}: unknown op "${(operation as { op?: unknown }).op}".`);
+      }
+    }
+  });
+
+  if (errors.length > 0) {
+    return { kind: 'invalid', errors };
+  }
+
+  const parts: string[] = [];
+  if (addedCount.nodes > 0) parts.push(`${addedCount.nodes} node${addedCount.nodes === 1 ? '' : 's'}`);
+  if (addedCount.edges > 0) parts.push(`${addedCount.edges} edge${addedCount.edges === 1 ? '' : 's'}`);
+  if (updatedCount > 0) parts.push(`${updatedCount} update${updatedCount === 1 ? '' : 's'}`);
+  if (removedCount > 0) parts.push(`${removedCount} removal${removedCount === 1 ? '' : 's'}`);
+  const summary = parts.length > 0 ? `Applied: ${parts.join(', ')}.` : 'Applied (no graph changes in this batch).';
+
+  return { kind: 'applicable', actions, summary };
+}
+
+/** Builds the compact "available node types" description the system prompt embeds, generated live from the registry (never hardcoded - see registry.ts's own OCP note: a new node type needs no change here). */
+export function describeNodeTypesForPrompt(nodeTypes: NodeTypeRegistry): string {
+  return Array.from(nodeTypes.values())
+    .map((def) => {
+      const schema = def.getPropertySchema();
+      const propEntries = Object.entries(schema);
+      const props =
+        propEntries.length === 0
+          ? 'no properties'
+          : propEntries
+              .map(([key, prop]) => `${key}${prop.required ? ' (required)' : ''}: ${prop.type}${prop.enumValues ? ` one of [${prop.enumValues.join(', ')}]` : ''}`)
+              .join('; ');
+      return `- "${def.typeId}" (${def.category}) "${def.displayName}" - properties: ${props}`;
+    })
+    .join('\n');
+}

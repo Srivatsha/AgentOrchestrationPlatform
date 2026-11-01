@@ -29,6 +29,13 @@ export type GraphAction =
   | { type: 'UPDATE_EDGE_CONDITION'; edgeId: string; conditionType: EdgeConditionType }
   | { type: 'REMOVE_EDGE'; edgeId: string }
   | { type: 'SET_START_NODE'; nodeId: string }
+  /** Added 2026-11-01, per the user's own request: "based on the chat box, ai should be able to
+   * build/edit/update the workflow nodes." Applies several sub-actions as ONE atomic history step
+   * - the AI assistant's whole proposed change set undoes in a single Undo, not one press per
+   * node/edge it touched, the same "one logical user action, one undo step" precedent
+   * ADD_NODE_WITH_EDGE already established for the inline add-next flow. Sub-actions never
+   * include LOAD_GRAPH/UNDO/REDO/APPLY_BATCH itself - see applyGraphEdit's own exclusion. */
+  | { type: 'APPLY_BATCH'; actions: readonly Exclude<GraphAction, { type: 'LOAD_GRAPH' | 'UNDO' | 'REDO' | 'APPLY_BATCH' }>[] }
   | { type: 'UNDO' }
   | { type: 'REDO' };
 
@@ -79,6 +86,14 @@ export function graphHistoryReducer(state: HistoryState, action: GraphAction): H
       };
     }
 
+    case 'APPLY_BATCH': {
+      let graph = state.present;
+      for (const subAction of action.actions) {
+        graph = applyGraphEdit(graph, subAction);
+      }
+      return pushHistory(state, graph);
+    }
+
     default:
       return pushHistory(state, applyGraphEdit(state.present, action));
   }
@@ -93,7 +108,7 @@ function pushHistory(state: HistoryState, newPresent: WorkflowGraph): HistorySta
 }
 
 /** Applies one non-undo/redo action to a graph, returning a new WorkflowGraph (never mutating the input). */
-function applyGraphEdit(graph: WorkflowGraph, action: Exclude<GraphAction, { type: 'LOAD_GRAPH' | 'UNDO' | 'REDO' }>): WorkflowGraph {
+function applyGraphEdit(graph: WorkflowGraph, action: Exclude<GraphAction, { type: 'LOAD_GRAPH' | 'UNDO' | 'REDO' | 'APPLY_BATCH' }>): WorkflowGraph {
   switch (action.type) {
     case 'ADD_NODE':
       return { ...graph, nodes: [...graph.nodes, action.node] };

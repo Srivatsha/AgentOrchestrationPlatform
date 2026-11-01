@@ -59,6 +59,27 @@ describe('graphHistoryReducer', () => {
     expect(afterUndo.present).toEqual(emptyGraph);
   });
 
+  it('APPLY_BATCH applies every sub-action and undoes as ONE atomic step (not one per sub-action)', () => {
+    const initial = createInitialHistory(emptyGraph);
+
+    const afterBatch = graphHistoryReducer(initial, {
+      type: 'APPLY_BATCH',
+      actions: [
+        { type: 'ADD_NODE', node: { nodeId: 'B', nodeType: 'terminal', properties: {} } },
+        { type: 'ADD_NODE', node: { nodeId: 'C', nodeType: 'terminal', properties: {} } },
+        { type: 'ADD_EDGE', edge: { edgeId: 'e1', fromNodeId: 'A', toNodeId: 'B', conditionType: 'Always' } },
+      ],
+    });
+
+    expect(afterBatch.present.nodes.map((n) => n.nodeId)).toEqual(['A', 'B', 'C']);
+    expect(afterBatch.present.edges).toEqual([{ edgeId: 'e1', fromNodeId: 'A', toNodeId: 'B', conditionType: 'Always' }]);
+    // The whole batch is exactly one past entry - not three.
+    expect(afterBatch.past).toEqual([emptyGraph]);
+
+    const afterUndo = graphHistoryReducer(afterBatch, { type: 'UNDO' });
+    expect(afterUndo.present).toEqual(emptyGraph);
+  });
+
   it('REMOVE_NODE also removes every edge touching that node (no dangling edges left behind)', () => {
     const graphWithEdge: WorkflowGraph = {
       startNodeId: 'A',

@@ -19,7 +19,15 @@ export type ChatTurnResult =
 
 /** Submits a chat turn - the current graph plus the conversation so far - to the real LLM Gateway pipeline. */
 export interface IWorkflowStudioChatClient {
-  sendTurn(workflowGraphJson: string, messages: readonly ChatMessage[]): Promise<ChatTurnResult>;
+  /**
+   * @param workflowGraphJson The current graph, grounding the assistant's reply.
+   * @param messages The conversation so far.
+   * @param availableNodeTypesDescription Added 2026-11-01: a compact, generated-from-the-live-registry
+   * description of every node type the assistant may propose adding (see
+   * aiWorkflowEditParser.ts's describeNodeTypesForPrompt) - lets the server-side system prompt
+   * teach the model real, valid typeIds/property schemas instead of guessing.
+   */
+  sendTurn(workflowGraphJson: string, messages: readonly ChatMessage[], availableNodeTypesDescription: string): Promise<ChatTurnResult>;
 }
 
 /** Wire shape for the response body. */
@@ -40,10 +48,10 @@ export class HttpWorkflowStudioChatClient implements IWorkflowStudioChatClient {
    *    failure (e.g. no API key configured in this environment) surfaces as `{ kind: 'error' }`,
    *    never a fabricated reply.
    */
-  async sendTurn(workflowGraphJson: string, messages: readonly ChatMessage[]): Promise<ChatTurnResult> {
+  async sendTurn(workflowGraphJson: string, messages: readonly ChatMessage[], availableNodeTypesDescription: string): Promise<ChatTurnResult> {
     const body = await apiFetch<WorkflowStudioChatHttpResponse>('/api/v1/workflow-studio/chat', {
       method: 'POST',
-      body: { workflowGraphJson, messages },
+      body: { workflowGraphJson, messages, availableNodeTypesDescription },
     });
     if (body.isError || body.completionText === null) {
       return { kind: 'error', message: body.errorMessage ?? 'The assistant could not reply.' };
