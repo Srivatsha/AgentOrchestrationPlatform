@@ -9,7 +9,8 @@
 // carries the literal "retry loop" suffix on its label, exactly matching atlas §02's own text.
 
 import type { EdgeConditionType } from '../../domain/types';
-import { NODE_HEIGHT, NODE_WIDTH, type NodePosition } from './layout';
+import type { NodePosition } from './layout';
+import { computeBoundaryPoint, nodeCenter, type NodeShapeKind } from './nodeBoundary';
 
 /** Props for one rendered edge. */
 export interface EdgeLineProps {
@@ -17,6 +18,11 @@ export interface EdgeLineProps {
   readonly conditionType: EdgeConditionType;
   readonly fromPosition: NodePosition;
   readonly toPosition: NodePosition;
+  /** The source/target node's own rendered shape - added 2026-11-01 so this edge can connect to
+   * each node's REAL boundary (circle/diamond/rect) instead of a generic bounding-box corner. See
+   * nodeBoundary.ts's own header for the bug this fixes. */
+  readonly fromShapeKind: NodeShapeKind;
+  readonly toShapeKind: NodeShapeKind;
   readonly isCycleMember: boolean;
   readonly isLoopClose: boolean;
   readonly isSelected: boolean;
@@ -39,11 +45,29 @@ export interface EdgeLineProps {
  *    own condition is "Always" - the real atlas §02 shape has FixTransform -Always-> Validate AS
  *    the loop-back edge, and it still carries atlas §02's own literal "retry loop" caption text.
  */
-export function EdgeLine({ edgeId, conditionType, fromPosition, toPosition, isCycleMember, isLoopClose, isSelected, onSelect }: EdgeLineProps) {
-  const fromX = fromPosition.x + NODE_WIDTH;
-  const fromY = fromPosition.y + NODE_HEIGHT / 2;
-  const toX = toPosition.x;
-  const toY = toPosition.y + NODE_HEIGHT / 2;
+export function EdgeLine({
+  edgeId,
+  conditionType,
+  fromPosition,
+  toPosition,
+  fromShapeKind,
+  toShapeKind,
+  isCycleMember,
+  isLoopClose,
+  isSelected,
+  onSelect,
+}: EdgeLineProps) {
+  // Each endpoint's true connection point is where a line toward the OTHER node's center crosses
+  // THIS node's own real shape boundary - see nodeBoundary.ts's own header for why this replaced a
+  // generic bounding-box corner (a visible floating-arrow gap on every circular node).
+  const fromCenter = nodeCenter(fromPosition);
+  const toCenter = nodeCenter(toPosition);
+  const fromPoint = computeBoundaryPoint(fromPosition, fromShapeKind, toCenter);
+  const toPoint = computeBoundaryPoint(toPosition, toShapeKind, fromCenter);
+  const fromX = fromPoint.x;
+  const fromY = fromPoint.y;
+  const toX = toPoint.x;
+  const toY = toPoint.y;
 
   const colorClass = isCycleMember ? 'stroke-accent' : isSelected ? 'stroke-accent' : 'stroke-ink-soft';
   const labelColorClass = isCycleMember ? 'fill-accent' : 'fill-ink-soft';

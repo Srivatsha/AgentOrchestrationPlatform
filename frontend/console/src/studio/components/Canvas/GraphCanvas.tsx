@@ -16,6 +16,7 @@ import type { WorkflowGraph } from '../../domain/types';
 import { AddNextNodeMenu } from './AddNextNodeMenu';
 import { EdgeLine } from './EdgeLine';
 import { computeLayout } from './layout';
+import { categoryToShapeKind } from './nodeBoundary';
 import { NodeShape } from './NodeShape';
 
 /** Props for the canvas. */
@@ -57,7 +58,11 @@ export function GraphCanvas({
 }: GraphCanvasProps) {
   const positions = useMemo(() => computeLayout(graph), [graph]);
   const cycles = useMemo(() => findCycles(graph), [graph]);
+  const nodesById = useMemo(() => new Map(graph.nodes.map((n) => [n.nodeId, n])), [graph]);
   const [addMenuForNodeId, setAddMenuForNodeId] = useState<string | null>(null);
+
+  /** The shape EdgeLine must connect to for a given node id - mirrors NodeShape.tsx's own category branching, see nodeBoundary.ts. */
+  const shapeKindFor = (nodeId: string) => categoryToShapeKind(nodeTypes.get(nodesById.get(nodeId)?.nodeType ?? '')?.category);
 
   const maxX = Math.max(400, ...Array.from(positions.values()).map((p) => p.x + 260));
   const maxY = Math.max(300, ...Array.from(positions.values()).map((p) => p.y + 140));
@@ -97,6 +102,8 @@ export function GraphCanvas({
             conditionType={edge.conditionType}
             fromPosition={fromPosition}
             toPosition={toPosition}
+            fromShapeKind={shapeKindFor(edge.fromNodeId)}
+            toShapeKind={shapeKindFor(edge.toNodeId)}
             isCycleMember={isCycleMember}
             isLoopClose={isLoopClose}
             isSelected={selectedEdgeId === edge.edgeId}
