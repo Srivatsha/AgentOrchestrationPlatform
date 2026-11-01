@@ -107,8 +107,14 @@ function pushHistory(state: HistoryState, newPresent: WorkflowGraph): HistorySta
   return { past: [...state.past, state.present], present: newPresent, future: [] };
 }
 
-/** Applies one non-undo/redo action to a graph, returning a new WorkflowGraph (never mutating the input). */
-function applyGraphEdit(graph: WorkflowGraph, action: Exclude<GraphAction, { type: 'LOAD_GRAPH' | 'UNDO' | 'REDO' | 'APPLY_BATCH' }>): WorkflowGraph {
+/**
+ * Applies one non-undo/redo action to a graph, returning a new WorkflowGraph (never mutating the
+ * input). Exported (added 2026-11-01) so aiWorkflowEditParser.ts can fold a proposed operations
+ * batch over the live graph to check the RESULTING shape (e.g. reachability) before ever
+ * dispatching it - the single source of truth for "what applying a GraphAction does," rather than
+ * a second, parallel implementation of the same switch living in the parser.
+ */
+export function applyGraphEdit(graph: WorkflowGraph, action: Exclude<GraphAction, { type: 'LOAD_GRAPH' | 'UNDO' | 'REDO' | 'APPLY_BATCH' }>): WorkflowGraph {
   switch (action.type) {
     case 'ADD_NODE':
       return { ...graph, nodes: [...graph.nodes, action.node] };

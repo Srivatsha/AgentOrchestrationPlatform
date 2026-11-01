@@ -99,29 +99,86 @@ describe('parseAiWorkflowEditBlock', () => {
     expect(result.actions.some((a) => a.type === 'SET_START_NODE' && a.nodeId === 'n1')).toBe(true);
   });
 
-  it('auto-renames a proposed nodeId that collides with an existing node, and remaps later references to it within the same batch', () => {
-    const graphWithStart: WorkflowGraph = baseGraph; // already has nodeId "start"
+  it('rejects a batch that chains new nodes to each other but never wires the first one back to the existing start node (the real reported failure: a 5-node chain built with no edge from "start")', () => {
     const reply = wrap([
-      { op: 'add_node', nodeId: 'start', nodeType: 'decision', displayName: 'Collides with the real start node' },
-      { op: 'add_edge', fromNodeId: 'start', toNodeId: 'start', conditionType: 'Always' }, // refers to the PROPOSED "start" (the new node), not the real one
+      { op: 'add_node', nodeId: 'should_continue', nodeType: 'decision' },
+      { op: 'add_node', nodeId: 'fetch_rate', nodeType: 'toolkit.http' },
+      { op: 'add_edge', fromNodeId: 'should_continue', toNodeId: 'fetch_rate', conditionType: 'OnSuccess' },
+      // Note: no add_edge from "start" to "should_continue" - exactly the real, reported bug.
+    ]);
+    const result = parseAiWorkflowEditBlock(reply, baseGraph, nodeTypes);
+    expect(result.kind).toBe('invalid');
+    if (result.kind !== 'invalid') return;
+    expect(result.errors[0]).toContain('should_continue');
+    expect(result.errors[0]).toContain('no path from the start node');
+  });
+
+  it('accepts the same chain once the first new node IS wired from start', () => {
+    const reply = wrap([
+      { op: 'add_node', nodeId: 'should_continue', nodeType: 'decision' },
+      { op: 'add_node', nodeId: 'fetch_rate', nodeType: 'toolkit.http' },
+      { op: 'add_edge', fromNodeId: 'start', toNodeId: 'should_continue' },
+      { op: 'add_edge', fromNodeId: 'should_continue', toNodeId: 'fetch_rate', conditionType: 'OnSuccess' },
+    ]);
+    const result = parseAiWorkflowEditBlock(reply, baseGraph, nodeTypes);
+    expect(result.kind).toBe('applicable');
+  });
+
+  it('does not reject a batch over an UNRELATED pre-existing disconnected node already in the graph (e.g. from "Add disconnected node") - only this batch\'s own new nodes are checked', () => {
+    const graphWithOrphan: WorkflowGraph = {
+      startNodeId: 'start',
+      nodes: [
+        { nodeId: 'start', nodeType: 'terminal', properties: {} },
+        { nodeId: 'orphan', nodeType: 'decision', properties: {} }, // pre-existing, already disconnected, not this batch's concern
+      ],
+      edges: [],
+    };
+    const reply = wrap([
+      { op: 'add_node', nodeId: 'new_step', nodeType: 'toolkit.http' },
+      { op: 'add_edge', fromNodeId: 'start', toNodeId: 'new_step' },
+    ]);
+    const result = parseAiWorkflowEditBlock(reply, graphWithOrphan, nodeTypes);
+    expect(result.kind).toBe('applicable');
+  });
+
+  it('auto-renames a proposed nodeId that collides with an existing node, and remaps later references to it within the same batch', () => {
+    // Collides with a non-start pre-existing node ("check"), not "start" itself: once a batch
+    // renames a colliding id, idRemap makes EVERY later reference to that literal id in the SAME
+    // batch resolve to the new, renamed node - there is no way for the same batch to still refer
+    // back to the original node under that id. Colliding with "start" specifically would make it
+    // impossible for this same test to also wire the new node back to the graph's real start node
+    // (needed since parseAiWorkflowEditBlock now also rejects a batch whose own new nodes end up
+    // unreachable from start - see the reachability tests above).
+    const graphWithExtraNode: WorkflowGraph = {
+      startNodeId: 'start',
+      nodes: [
+        { nodeId: 'start', nodeType: 'terminal', properties: {} },
+        { nodeId: 'check', nodeType: 'decision', properties: {} },
+      ],
+      edges: [],
+    };
+    const reply = wrap([
+      { op: 'add_node', nodeId: 'check', nodeType: 'decision', displayName: 'Collides with the existing "check" node' },
+      { op: 'add_edge', fromNodeId: 'check', toNodeId: 'check', conditionType: 'Always' }, // refers to the PROPOSED "check" (the new node), not the pre-existing one
+      { op: 'add_edge', fromNodeId: 'start', toNodeId: 'check', conditionType: 'Always' }, // wires the new (renamed) node to the real start - "check" here resolves via the SAME remap
     ]);
 
-    const result = parseAiWorkflowEditBlock(reply, graphWithStart, nodeTypes);
+    const result = parseAiWorkflowEditBlock(reply, graphWithExtraNode, nodeTypes);
 
     expect(result.kind).toBe('applicable');
     if (result.kind !== 'applicable') return;
     const addNodeAction = result.actions.find((a) => a.type === 'ADD_NODE');
     expect(addNodeAction).toBeDefined();
     if (addNodeAction?.type !== 'ADD_NODE') return;
-    expect(addNodeAction.node.nodeId).not.toBe('start'); // renamed, since "start" already exists
+    expect(addNodeAction.node.nodeId).not.toBe('check'); // renamed, since "check" already exists
 
-    const addEdgeAction = result.actions.find((a) => a.type === 'ADD_EDGE');
-    expect(addEdgeAction).toBeDefined();
-    if (addEdgeAction?.type !== 'ADD_EDGE') return;
-    // Both ends of the edge resolve to the NEWLY-added (renamed) node, proving the remap worked -
-    // not the pre-existing "start" node the proposed id collided with.
-    expect(addEdgeAction.edge.fromNodeId).toBe(addNodeAction.node.nodeId);
-    expect(addEdgeAction.edge.toNodeId).toBe(addNodeAction.node.nodeId);
+    const selfLoopEdge = result.actions.find((a) => a.type === 'ADD_EDGE' && a.edge.fromNodeId === a.edge.toNodeId);
+    expect(selfLoopEdge).toBeDefined();
+    if (selfLoopEdge?.type !== 'ADD_EDGE') return;
+    // Both ends resolve to the NEWLY-added (renamed) node, proving the remap worked - not the
+    // pre-existing "check" node the proposed id collided with.
+    expect(selfLoopEdge.edge.fromNodeId).toBe(addNodeAction.node.nodeId);
+    expect(selfLoopEdge.edge.toNodeId).toBe(addNodeAction.node.nodeId);
   });
 
   it('parses update_node, remove_node, and remove_edge against an existing graph', () => {

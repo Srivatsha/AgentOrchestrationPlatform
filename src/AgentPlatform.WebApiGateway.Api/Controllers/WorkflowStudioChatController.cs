@@ -73,6 +73,16 @@ public sealed class WorkflowStudioChatController : ControllerBase
         "- nodeId values for NEW nodes must be short, lowercase, snake_case, and not already appear in the current graph JSON below.\n" +
         "- nodeType must be exactly one of the available node types listed below - never invent one.\n" +
         "- fromNodeId/toNodeId/nodeId on an edit/remove operation must reference an id that already exists in the graph OR was added earlier in this SAME operations array.\n" +
+        "- EVERY new node you add must end up on a path reachable from the graph's actual current " +
+        "start node (its id is given as startNodeId in the graph JSON below) - when you build a new " +
+        "chain of nodes, the FIRST one in that chain must be wired in with an add_edge FROM an " +
+        "existing, already-reachable node (most often the current start node) - never leave a new " +
+        "node, or a whole new chain, dangling with no incoming edge from the rest of the graph.\n" +
+        "- When a chain needs to END, prefer wiring its last node to an EXISTING terminal node that " +
+        "has no other incoming edge yet, or add a NEW terminal node for it. Do not route the end of " +
+        "a chain back into the graph's start node unless the author explicitly asked for a loop - " +
+        "looping back into start creates an unbounded cycle with no escape, which the validator will " +
+        "reject.\n" +
         "- conditionType is one of \"Always\", \"OnSuccess\", \"OnFailure\" - omit it to default to \"Always\".\n" +
         "- update_node's properties MERGE into the node's existing properties - only include keys you're actually changing.\n" +
         "- Only emit operations for the specific change the author asked for - do not restate the whole graph.\n" +

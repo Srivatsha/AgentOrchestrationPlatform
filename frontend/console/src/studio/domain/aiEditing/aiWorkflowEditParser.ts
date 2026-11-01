@@ -12,7 +12,7 @@
 
 import type { EdgeConditionType, GraphEdge, GraphNode, WorkflowGraph } from '../types';
 import type { NodeTypeRegistry } from '../nodeTypes/registry';
-import type { GraphAction } from '../../state/graphHistoryReducer';
+import { applyGraphEdit, type GraphAction } from '../../state/graphHistoryReducer';
 
 /** The fenced-code-block language tag the system prompt instructs the model to use - see WorkflowStudioChatController.cs's own SystemPromptPrefix. */
 const OPERATIONS_BLOCK_LANGUAGE_TAG = 'workflow-operations';
@@ -99,6 +99,7 @@ export function parseAiWorkflowEditBlock(replyText: string, graph: WorkflowGraph
   const knownNodeIds = new Set(graph.nodes.map((n) => n.nodeId));
   const knownEdgeIds = new Set(graph.edges.map((e) => e.edgeId));
   const idRemap = new Map<string, string>(); // model-proposed nodeId -> actually-applied nodeId, for collisions only
+  const addedNodeIds = new Set<string>(); // every nodeId this batch adds (as actually applied, post-collision-remap) - used by the reachability check below
   const addedCount = { nodes: 0, edges: 0 };
   let updatedCount = 0;
   let removedCount = 0;
@@ -132,6 +133,7 @@ export function parseAiWorkflowEditBlock(replyText: string, graph: WorkflowGraph
         const appliedId = knownNodeIds.has(operation.nodeId) ? generateCollisionFreeId(knownNodeIds, operation.nodeId) : operation.nodeId;
         idRemap.set(operation.nodeId, appliedId);
         knownNodeIds.add(appliedId);
+        addedNodeIds.add(appliedId);
         const node: GraphNode = {
           nodeId: appliedId,
           nodeType: operation.nodeType,
@@ -183,6 +185,7 @@ export function parseAiWorkflowEditBlock(replyText: string, graph: WorkflowGraph
         if (nodeId === null) return;
         actions.push({ type: 'REMOVE_NODE', nodeId });
         knownNodeIds.delete(nodeId);
+        addedNodeIds.delete(nodeId); // added then removed within the same batch - no longer this batch's concern
         removedCount += 1;
         return;
       }
@@ -214,6 +217,51 @@ export function parseAiWorkflowEditBlock(replyText: string, graph: WorkflowGraph
 
   if (errors.length > 0) {
     return { kind: 'invalid', errors };
+  }
+
+  // Added 2026-11-01: discovered live that a model can build a structurally VALID batch (every id
+  // resolves, every nodeType is real) that still leaves its own new nodes unreachable from the
+  // graph's start node - e.g. chaining five new nodes to each other but never wiring the first one
+  // back to the existing "start". Every per-operation check above is local (does this id exist?);
+  // this is the one GLOBAL check: fold the whole batch over the live graph via the exact same
+  // applyGraphEdit the real history reducer uses, then BFS from the resulting startNodeId. Scoped
+  // to only the nodes THIS batch added - an unrelated, pre-existing disconnected node elsewhere in
+  // the graph (e.g. from Studio's own "Add disconnected node" flow) is not this operation's concern
+  // and must not block it.
+  if (addedNodeIds.size > 0) {
+    const resultGraph = actions.reduce(
+      (g, action) => applyGraphEdit(g, action as Exclude<GraphAction, { type: 'LOAD_GRAPH' | 'UNDO' | 'REDO' | 'APPLY_BATCH' }>),
+      graph,
+    );
+    const edgesByFrom = new Map<string, string[]>();
+    for (const edge of resultGraph.edges) {
+      const list = edgesByFrom.get(edge.fromNodeId);
+      if (list) list.push(edge.toNodeId);
+      else edgesByFrom.set(edge.fromNodeId, [edge.toNodeId]);
+    }
+    const reachable = new Set<string>([resultGraph.startNodeId]);
+    const queue = [resultGraph.startNodeId];
+    while (queue.length > 0) {
+      const current = queue.pop()!;
+      for (const next of edgesByFrom.get(current) ?? []) {
+        if (!reachable.has(next)) {
+          reachable.add(next);
+          queue.push(next);
+        }
+      }
+    }
+    const unreachableNewNodes = Array.from(addedNodeIds).filter((id) => !reachable.has(id));
+    if (unreachableNewNodes.length > 0) {
+      return {
+        kind: 'invalid',
+        errors: [
+          `This change would add ${unreachableNewNodes.length === 1 ? 'a node' : 'nodes'} ` +
+            `(${unreachableNewNodes.join(', ')}) with no path from the start node - connect ` +
+            `${unreachableNewNodes.length === 1 ? 'it' : 'them'} with an edge (directly or through ` +
+            'another node already on the path from start) before this can be applied.',
+        ],
+      };
+    }
   }
 
   const parts: string[] = [];
