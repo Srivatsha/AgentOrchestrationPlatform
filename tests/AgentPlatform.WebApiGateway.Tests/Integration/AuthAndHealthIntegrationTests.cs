@@ -298,4 +298,49 @@ public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthI
         Assert.False(string.IsNullOrWhiteSpace(body!.AccessToken));
         Assert.True(body.ExpiresAtUtc > DateTime.UtcNow);
     }
+
+    /// <summary>
+    /// Real reported bug, real regression test: the BrowserClientsCorsPolicy only listed
+    /// :5173/:5174, but Vite's dev server picks the next free port whenever an earlier one is
+    /// already taken (an orphaned prior run, another chunk's own dev server, etc.) - a Console tab
+    /// that landed on, say, :5177 was silently CORS-blocked, which the frontend's own httpClient.ts
+    /// reports as the generic "Could not reach the server" network error, indistinguishable from an
+    /// actual outage. Proves the real CORS preflight response now echoes back every origin in the
+    /// dev port range scripts/dev-services-up.ps1's own Wait-ForConsole already polls (:5173-:5180),
+    /// via the real ASP.NET Core CORS middleware - not a hand-parsed assertion against Program.cs's
+    /// source text, which could pass even if the middleware itself were misconfigured.
+    /// </summary>
+    [Theory]
+    [InlineData("http://localhost:5173")]
+    [InlineData("http://localhost:5177")] // the exact origin the real reported bug was observed on
+    [InlineData("http://localhost:5180")]
+    public async Task Cors_PreflightFromRealDevPortRange_IsAllowed(string origin)
+    {
+        var client = _factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Options, "/api/v1/dev-auth/token");
+        request.Headers.Add("Origin", origin);
+        request.Headers.Add("Access-Control-Request-Method", "POST");
+
+        var response = await client.SendAsync(request);
+
+        Assert.True(response.Headers.TryGetValues("Access-Control-Allow-Origin", out var allowedOrigins));
+        Assert.Contains(origin, allowedOrigins!);
+    }
+
+    /// <summary>An origin genuinely outside the dev port range (not a real dev server, e.g. an
+    /// attacker-controlled page) must still be rejected - the broadened range is still an explicit,
+    /// enumerated allowlist, never a wildcard.</summary>
+    [Fact]
+    public async Task Cors_PreflightFromUnlistedOrigin_IsNotAllowed()
+    {
+        var client = _factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Options, "/api/v1/dev-auth/token");
+        request.Headers.Add("Origin", "http://evil.example.com");
+        request.Headers.Add("Access-Control-Request-Method", "POST");
+
+        var response = await client.SendAsync(request);
+
+        var hasAllowedOriginHeader = response.Headers.TryGetValues("Access-Control-Allow-Origin", out _);
+        Assert.False(hasAllowedOriginHeader);
+    }
 }

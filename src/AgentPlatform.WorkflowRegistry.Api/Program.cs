@@ -67,11 +67,23 @@ builder.Services.AddWorkflowRegistry(builder.Configuration);
 // browser blocks the publish request before it is ever sent. Mirrors
 // AgentPlatform.WebApiGateway.Api/Program.cs's own BrowserClientsCorsPolicy exactly: named, explicit
 // origins only, never AllowAnyOrigin, which would defeat the bearer-token model's own protection.
+//
+// CORRECTED 2026-11-01 (real reported bug): this previously listed only :5173/:5174 - but Vite picks
+// the next free port when an earlier one is already taken (scripts/dev-services-up.ps1's own
+// Wait-ForConsole already polls :5173 through :5180 for exactly this reason), and every stale/orphaned
+// dev-server instance left running from an earlier session pushes the next one further up that range.
+// A browser landing on, say, :5177 got silently CORS-blocked - which surfaces to the user as the
+// generic "Could not reach the server" network error, not an actual connectivity problem. Still an
+// explicit, enumerated allowlist (never a wildcard/predicate "any localhost port"), just one that
+// actually covers the real range this dev setup can land on.
 const string BrowserClientsCorsPolicy = "BrowserClients";
 builder.Services.AddCors(options =>
 {
     options.AddPolicy(BrowserClientsCorsPolicy, policy => policy
-        .WithOrigins("http://localhost:5173", "http://localhost:4173", "http://localhost:5174")
+        .WithOrigins(
+            "http://localhost:4173",
+            "http://localhost:5173", "http://localhost:5174", "http://localhost:5175", "http://localhost:5176",
+            "http://localhost:5177", "http://localhost:5178", "http://localhost:5179", "http://localhost:5180")
         .AllowAnyHeader()
         .AllowAnyMethod());
 });

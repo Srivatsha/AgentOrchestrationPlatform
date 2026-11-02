@@ -119,11 +119,22 @@ builder.Services.AddAuthorizationBuilder()
 // first chunk to actually need this Gateway called from a running browser session (Studio's
 // connector-catalog palette fetch); build-console-ui will read from the same allowlist as its own
 // dev server origin lands on a port, per that chunk's own future wiring.
+//
+// CORRECTED 2026-11-01 (real reported bug, same fix as WorkflowRegistry.Api/Program.cs's own
+// identical policy): this only listed :5173/:5174, but Vite picks the next free port whenever an
+// earlier one is taken - scripts/dev-services-up.ps1's own Wait-ForConsole already polls :5173
+// through :5180 for exactly this reason. A browser that landed on, say, :5177 was silently
+// CORS-blocked, surfacing to the user as the generic "Could not reach the server" network error
+// rather than an actual connectivity problem. Still an explicit, enumerated allowlist - just one
+// that actually covers the real range this dev setup can land on.
 const string BrowserClientsCorsPolicy = "BrowserClients";
 builder.Services.AddCors(options =>
 {
     options.AddPolicy(BrowserClientsCorsPolicy, policy => policy
-        .WithOrigins("http://localhost:5173", "http://localhost:4173", "http://localhost:5174")
+        .WithOrigins(
+            "http://localhost:4173",
+            "http://localhost:5173", "http://localhost:5174", "http://localhost:5175", "http://localhost:5176",
+            "http://localhost:5177", "http://localhost:5178", "http://localhost:5179", "http://localhost:5180")
         .AllowAnyHeader()
         .AllowAnyMethod());
 });
