@@ -9,8 +9,9 @@
  * that needs to be shared or read back by anything else, per this app's own browser-storage
  * discipline (tokens stay in-memory; this is purely "which way did I leave the sidebar").
  */
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
+import { getSessionProfile } from '../api/sessionClient';
 import { useAuth } from '../auth/AuthContext';
 import { useTenantId } from '../auth/TenantContext';
 import { ProjectDropdown } from './ProjectDropdown';
@@ -73,6 +74,43 @@ export function AppShell() {
   const { session, signOut } = useAuth();
   const tenantId = useTenantId();
   const [collapsed, setCollapsed] = useState(readPersistedCollapsed);
+  // Human-readable names for the GUIDs this shell's chrome displays (sidebar user label, header
+  // tenant badge) -- see sessionClient.ts's own header for the real UX bug this fixes. Fetched
+  // once per signed-in user (keyed on session.userId below), never on every render: a plain
+  // `null` means "not resolved yet or the lookup failed," in which case the raw id is still shown
+  // rather than a blank/broken chrome (GET /api/v1/session/me's own doc comment on why either
+  // name may legitimately come back null).
+  const [tenantName, setTenantName] = useState<string | null>(null);
+  const [userDisplayName, setUserDisplayName] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!session) {
+      setTenantName(null);
+      setUserDisplayName(null);
+      return;
+    }
+
+    let cancelled = false;
+    getSessionProfile()
+      .then((profile) => {
+        if (!cancelled) {
+          setTenantName(profile.tenantName);
+          setUserDisplayName(profile.userDisplayName);
+        }
+      })
+      .catch(() => {
+        // Honest fallback, not a crash -- the raw id each caller already renders below stays
+        // exactly as it was before this lookup existed.
+        if (!cancelled) {
+          setTenantName(null);
+          setUserDisplayName(null);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.userId]);
 
   function toggleCollapsed() {
     setCollapsed((prev) => {
@@ -177,7 +215,13 @@ export function AppShell() {
               </span>
               {!collapsed && (
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium text-ink">{session.userId}</div>
+                  {/* Falls back to the raw id (the only thing this shell had before
+                      GET /api/v1/session/me existed) while the lookup is in flight or if it
+                      fails -- never a blank label. The full id stays available on hover via
+                      `title`, same as the tenant badge below. */}
+                  <div className="truncate text-sm font-medium text-ink" title={session.userId}>
+                    {userDisplayName ?? session.userId}
+                  </div>
                   <div className="truncate text-xs text-ink-muted">{session.role}</div>
                 </div>
               )}
@@ -199,11 +243,14 @@ export function AppShell() {
             <div className="flex items-center gap-2 text-sm">
               {tenantId && (
                 <span
-                  className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2.5 py-1 font-mono text-xs text-ink-soft"
-                  title="Current tenant"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2.5 py-1 text-xs text-ink-soft"
+                  title={`Current tenant (${tenantId})`}
                 >
                   <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />
-                  {tenantId}
+                  {/* Falls back to the raw id while the GET /api/v1/session/me lookup is in
+                      flight or if it fails -- see the sidebar user label just above for the
+                      identical fallback reasoning. */}
+                  {tenantName ?? tenantId}
                 </span>
               )}
             </div>

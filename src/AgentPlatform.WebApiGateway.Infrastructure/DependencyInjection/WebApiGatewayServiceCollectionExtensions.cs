@@ -192,6 +192,13 @@ public static class WebApiGatewayServiceCollectionExtensions
         services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.IApprovalTaskListReader>(
             _ => new EfApprovalTaskListReader(connectionString));
 
+        // Added 2026-11-01: real GET /api/v1/session/me backing (SessionController.cs) - fixes
+        // Console's top-bar chrome rendering raw tenant/user GUIDs instead of their human-readable
+        // names. Same cross-schema-read-over-the-shared-connection-string shape as
+        // EfApprovalTaskListReader/EfPlatformMetricsService immediately above.
+        services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.ISessionProfileReader>(
+            _ => new EfSessionProfileReader(connectionString));
+
         // Added 2026-10-30 (Workflow Studio AI chat): the real LLM Gateway pipeline, wired into
         // this host for the first time (previously only AgentRunner.Infrastructure called
         // AddLlmGateway). AddObservability() must run first (AddLlmGateway's own required call
