@@ -232,4 +232,54 @@ public sealed class EfWorkflowDefinitionStore : IWorkflowDefinitionStore
 
         return GraphDocumentJsonMapper.FromJson(version.GraphDocument);
     }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve the row through the tenant-filtered WorkflowDefinitions DbSet via a tracked
+    ///    SingleOrDefaultAsync - a miss means either the workflow genuinely doesn't exist or
+    ///    belongs to a different tenant, both throwing the same WorkflowNotFoundException, exactly
+    ///    like SaveDraftAsync's own resolution order.
+    /// 2. Mutate Name/Description on the tracked entity and SaveChangesAsync - a UNIQUE
+    ///    (TenantId, Name) violation surfaces as SqlException 2627/2601 and is translated to
+    ///    WorkflowNameAlreadyExistsException, exactly like CreateAsync's own identical translation.
+    /// </remarks>
+    public async Task UpdateAsync(WorkflowId workflowId, string name, string? description)
+    {
+        var record = await _db.WorkflowDefinitions
+            .SingleOrDefaultAsync(d => d.WorkflowId == workflowId.Value)
+            .ConfigureAwait(false);
+        if (record is null)
+        {
+            throw new WorkflowNotFoundException(workflowId);
+        }
+
+        var tenantId = record.TenantId.Value;
+        record.Name = name;
+        record.Description = description;
+
+        try
+        {
+            await _db.SaveChangesAsync().ConfigureAwait(false);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: var number } && UniqueConstraintViolationErrorNumbers.Contains(number))
+        {
+            throw new WorkflowNameAlreadyExistsException(tenantId, name);
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Reads through the tenant-filtered WorkflowDefinitions DbSet - a miss returns null
+    /// rather than throwing, since this is a lightweight display-only read, never the resolution
+    /// step a write depends on.</remarks>
+    public async Task<WorkflowSummary?> GetAsync(WorkflowId workflowId)
+    {
+        var record = await _db.WorkflowDefinitions.AsNoTracking()
+            .SingleOrDefaultAsync(d => d.WorkflowId == workflowId.Value)
+            .ConfigureAwait(false);
+
+        return record is null
+            ? null
+            : new WorkflowSummary(record.WorkflowId, record.Name, record.Description, record.ProjectId, record.CreatedAt);
+    }
 }

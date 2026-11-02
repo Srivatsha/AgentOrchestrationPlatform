@@ -172,4 +172,99 @@ public class WorkflowDefinitionStoreIntegrationTests : IAsyncLifetime
         Assert.Equal("start", fetched.StartNodeId);
         Assert.Equal("roundtrip", fetched.GetNode("start").GetPropertyOrDefault("tag"));
     }
+
+    /// <summary>Added 2026-11-01 (Edit Workflow UX gap). A successful UpdateAsync persists the new Name/Description to the real row, readable back through GetAsync.</summary>
+    [Fact]
+    public async Task UpdateAsync_RealWorkflow_PersistsNewNameAndDescription()
+    {
+        await using var context = TestSupport.BuildContext();
+        var store = new EfWorkflowDefinitionStore(context, new DefaultGraphStructuralValidator(), TimeProvider.System);
+        var newName = $"Renamed-{_workflowId:N}";
+
+        await store.UpdateAsync(new WorkflowId(_workflowId), newName, "A real updated description");
+
+        await using var verifyContext = TestSupport.BuildContext();
+        var record = await verifyContext.WorkflowDefinitions.SingleAsync(d => d.WorkflowId == _workflowId);
+        Assert.Equal(newName, record.Name);
+        Assert.Equal("A real updated description", record.Description);
+    }
+
+    /// <summary>Added 2026-11-01 (Edit Workflow UX gap). Renaming to a name already taken by a DIFFERENT workflow in the same tenant genuinely raises WorkflowNameAlreadyExistsException from the real UQ_WorkflowDefinitions_TenantName constraint, not a pre-check - and the target workflow's own row is left untouched.</summary>
+    [Fact]
+    public async Task UpdateAsync_RenameToNameAlreadyTakenInSameTenant_ThrowsWorkflowNameAlreadyExistsException_FromTheRealUniqueConstraint()
+    {
+        await using var context = TestSupport.BuildContext();
+        var otherWorkflowId = Guid.NewGuid();
+        var takenName = $"Already-Taken-{otherWorkflowId:N}";
+        context.WorkflowDefinitions.Add(new WorkflowDefinitionRecord
+        {
+            WorkflowId = otherWorkflowId,
+            TenantId = new AgentPlatform.MultiTenancy.Domain.ValueObjects.TenantId(TestSupport.DevTenantId),
+            Name = takenName,
+            CreatedBy = TestSupport.DevUserId,
+            CreatedAt = DateTime.UtcNow
+        });
+        await context.SaveChangesAsync();
+
+        var store = new EfWorkflowDefinitionStore(context, new DefaultGraphStructuralValidator(), TimeProvider.System);
+
+        await Assert.ThrowsAsync<WorkflowNameAlreadyExistsException>(() =>
+            store.UpdateAsync(new WorkflowId(_workflowId), takenName, "Should never apply"));
+
+        await using var verifyContext = TestSupport.BuildContext();
+        var record = await verifyContext.WorkflowDefinitions.SingleAsync(d => d.WorkflowId == _workflowId);
+        Assert.StartsWith("IT-", record.Name);
+
+        // Teardown for the extra row this test seeded directly.
+        context.WorkflowDefinitions.Remove(await context.WorkflowDefinitions.SingleAsync(d => d.WorkflowId == otherWorkflowId));
+        await context.SaveChangesAsync();
+    }
+
+    /// <summary>Added 2026-11-01 (Edit Workflow UX gap). Renaming a workflow id that belongs to a different tenant behaves identically to the workflow not existing at all - the same tenant-isolation access pattern SaveDraftAsync's own cross-tenant test proves, and this chunk's analogue to "respects existing authorization" since the Registry gates writes by tenant visibility rather than a permission code.</summary>
+    [Fact]
+    public async Task UpdateAsync_ForWorkflowInAnotherTenant_ThrowsWorkflowNotFound()
+    {
+        await using var otherTenantContext = TestSupport.BuildContext(Guid.NewGuid());
+        var store = new EfWorkflowDefinitionStore(otherTenantContext, new DefaultGraphStructuralValidator(), TimeProvider.System);
+
+        await Assert.ThrowsAsync<WorkflowNotFoundException>(() =>
+            store.UpdateAsync(new WorkflowId(_workflowId), "Should Never Apply", null));
+    }
+
+    /// <summary>Added 2026-11-01 (Edit Workflow UX gap). Renaming a workflow id that doesn't exist at all throws the same WorkflowNotFoundException, never a silent no-op.</summary>
+    [Fact]
+    public async Task UpdateAsync_ForUnknownWorkflow_ThrowsWorkflowNotFound()
+    {
+        await using var context = TestSupport.BuildContext();
+        var store = new EfWorkflowDefinitionStore(context, new DefaultGraphStructuralValidator(), TimeProvider.System);
+
+        await Assert.ThrowsAsync<WorkflowNotFoundException>(() =>
+            store.UpdateAsync(WorkflowId.New(), "Ghost", null));
+    }
+
+    /// <summary>Added 2026-11-01 (show workflow's real name instead of its raw id in Studio). GetAsync round-trips a real row's own summary fields.</summary>
+    [Fact]
+    public async Task GetAsync_RealWorkflow_ReturnsItsSummary()
+    {
+        await using var context = TestSupport.BuildContext();
+        var store = new EfWorkflowDefinitionStore(context, new DefaultGraphStructuralValidator(), TimeProvider.System);
+
+        var summary = await store.GetAsync(new WorkflowId(_workflowId));
+
+        Assert.NotNull(summary);
+        Assert.Equal(_workflowId, summary!.WorkflowId);
+        Assert.StartsWith("IT-", summary.Name);
+    }
+
+    /// <summary>Added 2026-11-01 (show workflow's real name instead of its raw id in Studio). GetAsync returns null (not an exception) for an id that doesn't resolve to a workflow visible to the current tenant - a lightweight display-only read, never the resolution step a write depends on.</summary>
+    [Fact]
+    public async Task GetAsync_UnknownWorkflow_ReturnsNull()
+    {
+        await using var context = TestSupport.BuildContext();
+        var store = new EfWorkflowDefinitionStore(context, new DefaultGraphStructuralValidator(), TimeProvider.System);
+
+        var summary = await store.GetAsync(WorkflowId.New());
+
+        Assert.Null(summary);
+    }
 }

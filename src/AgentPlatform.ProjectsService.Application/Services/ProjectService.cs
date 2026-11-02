@@ -125,6 +125,44 @@ public sealed class ProjectService : IProjectService
         }
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// Added 2026-11-01 (Edit Project UX gap). Steps:
+    /// 1. Reject the caller server-side unless they hold projects.manage in their own ambient
+    ///    tenant - identical gate to CreateAsync/ArchiveAsync.
+    /// 2. Reject a null/blank name here, before ever reaching the store - mirrors the same rule
+    ///    Project.Create's constructor already enforces for a brand-new project, since UpdateAsync
+    ///    never routes through that constructor (see IProjectStore.UpdateAsync's own header for
+    ///    why this never loads-mutates-saves through the Domain entity).
+    /// 3. Delegate to IProjectStore.UpdateAsync. A UNIQUE constraint collision on (TenantId, Name)
+    ///    surfaces from the store as ProjectNameAlreadyExistsException - propagated, not caught
+    ///    here, exactly like CreateAsync's own InsertAsync call.
+    /// 4. NotFound: no such project is visible to the ambient tenant at all - throw
+    ///    ProjectNotFoundException.
+    /// </remarks>
+    public async Task UpdateAsync(Guid projectId, string name, string? description)
+    {
+        await EnsureCallerCanManageAsync().ConfigureAwait(false);
+
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new ArgumentException("A project must have a non-blank name.", nameof(name));
+        }
+
+        var outcome = await _store.UpdateAsync(projectId, name, description).ConfigureAwait(false);
+
+        switch (outcome)
+        {
+            case ProjectUpdateOutcome.Updated:
+                _logger.LogInformation("Project {ProjectId} renamed to '{Name}'.", projectId, name);
+                break;
+            case ProjectUpdateOutcome.NotFound:
+                throw new ProjectNotFoundException(projectId);
+            default:
+                throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Unknown ProjectUpdateOutcome.");
+        }
+    }
+
     /// <summary>
     /// Throws <see cref="ProjectAuthorizationException"/> unless the ambient caller holds
     /// <c>projects.manage</c> in their own ambient tenant. Mirrors

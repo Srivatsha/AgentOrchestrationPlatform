@@ -15,4 +15,24 @@ public interface IProjectService
     /// cascaded or nulled; an archived project's resources stay queryable, just hidden from the
     /// default "active projects" list.</remarks>
     Task ArchiveAsync(Guid projectId);
+
+    /// <summary>
+    /// Added 2026-11-01 (Edit Project UX gap): renames a project and/or replaces its description
+    /// in place. Previously there was no update path at any layer — only <see cref="CreateAsync"/>
+    /// and <see cref="ArchiveAsync"/> existed — so a typo in a project's name could never be fixed
+    /// without archiving and re-creating it.
+    /// </summary>
+    /// <param name="projectId">The project to update, resolved within the ambient tenant only.</param>
+    /// <param name="name">The project's new display name; must not be null/blank.</param>
+    /// <param name="description">The project's new optional description.</param>
+    /// <exception cref="Domain.Exceptions.ProjectAuthorizationException">Thrown when the ambient
+    /// caller does not hold <c>projects.manage</c> in their own ambient tenant - the exact same
+    /// gate <see cref="CreateAsync"/> and <see cref="ArchiveAsync"/> already enforce.</exception>
+    /// <exception cref="Domain.Exceptions.ProjectNotFoundException">Thrown when
+    /// <paramref name="projectId"/> does not resolve to a project visible to the ambient tenant.</exception>
+    /// <exception cref="Domain.Exceptions.ProjectNameAlreadyExistsException">Thrown when
+    /// <paramref name="name"/> is already taken by a different project within the ambient tenant -
+    /// the same real <c>UQ_Projects_Tenant_Name</c> constraint <see cref="CreateAsync"/> relies on
+    /// is the actual backstop here too.</exception>
+    Task UpdateAsync(Guid projectId, string name, string? description);
 }

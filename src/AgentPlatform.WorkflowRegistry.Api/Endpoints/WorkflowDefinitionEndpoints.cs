@@ -29,6 +29,8 @@ public static class WorkflowDefinitionEndpoints
     {
         app.MapPost("/api/v1/workflows", CreateAsync);
         app.MapGet("/api/v1/workflows", ListAsync);
+        app.MapGet("/api/v1/workflows/{workflowId:guid}", GetAsync);
+        app.MapPut("/api/v1/workflows/{workflowId:guid}", UpdateAsync);
         app.MapPost("/api/v1/workflows/{workflowId:guid}/versions/draft", SaveDraftAsync);
         app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/draft", GetLatestDraftGraphAsync);
         app.MapGet("/api/v1/workflows/{workflowId:guid}/promoted", GetPromotedGraphAsync);
@@ -50,6 +52,54 @@ public static class WorkflowDefinitionEndpoints
         {
             var workflowId = await store.CreateAsync(request.Name, request.Description, request.ProjectId, new UserId(request.CreatedBy)).ConfigureAwait(false);
             return Results.Created($"/api/v1/workflows/{workflowId.Value}", new CreateWorkflowHttpResponse(workflowId.Value));
+        }
+        catch (WorkflowNameAlreadyExistsException ex)
+        {
+            return Results.Conflict(new { error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Added 2026-11-01 (show workflow's real name instead of its raw id in Studio): handles
+    /// <c>GET /api/v1/workflows/{workflowId}</c> - looks up one workflow definition's own summary.
+    /// Lighter than <c>ListAsync</c> for the single-workflow case Studio's toolbar needs when the
+    /// open workflow's owning project isn't known/selected (so the full project-scoped list
+    /// StudioResourcesPanel.tsx already fetches doesn't necessarily include it).
+    /// </summary>
+    /// <param name="workflowId">The workflow, from the route.</param>
+    /// <param name="store">The injected <see cref="IWorkflowDefinitionStore"/>.</param>
+    /// <returns>200 with the summary; 404 if the workflow isn't visible to this tenant.</returns>
+    private static async Task<IResult> GetAsync(Guid workflowId, IWorkflowDefinitionStore store)
+    {
+        var summary = await store.GetAsync(new WorkflowId(workflowId)).ConfigureAwait(false);
+        if (summary is null)
+        {
+            return Results.NotFound();
+        }
+
+        return Results.Ok(new WorkflowSummaryHttpDto(summary.WorkflowId, summary.Name, summary.Description, summary.ProjectId, summary.CreatedAtUtc));
+    }
+
+    /// <summary>
+    /// Added 2026-11-01 (Edit Workflow UX gap): handles
+    /// <c>PUT /api/v1/workflows/{workflowId}</c> - renames a workflow definition and/or replaces
+    /// its description in place.
+    /// </summary>
+    /// <param name="workflowId">The workflow, from the route.</param>
+    /// <param name="request">The new name/description.</param>
+    /// <param name="store">The injected <see cref="IWorkflowDefinitionStore"/>.</param>
+    /// <returns>204 on success; 404 if the workflow isn't visible to this tenant; 409 if the new
+    /// name is already taken by a different workflow in this tenant.</returns>
+    private static async Task<IResult> UpdateAsync(Guid workflowId, UpdateWorkflowHttpRequest request, IWorkflowDefinitionStore store)
+    {
+        try
+        {
+            await store.UpdateAsync(new WorkflowId(workflowId), request.Name, request.Description).ConfigureAwait(false);
+            return Results.NoContent();
+        }
+        catch (WorkflowNotFoundException)
+        {
+            return Results.NotFound();
         }
         catch (WorkflowNameAlreadyExistsException ex)
         {

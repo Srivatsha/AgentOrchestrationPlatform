@@ -14,6 +14,11 @@
  *    (ProjectDropdown.tsx), not a second, page-local picker. In place of the cards, this page shows
  *    the selected project's own all-time metrics (useProjectMetrics.ts - workflow count, run
  *    success/failure, asset count, queue item counts) as a `StatTile` row above the tabs.
+ *
+ * Added 2026-11-01 (Edit Project UX gap): an "Edit" action next to "Archive project", opening the
+ * same Dialog shape as "New project" (below), pre-filled with the selected project's current
+ * name/description, calling the new `IProjectClient.updateProject` - there was previously no way
+ * at all to fix a typo in a project's name without archiving and re-creating it.
  */
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -23,7 +28,7 @@ import { useClients } from '../clients/ClientProvider';
 import { useSelectedProject } from '../projects/ProjectContext';
 import { Dialog } from '../components/Dialog';
 import { StatTile } from '../components/StatTile';
-import { IconActivity, IconArchive, IconAssets, IconPlus, IconProjects, IconQueues, IconStudio } from '../components/icons';
+import { IconActivity, IconArchive, IconAssets, IconEdit, IconPlus, IconProjects, IconQueues, IconStudio } from '../components/icons';
 import { ApiError } from '../api/errors';
 import { AssetsPage } from './AssetsPage';
 import { QueuesPage } from './QueuesPage';
@@ -54,6 +59,12 @@ export function ProjectsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>('workflows');
+
+  const [showEdit, setShowEdit] = useState(false);
+  const [editName, setEditName] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editFormError, setEditFormError] = useState<string | null>(null);
+  const [editSubmitting, setEditSubmitting] = useState(false);
 
   const active = projects.filter((p) => p.statusCode === 'Active');
 
@@ -86,6 +97,34 @@ export function ProjectsPage() {
       setFormError(e instanceof ApiError ? e.message : 'Failed to create project.');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  /** Opens the Edit dialog, pre-filled with the selected project's current name/description. */
+  function openEdit() {
+    if (!selectedProject) return;
+    setEditName(selectedProject.name);
+    setEditDescription(selectedProject.description ?? '');
+    setEditFormError(null);
+    setShowEdit(true);
+  }
+
+  async function handleEditSave() {
+    if (!selectedProject) return;
+    setEditFormError(null);
+    setEditSubmitting(true);
+    try {
+      await projectClient.updateProject(selectedProject.projectId, editName.trim(), editDescription.trim() || null);
+      setShowEdit(false);
+      refresh();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        setEditFormError(`A project named "${editName}" already exists.`);
+      } else {
+        setEditFormError(e instanceof ApiError ? e.message : 'Failed to update project.');
+      }
+    } finally {
+      setEditSubmitting(false);
     }
   }
 
@@ -142,10 +181,16 @@ export function ProjectsPage() {
               <h2 className="font-display text-lg font-semibold text-ink">{selectedProject.name}</h2>
               {selectedProject.description && <p className="text-sm text-ink-soft">{selectedProject.description}</p>}
             </div>
-            <button type="button" onClick={() => handleArchive(selectedProject.projectId)} disabled={archiving} className="btn-danger-text">
-              <IconArchive size={14} />
-              {archiving ? 'Archiving…' : 'Archive project'}
-            </button>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={openEdit} className="btn-secondary px-2.5 py-1 text-xs flex items-center gap-1.5">
+                <IconEdit size={14} />
+                Edit
+              </button>
+              <button type="button" onClick={() => handleArchive(selectedProject.projectId)} disabled={archiving} className="btn-danger-text">
+                <IconArchive size={14} />
+                {archiving ? 'Archiving…' : 'Archive project'}
+              </button>
+            </div>
           </div>
 
           {metricsLoading && <p className="text-sm text-ink-soft">Loading metrics…</p>}
@@ -229,6 +274,50 @@ export function ProjectsPage() {
               </button>
               <button type="button" className="btn-primary" disabled={!name.trim() || submitting} onClick={handleCreate}>
                 {submitting ? 'Creating…' : 'Create project'}
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+
+      {showEdit && selectedProject && (
+        <Dialog title="Edit project" onClose={() => setShowEdit(false)}>
+          <div className="flex flex-col gap-3">
+            <div>
+              <label className="field-label" htmlFor="project-edit-name">
+                Name
+              </label>
+              <input
+                id="project-edit-name"
+                className="field-input"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                autoFocus
+              />
+            </div>
+            <div>
+              <label className="field-label" htmlFor="project-edit-description">
+                Description (optional)
+              </label>
+              <textarea
+                id="project-edit-description"
+                className="field-input"
+                rows={2}
+                value={editDescription}
+                onChange={(e) => setEditDescription(e.target.value)}
+              />
+            </div>
+            {editFormError && (
+              <p className="text-sm text-danger" role="alert">
+                {editFormError}
+              </p>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" className="btn-secondary" onClick={() => setShowEdit(false)}>
+                Cancel
+              </button>
+              <button type="button" className="btn-primary" disabled={!editName.trim() || editSubmitting} onClick={handleEditSave}>
+                {editSubmitting ? 'Saving…' : 'Save changes'}
               </button>
             </div>
           </div>

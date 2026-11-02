@@ -78,4 +78,33 @@ public interface IWorkflowDefinitionStore : IWorkflowVersionReader
     /// <exception cref="Domain.Exceptions.WorkflowNotFoundException">Thrown when
     /// <paramref name="workflowId"/> does not resolve to a workflow visible to the current tenant.</exception>
     Task<WorkflowGraphDocument?> GetLatestDraftGraphAsync(WorkflowId workflowId);
+
+    /// <summary>
+    /// Added 2026-11-01 (Edit Workflow UX gap): renames a workflow definition and/or replaces its
+    /// description in place. Previously no endpoint at any layer touched a workflow's own
+    /// name/description metadata - the only existing writes are <see cref="CreateAsync"/> (insert
+    /// once) and <see cref="SaveDraftAsync"/> (the graph document itself, never its metadata).
+    /// </summary>
+    /// <param name="workflowId">The workflow to rename.</param>
+    /// <param name="name">The new display name; unique within the calling tenant.</param>
+    /// <param name="description">The new optional description.</param>
+    /// <exception cref="Domain.Exceptions.WorkflowNotFoundException">Thrown when
+    /// <paramref name="workflowId"/> does not resolve to a workflow visible to the current tenant.</exception>
+    /// <exception cref="Domain.Exceptions.WorkflowNameAlreadyExistsException">Thrown when
+    /// <paramref name="name"/> is already taken by a different workflow within the calling tenant
+    /// - the real <c>UQ_WorkflowDefinitions_TenantName</c> constraint is the actual backstop here
+    /// too, exactly like <see cref="CreateAsync"/>'s own translation.</exception>
+    Task UpdateAsync(WorkflowId workflowId, string name, string? description);
+
+    /// <summary>
+    /// Added 2026-11-01 (show workflow's real name instead of its raw id in Studio): looks up one
+    /// workflow definition's own summary by id - lighter than <see cref="ListAsync"/> for the
+    /// single-workflow case, e.g. resolving a display name for an incoming <c>?workflowId=</c>
+    /// link whose owning project was never selected in the UI.
+    /// </summary>
+    /// <param name="workflowId">The workflow to look up.</param>
+    /// <returns>The matching summary, or null if no such workflow is visible to the current
+    /// tenant - never an exception, since this is a lightweight read used only for display, the
+    /// same "reads are open" precedent <see cref="ListAsync"/> already follows.</returns>
+    Task<WorkflowSummary?> GetAsync(WorkflowId workflowId);
 }

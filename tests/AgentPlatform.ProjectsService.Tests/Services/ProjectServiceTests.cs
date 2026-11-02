@@ -110,6 +110,54 @@ public sealed class ProjectServiceTests
         Assert.Null(_store.LastArchiveRequestedProjectId);
     }
 
+    /// <summary>Added 2026-11-01 (Edit Project UX gap). When the store reports Updated, UpdateAsync completes without throwing, having forwarded the requested (ProjectId, Name, Description) to the store.</summary>
+    [Fact]
+    public async Task UpdateAsync_StoreReportsUpdated_CompletesWithoutThrowing_AndForwardsRequestToTheStore()
+    {
+        _store.UpdateOutcomeToReturn = ProjectUpdateOutcome.Updated;
+        var sut = CreateSut();
+        var projectId = Guid.NewGuid();
+
+        await sut.UpdateAsync(projectId, "Renamed Project", "New description");
+
+        Assert.Equal((projectId, "Renamed Project", "New description"), _store.LastUpdateRequest);
+    }
+
+    /// <summary>Added 2026-11-01 (Edit Project UX gap). When the store reports NotFound, UpdateAsync throws ProjectNotFoundException carrying the requested ProjectId.</summary>
+    [Fact]
+    public async Task UpdateAsync_StoreReportsNotFound_ThrowsProjectNotFoundException()
+    {
+        _store.UpdateOutcomeToReturn = ProjectUpdateOutcome.NotFound;
+        var sut = CreateSut();
+        var projectId = Guid.NewGuid();
+
+        var ex = await Assert.ThrowsAsync<ProjectNotFoundException>(() => sut.UpdateAsync(projectId, "Doesn't Matter", null));
+        Assert.Equal(projectId, ex.ProjectId);
+    }
+
+    /// <summary>Added 2026-11-01 (Edit Project UX gap). A caller lacking projects.manage is rejected before UpdateAsync ever calls the store - mirrors CreateAsync/ArchiveAsync's identical gate.</summary>
+    [Fact]
+    public async Task UpdateAsync_CallerLacksProjectsManage_ThrowsProjectAuthorizationException_AndNeverCallsTheStore()
+    {
+        _permissionChecker.GrantAll = false;
+        var sut = CreateSut();
+
+        await Assert.ThrowsAsync<ProjectAuthorizationException>(() => sut.UpdateAsync(Guid.NewGuid(), "Should Never Apply", null));
+
+        Assert.Null(_store.LastUpdateRequest);
+    }
+
+    /// <summary>Added 2026-11-01 (Edit Project UX gap). A blank name is rejected before the store is ever touched - mirrors Project.Create's own non-blank-name rule, since UpdateAsync never routes through that constructor.</summary>
+    [Fact]
+    public async Task UpdateAsync_BlankName_ThrowsArgumentException_AndNeverCallsTheStore()
+    {
+        var sut = CreateSut();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => sut.UpdateAsync(Guid.NewGuid(), "   ", null));
+
+        Assert.Null(_store.LastUpdateRequest);
+    }
+
     /// <summary>Deterministic <see cref="TimeProvider"/> fixed to a single instant, for assertions on CreatedAt.</summary>
     private sealed class ManualTimeProvider : TimeProvider
     {

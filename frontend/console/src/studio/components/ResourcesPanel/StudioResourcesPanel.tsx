@@ -6,15 +6,28 @@
 // available in studio during design, assets, queues etc" - a read-only browser of the SELECTED
 // project's (SelectedProjectContext, the same top-right dropdown) own Workflows/Assets/Queues, so
 // an author can see what already exists to reference (an asset name, a queue name) or switch which
-// workflow they're editing, without leaving Studio. Management (create/delete) stays on the
-// Project page's own tabs - this panel is read-only by design, a reference surface, not a second
-// place to manage these resources from.
+// workflow they're editing, without leaving Studio.
+//
+// Updated 2026-11-01, per the user's own explicit scope change reversing the paragraph above:
+// "+ New workflow" now lives here too, so an author never has to leave Studio to start a new one.
+// This reuses ProjectWorkflowsTab.tsx's own HttpWorkflowDefinitionClient.createWorkflow + dialog
+// shape (name + optional description, 409-name-conflict handling) rather than inventing a second
+// creation flow - the only difference is that, since the author is already inside Studio, success
+// updates the current page's own `?workflowId=` in place (via onOpenWorkflow) instead of navigating
+// away and back through a Project's Workflows tab. Assets/Queues stay read-only by design - this
+// panel is a reference surface for them, not a second place to manage them from.
 
 import { useState } from 'react';
 import { useAssets } from '../../../hooks/useAssets';
 import { useQueues } from '../../../hooks/useQueues';
-import { IconAssets, IconLock, IconProjects, IconQueues, IconStudio } from '../../../components/icons';
+import { Dialog } from '../../../components/Dialog';
+import { useAuth } from '../../../auth/AuthContext';
+import { ApiError } from '../../../api/errors';
+import { IconAssets, IconLock, IconPlus, IconProjects, IconQueues, IconStudio } from '../../../components/icons';
 import { useWorkflowDefinitions } from '../../state/useWorkflowDefinitions';
+import { HttpWorkflowDefinitionClient } from '../../api/workflowDefinitionClient';
+
+const client = new HttpWorkflowDefinitionClient();
 
 type ResourceTab = 'workflows' | 'assets' | 'queues';
 
@@ -31,13 +44,46 @@ export interface StudioResourcesPanelProps {
   readonly onOpenWorkflow: (workflowId: string) => void;
 }
 
-/** The left pane: a read-only browser of the selected project's own Workflows/Assets/Queues. */
+/** The left pane: a read-only browser of the selected project's own Workflows/Assets/Queues, plus
+ * a "+ New workflow" affordance on the Workflows tab (the one management action this panel
+ * supports - see this file's own header for why). */
 export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onOpenWorkflow }: StudioResourcesPanelProps) {
+  const { session } = useAuth();
   const [activeTab, setActiveTab] = useState<ResourceTab>('workflows');
+  const [showCreate, setShowCreate] = useState(false);
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
-  const { workflows, isLoading: workflowsLoading } = useWorkflowDefinitions(selectedProjectId);
+  const { workflows, isLoading: workflowsLoading, refresh: refreshWorkflows } = useWorkflowDefinitions(selectedProjectId);
   const { assets, isLoading: assetsLoading } = useAssets(selectedProjectId);
   const { queues, isLoading: queuesLoading } = useQueues(selectedProjectId);
+
+  /** Creates the new workflow via the real HttpWorkflowDefinitionClient (same client/flow
+   * ProjectWorkflowsTab.tsx's own "New workflow" dialog uses), then - since the author is already
+   * inside Studio - opens it in place via onOpenWorkflow rather than navigating away and back. */
+  async function handleCreate() {
+    setFormError(null);
+    setSubmitting(true);
+    try {
+      const createdBy = session?.userId ?? '';
+      const { workflowId } = await client.createWorkflow(name.trim(), description.trim() || null, selectedProjectId, createdBy);
+      setShowCreate(false);
+      setName('');
+      setDescription('');
+      refreshWorkflows();
+      onOpenWorkflow(workflowId);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        setFormError(`A workflow named "${name}" already exists.`);
+      } else {
+        setFormError(e instanceof ApiError ? e.message : 'Failed to create workflow.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   if (!selectedProjectId) {
     return (
@@ -68,6 +114,19 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
           </button>
         ))}
       </nav>
+
+      {activeTab === 'workflows' && (
+        <div className="flex-shrink-0 border-b border-line p-2">
+          <button
+            type="button"
+            onClick={() => setShowCreate(true)}
+            className="btn-secondary flex w-full items-center justify-center gap-1.5 px-2 py-1.5 text-xs"
+          >
+            <IconPlus size={14} />
+            New workflow
+          </button>
+        </div>
+      )}
 
       <div className="flex-1 min-h-0 overflow-y-auto p-2">
         {activeTab === 'workflows' && (
@@ -127,6 +186,50 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
           </div>
         )}
       </div>
+
+      {showCreate && (
+        <Dialog title="New workflow" onClose={() => setShowCreate(false)}>
+          <div className="flex flex-col gap-3">
+            <div>
+              <label className="field-label" htmlFor="studio-new-workflow-name">
+                Name
+              </label>
+              <input
+                id="studio-new-workflow-name"
+                className="field-input"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                autoFocus
+              />
+            </div>
+            <div>
+              <label className="field-label" htmlFor="studio-new-workflow-description">
+                Description (optional)
+              </label>
+              <textarea
+                id="studio-new-workflow-description"
+                className="field-input"
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </div>
+            {formError && (
+              <p className="text-sm text-danger" role="alert">
+                {formError}
+              </p>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" className="btn-secondary" onClick={() => setShowCreate(false)}>
+                Cancel
+              </button>
+              <button type="button" className="btn-primary" disabled={!name.trim() || submitting} onClick={handleCreate}>
+                {submitting ? 'Creating…' : 'Create workflow'}
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
     </aside>
   );
 }

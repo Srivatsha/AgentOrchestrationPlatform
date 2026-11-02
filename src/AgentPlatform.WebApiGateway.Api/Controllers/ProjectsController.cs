@@ -68,6 +68,32 @@ public sealed class ProjectsController : ControllerBase
         }
     }
 
+    /// <summary>
+    /// Added 2026-11-01 (Edit Project UX gap): renames a project and/or replaces its description.
+    /// Requires <c>projects.manage</c>, enforced by IProjectService itself.
+    /// </summary>
+    [HttpPut("{projectId:guid}")]
+    public async Task<IActionResult> Update(Guid projectId, [FromBody] UpdateProjectRequest request)
+    {
+        try
+        {
+            await _service.UpdateAsync(projectId, request.Name, request.Description).ConfigureAwait(false);
+            return NoContent();
+        }
+        catch (ProjectAuthorizationException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status403Forbidden, title: ex.Message);
+        }
+        catch (ProjectNotFoundException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
+        }
+        catch (ProjectNameAlreadyExistsException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
+        }
+    }
+
     /// <summary>Archives a project (soft, idempotent). Requires <c>projects.manage</c>.</summary>
     [HttpPost("{projectId:guid}/archive")]
     public async Task<IActionResult> Archive(Guid projectId)
@@ -159,6 +185,9 @@ public sealed class ProjectsController : ControllerBase
 
 /// <summary>Wire request for <see cref="ProjectsController.Create"/>.</summary>
 public sealed record CreateProjectRequest(string Name, string? Description);
+
+/// <summary>Wire request for <see cref="ProjectsController.Update"/>.</summary>
+public sealed record UpdateProjectRequest(string Name, string? Description);
 
 /// <summary>Wire request for <see cref="ProjectsController.AddMember"/>.</summary>
 public sealed record AddProjectMemberRequest(Guid UserId, Guid PersonaRoleId);

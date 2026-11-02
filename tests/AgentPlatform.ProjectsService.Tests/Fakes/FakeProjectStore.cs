@@ -20,6 +20,12 @@ public sealed class FakeProjectStore : IProjectStore
     /// <summary>The ProjectId most recently passed to <see cref="TryArchiveAsync"/>, or null if never called.</summary>
     public Guid? LastArchiveRequestedProjectId { get; private set; }
 
+    /// <summary>The outcome <see cref="UpdateAsync"/> returns on its next call.</summary>
+    public ProjectUpdateOutcome UpdateOutcomeToReturn { get; set; } = ProjectUpdateOutcome.Updated;
+
+    /// <summary>The (ProjectId, Name, Description) most recently passed to <see cref="UpdateAsync"/>, or null if never called.</summary>
+    public (Guid ProjectId, string Name, string? Description)? LastUpdateRequest { get; private set; }
+
     /// <inheritdoc />
     public Task InsertAsync(Project project)
     {
@@ -32,5 +38,12 @@ public sealed class FakeProjectStore : IProjectStore
     {
         LastArchiveRequestedProjectId = projectId;
         return Task.FromResult(ArchiveOutcomeToReturn);
+    }
+
+    /// <inheritdoc />
+    public Task<ProjectUpdateOutcome> UpdateAsync(Guid projectId, string name, string? description)
+    {
+        LastUpdateRequest = (projectId, name, description);
+        return Task.FromResult(UpdateOutcomeToReturn);
     }
 }

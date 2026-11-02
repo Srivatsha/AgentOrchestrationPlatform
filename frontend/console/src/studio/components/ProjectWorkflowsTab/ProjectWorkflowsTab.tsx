@@ -4,15 +4,20 @@
 // a new one (previously there was no create path at all anywhere in the UI - see
 // workflowDefinitionClient.ts's own header). "Open in Studio" navigates into Workflow Studio with
 // ?workflowId= prefilled, which WorkflowStudioPage.tsx picks up on mount.
+//
+// Added 2026-11-01 (Edit Workflow UX gap): an "Edit" action next to "Open in Studio", reusing this
+// same file's own create-dialog shape (name + optional description, 409-name-conflict handling)
+// against the new `IWorkflowDefinitionClient.updateWorkflow` - there was previously no way at all
+// to fix a typo in a workflow's name/description.
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Dialog } from '../../../components/Dialog';
-import { IconPlus, IconStudio } from '../../../components/icons';
+import { IconEdit, IconPlus, IconStudio } from '../../../components/icons';
 import { ApiError } from '../../../api/errors';
 import { useAuth } from '../../../auth/AuthContext';
 import { useWorkflowDefinitions } from '../../state/useWorkflowDefinitions';
-import { HttpWorkflowDefinitionClient } from '../../api/workflowDefinitionClient';
+import { HttpWorkflowDefinitionClient, type WorkflowDefinitionSummary } from '../../api/workflowDefinitionClient';
 
 const client = new HttpWorkflowDefinitionClient();
 
@@ -25,7 +30,7 @@ export interface ProjectWorkflowsTabProps {
   readonly projectId: string;
 }
 
-/** Lists a project's workflow definitions and lets the user create a new one. */
+/** Lists a project's workflow definitions and lets the user create or edit one. */
 export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
   const { session } = useAuth();
   const navigate = useNavigate();
@@ -35,6 +40,12 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
   const [description, setDescription] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const [editTarget, setEditTarget] = useState<WorkflowDefinitionSummary | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editFormError, setEditFormError] = useState<string | null>(null);
+  const [editSubmitting, setEditSubmitting] = useState(false);
 
   async function handleCreate() {
     setFormError(null);
@@ -55,6 +66,33 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
       }
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  /** Opens the Edit dialog, pre-filled with the target workflow's current name/description. */
+  function openEdit(workflow: WorkflowDefinitionSummary) {
+    setEditTarget(workflow);
+    setEditName(workflow.name);
+    setEditDescription(workflow.description ?? '');
+    setEditFormError(null);
+  }
+
+  async function handleEditSave() {
+    if (!editTarget) return;
+    setEditFormError(null);
+    setEditSubmitting(true);
+    try {
+      await client.updateWorkflow(editTarget.workflowId, editName.trim(), editDescription.trim() || null);
+      setEditTarget(null);
+      refresh();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        setEditFormError(`A workflow named "${editName}" already exists.`);
+      } else {
+        setEditFormError(e instanceof ApiError ? e.message : 'Failed to update workflow.');
+      }
+    } finally {
+      setEditSubmitting(false);
     }
   }
 
@@ -101,14 +139,25 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
                   <td className="text-ink-soft">{w.description || '—'}</td>
                   <td className="text-ink-soft">{formatDate(w.createdAtUtc)}</td>
                   <td>
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/workflow-studio?workflowId=${encodeURIComponent(w.workflowId)}`)}
-                      className="btn-secondary px-2.5 py-1 text-xs flex items-center gap-1.5"
-                    >
-                      <IconStudio size={14} />
-                      Open in Studio
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/workflow-studio?workflowId=${encodeURIComponent(w.workflowId)}`)}
+                        className="btn-secondary px-2.5 py-1 text-xs flex items-center gap-1.5"
+                      >
+                        <IconStudio size={14} />
+                        Open in Studio
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEdit(w)}
+                        className="btn-secondary px-2.5 py-1 text-xs flex items-center gap-1.5"
+                        aria-label={`Edit ${w.name}`}
+                      >
+                        <IconEdit size={14} />
+                        Edit
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -149,6 +198,50 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
               </button>
               <button type="button" className="btn-primary" disabled={!name.trim() || submitting} onClick={handleCreate}>
                 {submitting ? 'Creating…' : 'Create workflow'}
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+
+      {editTarget && (
+        <Dialog title="Edit workflow" onClose={() => setEditTarget(null)}>
+          <div className="flex flex-col gap-3">
+            <div>
+              <label className="field-label" htmlFor="workflow-edit-name">
+                Name
+              </label>
+              <input
+                id="workflow-edit-name"
+                className="field-input"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                autoFocus
+              />
+            </div>
+            <div>
+              <label className="field-label" htmlFor="workflow-edit-description">
+                Description (optional)
+              </label>
+              <textarea
+                id="workflow-edit-description"
+                className="field-input"
+                rows={2}
+                value={editDescription}
+                onChange={(e) => setEditDescription(e.target.value)}
+              />
+            </div>
+            {editFormError && (
+              <p className="text-sm text-danger" role="alert">
+                {editFormError}
+              </p>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" className="btn-secondary" onClick={() => setEditTarget(null)}>
+                Cancel
+              </button>
+              <button type="button" className="btn-primary" disabled={!editName.trim() || editSubmitting} onClick={handleEditSave}>
+                {editSubmitting ? 'Saving…' : 'Save changes'}
               </button>
             </div>
           </div>

@@ -25,6 +25,17 @@ public sealed class CreateWorkflowHttpRequest
 /// <param name="WorkflowId">The newly created workflow's identity.</param>
 public sealed record CreateWorkflowHttpResponse(Guid WorkflowId);
 
+/// <summary>Added 2026-11-01 (Edit Workflow UX gap). Request body for
+/// <c>PUT /api/v1/workflows/{workflowId}</c>.</summary>
+public sealed class UpdateWorkflowHttpRequest
+{
+    /// <summary>The workflow's new display name, unique within the calling tenant.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The workflow's new optional description.</summary>
+    public string? Description { get; set; }
+}
+
 /// <summary>One row in the <c>GET /api/v1/workflows</c> response.</summary>
 /// <param name="WorkflowId">The workflow's identity.</param>
 /// <param name="Name">Display name.</param>

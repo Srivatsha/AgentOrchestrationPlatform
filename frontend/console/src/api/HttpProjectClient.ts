@@ -23,6 +23,11 @@ export class HttpProjectClient implements IProjectClient {
   }
 
   /** @inheritdoc */
+  updateProject(projectId: string, name: string, description: string | null): Promise<void> {
+    return apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}`, { method: 'PUT', body: { name, description } });
+  }
+
+  /** @inheritdoc */
   listMembers(projectId: string): Promise<ProjectMember[]> {
     return apiFetch<ProjectMember[]>(`/api/v1/projects/${encodeURIComponent(projectId)}/members`);
   }

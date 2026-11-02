@@ -34,6 +34,11 @@ export interface IProjectClient {
   /** Archives a project (soft, idempotent). */
   archiveProject(projectId: string): Promise<void>;
 
+  /** Added 2026-11-01 (Edit Project UX gap): renames a project and/or replaces its description.
+   * Server-side requires `projects.manage`; a 403 surfaces as `ApiError`, and a name collision
+   * within the tenant surfaces as a 409 `ApiError`. */
+  updateProject(projectId: string, name: string, description: string | null): Promise<void>;
+
   /** Lists a project's members. */
   listMembers(projectId: string): Promise<ProjectMember[]>;
 

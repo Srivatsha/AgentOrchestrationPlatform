@@ -242,6 +242,17 @@ export function IconCheck(props: IconProps) {
   );
 }
 
+/** Added 2026-11-01 (Edit Project/Edit Workflow UX gap) - a pencil, used by every "Edit" action
+ * this app's Projects/Workflows management surfaces need. */
+export function IconEdit(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 20l1-4.5L15.5 5 19 8.5 8.5 19 4 20Z" />
+      <path d="M13 7l3.5 3.5" />
+    </svg>
+  );
+}
+
 export function IconCode(props: IconProps) {
   return (
     <svg {...base(props)}>

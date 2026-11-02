@@ -104,4 +104,39 @@ public sealed class EfProjectStore : IProjectStore
         var visibleToTenant = await _db.Projects.AnyAsync(p => p.ProjectId == projectId).ConfigureAwait(false);
         return visibleToTenant ? ProjectArchiveOutcome.AlreadyArchived : ProjectArchiveOutcome.NotFound;
     }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve the row through the tenant-filtered Projects DbSet via a tracked
+    ///    SingleOrDefaultAsync - a miss means either the project genuinely doesn't exist or
+    ///    belongs to a different tenant; both report NotFound, never distinguished.
+    /// 2. Mutate Name/Description on the tracked entity and SaveChangesAsync - a UNIQUE
+    ///    (TenantId, Name) violation surfaces as SqlException 2627/2601 (see this file's header)
+    ///    and is translated to ProjectNameAlreadyExistsException, exactly like InsertAsync's own
+    ///    identical translation.
+    /// </remarks>
+    public async Task<ProjectUpdateOutcome> UpdateAsync(Guid projectId, string name, string? description)
+    {
+        var record = await _db.Projects.SingleOrDefaultAsync(p => p.ProjectId == projectId).ConfigureAwait(false);
+        if (record is null)
+        {
+            return ProjectUpdateOutcome.NotFound;
+        }
+
+        var tenantId = record.TenantId.Value;
+        record.Name = name;
+        record.Description = description;
+
+        try
+        {
+            await _db.SaveChangesAsync().ConfigureAwait(false);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: var number } && UniqueConstraintViolationErrorNumbers.Contains(number))
+        {
+            throw new ProjectNameAlreadyExistsException(tenantId, name, ex);
+        }
+
+        return ProjectUpdateOutcome.Updated;
+    }
 }

@@ -27,6 +27,34 @@ public interface IProjectStore
     /// <returns>The outcome: whether this call performed the transition, found it already
     /// performed, or found no such project in the caller's tenant.</returns>
     Task<ProjectArchiveOutcome> TryArchiveAsync(Guid projectId);
+
+    /// <summary>
+    /// Added 2026-11-01 (Edit Project UX gap): updates a project's own Name/Description in place.
+    /// Unlike <see cref="TryArchiveAsync"/>, this is not a one-way state transition guarded by a
+    /// conditional UPDATE's own atomicity - it is a plain field update, so the real
+    /// <c>UQ_Projects_Tenant_Name</c> constraint (never a check-then-update race) is the only thing
+    /// that needs to be atomic here, exactly like <see cref="InsertAsync"/>'s own precedent.
+    /// </summary>
+    /// <param name="projectId">The project to update, resolved within the ambient tenant only.</param>
+    /// <param name="name">The new display name.</param>
+    /// <param name="description">The new optional description.</param>
+    /// <returns>Whether a row was actually updated, or no such project is visible to the caller's
+    /// tenant.</returns>
+    /// <exception cref="Domain.Exceptions.ProjectNameAlreadyExistsException">Thrown when the update
+    /// violates <c>UQ_Projects_Tenant_Name</c>.</exception>
+    Task<ProjectUpdateOutcome> UpdateAsync(Guid projectId, string name, string? description);
+}
+
+/// <summary>The two possible outcomes of <see cref="IProjectStore.UpdateAsync"/>.</summary>
+public enum ProjectUpdateOutcome
+{
+    /// <summary>This call updated the project's row.</summary>
+    Updated,
+
+    /// <summary>No such project is visible to the caller's tenant - either it genuinely does not
+    /// exist, or it belongs to a different tenant; the two are indistinguishable by design,
+    /// matching <see cref="ProjectArchiveOutcome.NotFound"/>'s identical framing.</summary>
+    NotFound,
 }
 
 /// <summary>The three possible outcomes of <see cref="IProjectStore.TryArchiveAsync"/>.</summary>
