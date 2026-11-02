@@ -54,6 +54,7 @@ import { ValidationPanel } from '../components/ValidationPanel/ValidationPanel';
 import { WorkflowStudioChatPanel } from '../components/ChatPanel/WorkflowStudioChatPanel';
 import { useConnectorCatalog } from '../state/useConnectorCatalog';
 import { useGraphStore } from '../state/useGraphStore';
+import { useWorkflowName } from '../state/useWorkflowName';
 import type { GraphAction } from '../state/graphHistoryReducer';
 import { ApiError } from '../../api/errors';
 import { HttpWorkflowPublishClient } from '../api/publishClient';
@@ -65,6 +66,15 @@ import { useAuth } from '../../auth/AuthContext';
  * edits (e.g. an AI-applied batch immediately followed by a property tweak) coalesces into one
  * save, short enough that closing the tab a few seconds later still has a real draft behind it. */
 const AUTOSAVE_DEBOUNCE_MS = 1500;
+
+/** Zoom bounds and step - added 2026-11-01 per the user's own request ("how can we zoom in and
+ * out"). 40% to 200%, in 10-point steps, which keeps every step readable without overshooting into
+ * unusably tiny/huge territory. Moved here from GraphCanvas.tsx (2026-11-01, zoom-bar pinning fix)
+ * - see this file's own `zoom` state declaration below for why the state itself lives here now. */
+const MIN_ZOOM = 0.4;
+const MAX_ZOOM = 2;
+const ZOOM_STEP = 0.1;
+const DEFAULT_ZOOM = 1;
 
 /**
  * Added 2026-11-01: the exact subset of GraphValidator's own 'blocking' issue codes that mirror
@@ -121,6 +131,9 @@ export function WorkflowStudioPage() {
   const [workflowId, setWorkflowId] = useState(() => searchParams.get('workflowId') ?? '');
   const [draftLoading, setDraftLoading] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
+  // Added 2026-11-01, per the user's own request to show the open workflow's real name instead of
+  // its raw GUID near the toolbar - see useWorkflowName.ts's own header for the resolution order.
+  const workflowName = useWorkflowName(workflowId, selectedProjectId);
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -136,6 +149,19 @@ export function WorkflowStudioPage() {
   // LayoutDirection doc comment), so it intentionally resets to the default on reload rather than
   // persisting - exactly like zoom.
   const [layoutDirection, setLayoutDirection] = useState<LayoutDirection>('horizontal');
+
+  // The canvas's own zoom level - moved here from GraphCanvas.tsx (2026-11-01, fixing a real
+  // reported bug: the zoom control bar used to live inside GraphCanvas's own wrapper div, a CHILD
+  // of this page's `overflow-auto` scroll container below, so the bar scrolled away with the
+  // zoomed content instead of staying pinned to the visible corner). Now the bar renders here, as
+  // GraphCanvas's own SIBLING inside that same scroll container (made `relative` below) so it's
+  // pinned to the real, non-scrolling viewport box - GraphCanvas itself only ever receives the
+  // current zoom VALUE as a prop. A pure view preference, not part of the saved graph document,
+  // exactly like layoutDirection above.
+  const [zoom, setZoom] = useState(DEFAULT_ZOOM);
+  const zoomIn = () => setZoom((z) => Math.min(MAX_ZOOM, Math.round((z + ZOOM_STEP) * 100) / 100));
+  const zoomOut = () => setZoom((z) => Math.max(MIN_ZOOM, Math.round((z - ZOOM_STEP) * 100) / 100));
+  const resetZoom = () => setZoom(DEFAULT_ZOOM);
 
   // Tracks the JSON of whatever was last successfully saved (by either an explicit Publish click
   // or the autosave loop below), so a graph that hasn't actually changed since then - most notably
@@ -487,24 +513,76 @@ export function WorkflowStudioPage() {
             </span>
           )}
           {!draftLoading && !draftError && workflowId && (
-            <span className="font-mono text-[11px] text-ink-muted" title={workflowId}>
-              {workflowId}
+            <span className="text-[11px] text-ink-muted" title={workflowId}>
+              {workflowName ?? workflowId}
             </span>
           )}
         </div>
 
-        <div className="flex-1 min-h-0 overflow-auto">
-          <GraphCanvas
-            graph={store.graph}
-            nodeTypes={nodeTypes ?? new Map()}
-            selectedNodeId={selectedNodeId}
-            selectedEdgeId={selectedEdgeId}
-            nodeIdsWithBlockingIssues={nodeIdsWithBlockingIssues}
-            onSelectNode={handleSelectNode}
-            onSelectEdge={handleSelectEdge}
-            onAddNextNode={handleAddNextNode}
-            direction={layoutDirection}
-          />
+        {/* The actual fix for the zoom-bar-scrolls-away bug needs TWO separate boxes, not one:
+            - an OUTER box (`relative`, but itself NEVER scrolls) that is the real, fixed viewport
+              corner everything else anchors to;
+            - an INNER box (`absolute inset-0 overflow-auto`) that fills the outer box exactly and
+              is the one that actually scrolls GraphCanvas's content.
+            The zoom bar is a SIBLING of the inner scrolling box, not a descendant of it - this
+            matters because an absolutely-positioned element whose containing block IS the
+            scrolling element is still part of that element's own scrollable content (a real CSS
+            gotcha: `position:relative; overflow:auto` on the SAME node does not exempt its own
+            absolutely-positioned children from scrolling with it). Making the inner scroller a
+            separate node from the outer positioning context is what actually keeps the bar pinned
+            to the visible corner regardless of how far the zoomed canvas has been scrolled. */}
+        <div className="relative min-w-0 flex-1 min-h-0">
+          <div className="absolute inset-0 overflow-auto">
+            <GraphCanvas
+              graph={store.graph}
+              nodeTypes={nodeTypes ?? new Map()}
+              selectedNodeId={selectedNodeId}
+              selectedEdgeId={selectedEdgeId}
+              nodeIdsWithBlockingIssues={nodeIdsWithBlockingIssues}
+              onSelectNode={handleSelectNode}
+              onSelectEdge={handleSelectEdge}
+              onAddNextNode={handleAddNextNode}
+              direction={layoutDirection}
+              zoom={zoom}
+              graphInstanceKey={workflowId}
+            />
+          </div>
+
+          {/* Zoom controls - floating over the bottom-right corner of the VISIBLE canvas viewport
+              (the OUTER box above, not the inner scrolling one), matching the convention most
+              diagramming tools (Figma, Miro, draw.io) use, so it stays reachable regardless of
+              scroll position without taking a permanent slot in StudioToolbar. */}
+          <div className="absolute bottom-3 right-3 flex items-center gap-1 rounded-md border border-border bg-surface p-1 shadow-sm">
+            <button
+              type="button"
+              onClick={zoomOut}
+              disabled={zoom <= MIN_ZOOM}
+              aria-label="Zoom out"
+              title="Zoom out"
+              className="flex h-7 w-7 items-center justify-center rounded-sm text-sm text-ink hover:bg-surface-2 disabled:opacity-40"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              onClick={resetZoom}
+              aria-label="Reset zoom to 100%"
+              title="Reset zoom"
+              className="min-w-[3.5rem] rounded-sm px-1.5 py-1 text-xs text-ink-soft hover:bg-surface-2"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={zoomIn}
+              disabled={zoom >= MAX_ZOOM}
+              aria-label="Zoom in"
+              title="Zoom in"
+              className="flex h-7 w-7 items-center justify-center rounded-sm text-sm text-ink hover:bg-surface-2 disabled:opacity-40"
+            >
+              +
+            </button>
+          </div>
         </div>
 
         {configDrawerOpen && <WorkflowConfigDrawer graph={store.graph} onClose={() => setConfigDrawerOpen(false)} />}

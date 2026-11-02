@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { WorkflowGraph } from '../../domain/types';
-import { computeLayout } from './layout';
+import { computeLayout, mergeWithPositionOverrides, prunePositionOverrides, type NodePosition } from './layout';
 
 const linearGraph: WorkflowGraph = {
   startNodeId: 'A',
@@ -70,5 +70,63 @@ describe('computeLayout', () => {
 
     expect(b.y).toBe(c.y); // same layer -> same row
     expect(b.x).not.toBe(c.x); // but distinct columns, side by side
+  });
+});
+
+// Added 2026-11-01 - GraphCanvas.tsx's own manual drag-position override map (per the user's own
+// request to add free-form dragging) is purely a session-local Map layered on top of this file's
+// auto layout; these two pure functions are the whole of its reset/merge contract, so they're
+// tested here directly rather than only proven indirectly via a live browser drag.
+describe('prunePositionOverrides', () => {
+  it('drops an override whose node id no longer exists in the current graph (the REMOVE_NODE/undo-past-an-ADD case)', () => {
+    const overrides = new Map<string, NodePosition>([
+      ['A', { x: 10, y: 10 }],
+      ['B', { x: 20, y: 20 }],
+    ]);
+    const result = prunePositionOverrides(overrides, new Set(['A']));
+
+    expect(Array.from(result.keys())).toEqual(['A']);
+  });
+
+  it('returns the SAME Map reference when nothing needed pruning (referential-equality bail-out for the caller)', () => {
+    const overrides = new Map<string, NodePosition>([['A', { x: 10, y: 10 }]]);
+    const result = prunePositionOverrides(overrides, new Set(['A', 'B']));
+
+    expect(result).toBe(overrides);
+  });
+
+  it('an empty override map prunes to itself', () => {
+    const overrides = new Map<string, NodePosition>();
+    expect(prunePositionOverrides(overrides, new Set(['A']))).toBe(overrides);
+  });
+});
+
+describe('mergeWithPositionOverrides', () => {
+  it('an override wins over the auto-computed layout for the same node id', () => {
+    const layout = new Map<string, NodePosition>([
+      ['A', { x: 0, y: 0 }],
+      ['B', { x: 240, y: 0 }],
+    ]);
+    const overrides = new Map<string, NodePosition>([['B', { x: 999, y: 123 }]]);
+
+    const merged = mergeWithPositionOverrides(layout, overrides);
+
+    expect(merged.get('A')).toEqual({ x: 0, y: 0 }); // untouched node keeps the auto layout position
+    expect(merged.get('B')).toEqual({ x: 999, y: 123 }); // dragged node keeps the author's own position
+  });
+
+  it('an override for a node id absent from the layout is silently ignored, not inserted as a new entry', () => {
+    const layout = new Map<string, NodePosition>([['A', { x: 0, y: 0 }]]);
+    const overrides = new Map<string, NodePosition>([['GONE', { x: 999, y: 999 }]]);
+
+    const merged = mergeWithPositionOverrides(layout, overrides);
+
+    expect(merged.has('GONE')).toBe(false);
+    expect(Array.from(merged.keys())).toEqual(['A']);
+  });
+
+  it('returns the layout itself (no copy) when there are zero overrides', () => {
+    const layout = new Map<string, NodePosition>([['A', { x: 0, y: 0 }]]);
+    expect(mergeWithPositionOverrides(layout, new Map())).toBe(layout);
   });
 });

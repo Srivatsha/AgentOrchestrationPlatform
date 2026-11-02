@@ -1,31 +1,34 @@
 // File: GraphCanvas.tsx
 // The real graph-authoring canvas: an SVG rendering every node/edge in the live document (via
-// layout.ts's pure, graph-derived positions), supporting click-to-select and a two-click
-// "connect mode" to author an edge (click a source node, then Toolbar's "Connect" toggle, then
-// click a target node) - deliberately a click-based interaction model rather than free-form drag,
-// so every interaction is exercised identically by a real pointer AND a real keyboard user
-// (Enter/Space activates the same onSelect handler a click does - see NodeShape/EdgeLine's own
-// role="button"/tabIndex wiring), and so this chunk's own component tests can exercise the exact
-// same code path real usage does via @testing-library/react's fireEvent.click, without simulating
-// multi-step drag gestures jsdom cannot faithfully reproduce anyway.
-
-import { useMemo, useState } from 'react';
+// layout.ts's pure, graph-derived positions), supporting click-to-select, a two-click "connect
+// mode" to author an edge (click a source node, then Toolbar's "Connect" toggle, then click a
+// target node), and - added 2026-11-01 per the user's own explicit request, reversing this file's
+// own prior "click-based, not drag" decision - free-form pointer drag-to-reposition (see
+// NodeShape.tsx's own header for the drag mechanics and how a genuine click is told apart from a
+// drag gesture). Every ORIGINAL interaction (click/Enter/Space to select, Tab to focus, the inline
+// "+" add-next-step popover, the two-click connect flow) still goes through the exact same
+// handlers a keyboard-only user already relied on; drag is a strictly ADDITIONAL, mouse/touch-only
+// affordance layered on top, so nothing a keyboard user could do before is weaker or different now.
+//
+// Zoom (added 2026-11-01, per the user's own request "how can we zoom in and out") is now owned by
+// the parent (WorkflowStudioPage.tsx) rather than this file - fixing a real reported bug: the old
+// zoom control bar lived INSIDE this component's own `relative` wrapper div, which is itself a
+// child of the parent's `overflow-auto` SCROLL container; since that wrapper div is only as tall
+// as the un-zoomed layout box (not the zoomed/overflowing SVG content), the whole bar scrolled
+// away with the canvas instead of staying pinned to the visible viewport corner. The fix: the
+// parent's own scroll container is `relative` and renders the zoom bar as GraphCanvas's own
+// SIBLING, pinned to THAT box (the real, non-scrolling viewport) - this file only needs the
+// current `zoom` VALUE (for sizing its own rendered width/height), never the setters/JSX for the
+// bar itself.
+import { useEffect, useMemo, useState } from 'react';
 import { findCycles } from '../../domain/validation/cycles';
 import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
 import type { WorkflowGraph } from '../../domain/types';
 import { AddNextNodeMenu } from './AddNextNodeMenu';
 import { EdgeLine } from './EdgeLine';
-import { computeLayout, type LayoutDirection } from './layout';
+import { computeLayout, mergeWithPositionOverrides, prunePositionOverrides, type LayoutDirection, type NodePosition } from './layout';
 import { categoryToShapeKind } from './nodeBoundary';
 import { NodeShape } from './NodeShape';
-
-/** Zoom bounds and step - added 2026-11-01 per the user's own request ("how can we zoom in and
- * out"). 40% to 200%, in 10-point steps, which keeps every step readable without overshooting into
- * unusably tiny/huge territory. */
-const MIN_ZOOM = 0.4;
-const MAX_ZOOM = 2;
-const ZOOM_STEP = 0.1;
-const DEFAULT_ZOOM = 1;
 
 /** Props for the canvas. */
 export interface GraphCanvasProps {
@@ -41,6 +44,15 @@ export interface GraphCanvasProps {
   readonly onAddNextNode: (fromNodeId: string, typeId: string) => void;
   /** Which way the graph's main flow reads - added 2026-11-01, see layout.ts's own LayoutDirection doc comment. */
   readonly direction: LayoutDirection;
+  /** The current zoom factor (1 = 100%) - owned and changed by the parent now, see this file's own
+   * header for why the control bar itself moved to WorkflowStudioPage.tsx. */
+  readonly zoom: number;
+  /** An opaque identity for "which document session is this" - in practice WorkflowStudioPage's
+   * own `workflowId` (or '' for a not-yet-saved session). Used ONLY to know when a wholesale
+   * DIFFERENT workflow has just been loaded, so this file's own manual drag-position overrides
+   * (below) reset back to the auto layout - this file has no other reason to care what a
+   * "workflow id" even means, it is purely a reset signal, never displayed or sent anywhere. */
+  readonly graphInstanceKey: string;
 }
 
 /**
@@ -50,19 +62,25 @@ export interface GraphCanvasProps {
  * 1. Compute node positions (layout.ts) and cycle membership (validation/cycles.ts) fresh from
  *    the current graph document on every render - both are pure functions of `graph`, so there is
  *    no separate layout/cycle state that could drift from the document undo/redo governs.
- * 2. For each edge, determine whether it is a cycle member and, among cycle members, whether it is
+ * 2. Layer the author's own manual drag overrides (added 2026-11-01, see layout.ts's own
+ *    mergeWithPositionOverrides) on top of that auto layout - a SESSION-LOCAL `Map<nodeId,
+ *    NodePosition>`, never part of WorkflowGraph/autosave, exactly like `zoom`/WorkflowStudioPage's
+ *    `layoutDirection` already are and for the same reason (no second source of truth for something
+ *    the graph document doesn't model at all). It resets wholesale when `graphInstanceKey` or
+ *    `direction` changes (a different workflow loaded, or the flow axes themselves swapped - either
+ *    way, old x/y overrides are no longer meaningful), and prunes per-node whenever a dragged node
+ *    is removed from the graph.
+ * 3. For each edge, determine whether it is a cycle member and, among cycle members, whether it is
  *    specifically the loop-CLOSING edge (points to a node at an equal-or-shallower position along
  *    the current flow direction than its source) - EdgeLine.tsx uses this to decide the curved
  *    "retry loop" rendering.
- * 3. Size the SVG's viewBox to the graph's own natural, UNSCALED content size - added 2026-11-01,
- *    fixing a real reported bug: this used to also be the element's rendered CSS size, so a bigger
- *    graph meant a bigger viewBox mapped onto the SAME physical container, silently shrinking every
- *    node and all its text as the graph grew. Now the rendered width/height are the content size
- *    times the explicit `zoom` state below, so content only ever changes size on the author's own
- *    zoom action - never automatically as a side effect of adding nodes. The parent container
- *    (WorkflowStudioPage.tsx's `overflow-auto` wrapper) scrolls/pans natively once the zoomed
- *    content is larger than the visible area - no custom drag/pan code needed, and it stays fully
- *    keyboard-accessible (Tab-focusing an off-screen node scrolls it into view for free).
+ * 4. Size the SVG's viewBox to the graph's own natural, UNSCALED content size (including any
+ *    dragged-out node, so a manual drag never gets clipped off the scrollable area) - the rendered
+ *    width/height are that content size times the `zoom` prop, so content only ever changes size on
+ *    the author's own zoom action. The parent container (WorkflowStudioPage.tsx's `overflow-auto`
+ *    wrapper) scrolls/pans natively once the zoomed content is larger than the visible area - no
+ *    custom drag/pan code needed, and it stays fully keyboard-accessible (Tab-focusing an
+ *    off-screen node scrolls it into view for free).
  */
 export function GraphCanvas({
   graph,
@@ -74,12 +92,41 @@ export function GraphCanvas({
   onSelectEdge,
   onAddNextNode,
   direction,
+  zoom,
+  graphInstanceKey,
 }: GraphCanvasProps) {
-  const positions = useMemo(() => computeLayout(graph, direction), [graph, direction]);
+  const autoPositions = useMemo(() => computeLayout(graph, direction), [graph, direction]);
   const cycles = useMemo(() => findCycles(graph), [graph]);
   const nodesById = useMemo(() => new Map(graph.nodes.map((n) => [n.nodeId, n])), [graph]);
   const [addMenuForNodeId, setAddMenuForNodeId] = useState<string | null>(null);
-  const [zoom, setZoom] = useState(DEFAULT_ZOOM);
+
+  // The author's own manual drag overrides - see this function's own Steps comment (2) above.
+  const [positionOverrides, setPositionOverrides] = useState<ReadonlyMap<string, NodePosition>>(new Map());
+
+  // Wholesale reset: a different workflow was loaded, or the flow direction itself flipped (the
+  // old x/y pairs would otherwise land in the wrong axis entirely).
+  useEffect(() => {
+    setPositionOverrides(new Map());
+  }, [graphInstanceKey, direction]);
+
+  // Per-node reset: drop any override whose node no longer exists (REMOVE_NODE, or an UNDO past
+  // the ADD that created it) - see layout.ts's own prunePositionOverrides doc comment.
+  useEffect(() => {
+    const currentNodeIds = new Set(graph.nodes.map((n) => n.nodeId));
+    setPositionOverrides((prev) => prunePositionOverrides(prev, currentNodeIds));
+  }, [graph]);
+
+  const positions = useMemo(() => mergeWithPositionOverrides(autoPositions, positionOverrides), [autoPositions, positionOverrides]);
+
+  /** Live-updates one node's position while it's being dragged - see NodeShape.tsx's own header
+   * for why there is no separate "commit" step; this override map IS the node's live position. */
+  const handleNodePositionChange = (nodeId: string, position: NodePosition) => {
+    setPositionOverrides((prev) => {
+      const next = new Map(prev);
+      next.set(nodeId, position);
+      return next;
+    });
+  };
 
   /** The shape EdgeLine must connect to for a given node id - mirrors NodeShape.tsx's own category branching, see nodeBoundary.ts. */
   const shapeKindFor = (nodeId: string) => categoryToShapeKind(nodeTypes.get(nodesById.get(nodeId)?.nodeType ?? '')?.category);
@@ -87,21 +134,16 @@ export function GraphCanvas({
   const contentWidth = Math.max(400, ...Array.from(positions.values()).map((p) => p.x + 260));
   const contentHeight = Math.max(300, ...Array.from(positions.values()).map((p) => p.y + 140));
 
-  const zoomIn = () => setZoom((z) => Math.min(MAX_ZOOM, Math.round((z + ZOOM_STEP) * 100) / 100));
-  const zoomOut = () => setZoom((z) => Math.max(MIN_ZOOM, Math.round((z - ZOOM_STEP) * 100) / 100));
-  const resetZoom = () => setZoom(DEFAULT_ZOOM);
-
   return (
-    <div className="relative w-full h-full">
-      <svg
-        role="img"
-        aria-label="Workflow graph canvas"
-        viewBox={`0 0 ${contentWidth} ${contentHeight}`}
-        width={contentWidth * zoom}
-        height={contentHeight * zoom}
-        className="overflow-visible bg-bg"
-        data-testid="graph-canvas"
-      >
+    <svg
+      role="img"
+      aria-label="Workflow graph canvas"
+      viewBox={`0 0 ${contentWidth} ${contentHeight}`}
+      width={contentWidth * zoom}
+      height={contentHeight * zoom}
+      className="overflow-visible bg-bg"
+      data-testid="graph-canvas"
+    >
       <defs>
         <marker id="studio-arrowhead" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
           <path d="M0,0 L8,4 L0,8 z" className="fill-ink-soft" />
@@ -159,6 +201,7 @@ export function GraphCanvas({
             hasBlockingIssue={nodeIdsWithBlockingIssues.has(node.nodeId)}
             onSelect={onSelectNode}
             onRequestAddNext={(nodeId) => setAddMenuForNodeId(nodeId)}
+            onPositionChange={handleNodePositionChange}
           />
         );
       })}
@@ -181,43 +224,6 @@ export function GraphCanvas({
             />
           );
         })()}
-      </svg>
-
-      {/* Zoom controls - added 2026-11-01 per the user's own request ("how can we zoom in and
-          out"). Floating over the bottom-right corner of the canvas, matching the convention most
-          diagramming tools (Figma, Miro, draw.io) use, so it stays reachable regardless of scroll
-          position without taking a permanent slot in StudioToolbar. */}
-      <div className="absolute bottom-3 right-3 flex items-center gap-1 rounded-md border border-border bg-surface p-1 shadow-sm">
-        <button
-          type="button"
-          onClick={zoomOut}
-          disabled={zoom <= MIN_ZOOM}
-          aria-label="Zoom out"
-          title="Zoom out"
-          className="flex h-7 w-7 items-center justify-center rounded-sm text-sm text-ink hover:bg-surface-2 disabled:opacity-40"
-        >
-          −
-        </button>
-        <button
-          type="button"
-          onClick={resetZoom}
-          aria-label="Reset zoom to 100%"
-          title="Reset zoom"
-          className="min-w-[3.5rem] rounded-sm px-1.5 py-1 text-xs text-ink-soft hover:bg-surface-2"
-        >
-          {Math.round(zoom * 100)}%
-        </button>
-        <button
-          type="button"
-          onClick={zoomIn}
-          disabled={zoom >= MAX_ZOOM}
-          aria-label="Zoom in"
-          title="Zoom in"
-          className="flex h-7 w-7 items-center justify-center rounded-sm text-sm text-ink hover:bg-surface-2 disabled:opacity-40"
-        >
-          +
-        </button>
-      </div>
-    </div>
+    </svg>
   );
 }

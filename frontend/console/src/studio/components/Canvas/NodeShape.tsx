@@ -12,10 +12,69 @@
 // small category-icon badge in the top-left corner, the same elevated-card language Flowable's
 // own node palette uses. Every color/spacing value here comes from a Tailwind utility backed by
 // frontend/design-tokens/tokens.css - never a literal hex/px value.
+//
+// Color-per-category (added 2026-11-01, "enterprise grade" polish pass): every category now gets
+// its own subtle, tasteful tint instead of only "human" having one - see pickNodeColors below for
+// the exact mapping and why each category got the token it did. A real validation error
+// (hasBlockingIssue) still always wins the STROKE regardless of category - including for "human",
+// which previously kept its accent-colored stroke even with a blocking issue, silently hiding the
+// one thing a node's border color exists to warn about.
+//
+// Drag-to-reposition (added 2026-11-01, per the user's own explicit request - this REVERSES
+// GraphCanvas.tsx's own prior "click-based, not drag" decision, see that file's header): a
+// pointer-only affordance layered on top of the untouched click/keyboard selection flow below.
+// Pointer-down starts tracking; pointer-move live-updates the node's position (converting the
+// pointer's CLIENT coordinates into this node's own SVG user-space coordinates via the owning
+// <svg>'s screen CTM, so it stays correct at any zoom level) by calling onPositionChange on every
+// frame; pointer-up commits the final position (it was already "committed" the whole time, from
+// the caller's point of view - GraphCanvas.tsx's override map IS the live position, there is no
+// separate preview state). A genuine click is told apart from a drag purely by distance moved
+// between pointer-down and pointer-up (DRAG_THRESHOLD_PX) - below it, the pointer-up's trailing
+// click event still selects the node exactly as before; at or above it, that one click is swallowed
+// (suppressNextClickRef) so a drag never ALSO re-selects/toggles whatever was under the cursor when
+// it was released. Keyboard interaction (Enter/Space via onKeyDown) never touches this machinery at
+// all, so a keyboard-only user's path is completely unchanged.
 
+import { useRef } from 'react';
 import type { INodeTypeDefinition } from '../../domain/nodeTypes/INodeTypeDefinition';
 import type { GraphNode } from '../../domain/types';
 import { NODE_HEIGHT, NODE_WIDTH, type NodePosition } from './layout';
+
+/** How far the pointer must move (in CSS pixels, not SVG user units - zoom-independent, matching
+ * what a real finger/mouse actually travels on screen) between pointer-down and pointer-up before
+ * a gesture counts as a drag instead of a click. Small enough that an intentional drag still
+ * starts immediately; large enough that an ordinary click's inevitable sub-pixel mouse jitter never
+ * accidentally swallows the click it was supposed to be. */
+const DRAG_THRESHOLD_PX = 4;
+
+/** Everything handlePointerMove/Up need to remember about an in-progress drag, captured once at
+ * pointer-down. `moved` flips true the first time the pointer crosses DRAG_THRESHOLD_PX - before
+ * that, this is indistinguishable from the start of an ordinary click. */
+interface DragState {
+  readonly svg: SVGSVGElement;
+  readonly startClientX: number;
+  readonly startClientY: number;
+  readonly startSvgX: number;
+  readonly startSvgY: number;
+  readonly startPosition: NodePosition;
+  moved: boolean;
+}
+
+/** Converts a pointer event's CLIENT-space coordinates into this canvas's own SVG user-space
+ * coordinates via the owning <svg>'s current screen transform - the standard, zoom/pan-agnostic way
+ * to do SVG drag math (it stays correct whether the canvas is at 40% or 200% zoom, with no special
+ * case needed here for either). Returns null in an environment with no real layout engine (e.g.
+ * jsdom, which does not implement getScreenCTM) rather than throwing - drag simply never engages
+ * there, which is fine: this file's own header explains why drag is proven live in a real browser,
+ * not via a unit test. */
+function clientToSvgPoint(svg: SVGSVGElement, clientX: number, clientY: number): NodePosition | null {
+  const screenCtm = svg.getScreenCTM();
+  if (!screenCtm) {
+    return null;
+  }
+  const point = new DOMPoint(clientX, clientY).matrixTransform(screenCtm.inverse());
+  return { x: point.x, y: point.y };
+}
 
 /** Props for one rendered node. */
 export interface NodeShapeProps {
@@ -30,6 +89,54 @@ export interface NodeShapeProps {
    * anchored to this node - see AddNextNodeMenu.tsx's own header for why this replaces the old
    * modal-palette + separate connect-mode flow. */
   readonly onRequestAddNext: (nodeId: string) => void;
+  /** Added 2026-11-01 (drag-to-reposition): called live, on every pointer-move while this node is
+   * being dragged, with its new SVG-user-space position - see this file's own header for the
+   * click-vs-drag disambiguation and why there is no separate "commit" callback (the caller's own
+   * override map already treats whatever this reports as the node's live position). */
+  readonly onPositionChange: (nodeId: string, position: NodePosition) => void;
+}
+
+/**
+ * Picks this node's fill/stroke Tailwind classes from its category (and, for a terminal node, its
+ * own Outcome property) - every value is one of this codebase's existing design-token colors
+ * (tokens.css via tailwind.config.js), never a literal hex, per this file's own header.
+ *
+ * Steps:
+ * 1. "human" keeps the accent-tint/accent treatment atlas §02 already established for HITL nodes.
+ * 2. "decision" gets the warning tint - a gateway is a caution/branch point, the same role amber
+ *    plays in every other diagramming tool's own gateway convention.
+ * 3. "control" (terminal) reads its own Outcome config property: 'Failed' -> danger, anything else
+ *    (the 'Succeeded' default, or no Outcome set at all) -> success - this is the EXACT mapping
+ *    tokens.css's own header already documents ("Failed/Rejected -> danger ... Completed/Approved
+ *    -> success"), so a Rejected terminal reads as a failure at a glance, not as a generic node.
+ * 4. "action" (the default/most common category) gets a subtle neutral slate tint (surface-2) with
+ *    its existing dark-ink stroke unchanged - deliberately the LEAST visually loud of the four, so
+ *    the categories that actually carry status meaning (decision/control/human) are what draws the
+ *    eye, not the plain task cards that make up the bulk of any real graph.
+ * 5. hasBlockingIssue always wins the STROKE, overriding whatever the category above picked -
+ *    including for "human", which previously kept its accent stroke even with a real validation
+ *    error and so never visibly showed one.
+ */
+function pickNodeColors(category: string, properties: Readonly<Record<string, string>>, hasBlockingIssue: boolean): { fillClass: string; strokeClass: string } {
+  let fillClass: string;
+  let baseStrokeClass: string;
+
+  if (category === 'human') {
+    fillClass = 'fill-accent-tint';
+    baseStrokeClass = 'stroke-accent';
+  } else if (category === 'decision') {
+    fillClass = 'fill-warning-tint';
+    baseStrokeClass = 'stroke-warning';
+  } else if (category === 'control') {
+    const isFailedOutcome = properties.Outcome === 'Failed';
+    fillClass = isFailedOutcome ? 'fill-danger-tint' : 'fill-success-tint';
+    baseStrokeClass = isFailedOutcome ? 'stroke-danger' : 'stroke-success';
+  } else {
+    fillClass = 'fill-surface-2';
+    baseStrokeClass = 'stroke-ink';
+  }
+
+  return { fillClass, strokeClass: hasBlockingIssue ? 'stroke-danger' : baseStrokeClass };
 }
 
 /**
@@ -38,29 +145,100 @@ export interface NodeShapeProps {
  * Steps:
  * 1. Pick the shape per BPMN convention: a diamond "gateway" for "decision", a circle "event" for
  *    "control" (terminal/start-end), and an elevated rounded-rect "task card" (with a drop shadow
- *    and a category-icon badge) for everything else - "human" gets the accent-tint treatment atlas
- *    §02 established for HITL nodes, "action" the plain surface/ink treatment.
+ *    and a category-icon badge) for everything else - color comes from pickNodeColors above.
  * 2. Render the node's display name, its type definition's own subLabel if any (e.g. the HITL
  *    sublabel), and a small "START" badge when this is the graph's designated start node.
  * 3. A selected node gets a visible accent focus ring (also reachable via keyboard - this SVG
  *    group is a real, labeled, tabbable button semantically, via role="button"/tabIndex/onKeyDown,
  *    not a mouse-only click target).
+ * 4. Wire up pointer drag (see this file's own header) alongside the untouched click/keyboard
+ *    selection path - handleActivate is shared by both onClick and onKeyDown exactly as before,
+ *    now additionally gated by suppressNextClickRef so the one click trailing a real drag's
+ *    pointer-up doesn't ALSO fire a selection.
  */
-export function NodeShape({ node, definition, position, isStart, isSelected, hasBlockingIssue, onSelect, onRequestAddNext }: NodeShapeProps) {
+export function NodeShape({ node, definition, position, isStart, isSelected, hasBlockingIssue, onSelect, onRequestAddNext, onPositionChange }: NodeShapeProps) {
   const category = definition?.category ?? 'action';
   const isDecision = category === 'decision';
   const isHuman = category === 'human';
   const isTerminal = category === 'control';
   const isTaskCard = !isDecision && !isTerminal;
 
-  const fillClass = isHuman ? 'fill-accent-tint' : 'fill-surface';
-  const strokeClass = isHuman ? 'stroke-accent' : hasBlockingIssue ? 'stroke-danger' : 'stroke-ink';
+  const { fillClass, strokeClass } = pickNodeColors(category, node.properties, hasBlockingIssue);
   const strokeWidth = isTerminal ? 2 : 1;
 
   const label = node.displayName ?? node.nodeId;
   const subLabel = definition?.subLabel;
 
-  const handleActivate = () => onSelect(node.nodeId);
+  const dragStateRef = useRef<DragState | null>(null);
+  const suppressNextClickRef = useRef(false);
+
+  const handleActivate = () => {
+    if (suppressNextClickRef.current) {
+      // This click is the trailing click event from a drag gesture's pointer-up, not a real
+      // click - swallow exactly this one, then go back to normal (the very next genuine click or
+      // Enter/Space still selects as usual).
+      suppressNextClickRef.current = false;
+      return;
+    }
+    onSelect(node.nodeId);
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<SVGGElement>) => {
+    // Ignore a non-primary mouse button (e.g. right-click for a context menu) - touch/pen report
+    // button 0 too, so this never blocks them.
+    if (e.pointerType === 'mouse' && e.button !== 0) {
+      return;
+    }
+    const svg = e.currentTarget.ownerSVGElement;
+    if (!svg) {
+      return;
+    }
+    const startPoint = clientToSvgPoint(svg, e.clientX, e.clientY);
+    if (!startPoint) {
+      return;
+    }
+    dragStateRef.current = {
+      svg,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startSvgX: startPoint.x,
+      startSvgY: startPoint.y,
+      startPosition: position,
+      moved: false,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<SVGGElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag) {
+      return;
+    }
+    const movedClientPx = Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY);
+    if (!drag.moved && movedClientPx < DRAG_THRESHOLD_PX) {
+      return;
+    }
+    drag.moved = true;
+    const currentPoint = clientToSvgPoint(drag.svg, e.clientX, e.clientY);
+    if (!currentPoint) {
+      return;
+    }
+    onPositionChange(node.nodeId, {
+      x: drag.startPosition.x + (currentPoint.x - drag.startSvgX),
+      y: drag.startPosition.y + (currentPoint.y - drag.startSvgY),
+    });
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<SVGGElement>) => {
+    const drag = dragStateRef.current;
+    dragStateRef.current = null;
+    if (drag?.moved) {
+      suppressNextClickRef.current = true;
+    }
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
 
   return (
     <g
@@ -77,6 +255,10 @@ export function NodeShape({ node, definition, position, isStart, isSelected, has
           handleActivate();
         }
       }}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
       className="studio-node-enter group cursor-pointer focus:outline-none"
       transform={`translate(${position.x}, ${position.y})`}
     >
@@ -169,6 +351,10 @@ export function NodeShape({ node, definition, position, isStart, isSelected, has
             onRequestAddNext(node.nodeId);
           }
         }}
+        // Stops the parent group's own handlePointerDown from starting a drag when the author is
+        // actually pressing this "+" affordance - without this, pressing it would both open the
+        // popover (via onClick above) AND register as the start of a (zero-movement) drag gesture.
+        onPointerDown={(e) => e.stopPropagation()}
       >
         <circle r={9} className="fill-accent" />
         <path d="M-4,0 L4,0 M0,-4 L0,4" className="stroke-surface" strokeWidth={1.75} strokeLinecap="round" />

@@ -87,3 +87,60 @@ export function computeLayout(graph: WorkflowGraph, direction: LayoutDirection =
 
 export const NODE_WIDTH = 200;
 export const NODE_HEIGHT = 64;
+
+/**
+ * Removes any override entry whose node id no longer exists in the current graph - the minimum
+ * reset rule GraphCanvas.tsx's own manual drag-position override map (a `Map<nodeId, NodePosition>`
+ * of session-local overrides this file's own auto layout above never knows about) must apply on
+ * every graph change: a REMOVE_NODE, or an UNDO that un-does the ADD_NODE which created a node,
+ * both leave a stale override pointing at an id that no longer exists, and that id could later be
+ * reused by an unrelated new node that should NOT inherit a position some other, long-gone node was
+ * dragged to.
+ *
+ * Returns the SAME Map reference when nothing actually needed removing (common case: most graph
+ * edits don't remove a dragged node), so a caller can pass the result straight into useState's
+ * updater and get React's own referential-equality re-render bail-out for free.
+ */
+export function prunePositionOverrides(
+  overrides: ReadonlyMap<string, NodePosition>,
+  currentNodeIds: ReadonlySet<string>,
+): ReadonlyMap<string, NodePosition> {
+  let next: Map<string, NodePosition> | null = null;
+  for (const nodeId of overrides.keys()) {
+    if (!currentNodeIds.has(nodeId)) {
+      if (!next) {
+        next = new Map(overrides);
+      }
+      next.delete(nodeId);
+    }
+  }
+  return next ?? overrides;
+}
+
+/**
+ * Merges the auto-computed layout with the author's own manual drag overrides, overrides winning
+ * for any node id present in both - this is the single place that resolves "where does this node
+ * actually render," so the pure auto layout above and GraphCanvas.tsx's override map can never
+ * drift into two different answers for the same node (EdgeLine.tsx and AddNextNodeMenu.tsx both
+ * anchor to whatever this function returns, never to the raw `computeLayout` result directly).
+ *
+ * An override for a node id absent from `layout` (e.g. a node removed in the same render the
+ * override map hasn't been pruned for yet via {@link prunePositionOverrides}) is silently ignored
+ * rather than inventing a new entry - `layout`'s own key set is always authoritative for "which
+ * nodes exist right now."
+ */
+export function mergeWithPositionOverrides(
+  layout: ReadonlyMap<string, NodePosition>,
+  overrides: ReadonlyMap<string, NodePosition>,
+): ReadonlyMap<string, NodePosition> {
+  if (overrides.size === 0) {
+    return layout;
+  }
+  const merged = new Map(layout);
+  for (const [nodeId, position] of overrides) {
+    if (merged.has(nodeId)) {
+      merged.set(nodeId, position);
+    }
+  }
+  return merged;
+}
