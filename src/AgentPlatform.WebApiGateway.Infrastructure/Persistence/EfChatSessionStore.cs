@@ -132,7 +132,10 @@ public sealed class EfChatSessionStore : IChatSessionStore
             .Select(m => new ChatMessageDto(m.Role, m.Content, m.CreatedAt))
             .ToList();
 
-        return new ChatSessionDetail(session.SessionId, session.Title, session.ProjectId, session.WorkflowId, session.OwnerUserId, isOwner, messages);
+        // Share list is owner-only: a shared-with viewer must not learn who else can see the chat.
+        IReadOnlyList<Guid> sharedWith = isOwner ? session.Shares.Select(sh => sh.SharedWithUserId).ToList() : Array.Empty<Guid>();
+
+        return new ChatSessionDetail(session.SessionId, session.Title, session.ProjectId, session.WorkflowId, session.OwnerUserId, isOwner, messages, sharedWith);
     }
 
     /// <inheritdoc />
@@ -145,7 +148,7 @@ public sealed class EfChatSessionStore : IChatSessionStore
     /// 3. Order by UpdatedAt descending, projecting straight to ChatSessionSummary server-side -
     ///    never loading full message collections just to list sessions.
     /// </remarks>
-    public async Task<IReadOnlyList<ChatSessionSummary>> ListSessionsAsync(Guid tenantId, Guid callerUserId, Guid? projectId, CancellationToken ct)
+    public async Task<IReadOnlyList<ChatSessionSummary>> ListSessionsAsync(Guid tenantId, Guid callerUserId, Guid? projectId, CancellationToken ct, Guid? workflowId = null)
     {
         var tenant = new TenantId(tenantId);
         var query = _dbContext.ChatSessions
@@ -156,10 +159,25 @@ public sealed class EfChatSessionStore : IChatSessionStore
             query = query.Where(s => s.ProjectId == projectId.Value);
         }
 
+        if (workflowId.HasValue)
+        {
+            query = query.Where(s => s.WorkflowId == workflowId.Value);
+        }
+
         return await query
             .OrderByDescending(s => s.UpdatedAt)
-            .Select(s => new ChatSessionSummary(s.SessionId, s.Title, s.ProjectId, s.WorkflowId, s.UpdatedAt, s.OwnerUserId == callerUserId))
+            .Select(s => new ChatSessionSummary(s.SessionId, s.Title, s.ProjectId, s.WorkflowId, s.UpdatedAt, s.OwnerUserId == callerUserId, s.OwnerUserId))
             .ToListAsync(ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> CanAccessSessionAsync(Guid sessionId, Guid tenantId, Guid callerUserId, CancellationToken ct)
+    {
+        var tenant = new TenantId(tenantId);
+        return await _dbContext.ChatSessions
+            .AnyAsync(s => s.SessionId == sessionId && s.TenantId == tenant
+                && (s.OwnerUserId == callerUserId || s.Shares.Any(sh => sh.SharedWithUserId == callerUserId)), ct)
             .ConfigureAwait(false);
     }
 

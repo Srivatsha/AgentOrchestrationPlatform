@@ -168,6 +168,16 @@ public sealed class WorkflowStudioChatController : ControllerBase
             return Problem(statusCode: StatusCodes.Status400BadRequest, title: "At least one message is required.");
         }
 
+        // Security: a supplied SessionId must belong to the caller (owner or shared-with). Checked
+        // BEFORE the LLM call so a foreign id neither burns budget nor lets the caller write into
+        // someone else's transcript. 404 (not 403) so session ids cannot be probed - same
+        // existence-hiding rule GetSessionAsync documents.
+        if (request.SessionId is { } requestedSessionId
+            && !await _chatSessionStore.CanAccessSessionAsync(requestedSessionId, _tenantContext.Current.Value, ResolveUserId(), ct).ConfigureAwait(false))
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: $"Chat session '{requestedSessionId}' was not found.");
+        }
+
         var nodeTypesSection = string.IsNullOrWhiteSpace(request.AvailableNodeTypesDescription)
             ? "(none supplied this turn - do not propose a workflow-operations block)"
             : request.AvailableNodeTypesDescription;
@@ -203,5 +213,14 @@ public sealed class WorkflowStudioChatController : ControllerBase
             CompletionText: response.IsError ? null : response.CompletionText,
             IsError: response.IsError,
             ErrorMessage: response.IsError ? response.ErrorMessage : null));
+    }
+
+    /// <summary>Resolves the calling user from the validated "sub" claim, never from the request body (same rule as the sessions controller).</summary>
+    private Guid ResolveUserId()
+    {
+        var subClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        return Guid.TryParse(subClaim, out var userId) && userId != Guid.Empty
+            ? userId
+            : throw new InvalidOperationException("Authenticated request has no valid 'sub' claim.");
     }
 }

@@ -49,11 +49,12 @@ public sealed class WorkflowStudioChatSessionsController : ControllerBase
 
     /// <summary>Lists every session the calling user owns or has been shared, newest-active-first.</summary>
     /// <param name="projectId">If supplied, restricts the list to sessions scoped to this project only.</param>
+    /// <param name="workflowId">If supplied, restricts the list to sessions scoped to this workflow only.</param>
     /// <param name="ct">Propagates cancellation.</param>
     [HttpGet("")]
-    public async Task<IActionResult> List([FromQuery] Guid? projectId, CancellationToken ct)
+    public async Task<IActionResult> List([FromQuery] Guid? projectId, [FromQuery] Guid? workflowId, CancellationToken ct)
     {
-        var sessions = await _store.ListSessionsAsync(ResolveTenantId(), ResolveUserId(), projectId, ct).ConfigureAwait(false);
+        var sessions = await _store.ListSessionsAsync(ResolveTenantId(), ResolveUserId(), projectId, ct, workflowId).ConfigureAwait(false);
         return Ok(sessions);
     }
 

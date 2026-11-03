@@ -26,6 +26,7 @@ public sealed record ChatMessageDto(string Role, string Content, DateTime Create
 /// <param name="OwnerUserId">The user who created this session.</param>
 /// <param name="IsOwner">Whether the caller who requested this detail is <paramref name="OwnerUserId"/> (as opposed to a user it was only shared with) - Console uses this to decide whether to show sharing controls.</param>
 /// <param name="Messages">Every message in this session, oldest first.</param>
+/// <param name="SharedWithUserIds">Users this session is currently shared with. Populated only for the owner (empty for a shared-with viewer) so the share dialog can list and revoke without leaking the sharing graph to non-owners.</param>
 public sealed record ChatSessionDetail(
     Guid SessionId,
     string Title,
@@ -33,7 +34,8 @@ public sealed record ChatSessionDetail(
     Guid? WorkflowId,
     Guid OwnerUserId,
     bool IsOwner,
-    IReadOnlyList<ChatMessageDto> Messages);
+    IReadOnlyList<ChatMessageDto> Messages,
+    IReadOnlyList<Guid>? SharedWithUserIds = null);
 
 /// <summary>One row of a session list - deliberately message-free (Console's session list never needs to render every message just to show a title/timestamp), unlike <see cref="ChatSessionDetail"/>.</summary>
 /// <param name="SessionId">The session's identity.</param>
@@ -42,7 +44,8 @@ public sealed record ChatSessionDetail(
 /// <param name="WorkflowId">The workflow this session is scoped to, if any.</param>
 /// <param name="UpdatedAt">When this session last received a new message - the sort key <see cref="IChatSessionStore.ListSessionsAsync"/> orders by, newest first.</param>
 /// <param name="IsOwner">Whether the caller who requested this list is this session's owner (as opposed to a user it was only shared with).</param>
-public sealed record ChatSessionSummary(Guid SessionId, string Title, Guid? ProjectId, Guid? WorkflowId, DateTime UpdatedAt, bool IsOwner);
+/// <param name="OwnerUserId">The session's owner - lets the session switcher label a shared-with-me session with who owns it.</param>
+public sealed record ChatSessionSummary(Guid SessionId, string Title, Guid? ProjectId, Guid? WorkflowId, DateTime UpdatedAt, bool IsOwner, Guid OwnerUserId = default);
 
 /// <summary>
 /// Persists and retrieves Workflow Studio chat sessions, per tenant, per owning user, with
@@ -110,7 +113,21 @@ public interface IChatSessionStore
     /// <param name="callerUserId">The caller the list is scoped to.</param>
     /// <param name="projectId">If supplied, restricts the list to sessions scoped to this project only.</param>
     /// <param name="ct">Propagates cancellation.</param>
-    Task<IReadOnlyList<ChatSessionSummary>> ListSessionsAsync(Guid tenantId, Guid callerUserId, Guid? projectId, CancellationToken ct);
+    /// <param name="workflowId">If supplied, restricts the list to sessions scoped to this workflow only - the Studio chat panel scopes its session switcher to the open workflow.</param>
+    Task<IReadOnlyList<ChatSessionSummary>> ListSessionsAsync(Guid tenantId, Guid callerUserId, Guid? projectId, CancellationToken ct, Guid? workflowId = null);
+
+    /// <summary>
+    /// Whether <paramref name="callerUserId"/> may write into the session: true only for its owner
+    /// or a user it was shared with. A missing session, a cross-tenant session and a not-yours
+    /// session all return false identically (the Api answers 404 for all three), so the chat
+    /// endpoint cannot be used to probe for session ids or to inject messages into someone else's
+    /// conversation.
+    /// </summary>
+    /// <param name="sessionId">The session to check.</param>
+    /// <param name="tenantId">The tenant the session must belong to.</param>
+    /// <param name="callerUserId">The caller who wants to append.</param>
+    /// <param name="ct">Propagates cancellation.</param>
+    Task<bool> CanAccessSessionAsync(Guid sessionId, Guid tenantId, Guid callerUserId, CancellationToken ct);
 
     /// <summary>
     /// Grants another tenant member read access to this session. Owner-only: a real authorization
