@@ -65,6 +65,9 @@ public sealed class WorkflowRegistryDbContext : DbContext, IHasTenantContextAcce
     /// <summary><c>registry.TenantPromotionPolicy</c>.</summary>
     public DbSet<TenantPromotionPolicyRecord> TenantPromotionPolicies => Set<TenantPromotionPolicyRecord>();
 
+    /// <summary>Read-only <c>tenancy.Users</c> projection, used only to resolve display names.</summary>
+    public DbSet<UserDisplayRecord> UserDisplayNames => Set<UserDisplayRecord>();
+
     /// <summary>
     /// Creates the context, capturing the ambient tenant accessor both for
     /// <see cref="IHasTenantContextAccessor"/> (required by
@@ -104,6 +107,15 @@ public sealed class WorkflowRegistryDbContext : DbContext, IHasTenantContextAcce
         modelBuilder.ApplyConfiguration(new TriggerRecordConfiguration());
         modelBuilder.ApplyConfiguration(new TriggerFireLogRecordConfiguration());
         modelBuilder.ApplyConfiguration(new TenantPromotionPolicyRecordConfiguration());
+
+        // Keyless, read-only view onto the global tenancy.Users table (never written by this component).
+        modelBuilder.Entity<UserDisplayRecord>(b =>
+        {
+            b.HasNoKey();
+            b.ToView("Users", "tenancy");
+            b.Property(x => x.UserId).HasColumnName("UserId");
+            b.Property(x => x.DisplayName).HasColumnName("DisplayName");
+        });
 
         modelBuilder.ApplyTenantFilters(TenantContextAccessor);
     }

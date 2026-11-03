@@ -11,8 +11,18 @@ namespace AgentPlatform.WorkflowRegistry.Api.Contracts;
 /// <summary>Request body for saving a new draft version.</summary>
 public sealed class SaveDraftHttpRequest
 {
-    /// <summary>The user saving this draft.</summary>
+    /// <summary>
+    /// Retained only so older clients that still send it keep deserializing. IGNORED: the author is
+    /// always the caller's validated "sub" claim, since a body-supplied author would let a caller
+    /// pose as someone else and defeat maker-checker.
+    /// </summary>
     public Guid AuthorId { get; set; }
+
+    /// <summary>
+    /// Optional optimistic-concurrency token: the version id the editor loaded or last saved.
+    /// When present and a newer version exists, the save is refused with 409. Omit to save unconditionally.
+    /// </summary>
+    public Guid? BaseVersionId { get; set; }
 
     /// <summary>The id of the node execution should begin at.</summary>
     public string StartNodeId { get; set; } = string.Empty;

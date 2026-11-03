@@ -6,6 +6,7 @@
 // Program.cs), so IWorkflowDefinitionStore's implementation can rely on
 // ITenantContextAccessor.Current being populated.
 
+using AgentPlatform.WorkflowRegistry.Api.Auth;
 using AgentPlatform.WorkflowRegistry.Api.Contracts;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
 using AgentPlatform.WorkflowRegistry.Domain.Entities;
@@ -34,6 +35,7 @@ public static class WorkflowDefinitionEndpoints
         app.MapPost("/api/v1/workflows/{workflowId:guid}/versions/draft", SaveDraftAsync);
         app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/draft", GetLatestDraftGraphAsync);
         app.MapGet("/api/v1/workflows/{workflowId:guid}/promoted", GetPromotedGraphAsync);
+        app.MapWorkflowVersionEndpoints();
 
         return app;
     }
@@ -43,14 +45,23 @@ public static class WorkflowDefinitionEndpoints
     /// brand-new, empty workflow definition. Previously there was no way to create one at all; a
     /// Console "+ New workflow" action calls this before Studio opens the (empty) graph to author.
     /// </summary>
-    /// <param name="request">Name, optional description/project, and the creating user.</param>
+    /// <param name="request">Name and optional description/project. Its <c>CreatedBy</c> field is
+    /// accepted for wire compatibility but ignored - the creator is the validated caller, the same
+    /// rule save-draft/promote/rollback already apply via <see cref="CallerIdentity"/>; a
+    /// body-supplied creator would let any caller attribute a workflow to someone else.</param>
+    /// <param name="http">The request context, for the validated caller identity.</param>
     /// <param name="store">The injected <see cref="IWorkflowDefinitionStore"/>.</param>
-    /// <returns>201 with the new workflow's id; 409 if the name is already taken in this tenant.</returns>
-    private static async Task<IResult> CreateAsync(CreateWorkflowHttpRequest request, IWorkflowDefinitionStore store)
+    /// <returns>201 with the new workflow's id; 401 with no valid caller; 409 if the name is already taken in this tenant.</returns>
+    private static async Task<IResult> CreateAsync(CreateWorkflowHttpRequest request, HttpContext http, IWorkflowDefinitionStore store)
     {
+        if (!CallerIdentity.TryGetUserId(http.User, out var creator))
+        {
+            return Results.Unauthorized();
+        }
+
         try
         {
-            var workflowId = await store.CreateAsync(request.Name, request.Description, request.ProjectId, new UserId(request.CreatedBy)).ConfigureAwait(false);
+            var workflowId = await store.CreateAsync(request.Name, request.Description, request.ProjectId, creator).ConfigureAwait(false);
             return Results.Created($"/api/v1/workflows/{workflowId.Value}", new CreateWorkflowHttpResponse(workflowId.Value));
         }
         catch (WorkflowNameAlreadyExistsException ex)
@@ -125,10 +136,12 @@ public static class WorkflowDefinitionEndpoints
     /// Handles <c>POST /api/v1/workflows/{workflowId}/versions/draft</c>.
     /// </summary>
     /// <param name="workflowId">The workflow, from the route.</param>
-    /// <param name="request">The draft graph document and its author.</param>
+    /// <param name="request">The draft graph document, and optionally the base version id.</param>
+    /// <param name="http">The request context; the author comes from its validated claims.</param>
     /// <param name="store">The injected <see cref="IWorkflowDefinitionStore"/>.</param>
-    /// <returns>200 with the saved (or no-op pre-existing) version id; 404 if the workflow isn't
-    /// visible to the current tenant; 422 if the graph fails structural validation.</returns>
+    /// <returns>200 with the saved (or no-op pre-existing) version id; 401 without a user claim;
+    /// 404 if the workflow isn't visible to the current tenant; 409 if a newer version exists than
+    /// <c>baseVersionId</c>; 422 if the graph fails structural validation.</returns>
     /// <remarks>
     /// Steps:
     /// 1. Map the wire-shaped request into Domain's GraphNode/GraphEdge/WorkflowGraphDocument -
@@ -137,15 +150,22 @@ public static class WorkflowDefinitionEndpoints
     /// 3. Translate the specific Domain exceptions this call can throw into the matching HTTP
     ///    status, rather than letting them surface as an unstructured 500.
     /// </remarks>
-    private static async Task<IResult> SaveDraftAsync(Guid workflowId, SaveDraftHttpRequest request, IWorkflowDefinitionStore store)
+    private static async Task<IResult> SaveDraftAsync(Guid workflowId, SaveDraftHttpRequest request, HttpContext http, IWorkflowDefinitionStore store)
     {
+        // The author is the validated caller, never request.AuthorId (see that property's remarks).
+        if (!CallerIdentity.TryGetUserId(http.User, out var author))
+        {
+            return Results.Unauthorized();
+        }
+
         try
         {
             var nodes = request.Nodes.Select(n => new GraphNode(n.NodeId, n.NodeType, n.DisplayName, n.Properties)).ToList();
             var edges = request.Edges.Select(e => new GraphEdge(e.EdgeId, e.FromNodeId, e.ToNodeId, e.ConditionType)).ToList();
             var graph = new WorkflowGraphDocument(request.StartNodeId, nodes, edges);
 
-            var versionId = await store.SaveDraftAsync(new WorkflowId(workflowId), graph, new UserId(request.AuthorId)).ConfigureAwait(false);
+            WorkflowVersionId? baseVersion = request.BaseVersionId is { } b && b != Guid.Empty ? new WorkflowVersionId(b) : null;
+            var versionId = await store.SaveDraftAsync(new WorkflowId(workflowId), graph, author, baseVersion).ConfigureAwait(false);
 
             return Results.Ok(new { workflowVersionId = versionId.Value });
         }
@@ -153,9 +173,23 @@ public static class WorkflowDefinitionEndpoints
         {
             return Results.NotFound();
         }
+        catch (WorkflowVersionConflictException ex)
+        {
+            // ProblemDetails (with a "title") so the Console's ApiError carries the message; the
+            // extensions tell the client where the head is now without a second round trip.
+            return Results.Problem(
+                title: ex.Message,
+                statusCode: StatusCodes.Status409Conflict,
+                extensions: new Dictionary<string, object?>
+                {
+                    ["code"] = "VERSION_CONFLICT",
+                    ["currentHeadVersionId"] = ex.CurrentHeadVersionId,
+                    ["currentHeadVersionNumber"] = ex.CurrentHeadVersionNumber,
+                });
+        }
         catch (WorkflowGraphValidationException ex)
         {
-            return Results.UnprocessableEntity(new { error = ex.Message });
+            return Results.Problem(title: ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
         }
     }
 

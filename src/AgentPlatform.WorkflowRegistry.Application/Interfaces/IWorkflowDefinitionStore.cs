@@ -47,11 +47,16 @@ public interface IWorkflowDefinitionStore : IWorkflowVersionReader
     /// own <see cref="WorkflowGraphDocument"/> constructor, but this method still runs the
     /// server-side structural validator itself - never trust the caller alone.</param>
     /// <param name="author">The user saving this draft.</param>
+    /// <param name="expectedBaseVersionId">Optional optimistic-concurrency token: the version the
+    /// caller loaded or last saved. When supplied and the workflow's newest version is a different
+    /// one, the save is refused. Null keeps the original unconditional behaviour.</param>
     /// <returns>The identifier of the saved (or, on a no-op, pre-existing) version.</returns>
     /// <exception cref="Domain.Exceptions.WorkflowNotFoundException">Thrown when
     /// <paramref name="workflowId"/> does not resolve to a workflow visible to the current tenant.</exception>
     /// <exception cref="Domain.Exceptions.WorkflowGraphValidationException">Thrown when server-side
     /// structural validation rejects <paramref name="graph"/>.</exception>
+    /// <exception cref="Domain.Exceptions.WorkflowVersionConflictException">Thrown when
+    /// <paramref name="expectedBaseVersionId"/> is no longer the newest version.</exception>
     /// <remarks>
     /// Steps:
     /// 1. Run the server-side structural validator (never trust the client-side validation
@@ -61,7 +66,7 @@ public interface IWorkflowDefinitionStore : IWorkflowVersionReader
     /// 3. Insert a new WorkflowVersions row with Status = Draft.
     /// 4. Return the new version identifier.
     /// </remarks>
-    Task<WorkflowVersionId> SaveDraftAsync(WorkflowId workflowId, WorkflowGraphDocument graph, UserId author);
+    Task<WorkflowVersionId> SaveDraftAsync(WorkflowId workflowId, WorkflowGraphDocument graph, UserId author, WorkflowVersionId? expectedBaseVersionId = null);
 
     /// <summary>
     /// Added 2026-10-30 (Workflow Studio UX pass): reads back the current (latest, by

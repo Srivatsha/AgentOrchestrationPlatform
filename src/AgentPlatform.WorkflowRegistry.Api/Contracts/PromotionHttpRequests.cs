@@ -12,7 +12,8 @@ public sealed class PromoteHttpRequest
     /// <summary>The environment to promote into (<c>"Dev"</c>, <c>"Staging"</c>, or <c>"Prod"</c>).</summary>
     public string Environment { get; set; } = string.Empty;
 
-    /// <summary>The user approving this promotion.</summary>
+    /// <summary>Retained for wire compatibility only. IGNORED: the approver is always the caller's
+    /// validated "sub" claim - maker-checker compares it with the author, so it must not be spoofable.</summary>
     public Guid ApproverId { get; set; }
 }
 
@@ -22,6 +23,6 @@ public sealed class RollbackHttpRequest
     /// <summary>The environment to roll back.</summary>
     public string Environment { get; set; } = string.Empty;
 
-    /// <summary>The user approving this rollback.</summary>
+    /// <summary>Retained for wire compatibility only. IGNORED - see <see cref="PromoteHttpRequest.ApproverId"/>.</summary>
     public Guid ApproverId { get; set; }
 }

@@ -64,6 +64,7 @@ public static class WorkflowRegistryServiceCollectionExtensions
 
         services.AddScoped<IGraphStructuralValidator, DefaultGraphStructuralValidator>();
         services.AddScoped<IWorkflowDefinitionStore, EfWorkflowDefinitionStore>();
+        services.AddScoped<IWorkflowVersionCatalog, EfWorkflowVersionCatalog>();
         services.AddScoped<IPromotionPolicyProvider, EfPromotionPolicyProvider>();
         services.AddScoped<IDomainEventPublisher, LoggingDomainEventPublisher>();
         services.AddScoped<IPromotionService, EfPromotionService>();

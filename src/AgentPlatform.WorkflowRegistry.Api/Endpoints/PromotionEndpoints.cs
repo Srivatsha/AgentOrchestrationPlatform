@@ -6,6 +6,7 @@
 // is the second, independent enforcement point (see that file's header), and the database
 // trigger from build-data-model-migrations is the third.
 
+using AgentPlatform.WorkflowRegistry.Api.Auth;
 using AgentPlatform.WorkflowRegistry.Api.Contracts;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
 using AgentPlatform.WorkflowRegistry.Domain.Exceptions;
@@ -41,8 +42,15 @@ public static class PromotionEndpoints
     /// <param name="service">The injected <see cref="IPromotionService"/>.</param>
     /// <returns>204 on success; 404 if the version isn't visible to the current tenant; 400 for
     /// an invalid environment; 409 on a maker-checker violation.</returns>
-    private static async Task<IResult> PromoteAsync(Guid versionId, PromoteHttpRequest request, IPromotionService service)
+    private static async Task<IResult> PromoteAsync(Guid versionId, PromoteHttpRequest request, HttpContext http, IPromotionService service)
     {
+        // The approver is the validated caller - maker-checker compares it with the author, so a
+        // body-supplied approver id (request.ApproverId, ignored) would let anyone approve as anyone.
+        if (!CallerIdentity.TryGetUserId(http.User, out var approver))
+        {
+            return Results.Unauthorized();
+        }
+
         EnvironmentName env;
         try
         {
@@ -50,21 +58,21 @@ public static class PromotionEndpoints
         }
         catch (ArgumentException ex)
         {
-            return Results.BadRequest(new { error = ex.Message });
+            return Results.Problem(title: ex.Message, statusCode: StatusCodes.Status400BadRequest);
         }
 
         try
         {
-            await service.PromoteAsync(new WorkflowVersionId(versionId), env, new UserId(request.ApproverId)).ConfigureAwait(false);
+            await service.PromoteAsync(new WorkflowVersionId(versionId), env, approver).ConfigureAwait(false);
             return Results.NoContent();
         }
-        catch (WorkflowVersionNotFoundException)
+        catch (WorkflowVersionNotFoundException ex)
         {
-            return Results.NotFound();
+            return Results.Problem(title: ex.Message, statusCode: StatusCodes.Status404NotFound);
         }
         catch (MakerCheckerViolationException ex)
         {
-            return Results.Conflict(new { error = ex.Message });
+            return MakerCheckerProblem(ex);
         }
     }
 
@@ -76,8 +84,13 @@ public static class PromotionEndpoints
     /// <param name="service">The injected <see cref="IPromotionService"/>.</param>
     /// <returns>204 on success; 404 if there is no rollback target; 400 for an invalid
     /// environment; 409 on a maker-checker violation.</returns>
-    private static async Task<IResult> RollbackAsync(Guid workflowId, RollbackHttpRequest request, IPromotionService service)
+    private static async Task<IResult> RollbackAsync(Guid workflowId, RollbackHttpRequest request, HttpContext http, IPromotionService service)
     {
+        if (!CallerIdentity.TryGetUserId(http.User, out var approver))
+        {
+            return Results.Unauthorized();
+        }
+
         EnvironmentName env;
         try
         {
@@ -85,21 +98,29 @@ public static class PromotionEndpoints
         }
         catch (ArgumentException ex)
         {
-            return Results.BadRequest(new { error = ex.Message });
+            return Results.Problem(title: ex.Message, statusCode: StatusCodes.Status400BadRequest);
         }
 
         try
         {
-            await service.RollbackAsync(new WorkflowId(workflowId), env, new UserId(request.ApproverId)).ConfigureAwait(false);
+            await service.RollbackAsync(new WorkflowId(workflowId), env, approver).ConfigureAwait(false);
             return Results.NoContent();
         }
         catch (NoRollbackTargetException ex)
         {
-            return Results.NotFound(new { error = ex.Message });
+            return Results.Problem(title: ex.Message, statusCode: StatusCodes.Status404NotFound);
         }
         catch (MakerCheckerViolationException ex)
         {
-            return Results.Conflict(new { error = ex.Message });
+            return MakerCheckerProblem(ex);
         }
     }
+
+    /// <summary>Renders a maker-checker rejection as a 409 ProblemDetails (title = the domain message,
+    /// code = MAKER_CHECKER) so Studio can show the real reason rather than a generic failure.</summary>
+    private static IResult MakerCheckerProblem(MakerCheckerViolationException ex) =>
+        Results.Problem(
+            title: ex.Message,
+            statusCode: StatusCodes.Status409Conflict,
+            extensions: new Dictionary<string, object?> { ["code"] = "MAKER_CHECKER" });
 }

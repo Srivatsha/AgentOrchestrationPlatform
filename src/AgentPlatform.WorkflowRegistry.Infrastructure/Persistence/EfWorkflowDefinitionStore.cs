@@ -112,13 +112,15 @@ public sealed class EfWorkflowDefinitionStore : IWorkflowDefinitionStore
     ///    this order matters for tenant isolation) - a miss here means either the workflow truly
     ///    doesn't exist or belongs to a different tenant, and both cases throw the same
     ///    WorkflowNotFoundException.
-    /// 3. Compute a content hash of the graph document; if it matches the current draft's hash,
+    /// 3. Compute a content hash of the graph document; if it matches the newest version's hash,
     ///    no-op and return the existing version.
+    /// 3b. If expectedBaseVersionId was supplied and the newest version is a different one, throw
+    ///    WorkflowVersionConflictException (also when a racing save wins the unique version number).
     /// 4. Otherwise insert a new WorkflowVersions row with Status = Draft, at VersionNumber one
     ///    past the highest existing version number for this workflow.
     /// 5. Return the new (or, on the no-op path, pre-existing) version identifier.
     /// </remarks>
-    public async Task<WorkflowVersionId> SaveDraftAsync(WorkflowId workflowId, WorkflowGraphDocument graph, UserId author)
+    public async Task<WorkflowVersionId> SaveDraftAsync(WorkflowId workflowId, WorkflowGraphDocument graph, UserId author, WorkflowVersionId? expectedBaseVersionId = null)
     {
         _validator.Validate(graph);
 
@@ -133,22 +135,30 @@ public sealed class EfWorkflowDefinitionStore : IWorkflowDefinitionStore
         var graphJson = GraphDocumentJsonMapper.ToJson(graph);
         var candidateHash = ContentHash.Compute(graphJson);
 
-        var currentDraft = await _db.WorkflowVersions
-            .Where(v => v.WorkflowId == workflowId.Value && v.Status == "Draft")
+        // The head is the newest version of ANY status. Comparing against only the newest Draft
+        // (the original behaviour) breaks once the newest version has been promoted: the
+        // "unchanged" check would then look at an older draft, and the id handed back as the
+        // caller's concurrency base would not be the real head.
+        var head = await _db.WorkflowVersions
+            .AsNoTracking()
+            .Where(v => v.WorkflowId == workflowId.Value)
             .OrderByDescending(v => v.VersionNumber)
+            .Select(v => new { v.WorkflowVersionId, v.VersionNumber, v.ContentHash })
             .FirstOrDefaultAsync()
             .ConfigureAwait(false);
 
-        if (currentDraft is not null && candidateHash.Equals(new ContentHash(currentDraft.ContentHash)))
+        // Identical content is a no-op even when the base is stale: nothing would be lost.
+        if (head is not null && candidateHash.Equals(new ContentHash(head.ContentHash)))
         {
-            return new WorkflowVersionId(currentDraft.WorkflowVersionId);
+            return new WorkflowVersionId(head.WorkflowVersionId);
         }
 
-        var highestVersionNumber = await _db.WorkflowVersions
-            .Where(v => v.WorkflowId == workflowId.Value)
-            .Select(v => (int?)v.VersionNumber)
-            .MaxAsync()
-            .ConfigureAwait(false) ?? 0;
+        if (expectedBaseVersionId is { } expectedBase && head is not null && head.WorkflowVersionId != expectedBase.Value)
+        {
+            throw new WorkflowVersionConflictException(workflowId, head.WorkflowVersionId, head.VersionNumber);
+        }
+
+        var highestVersionNumber = head?.VersionNumber ?? 0;
 
         var newVersion = new WorkflowVersionRecord
         {
@@ -163,7 +173,26 @@ public sealed class EfWorkflowDefinitionStore : IWorkflowDefinitionStore
         };
 
         _db.WorkflowVersions.Add(newVersion);
-        await _db.SaveChangesAsync().ConfigureAwait(false);
+        try
+        {
+            await _db.SaveChangesAsync().ConfigureAwait(false);
+        }
+        catch (DbUpdateException ex) when (expectedBaseVersionId is not null
+            && ex.InnerException is SqlException { Number: var number }
+            && UniqueConstraintViolationErrorNumbers.Contains(number))
+        {
+            // Two saves raced past the check above with the same base; UQ_WorkflowVersions_WorkflowNumber
+            // let exactly one win. The loser is a conflict, not a server error.
+            _db.Entry(newVersion).State = EntityState.Detached;
+            var winner = await _db.WorkflowVersions
+                .AsNoTracking()
+                .Where(v => v.WorkflowId == workflowId.Value)
+                .OrderByDescending(v => v.VersionNumber)
+                .Select(v => new { v.WorkflowVersionId, v.VersionNumber })
+                .FirstAsync()
+                .ConfigureAwait(false);
+            throw new WorkflowVersionConflictException(workflowId, winner.WorkflowVersionId, winner.VersionNumber);
+        }
 
         return new WorkflowVersionId(newVersion.WorkflowVersionId);
     }
