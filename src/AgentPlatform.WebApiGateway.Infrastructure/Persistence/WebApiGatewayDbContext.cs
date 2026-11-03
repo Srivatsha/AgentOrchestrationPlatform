@@ -46,6 +46,9 @@ public sealed class WebApiGatewayDbContext : DbContext, IHasTenantContextAccesso
     /// <summary><c>studio.ChatSessionShares</c> - the M:N associative rows backing session sharing.</summary>
     public DbSet<ChatSessionShareRecord> ChatSessionShares => Set<ChatSessionShareRecord>();
 
+    /// <summary><c>studio.WorkflowLayouts</c> - per-workflow canvas node positions, kept out of the versioned graph document on purpose (see 0021_Studio_WorkflowLayoutsSchemaAndTable.sql).</summary>
+    public DbSet<WorkflowLayoutRecord> WorkflowLayouts => Set<WorkflowLayoutRecord>();
+
     /// <summary>
     /// Creates the context, capturing the ambient tenant accessor both for
     /// <see cref="IHasTenantContextAccessor"/> (required by
@@ -89,6 +92,7 @@ public sealed class WebApiGatewayDbContext : DbContext, IHasTenantContextAccesso
         modelBuilder.ApplyConfiguration(new ChatSessionRecordConfiguration());
         modelBuilder.ApplyConfiguration(new ChatMessageRecordConfiguration());
         modelBuilder.ApplyConfiguration(new ChatSessionShareRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new WorkflowLayoutRecordConfiguration());
 
         modelBuilder.ApplyTenantFilters(TenantContextAccessor);
     }

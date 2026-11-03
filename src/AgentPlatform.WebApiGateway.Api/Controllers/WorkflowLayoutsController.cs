@@ -1,0 +1,85 @@
+// File: WorkflowLayoutsController.cs
+// HTTP entry point for a workflow's saved Studio canvas layout (hand-dragged node positions).
+// Positions are kept out of the versioned graph document on purpose - see
+// 0021_Studio_WorkflowLayoutsSchemaAndTable.sql - so saving a layout never creates a workflow version.
+
+using AgentPlatform.MultiTenancy.Application.Interfaces;
+using AgentPlatform.WebApiGateway.Api.Contracts;
+using AgentPlatform.WebApiGateway.Application.Interfaces;
+using AgentPlatform.WebApiGateway.Domain.Exceptions;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using System.Security.Claims;
+
+namespace AgentPlatform.WebApiGateway.Api.Controllers;
+
+/// <summary>Reads and writes the per-workflow canvas layout.</summary>
+[ApiController]
+[Route("api/v1/workflow-studio/layouts")]
+[Authorize]
+public sealed class WorkflowLayoutsController : ControllerBase
+{
+    private readonly IWorkflowLayoutStore _store;
+    private readonly ITenantContextAccessor _tenantContext;
+
+    /// <summary>Creates the controller.</summary>
+    /// <param name="store">The layout store.</param>
+    /// <param name="tenantContext">The ambient, claims-populated tenant accessor.</param>
+    public WorkflowLayoutsController(IWorkflowLayoutStore store, ITenantContextAccessor tenantContext)
+    {
+        _store = store;
+        _tenantContext = tenantContext;
+    }
+
+    /// <summary>Loads the saved layout for a workflow.</summary>
+    /// <param name="workflowId">The workflow.</param>
+    /// <param name="ct">Propagates cancellation.</param>
+    /// <returns>200 with the layout, or 404 if none was ever saved (the client treats this as "use the auto layout").</returns>
+    [HttpGet("{workflowId:guid}")]
+    public async Task<IActionResult> Get(Guid workflowId, CancellationToken ct)
+    {
+        var layout = await _store.GetAsync(workflowId, ResolveTenantId(), ct).ConfigureAwait(false);
+        return layout is null
+            ? Problem(statusCode: StatusCodes.Status404NotFound, title: $"No saved layout for workflow '{workflowId}'.")
+            : Ok(layout);
+    }
+
+    /// <summary>Creates or replaces a workflow's layout.</summary>
+    /// <param name="workflowId">The workflow.</param>
+    /// <param name="request">The full layout.</param>
+    /// <param name="ct">Propagates cancellation.</param>
+    /// <returns>200 with the stored layout, 400 for a bad body, 404 if the workflow is not visible to this tenant.</returns>
+    [HttpPut("{workflowId:guid}")]
+    public async Task<IActionResult> Put(Guid workflowId, [FromBody] SaveWorkflowLayoutHttpRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var stored = await _store.PutAsync(
+                workflowId, ResolveTenantId(), ResolveUserId(),
+                request.Positions ?? new Dictionary<string, NodeLayoutPosition>(),
+                request.Direction ?? "horizontal", ct).ConfigureAwait(false);
+            return Ok(stored);
+        }
+        catch (WorkflowLayoutWorkflowNotFoundException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
+        }
+        catch (ArgumentException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: ex.Message);
+        }
+    }
+
+    /// <summary>Resolves the calling tenant from the ambient accessor.</summary>
+    private Guid ResolveTenantId() => _tenantContext.Current.Value;
+
+    /// <summary>Resolves the calling user from the validated "sub" claim, never the body.</summary>
+    /// <exception cref="InvalidOperationException">The authenticated request has no valid 'sub' claim.</exception>
+    private Guid ResolveUserId()
+    {
+        var subClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        return Guid.TryParse(subClaim, out var userId) && userId != Guid.Empty
+            ? userId
+            : throw new InvalidOperationException("Authenticated request has no valid 'sub' claim.");
+    }
+}

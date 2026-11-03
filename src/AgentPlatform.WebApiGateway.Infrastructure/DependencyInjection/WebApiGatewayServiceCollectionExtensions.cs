@@ -138,6 +138,9 @@ public static class WebApiGatewayServiceCollectionExtensions
         // of grouping every port backed by WebApiGatewayDbContext together.
         services.AddScoped<IChatSessionStore, EfChatSessionStore>();
 
+        // Studio canvas per-workflow node layout (studio.WorkflowLayouts) - same context, same reason.
+        services.AddScoped<IWorkflowLayoutStore, EfWorkflowLayoutStore>();
+
         // AddWorkflowRegistry registers IWorkflowDefinitionStore (which extends IWorkflowVersionReader
         // per its own ISP split), but never separately exposes IWorkflowVersionReader as its own
         // resolvable DI service type - registering it here, delegating to the same scoped
