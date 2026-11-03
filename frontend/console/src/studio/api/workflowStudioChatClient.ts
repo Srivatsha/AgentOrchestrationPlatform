@@ -26,8 +26,15 @@ export interface IWorkflowStudioChatClient {
    * description of every node type the assistant may propose adding (see
    * aiWorkflowEditParser.ts's describeNodeTypesForPrompt) - lets the server-side system prompt
    * teach the model real, valid typeIds/property schemas instead of guessing.
+   * @param sessionId When supplied, the server verifies the caller owns (or was shared) the session
+   * and persists this turn into it, so a reload restores the transcript. Absent = ephemeral chat.
    */
-  sendTurn(workflowGraphJson: string, messages: readonly ChatMessage[], availableNodeTypesDescription: string): Promise<ChatTurnResult>;
+  sendTurn(
+    workflowGraphJson: string,
+    messages: readonly ChatMessage[],
+    availableNodeTypesDescription: string,
+    sessionId?: string | null,
+  ): Promise<ChatTurnResult>;
 }
 
 /** Wire shape for the response body. */
@@ -48,10 +55,15 @@ export class HttpWorkflowStudioChatClient implements IWorkflowStudioChatClient {
    *    failure (e.g. no API key configured in this environment) surfaces as `{ kind: 'error' }`,
    *    never a fabricated reply.
    */
-  async sendTurn(workflowGraphJson: string, messages: readonly ChatMessage[], availableNodeTypesDescription: string): Promise<ChatTurnResult> {
+  async sendTurn(
+    workflowGraphJson: string,
+    messages: readonly ChatMessage[],
+    availableNodeTypesDescription: string,
+    sessionId?: string | null,
+  ): Promise<ChatTurnResult> {
     const body = await apiFetch<WorkflowStudioChatHttpResponse>('/api/v1/workflow-studio/chat', {
       method: 'POST',
-      body: { workflowGraphJson, messages, availableNodeTypesDescription },
+      body: { workflowGraphJson, messages, availableNodeTypesDescription, sessionId: sessionId ?? null },
     });
     if (body.isError || body.completionText === null) {
       return { kind: 'error', message: body.errorMessage ?? 'The assistant could not reply.' };

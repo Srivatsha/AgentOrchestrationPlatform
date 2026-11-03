@@ -46,6 +46,16 @@ export type JsonSchema = Readonly<Record<string, JsonSchemaProperty>>;
 export type NodeCategory = 'action' | 'decision' | 'human' | 'control';
 
 /**
+ * Cross-cutting facts about the workflow being validated that a single node type may need but the
+ * graph document itself does not carry (additive, optional - a caller that has none simply gets
+ * the checks that do not need it).
+ */
+export interface NodeValidationContext {
+  /** The id of the workflow definition being edited -- lets workflow.call reject a self-call at authoring time. */
+  readonly currentWorkflowId?: string;
+}
+
+/**
  * Describes one node type available on the canvas palette -- implemented once per node type and
  * registered at startup via {@link buildNodeTypeRegistry}. Mirrors
  * component-technical-specification.md §2's INodeTypeDefinition exactly.
@@ -56,6 +66,19 @@ export interface INodeTypeDefinition {
   readonly category: NodeCategory;
   /** Shown in the palette and as the node's default label. */
   readonly displayName: string;
+  /**
+   * Which palette section this type is listed under (e.g. "Actions", "Flow control"). Optional --
+   * when absent the palette falls back to a title derived from {@link category}. Needed because
+   * several flow-control types share the canvas 'action' category (NodeShape renders by category
+   * only), so category alone cannot group them usefully.
+   */
+  readonly paletteGroup?: string;
+  /**
+   * Optional glyph hint for a future canvas that wants to distinguish same-category types
+   * visually (e.g. "fork", "join", "timer", "loop", "subworkflow", "notify"). Nothing renders it
+   * yet -- NodeShape draws by category alone; this is the additive extension point for that follow-up.
+   */
+  readonly glyph?: string;
   /** Short sub-label the canvas renders under the node's title (e.g. "HITL wait — pauses the run" for approval.human), per this chunk's own AX requirement to match atlas §02's visual language. */
   readonly subLabel?: string;
 
@@ -80,5 +103,5 @@ export interface INodeTypeDefinition {
    *    edges).
    * 3. Return a list of ValidationIssue, empty if the node is valid -- never throw.
    */
-  validate(node: GraphNode, graph: WorkflowGraph): ValidationIssue[];
+  validate(node: GraphNode, graph: WorkflowGraph, context?: NodeValidationContext): ValidationIssue[];
 }

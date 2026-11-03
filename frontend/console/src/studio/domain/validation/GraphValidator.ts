@@ -7,6 +7,7 @@
 // module-level singleton) so a test can supply a minimal fake registry without needing the real
 // connector catalog to have loaded.
 
+import type { NodeValidationContext } from '../nodeTypes/INodeTypeDefinition';
 import type { NodeTypeRegistry } from '../nodeTypes/registry';
 import type { ValidationIssue, WorkflowGraph } from '../types';
 import { checkCycleHasExit } from './cycleExitRule';
@@ -18,8 +19,12 @@ export class GraphValidator implements IGraphValidator {
   /** The node type registry this validator delegates node-level checks to (Step 5) - injected, never a module-level singleton, so a test can supply a minimal fake registry without the real connector catalog having loaded. */
   private readonly nodeTypes: NodeTypeRegistry;
 
-  constructor(nodeTypes: NodeTypeRegistry) {
+  /** Cross-cutting facts (e.g. the current workflow id) forwarded to each node type's validate() - optional; absent means checks that need them are skipped. */
+  private readonly context?: NodeValidationContext;
+
+  constructor(nodeTypes: NodeTypeRegistry, context?: NodeValidationContext) {
     this.nodeTypes = nodeTypes;
+    this.context = context;
   }
 
   /**
@@ -108,7 +113,7 @@ export class GraphValidator implements IGraphValidator {
         });
         continue;
       }
-      issues.push(...definition.validate(node, graph));
+      issues.push(...definition.validate(node, graph, this.context));
     }
 
     return issues;

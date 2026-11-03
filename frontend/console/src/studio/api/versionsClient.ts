@@ -1,0 +1,126 @@
+// File: versionsClient.ts
+// Studio's client for a workflow's version history on the real Workflow Registry: list versions,
+// read one (with its graph), read the head (newest version, the one the editor opens and the base
+// for conflict detection), restore an old version as a new draft, and read the promotion overview.
+// Same pattern as workflowDefinitionClient.ts: calls through the Console's `apiFetch` (signed-in
+// bearer token attached) against the Registry's absolute base URL. Identity (who restored, who
+// authored) is never sent - the Registry reads it from the token.
+
+import { apiFetch } from '../../api/httpClient';
+import { fromGraphDocumentJson, type GraphDocumentHttpResponseJson } from '../domain/serialization/graphDocumentMapper';
+import type { WorkflowGraph } from '../domain/types';
+import { WORKFLOW_REGISTRY_BASE_URL } from './config';
+
+/** The three environments the Registry promotes into, in promotion order. */
+export type EnvironmentName = 'Dev' | 'Staging' | 'Prod';
+
+/** One row of version history, matching `WorkflowVersionSummaryHttpDto`. */
+export interface VersionSummary {
+  versionId: string;
+  versionNumber: number;
+  status: 'Draft' | 'Promoted' | 'Archived';
+  authorId: string;
+  /** Null when the author's display name could not be resolved. */
+  authorDisplayName: string | null;
+  createdAtUtc: string;
+  /** Environments this version is currently live in. */
+  environments: EnvironmentName[];
+  /** True for the newest version. */
+  isHead: boolean;
+}
+
+/** A version together with its graph, already parsed into Studio's own model. */
+export interface VersionDetail {
+  version: VersionSummary;
+  graph: WorkflowGraph;
+}
+
+/** Which version is live in one environment. */
+export interface EnvironmentState {
+  environment: EnvironmentName;
+  versionId: string | null;
+  versionNumber: number | null;
+  promotedAtUtc: string | null;
+}
+
+/** One promote/rollback audit entry. */
+export interface PromotionHistoryEntry {
+  action: 'Promote' | 'Rollback';
+  environment: EnvironmentName;
+  fromVersionNumber: number | null;
+  toVersionNumber: number;
+  performedBy: string;
+  performedByDisplayName: string | null;
+  performedAtUtc: string;
+}
+
+/** Everything the promotion panel renders. */
+export interface PromotionOverview {
+  /** Whether this tenant forbids approving a version you authored yourself. */
+  makerCheckerRequired: boolean;
+  environments: EnvironmentState[];
+  history: PromotionHistoryEntry[];
+}
+
+/** Wire shape of a version-with-graph response. */
+interface VersionDetailJson {
+  version: VersionSummary;
+  graph: GraphDocumentHttpResponseJson;
+}
+
+/** Contract for reading version history from the Registry. */
+export interface IVersionsClient {
+  /** Lists every version, newest first. */
+  listVersions(workflowId: string): Promise<VersionSummary[]>;
+  /** Reads one version with its graph. Throws `ApiError` (404) if it is not visible. */
+  getVersion(workflowId: string, versionId: string): Promise<VersionDetail>;
+  /** Reads the newest version of any status, or null if nothing was ever saved. */
+  getHead(workflowId: string): Promise<VersionDetail | null>;
+  /** Saves an old version's graph as a NEW draft version and returns it (the old one is untouched). */
+  restoreVersion(workflowId: string, versionId: string): Promise<VersionDetail>;
+  /** Reads live-per-environment pointers, the maker-checker policy and recent promotion history. */
+  getPromotionOverview(workflowId: string): Promise<PromotionOverview>;
+}
+
+/** Converts the wire shape to Studio's model. */
+function toDetail(json: VersionDetailJson): VersionDetail {
+  return { version: json.version, graph: fromGraphDocumentJson(json.graph) };
+}
+
+/** The real HTTP implementation. */
+export class HttpVersionsClient implements IVersionsClient {
+  /** @inheritdoc */
+  listVersions(workflowId: string): Promise<VersionSummary[]> {
+    return apiFetch<VersionSummary[]>(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/versions`);
+  }
+
+  /** @inheritdoc */
+  async getVersion(workflowId: string, versionId: string): Promise<VersionDetail> {
+    const json = await apiFetch<VersionDetailJson>(
+      `${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/versions/${encodeURIComponent(versionId)}`,
+    );
+    return toDetail(json);
+  }
+
+  /** @inheritdoc */
+  async getHead(workflowId: string): Promise<VersionDetail | null> {
+    const json = await apiFetch<VersionDetailJson | undefined>(
+      `${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/versions/head`,
+    );
+    return json ? toDetail(json) : null;
+  }
+
+  /** @inheritdoc */
+  async restoreVersion(workflowId: string, versionId: string): Promise<VersionDetail> {
+    const json = await apiFetch<VersionDetailJson>(
+      `${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/versions/${encodeURIComponent(versionId)}/restore`,
+      { method: 'POST' },
+    );
+    return toDetail(json);
+  }
+
+  /** @inheritdoc */
+  getPromotionOverview(workflowId: string): Promise<PromotionOverview> {
+    return apiFetch<PromotionOverview>(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/promotions`);
+  }
+}

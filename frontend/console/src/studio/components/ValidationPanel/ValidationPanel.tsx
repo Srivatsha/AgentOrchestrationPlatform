@@ -6,12 +6,21 @@
 // aria-live region so a validation change (e.g. after an edit) is announced to a screen reader
 // without the user needing to re-focus it - this chunk's own accessibility bar.
 
+import { IconSparkles } from '../../../components/icons';
+import { requestAiPrompt } from '../../domain/aiEditing/aiPromptBus';
+import { buildFixWithAiPrompt } from '../../domain/aiEditing/fixWithAiPrompt';
 import type { ValidationIssue } from '../../domain/types';
 
 /** Props for the panel. */
 export interface ValidationPanelProps {
   readonly issues: readonly ValidationIssue[];
   readonly onIssueClick?: (issue: ValidationIssue) => void;
+  /**
+   * Called when the author clicks "Fix with AI" on a row. Defaults to sending a prefilled message
+   * describing the issue (code, message, node/edge) to the AI chat panel, whose reply then goes
+   * through the normal preview-before-apply card.
+   */
+  readonly onFixWithAi?: (issue: ValidationIssue) => void;
 }
 
 /**
@@ -24,7 +33,7 @@ export interface ValidationPanelProps {
  * 3. Each issue is a real button (not just styled text) when `onIssueClick` is supplied, so
  *    clicking a finding can select the offending node/edge on the canvas.
  */
-export function ValidationPanel({ issues, onIssueClick }: ValidationPanelProps) {
+export function ValidationPanel({ issues, onIssueClick, onFixWithAi = (issue) => requestAiPrompt(buildFixWithAiPrompt(issue)) }: ValidationPanelProps) {
   const blocking = issues.filter((i) => i.severity === 'blocking');
   const warnings = issues.filter((i) => i.severity === 'warning');
 
@@ -40,7 +49,7 @@ export function ValidationPanel({ issues, onIssueClick }: ValidationPanelProps) 
         <ul className="flex flex-col gap-1">
           {blocking.map((issue, i) => (
             <li key={`${issue.code}-${i}`}>
-              <IssueRow issue={issue} tone="danger" onClick={onIssueClick} />
+              <IssueRow issue={issue} tone="danger" onClick={onIssueClick} onFix={onFixWithAi} />
             </li>
           ))}
         </ul>
@@ -50,7 +59,7 @@ export function ValidationPanel({ issues, onIssueClick }: ValidationPanelProps) 
         <ul className="flex flex-col gap-1">
           {warnings.map((issue, i) => (
             <li key={`${issue.code}-${i}`}>
-              <IssueRow issue={issue} tone="warning" onClick={onIssueClick} />
+              <IssueRow issue={issue} tone="warning" onClick={onIssueClick} onFix={onFixWithAi} />
             </li>
           ))}
         </ul>
@@ -59,17 +68,43 @@ export function ValidationPanel({ issues, onIssueClick }: ValidationPanelProps) 
   );
 }
 
-/** One issue row, colored by its tone (danger for blocking, warning for warning). */
-function IssueRow({ issue, tone, onClick }: { issue: ValidationIssue; tone: 'danger' | 'warning'; onClick?: (issue: ValidationIssue) => void }) {
+/**
+ * One issue row, colored by its tone (danger for blocking, warning for warning). The row is a
+ * flex container holding two sibling buttons (select-on-canvas, Fix with AI) - never one button
+ * nested in another, which is invalid HTML and breaks keyboard/AT behaviour.
+ */
+function IssueRow({
+  issue,
+  tone,
+  onClick,
+  onFix,
+}: {
+  issue: ValidationIssue;
+  tone: 'danger' | 'warning';
+  onClick?: (issue: ValidationIssue) => void;
+  onFix: (issue: ValidationIssue) => void;
+}) {
   const toneClass = tone === 'danger' ? 'bg-danger-tint text-danger' : 'bg-warning-tint text-warning';
   return (
-    <button
-      type="button"
-      onClick={() => onClick?.(issue)}
-      className={`w-full text-left text-xs px-2 py-1 rounded-sm ${toneClass}`}
-      data-testid={`validation-issue-${issue.code}`}
-    >
-      <span className="font-mono">[{issue.code}]</span> {issue.message}
-    </button>
+    <div className={`flex items-start gap-1 rounded-sm ${toneClass}`}>
+      <button
+        type="button"
+        onClick={() => onClick?.(issue)}
+        className="min-w-0 flex-1 text-left text-xs px-2 py-1 rounded-sm"
+        data-testid={`validation-issue-${issue.code}`}
+      >
+        <span className="font-mono">[{issue.code}]</span> {issue.message}
+      </button>
+      <button
+        type="button"
+        onClick={() => onFix(issue)}
+        className="flex flex-shrink-0 items-center gap-1 px-2 py-1 text-xs font-medium rounded-sm hover:bg-surface-2"
+        aria-label={`Fix ${issue.code} with AI`}
+        data-testid={`validation-fix-${issue.code}`}
+      >
+        <IconSparkles size={12} />
+        Fix with AI
+      </button>
+    </div>
   );
 }

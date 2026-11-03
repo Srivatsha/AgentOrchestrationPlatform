@@ -34,11 +34,24 @@
 // (suppressNextClickRef) so a drag never ALSO re-selects/toggles whatever was under the cursor when
 // it was released. Keyboard interaction (Enter/Space via onKeyDown) never touches this machinery at
 // all, so a keyboard-only user's path is completely unchanged.
+//
+// Multi-select, group drag and drag-to-connect (added 2026-11-01): a modified click (Shift/Ctrl/Cmd)
+// reports `additive` so the canvas toggles the node in the selection instead of replacing it; a drag
+// reports onDragStart / onPositionChange / onDragEnd and GraphCanvas applies the same delta to the
+// whole selection (this node only reports ITS OWN new position). On hover a small connection port
+// appears on the side the flow runs out of; pressing it hands the gesture to GraphCanvas via
+// onConnectStart, which owns the rubber-band line and drop detection. The inline "+" add-next
+// affordance stays, moved one step further out along the flow so the two never overlap.
 
 import { useRef } from 'react';
 import type { INodeTypeDefinition } from '../../domain/nodeTypes/INodeTypeDefinition';
 import type { GraphNode } from '../../domain/types';
-import { NODE_HEIGHT, NODE_WIDTH, type NodePosition } from './layout';
+import { NODE_HEIGHT, NODE_WIDTH, type LayoutDirection, type NodePosition } from './layout';
+import { categoryToShapeKind, computeOutPortOffset } from './nodeBoundary';
+import { clientToSvgPoint } from './svgCoordinates';
+
+/** How far beyond the connection port the "+" add-next affordance sits, in SVG units (horizontal flow). */
+const ADD_NEXT_GAP = 24;
 
 /** How far the pointer must move (in CSS pixels, not SVG user units - zoom-independent, matching
  * what a real finger/mouse actually travels on screen) between pointer-down and pointer-up before
@@ -60,22 +73,6 @@ interface DragState {
   moved: boolean;
 }
 
-/** Converts a pointer event's CLIENT-space coordinates into this canvas's own SVG user-space
- * coordinates via the owning <svg>'s current screen transform - the standard, zoom/pan-agnostic way
- * to do SVG drag math (it stays correct whether the canvas is at 40% or 200% zoom, with no special
- * case needed here for either). Returns null in an environment with no real layout engine (e.g.
- * jsdom, which does not implement getScreenCTM) rather than throwing - drag simply never engages
- * there, which is fine: this file's own header explains why drag is proven live in a real browser,
- * not via a unit test. */
-function clientToSvgPoint(svg: SVGSVGElement, clientX: number, clientY: number): NodePosition | null {
-  const screenCtm = svg.getScreenCTM();
-  if (!screenCtm) {
-    return null;
-  }
-  const point = new DOMPoint(clientX, clientY).matrixTransform(screenCtm.inverse());
-  return { x: point.x, y: point.y };
-}
-
 /** Props for one rendered node. */
 export interface NodeShapeProps {
   readonly node: GraphNode;
@@ -84,7 +81,18 @@ export interface NodeShapeProps {
   readonly isStart: boolean;
   readonly isSelected: boolean;
   readonly hasBlockingIssue: boolean;
-  readonly onSelect: (nodeId: string) => void;
+  /** `additive` is true for a Shift/Ctrl/Cmd click or key press: toggle in the selection instead of replacing it. */
+  readonly onSelect: (nodeId: string, additive: boolean) => void;
+  /** The canvas's flow direction - decides which side the connection port and "+" sit on. */
+  readonly direction: LayoutDirection;
+  /** True while this node is the highlighted valid drop target of a drag-to-connect / edge-reconnect gesture. */
+  readonly isConnectTarget: boolean;
+  /** Fired once when a pointer gesture on this node first crosses the drag threshold (before the first onPositionChange). */
+  readonly onDragStart: (nodeId: string) => void;
+  /** Fired when a gesture that became a drag ends. */
+  readonly onDragEnd: () => void;
+  /** Fired when the author presses this node's connection port - GraphCanvas takes over the gesture. */
+  readonly onConnectStart: (nodeId: string, e: React.PointerEvent<SVGGElement>) => void;
   /** Added 2026-10-30 (Workflow Studio UX pass): opens the inline "add next step" popover
    * anchored to this node - see AddNextNodeMenu.tsx's own header for why this replaces the old
    * modal-palette + separate connect-mode flow. */
@@ -156,7 +164,22 @@ function pickNodeColors(category: string, properties: Readonly<Record<string, st
  *    now additionally gated by suppressNextClickRef so the one click trailing a real drag's
  *    pointer-up doesn't ALSO fire a selection.
  */
-export function NodeShape({ node, definition, position, isStart, isSelected, hasBlockingIssue, onSelect, onRequestAddNext, onPositionChange }: NodeShapeProps) {
+export function NodeShape({
+  node,
+  definition,
+  position,
+  isStart,
+  isSelected,
+  hasBlockingIssue,
+  onSelect,
+  direction,
+  isConnectTarget,
+  onDragStart,
+  onDragEnd,
+  onConnectStart,
+  onRequestAddNext,
+  onPositionChange,
+}: NodeShapeProps) {
   const category = definition?.category ?? 'action';
   const isDecision = category === 'decision';
   const isHuman = category === 'human';
@@ -172,7 +195,13 @@ export function NodeShape({ node, definition, position, isStart, isSelected, has
   const dragStateRef = useRef<DragState | null>(null);
   const suppressNextClickRef = useRef(false);
 
-  const handleActivate = () => {
+  const shapeKind = categoryToShapeKind(definition?.category);
+  const port = computeOutPortOffset(shapeKind, direction);
+  // Horizontal: "+" continues past the port along the flow. Vertical: the port is on the bottom
+  // edge, so "+" keeps its original right-edge spot (where AddNextNodeMenu's popover opens).
+  const addNext = direction === 'horizontal' ? { x: port.x + ADD_NEXT_GAP, y: port.y } : { x: NODE_WIDTH, y: NODE_HEIGHT / 2 };
+
+  const handleActivate = (additive: boolean) => {
     if (suppressNextClickRef.current) {
       // This click is the trailing click event from a drag gesture's pointer-up, not a real
       // click - swallow exactly this one, then go back to normal (the very next genuine click or
@@ -180,7 +209,7 @@ export function NodeShape({ node, definition, position, isStart, isSelected, has
       suppressNextClickRef.current = false;
       return;
     }
-    onSelect(node.nodeId);
+    onSelect(node.nodeId, additive);
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGGElement>) => {
@@ -218,7 +247,10 @@ export function NodeShape({ node, definition, position, isStart, isSelected, has
     if (!drag.moved && movedClientPx < DRAG_THRESHOLD_PX) {
       return;
     }
-    drag.moved = true;
+    if (!drag.moved) {
+      drag.moved = true;
+      onDragStart(node.nodeId);
+    }
     const currentPoint = clientToSvgPoint(drag.svg, e.clientX, e.clientY);
     if (!currentPoint) {
       return;
@@ -234,6 +266,7 @@ export function NodeShape({ node, definition, position, isStart, isSelected, has
     dragStateRef.current = null;
     if (drag?.moved) {
       suppressNextClickRef.current = true;
+      onDragEnd();
     }
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
@@ -248,11 +281,11 @@ export function NodeShape({ node, definition, position, isStart, isSelected, has
       aria-pressed={isSelected}
       data-node-id={node.nodeId}
       data-testid={`node-${node.nodeId}`}
-      onClick={handleActivate}
+      onClick={(e) => handleActivate(e.shiftKey || e.ctrlKey || e.metaKey)}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          handleActivate();
+          handleActivate(e.shiftKey || e.ctrlKey || e.metaKey);
         }
       }}
       onPointerDown={handlePointerDown}
@@ -316,6 +349,9 @@ export function NodeShape({ node, definition, position, isStart, isSelected, has
           strokeDasharray="4 2"
         />
       )}
+      {isConnectTarget && (
+        <rect x={-4} y={-4} width={NODE_WIDTH + 8} height={NODE_HEIGHT + 8} rx={14} fill="none" className="stroke-success" strokeWidth={2} pointerEvents="none" />
+      )}
       <text x={NODE_WIDTH / 2} y={subLabel ? NODE_HEIGHT / 2 - 6 : NODE_HEIGHT / 2 + 4} textAnchor="middle" className="fill-ink text-sm font-sans">
         {label}
       </text>
@@ -330,6 +366,39 @@ export function NodeShape({ node, definition, position, isStart, isSelected, has
         </text>
       )}
 
+      {/* Transparent hover bridge: keeps the group "hovered" while the pointer travels from the
+          node's edge out to the port / "+" (otherwise the gap between them is unpainted and the
+          affordances would blink out mid-reach). Sits behind them. */}
+      <rect
+        x={direction === 'horizontal' ? port.x - 6 : NODE_WIDTH / 2 - 16}
+        y={direction === 'horizontal' ? NODE_HEIGHT / 2 - 16 : port.y - 6}
+        width={direction === 'horizontal' ? ADD_NEXT_GAP + 24 : 32}
+        height={direction === 'horizontal' ? 32 : 30}
+        fill="transparent"
+        aria-hidden="true"
+      />
+
+      {/* Drag-to-connect port - on the side the flow runs out of, distinct from the "+" below
+          (solid accent disc = add a NEW step; hollow ring = link to an EXISTING node). Pointer-only:
+          the keyboard path for the same job is the toolbar's Connect mode. */}
+      <g
+        aria-hidden="true"
+        data-testid={`node-port-${node.nodeId}`}
+        className="cursor-crosshair opacity-0 transition-opacity duration-150 group-hover:opacity-100"
+        transform={`translate(${port.x}, ${port.y})`}
+        onPointerDown={(e) => {
+          if (e.pointerType === 'mouse' && e.button !== 0) return;
+          e.stopPropagation();
+          e.preventDefault();
+          onConnectStart(node.nodeId, e);
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <title>Drag to another node to connect</title>
+        <circle r={10} fill="transparent" />
+        <circle r={5.5} className="fill-surface stroke-accent" strokeWidth={2} />
+      </g>
+
       {/* The "add next step" affordance - invisible until the node is hovered/focused, per
           Flowable's own convention of only showing authoring chrome near the element the author is
           actually looking at, not cluttering every node on the canvas at once. */}
@@ -339,7 +408,7 @@ export function NodeShape({ node, definition, position, isStart, isSelected, has
         aria-label={`Add a step after ${label}`}
         data-testid={`node-add-next-${node.nodeId}`}
         className="opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100"
-        transform={`translate(${NODE_WIDTH}, ${NODE_HEIGHT / 2})`}
+        transform={`translate(${addNext.x}, ${addNext.y})`}
         onClick={(e) => {
           e.stopPropagation();
           onRequestAddNext(node.nodeId);

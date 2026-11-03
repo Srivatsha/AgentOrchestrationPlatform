@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { NODE_HEIGHT, NODE_WIDTH } from './layout';
-import { categoryToShapeKind, computeBoundaryPoint, nodeCenter } from './nodeBoundary';
+import { categoryToShapeKind, computeBoundaryPoint, computeOutPortOffset, nodeCenter } from './nodeBoundary';
 
 describe('categoryToShapeKind', () => {
   it('maps every real node category to the shape NodeShape.tsx actually draws for it', () => {
@@ -80,5 +80,19 @@ describe('computeBoundaryPoint', () => {
   it('degenerate case (coincident centers) returns the center itself rather than NaN/Infinity', () => {
     const point = computeBoundaryPoint(position, 'circle', nodeCenter(position));
     expect(point).toEqual(nodeCenter(position));
+  });
+});
+
+describe('computeOutPortOffset (drag-to-connect port)', () => {
+  it('sits on the right edge midline in horizontal flow and the bottom edge midline in vertical flow', () => {
+    expect(computeOutPortOffset('rect', 'horizontal')).toEqual({ x: NODE_WIDTH, y: NODE_HEIGHT / 2 });
+    expect(computeOutPortOffset('diamond', 'horizontal')).toEqual({ x: NODE_WIDTH, y: NODE_HEIGHT / 2 });
+    expect(computeOutPortOffset('rect', 'vertical')).toEqual({ x: NODE_WIDTH / 2, y: NODE_HEIGHT });
+  });
+
+  it('sits ON the circle boundary for terminal nodes, not on the detached bounding box', () => {
+    const r = NODE_HEIGHT / 2 - 2;
+    expect(computeOutPortOffset('circle', 'horizontal')).toEqual({ x: NODE_WIDTH / 2 + r, y: NODE_HEIGHT / 2 });
+    expect(computeOutPortOffset('circle', 'vertical')).toEqual({ x: NODE_WIDTH / 2, y: NODE_HEIGHT / 2 + r });
   });
 });

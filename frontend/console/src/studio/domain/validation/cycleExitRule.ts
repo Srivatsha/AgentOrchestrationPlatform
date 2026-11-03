@@ -30,6 +30,7 @@
 // time - this is the platform's primary defense against an unbounded cyclic graph") and its
 // second "Do not" ("Do not defer loop-exit-condition validation to runtime").
 
+import { FOR_EACH_TYPE_ID } from '../nodeTypes/forEachNodeType';
 import { getDeclaredIterationCap, type ValidationIssue, type WorkflowGraph } from '../types';
 import type { CycleComponent } from './cycles';
 
@@ -49,6 +50,15 @@ export function checkCycleHasExit(cycle: CycleComponent, graph: WorkflowGraph): 
     (edge) => cycle.has(edge.fromNodeId) && !cycle.has(edge.toNodeId) && edge.conditionType !== 'Always',
   );
   if (hasEscapeEdge) {
+    return [];
+  }
+
+  // A loop.foreach node inside the cycle IS the explicit bound: the runner enforces its MaxItems
+  // (default 50, ceiling 500) and fails the node rather than iterating past it, so the cycle it
+  // forms (body loops back to the for-each node) can never run unbounded. Without this exemption
+  // every for-each body would be rejected as CYCLE_NO_EXIT, since its after-loop edge is Always.
+  const containsForEach = graph.nodes.some((node) => cycle.has(node.nodeId) && node.nodeType === FOR_EACH_TYPE_ID);
+  if (containsForEach) {
     return [];
   }
 

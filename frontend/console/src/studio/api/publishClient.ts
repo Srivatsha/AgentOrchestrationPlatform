@@ -28,11 +28,17 @@ import { WORKFLOW_REGISTRY_BASE_URL } from './config';
 export type PublishResult =
   | { readonly kind: 'saved'; readonly workflowVersionId: string }
   | { readonly kind: 'workflow-not-found' }
-  | { readonly kind: 'validation-rejected'; readonly error: string };
+  | { readonly kind: 'validation-rejected'; readonly error: string }
+  /** Added with optimistic concurrency: the Registry refused the save (HTTP 409) because a newer
+   * version exists than the `baseVersionId` we sent - someone else saved since we loaded. The save
+   * did NOT happen; the caller must let the author choose how to resolve it. */
+  | { readonly kind: 'conflict'; readonly message: string };
 
 /** Submits a graph document to the real Workflow Registry - Studio's only knowledge of "how a graph gets persisted." */
 export interface IWorkflowPublishClient {
-  saveDraft(workflowId: string, graph: WorkflowGraph, authorId: string): Promise<PublishResult>;
+  /** `baseVersionId` is the version this editor loaded or last saved; the Registry answers 409 (a
+   * 'conflict' result) if a newer version exists. Omit/null to save unconditionally. */
+  saveDraft(workflowId: string, graph: WorkflowGraph, authorId: string, baseVersionId?: string | null): Promise<PublishResult>;
 }
 
 /** The real HTTP implementation, calling the Registry's own save-draft endpoint directly. */
@@ -46,20 +52,25 @@ export class HttpWorkflowPublishClient implements IWorkflowPublishClient {
    *    serializationRoundTrip.test.ts proves lossless.
    * 2. POST it to the real Registry endpoint through `apiFetch` (signed-in session's bearer token
    *    attached automatically).
-   * 3. Map the three real documented outcomes (200 OK, 404 workflow not visible to this tenant,
-   *    422 structural validation failure server-side) to PublishResult - never let a 4xx/5xx
+   * 3. Map the real documented outcomes (200 OK, 404 workflow not visible to this tenant,
+   *    409 a newer version exists than baseVersionId, 422 structural validation failure) to PublishResult - never let a 4xx/5xx
    *    surface as an unhandled exception to the caller.
    */
-  async saveDraft(workflowId: string, graph: WorkflowGraph, authorId: string): Promise<PublishResult> {
+  async saveDraft(workflowId: string, graph: WorkflowGraph, authorId: string, baseVersionId?: string | null): Promise<PublishResult> {
     try {
       const body = await apiFetch<{ workflowVersionId: string }>(
         `${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${workflowId}/versions/draft`,
-        { method: 'POST', body: toSaveDraftHttpRequest(graph, authorId) },
+        // authorId is sent for older Registry builds only; the server takes the author from the
+        // token's claims and ignores it. baseVersionId is the optimistic-concurrency token.
+        { method: 'POST', body: { ...toSaveDraftHttpRequest(graph, authorId), ...(baseVersionId ? { baseVersionId } : {}) } },
       );
       return { kind: 'saved', workflowVersionId: body.workflowVersionId };
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
         return { kind: 'workflow-not-found' };
+      }
+      if (err instanceof ApiError && err.status === 409) {
+        return { kind: 'conflict', message: err.message };
       }
       if (err instanceof ApiError && err.status === 422) {
         return { kind: 'validation-rejected', error: err.message };

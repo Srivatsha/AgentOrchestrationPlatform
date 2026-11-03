@@ -21,6 +21,7 @@ export const terminalNodeType: INodeTypeDefinition = {
   typeId: TERMINAL_TYPE_ID,
   category: 'control',
   displayName: 'Terminal',
+  paletteGroup: 'Flow control',
   /** Exposes this type's fixed property schema (the optional Outcome enum) to the property editor. */
   getPropertySchema: () => schema,
   /**

@@ -30,6 +30,7 @@ export const approvalHumanNodeType: INodeTypeDefinition = {
   typeId: APPROVAL_HUMAN_TYPE_ID,
   category: 'human',
   displayName: 'Human Approval',
+  paletteGroup: 'Human',
   subLabel: 'HITL wait — pauses the run',
   /** Exposes this type's fixed property schema (AssigneeRule/SlaWindowMinutes) to the property editor and schema validation. */
   getPropertySchema: () => schema,

@@ -42,6 +42,8 @@ import { GraphSimulator } from '../domain/simulation/GraphSimulator';
 import type { SimulationResult } from '../domain/simulation/IGraphSimulator';
 import { GraphValidator } from '../domain/validation/GraphValidator';
 import { GraphCanvas } from '../components/Canvas/GraphCanvas';
+import { CanvasMinimap } from '../components/Canvas/CanvasMinimap';
+import { CanvasTools } from '../components/Canvas/CanvasTools';
 import type { LayoutDirection } from '../components/Canvas/layout';
 import { WorkflowConfigDrawer } from '../components/ConfigDrawer/WorkflowConfigDrawer';
 import { EdgeInspector } from '../components/PropertyEditor/EdgeInspector';
@@ -53,13 +55,18 @@ import { StudioToolbar, type AutosaveStatus, type PublishUiState } from '../comp
 import { ValidationPanel } from '../components/ValidationPanel/ValidationPanel';
 import { WorkflowStudioChatPanel } from '../components/ChatPanel/WorkflowStudioChatPanel';
 import { useConnectorCatalog } from '../state/useConnectorCatalog';
+import { useCanvasController } from '../state/useCanvasController';
+import { useCanvasLayout } from '../state/useCanvasLayout';
 import { useGraphStore } from '../state/useGraphStore';
 import { useWorkflowName } from '../state/useWorkflowName';
 import type { GraphAction } from '../state/graphHistoryReducer';
 import { ApiError } from '../../api/errors';
 import { HttpWorkflowPublishClient } from '../api/publishClient';
+import { HttpVersionsClient, type VersionDetail } from '../api/versionsClient';
+import { HttpPromotionClient } from '../api/promotionClient';
+import { ConflictBanner } from '../components/Versions/ConflictBanner';
+import { StudioVersionsDrawer, type VersionsDrawerTab } from '../components/Versions/StudioVersionsDrawer';
 import { HttpWorkflowStudioChatClient } from '../api/workflowStudioChatClient';
-import { HttpWorkflowDefinitionClient } from '../api/workflowDefinitionClient';
 import { useAuth } from '../../auth/AuthContext';
 
 /** How long to wait after the last graph change before autosaving - long enough that a burst of
@@ -117,7 +124,8 @@ function generateNodeId(existingIds: ReadonlySet<string>, typeId: string): strin
 
 const publishClient = new HttpWorkflowPublishClient();
 const chatClient = new HttpWorkflowStudioChatClient();
-const workflowDefinitionClient = new HttpWorkflowDefinitionClient();
+const versionsClient = new HttpVersionsClient();
+const promotionClient = new HttpPromotionClient();
 
 /** The full Workflow Studio screen: left resources pane, center canvas, right AI chat. */
 export function WorkflowStudioPage() {
@@ -135,8 +143,8 @@ export function WorkflowStudioPage() {
   // its raw GUID near the toolbar - see useWorkflowName.ts's own header for the resolution order.
   const workflowName = useWorkflowName(workflowId, selectedProjectId);
 
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  // Node/edge selection (incl. multi-select), Connect-mode clicks, shortcuts, fit and search live in
+  // useCanvasController - called below, once the graph store and layout exist.
   const [connectMode, setConnectMode] = useState(false);
   const [pendingSourceNodeId, setPendingSourceNodeId] = useState<string | null>(null);
   const [simulationResult, setSimulationResult] = useState<SimulationResult | null>(null);
@@ -172,10 +180,28 @@ export function WorkflowStudioPage() {
   // through an explicit Publish (or vice versa) waits rather than racing it into two concurrent
   // POSTs for the same workflow.
   const isSavingRef = useRef(false);
+  // Optimistic concurrency: the id of the version this editor loaded or last saved. Sent with every
+  // save; the Registry answers 409 if a newer version exists (someone else saved). A ref because the
+  // async save paths read it at call time and it must never itself cause a render.
+  const baseVersionIdRef = useRef<string | null>(null);
+  // Set when the Registry refused a save with 409. While non-null, autosave is paused and the
+  // ConflictBanner asks the author to choose; nothing is resolved automatically.
+  const [conflict, setConflict] = useState<{ message: string } | null>(null);
+  const [conflictBusy, setConflictBusy] = useState(false);
+  const [conflictResolveError, setConflictResolveError] = useState<string | null>(null);
+  // Versions / Promote drawer (null = closed), and a key that changes after each successful save so
+  // the open drawer refreshes its lists.
+  const [versionsDrawerTab, setVersionsDrawerTab] = useState<VersionsDrawerTab | null>(null);
+  const [versionsRefreshKey, setVersionsRefreshKey] = useState<string | null>(null);
 
   const nodeTypes = catalog.status === 'loading' ? undefined : catalog.registry;
 
-  const validator = useMemo(() => (nodeTypes ? new GraphValidator(nodeTypes) : null), [nodeTypes]);
+  // currentWorkflowId lets the workflow.call node type reject a self-call while authoring, rather
+  // than only at runtime (where the Agent Runner also refuses it).
+  const validator = useMemo(
+    () => (nodeTypes ? new GraphValidator(nodeTypes, { currentWorkflowId: workflowId || undefined }) : null),
+    [nodeTypes, workflowId],
+  );
   const simulator = useMemo(() => (nodeTypes ? new GraphSimulator(nodeTypes) : null), [nodeTypes]);
 
   const issues = useMemo(() => validator?.validate(store.graph) ?? [], [validator, store.graph]);
@@ -190,6 +216,48 @@ export function WorkflowStudioPage() {
     () => blockingIssues.some((i) => STRUCTURAL_VALIDATION_CODES.has(i.code)),
     [blockingIssues],
   );
+
+  // Canvas positions (auto layout + hand-placed, persisted per workflow) and interaction wiring.
+  // Positions are deliberately NOT part of the graph/undo history or the versioned registry
+  // document - see useCanvasLayout.ts.
+  const canvasScrollRef = useRef<HTMLDivElement>(null);
+  const canvasSearchInputRef = useRef<HTMLInputElement>(null);
+  const canvasLayout = useCanvasLayout({
+    graph: store.graph,
+    direction: layoutDirection,
+    workflowId,
+    graphReady: !draftLoading,
+    onAdoptDirection: setLayoutDirection,
+  });
+  const {
+    selectedNodeId,
+    selectedNodeIds,
+    selectedEdgeId,
+    setSelectedNodeId,
+    setSelectedEdgeId,
+    handleSelectNode,
+    handleSelectEdge,
+    handleSetNodeSelection,
+    handleClearSelection,
+    handleConnectNodes,
+    handleReconnectEdge,
+    handleFitToScreen,
+    handlePickSearchNode,
+  } = useCanvasController({
+    graph: store.graph,
+    dispatch: store.dispatch,
+    undo: store.undo,
+    redo: store.redo,
+    layout: canvasLayout,
+    zoom,
+    setZoom,
+    minZoom: MIN_ZOOM,
+    connectMode,
+    pendingSourceNodeId,
+    setPendingSourceNodeId,
+    scrollRef: canvasScrollRef,
+    searchInputRef: canvasSearchInputRef,
+  });
 
   const selectedNode = store.graph.nodes.find((n) => n.nodeId === selectedNodeId) ?? null;
   const selectedEdge = store.graph.edges.find((e) => e.edgeId === selectedEdgeId) ?? null;
@@ -215,6 +283,11 @@ export function WorkflowStudioPage() {
     setPublishState({ kind: 'idle' });
     setAutosaveStatus({ kind: 'idle' });
     setDraftError(null);
+    // A different workflow has no relation to the previous one's concurrency base or conflict.
+    baseVersionIdRef.current = null;
+    setConflict(null);
+    setConflictResolveError(null);
+    setVersionsDrawerTab(null);
 
     if (!id) {
       store.dispatch({ type: 'LOAD_GRAPH', graph: EMPTY_GRAPH });
@@ -226,11 +299,15 @@ export function WorkflowStudioPage() {
 
     let cancelled = false;
     setDraftLoading(true);
-    workflowDefinitionClient
-      .getLatestDraft(id)
-      .then((graph) => {
+    // Loads the HEAD (newest version of any status), not just the newest Draft: once the newest
+    // version has been promoted it is no longer a Draft, and loading an older draft instead would
+    // silently show stale content. The head's id becomes the optimistic-concurrency base.
+    versionsClient
+      .getHead(id)
+      .then((head) => {
         if (cancelled) return;
-        const loaded = graph ?? EMPTY_GRAPH;
+        const loaded = head?.graph ?? EMPTY_GRAPH;
+        baseVersionIdRef.current = head?.version.versionId ?? null;
         store.dispatch({ type: 'LOAD_GRAPH', graph: loaded });
         // What we just loaded IS the latest saved draft - seed the comparison baseline so autosave
         // doesn't immediately fire a no-op save for content that's already saved.
@@ -254,41 +331,8 @@ export function WorkflowStudioPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
-  /** Handles a node click: in connect mode, the first click picks the source and the second completes the edge; otherwise it just selects the node for editing. */
-  function handleSelectNode(nodeId: string): void {
-    if (!connectMode) {
-      setSelectedNodeId(nodeId);
-      setSelectedEdgeId(null);
-      return;
-    }
-
-    if (pendingSourceNodeId === null) {
-      setPendingSourceNodeId(nodeId);
-      return;
-    }
-
-    if (pendingSourceNodeId === nodeId) {
-      setPendingSourceNodeId(null);
-      return;
-    }
-
-    const existingEdgeIds = new Set(store.graph.edges.map((e) => e.edgeId));
-    let n = 1;
-    let edgeId = `e-${pendingSourceNodeId}-${nodeId}-${n}`;
-    while (existingEdgeIds.has(edgeId)) {
-      n += 1;
-      edgeId = `e-${pendingSourceNodeId}-${nodeId}-${n}`;
-    }
-
-    store.dispatch({ type: 'ADD_EDGE', edge: { edgeId, fromNodeId: pendingSourceNodeId, toNodeId: nodeId, conditionType: 'Always' } });
-    setPendingSourceNodeId(null);
-  }
-
-  /** Selects an edge for the EdgeInspector, clearing any node selection (the two inspectors are mutually exclusive). */
-  function handleSelectEdge(edgeId: string): void {
-    setSelectedEdgeId(edgeId);
-    setSelectedNodeId(null);
-  }
+  // handleSelectNode / handleSelectEdge (incl. the two-click Connect mode) moved into
+  // useCanvasController - see that file's header.
 
   /** Adds a new, DISCONNECTED node of the given registered type - the modal palette's own flow,
    * kept for intentionally authoring a node to wire up later (e.g. a second branch start), distinct
@@ -390,11 +434,18 @@ export function WorkflowStudioPage() {
     const graphAtSaveTime = store.graph;
     try {
       const authorId = session?.userId ?? '';
-      const result = await publishClient.saveDraft(workflowId.trim(), graphAtSaveTime, authorId);
+      const result = await publishClient.saveDraft(workflowId.trim(), graphAtSaveTime, authorId, baseVersionIdRef.current);
       if (result.kind === 'saved') {
         setPublishState({ kind: 'succeeded', workflowVersionId: result.workflowVersionId });
         lastSavedGraphJsonRef.current = JSON.stringify(graphAtSaveTime);
+        baseVersionIdRef.current = result.workflowVersionId;
+        setVersionsRefreshKey(result.workflowVersionId);
         setAutosaveStatus({ kind: 'idle' });
+      } else if (result.kind === 'conflict') {
+        // Someone else saved a newer version. Nothing was written; the banner makes the author choose.
+        setPublishState({ kind: 'idle' });
+        setAutosaveStatus({ kind: 'conflict' });
+        setConflict({ message: result.message });
       } else if (result.kind === 'workflow-not-found') {
         setPublishState({ kind: 'failed', message: `Workflow "${workflowId}" was not found for this tenant.` });
       } else {
@@ -426,6 +477,9 @@ export function WorkflowStudioPage() {
    */
   useEffect(() => {
     if (!workflowId.trim() || draftLoading) return;
+    // A save conflict is unresolved: do not keep trying to save over someone else's work. Cleared
+    // by the author's explicit choice in the ConflictBanner, which also re-runs this effect.
+    if (conflict) return;
 
     const currentJson = JSON.stringify(store.graph);
     if (currentJson === lastSavedGraphJsonRef.current) return; // nothing has actually changed
@@ -446,10 +500,15 @@ export function WorkflowStudioPage() {
         setAutosaveStatus({ kind: 'saving' });
         try {
           const authorId = session?.userId ?? '';
-          const result = await publishClient.saveDraft(workflowId.trim(), store.graph, authorId);
+          const result = await publishClient.saveDraft(workflowId.trim(), store.graph, authorId, baseVersionIdRef.current);
           if (result.kind === 'saved') {
             lastSavedGraphJsonRef.current = currentJson;
+            baseVersionIdRef.current = result.workflowVersionId;
+            setVersionsRefreshKey(result.workflowVersionId);
             setAutosaveStatus({ kind: 'saved' });
+          } else if (result.kind === 'conflict') {
+            setAutosaveStatus({ kind: 'conflict' });
+            setConflict({ message: result.message });
           } else if (result.kind === 'workflow-not-found') {
             setAutosaveStatus({ kind: 'failed', message: 'Workflow not found for this tenant.' });
           } else {
@@ -465,7 +524,70 @@ export function WorkflowStudioPage() {
 
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [store.graph, workflowId, draftLoading, hasStructuralBlockingIssue]);
+  }, [store.graph, workflowId, draftLoading, hasStructuralBlockingIssue, conflict]);
+
+  /** Loads a version fetched from the Registry into the editor as the new saved baseline: its id
+   * becomes the concurrency base and its content the "nothing unsaved" reference, so autosave does
+   * not immediately re-save what was just loaded. */
+  function adoptServerVersion(detail: VersionDetail): void {
+    store.dispatch({ type: 'LOAD_GRAPH', graph: detail.graph });
+    baseVersionIdRef.current = detail.version.versionId;
+    lastSavedGraphJsonRef.current = JSON.stringify(detail.graph);
+    setVersionsRefreshKey(detail.version.versionId);
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    setPublishState({ kind: 'idle' });
+    setAutosaveStatus({ kind: 'idle' });
+  }
+
+  /** Conflict choice 1: throw away local edits and load whatever is newest on the server. */
+  async function handleReloadLatest(): Promise<void> {
+    setConflictBusy(true);
+    setConflictResolveError(null);
+    try {
+      const head = await versionsClient.getHead(workflowId.trim());
+      if (head) adoptServerVersion(head);
+      setConflict(null);
+    } catch (err) {
+      setConflictResolveError(err instanceof Error ? err.message : 'Could not load the latest version.');
+    } finally {
+      setConflictBusy(false);
+    }
+  }
+
+  /**
+   * Conflict choice 2: keep the local graph and save it as a NEW version on top of whatever is
+   * newest now. The newest version's id is fetched first and used as the base, so this stays an
+   * optimistic-concurrency save (if yet another editor sneaks in meanwhile it conflicts again,
+   * rather than silently overwriting). Nothing is deleted - the other editor's version stays in
+   * history.
+   */
+  async function handleSaveMineAnyway(): Promise<void> {
+    setConflictBusy(true);
+    setConflictResolveError(null);
+    const graphAtSaveTime = store.graph;
+    try {
+      const head = await versionsClient.getHead(workflowId.trim());
+      const result = await publishClient.saveDraft(workflowId.trim(), graphAtSaveTime, session?.userId ?? '', head?.version.versionId ?? null);
+      if (result.kind === 'saved') {
+        baseVersionIdRef.current = result.workflowVersionId;
+        lastSavedGraphJsonRef.current = JSON.stringify(graphAtSaveTime);
+        setVersionsRefreshKey(result.workflowVersionId);
+        setConflict(null);
+        setAutosaveStatus({ kind: 'saved' });
+      } else if (result.kind === 'conflict') {
+        setConflictResolveError('Another newer version was saved just now. Try again.');
+      } else if (result.kind === 'workflow-not-found') {
+        setConflictResolveError('This workflow was not found for this tenant.');
+      } else {
+        setConflictResolveError(result.error);
+      }
+    } catch (err) {
+      setConflictResolveError(err instanceof Error ? err.message : 'Could not save.');
+    } finally {
+      setConflictBusy(false);
+    }
+  }
 
   return (
     <div className="flex h-full -m-6">
@@ -484,15 +606,28 @@ export function WorkflowStudioPage() {
             setPendingSourceNodeId(null);
           }}
           blockingIssueCount={blockingIssues.length}
-          onPublish={() => void handlePublish()}
+          onSaveVersion={() => void handlePublish()}
           publishState={publishState}
           autosaveStatus={autosaveStatus}
+          versionsDrawerTab={versionsDrawerTab}
+          onToggleVersionsDrawer={(tab) => setVersionsDrawerTab((current) => (current === tab ? null : tab))}
+          conflictActive={conflict !== null}
           onLoadSample={handleLoadSample}
           configDrawerOpen={configDrawerOpen}
           onToggleConfigDrawer={() => setConfigDrawerOpen((v) => !v)}
           layoutDirection={layoutDirection}
           onToggleLayoutDirection={() => setLayoutDirection((d) => (d === 'horizontal' ? 'vertical' : 'horizontal'))}
         />
+
+        {conflict && (
+          <ConflictBanner
+            message={conflict.message}
+            busy={conflictBusy}
+            resolveError={conflictResolveError}
+            onReloadLatest={() => void handleReloadLatest()}
+            onSaveMine={() => void handleSaveMineAnyway()}
+          />
+        )}
 
         <div className="flex items-center gap-2 px-2 py-1.5 border-b border-line bg-surface-2">
           <button
@@ -532,19 +667,24 @@ export function WorkflowStudioPage() {
             separate node from the outer positioning context is what actually keeps the bar pinned
             to the visible corner regardless of how far the zoomed canvas has been scrolled. */}
         <div className="relative min-w-0 flex-1 min-h-0">
-          <div className="absolute inset-0 overflow-auto">
+          <div ref={canvasScrollRef} className="absolute inset-0 overflow-auto">
             <GraphCanvas
               graph={store.graph}
               nodeTypes={nodeTypes ?? new Map()}
-              selectedNodeId={selectedNodeId}
+              positions={canvasLayout.positions}
+              selectedNodeIds={selectedNodeIds}
               selectedEdgeId={selectedEdgeId}
               nodeIdsWithBlockingIssues={nodeIdsWithBlockingIssues}
               onSelectNode={handleSelectNode}
               onSelectEdge={handleSelectEdge}
+              onSetNodeSelection={handleSetNodeSelection}
+              onClearSelection={handleClearSelection}
               onAddNextNode={handleAddNextNode}
+              onConnectNodes={handleConnectNodes}
+              onReconnectEdge={handleReconnectEdge}
+              onMoveNodes={canvasLayout.setNodePositions}
               direction={layoutDirection}
               zoom={zoom}
-              graphInstanceKey={workflowId}
             />
           </div>
 
@@ -552,7 +692,20 @@ export function WorkflowStudioPage() {
               (the OUTER box above, not the inner scrolling one), matching the convention most
               diagramming tools (Figma, Miro, draw.io) use, so it stays reachable regardless of
               scroll position without taking a permanent slot in StudioToolbar. */}
-          <div className="absolute bottom-3 right-3 flex items-center gap-1 rounded-md border border-border bg-surface p-1 shadow-sm">
+          <div className="absolute bottom-3 right-3 flex flex-col items-end gap-2">
+          {/* Minimap stacked above the tool strip + zoom bar so none of the overlays collide. */}
+          <CanvasMinimap positions={canvasLayout.positions} selectedNodeIds={selectedNodeIds} zoom={zoom} scrollRef={canvasScrollRef} />
+          <div className="flex items-center gap-2">
+          <CanvasTools
+            nodes={store.graph.nodes}
+            onFit={handleFitToScreen}
+            onTidy={canvasLayout.tidy}
+            tidyDisabled={!canvasLayout.hasOverrides}
+            layoutSaveStatus={canvasLayout.saveStatus}
+            onPickNode={handlePickSearchNode}
+            searchInputRef={canvasSearchInputRef}
+          />
+          <div className="flex items-center gap-1 rounded-md border border-border bg-surface p-1 shadow-sm">
             <button
               type="button"
               onClick={zoomOut}
@@ -583,9 +736,26 @@ export function WorkflowStudioPage() {
               +
             </button>
           </div>
+          </div>
+          </div>
         </div>
 
         {configDrawerOpen && <WorkflowConfigDrawer graph={store.graph} onClose={() => setConfigDrawerOpen(false)} />}
+
+        {versionsDrawerTab && (
+          <StudioVersionsDrawer
+            tab={versionsDrawerTab}
+            onTabChange={setVersionsDrawerTab}
+            onClose={() => setVersionsDrawerTab(null)}
+            versionsClient={versionsClient}
+            promotionClient={promotionClient}
+            workflowId={workflowId}
+            currentUserId={session?.userId}
+            refreshKey={versionsRefreshKey}
+            hasUnsavedChanges={graphJson !== lastSavedGraphJsonRef.current}
+            onRestored={adoptServerVersion}
+          />
+        )}
       </div>
 
       {/* Right pane: inspectors (only when something needs attention) above the AI chat. */}
@@ -634,6 +804,9 @@ export function WorkflowStudioPage() {
             graph={store.graph}
             nodeTypes={nodeTypes ?? new Map()}
             onApplyBatch={handleApplyAiBatch}
+            workflowId={workflowId.trim()}
+            projectId={selectedProjectId}
+            currentUserId={session?.userId ?? null}
           />
         </div>
       </aside>

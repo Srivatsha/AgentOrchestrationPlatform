@@ -11,6 +11,7 @@
 
 import type { GraphNode, ValidationIssue, WorkflowGraph } from '../types';
 import type { INodeTypeDefinition, JsonSchema } from './INodeTypeDefinition';
+import { RETRY_POLICY_SCHEMA, validateRetryPolicy } from './retryPolicy';
 import { validateAgainstSchema } from './schemaValidation';
 
 /** The real, replay-proven node type id - must match ToolkitActionNodeExecutor.NodeType exactly. */
@@ -42,6 +43,7 @@ export function buildToolkitHttpNodeType(catalogConnectorTypes: readonly string[
       description: 'Which real Agent Toolkit connector handles this call - populated from the real connector catalog.',
     },
     ScopeName: { type: 'string', title: 'Credential scope', default: 'invoke', role: 'config' },
+    ...RETRY_POLICY_SCHEMA,
   };
 
   /** What a toolkit.http node produces when it runs - authoring-time documentation only, see getOutputSchema's own doc comment on INodeTypeDefinition. */
@@ -54,6 +56,7 @@ export function buildToolkitHttpNodeType(catalogConnectorTypes: readonly string[
     typeId: TOOLKIT_HTTP_TYPE_ID,
     category: 'action',
     displayName: 'Toolkit Action',
+    paletteGroup: 'Actions',
     subLabel: 'Agent Toolkit connector call',
     /** Exposes this type's fixed property schema (Url/Method/Body/ConnectorType/ScopeName, with ConnectorType's enum seeded from the real catalog above) to the property editor and schema validation. */
     getPropertySchema: () => schema,
@@ -61,7 +64,7 @@ export function buildToolkitHttpNodeType(catalogConnectorTypes: readonly string[
     getOutputSchema: () => outputSchema,
     /** Delegates entirely to schemaValidation.ts's generic property-schema check - a toolkit.http node has no graph-shape constraint of its own (unlike a decision's outgoing-edge rule or a terminal's no-outgoing-edge rule): any URL/method/connector combination is equally valid regardless of where the node sits in the graph. */
     validate(node: GraphNode, _graph: WorkflowGraph): ValidationIssue[] {
-      return validateAgainstSchema(node, schema, TOOLKIT_HTTP_TYPE_ID);
+      return [...validateAgainstSchema(node, schema, TOOLKIT_HTTP_TYPE_ID), ...validateRetryPolicy(node, TOOLKIT_HTTP_TYPE_ID)];
     },
   };
 }

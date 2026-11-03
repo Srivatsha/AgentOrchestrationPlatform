@@ -15,7 +15,7 @@
 // independent approximation, they describe the literal geometry already on screen.
 
 import type { NodeCategory } from '../../domain/nodeTypes/INodeTypeDefinition';
-import { NODE_HEIGHT, NODE_WIDTH, type NodePosition } from './layout';
+import { NODE_HEIGHT, NODE_WIDTH, type LayoutDirection, type NodePosition } from './layout';
 
 /** A plain 2D point in the same SVG user-space coordinates NodePosition uses. */
 export interface Point {
@@ -82,4 +82,21 @@ export function computeBoundaryPoint(position: NodePosition, shapeKind: NodeShap
   const ty = dy !== 0 ? halfHeight / Math.abs(dy) : Number.POSITIVE_INFINITY;
   const t = Math.min(tx, ty);
   return { x: center.x + dx * t, y: center.y + dy * t };
+}
+
+/** Radius of the terminal node's circle - must match NodeShape.tsx's own <circle> (and computeBoundaryPoint above). */
+const CIRCLE_RADIUS = NODE_HEIGHT / 2 - 2;
+
+/**
+ * Where a node's drag-to-connect port sits, in the node's own LOCAL coordinates (add the node's
+ * position for canvas space): on the side the flow runs out of - the right edge in "horizontal"
+ * direction, the bottom edge in "vertical" - and ON the node's real shape boundary rather than its
+ * bounding box (a circle's right edge is inset from the box; a floating port would look detached).
+ * Used by NodeShape to draw the port and by GraphCanvas to start the rubber-band line from it.
+ */
+export function computeOutPortOffset(shapeKind: NodeShapeKind, direction: LayoutDirection): Point {
+  if (direction === 'horizontal') {
+    return { x: shapeKind === 'circle' ? NODE_WIDTH / 2 + CIRCLE_RADIUS : NODE_WIDTH, y: NODE_HEIGHT / 2 };
+  }
+  return { x: NODE_WIDTH / 2, y: shapeKind === 'circle' ? NODE_HEIGHT / 2 + CIRCLE_RADIUS : NODE_HEIGHT };
 }

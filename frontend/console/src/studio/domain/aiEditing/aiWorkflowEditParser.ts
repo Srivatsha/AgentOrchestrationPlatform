@@ -60,24 +60,19 @@ function generateCollisionFreeId(existingIds: ReadonlySet<string>, base: string)
   return candidate;
 }
 
+/** The result of extracting the raw operations array from a reply, before any graph-aware validation. */
+export type AiOperationsExtraction =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'invalid'; readonly errors: readonly string[] }
+  | { readonly kind: 'operations'; readonly operations: readonly AiGraphOperation[] };
+
 /**
- * Parses and validates an assistant reply's proposed workflow edits.
- *
- * Steps:
- * 1. Extract the fenced operations block; `{ kind: 'none' }` if absent (most turns are just
- *    conversation).
- * 2. Parse it as JSON; `{ kind: 'invalid' }` on a parse failure.
- * 3. Walk every operation in order, maintaining a running set of "ids known so far" (pre-existing
- *    graph ids, plus ids added earlier in this same batch) - an operation referencing an unknown
- *    id, an unknown nodeType, or a malformed shape adds to an error list rather than throwing.
- * 4. If ANY operation failed, return every collected error and apply NOTHING - a half-valid batch
- *    is never partially applied, so the graph can never end up in a confusing in-between state
- *    because the model got one operation out of ten wrong.
- * 5. On success, return the equivalent GraphAction list (ready for a single APPLY_BATCH dispatch)
- *    plus a short, human-readable summary of what changed, for the chat transcript's own
- *    confirmation bubble.
+ * Extracts and shape-checks (JSON + "is an array") the operations block of an assistant reply,
+ * without validating the operations against any graph. Split out of parseAiWorkflowEditBlock so
+ * the chat panel's preview card can hold the individual operations, let the user deselect some,
+ * and re-run validateAiOperations on the chosen subset.
  */
-export function parseAiWorkflowEditBlock(replyText: string, graph: WorkflowGraph, nodeTypes: NodeTypeRegistry): AiWorkflowEditResult {
+export function extractAiOperations(replyText: string): AiOperationsExtraction {
   const blockJson = extractOperationsBlockJson(replyText);
   if (blockJson === null) {
     return { kind: 'none' };
@@ -94,6 +89,50 @@ export function parseAiWorkflowEditBlock(replyText: string, graph: WorkflowGraph
     return { kind: 'invalid', errors: ['The proposed changes must be a JSON array of operations.'] };
   }
 
+  return { kind: 'operations', operations: parsed as AiGraphOperation[] };
+}
+
+/**
+ * Parses and validates an assistant reply's proposed workflow edits: extractAiOperations followed
+ * by validateAiOperations over the whole batch. Behavior is unchanged from before the preview
+ * flow existed; see validateAiOperations for the validation steps.
+ */
+export function parseAiWorkflowEditBlock(replyText: string, graph: WorkflowGraph, nodeTypes: NodeTypeRegistry): AiWorkflowEditResult {
+  const extraction = extractAiOperations(replyText);
+  if (extraction.kind !== 'operations') {
+    return extraction;
+  }
+  return validateAiOperations(extraction.operations, graph, nodeTypes);
+}
+
+/**
+ * Validates a list of operations against the live graph/registry and translates them to GraphActions.
+ *
+ * Steps:
+ * 1. Walk every operation in order, maintaining a running set of "ids known so far" (pre-existing
+ *    graph ids, plus ids added earlier in this same batch) - an operation referencing an unknown
+ *    id, an unknown nodeType, or a malformed shape adds to an error list rather than throwing.
+ * 2. If ANY operation failed, return every collected error and apply NOTHING - a half-valid batch
+ *    is never partially applied, so the graph can never end up in a confusing in-between state
+ *    because the model got one operation out of ten wrong.
+ * 3. Run the global reachability check (every node this batch adds must be reachable from start).
+ * 4. On success, return the equivalent GraphAction list (ready for a single APPLY_BATCH dispatch)
+ *    plus a short, human-readable summary of what changed.
+ *
+ * @param operations The operations to validate - the full proposal, or the user's selected subset.
+ * @param operationLabels Optional 1-based labels for error messages, parallel to `operations`. A
+ * subset passes each operation's position in the ORIGINAL proposal so "Operation 3" in an error
+ * still matches the numbering the preview card shows the user.
+ */
+export function validateAiOperations(
+  operations: readonly AiGraphOperation[],
+  graph: WorkflowGraph,
+  nodeTypes: NodeTypeRegistry,
+  operationLabels?: readonly number[],
+): AiWorkflowEditResult {
+  const parsed: unknown[] = [...operations];
+  const labelOf = (index: number): number => operationLabels?.[index] ?? index + 1;
+
   const errors: string[] = [];
   const actions: GraphAction[] = [];
   const knownNodeIds = new Set(graph.nodes.map((n) => n.nodeId));
@@ -107,7 +146,7 @@ export function parseAiWorkflowEditBlock(replyText: string, graph: WorkflowGraph
   function resolveNodeId(rawId: string, opIndex: number, field: string): string | null {
     const resolved = idRemap.get(rawId) ?? rawId;
     if (!knownNodeIds.has(resolved)) {
-      errors.push(`Operation ${opIndex + 1}: "${field}" references node "${rawId}", which doesn't exist yet.`);
+      errors.push(`Operation ${labelOf(opIndex)}: "${field}" references node "${rawId}", which doesn't exist yet.`);
       return null;
     }
     return resolved;
@@ -115,7 +154,7 @@ export function parseAiWorkflowEditBlock(replyText: string, graph: WorkflowGraph
 
   (parsed as unknown[]).forEach((raw, index) => {
     if (typeof raw !== 'object' || raw === null || !('op' in raw)) {
-      errors.push(`Operation ${index + 1}: not a valid operation object.`);
+      errors.push(`Operation ${labelOf(index)}: not a valid operation object.`);
       return;
     }
     const operation = raw as AiGraphOperation;
@@ -123,11 +162,11 @@ export function parseAiWorkflowEditBlock(replyText: string, graph: WorkflowGraph
     switch (operation.op) {
       case 'add_node': {
         if (!operation.nodeType || !nodeTypes.has(operation.nodeType)) {
-          errors.push(`Operation ${index + 1}: unknown node type "${operation.nodeType}".`);
+          errors.push(`Operation ${labelOf(index)}: unknown node type "${operation.nodeType}".`);
           return;
         }
         if (!operation.nodeId || typeof operation.nodeId !== 'string') {
-          errors.push(`Operation ${index + 1}: "add_node" requires a nodeId.`);
+          errors.push(`Operation ${labelOf(index)}: "add_node" requires a nodeId.`);
           return;
         }
         const appliedId = knownNodeIds.has(operation.nodeId) ? generateCollisionFreeId(knownNodeIds, operation.nodeId) : operation.nodeId;
@@ -193,7 +232,7 @@ export function parseAiWorkflowEditBlock(replyText: string, graph: WorkflowGraph
       case 'remove_edge': {
         const resolvedEdgeId = operation.edgeId;
         if (!knownEdgeIds.has(resolvedEdgeId)) {
-          errors.push(`Operation ${index + 1}: "edgeId" references edge "${resolvedEdgeId}", which doesn't exist.`);
+          errors.push(`Operation ${labelOf(index)}: "edgeId" references edge "${resolvedEdgeId}", which doesn't exist.`);
           return;
         }
         actions.push({ type: 'REMOVE_EDGE', edgeId: resolvedEdgeId });
@@ -210,7 +249,7 @@ export function parseAiWorkflowEditBlock(replyText: string, graph: WorkflowGraph
       }
 
       default: {
-        errors.push(`Operation ${index + 1}: unknown op "${(operation as { op?: unknown }).op}".`);
+        errors.push(`Operation ${labelOf(index)}: unknown op "${(operation as { op?: unknown }).op}".`);
       }
     }
   });

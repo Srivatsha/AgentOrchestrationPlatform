@@ -20,6 +20,12 @@ export interface SimulationStep {
   readonly visitNumber: number;
   readonly outcome: 'succeeded' | 'failed';
   readonly summary: string;
+  /**
+   * Set for a step executed inside a parallel branch or a for-each iteration (e.g. "branch 2",
+   * "iteration 3/3"), so the step trace shows which concurrent path or loop pass produced it.
+   * Absent for ordinary sequential steps.
+   */
+  readonly branch?: string;
 }
 
 /** The full result of one dry run. */

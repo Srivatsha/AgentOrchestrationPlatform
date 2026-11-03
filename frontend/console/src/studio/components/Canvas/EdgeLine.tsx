@@ -17,6 +17,11 @@
 // Start->Validate->Decision) have both control points sitting exactly on the same line as the two
 // endpoints, so the curve still renders perfectly straight - only a branch that actually changes
 // row/column (e.g. a decision's OnFailure branch into a different row) bows into a visible S-curve.
+//
+// Reconnect handles (added 2026-11-01): a SELECTED edge shows a draggable handle on each end; the
+// author drags one onto a different node to re-attach that end. This file only reports the press
+// (onReconnectStart) - GraphCanvas owns the rubber-band line, drop detection, and the single
+// undoable REMOVE_EDGE + ADD_EDGE batch.
 
 import type { EdgeConditionType } from '../../domain/types';
 import type { LayoutDirection, NodePosition } from './layout';
@@ -99,6 +104,10 @@ export interface EdgeLineProps {
   readonly direction: LayoutDirection;
   readonly isSelected: boolean;
   readonly onSelect: (edgeId: string) => void;
+  /** Present => a selected edge shows end handles; called when the author presses one. */
+  readonly onReconnectStart?: (edgeId: string, end: 'from' | 'to', e: React.PointerEvent<SVGGElement>) => void;
+  /** True while one of this edge's ends is being dragged: the edge fades so the rubber band reads as its replacement. */
+  readonly isBeingReconnected?: boolean;
 }
 
 /**
@@ -129,6 +138,8 @@ export function EdgeLine({
   direction,
   isSelected,
   onSelect,
+  onReconnectStart,
+  isBeingReconnected = false,
 }: EdgeLineProps) {
   // Each endpoint's true connection point is where a line toward the OTHER node's center crosses
   // THIS node's own real shape boundary - see nodeBoundary.ts's own header for why this replaced a
@@ -184,7 +195,7 @@ export function EdgeLine({
           onSelect(edgeId);
         }
       }}
-      className="studio-edge-enter cursor-pointer focus:outline-none"
+      className={`studio-edge-enter cursor-pointer focus:outline-none ${isBeingReconnected ? 'opacity-30' : ''}`}
     >
       <path d={path} fill="none" className={colorClass} strokeWidth={isSelected ? 3 : 1.5} markerEnd="url(#studio-arrowhead)" />
       {labelText && (
@@ -192,6 +203,30 @@ export function EdgeLine({
           {labelText}
         </text>
       )}
+      {isSelected && onReconnectStart &&
+        (['from', 'to'] as const).map((end) => {
+          const point = end === 'from' ? fromPoint : toPoint;
+          return (
+            <g
+              key={end}
+              aria-hidden="true"
+              data-testid={`edge-handle-${end}-${edgeId}`}
+              transform={`translate(${point.x}, ${point.y})`}
+              className="cursor-grab"
+              onPointerDown={(e) => {
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                e.stopPropagation();
+                e.preventDefault();
+                onReconnectStart(edgeId, end, e);
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <title>{end === 'from' ? 'Drag to change the source node' : 'Drag to change the target node'}</title>
+              <circle r={10} fill="transparent" />
+              <circle r={5} className="fill-accent stroke-surface" strokeWidth={1.5} />
+            </g>
+          );
+        })}
     </g>
   );
 }

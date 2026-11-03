@@ -1,0 +1,245 @@
+// File: PromotionPanel.tsx
+// Promotion for one workflow: which version is live in each environment, "Promote vN to <env>",
+// rollback, and the audit history (who, when, from/to). The panel surfaces the Registry's rules and
+// never works around them: the approver is whoever is signed in (the server reads it from the
+// token), maker-checker refusals are shown with the server's own message, and the buttons stay
+// clickable even when the UI predicts a refusal so the authoritative answer always comes from the
+// server. Every promote/rollback needs an explicit second click because it changes what runs.
+
+import { useCallback, useEffect, useState } from 'react';
+import { ApiError } from '../../../api/errors';
+import type { IPromotionClient, PromotionResult } from '../../api/promotionClient';
+import type { EnvironmentName, IVersionsClient, PromotionOverview, VersionSummary } from '../../api/versionsClient';
+import { authorLabel, formatWhen } from './versionFormat';
+
+/** Props for {@link PromotionPanel}. */
+export interface PromotionPanelProps {
+  readonly versionsClient: IVersionsClient;
+  readonly promotionClient: IPromotionClient;
+  readonly workflowId: string;
+  /** The signed-in user's id, only used to warn that maker-checker will probably refuse. */
+  readonly currentUserId: string | undefined;
+  /** A version to preselect (from the history tab's "Promote…"), or null for the latest. */
+  readonly preselectedVersionId: string | null;
+  /** Changes whenever the editor saved a new version, so the lists refresh. */
+  readonly refreshKey: string | null;
+}
+
+type Pending = { readonly kind: 'promote' | 'rollback'; readonly environment: EnvironmentName };
+type Outcome = { readonly tone: 'success' | 'error'; readonly text: string };
+
+/** Turns a PromotionResult into the message shown to the author. */
+function outcomeOf(result: PromotionResult, successText: string): Outcome {
+  switch (result.kind) {
+    case 'done':
+      return { tone: 'success', text: successText };
+    case 'maker-checker-rejected':
+      return { tone: 'error', text: `Refused by maker-checker: ${result.message}` };
+    case 'not-found':
+      return { tone: 'error', text: result.message };
+    default:
+      return { tone: 'error', text: `Refused: ${result.message}` };
+  }
+}
+
+/** The promotion tab. */
+export function PromotionPanel({ versionsClient, promotionClient, workflowId, currentUserId, preselectedVersionId, refreshKey }: PromotionPanelProps) {
+  const [versions, setVersions] = useState<VersionSummary[] | null>(null);
+  const [overview, setOverview] = useState<PromotionOverview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(preselectedVersionId);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [v, o] = await Promise.all([versionsClient.listVersions(workflowId), versionsClient.getPromotionOverview(workflowId)]);
+      setVersions(v);
+      setOverview(o);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof ApiError || err instanceof Error ? err.message : 'Could not load promotion state.');
+    }
+  }, [versionsClient, workflowId]);
+
+  useEffect(() => {
+    void load();
+  }, [load, refreshKey]);
+
+  useEffect(() => {
+    if (preselectedVersionId) setSelectedId(preselectedVersionId);
+  }, [preselectedVersionId]);
+
+  if (error) {
+    return (
+      <p role="alert" className="text-xs text-danger">
+        {error}
+      </p>
+    );
+  }
+  if (!versions || !overview) {
+    return <p className="text-xs text-ink-soft">Loading promotion state…</p>;
+  }
+  if (versions.length === 0) {
+    return <p className="text-xs text-ink-muted">Nothing to promote yet. Save a version first.</p>;
+  }
+
+  const selected = versions.find((v) => v.versionId === selectedId) ?? versions[0];
+  const authoredByMe = currentUserId !== undefined && selected.authorId.toLowerCase() === currentUserId.toLowerCase();
+
+  /** Runs the confirmed action, then refreshes so the page shows the server's resulting state. */
+  async function run(action: Pending): Promise<void> {
+    setBusy(true);
+    setOutcome(null);
+    try {
+      if (action.kind === 'promote') {
+        const result = await promotionClient.promote(selected.versionId, action.environment);
+        setOutcome(outcomeOf(result, `v${selected.versionNumber} is now live in ${action.environment}.`));
+      } else {
+        const result = await promotionClient.rollback(workflowId, action.environment);
+        setOutcome(outcomeOf(result, `${action.environment} was rolled back to its previous version.`));
+      }
+      setPending(null);
+      await load();
+    } catch (err) {
+      setOutcome({ tone: 'error', text: err instanceof Error ? err.message : 'The request failed.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-3 text-xs">
+      {overview.makerCheckerRequired && (
+        <p className="rounded-sm bg-warning-tint px-2 py-1 text-ink" data-testid="maker-checker-note">
+          Maker-checker is on for this workspace: a version must be approved by someone other than its author.
+        </p>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor="promote-version" className="text-ink-soft">
+          Version to promote
+        </label>
+        <select
+          id="promote-version"
+          value={selected.versionId}
+          onChange={(e) => {
+            setSelectedId(e.target.value);
+            setPending(null);
+          }}
+          className="rounded-sm border border-border bg-surface px-1.5 py-0.5 text-ink"
+        >
+          {versions.map((v) => (
+            <option key={v.versionId} value={v.versionId}>
+              v{v.versionNumber} ({v.status}) by {authorLabel(v.authorDisplayName, v.authorId)}
+            </option>
+          ))}
+        </select>
+        {authoredByMe && overview.makerCheckerRequired && (
+          <span className="text-warning">You authored this version, so the server will likely refuse your approval.</span>
+        )}
+      </div>
+
+      {outcome && (
+        <p role="alert" className={`rounded-sm px-2 py-1 ${outcome.tone === 'success' ? 'bg-success-tint text-success' : 'bg-danger-tint text-danger'}`}>
+          {outcome.text}
+        </p>
+      )}
+
+      <ul className="space-y-1.5" aria-label="Environments">
+        {overview.environments.map((env) => {
+          const alreadyLive = env.versionId === selected.versionId;
+          const promoteConfirming = pending?.kind === 'promote' && pending.environment === env.environment;
+          const rollbackConfirming = pending?.kind === 'rollback' && pending.environment === env.environment;
+          return (
+            <li key={env.environment} className="rounded-sm border border-line bg-surface p-2" data-testid={`env-${env.environment}`}>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="w-16 font-semibold text-ink">{env.environment}</span>
+                <span className="text-ink-soft">
+                  {env.versionNumber === null ? 'Nothing live' : `Live: v${env.versionNumber} (promoted ${formatWhen(env.promotedAtUtc)})`}
+                </span>
+              </div>
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                {promoteConfirming ? (
+                  <>
+                    <span className="text-ink-soft">
+                      Make v{selected.versionNumber} live in {env.environment}?
+                    </span>
+                    <button type="button" disabled={busy} onClick={() => void run({ kind: 'promote', environment: env.environment })} className="btn-primary px-2 py-0.5 text-xs disabled:opacity-50">
+                      Confirm promote
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => setPending(null)} className="btn-secondary px-2 py-0.5 text-xs">
+                      Cancel
+                    </button>
+                  </>
+                ) : rollbackConfirming ? (
+                  <>
+                    <span className="text-ink-soft">Return {env.environment} to the version live before the current one?</span>
+                    <button type="button" disabled={busy} onClick={() => void run({ kind: 'rollback', environment: env.environment })} className="btn-primary px-2 py-0.5 text-xs disabled:opacity-50">
+                      Confirm rollback
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => setPending(null)} className="btn-secondary px-2 py-0.5 text-xs">
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busy || alreadyLive}
+                      title={alreadyLive ? `v${selected.versionNumber} is already live in ${env.environment}.` : undefined}
+                      onClick={() => setPending({ kind: 'promote', environment: env.environment })}
+                      className="btn-secondary px-2 py-0.5 text-xs disabled:opacity-50"
+                    >
+                      Promote v{selected.versionNumber} to {env.environment}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || env.versionId === null}
+                      title={env.versionId === null ? 'Nothing is live here to roll back.' : undefined}
+                      onClick={() => setPending({ kind: 'rollback', environment: env.environment })}
+                      className="btn-secondary px-2 py-0.5 text-xs disabled:opacity-50"
+                    >
+                      Rollback {env.environment}
+                    </button>
+                  </>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+
+      <section>
+        <h4 className="mb-1 font-semibold text-ink">Promotion history</h4>
+        {overview.history.length === 0 ? (
+          <p className="text-ink-muted">No promotions yet.</p>
+        ) : (
+          <table className="w-full text-left" aria-label="Promotion history">
+            <thead className="text-ink-muted">
+              <tr>
+                <th className="pr-2 font-normal">When</th>
+                <th className="pr-2 font-normal">Who</th>
+                <th className="pr-2 font-normal">Action</th>
+                <th className="font-normal">Change</th>
+              </tr>
+            </thead>
+            <tbody className="text-ink-soft">
+              {overview.history.map((h) => (
+                <tr key={`${h.performedAtUtc}-${h.environment}-${h.toVersionNumber}-${h.action}`}>
+                  <td className="pr-2">{formatWhen(h.performedAtUtc)}</td>
+                  <td className="pr-2">{authorLabel(h.performedByDisplayName, h.performedBy)}</td>
+                  <td className="pr-2">{h.action}</td>
+                  <td>
+                    {h.environment}: {h.fromVersionNumber === null ? 'none' : `v${h.fromVersionNumber}`} {'->'} v{h.toVersionNumber}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+    </div>
+  );
+}

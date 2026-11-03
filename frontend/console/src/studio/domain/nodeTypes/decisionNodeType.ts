@@ -37,6 +37,7 @@ export const decisionNodeType: INodeTypeDefinition = {
   typeId: DECISION_TYPE_ID,
   category: 'decision',
   displayName: 'Decision',
+  paletteGroup: 'Logic',
   /** Exposes this type's fixed property schema (Field/Operator/ExpectedValue, plus the optional MaxIterations loop-guard field) to the property editor and schema validation. */
   getPropertySchema: () => schema,
   /**

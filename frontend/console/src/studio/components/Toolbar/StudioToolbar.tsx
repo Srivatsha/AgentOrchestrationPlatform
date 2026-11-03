@@ -1,12 +1,19 @@
 // File: StudioToolbar.tsx
-// Undo/redo, connect-mode toggle, the sample-graph loader, the config-JSON drawer toggle, and the
-// Publish action - Publish is disabled until IGraphValidator returns zero blocking issues, per
-// component-technical-specification.md §2's own Design & build checklist ("Publish button
-// disabled until IGraphValidator returns zero blocking issues") and this chunk's Scope.
+// Undo/redo, connect-mode toggle, layout direction, the config-JSON drawer toggle, the Versions and
+// Promote entry points, the Save version action, and a "More" overflow menu for dev/sample actions.
+// "Save version" is disabled until IGraphValidator returns zero blocking issues, per
+// component-technical-specification.md §2's Design & build checklist.
+//
+// Reworked 2026-11-01: the old "Publish" button never published anything - it saved a draft
+// version - so it is now honestly called "Save version" (publishing to an environment is the
+// separate Promote flow). The sample-graph loader moved into the More menu, and the bar is a
+// single non-wrapping line (it used to wrap to 2-3 lines).
 
+import { useEffect, useRef, useState } from 'react';
 import { IconCode } from '../../../components/icons';
 import type { LayoutDirection } from '../Canvas/layout';
 
+/** State of the explicit "Save version" action (the type name is kept from when it was called Publish). */
 export type PublishUiState =
   | { readonly kind: 'idle' }
   | { readonly kind: 'publishing' }
@@ -14,10 +21,10 @@ export type PublishUiState =
   | { readonly kind: 'failed'; readonly message: string };
 
 /**
- * Autosave's own status, separate from {@link PublishUiState}: an explicit Publish click and the
- * page's background autosave loop both call the same IWorkflowPublishClient.saveDraft, but they
- * are reported to the author separately so a background autosave's "Draft saved" never gets
- * confused with - or overwrites the visibility of - feedback from an action the author just took.
+ * Autosave's own status, separate from {@link PublishUiState}: an explicit Save version click and
+ * the page's background autosave loop both call the same IWorkflowPublishClient.saveDraft, but they
+ * are reported separately so a background autosave's "Draft saved" never gets confused with - or
+ * overwrites the visibility of - feedback from an action the author just took.
  */
 export type AutosaveStatus =
   | { readonly kind: 'idle' }
@@ -28,7 +35,10 @@ export type AutosaveStatus =
   /** The graph currently has a structural issue (e.g. a disconnected node) the real Workflow
    * Registry would reject even as a draft - autosave is paused, not failing, until it's fixed. See
    * WorkflowStudioPage.tsx's STRUCTURAL_VALIDATION_CODES for exactly which issues trigger this. */
-  | { readonly kind: 'blocked' };
+  | { readonly kind: 'blocked' }
+  /** Someone else saved a newer version; autosave is paused until the author resolves it in the
+   * conflict banner. */
+  | { readonly kind: 'conflict' };
 
 /** Props for the toolbar. */
 export interface StudioToolbarProps {
@@ -39,37 +49,42 @@ export interface StudioToolbarProps {
   readonly connectMode: boolean;
   readonly onToggleConnectMode: () => void;
   readonly blockingIssueCount: number;
-  readonly onPublish: () => void;
+  /** Saves the current graph as a new draft version. */
+  readonly onSaveVersion: () => void;
   readonly publishState: PublishUiState;
+  /** Dev/sample action, shown only inside the More menu. */
   readonly onLoadSample: () => void;
-  /** Added 2026-11-01, per the user's own request ("is it possible to [have] vertical flows"):
-   * the canvas's current flow reading direction, and the toggle to flip it. A pure rendering
-   * preference - see layout.ts's own LayoutDirection doc comment for why it's never persisted on
-   * the graph document itself. */
+  /** The canvas's flow reading direction and its toggle - a pure rendering preference, never
+   * persisted on the graph document (see layout.ts's LayoutDirection). */
   readonly layoutDirection: LayoutDirection;
   readonly onToggleLayoutDirection: () => void;
-  /** Added 2026-10-30 (Workflow Studio UX pass): toggles WorkflowConfigDrawer, showing the
-   * current graph's real JSON wire shape. */
+  /** Toggles WorkflowConfigDrawer, showing the current graph's real JSON wire shape. */
   readonly configDrawerOpen: boolean;
   readonly onToggleConfigDrawer: () => void;
-  /** Added 2026-11-01, per the user's own feedback that a workflow should autosave as a draft
-   * rather than requiring an explicit click every time: the background autosave loop's own status,
-   * rendered separately from publishState so the two never read as the same event. */
+  /** The background autosave loop's own status. */
   readonly autosaveStatus: AutosaveStatus;
+  /** Which tab of the versions drawer is open ('versions' / 'promote'), or null when closed. */
+  readonly versionsDrawerTab: 'versions' | 'promote' | null;
+  /** Opens (or, if already on that tab, closes) the versions drawer on the given tab. */
+  readonly onToggleVersionsDrawer: (tab: 'versions' | 'promote') => void;
+  /** True while a save conflict is unresolved; saving is blocked until the author chooses. */
+  readonly conflictActive: boolean;
 }
+
+/** Shared class for the bar's secondary buttons: compact, never wraps its own label. */
+const SECONDARY_BUTTON = 'text-sm px-2 py-1 rounded-sm border bg-surface whitespace-nowrap flex-shrink-0';
 
 /**
  * Renders the toolbar.
  *
  * Steps:
- * 1. Undo/Redo buttons, disabled per the graph store's own canUndo/canRedo (so a disabled button
- *    is never clickable rather than clickable-but-a-no-op - real keyboard/AT users rely on the
- *    disabled state itself, not just visual dimming).
- * 2. A "Connect nodes" toggle button reflecting connect-mode state via aria-pressed.
- * 3. The Publish button: disabled whenever blockingIssueCount > 0 OR a publish is already in
- *    flight; its own label/title always states WHY it's disabled, never just greyed out silently.
- * 4. A "Horizontal/Vertical" toggle flips GraphCanvas's flow direction (layoutDirection), reflected
- *    via aria-pressed exactly like the Connect-nodes toggle.
+ * 1. Undo/Redo, disabled per the graph store's own canUndo/canRedo.
+ * 2. Connect-nodes and layout-direction toggles, reflected via aria-pressed.
+ * 3. View config, Versions and Promote toggles (the last two open the versions drawer).
+ * 4. Status text, then Save version: disabled while blocking issues remain, a save is in flight, or
+ *    a conflict is unresolved - its title always says why.
+ * 5. A More menu holding the sample loader, positioned with `fixed` so the bar itself can stay a
+ *    single non-wrapping, non-clipping row.
  */
 export function StudioToolbar({
   canUndo,
@@ -79,7 +94,7 @@ export function StudioToolbar({
   connectMode,
   onToggleConnectMode,
   blockingIssueCount,
-  onPublish,
+  onSaveVersion,
   publishState,
   onLoadSample,
   configDrawerOpen,
@@ -87,21 +102,56 @@ export function StudioToolbar({
   autosaveStatus,
   layoutDirection,
   onToggleLayoutDirection,
+  versionsDrawerTab,
+  onToggleVersionsDrawer,
+  conflictActive,
 }: StudioToolbarProps) {
-  const publishDisabled = blockingIssueCount > 0 || publishState.kind === 'publishing';
-  const publishTitle =
-    blockingIssueCount > 0
-      ? `Publish disabled: ${blockingIssueCount} blocking validation issue(s) remain.`
+  const saveDisabled = blockingIssueCount > 0 || publishState.kind === 'publishing' || conflictActive;
+  const saveTitle = conflictActive
+    ? 'A newer version exists. Resolve the conflict above first.'
+    : blockingIssueCount > 0
+      ? `Save disabled: ${blockingIssueCount} blocking validation issue(s) remain.`
       : publishState.kind === 'publishing'
-        ? 'Publishing…'
-        : 'Save a new draft version to the Workflow Registry.';
+        ? 'Saving…'
+        : 'Save the current graph as a new draft version in the Workflow Registry. Use Promote to make a version live.';
+
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; right: number }>({ top: 0, right: 0 });
+  const moreButtonRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  // Close the menu on outside click or Escape, as any popover should.
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (!menuRef.current?.contains(target) && !moreButtonRef.current?.contains(target)) setMoreOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [moreOpen]);
+
+  function toggleMore(): void {
+    const rect = moreButtonRef.current?.getBoundingClientRect();
+    if (rect) setMenuPos({ top: rect.bottom + 4, right: Math.max(8, window.innerWidth - rect.right) });
+    setMoreOpen((v) => !v);
+  }
+
+  const toggleClass = (active: boolean) => `${SECONDARY_BUTTON} ${active ? 'border-accent text-accent' : 'border-border text-ink'}`;
 
   return (
-    <div className="flex items-center gap-2 p-2 border-b border-line bg-surface" role="toolbar" aria-label="Studio toolbar">
-      <button type="button" onClick={onUndo} disabled={!canUndo} className="text-sm px-2 py-1 rounded-sm border border-border bg-surface text-ink disabled:opacity-50">
+    <div className="flex flex-nowrap items-center gap-1.5 p-2 border-b border-line bg-surface min-w-0" role="toolbar" aria-label="Studio toolbar">
+      <button type="button" onClick={onUndo} disabled={!canUndo} className={`${SECONDARY_BUTTON} border-border text-ink disabled:opacity-50`}>
         Undo
       </button>
-      <button type="button" onClick={onRedo} disabled={!canRedo} className="text-sm px-2 py-1 rounded-sm border border-border bg-surface text-ink disabled:opacity-50">
+      <button type="button" onClick={onRedo} disabled={!canRedo} className={`${SECONDARY_BUTTON} border-border text-ink disabled:opacity-50`}>
         Redo
       </button>
 
@@ -109,13 +159,10 @@ export function StudioToolbar({
         type="button"
         onClick={onToggleConnectMode}
         aria-pressed={connectMode}
-        className={`text-sm px-2 py-1 rounded-sm border ${connectMode ? 'border-accent text-accent' : 'border-border text-ink'} bg-surface`}
+        title={connectMode ? 'Click two nodes to connect them' : 'Connect two nodes with an edge'}
+        className={toggleClass(connectMode)}
       >
-        {connectMode ? 'Connecting… (click two nodes)' : 'Connect nodes'}
-      </button>
-
-      <button type="button" onClick={onLoadSample} className="text-sm px-2 py-1 rounded-sm border border-border bg-surface text-ink">
-        Load atlas §02 sample
+        {connectMode ? 'Connecting…' : 'Connect'}
       </button>
 
       <button
@@ -123,7 +170,7 @@ export function StudioToolbar({
         onClick={onToggleLayoutDirection}
         aria-pressed={layoutDirection === 'vertical'}
         title={`Flow reads ${layoutDirection === 'horizontal' ? 'left to right' : 'top to bottom'} - click to switch.`}
-        className={`text-sm px-2 py-1 rounded-sm border ${layoutDirection === 'vertical' ? 'border-accent text-accent' : 'border-border text-ink'} bg-surface`}
+        className={toggleClass(layoutDirection === 'vertical')}
       >
         {layoutDirection === 'horizontal' ? '→ Horizontal' : '↓ Vertical'}
       </button>
@@ -133,21 +180,47 @@ export function StudioToolbar({
         onClick={onToggleConfigDrawer}
         aria-pressed={configDrawerOpen}
         title="Show the current graph's real JSON configuration"
-        className={`flex items-center gap-1.5 text-sm px-2 py-1 rounded-sm border ${configDrawerOpen ? 'border-accent text-accent' : 'border-border text-ink'} bg-surface`}
+        className={`${toggleClass(configDrawerOpen)} flex items-center gap-1.5`}
       >
         <IconCode size={14} />
-        View config
+        Config
       </button>
 
-      <div className="flex-1" />
+      <button
+        type="button"
+        onClick={() => onToggleVersionsDrawer('versions')}
+        aria-pressed={versionsDrawerTab === 'versions'}
+        title="Version history: view, compare and restore saved versions"
+        className={toggleClass(versionsDrawerTab === 'versions')}
+        data-testid="versions-button"
+      >
+        Versions
+      </button>
+      <button
+        type="button"
+        onClick={() => onToggleVersionsDrawer('promote')}
+        aria-pressed={versionsDrawerTab === 'promote'}
+        title="Promote a version to Dev, Staging or Prod, or roll back"
+        className={toggleClass(versionsDrawerTab === 'promote')}
+        data-testid="promote-button"
+      >
+        Promote
+      </button>
 
-      <span role="status" className="text-xs text-ink-muted min-w-[6rem] flex items-center gap-1">
+      <div className="flex-1 min-w-0" />
+
+      <span role="status" className="text-xs text-ink-muted truncate max-w-[9rem] flex-shrink min-w-0">
         {autosaveStatus.kind === 'pending' && 'Draft edited…'}
         {autosaveStatus.kind === 'saving' && 'Saving draft…'}
         {autosaveStatus.kind === 'saved' && '✓ Draft saved'}
         {autosaveStatus.kind === 'blocked' && (
           <span className="text-warning" title="Fix the connectivity issue below to resume autosaving.">
             Not autosaved - fix errors
+          </span>
+        )}
+        {autosaveStatus.kind === 'conflict' && (
+          <span className="text-warning" title="Resolve the conflict to resume autosaving.">
+            Autosave paused
           </span>
         )}
         {autosaveStatus.kind === 'failed' && (
@@ -157,21 +230,56 @@ export function StudioToolbar({
         )}
       </span>
 
+      <span role="status" className="text-xs text-ink-soft truncate max-w-[12rem] flex-shrink min-w-0" title={publishState.kind === 'failed' ? publishState.message : undefined}>
+        {publishState.kind === 'succeeded' && 'Version saved.'}
+        {publishState.kind === 'failed' && `Save failed: ${publishState.message}`}
+      </span>
+
       <button
         type="button"
-        onClick={onPublish}
-        disabled={publishDisabled}
-        title={publishTitle}
-        className="text-sm px-3 py-1 rounded-md bg-accent text-accent-ink disabled:opacity-50"
+        onClick={onSaveVersion}
+        disabled={saveDisabled}
+        title={saveTitle}
+        className="text-sm px-3 py-1 rounded-md bg-accent text-accent-ink disabled:opacity-50 whitespace-nowrap flex-shrink-0"
         data-testid="publish-button"
       >
-        {publishState.kind === 'publishing' ? 'Publishing…' : 'Publish'}
+        {publishState.kind === 'publishing' ? 'Saving…' : 'Save version'}
       </button>
 
-      <span role="status" className="text-xs text-ink-soft min-w-[12rem]">
-        {publishState.kind === 'succeeded' && `Saved as version ${publishState.workflowVersionId}.`}
-        {publishState.kind === 'failed' && `Publish failed: ${publishState.message}`}
-      </span>
+      <button
+        ref={moreButtonRef}
+        type="button"
+        onClick={toggleMore}
+        aria-haspopup="menu"
+        aria-expanded={moreOpen}
+        title="More actions"
+        className={`${toggleClass(moreOpen)}`}
+        data-testid="more-button"
+      >
+        More ▾
+      </button>
+      {moreOpen && (
+        <div
+          ref={menuRef}
+          role="menu"
+          style={{ top: menuPos.top, right: menuPos.right }}
+          className="fixed z-50 w-64 rounded-md border border-line bg-surface-raised p-1 shadow-lg"
+        >
+          <p className="px-2 py-1 text-[11px] uppercase tracking-wide text-ink-muted">Sample / dev actions</p>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setMoreOpen(false);
+              onLoadSample();
+            }}
+            className="block w-full rounded-sm px-2 py-1.5 text-left text-sm text-ink hover:bg-surface-2"
+          >
+            Load atlas §02 sample graph
+            <span className="block text-xs text-ink-muted">Replaces the editor with a demo workflow (not saved until you save).</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
