@@ -20,4 +20,9 @@ using AgentPlatform.AgentRunner.Domain.Entities;
 /// registry lookup that fetched the graph, never carried through the orchestration input.
 /// </param>
 /// <param name="Graph">The validated graph document to execute.</param>
-public sealed record GraphLookupResult(Guid TenantId, WorkflowGraphDocument Graph);
+/// <param name="WorkflowId">
+/// The owning workflow definition's id. Lets the orchestrator reject a sub-workflow node that
+/// targets the very workflow it is running inside (direct recursion) at runtime, backing up Studio's
+/// authoring-time check. Optional/last so existing positional constructions keep compiling.
+/// </param>
+public sealed record GraphLookupResult(Guid TenantId, WorkflowGraphDocument Graph, Guid? WorkflowId = null);

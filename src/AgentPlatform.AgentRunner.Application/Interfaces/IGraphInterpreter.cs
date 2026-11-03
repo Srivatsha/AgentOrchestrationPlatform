@@ -35,4 +35,25 @@ public interface IGraphInterpreter
     /// safety net against a graph whose loop-back edges never resolve to a terminal node.
     /// </exception>
     GraphWalkStep GetNextStep(WorkflowGraphDocument graph, string currentNodeId, NodeOutcome lastOutcome, int iterationCount, int maxIterations);
+
+    /// <summary>
+    /// Same routing as <see cref="GetNextStep"/>, but ignoring the listed edges. Needed by the
+    /// control-flow nodes (fork, for-each) whose OUTGOING edges are not "what runs next" but the
+    /// branch/body entry points the orchestrator drives itself - without the exclusion, an
+    /// <c>Always</c> branch edge would be mistaken for a failure-route when the node fails.
+    /// </summary>
+    /// <param name="graph">The graph being walked.</param>
+    /// <param name="currentNodeId">The node that just finished.</param>
+    /// <param name="lastOutcome">How it finished.</param>
+    /// <param name="iterationCount">Node executions so far in the current walk.</param>
+    /// <param name="maxIterations">The hard ceiling on node executions for the current walk.</param>
+    /// <param name="excludedEdgeIds">Edge ids that must not be considered.</param>
+    /// <returns>Either the next node to execute, or a completed step.</returns>
+    GraphWalkStep GetNextStepExcludingEdges(
+        WorkflowGraphDocument graph,
+        string currentNodeId,
+        NodeOutcome lastOutcome,
+        int iterationCount,
+        int maxIterations,
+        IReadOnlySet<string> excludedEdgeIds);
 }

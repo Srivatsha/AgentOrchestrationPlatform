@@ -64,7 +64,12 @@ public sealed class GraphInterpreterService : IGraphInterpreter
     ///    outgoing edges) means the walk is finished - return a completed step rather than
     ///    throwing, since "nowhere left to go" is the normal, successful way a run ends.
     /// </remarks>
-    public GraphWalkStep GetNextStep(WorkflowGraphDocument graph, string currentNodeId, NodeOutcome lastOutcome, int iterationCount, int maxIterations)
+    public GraphWalkStep GetNextStep(WorkflowGraphDocument graph, string currentNodeId, NodeOutcome lastOutcome, int iterationCount, int maxIterations) =>
+        GetNextStepExcludingEdges(graph, currentNodeId, lastOutcome, iterationCount, maxIterations, new HashSet<string>());
+
+    /// <inheritdoc />
+    /// <remarks>Identical to <see cref="GetNextStep"/> (which delegates here with an empty set) except that any edge whose id is in <paramref name="excludedEdgeIds"/> is skipped before eligibility is evaluated.</remarks>
+    public GraphWalkStep GetNextStepExcludingEdges(WorkflowGraphDocument graph, string currentNodeId, NodeOutcome lastOutcome, int iterationCount, int maxIterations, IReadOnlySet<string> excludedEdgeIds)
     {
         if (iterationCount >= maxIterations)
         {
@@ -76,6 +81,11 @@ public sealed class GraphInterpreterService : IGraphInterpreter
         var outgoingEdges = graph.GetOutgoingEdges(currentNodeId);
         foreach (var edge in outgoingEdges)
         {
+            if (excludedEdgeIds.Contains(edge.EdgeId))
+            {
+                continue;
+            }
+
             if (_edgeConditionEvaluator.IsEligible(edge, lastOutcome))
             {
                 return GraphWalkStep.ForNode(graph.GetNode(edge.ToNodeId));

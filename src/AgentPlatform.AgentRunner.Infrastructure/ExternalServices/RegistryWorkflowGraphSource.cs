@@ -80,7 +80,7 @@ public sealed class RegistryWorkflowGraphSource : IWorkflowGraphSource
 
         await using var command = connection.CreateCommand();
         command.CommandText =
-            "SELECT wv.GraphDocument, wd.TenantId " +
+            "SELECT wv.GraphDocument, wd.TenantId, wd.WorkflowId " +
             "FROM registry.WorkflowVersions wv " +
             "JOIN registry.WorkflowDefinitions wd ON wv.WorkflowId = wd.WorkflowId " +
             "WHERE wv.WorkflowVersionId = @WorkflowVersionId;";
@@ -94,6 +94,7 @@ public sealed class RegistryWorkflowGraphSource : IWorkflowGraphSource
 
         var graphDocumentJson = reader.GetString(0);
         var tenantId = reader.GetGuid(1);
+        var workflowId = reader.GetGuid(2);
 
         _logger.LogInformation("Loaded graph document for workflow version {WorkflowVersionId} (tenant {TenantId}).", workflowVersionId, tenantId);
 
@@ -107,7 +108,7 @@ public sealed class RegistryWorkflowGraphSource : IWorkflowGraphSource
             .ToList();
 
         var graph = new WorkflowGraphDocument(registryGraph.StartNodeId, nodes, edges);
-        return new GraphLookupResult(tenantId, graph);
+        return new GraphLookupResult(tenantId, graph, workflowId);
     }
 
     /// <summary>Translates the Registry's own <c>EdgeConditionType</c> enum value into this component's identically-shaped, independently-owned one.</summary>

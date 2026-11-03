@@ -19,4 +19,15 @@ namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 /// <summary>The input recorded for one <see cref="WorkflowOrchestration"/> instance - must match build-web-api-gateway's <c>WorkflowRunOrchestrationInput</c> shape field-for-field.</summary>
 /// <param name="WorkflowVersionId">The promoted version this run should fetch fresh from the Workflow Registry and execute.</param>
 /// <param name="InputPayloadJson">The run's input payload, opaque to this component.</param>
-public sealed record WorkflowRunInput(Guid WorkflowVersionId, string InputPayloadJson);
+/// <param name="Depth">
+/// Sub-workflow nesting depth: 0 for a run the Gateway dispatched, parent depth + 1 for a run a
+/// <c>workflow.call</c> node started. OPTIONAL and last so the Gateway's two-field payload still
+/// deserializes (a missing value is 0) - the contract above is unchanged for the Gateway.
+/// </param>
+/// <param name="ParentRunId">
+/// For a sub-workflow run, the Gateway-created top-level run's id. The child orchestration's
+/// DTF instance id is a generated one, but its nodes keep acting under the PARENT's RunId because
+/// credential checkout and approval tasks are keyed to a real execution.RunHistory row, and only
+/// the top-level run has one. Null for a Gateway-dispatched run (its own instance id is the RunId).
+/// </param>
+public sealed record WorkflowRunInput(Guid WorkflowVersionId, string InputPayloadJson, int Depth = 0, Guid? ParentRunId = null);

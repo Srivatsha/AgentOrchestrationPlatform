@@ -104,6 +104,11 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
 
         services.AddSingleton<IEdgeConditionEvaluator, EdgeConditionEvaluatorService>();
         services.AddSingleton<IGraphInterpreter, GraphInterpreterService>();
+        services.AddSingleton<ISubWorkflowVersionResolver>(sp =>
+            new RegistrySubWorkflowVersionResolver(
+                connectionString,
+                sp.GetRequiredService<IOptions<AgentRunnerOptions>>(),
+                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<RegistrySubWorkflowVersionResolver>>()));
         services.AddSingleton<IWorkflowGraphSource>(sp =>
             new RegistryWorkflowGraphSource(connectionString, sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<RegistryWorkflowGraphSource>>()));
 
@@ -144,7 +149,12 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         });
         services.AddSingleton<IWorkflowEventPublisher, DurableTaskWorkflowEventPublisher>();
 
-        services.AddSingleton<INodeExecutor, ToolkitActionNodeExecutor>();
+        // ToolkitActionNodeExecutor is registered as its own concrete type AND as an INodeExecutor
+        // forwarding to that same instance, so NotificationWebhookNodeExecutor can reuse the
+        // Toolkit's egress path (allowlist, credentials, resilience) without a second instance.
+        services.AddSingleton<ToolkitActionNodeExecutor>();
+        services.AddSingleton<INodeExecutor>(sp => sp.GetRequiredService<ToolkitActionNodeExecutor>());
+        services.AddSingleton<INodeExecutor, NotificationWebhookNodeExecutor>();
         services.AddSingleton<INodeExecutor, HarnessActionNodeExecutor>();
         services.AddSingleton<INodeExecutor, DecisionNodeExecutor>();
         services.AddSingleton<INodeExecutor, HumanApprovalNodeExecutor>();
@@ -176,6 +186,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
     {
         services.AddSingleton<LoadGraphActivity>();
         services.AddSingleton<NodeExecutionActivity>();
+        services.AddSingleton<ResolveSubWorkflowActivity>();
         services.AddSingleton<WorkflowOrchestration>();
 
         services.AddSingleton(sp =>
@@ -195,7 +206,8 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
             worker.AddTaskActivities(new TaskActivity[]
             {
                 sp.GetRequiredService<LoadGraphActivity>(),
-                sp.GetRequiredService<NodeExecutionActivity>()
+                sp.GetRequiredService<NodeExecutionActivity>(),
+                sp.GetRequiredService<ResolveSubWorkflowActivity>()
             });
 
             return worker;

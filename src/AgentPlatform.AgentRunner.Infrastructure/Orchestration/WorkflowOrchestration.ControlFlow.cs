@@ -1,0 +1,671 @@
+// File: WorkflowOrchestration.ControlFlow.cs
+// The graph-walking loop and the orchestration-level node types (wait.timer, parallel.fork /
+// parallel.join, loop.foreach, workflow.call) plus the per-node retry/timeout policy. Split out of
+// WorkflowOrchestration.cs (a partial class) purely for size; the determinism rules in that file's
+// header apply here verbatim - no I/O, no wall clock, no Task.Delay/Thread.Sleep, no logger in
+// anything RunTask awaits. Time only ever comes from context.CurrentUtcDateTime and
+// context.CreateTimer (durable timers), concurrency only from Task.WhenAll/WhenAny over DTF tasks.
+//
+// WHY THESE ARE NOT INodeExecutors: an INodeExecutor runs inside an activity, where there is no
+// OrchestrationContext - so it cannot create a durable timer, fan out, or start a sub-orchestration.
+// They therefore live here, keyed by ControlNodeTypes. Everything else still goes through the
+// generic NodeExecutionActivity -> INodeExecutorRegistry path, untouched.
+//
+// ============================== SEMANTICS (the contract Studio authors against) ==============================
+//
+// WAIT (wait.timer): Duration + Unit -> one durable timer. Output = the previous node's output,
+//   passed through unchanged (a wait is transparent to data flow).
+//
+// FORK / JOIN (parallel.fork / parallel.join):
+//   * A fork's BRANCHES are its outgoing edges whose condition is Always or OnSuccess; an OnFailure
+//     edge is NOT a branch, it is the fork-level failure route (see below). 2..MaxForkBranches
+//     branches are required.
+//   * Every branch is walked concurrently (Task.WhenAll) from the fork's previous output, until it
+//     arrives at a parallel.join node. A branch stops BEFORE executing the join.
+//   * The join is a barrier: execution continues past it only once ALL branches have arrived at
+//     the SAME join. Its output is {"branches":[{"nodeId":"<last node of branch>","output":<json|null>}...]}
+//     in fork-edge order, and its outgoing edges are then followed normally.
+//   * A BRANCH FAILS when it ends (no eligible edge) with a failed last node, ends at a terminal
+//     without reaching the join while a sibling did, or runs into a different join / an enclosing
+//     for-each. A failure handled inside the branch (an OnFailure edge that carries on to the join)
+//     is NOT a branch failure.
+//   * FAILURE POLICY - wait-all, then fail: DTF activities cannot be cancelled, so siblings of a
+//     failed branch are always allowed to finish. After all branches settle, if any failed the
+//     FORK fails as a whole: the run follows the fork's OnFailure edge if it has one, otherwise the
+//     run ends Failed with a message naming every failed branch. The join is not executed.
+//   * A fork with NO join is allowed: every branch then runs to its own terminal; the run ends
+//     Succeeded only if all branches ended Succeeded.
+//   * LIMITATION: approval.human inside parallel branches is not supported (two concurrent waits on
+//     the single "ApprovalResolved" event name of the same run are indistinguishable); the second
+//     such node fails fast instead of hanging. See ExecutePlainNodeAsync.
+//
+// FOR-EACH (loop.foreach): iterates a body over a JSON array.
+//   * Source = previous | input (the previous node's output, or the run's input payload); Path = a
+//     dotted path to the array (see CollectionPathReader). MaxItems (default 50, hard ceiling 500):
+//     a larger collection FAILS the node - it is never silently truncated.
+//   * EDGES: the OnSuccess edge is the BODY entry; the body loops back to the for-each node (a
+//     normal edge), which ends that iteration. The Always edge is what runs AFTER the loop; an
+//     OnFailure edge handles a failed loop.
+//   * Items run sequentially. Each iteration's first node receives
+//     {"item":..,"index":i,"count":n} (+ the item's own top-level properties when it is an object).
+//   * An iteration fails if its body ends in a failed node with no handler; the loop then stops
+//     (fail-fast) and the for-each node fails. Output = {"count":n,"items":[<each iteration's last output>...]}.
+//   * Each iteration has its own MaxGraphIterations budget, so a 50-item loop is not cut off by the
+//     run-wide ceiling; total work is bounded by MaxItems * MaxGraphIterations.
+//
+// SUB-WORKFLOW (workflow.call): TargetWorkflowId -> ResolveSubWorkflowActivity -> promoted version ->
+//   CreateSubOrchestrationInstance(WorkflowOrchestration itself). Input = the previous node's output
+//   (falling back to the run input). The child's nodes act under the PARENT's RunId (credentials
+//   and approvals are keyed to a real execution.RunHistory row). Guards: depth cap
+//   (MaxSubWorkflowDepth), a workflow may not call itself, a target must be promoted in the same
+//   tenant. Child failure = node failure (route with OnFailure); output = the child's output.
+//
+// RETRY / TIMEOUT: honoured for every ordinary action node (toolkit.http, harness.turn, notify.webhook, ...; not decision/terminal/approval). Retries use a
+//   durable timer with exponential backoff (BackoffSeconds * 2^(n-1), capped); a Validation-category
+//   failure is never retried (it cannot succeed on a second try). TimeoutSeconds is per attempt: a
+//   durable timer races the activity; losing the race fails the attempt as Transient. The underlying
+//   activity cannot be cancelled and may still finish its side effect - use idempotent targets.
+//   DTF also will not mark an instance Completed while an activity it scheduled is still open, so
+//   after a timeout the run CONTINUES immediately (the OnFailure route executes at once) but its
+//   terminal status is only reported once the abandoned activity actually returns.
+//   This is implemented as an explicit loop rather than DTF's ScheduleWithRetry because executors
+//   report failure as a NodeResult, not an exception, and the retry decision needs the result's
+//   ErrorCategory.
+
+using System.Text;
+using System.Text.Json;
+using AgentPlatform.AgentRunner.Application.Interfaces;
+using AgentPlatform.AgentRunner.Application.Models;
+using AgentPlatform.AgentRunner.Application.Services;
+using AgentPlatform.AgentRunner.Domain.Entities;
+using AgentPlatform.AgentRunner.Domain.Enums;
+using AgentPlatform.AgentRunner.Infrastructure.NodeExecutors;
+using AgentPlatform.AgentRunner.Infrastructure.Options;
+using DurableTask.Core;
+using DurableTask.Core.Exceptions;
+
+namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
+
+public sealed partial class WorkflowOrchestration
+{
+    /// <summary>Deepest allowed chain of workflow.call nodes (top-level run = depth 0). Const for the same replay-safety reason as <see cref="MaxGraphIterations"/>.</summary>
+    public const int MaxSubWorkflowDepth = 5;
+
+    /// <summary>Most branches one fork may fan out to.</summary>
+    public const int MaxForkBranches = 20;
+
+    /// <summary>
+    /// Node types that never take a retry/timeout policy: a decision is a pure local evaluation, a
+    /// terminal ends the run, and approval.human suspends on an external event (its own SLA window
+    /// is its timeout). Every other ordinary node is an "action" and honours the policy keys.
+    /// </summary>
+    private static readonly HashSet<string> NoPolicyNodeTypes = new(StringComparer.Ordinal)
+    {
+        DecisionNodeExecutor.NodeType,
+        TerminalNodeExecutor.NodeType,
+        HumanApprovalNodeExecutor.NodeType
+    };
+
+    /// <summary>Everything about one run that every walker (main walk, fork branches, loop bodies) shares.</summary>
+    private sealed record RunScope(
+        OrchestrationContext Context,
+        WorkflowGraphDocument Graph,
+        Guid TenantId,
+        Guid? WorkflowId,
+        Guid RunId,
+        string InputPayloadJson,
+        int Depth)
+    {
+        /// <summary>Per-node visit counters, shared across the whole run so NodeVisitCount keeps increasing across loop iterations and branches.</summary>
+        public Dictionary<string, int> VisitCounts { get; } = new();
+
+        /// <summary>External-event names currently being awaited by some walker of this run - used to refuse a second concurrent wait on the same name.</summary>
+        public HashSet<string> ActiveExternalWaits { get; } = new();
+    }
+
+    /// <summary>A mutable node-execution counter feeding the interpreter's run-away ceiling. One per walk (top level / each loop iteration); fork branches share their parent's.</summary>
+    private sealed class IterationBudget
+    {
+        public int Count;
+    }
+
+    /// <summary>Where a walker must stop BEFORE executing a node, so its caller can take over.</summary>
+    private sealed record WalkStops(bool StopAtJoin, IReadOnlySet<string> LoopNodeIds)
+    {
+        public static WalkStops TopLevel { get; } = new(false, new HashSet<string>());
+
+        public bool IsStop(GraphNode node) =>
+            (StopAtJoin && node.NodeType == ControlNodeTypes.Join) || LoopNodeIds.Contains(node.NodeId);
+    }
+
+    /// <summary>How a walk ended: stopped before a stop node (Reached) or ran out of eligible edges.</summary>
+    private sealed record WalkEnd(string? ReachedNodeId, NodeResult LastResult, string? LastOutputPayloadJson)
+    {
+        public bool Reached => ReachedNodeId is not null;
+    }
+
+    /// <summary>A handled node's result plus, when the node chose its own continuation, where to go next.</summary>
+    private sealed record NodeStepResult(NodeResult Result, GraphWalkStep? ExplicitNext = null);
+
+    /// <summary>
+    /// Walks the graph from <paramref name="step"/> until it completes or reaches a stop node.
+    /// </summary>
+    /// <param name="run">Shared run state.</param>
+    /// <param name="step">The first step to execute.</param>
+    /// <param name="seed">The result reported if the walk ends before executing anything.</param>
+    /// <param name="previousOutputPayloadJson">The "previous output" the first node receives.</param>
+    /// <param name="stops">Nodes to stop before.</param>
+    /// <param name="budget">Execution counter for the run-away ceiling.</param>
+    /// <remarks>
+    /// Steps (per node):
+    /// 1. If the node is a stop node, return Reached without executing it.
+    /// 2. Count it against the budget and bump its visit counter.
+    /// 3. Execute it - inline for orchestration-level node types, otherwise as an activity.
+    /// 4. Choose the next step: the node's own continuation if it supplied one, else the
+    ///    interpreter's normal first-eligible-edge routing.
+    /// </remarks>
+    private async Task<WalkEnd> WalkAsync(
+        RunScope run,
+        GraphWalkStep step,
+        NodeResult seed,
+        string? previousOutputPayloadJson,
+        WalkStops stops,
+        IterationBudget budget)
+    {
+        var lastResult = seed;
+
+        while (!step.IsComplete)
+        {
+            var node = step.NextNode!;
+
+            if (stops.IsStop(node))
+            {
+                return new WalkEnd(node.NodeId, lastResult, previousOutputPayloadJson);
+            }
+
+            budget.Count++;
+            run.VisitCounts[node.NodeId] = run.VisitCounts.TryGetValue(node.NodeId, out var priorVisits) ? priorVisits + 1 : 1;
+
+            var handled = node.NodeType switch
+            {
+                ControlNodeTypes.Wait => await ExecuteWaitAsync(run, node, previousOutputPayloadJson).ConfigureAwait(true),
+                ControlNodeTypes.Fork => await ExecuteForkAsync(run, node, previousOutputPayloadJson, stops, budget).ConfigureAwait(true),
+                ControlNodeTypes.Join => new NodeStepResult(NodeResult.Failed(node.NodeId, NodeErrorCategory.Validation, $"Join node '{node.NodeId}' was reached without a fork that owns it.")),
+                ControlNodeTypes.ForEach => await ExecuteForEachAsync(run, node, previousOutputPayloadJson, stops, budget).ConfigureAwait(true),
+                ControlNodeTypes.SubWorkflow => await ExecuteSubWorkflowAsync(run, node, previousOutputPayloadJson).ConfigureAwait(true),
+                _ => new NodeStepResult(await ExecutePlainNodeAsync(run, node, previousOutputPayloadJson).ConfigureAwait(true))
+            };
+
+            var result = handled.Result;
+            lastResult = result;
+            previousOutputPayloadJson = result.OutputPayloadJson;
+
+            step = handled.ExplicitNext
+                ?? _graphInterpreter.GetNextStep(run.Graph, result.NodeId, result.GetRoutingOutcome(), budget.Count, MaxGraphIterations);
+        }
+
+        return new WalkEnd(null, lastResult, previousOutputPayloadJson);
+    }
+
+    // ------------------------------------------------------------------ plain nodes (+ retry/timeout)
+
+    private NodeContext BuildNodeContext(RunScope run, GraphNode node, string? previousOutputPayloadJson) => new(
+        RunId: run.RunId,
+        TenantId: run.TenantId,
+        NodeId: node.NodeId,
+        NodeType: node.NodeType,
+        Properties: node.Properties,
+        NodeVisitCount: run.VisitCounts[node.NodeId],
+        PreviousOutputPayloadJson: previousOutputPayloadJson,
+        ExternalEventPayloadJson: null);
+
+    /// <summary>
+    /// Executes an ordinary node as an activity, applying its retry/timeout policy when it has one
+    /// and handling the generic AwaitingExternalEvent suspension (see WorkflowOrchestration.cs's header).
+    /// </summary>
+    private async Task<NodeResult> ExecutePlainNodeAsync(RunScope run, GraphNode node, string? previousOutputPayloadJson)
+    {
+        var nodeContext = BuildNodeContext(run, node, previousOutputPayloadJson);
+
+        if (!NoPolicyNodeTypes.Contains(node.NodeType))
+        {
+            NodeExecutionPolicy policy;
+            try
+            {
+                policy = NodeExecutionPolicy.FromProperties(node.Properties);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return NodeResult.Failed(node.NodeId, NodeErrorCategory.Validation, ex.Message);
+            }
+
+            if (policy.IsActive)
+            {
+                return await ExecuteWithPolicyAsync(run, nodeContext, policy).ConfigureAwait(true);
+            }
+        }
+
+        var result = await run.Context.ScheduleTask<NodeResult>(typeof(NodeExecutionActivity), nodeContext).ConfigureAwait(true);
+
+        if (result.Status == NodeExecutionStatus.AwaitingExternalEvent)
+        {
+            var eventName = result.ExternalEventName!;
+            if (!run.ActiveExternalWaits.Add(eventName))
+            {
+                return NodeResult.Failed(
+                    node.NodeId,
+                    NodeErrorCategory.Validation,
+                    $"Node '{node.NodeId}' cannot wait for '{eventName}': another node of this run is already waiting on it. Concurrent approval nodes (e.g. in parallel branches) are not supported.");
+            }
+
+            try
+            {
+                var eventPayload = await WaitForExternalEventAsync(run.Context, eventName).ConfigureAwait(true);
+                var resumedContext = nodeContext with { ExternalEventPayloadJson = eventPayload };
+                result = await run.Context.ScheduleTask<NodeResult>(typeof(NodeExecutionActivity), resumedContext).ConfigureAwait(true);
+            }
+            finally
+            {
+                run.ActiveExternalWaits.Remove(eventName);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Runs one node up to <see cref="NodeExecutionPolicy.MaxAttempts"/> times with durable-timer
+    /// backoff between attempts; see this file's header (RETRY / TIMEOUT) for the rules.
+    /// </summary>
+    private async Task<NodeResult> ExecuteWithPolicyAsync(RunScope run, NodeContext nodeContext, NodeExecutionPolicy policy)
+    {
+        NodeResult result = null!;
+
+        for (var attempt = 1; attempt <= policy.MaxAttempts; attempt++)
+        {
+            if (attempt > 1)
+            {
+                var delay = policy.GetDelayBeforeRetry(attempt - 1);
+                if (delay > TimeSpan.Zero)
+                {
+                    await run.Context.CreateTimer(run.Context.CurrentUtcDateTime.Add(delay), nodeContext.NodeId).ConfigureAwait(true);
+                }
+            }
+
+            result = await RunSingleAttemptAsync(run.Context, nodeContext, policy).ConfigureAwait(true);
+
+            if (result.Status == NodeExecutionStatus.Succeeded || result.ErrorCategory == NodeErrorCategory.Validation)
+            {
+                break;
+            }
+        }
+
+        return result;
+    }
+
+    private static async Task<NodeResult> RunSingleAttemptAsync(OrchestrationContext context, NodeContext nodeContext, NodeExecutionPolicy policy)
+    {
+        var activity = context.ScheduleTask<NodeResult>(typeof(NodeExecutionActivity), nodeContext);
+
+        if (policy.TimeoutSeconds <= 0)
+        {
+            return await AwaitActivityAsync(activity, nodeContext.NodeId).ConfigureAwait(true);
+        }
+
+        using var cancelTimer = new CancellationTokenSource();
+        var timeout = context.CreateTimer(context.CurrentUtcDateTime.AddSeconds(policy.TimeoutSeconds), true, cancelTimer.Token);
+
+        // The losing activity cannot be cancelled; make sure a later fault of it is observed so it
+        // never surfaces as an unobserved task exception.
+        _ = activity.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+
+        var winner = await Task.WhenAny(activity, timeout).ConfigureAwait(true);
+        if (ReferenceEquals(winner, activity))
+        {
+            cancelTimer.Cancel();
+            return await AwaitActivityAsync(activity, nodeContext.NodeId).ConfigureAwait(true);
+        }
+
+        return NodeResult.Failed(
+            nodeContext.NodeId,
+            NodeErrorCategory.Transient,
+            $"Node '{nodeContext.NodeId}' did not finish within its {policy.TimeoutSeconds}s timeout. The underlying call cannot be cancelled and may still complete.");
+    }
+
+    /// <summary>Awaits an activity, turning an activity-level exception into a Failed result so the retry policy can see it.</summary>
+    private static async Task<NodeResult> AwaitActivityAsync(Task<NodeResult> activity, string nodeId)
+    {
+        try
+        {
+            return await activity.ConfigureAwait(true);
+        }
+        catch (TaskFailedException ex)
+        {
+            return NodeResult.Failed(nodeId, NodeErrorCategory.Unknown, ex.InnerException?.Message ?? ex.Message);
+        }
+    }
+
+    // ------------------------------------------------------------------ wait
+
+    private async Task<NodeStepResult> ExecuteWaitAsync(RunScope run, GraphNode node, string? previousOutputPayloadJson)
+    {
+        WaitNodeOptions options;
+        try
+        {
+            options = WaitNodeOptions.FromProperties(node.Properties);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new NodeStepResult(NodeResult.Failed(node.NodeId, NodeErrorCategory.Validation, ex.Message));
+        }
+
+        await run.Context.CreateTimer(run.Context.CurrentUtcDateTime.Add(options.Duration), node.NodeId).ConfigureAwait(true);
+
+        return new NodeStepResult(NodeResult.Succeeded(node.NodeId, previousOutputPayloadJson, $"Waited {options.Duration}."));
+    }
+
+    // ------------------------------------------------------------------ fork / join
+
+    private async Task<NodeStepResult> ExecuteForkAsync(RunScope run, GraphNode fork, string? previousOutputPayloadJson, WalkStops stops, IterationBudget budget)
+    {
+        var branchEdges = run.Graph.GetOutgoingEdges(fork.NodeId).Where(e => e.ConditionType != EdgeConditionType.OnFailure).ToList();
+        var branchEdgeIds = branchEdges.Select(e => e.EdgeId).ToHashSet(StringComparer.Ordinal);
+
+        if (branchEdges.Count < 2 || branchEdges.Count > MaxForkBranches)
+        {
+            return new NodeStepResult(
+                NodeResult.Failed(
+                    fork.NodeId,
+                    NodeErrorCategory.Validation,
+                    $"Fork '{fork.NodeId}' needs between 2 and {MaxForkBranches} branches (non-OnFailure outgoing edges) but has {branchEdges.Count}."),
+                FailureRoute(run, fork.NodeId, branchEdgeIds, budget));
+        }
+
+        var branchStops = new WalkStops(true, stops.LoopNodeIds);
+        var forkSeed = NodeResult.Succeeded(fork.NodeId, previousOutputPayloadJson, outputSummary: null);
+
+        // ToList() forces every branch to START now, in edge order, before the first await - that
+        // ordering is what makes the scheduled-task sequence deterministic across replays.
+        var branchTasks = branchEdges
+            .Select(edge => WalkAsync(run, GraphWalkStep.ForNode(run.Graph.GetNode(edge.ToNodeId)), forkSeed, previousOutputPayloadJson, branchStops, budget))
+            .ToList();
+
+        var ends = await Task.WhenAll(branchTasks).ConfigureAwait(true);
+
+        var failures = new List<string>();
+        var arrivedJoinIds = new HashSet<string>(StringComparer.Ordinal);
+        var arrivedCount = 0;
+
+        for (var i = 0; i < ends.Length; i++)
+        {
+            var end = ends[i];
+            var label = $"branch {i + 1} (via '{branchEdges[i].ToNodeId}')";
+
+            if (end.Reached)
+            {
+                if (run.Graph.GetNode(end.ReachedNodeId!).NodeType == ControlNodeTypes.Join)
+                {
+                    arrivedJoinIds.Add(end.ReachedNodeId!);
+                    arrivedCount++;
+                }
+                else
+                {
+                    failures.Add($"{label} looped back to '{end.ReachedNodeId}' instead of reaching a join");
+                }
+            }
+            else if (end.LastResult.GetRoutingOutcome() == NodeOutcome.Failed)
+            {
+                failures.Add($"{label} failed at '{end.LastResult.NodeId}': {end.LastResult.ErrorMessage ?? end.LastResult.OutputSummary ?? "no detail"}");
+            }
+        }
+
+        if (arrivedJoinIds.Count > 1)
+        {
+            failures.Add($"branches converge on different joins ({string.Join(", ", arrivedJoinIds.OrderBy(x => x, StringComparer.Ordinal))})");
+        }
+
+        if (arrivedCount > 0 && arrivedCount < ends.Length)
+        {
+            for (var i = 0; i < ends.Length; i++)
+            {
+                if (!ends[i].Reached && ends[i].LastResult.GetRoutingOutcome() == NodeOutcome.Succeeded)
+                {
+                    failures.Add($"branch {i + 1} (via '{branchEdges[i].ToNodeId}') ended at '{ends[i].LastResult.NodeId}' without reaching the join");
+                }
+            }
+        }
+
+        if (failures.Count > 0)
+        {
+            var failed = NodeResult.Failed(fork.NodeId, NodeErrorCategory.ToolFailure, $"Fork '{fork.NodeId}' failed: {string.Join("; ", failures)}.");
+            return new NodeStepResult(failed, FailureRoute(run, fork.NodeId, branchEdgeIds, budget));
+        }
+
+        if (arrivedCount == 0)
+        {
+            return new NodeStepResult(
+                NodeResult.Succeeded(fork.NodeId, null, $"All {ends.Length} branches of fork '{fork.NodeId}' completed."),
+                GraphWalkStep.Complete());
+        }
+
+        var join = run.Graph.GetNode(arrivedJoinIds.Single());
+        budget.Count++;
+        run.VisitCounts[join.NodeId] = run.VisitCounts.TryGetValue(join.NodeId, out var priorVisits) ? priorVisits + 1 : 1;
+
+        var merged = NodeResult.Succeeded(join.NodeId, BuildJoinPayload(ends), $"Join '{join.NodeId}': {ends.Length} branches arrived.");
+        var next = _graphInterpreter.GetNextStep(run.Graph, join.NodeId, NodeOutcome.Succeeded, budget.Count, MaxGraphIterations);
+        return new NodeStepResult(merged, next);
+    }
+
+    private static string BuildJoinPayload(IReadOnlyList<WalkEnd> ends)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            writer.WriteStartArray("branches");
+            foreach (var end in ends)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("nodeId", end.LastResult.NodeId);
+                writer.WritePropertyName("output");
+                WriteRawOrString(writer, end.LastOutputPayloadJson);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    private static void WriteRawOrString(Utf8JsonWriter writer, string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            writer.WriteNullValue();
+            return;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            doc.RootElement.WriteTo(writer);
+        }
+        catch (JsonException)
+        {
+            writer.WriteStringValue(json);
+        }
+    }
+
+    /// <summary>
+    /// The continuation after a control node FAILS: only its OnFailure edges count. Excluded are
+    /// the node's own branch/body edges and every Always edge - an Always edge means "carry on
+    /// regardless" for ordinary nodes, but for a fork/for-each it is the success continuation and
+    /// following it after a failure would silently swallow the error.
+    /// </summary>
+    private GraphWalkStep FailureRoute(RunScope run, string nodeId, IReadOnlySet<string> ownEdgeIds, IterationBudget budget)
+    {
+        var excluded = run.Graph.GetOutgoingEdges(nodeId)
+            .Where(e => ownEdgeIds.Contains(e.EdgeId) || e.ConditionType == EdgeConditionType.Always)
+            .Select(e => e.EdgeId)
+            .ToHashSet(StringComparer.Ordinal);
+
+        return _graphInterpreter.GetNextStepExcludingEdges(run.Graph, nodeId, NodeOutcome.Failed, budget.Count, MaxGraphIterations, excluded);
+    }
+
+    // ------------------------------------------------------------------ for-each
+
+    private async Task<NodeStepResult> ExecuteForEachAsync(RunScope run, GraphNode node, string? previousOutputPayloadJson, WalkStops stops, IterationBudget budget)
+    {
+        ForEachNodeOptions options;
+        try
+        {
+            options = ForEachNodeOptions.FromProperties(node.Properties);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new NodeStepResult(NodeResult.Failed(node.NodeId, NodeErrorCategory.Validation, ex.Message));
+        }
+
+        var bodyEdge = run.Graph.GetOutgoingEdges(node.NodeId).FirstOrDefault(e => e.ConditionType == EdgeConditionType.OnSuccess);
+        var bodyEdgeIds = bodyEdge is null ? new HashSet<string>() : new HashSet<string> { bodyEdge.EdgeId };
+
+        NodeStepResult Fail(NodeErrorCategory category, string message) =>
+            new(NodeResult.Failed(node.NodeId, category, message), FailureRoute(run, node.NodeId, bodyEdgeIds, budget));
+
+        if (bodyEdge is null)
+        {
+            return Fail(NodeErrorCategory.Validation, $"For-each '{node.NodeId}' has no body: it needs an OnSuccess edge to the first node of the loop body.");
+        }
+
+        var sourceJson = options.Source == "input" ? run.InputPayloadJson : previousOutputPayloadJson;
+        if (!CollectionPathReader.TryReadArray(sourceJson, options.Path, out var items, out var readError))
+        {
+            return Fail(NodeErrorCategory.Validation, $"For-each '{node.NodeId}' could not read its collection from {options.Source}: {readError}");
+        }
+
+        if (items.Count > options.MaxItems)
+        {
+            return Fail(NodeErrorCategory.Validation, $"For-each '{node.NodeId}' collection has {items.Count} items, above its MaxItems cap of {options.MaxItems}. Raise MaxItems (ceiling {ForEachNodeOptions.MaxItemsCeiling}) or narrow the collection.");
+        }
+
+        var bodyStops = new WalkStops(true, new HashSet<string>(stops.LoopNodeIds) { node.NodeId });
+        var bodyEntry = run.Graph.GetNode(bodyEdge.ToNodeId);
+        var iterationOutputs = new List<string?>(items.Count);
+
+        for (var index = 0; index < items.Count; index++)
+        {
+            var itemPayload = CollectionPathReader.BuildItemPayload(items[index], index, items.Count);
+            var iterationSeed = NodeResult.Succeeded(node.NodeId, itemPayload, outputSummary: null);
+
+            var end = await WalkAsync(run, GraphWalkStep.ForNode(bodyEntry), iterationSeed, itemPayload, bodyStops, new IterationBudget()).ConfigureAwait(true);
+
+            if (end.Reached && end.ReachedNodeId != node.NodeId)
+            {
+                return Fail(NodeErrorCategory.ToolFailure, $"For-each '{node.NodeId}' iteration {index + 1}/{items.Count} escaped its body into '{end.ReachedNodeId}'. A loop body must loop back to the for-each node.");
+            }
+
+            if (!end.Reached && end.LastResult.GetRoutingOutcome() == NodeOutcome.Failed)
+            {
+                return Fail(
+                    NodeErrorCategory.ToolFailure,
+                    $"For-each '{node.NodeId}' stopped at iteration {index + 1}/{items.Count}: '{end.LastResult.NodeId}' failed: {end.LastResult.ErrorMessage ?? end.LastResult.OutputSummary ?? "no detail"}");
+            }
+
+            iterationOutputs.Add(end.LastOutputPayloadJson);
+        }
+
+        budget.Count++;
+        var summary = $"For-each '{node.NodeId}' completed {items.Count} iteration(s).";
+        var result = NodeResult.Succeeded(node.NodeId, BuildForEachPayload(iterationOutputs), summary);
+        var next = _graphInterpreter.GetNextStepExcludingEdges(run.Graph, node.NodeId, NodeOutcome.Succeeded, budget.Count, MaxGraphIterations, bodyEdgeIds);
+        return new NodeStepResult(result, next);
+    }
+
+    private static string BuildForEachPayload(IReadOnlyList<string?> iterationOutputs)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("count", iterationOutputs.Count);
+            writer.WriteStartArray("items");
+            foreach (var output in iterationOutputs)
+            {
+                WriteRawOrString(writer, output);
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    // ------------------------------------------------------------------ sub-workflow
+
+    private async Task<NodeStepResult> ExecuteSubWorkflowAsync(RunScope run, GraphNode node, string? previousOutputPayloadJson)
+    {
+        NodeStepResult Fail(NodeErrorCategory category, string message, string? payload = null) =>
+            new(NodeResult.Failed(node.NodeId, category, message, payload));
+
+        SubWorkflowNodeOptions options;
+        try
+        {
+            options = SubWorkflowNodeOptions.FromProperties(node.Properties);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Fail(NodeErrorCategory.Validation, ex.Message);
+        }
+
+        if (run.Depth + 1 > MaxSubWorkflowDepth)
+        {
+            return Fail(NodeErrorCategory.Validation, $"Sub-workflow '{node.NodeId}' would nest deeper than the limit of {MaxSubWorkflowDepth}. This usually means workflows call each other in a cycle.");
+        }
+
+        if (run.WorkflowId == options.TargetWorkflowId)
+        {
+            return Fail(NodeErrorCategory.Validation, $"Sub-workflow '{node.NodeId}' targets the workflow it is part of; a workflow cannot call itself.");
+        }
+
+        var targetVersionId = await run.Context
+            .ScheduleTask<Guid?>(typeof(ResolveSubWorkflowActivity), new ResolveSubWorkflowRequest(run.TenantId, options.TargetWorkflowId))
+            .ConfigureAwait(true);
+
+        if (targetVersionId is null)
+        {
+            return Fail(NodeErrorCategory.ToolFailure, $"Sub-workflow '{node.NodeId}': workflow {options.TargetWorkflowId} has no promoted version (or does not exist for this tenant).");
+        }
+
+        var childInput = new WorkflowRunInput(
+            targetVersionId.Value,
+            previousOutputPayloadJson ?? run.InputPayloadJson,
+            Depth: run.Depth + 1,
+            ParentRunId: run.RunId);
+
+        WorkflowRunOutput childOutput;
+        try
+        {
+            childOutput = await run.Context
+                .CreateSubOrchestrationInstance<WorkflowRunOutput>(OrchestrationName, OrchestrationVersion, childInput)
+                .ConfigureAwait(true);
+        }
+        catch (SubOrchestrationFailedException ex)
+        {
+            return Fail(NodeErrorCategory.ToolFailure, $"Sub-workflow '{node.NodeId}' crashed: {ex.InnerException?.Message ?? ex.Message}");
+        }
+
+        if (!childOutput.Succeeded)
+        {
+            return Fail(
+                NodeErrorCategory.ToolFailure,
+                $"Sub-workflow '{node.NodeId}' ended unsuccessfully at '{childOutput.FinalNodeId}': {childOutput.OutputSummary ?? "no detail"}",
+                childOutput.OutputPayloadJson);
+        }
+
+        return new NodeStepResult(NodeResult.Succeeded(node.NodeId, childOutput.OutputPayloadJson, $"Sub-workflow completed at '{childOutput.FinalNodeId}'."));
+    }
+}

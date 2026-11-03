@@ -13,4 +13,5 @@ using AgentPlatform.AgentRunner.Application.Dtos;
 /// <summary>The wire-shaped result <c>LoadGraphActivity</c> returns, replayed verbatim by DTF on restart.</summary>
 /// <param name="TenantId">The tenant that owns the loaded workflow version.</param>
 /// <param name="Graph">The flat graph document DTO.</param>
-public sealed record LoadedGraphDto(Guid TenantId, GraphDocumentDto Graph);
+/// <param name="WorkflowId">The owning workflow definition id (null only for graph sources that cannot supply it), used to reject a workflow calling itself.</param>
+public sealed record LoadedGraphDto(Guid TenantId, GraphDocumentDto Graph, Guid? WorkflowId = null);

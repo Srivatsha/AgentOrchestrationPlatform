@@ -31,4 +31,12 @@ public sealed class AgentRunnerOptions
     /// see WorkflowReplayTests.cs's own header for the full rationale.
     /// </summary>
     public int WorkItemLockTimeoutSeconds { get; set; } = 120;
+
+    /// <summary>
+    /// The Registry environment (Dev/Staging/Prod) whose promotion pointer a <c>workflow.call</c>
+    /// node resolves its target against. Defaults to "Dev" to match the Gateway's own
+    /// <c>Gateway:Environment</c> default - the two must be configured together, since the Runner
+    /// is not told the environment per run (the Gateway's wire contract carries only a version id).
+    /// </summary>
+    public string ServedEnvironment { get; set; } = "Dev";
 }

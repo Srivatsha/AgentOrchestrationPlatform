@@ -1,0 +1,138 @@
+// File: InProcessDtfHost.cs
+// An in-process Durable Task Framework host for the control-flow tests: the REAL
+// WorkflowOrchestration, REAL GraphInterpreterService, REAL LoadGraphActivity over the REAL
+// RegistryWorkflowGraphSource and REAL RegistrySubWorkflowVersionResolver (both reading actual
+// rows seeded into the local SQL Server), the REAL NodeExecutionActivity, and a REAL SQL-backed DTF
+// store in a PRIVATE SQL SCHEMA created for this host and dropped on dispose.
+//
+// WHY A PRIVATE SCHEMA AND NOT A TASK HUB NAME (a real finding, not a style choice): with
+// Microsoft.DurableTask.SqlServer the TaskHubName setting does NOT partition the queue - every
+// instance in this database is stored under TaskHub = the DB user ("dbo"), whatever name was
+// configured (verified against dt.Instances). So any other worker pointed at schema "dt" - the
+// replay tests' Worker.exe processes, the developer's running Agent Runner - competes for the same
+// instances/activities, and because they all register the same orchestration/activity names they
+// would run (and fail) these tests' test.* nodes, while this host would equally steal and fail
+// THEIR runs. A schema of its own is the only isolation the provider actually offers.
+// The only test doubles are the leaf INodeExecutors in ControlFlowTestExecutors - they stand in for
+// "some action that takes time / fails / is flaky", because the point of these tests is the
+// orchestrator's behaviour, not a real Toolkit or LLM call (those have their own tests).
+//
+// Unlike WorkflowReplayTests this does not spawn a Worker process, so it is quick enough to run
+// per-scenario; it does not replace the hard-kill replay proof.
+
+namespace AgentPlatform.AgentRunner.Tests.TestSupport;
+
+using System.Text.Json;
+
+using AgentPlatform.AgentRunner.Application.Interfaces;
+using AgentPlatform.AgentRunner.Application.Services;
+using AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
+using AgentPlatform.AgentRunner.Infrastructure.NodeExecutors;
+using AgentPlatform.AgentRunner.Infrastructure.Options;
+using AgentPlatform.AgentRunner.Infrastructure.Orchestration;
+
+using DurableTask.Core;
+using DurableTask.SqlServer;
+
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+/// <summary>One finished run as seen from outside DTF.</summary>
+/// <param name="Status">DTF's terminal status (Completed / Failed).</param>
+/// <param name="Output">The deserialized <see cref="WorkflowRunOutput"/> when the orchestration completed; null if it crashed.</param>
+/// <param name="Elapsed">Wall-clock time from dispatch to terminal state.</param>
+/// <param name="RawOutput">DTF's raw output / failure text, for assertion messages.</param>
+public sealed record RunOutcome(OrchestrationStatus Status, WorkflowRunOutput? Output, TimeSpan Elapsed, string? RawOutput);
+
+/// <summary>A started in-process worker plus client over one dedicated SQL task hub.</summary>
+public sealed class InProcessDtfHost : IAsyncDisposable
+{
+    private readonly TaskHubWorker _worker;
+    private readonly TaskHubClient _client;
+    private readonly SqlOrchestrationService _service;
+
+    private InProcessDtfHost(TaskHubWorker worker, TaskHubClient client, SqlOrchestrationService service)
+    {
+        _worker = worker;
+        _client = client;
+        _service = service;
+    }
+
+    /// <summary>Builds, schema-initialises and starts a host with <paramref name="executors"/> as its leaf node executors (plus the real terminal and decision executors).</summary>
+    /// <param name="executors">Test leaf executors to register alongside the real terminal/decision ones.</param>
+    public static async Task<InProcessDtfHost> StartAsync(IEnumerable<INodeExecutor> executors)
+    {
+        var schema = "cf" + Guid.NewGuid().ToString("N")[..10];
+        var service = new SqlOrchestrationService(new SqlOrchestrationServiceSettings(SqlTestSupport.ConnectionString, schema, schema));
+        await service.CreateIfNotExistsAsync().ConfigureAwait(false);
+
+        var interpreter = new GraphInterpreterService(new EdgeConditionEvaluatorService());
+        var orchestration = new WorkflowOrchestration(interpreter, NullLogger<WorkflowOrchestration>.Instance);
+
+        var allExecutors = executors.Concat(new INodeExecutor[] { new TerminalNodeExecutor(), new DecisionNodeExecutor() }).ToList();
+        var registry = new DefaultNodeExecutorRegistry(allExecutors);
+
+        var graphSource = new RegistryWorkflowGraphSource(SqlTestSupport.ConnectionString, NullLogger<RegistryWorkflowGraphSource>.Instance);
+        var resolver = new RegistrySubWorkflowVersionResolver(
+            SqlTestSupport.ConnectionString,
+            Options.Create(new AgentRunnerOptions { ServedEnvironment = "Dev" }),
+            NullLogger<RegistrySubWorkflowVersionResolver>.Instance);
+
+        var worker = new TaskHubWorker(service);
+        worker.AddTaskOrchestrations(new ObjectCreator<TaskOrchestration>[]
+        {
+            new NameValueObjectCreator<TaskOrchestration>(WorkflowOrchestration.OrchestrationName, WorkflowOrchestration.OrchestrationVersion, orchestration)
+        });
+        worker.AddTaskActivities(new TaskActivity[]
+        {
+            new LoadGraphActivity(graphSource, NullLogger<LoadGraphActivity>.Instance),
+            new NodeExecutionActivity(registry, NullLogger<NodeExecutionActivity>.Instance),
+            new ResolveSubWorkflowActivity(resolver, NullLogger<ResolveSubWorkflowActivity>.Instance)
+        });
+        await worker.StartAsync().ConfigureAwait(false);
+
+        return new InProcessDtfHost(worker, new TaskHubClient(service), service);
+    }
+
+    /// <summary>Dispatches a run exactly the way the Gateway does (by name/version, RunId as instance id) and waits for it to finish.</summary>
+    /// <param name="runId">The run / DTF instance id.</param>
+    /// <param name="workflowVersionId">The seeded version to run.</param>
+    /// <param name="inputPayloadJson">The run input.</param>
+    /// <param name="timeout">How long to wait for a terminal state.</param>
+    public async Task<RunOutcome> RunAsync(Guid runId, Guid workflowVersionId, string inputPayloadJson, TimeSpan timeout)
+    {
+        var started = DateTime.UtcNow;
+        var instance = await _client.CreateOrchestrationInstanceAsync(
+            WorkflowOrchestration.OrchestrationName,
+            WorkflowOrchestration.OrchestrationVersion,
+            runId.ToString(),
+            new WorkflowRunInput(workflowVersionId, inputPayloadJson)).ConfigureAwait(false);
+
+        var state = await _client.WaitForOrchestrationAsync(instance, timeout, CancellationToken.None).ConfigureAwait(false)
+            ?? throw new TimeoutException($"Run {runId} did not reach a terminal state within {timeout}.");
+
+        // No test expects the orchestration itself to crash (a failed WORKFLOW is a Completed
+        // orchestration with Succeeded=false), so surface DTF's failure details immediately.
+        if (state.OrchestrationStatus != OrchestrationStatus.Completed)
+        {
+            throw new InvalidOperationException($"Run {runId} ended {state.OrchestrationStatus}: {state.Output}");
+        }
+
+        WorkflowRunOutput? output = null;
+        if (state.OrchestrationStatus == OrchestrationStatus.Completed && !string.IsNullOrEmpty(state.Output))
+        {
+            output = JsonSerializer.Deserialize<WorkflowRunOutput>(state.Output, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        }
+
+        return new RunOutcome(state.OrchestrationStatus, output, DateTime.UtcNow - started, state.Output);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask DisposeAsync()
+    {
+        await _worker.StopAsync(true).ConfigureAwait(false);
+        _worker.Dispose();
+        // Drops ONLY this host's private schema objects - never the shared "dt" schema.
+        await _service.DeleteAsync().ConfigureAwait(false);
+    }
+}

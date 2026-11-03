@@ -50,6 +50,6 @@ public sealed class LoadGraphActivity : AsyncTaskActivity<Guid, LoadedGraphDto>
     {
         _logger.LogInformation("Loading graph document for workflow version {WorkflowVersionId}.", workflowVersionId);
         var lookup = await _graphSource.GetGraphAsync(workflowVersionId, CancellationToken.None).ConfigureAwait(false);
-        return new LoadedGraphDto(lookup.TenantId, GraphDocumentMapper.ToDto(lookup.Graph));
+        return new LoadedGraphDto(lookup.TenantId, GraphDocumentMapper.ToDto(lookup.Graph), lookup.WorkflowId);
     }
 }

@@ -95,7 +95,7 @@ namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 /// activity, then repeatedly asks <see cref="IGraphInterpreter"/> what to run next and schedules
 /// that node's execution as an activity, until the walk reports completion.
 /// </summary>
-public sealed class WorkflowOrchestration : TaskOrchestration<WorkflowRunOutput, WorkflowRunInput>
+public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRunOutput, WorkflowRunInput>
 {
     /// <summary>
     /// The orchestration name this class MUST be registered under (see this file's own header) -
@@ -174,7 +174,7 @@ public sealed class WorkflowOrchestration : TaskOrchestration<WorkflowRunOutput,
     /// <summary>
     /// Runs one workflow instance to completion (or failure), interpreting its graph generically.
     /// </summary>
-    /// <param name="context">The DTF orchestration context used to schedule activities and wait on external events.</param>
+    /// <param name="context">The DTF orchestration context used to schedule activities, timers, sub-orchestrations and to wait on external events.</param>
     /// <param name="input">Which promoted workflow version to run and its input payload - the Gateway's own dispatch shape (see <see cref="WorkflowRunInput"/>).</param>
     /// <returns>The run's final outcome.</returns>
     /// <remarks>
@@ -183,71 +183,51 @@ public sealed class WorkflowOrchestration : TaskOrchestration<WorkflowRunOutput,
     ///    activity call, so its result is recorded in orchestration history and replayed (not
     ///    re-fetched) on restart.
     /// 2. Map the returned wire-shaped GraphDocumentDto into a validated Domain WorkflowGraphDocument.
-    /// 3. Ask IGraphInterpreter for the first step (the graph's declared start node).
-    /// 4. Loop: increment this node's own visit counter (a plain in-memory Dictionary this
-    ///    orchestrator itself owns - deterministic, since it is derived only from the sequence of
-    ///    nodes already visited so far in this same replay-consistent walk, never from wall-clock
-    ///    or any other non-deterministic source); schedule NodeExecutionActivity for the current
-    ///    node.
-    /// 5. If the activity's result signals AwaitingExternalEvent (see this file's own header for
-    ///    why this is a generic status, not a human-approval special case), call
-    ///    context.WaitForExternalEvent for the name the result asked for - DTF dehydrates the
-    ///    orchestration here until that event is raised, however long that takes - then schedule
-    ///    NodeExecutionActivity a second time for the SAME node, with the event's payload attached,
-    ///    to obtain the node's real routing outcome.
-    /// 6. Carry the node's OutputPayloadJson forward as the next node's PreviousOutputPayloadJson.
-    /// 7. Ask IGraphInterpreter for the next step given the node's RoutingOutcome; IGraphInterpreter
-    ///    enforces MaxGraphIterations itself and throws if exceeded - this orchestrator does not
-    ///    duplicate that check.
-    /// 8. When IGraphInterpreter reports the walk complete, stop looping and record the last node
-    ///    executed and its outcome as the run's final output.
+    /// 3. A sub-workflow run (Depth &gt; 0) is refused up front if its graph contains an
+    ///    approval.human node: approvals are resumed by an event raised at the top-level run's DTF
+    ///    instance, which a child orchestration can never receive, so it would hang forever.
+    /// 4. Walk the graph from its start node with <see cref="WalkAsync"/> (see
+    ///    WorkflowOrchestration.ControlFlow.cs): the one loop that executes ordinary nodes as
+    ///    activities and the orchestration-level nodes (wait, fork/join, for-each, sub-workflow)
+    ///    inline. The top-level walk has no stop nodes, so it only ends when the walk completes.
+    /// 5. Report the last node executed and its outcome as the run's final output.
+    ///
+    /// REPLAY COMPATIBILITY: a graph with none of the new node types and no retry/timeout policy
+    /// produces exactly the same sequence of DTF commands as before this refactor (LoadGraph, then
+    /// one NodeExecutionActivity per node, in the same order), so an in-flight run started on the
+    /// previous build replays cleanly; for that reason the orchestration version stays "1.0". The
+    /// new primitives are only ever issued on encountering a new node type.
     /// </remarks>
     public override async Task<WorkflowRunOutput> RunTask(OrchestrationContext context, WorkflowRunInput input)
     {
         var loadedGraph = await context.ScheduleTask<LoadedGraphDto>(typeof(LoadGraphActivity), input.WorkflowVersionId).ConfigureAwait(true);
         var graph = GraphDocumentMapper.ToDomain(loadedGraph.Graph);
-        var tenantId = loadedGraph.TenantId;
 
-        var step = _graphInterpreter.GetFirstStep(graph);
-        var iterationCount = 0;
-        var visitCounts = new Dictionary<string, int>();
-        string? previousOutputPayloadJson = null;
-
-        NodeResult lastResult = NodeResult.Succeeded(graph.StartNodeId, outputPayloadJson: null, outputSummary: null);
-
-        while (!step.IsComplete)
+        if (input.Depth > 0 && graph.Nodes.Any(n => n.NodeType == NodeExecutors.HumanApprovalNodeExecutor.NodeType))
         {
-            var node = step.NextNode!;
-            iterationCount++;
-            visitCounts[node.NodeId] = visitCounts.TryGetValue(node.NodeId, out var priorVisits) ? priorVisits + 1 : 1;
-
-            var nodeContext = new NodeContext(
-                RunId: new Guid(context.OrchestrationInstance.InstanceId),
-                TenantId: tenantId,
-                NodeId: node.NodeId,
-                NodeType: node.NodeType,
-                Properties: node.Properties,
-                NodeVisitCount: visitCounts[node.NodeId],
-                PreviousOutputPayloadJson: previousOutputPayloadJson,
-                ExternalEventPayloadJson: null);
-
-            var result = await context.ScheduleTask<NodeResult>(typeof(NodeExecutionActivity), nodeContext).ConfigureAwait(true);
-
-            if (result.Status == NodeExecutionStatus.AwaitingExternalEvent)
-            {
-                var eventPayload = await WaitForExternalEventAsync(context, result.ExternalEventName!).ConfigureAwait(true);
-
-                var resumedContext = nodeContext with { ExternalEventPayloadJson = eventPayload };
-                result = await context.ScheduleTask<NodeResult>(typeof(NodeExecutionActivity), resumedContext).ConfigureAwait(true);
-            }
-
-            lastResult = result;
-            previousOutputPayloadJson = result.OutputPayloadJson;
-
-            step = _graphInterpreter.GetNextStep(graph, node.NodeId, result.GetRoutingOutcome(), iterationCount, MaxGraphIterations);
+            return new WorkflowRunOutput(
+                graph.StartNodeId,
+                Succeeded: false,
+                OutputSummary: "A sub-workflow cannot contain an approval.human node: approval resolution is delivered to the top-level run, which a nested run cannot receive.",
+                OutputPayloadJson: null);
         }
 
-        return new WorkflowRunOutput(lastResult.NodeId, lastResult.GetRoutingOutcome() == Domain.Enums.NodeOutcome.Succeeded, lastResult.OutputSummary, lastResult.OutputPayloadJson);
+        var run = new RunScope(
+            context,
+            graph,
+            loadedGraph.TenantId,
+            loadedGraph.WorkflowId,
+            RunId: input.ParentRunId ?? new Guid(context.OrchestrationInstance.InstanceId),
+            InputPayloadJson: input.InputPayloadJson,
+            Depth: input.Depth);
+
+        var seed = NodeResult.Succeeded(graph.StartNodeId, outputPayloadJson: null, outputSummary: null);
+        var end = await WalkAsync(run, _graphInterpreter.GetFirstStep(graph), seed, previousOutputPayloadJson: null, WalkStops.TopLevel, new IterationBudget()).ConfigureAwait(true);
+
+        var lastResult = end.LastResult;
+        // A failed node carries its explanation in ErrorMessage (OutputSummary is null for a Failed
+        // result), so fall back to it - otherwise a failed run would surface no reason at all.
+        return new WorkflowRunOutput(lastResult.NodeId, lastResult.GetRoutingOutcome() == Domain.Enums.NodeOutcome.Succeeded, lastResult.OutputSummary ?? lastResult.ErrorMessage, lastResult.OutputPayloadJson);
     }
 
     /// <summary>
