@@ -23,6 +23,42 @@ public static class SqlTestSupport
     /// <summary>The pre-existing dev user seeded by build-data-model-migrations' --seed fixtures - reused as WorkflowDefinitions.CreatedBy/WorkflowVersions.AuthorId.</summary>
     public static readonly Guid DevUserId = Guid.Parse("22222222-2222-2222-2222-222222222222");
 
+    /// <summary>
+    /// A private Durable Task schema name derived from a test run's task hub name. The SQL
+    /// provider does not partition the queue by task hub name, so every test using the shared
+    /// <c>dt</c> schema competed with any other worker on the database (including the dev stack's
+    /// Agent Runner) - consuming each other's instances. Deriving the schema from the hub name
+    /// keeps the worker process, its DTF clients and the approvals host of ONE test on the same
+    /// private queue, and every other worker off it.
+    /// </summary>
+    /// <param name="taskHubName">The test's dedicated task hub name.</param>
+    public static string DtfSchemaFor(string taskHubName)
+    {
+        var hash = System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(taskHubName));
+        return "dtt" + Convert.ToHexString(hash)[..12].ToLowerInvariant();
+    }
+
+    /// <summary>Best-effort drop of a private schema created by <see cref="DtfSchemaFor"/>; refuses the shared <c>dt</c> schema.</summary>
+    /// <param name="schema">A schema name returned by <see cref="DtfSchemaFor"/>.</param>
+    public static async Task DropDtfSchemaAsync(string schema)
+    {
+        if (!schema.StartsWith("dtt", StringComparison.Ordinal))
+        {
+            throw new ArgumentException("Refusing to drop a schema that is not a private test schema.", nameof(schema));
+        }
+
+        try
+        {
+            var service = new DurableTask.SqlServer.SqlOrchestrationService(
+                new DurableTask.SqlServer.SqlOrchestrationServiceSettings(ConnectionString, schema, schema));
+            await service.DeleteAsync().ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Cleanup only: a leftover inert private schema harms nothing.
+        }
+    }
+
     /// <summary>Opens a fresh, already-open connection to the shared real database.</summary>
     public static async Task<SqlConnection> OpenConnectionAsync()
     {

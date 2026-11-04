@@ -11,33 +11,45 @@ namespace AgentPlatform.AgentRunner.Tests.TestSupport;
 using AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 
 using DurableTask.Core;
+using DurableTask.Core.Serializing;
 using DurableTask.SqlServer;
+
+using Newtonsoft.Json;
 
 /// <summary>A thin, real DTF client wrapper for dispatching/querying orchestration instances against a given task hub.</summary>
 public sealed class DtfTestClient
 {
+    /// <summary>
+    /// Stands in for the Gateway's WorkflowRunOrchestrationInput: a type the Runner does not know,
+    /// so these tests fail the way production would if the payload ever carried a CLR type name.
+    /// Dispatching the Runner's own WorkflowRunInput here is what once hid that every real run failed.
+    /// </summary>
+    private sealed record GatewayDispatchPayload(Guid WorkflowVersionId, string InputPayloadJson);
+
     private readonly TaskHubClient _taskHubClient;
 
     /// <summary>Creates the client against the given task hub, on the shared real SQL Server database.</summary>
     public DtfTestClient(string taskHubName)
     {
-        var settings = new SqlOrchestrationServiceSettings(SqlTestSupport.ConnectionString, taskHubName, "dt");
+        var settings = new SqlOrchestrationServiceSettings(SqlTestSupport.ConnectionString, taskHubName, SqlTestSupport.DtfSchemaFor(taskHubName));
         var orchestrationService = new SqlOrchestrationService(settings);
-        _taskHubClient = new TaskHubClient(orchestrationService);
+        _taskHubClient = new TaskHubClient(
+            orchestrationService,
+            new JsonDataConverter(new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.None }));
     }
 
     /// <summary>
     /// Dispatches a new orchestration instance exactly the way build-web-api-gateway's own
     /// DurableTaskWorkflowRunDispatcher does: by NAME/VERSION (never a CLR type), with the RunId
-    /// used verbatim as the DTF instance id, and the exact <see cref="WorkflowRunInput"/> wire
-    /// shape this chunk's own WorkflowOrchestration deserializes.
+    /// used verbatim as the DTF instance id, and a type-name-free payload that this chunk's own
+    /// WorkflowOrchestration must bind to <see cref="WorkflowRunInput"/> by property name.
     /// </summary>
     public Task<OrchestrationInstance> DispatchAsync(Guid runId, Guid workflowVersionId, string inputPayloadJson) =>
         _taskHubClient.CreateOrchestrationInstanceAsync(
             WorkflowOrchestration.OrchestrationName,
             WorkflowOrchestration.OrchestrationVersion,
             runId.ToString(),
-            new WorkflowRunInput(workflowVersionId, inputPayloadJson));
+            new GatewayDispatchPayload(workflowVersionId, inputPayloadJson));
 
     /// <summary>Reads the live <see cref="OrchestrationState"/> for a dispatched run, or <c>null</c> if DTF has no record of it (yet, or ever).</summary>
     public Task<OrchestrationState?> GetStateAsync(Guid runId) =>

@@ -82,6 +82,7 @@
 
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using AgentPlatform.AgentRunner.Application.Bindings;
 using AgentPlatform.AgentRunner.Application.Interfaces;
 using AgentPlatform.AgentRunner.Application.Mapping;
 using AgentPlatform.AgentRunner.Application.Models;
@@ -212,6 +213,11 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
                 OutputPayloadJson: null);
         }
 
+        // DATA FLOW SETUP: find which node outputs and assets the graph's bindings name. A graph with no
+        // bindings yields empty sets, schedules nothing extra and retains nothing - the same DTF
+        // commands as before this feature existed (replay compatibility).
+        NodeBindings.CollectReferences(graph.Nodes.Select(n => (n.NodeType, n.Properties)), out var referencedNodeIds, out var referencedAssets);
+
         var run = new RunScope(
             context,
             graph,
@@ -219,7 +225,29 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
             loadedGraph.WorkflowId,
             RunId: input.ParentRunId ?? new Guid(context.OrchestrationInstance.InstanceId),
             InputPayloadJson: input.InputPayloadJson,
-            Depth: input.Depth);
+            Depth: input.Depth)
+        {
+            ReferencedNodeIds = referencedNodeIds
+        };
+
+        if (referencedAssets.Count > 0)
+        {
+            try
+            {
+                var lookup = await context.ScheduleTask<ResolveAssetsResult>(
+                    typeof(ResolveAssetsActivity),
+                    new ResolveAssetsRequest(loadedGraph.TenantId, loadedGraph.WorkflowId, referencedAssets.OrderBy(a => a, StringComparer.Ordinal).ToList())).ConfigureAwait(true);
+                run.Assets = lookup.Assets;
+            }
+            catch (DurableTask.Core.Exceptions.TaskFailedException ex)
+            {
+                return new WorkflowRunOutput(
+                    graph.StartNodeId,
+                    Succeeded: false,
+                    OutputSummary: $"Could not look up the assets this workflow binds: {ex.InnerException?.Message ?? ex.Message}",
+                    OutputPayloadJson: null);
+            }
+        }
 
         var seed = NodeResult.Succeeded(graph.StartNodeId, outputPayloadJson: null, outputSummary: null);
         var end = await WalkAsync(run, _graphInterpreter.GetFirstStep(graph), seed, previousOutputPayloadJson: null, WalkStops.TopLevel, new IterationBudget()).ConfigureAwait(true);
@@ -227,7 +255,7 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
         var lastResult = end.LastResult;
         // A failed node carries its explanation in ErrorMessage (OutputSummary is null for a Failed
         // result), so fall back to it - otherwise a failed run would surface no reason at all.
-        return new WorkflowRunOutput(lastResult.NodeId, lastResult.GetRoutingOutcome() == Domain.Enums.NodeOutcome.Succeeded, lastResult.OutputSummary ?? lastResult.ErrorMessage, lastResult.OutputPayloadJson);
+        return new WorkflowRunOutput(lastResult.NodeId, lastResult.GetRoutingOutcome() == Domain.Enums.NodeOutcome.Succeeded, lastResult.OutputSummary ?? lastResult.ErrorMessage, lastResult.OutputPayloadJson, run.InlineSteps);
     }
 
     /// <summary>

@@ -10,6 +10,7 @@
 import type { NodeValidationContext } from '../nodeTypes/INodeTypeDefinition';
 import type { NodeTypeRegistry } from '../nodeTypes/registry';
 import type { ValidationIssue, WorkflowGraph } from '../types';
+import { validateGraphBindings } from '../dataMapping/validateBindings';
 import { checkCycleHasExit } from './cycleExitRule';
 import { findCycles } from './cycles';
 import type { IGraphValidator } from './IGraphValidator';
@@ -115,6 +116,9 @@ export class GraphValidator implements IGraphValidator {
       }
       issues.push(...definition.validate(node, graph, this.context));
     }
+
+    // Step 5b: data-flow bindings ({{nodes.x.output.y}}, {{input.z}}, ...) - reachability, unknown nodes/fields, misuse.
+    issues.push(...validateGraphBindings(graph, this.nodeTypes));
 
     return issues;
   }

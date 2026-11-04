@@ -36,6 +36,27 @@ public static class TestSupport
     public const string ConnectionString = @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;";
 
     /// <summary>
+    /// The Durable Task schema every Gateway test dispatches into. Deliberately NOT the shared
+    /// <c>dt</c> schema: the SQL provider does not partition by task hub name, so runs these tests
+    /// leave Pending on <c>dt</c> are claimed (and failed) by any Agent Runner worker on the same
+    /// database - e.g. the one the dev stack now runs. A private schema nobody serves keeps test
+    /// instances inert, and keeps a dev worker's real runs safe from test noise.
+    /// </summary>
+    public const string DtfSchemaName = "dtgwtests";
+
+    /// <summary>
+    /// Creates <see cref="DtfSchemaName"/> if needed. Host-based tests get this from the Gateway's
+    /// own DurableTaskSchemaEnsureHostedService; the plain DI container below never starts hosted
+    /// services, so it must do it explicitly before the first dispatch.
+    /// </summary>
+    private static void EnsureDtfSchema()
+    {
+        var service = new DurableTask.SqlServer.SqlOrchestrationService(
+            new DurableTask.SqlServer.SqlOrchestrationServiceSettings(ConnectionString, "AgentPlatformGatewayTests", DtfSchemaName));
+        service.CreateIfNotExistsAsync().GetAwaiter().GetResult();
+    }
+
+    /// <summary>
     /// Builds the real production DI container (AddMultiTenancy + AddWorkflowRegistry +
     /// AddWebApiGatewayCore, exactly as Api/Program.cs wires them), plus a test-only fallback
     /// tenant resolution strategy.
@@ -48,10 +69,12 @@ public static class TestSupport
                 ["ConnectionStrings:Gateway"] = ConnectionString,
                 ["ConnectionStrings:WorkflowRegistry"] = ConnectionString,
                 ["DurableTask:TaskHubName"] = "AgentPlatformGatewayTests",
-                ["DurableTask:SchemaName"] = "dt",
+                ["DurableTask:SchemaName"] = DtfSchemaName,
                 ["Gateway:Environment"] = "Dev"
             })
             .Build();
+
+        EnsureDtfSchema();
 
         var services = new ServiceCollection();
         services.AddLogging();

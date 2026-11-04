@@ -96,7 +96,17 @@ public sealed class WorkflowStudioChatController : ControllerBase
         "exist), do NOT silently substitute a different node type as a workaround. Say so explicitly " +
         "in prose - name what IS actually available (e.g. a generic toolkit.http call) - and only " +
         "propose that substitute, with real values, if the author confirms they want it. Flag the " +
-        "gap; never build a best-guess node and explain it only after the fact.\n\n" +
+        "gap; never build a best-guess node and explain it only after the fact.\n" +
+        "- DATA BINDINGS: to pass data between nodes, put a binding in a property marked (bindable) below. " +
+        "The ONLY syntax is {{input.field}} (workflow input), {{nodes.<nodeId>.output.<field>}} (an EARLIER " +
+        "node's output - use the exact output field names listed under that node type's outputs, and only " +
+        "nodes that can reach this one), {{assets.<Name>}} (a plain value asset) and, inside a loop.foreach " +
+        "body only, {{item.<field>}}, {{index}}, {{count}}. A binding is a reference, never an expression: " +
+        "no operators, functions or quotes. Never put a binding in a property that is not marked (bindable). " +
+        "A decision's Field may instead be exactly one binding with no other text. Never bind or mention a " +
+        "credential/secret; credentials are chosen only through a node's ScopeName. To reshape values use a " +
+        "transform.set node with Fields written as one 'name = value' per line. If you do not know an asset " +
+        "name or output field exists, ask instead of guessing.\n\n" +
         "Available node types:\n";
 
     /// <summary>Appended after the available-node-types list, before the graph JSON itself.</summary>

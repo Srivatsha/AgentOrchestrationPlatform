@@ -21,17 +21,21 @@ public sealed class MultiTenancyRunQuotaGuard : IRunQuotaGuard
     private readonly IWorkflowRunRepository _repository;
     /// <summary>The real Multi-Tenancy library's quota-evaluation port.</summary>
     private readonly ITenantQuotaService _tenantQuotaService;
+    /// <summary>Reads a run through engine reconciliation, which persists any status change.</summary>
+    private readonly IWorkflowRunReader _runReader;
     /// <summary>Structured logger for quota-denial events (OWASP A09).</summary>
     private readonly ILogger<MultiTenancyRunQuotaGuard> _logger;
 
     /// <summary>Creates the guard over the given run repository and the real Multi-Tenancy quota service.</summary>
     /// <param name="repository">Used to count this tenant's currently active runs.</param>
     /// <param name="tenantQuotaService">The real Multi-Tenancy library's quota-evaluation port.</param>
+    /// <param name="runReader">Reconciles a run against the engine, persisting any status change.</param>
     /// <param name="logger">Structured logger for quota-denial events (OWASP A09).</param>
-    public MultiTenancyRunQuotaGuard(IWorkflowRunRepository repository, ITenantQuotaService tenantQuotaService, ILogger<MultiTenancyRunQuotaGuard> logger)
+    public MultiTenancyRunQuotaGuard(IWorkflowRunRepository repository, ITenantQuotaService tenantQuotaService, IWorkflowRunReader runReader, ILogger<MultiTenancyRunQuotaGuard> logger)
     {
         _repository = repository;
         _tenantQuotaService = tenantQuotaService;
+        _runReader = runReader;
         _logger = logger;
     }
 
@@ -41,23 +45,64 @@ public sealed class MultiTenancyRunQuotaGuard : IRunQuotaGuard
     /// 1. Count this tenant's currently active runs via IWorkflowRunRepository.CountActiveRunsAsync.
     /// 2. Evaluate that count against the tenant's configured MaxActiveRuns via the real
     ///    ITenantQuotaService.HasActiveRunCapacityAsync.
-    /// 3. Throw RunQuotaExceededException if no capacity remains - mapped to HTTP 429 at the Api
-    ///    layer, per component-technical-specification.md §3's StartRunAsync Step 2.
+    /// 3. If no capacity remains, reconcile the active runs and evaluate once more: a persisted
+    ///    status only moves on read, so a finished run nobody read (a scheduled or webhook firing)
+    ///    still counts as active. Doing this only on the denial path keeps the normal start cheap.
+    /// 4. Throw RunQuotaExceededException if there is still no capacity - mapped to HTTP 429 at the
+    ///    Api layer, per component-technical-specification.md §3's StartRunAsync Step 2.
     /// </remarks>
     public async Task EnsureCapacityAsync(Domain.ValueObjects.TenantId tenantId, CancellationToken cancellationToken = default)
     {
+        if (await HasCapacityAsync(tenantId, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        await ReconcileActiveRunsAsync(tenantId, cancellationToken).ConfigureAwait(false);
+
+        if (await HasCapacityAsync(tenantId, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        _logger.LogWarning("Tenant {TenantId} denied a new run: active-run quota exhausted.", tenantId);
+        throw new RunQuotaExceededException(tenantId.ToString());
+    }
+
+    /// <summary>Evaluates the tenant's current persisted active-run count against its quota.</summary>
+    /// <param name="tenantId">The tenant requesting a new run.</param>
+    /// <param name="cancellationToken">Propagates cancellation of the underlying reads.</param>
+    /// <returns><c>true</c> if the tenant has room for one more active run.</returns>
+    private async Task<bool> HasCapacityAsync(Domain.ValueObjects.TenantId tenantId, CancellationToken cancellationToken)
+    {
         var activeRunCount = await _repository.CountActiveRunsAsync(tenantId, cancellationToken).ConfigureAwait(false);
 
-        var hasCapacity = await _tenantQuotaService
+        return await _tenantQuotaService
             .HasActiveRunCapacityAsync(new TenantId(tenantId.Value), activeRunCount, cancellationToken)
             .ConfigureAwait(false);
+    }
 
-        if (!hasCapacity)
+    /// <summary>
+    /// Reads each active run through the reconciling reader so finished ones stop counting. One
+    /// unreadable run must not turn a quota decision into a 500, so a failure is logged and skipped;
+    /// that run simply stays counted as active, which is the safe direction for a quota.
+    /// </summary>
+    /// <param name="tenantId">The tenant whose active runs to reconcile.</param>
+    /// <param name="cancellationToken">Propagates cancellation of the underlying reads.</param>
+    private async Task ReconcileActiveRunsAsync(Domain.ValueObjects.TenantId tenantId, CancellationToken cancellationToken)
+    {
+        var activeRunIds = await _repository.ListActiveRunIdsAsync(tenantId, cancellationToken).ConfigureAwait(false);
+
+        foreach (var runId in activeRunIds)
         {
-            _logger.LogWarning(
-                "Tenant {TenantId} denied a new run: active-run quota exhausted ({ActiveRunCount} active).",
-                tenantId, activeRunCount);
-            throw new RunQuotaExceededException(tenantId.ToString());
+            try
+            {
+                await _runReader.GetAsync(runId, tenantId, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Could not reconcile run {RunId} during a quota check; it stays counted as active.", runId);
+            }
         }
     }
 }

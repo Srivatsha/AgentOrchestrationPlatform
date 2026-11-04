@@ -1,0 +1,319 @@
+// File: NodeBindings.cs
+// Which node properties accept bindings, how a node's property bag is resolved, and the
+// data-transform ("transform.set") node's evaluation. Application-layer and pure for the same
+// reason as BindingResolver: the orchestrator calls it inside RunTask.
+//
+// WHY AN ALLOWLIST OF (nodeType, property) AND NOT "ANY PROPERTY CONTAINING {{": the Studio marks
+// each property role input|config. Only input-role properties are per-run data; config values
+// (a harness system prompt, an HTTP method, a credential scope) are authored once and must keep
+// meaning exactly what was typed - an existing prompt that happens to contain mustache text must not
+// start failing or, worse, start pulling in data. The table below is the runner-side twin of the
+// Studio's `bindable` flag on JsonSchemaProperty; BindableProperties tests pin them together.
+//   * toolkit.http : Url, Body
+//   * notify.webhook : Message, Title      (WebhookUrl is NOT bindable: a notification target stays fixed)
+//   * harness.turn : TaskInput             (SystemInstructions is config and NOT bindable)
+//   * decision : Field                     (special: see ResolveForNode)
+//   * transform.set : Fields               (evaluated by TransformNode, not by property substitution)
+// A credential asset is rejected by BindingResolver wherever it appears, so the secret-bearing
+// credential-scope setting (toolkit ScopeName) is never reachable through any bindable property.
+
+using System.Text;
+using System.Text.Json;
+
+namespace AgentPlatform.AgentRunner.Application.Bindings;
+
+/// <summary>Per-node-type binding rules and node-level resolution.</summary>
+public static class NodeBindings
+{
+    /// <summary>The synthetic top-level field a decision's bound value is exposed under.</summary>
+    public const string BoundDecisionField = "boundValue";
+
+    /// <summary>The data-transform node's type id (must match the Studio's transformSetNodeType).</summary>
+    public const string TransformNodeType = "transform.set";
+
+    private static readonly IReadOnlyDictionary<string, string[]> Bindable = new Dictionary<string, string[]>(StringComparer.Ordinal)
+    {
+        ["toolkit.http"] = new[] { "Url", "Body" },
+        ["notify.webhook"] = new[] { "Message", "Title" },
+        ["harness.turn"] = new[] { "TaskInput" },
+        ["decision"] = new[] { "Field" },
+        [TransformNodeType] = new[] { "Fields" }
+    };
+
+    /// <summary>The property keys of <paramref name="nodeType"/> that accept bindings (empty for most types).</summary>
+    /// <param name="nodeType">The node type id.</param>
+    public static IReadOnlyList<string> BindableKeys(string nodeType) =>
+        Bindable.TryGetValue(nodeType, out var keys) ? keys : Array.Empty<string>();
+
+    /// <summary>
+    /// Collects every node id and asset name referenced by a graph's bindable properties, so the
+    /// orchestrator retains only outputs something will read and looks up only assets something uses.
+    /// A graph with no bindings yields two empty sets and the run issues exactly the same DTF
+    /// commands as before this feature existed.
+    /// </summary>
+    /// <param name="nodes">(nodeType, properties) for every node of the graph.</param>
+    /// <param name="nodeIds">Referenced node ids.</param>
+    /// <param name="assetNames">Referenced asset names.</param>
+    public static void CollectReferences(
+        IEnumerable<(string NodeType, IReadOnlyDictionary<string, string> Properties)> nodes,
+        out HashSet<string> nodeIds,
+        out HashSet<string> assetNames)
+    {
+        nodeIds = new HashSet<string>(StringComparer.Ordinal);
+        assetNames = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var (nodeType, properties) in nodes)
+        {
+            foreach (var key in BindableKeys(nodeType))
+            {
+                if (!properties.TryGetValue(key, out var value))
+                {
+                    continue;
+                }
+
+                foreach (var reference in BindingResolver.FindReferences(value))
+                {
+                    if (reference.Root == BindingRoot.Node)
+                    {
+                        nodeIds.Add(reference.Id!);
+                    }
+                    else if (reference.Root == BindingRoot.Asset)
+                    {
+                        assetNames.Add(reference.Id!);
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Resolves a node's bindable properties. Returns the SAME dictionary instance when nothing
+    /// needed resolving, so a graph without bindings hands executors exactly what it always did.
+    /// </summary>
+    /// <param name="nodeType">The node type id.</param>
+    /// <param name="properties">The authored properties.</param>
+    /// <param name="scope">What bindings may read.</param>
+    /// <param name="resolved">The properties to execute with.</param>
+    /// <param name="previousOutputOverrideJson">For a decision whose Field is bound: a synthetic previous output carrying the bound value; otherwise null.</param>
+    /// <param name="error">A message naming the property and the failing reference.</param>
+    /// <returns>False if any binding did not resolve (the node must fail, never run with a blank).</returns>
+    public static bool TryResolveForNode(
+        string nodeType,
+        IReadOnlyDictionary<string, string> properties,
+        BindingScope scope,
+        out IReadOnlyDictionary<string, string> resolved,
+        out string? previousOutputOverrideJson,
+        out string error)
+    {
+        resolved = properties;
+        previousOutputOverrideJson = null;
+        error = string.Empty;
+
+        Dictionary<string, string>? copy = null;
+
+        foreach (var key in BindableKeys(nodeType))
+        {
+            if (nodeType == TransformNodeType || !properties.TryGetValue(key, out var value) || !BindingTemplate.ContainsBinding(value))
+            {
+                continue;
+            }
+
+            if (nodeType == "decision" && key == "Field")
+            {
+                // The Field normally names a property of the previous output. Bound, it IS the value to
+                // test: evaluate it (keeping its JSON type) and expose it under a fixed field name, so
+                // the unchanged decision evaluator compares it.
+                if (!BindingTemplate.TryParse(value.Trim(), out var template, out error) || !template.IsSingleReference)
+                {
+                    error = string.IsNullOrEmpty(error)
+                        ? $"Property '{key}': a bound decision field must be exactly one binding, like {{{{nodes.step.output.score}}}}."
+                        : $"Property '{key}': {error}";
+                    return false;
+                }
+
+                if (!BindingResolver.TryResolveJson(value.Trim(), scope, out var json, out error))
+                {
+                    error = $"Property '{key}': {error}";
+                    return false;
+                }
+
+                copy ??= new Dictionary<string, string>(properties, StringComparer.Ordinal);
+                copy[key] = BoundDecisionField;
+                previousOutputOverrideJson = "{\"" + BoundDecisionField + "\":" + json + "}";
+                continue;
+            }
+
+            if (!BindingResolver.TryResolveText(value, scope, out var text, out error))
+            {
+                error = $"Property '{key}': {error}";
+                return false;
+            }
+
+            copy ??= new Dictionary<string, string>(properties, StringComparer.Ordinal);
+            copy[key] = text;
+        }
+
+        if (copy is not null)
+        {
+            resolved = copy;
+        }
+
+        return true;
+    }
+
+    /// <summary>Most fields one transform node may define.</summary>
+    public const int MaxTransformFields = 50;
+
+    /// <summary>
+    /// Parses a transform node's <c>Fields</c> text: one <c>name = expression</c> per line; blank lines
+    /// and lines starting with '#' are ignored.
+    /// </summary>
+    /// <param name="fieldsText">The raw property.</param>
+    /// <param name="fields">Name/expression pairs in order.</param>
+    /// <param name="error">Why parsing failed.</param>
+    public static bool TryParseTransformFields(string? fieldsText, out List<(string Name, string Expression)> fields, out string error)
+    {
+        fields = new List<(string, string)>();
+        error = string.Empty;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var lineNumber = 0;
+
+        foreach (var rawLine in (fieldsText ?? string.Empty).Split('\n'))
+        {
+            lineNumber++;
+            var line = rawLine.Trim();
+            if (line.Length == 0 || line.StartsWith('#'))
+            {
+                continue;
+            }
+
+            var eq = line.IndexOf('=');
+            var name = eq < 0 ? string.Empty : line[..eq].Trim();
+            if (eq < 0 || !IsValidFieldName(name))
+            {
+                error = $"Line {lineNumber}: expected 'name = value' where name uses letters, digits and underscores.";
+                return false;
+            }
+
+            if (!seen.Add(name))
+            {
+                error = $"Line {lineNumber}: field '{name}' is defined more than once.";
+                return false;
+            }
+
+            fields.Add((name, line[(eq + 1)..].Trim()));
+            if (fields.Count > MaxTransformFields)
+            {
+                error = $"A transform node may define at most {MaxTransformFields} fields.";
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsValidFieldName(string name) =>
+        name.Length > 0 && !char.IsDigit(name[0]) && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
+
+    /// <summary>
+    /// Runs a transform node: builds a JSON object from its fields. A field whose value is exactly one
+    /// binding keeps the JSON type of what it points at; anything else is a string.
+    /// </summary>
+    /// <param name="properties">The node's properties (<c>Fields</c>, optional <c>Mode</c> = replace|merge).</param>
+    /// <param name="previousOutputJson">The previous node's output, used by merge mode.</param>
+    /// <param name="scope">What bindings may read.</param>
+    /// <param name="outputJson">The new object.</param>
+    /// <param name="fieldCount">How many fields were set (for a value-free summary).</param>
+    /// <param name="error">Why it failed.</param>
+    public static bool TryExecuteTransform(
+        IReadOnlyDictionary<string, string> properties,
+        string? previousOutputJson,
+        BindingScope scope,
+        out string outputJson,
+        out int fieldCount,
+        out string error)
+    {
+        outputJson = "{}";
+        fieldCount = 0;
+
+        properties.TryGetValue("Fields", out var fieldsText);
+        if (string.IsNullOrWhiteSpace(fieldsText))
+        {
+            error = "A transform node needs at least one field in 'Fields'.";
+            return false;
+        }
+
+        var mode = properties.TryGetValue("Mode", out var m) && !string.IsNullOrWhiteSpace(m) ? m.Trim().ToLowerInvariant() : "replace";
+        if (mode is not ("replace" or "merge"))
+        {
+            error = $"A transform node's 'Mode' must be 'replace' or 'merge', but was '{m}'.";
+            return false;
+        }
+
+        if (!TryParseTransformFields(fieldsText, out var fields, out error))
+        {
+            return false;
+        }
+
+        if (fields.Count == 0)
+        {
+            error = "A transform node needs at least one field in 'Fields'.";
+            return false;
+        }
+
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+
+            var names = fields.Select(f => f.Name).ToHashSet(StringComparer.Ordinal);
+            if (mode == "merge" && !string.IsNullOrWhiteSpace(previousOutputJson))
+            {
+                JsonDocument previous;
+                try
+                {
+                    previous = JsonDocument.Parse(previousOutputJson);
+                }
+                catch (JsonException)
+                {
+                    error = "Mode 'merge' needs the previous node's output to be a JSON object, but it is not valid JSON.";
+                    return false;
+                }
+
+                using (previous)
+                {
+                    if (previous.RootElement.ValueKind != JsonValueKind.Object)
+                    {
+                        error = "Mode 'merge' needs the previous node's output to be a JSON object.";
+                        return false;
+                    }
+
+                    foreach (var property in previous.RootElement.EnumerateObject().Where(p => !names.Contains(p.Name)))
+                    {
+                        property.WriteTo(writer);
+                    }
+                }
+            }
+
+            foreach (var (name, expression) in fields)
+            {
+                if (!BindingResolver.TryResolveJson(expression, scope, out var json, out var fieldError))
+                {
+                    error = $"Field '{name}': {fieldError}";
+                    return false;
+                }
+
+                writer.WritePropertyName(name);
+                using var value = JsonDocument.Parse(json);
+                value.RootElement.WriteTo(writer);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        outputJson = Encoding.UTF8.GetString(stream.ToArray());
+        fieldCount = fields.Count;
+        error = string.Empty;
+        return true;
+    }
+}

@@ -26,8 +26,11 @@ public static class ControlNodeTypes
     /// <summary>Starts another workflow's promoted version as a sub-orchestration.</summary>
     public const string SubWorkflow = "workflow.call";
 
+    /// <summary>Sets/reshapes values from binding expressions. Inline because it is a pure computation over orchestrator state - an activity round-trip would add nothing but latency.</summary>
+    public const string Transform = "transform.set";
+
     /// <summary>True when the orchestrator handles <paramref name="nodeType"/> itself.</summary>
     /// <param name="nodeType">The node type string from the graph document.</param>
     public static bool IsOrchestrationHandled(string nodeType) =>
-        nodeType is Wait or Fork or Join or ForEach or SubWorkflow;
+        nodeType is Wait or Fork or Join or ForEach or SubWorkflow or Transform;
 }

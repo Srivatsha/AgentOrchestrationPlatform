@@ -43,6 +43,13 @@ export function SimulationPanel({ result, onRun }: SimulationPanelProps) {
                 data-testid={`simulation-step-${i}`}
               >
                 #{i + 1} {step.nodeId} (visit {step.visitNumber}) — {step.outcome} — {step.summary}
+                {step.bindings?.map((b) => (
+                  <div key={b.property} className="mt-0.5 font-mono text-[11px] break-all" data-testid={`simulation-binding-${i}-${b.property}`}>
+                    {b.status === 'mocked'
+                      ? `${b.property} = ${b.mockedValue} (MOCKED values)`
+                      : `${b.property}: would FAIL at runtime — ${b.problem}`}
+                  </div>
+                ))}
               </li>
             ))}
           </ol>

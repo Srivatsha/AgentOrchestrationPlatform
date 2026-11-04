@@ -10,10 +10,9 @@ public sealed class WorkflowRunTriggerOptions
     public const string SectionName = "WorkflowRunTrigger";
 
     /// <summary>
-    /// The base URL of the service that starts runs (eventually the Web API Gateway /
-    /// Agent Runner-Executor; neither exists yet as of this chunk). Defaults to a local
-    /// placeholder so this component is honestly non-functional-by-default rather than silently
-    /// pointing at a real-looking address nothing is listening on.
+    /// The Gateway's run-start endpoint (<c>POST /api/v1/runs</c>). Defaults to the dev-stack
+    /// Gateway address; a real deployment sets it. (Was a non-existent <c>/runs/from-trigger</c>
+    /// placeholder on port 5299 - the Approvals API's port - until 2026-11-03.)
     /// </summary>
-    public string RunStartEndpoint { get; set; } = "http://localhost:5299/api/v1/runs/from-trigger";
+    public string RunStartEndpoint { get; set; } = "http://localhost:5000/api/v1/runs";
 }

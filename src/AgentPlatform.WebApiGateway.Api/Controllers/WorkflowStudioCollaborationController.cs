@@ -1,0 +1,139 @@
+// File: WorkflowStudioCollaborationController.cs
+// HTTP entry points for Studio's collaboration features: threaded comments, the per-workflow audit feed
+// and the tenant member directory. Tenant comes from the ambient claims-populated accessor and the user
+// from the validated "sub" claim - never from a request body. Existence-hiding: a workflow or comment in
+// another tenant is a plain 404; a same-tenant non-author editing/deleting is 403.
+
+using AgentPlatform.MultiTenancy.Application.Interfaces;
+using AgentPlatform.WebApiGateway.Application.Interfaces;
+using AgentPlatform.WebApiGateway.Domain.Exceptions;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using System.Security.Claims;
+
+namespace AgentPlatform.WebApiGateway.Api.Controllers;
+
+/// <summary>POST body for a new comment.</summary>
+/// <param name="Body">Comment text.</param>
+/// <param name="NodeId">Node the thread is about, or null for the whole workflow.</param>
+/// <param name="ParentCommentId">Thread root being replied to, or null.</param>
+public sealed record AddWorkflowCommentHttpRequest(string? Body, string? NodeId, Guid? ParentCommentId);
+
+/// <summary>PUT body for editing a comment.</summary>
+/// <param name="Body">New text.</param>
+public sealed record EditWorkflowCommentHttpRequest(string? Body);
+
+/// <summary>PUT body for resolving/reopening a thread.</summary>
+/// <param name="Resolved">True to resolve.</param>
+public sealed record ResolveWorkflowCommentHttpRequest(bool Resolved);
+
+/// <summary>Comments, audit feed and member directory for Workflow Studio.</summary>
+[ApiController]
+[Route("api/v1/workflow-studio")]
+[Authorize]
+public sealed class WorkflowStudioCollaborationController : ControllerBase
+{
+    private readonly IWorkflowCommentStore _comments;
+    private readonly IWorkflowAuditReader _audit;
+    private readonly ITenantUserDirectory _directory;
+    private readonly ITenantContextAccessor _tenantContext;
+
+    /// <summary>Creates the controller.</summary>
+    /// <param name="comments">Comment store.</param>
+    /// <param name="audit">Audit reader.</param>
+    /// <param name="directory">Member directory.</param>
+    /// <param name="tenantContext">The ambient, claims-populated tenant accessor.</param>
+    public WorkflowStudioCollaborationController(IWorkflowCommentStore comments, IWorkflowAuditReader audit, ITenantUserDirectory directory, ITenantContextAccessor tenantContext)
+    {
+        _comments = comments;
+        _audit = audit;
+        _directory = directory;
+        _tenantContext = tenantContext;
+    }
+
+    /// <summary>Lists a workflow's comments.</summary>
+    /// <param name="workflowId">The workflow.</param>
+    /// <param name="ct">Propagates cancellation.</param>
+    [HttpGet("workflows/{workflowId:guid}/comments")]
+    public Task<IActionResult> ListComments(Guid workflowId, CancellationToken ct) =>
+        Run(async () => Ok(await _comments.ListAsync(workflowId, Tenant(), ct).ConfigureAwait(false)));
+
+    /// <summary>Adds a comment or reply.</summary>
+    /// <param name="workflowId">The workflow.</param>
+    /// <param name="request">The comment.</param>
+    /// <param name="ct">Propagates cancellation.</param>
+    [HttpPost("workflows/{workflowId:guid}/comments")]
+    public Task<IActionResult> AddComment(Guid workflowId, [FromBody] AddWorkflowCommentHttpRequest request, CancellationToken ct) =>
+        Run(async () => Ok(await _comments.AddAsync(workflowId, Tenant(), User_(), request.NodeId, request.ParentCommentId, request.Body ?? "", ct).ConfigureAwait(false)));
+
+    /// <summary>Edits a comment (author only).</summary>
+    /// <param name="commentId">The comment.</param>
+    /// <param name="request">New text.</param>
+    /// <param name="ct">Propagates cancellation.</param>
+    [HttpPut("comments/{commentId:guid}")]
+    public Task<IActionResult> EditComment(Guid commentId, [FromBody] EditWorkflowCommentHttpRequest request, CancellationToken ct) =>
+        Run(async () => Ok(await _comments.EditAsync(commentId, Tenant(), User_(), request.Body ?? "", ct).ConfigureAwait(false)));
+
+    /// <summary>Deletes a comment (author only).</summary>
+    /// <param name="commentId">The comment.</param>
+    /// <param name="ct">Propagates cancellation.</param>
+    [HttpDelete("comments/{commentId:guid}")]
+    public Task<IActionResult> DeleteComment(Guid commentId, CancellationToken ct) =>
+        Run(async () =>
+        {
+            await _comments.DeleteAsync(commentId, Tenant(), User_(), ct).ConfigureAwait(false);
+            return NoContent();
+        });
+
+    /// <summary>Resolves or reopens a thread.</summary>
+    /// <param name="commentId">The thread root.</param>
+    /// <param name="request">Desired state.</param>
+    /// <param name="ct">Propagates cancellation.</param>
+    [HttpPut("comments/{commentId:guid}/resolution")]
+    public Task<IActionResult> Resolve(Guid commentId, [FromBody] ResolveWorkflowCommentHttpRequest request, CancellationToken ct) =>
+        Run(async () => Ok(await _comments.SetResolvedAsync(commentId, Tenant(), User_(), request.Resolved, ct).ConfigureAwait(false)));
+
+    /// <summary>The "who changed what" feed.</summary>
+    /// <param name="workflowId">The workflow.</param>
+    /// <param name="ct">Propagates cancellation.</param>
+    [HttpGet("workflows/{workflowId:guid}/audit")]
+    public Task<IActionResult> Audit(Guid workflowId, CancellationToken ct) =>
+        Run(async () => Ok(await _audit.ListAsync(workflowId, Tenant(), ct).ConfigureAwait(false)));
+
+    /// <summary>Members of the caller's tenant (id + display name only).</summary>
+    /// <param name="ct">Propagates cancellation.</param>
+    [HttpGet("directory/members")]
+    public Task<IActionResult> Members(CancellationToken ct) =>
+        Run(async () => Ok(await _directory.ListMembersAsync(Tenant(), ct).ConfigureAwait(false)));
+
+    /// <summary>Maps domain exceptions to the existence-hiding HTTP statuses described in the file header.</summary>
+    private async Task<IActionResult> Run(Func<Task<IActionResult>> action)
+    {
+        try
+        {
+            return await action().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is StudioWorkflowNotFoundException or WorkflowCommentNotFoundException)
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
+        }
+        catch (WorkflowCommentForbiddenException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status403Forbidden, title: ex.Message);
+        }
+        catch (ArgumentException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: ex.Message);
+        }
+    }
+
+    private Guid Tenant() => _tenantContext.Current.Value;
+
+    /// <summary>The calling user from the validated "sub" claim.</summary>
+    /// <exception cref="InvalidOperationException">No valid 'sub' claim.</exception>
+    private Guid User_()
+    {
+        var sub = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        return Guid.TryParse(sub, out var id) && id != Guid.Empty ? id : throw new InvalidOperationException("Authenticated request has no valid 'sub' claim.");
+    }
+}

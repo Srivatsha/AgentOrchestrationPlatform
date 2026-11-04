@@ -22,7 +22,19 @@ public enum DecisionComparisonOperator
     Equals,
 
     /// <summary>Numeric greater-than-or-equal comparison between the read field and the configured value.</summary>
-    GreaterThanOrEqual
+    GreaterThanOrEqual,
+
+    /// <summary>The negation of <see cref="Equals"/>.</summary>
+    NotEquals,
+
+    /// <summary>Numeric greater-than comparison between the read field and the configured value.</summary>
+    GreaterThan,
+
+    /// <summary>Numeric less-than comparison between the read field and the configured value.</summary>
+    LessThan,
+
+    /// <summary>Numeric less-than-or-equal comparison between the read field and the configured value.</summary>
+    LessThanOrEqual
 }
 
 /// <summary>
@@ -54,10 +66,12 @@ public static class DecisionNodeExecutorSupport
     /// 1. Reject a missing/blank prior output outright - a decision node must always have
     ///    something upstream to evaluate.
     /// 2. Parse the JSON and locate the configured field, throwing if either step fails.
-    /// 3. For <see cref="DecisionComparisonOperator.Equals"/>, render the field as a string
+    /// 3. For <see cref="DecisionComparisonOperator.Equals"/> and
+    ///    <see cref="DecisionComparisonOperator.NotEquals"/>, render the field as a string
     ///    (numbers/booleans included) and compare case-insensitively to <paramref name="expectedValue"/>.
-    /// 4. For <see cref="DecisionComparisonOperator.GreaterThanOrEqual"/>, parse both the field and
-    ///    <paramref name="expectedValue"/> as numbers and compare numerically.
+    /// 4. For the ordering operators, parse both the field and <paramref name="expectedValue"/> as
+    ///    numbers and compare numerically. The expected value is authored text, so it parses with
+    ///    the invariant culture: the same graph must not branch differently per worker locale.
     /// </remarks>
     public static bool Evaluate(string? previousOutputPayloadJson, string fieldName, DecisionComparisonOperator comparisonOperator, string expectedValue)
     {
@@ -77,7 +91,11 @@ public static class DecisionNodeExecutorSupport
         return comparisonOperator switch
         {
             DecisionComparisonOperator.Equals => string.Equals(RenderAsString(fieldElement), expectedValue, StringComparison.OrdinalIgnoreCase),
-            DecisionComparisonOperator.GreaterThanOrEqual => ReadAsDouble(fieldElement) >= double.Parse(expectedValue),
+            DecisionComparisonOperator.NotEquals => !string.Equals(RenderAsString(fieldElement), expectedValue, StringComparison.OrdinalIgnoreCase),
+            DecisionComparisonOperator.GreaterThanOrEqual => ReadAsDouble(fieldElement, comparisonOperator) >= ParseExpectedNumber(expectedValue, comparisonOperator),
+            DecisionComparisonOperator.GreaterThan => ReadAsDouble(fieldElement, comparisonOperator) > ParseExpectedNumber(expectedValue, comparisonOperator),
+            DecisionComparisonOperator.LessThan => ReadAsDouble(fieldElement, comparisonOperator) < ParseExpectedNumber(expectedValue, comparisonOperator),
+            DecisionComparisonOperator.LessThanOrEqual => ReadAsDouble(fieldElement, comparisonOperator) <= ParseExpectedNumber(expectedValue, comparisonOperator),
             _ => throw new ArgumentOutOfRangeException(nameof(comparisonOperator), comparisonOperator, "Unhandled decision comparison operator.")
         };
     }
@@ -94,11 +112,22 @@ public static class DecisionNodeExecutorSupport
         _ => element.GetRawText()
     };
 
-    /// <summary>Reads a JSON element as a number, for the <see cref="DecisionComparisonOperator.GreaterThanOrEqual"/> comparison.</summary>
+    /// <summary>Reads a JSON element as a number, for an ordering comparison.</summary>
     /// <param name="element">The JSON element to read.</param>
+    /// <param name="comparisonOperator">The comparison being applied, named in the error.</param>
     /// <returns>The element's numeric value.</returns>
     /// <exception cref="InvalidOperationException">Thrown when the element is not a JSON number.</exception>
-    private static double ReadAsDouble(JsonElement element) => element.ValueKind == JsonValueKind.Number
+    private static double ReadAsDouble(JsonElement element, DecisionComparisonOperator comparisonOperator) => element.ValueKind == JsonValueKind.Number
         ? element.GetDouble()
-        : throw new InvalidOperationException($"Expected a numeric field for a GreaterThanOrEqual comparison, but found '{element.ValueKind}'.");
+        : throw new InvalidOperationException($"Expected a numeric field for a {comparisonOperator} comparison, but found '{element.ValueKind}'.");
+
+    /// <summary>Parses the configured value as a number, for an ordering comparison.</summary>
+    /// <param name="expectedValue">The configured value.</param>
+    /// <param name="comparisonOperator">The comparison being applied, named in the error.</param>
+    /// <returns>The configured numeric value.</returns>
+    /// <exception cref="InvalidOperationException">Thrown when the value is not a number, naming the authoring mistake instead of a bare format error.</exception>
+    private static double ParseExpectedNumber(string expectedValue, DecisionComparisonOperator comparisonOperator) =>
+        double.TryParse(expectedValue, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var number)
+            ? number
+            : throw new InvalidOperationException($"A {comparisonOperator} comparison needs a numeric expected value, but the node is configured with '{expectedValue}'.");
 }

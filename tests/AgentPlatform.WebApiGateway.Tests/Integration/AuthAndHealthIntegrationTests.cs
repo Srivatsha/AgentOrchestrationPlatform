@@ -52,7 +52,10 @@ public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthI
                     ["ConnectionStrings:Gateway"] = TestSupport.ConnectionString,
                     ["ConnectionStrings:WorkflowRegistry"] = TestSupport.ConnectionString,
                     ["DurableTask:TaskHubName"] = "AgentPlatformGatewayHttpTests",
-                    ["DurableTask:SchemaName"] = "dt",
+                    // Private DTF schema, NOT the shared "dt": the SQL provider does not isolate by task hub
+                    // name, so Pending instances these tests dispatch on "dt" were being picked up (and
+                    // failed) by any Agent Runner worker on the same database, e.g. the dev stack's.
+                    ["DurableTask:SchemaName"] = TestSupport.DtfSchemaName,
                     ["Gateway:Environment"] = "Dev"
                 });
             });
@@ -253,6 +256,43 @@ public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthI
         command.Parameters.AddWithValue("@WorkflowId", workflowId);
         var runCount = (int)(await command.ExecuteScalarAsync())!;
         Assert.Equal(1, runCount);
+    }
+
+    /// <summary>
+    /// The live-run-view endpoint against the real host, real database and real Durable Task
+    /// schema: after starting a promoted workflow the owner can read its timeline (the engine has
+    /// the instance, so HistoryAvailable is true; no worker is serving this private test schema, so
+    /// no node has run), another tenant gets a 404 indistinguishable from "no such run", and no
+    /// token gets 401.
+    /// </summary>
+    [Fact]
+    public async Task RunTimeline_OwnerReadsIt_OtherTenantGets404_AnonymousGets401()
+    {
+        var (tenantId, authorUserId) = await TestSupport.CreateTestTenantAsync();
+        var workflowId = await SeedAndPromoteWorkflowAsync(tenantId, authorUserId);
+        var (otherTenantId, otherUserId) = await TestSupport.CreateTestTenantAsync();
+
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await IssueTokenAsync(client, authorUserId, tenantId, PlatformRoles.Operator));
+        client.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        var started = await client.PostAsJsonAsync("/api/v1/runs", new StartRunHttpRequest(workflowId.ToString(), "{}"));
+        Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+        var runId = (await started.Content.ReadFromJsonAsync<StartRunHttpResponse>())!.RunId;
+
+        var mine = await client.GetAsync($"/api/v1/runs/{runId}/timeline");
+        Assert.Equal(HttpStatusCode.OK, mine.StatusCode);
+        var timeline = await mine.Content.ReadFromJsonAsync<RunTimelineHttpResponse>();
+        Assert.Equal(runId, timeline!.RunId);
+        Assert.False(timeline.IsTerminal);
+        Assert.Empty(timeline.Nodes);
+        Assert.True(timeline.HistoryAvailable);
+
+        using var other = _factory.CreateClient();
+        other.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await IssueTokenAsync(other, otherUserId, otherTenantId, PlatformRoles.Operator));
+        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync($"/api/v1/runs/{runId}/timeline")).StatusCode);
+
+        using var anonymous = _factory.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync($"/api/v1/runs/{runId}/timeline")).StatusCode);
     }
 
     /// <summary>Verifies <c>GET /health</c> reports healthy against the real database and real Registry schema.</summary>

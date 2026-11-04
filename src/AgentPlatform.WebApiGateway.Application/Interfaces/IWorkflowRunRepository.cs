@@ -53,6 +53,17 @@ public interface IWorkflowRunRepository
     Task<int> CountActiveRunsAsync(TenantId tenantId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Lists the ids of a tenant's currently active (non-terminal) runs, so <see cref="IRunQuotaGuard"/>
+    /// can re-check them against the engine before refusing a run: a persisted status only moves
+    /// when someone reads the run, so a run nobody reads (a scheduled or webhook firing) would
+    /// otherwise hold its quota slot forever.
+    /// </summary>
+    /// <param name="tenantId">The tenant to list active runs for.</param>
+    /// <param name="cancellationToken">Propagates cancellation of the underlying read.</param>
+    /// <returns>The ids of the runs <see cref="CountActiveRunsAsync"/> counts.</returns>
+    Task<IReadOnlyList<RunId>> ListActiveRunIdsAsync(TenantId tenantId, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Added 2026-10-30: lists a tenant's runs, newest-first, for the Console's run-list view.
     /// Not part of component-technical-specification.md §3's original scope (that chunk's own
     /// Depends-on line explicitly authorized Console to start against a stub for this exact gap);

@@ -37,3 +37,60 @@ public sealed record RunSummaryHttpResponse(
 /// <param name="Items">This page's run summaries.</param>
 /// <param name="NextCursor">An opaque cursor for the next page, or null if this was the last page.</param>
 public sealed record RunSummaryPageHttpResponse(IReadOnlyList<RunSummaryHttpResponse> Items, string? NextCursor);
+
+/// <summary>One node execution in a run's timeline.</summary>
+/// <param name="NodeId">Graph node id.</param>
+/// <param name="NodeType">Node type, e.g. <c>approval.human</c>.</param>
+/// <param name="Visit">Which execution of this node (loops revisit nodes).</param>
+/// <param name="State">Running, Succeeded, Failed, Waiting or WaitingOnApproval.</param>
+/// <param name="StartedAt">When it started, UTC.</param>
+/// <param name="CompletedAt">When it finished, UTC.</param>
+/// <param name="Summary">The node's own short result summary.</param>
+/// <param name="ErrorCategory">Failure category, when failed.</param>
+/// <param name="ErrorMessage">Failure message, when failed.</param>
+public sealed record RunNodeStepHttpResponse(
+    string NodeId,
+    string NodeType,
+    int Visit,
+    string State,
+    DateTime StartedAt,
+    DateTime? CompletedAt,
+    string? Summary,
+    string? ErrorCategory,
+    string? ErrorMessage);
+
+/// <summary>The approval a paused run is waiting on.</summary>
+/// <param name="ApprovalTaskId">The task a person must resolve.</param>
+/// <param name="NodeId">The approval node.</param>
+/// <param name="AssigneeRule">Who may resolve it.</param>
+/// <param name="CreatedAt">When raised, UTC.</param>
+/// <param name="SlaDeadline">When due, UTC.</param>
+/// <param name="SlaBreached">True when the deadline has passed (computed server-side from the server clock).</param>
+public sealed record RunApprovalWaitHttpResponse(string ApprovalTaskId, string NodeId, string AssigneeRule, DateTime CreatedAt, DateTime SlaDeadline, bool SlaBreached);
+
+/// <summary>Response body for <c>GET /api/v1/runs/{runId}/timeline</c>.</summary>
+/// <param name="RunId">The run.</param>
+/// <param name="Status">Run status name.</param>
+/// <param name="IsTerminal">True when the run can no longer change - stop polling.</param>
+/// <param name="Outcome">Succeeded, Failed or Cancelled once finished; otherwise null.</param>
+/// <param name="OutcomeSummary">Final summary or failure reason.</param>
+/// <param name="FinalNodeId">Last node executed, when finished.</param>
+/// <param name="StartedAt">Run start, UTC.</param>
+/// <param name="CompletedAt">Run end, UTC.</param>
+/// <param name="Nodes">Node executions so far.</param>
+/// <param name="Approval">Set while paused on a person.</param>
+/// <param name="WaitingUntilUtc">Set while sleeping on a wait node.</param>
+/// <param name="HistoryAvailable">False when the engine has no history for the run yet.</param>
+public sealed record RunTimelineHttpResponse(
+    string RunId,
+    string Status,
+    bool IsTerminal,
+    string? Outcome,
+    string? OutcomeSummary,
+    string? FinalNodeId,
+    DateTime? StartedAt,
+    DateTime? CompletedAt,
+    IReadOnlyList<RunNodeStepHttpResponse> Nodes,
+    RunApprovalWaitHttpResponse? Approval,
+    DateTime? WaitingUntilUtc,
+    bool HistoryAvailable);

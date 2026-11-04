@@ -6,7 +6,7 @@
 
 import { IconPersonas, IconPlus } from '../../../components/icons';
 import type { ChatSessionSummary } from '../../api/chatSessionsClient';
-import { labelForUser } from './chatParticipants';
+import { labelForUser, useMemberNames } from './chatParticipants';
 
 interface ChatSessionBarProps {
   readonly sessions: readonly ChatSessionSummary[];
@@ -27,6 +27,8 @@ export function sessionOptionLabel(session: ChatSessionSummary, currentUserId: s
 
 /** Renders the switcher, New chat and Share controls. */
 export function ChatSessionBar({ sessions, activeSessionId, currentUserId, canShare, disabled, onSelect, onNewChat, onShare }: ChatSessionBarProps) {
+  // Subscribes to the tenant member directory so "shared by" labels upgrade from a short id to a real name once it loads.
+  useMemberNames();
   return (
     <div className="flex flex-shrink-0 items-center gap-1.5 px-3 py-1.5 border-b border-line">
       <select

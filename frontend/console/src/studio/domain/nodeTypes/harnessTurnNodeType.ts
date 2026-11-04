@@ -22,12 +22,19 @@ const schema: JsonSchema = {
     role: 'config',
     description: 'The prompt the real Agent Harness + LLM Gateway executes for this turn - authored once at design time, not per-run data, so it is config rather than input.',
   },
+  TaskInput: {
+    type: 'string',
+    title: 'Task input (optional)',
+    role: 'input',
+    bindable: true,
+    description: "What the model is asked to work on. Empty means the previous node's output. Supports bindings such as {{nodes.fetch.output.body}}.",
+  },
   ...RETRY_POLICY_SCHEMA,
 };
 
 /** What a harness.turn node produces when it runs - authoring-time documentation only, see getOutputSchema's own doc comment on INodeTypeDefinition. */
 const outputSchema: JsonSchema = {
-  Reply: { type: 'string', title: 'Model reply', role: 'output' },
+  turnText: { type: 'string', title: 'Model reply', role: 'output' },
 };
 
 /** The "harness.turn" node type definition - a fixed schema, so it needs no catalog/parameters unlike toolkit.http. */

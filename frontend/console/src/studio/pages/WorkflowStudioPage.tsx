@@ -46,8 +46,13 @@ import { CanvasMinimap } from '../components/Canvas/CanvasMinimap';
 import { CanvasTools } from '../components/Canvas/CanvasTools';
 import type { LayoutDirection } from '../components/Canvas/layout';
 import { WorkflowConfigDrawer } from '../components/ConfigDrawer/WorkflowConfigDrawer';
+import { StudioCollaborationDrawer, type CollaborationTab } from '../components/Comments/StudioCollaborationDrawer';
+import { TemplateGalleryDialog } from '../components/Templates/TemplateGalleryDialog';
+import { HttpCollaborationClient } from '../api/collaborationClient';
+import { buildReplaceGraphActions, isEmptyGraph } from '../domain/templates/replaceGraph';
+import type { WorkflowTemplate } from '../domain/templates/workflowTemplates';
 import { EdgeInspector } from '../components/PropertyEditor/EdgeInspector';
-import { NodePropertyEditor } from '../components/PropertyEditor/NodePropertyEditor';
+import { BoundNodePropertyEditor } from '../components/PropertyEditor/BoundNodePropertyEditor';
 import { NodePalette } from '../components/Palette/NodePalette';
 import { StudioResourcesPanel } from '../components/ResourcesPanel/StudioResourcesPanel';
 import { SimulationPanel } from '../components/SimulationPanel/SimulationPanel';
@@ -68,6 +73,13 @@ import { ConflictBanner } from '../components/Versions/ConflictBanner';
 import { StudioVersionsDrawer, type VersionsDrawerTab } from '../components/Versions/StudioVersionsDrawer';
 import { HttpWorkflowStudioChatClient } from '../api/workflowStudioChatClient';
 import { useAuth } from '../../auth/AuthContext';
+import { HttpRunsClient } from '../api/runsClient';
+import { HttpTriggersClient } from '../api/triggersClient';
+import { RunPanel } from '../components/Runs/RunPanel';
+import { TriggersPanel } from '../components/Triggers/TriggersPanel';
+import { nodeVisuals } from '../domain/runs/runView';
+import { useRunSession } from '../state/useRunSession';
+import { overlayVisibility, useElementHeight } from '../state/useElementHeight';
 
 /** How long to wait after the last graph change before autosaving - long enough that a burst of
  * edits (e.g. an AI-applied batch immediately followed by a property tweak) coalesces into one
@@ -126,6 +138,9 @@ const publishClient = new HttpWorkflowPublishClient();
 const chatClient = new HttpWorkflowStudioChatClient();
 const versionsClient = new HttpVersionsClient();
 const promotionClient = new HttpPromotionClient();
+const collaborationClient = new HttpCollaborationClient();
+const runsClient = new HttpRunsClient();
+const triggersClient = new HttpTriggersClient();
 
 /** The full Workflow Studio screen: left resources pane, center canvas, right AI chat. */
 export function WorkflowStudioPage() {
@@ -152,6 +167,12 @@ export function WorkflowStudioPage() {
   const [autosaveStatus, setAutosaveStatus] = useState<AutosaveStatus>({ kind: 'idle' });
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
   const [configDrawerOpen, setConfigDrawerOpen] = useState(false);
+  // Studio feature pass: comments/activity drawer, template gallery, open-thread count for the toolbar.
+  const [collaborationTab, setCollaborationTab] = useState<CollaborationTab | null>(null);
+  const [openCommentThreads, setOpenCommentThreads] = useState(0);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  // Workflows whose gallery the author already dismissed this session, so it is not re-shown on every render.
+  const galleryDismissedRef = useRef<Set<string>>(new Set());
   // Added 2026-11-01, per the user's own request ("is it possible to [have] vertical flows") - a
   // pure canvas rendering preference, not part of the saved graph document (see layout.ts's own
   // LayoutDirection doc comment), so it intentionally resets to the default on reload rather than
@@ -193,6 +214,16 @@ export function WorkflowStudioPage() {
   // the open drawer refreshes its lists.
   const [versionsDrawerTab, setVersionsDrawerTab] = useState<VersionsDrawerTab | null>(null);
   const [versionsRefreshKey, setVersionsRefreshKey] = useState<string | null>(null);
+  // Run / Triggers drawers ("run from Studio"). Like the versions drawer they share the bottom of the
+  // center column, so opening one closes the others (see the toolbar wiring below) - three stacked
+  // drawers would leave the canvas no room.
+  const [runDrawerOpen, setRunDrawerOpen] = useState(false);
+  const [triggersOpen, setTriggersOpen] = useState(false);
+  const [runSession, runControls] = useRunSession(runsClient, workflowId.trim());
+  const runVisuals = useMemo(() => nodeVisuals(runSession.timeline), [runSession.timeline]);
+  // Floating canvas chrome (minimap, tools strip) is dropped when a drawer leaves the canvas short.
+  const canvasViewportRef = useRef<HTMLDivElement>(null);
+  const overlays = overlayVisibility(useElementHeight(canvasViewportRef));
 
   const nodeTypes = catalog.status === 'loading' ? undefined : catalog.registry;
 
@@ -403,6 +434,37 @@ export function WorkflowStudioPage() {
     setPublishState({ kind: 'idle' });
   }
 
+  /**
+   * Replaces the canvas with `next` (a template or a validated import) as ONE undo step, via APPLY_BATCH
+   * rather than LOAD_GRAPH (which resets history). Autosave then persists it like any other edit.
+   */
+  function replaceGraphUndoably(next: WorkflowGraph): void {
+    store.dispatch({ type: 'APPLY_BATCH', actions: buildReplaceGraphActions(store.graph, next) });
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    setSimulationResult(null);
+    setPublishState({ kind: 'idle' });
+  }
+
+  function handleApplyTemplate(template: WorkflowTemplate): void {
+    replaceGraphUndoably(template.graph);
+    galleryDismissedRef.current.add(workflowId);
+    setTemplatesOpen(false);
+  }
+
+  function handleCloseTemplates(): void {
+    galleryDismissedRef.current.add(workflowId);
+    setTemplatesOpen(false);
+  }
+
+  // Show the starter gallery once when an empty workflow has finished loading. lastSavedGraphJsonRef is
+  // set only after the load completes, which keeps this from flashing before the real draft arrives.
+  useEffect(() => {
+    if (!workflowId || draftLoading || draftError || lastSavedGraphJsonRef.current === null) return;
+    if (galleryDismissedRef.current.has(workflowId)) return;
+    if (isEmptyGraph(store.graph)) setTemplatesOpen(true);
+  }, [workflowId, draftLoading, draftError, store.graph]);
+
   /** Runs the real GraphSimulator dry run against the current graph document and stores its trace for SimulationPanel. */
   function handleRunSimulation(): void {
     if (!simulator) return;
@@ -610,8 +672,29 @@ export function WorkflowStudioPage() {
           publishState={publishState}
           autosaveStatus={autosaveStatus}
           versionsDrawerTab={versionsDrawerTab}
-          onToggleVersionsDrawer={(tab) => setVersionsDrawerTab((current) => (current === tab ? null : tab))}
+          onToggleVersionsDrawer={(tab) => {
+            setRunDrawerOpen(false);
+            setTriggersOpen(false);
+            setVersionsDrawerTab((current) => (current === tab ? null : tab));
+          }}
+          onToggleRunPanel={() => {
+            setVersionsDrawerTab(null);
+            setTriggersOpen(false);
+            setRunDrawerOpen((v) => !v);
+          }}
+          runPanelOpen={runDrawerOpen}
+          runActive={runSession.phase === 'starting' || runSession.phase === 'watching'}
+          onToggleTriggers={() => {
+            setVersionsDrawerTab(null);
+            setRunDrawerOpen(false);
+            setTriggersOpen((v) => !v);
+          }}
+          triggersOpen={triggersOpen}
           conflictActive={conflict !== null}
+          onOpenTemplates={() => setTemplatesOpen(true)}
+          collaborationTab={collaborationTab}
+          onToggleCollaboration={(tab) => setCollaborationTab((current) => (current === tab ? null : tab))}
+          openCommentThreads={openCommentThreads}
           onLoadSample={handleLoadSample}
           configDrawerOpen={configDrawerOpen}
           onToggleConfigDrawer={() => setConfigDrawerOpen((v) => !v)}
@@ -666,7 +749,7 @@ export function WorkflowStudioPage() {
             absolutely-positioned children from scrolling with it). Making the inner scroller a
             separate node from the outer positioning context is what actually keeps the bar pinned
             to the visible corner regardless of how far the zoomed canvas has been scrolled. */}
-        <div className="relative min-w-0 flex-1 min-h-0">
+        <div ref={canvasViewportRef} className="relative min-w-0 flex-1 min-h-0">
           <div ref={canvasScrollRef} className="absolute inset-0 overflow-auto">
             <GraphCanvas
               graph={store.graph}
@@ -685,6 +768,7 @@ export function WorkflowStudioPage() {
               onMoveNodes={canvasLayout.setNodePositions}
               direction={layoutDirection}
               zoom={zoom}
+              runVisuals={runVisuals}
             />
           </div>
 
@@ -694,8 +778,9 @@ export function WorkflowStudioPage() {
               scroll position without taking a permanent slot in StudioToolbar. */}
           <div className="absolute bottom-3 right-3 flex flex-col items-end gap-2">
           {/* Minimap stacked above the tool strip + zoom bar so none of the overlays collide. */}
-          <CanvasMinimap positions={canvasLayout.positions} selectedNodeIds={selectedNodeIds} zoom={zoom} scrollRef={canvasScrollRef} />
+          {overlays.minimap && <CanvasMinimap positions={canvasLayout.positions} selectedNodeIds={selectedNodeIds} zoom={zoom} scrollRef={canvasScrollRef} />}
           <div className="flex items-center gap-2">
+          {overlays.tools && (
           <CanvasTools
             nodes={store.graph.nodes}
             onFit={handleFitToScreen}
@@ -705,6 +790,7 @@ export function WorkflowStudioPage() {
             onPickNode={handlePickSearchNode}
             searchInputRef={canvasSearchInputRef}
           />
+          )}
           <div className="flex items-center gap-1 rounded-md border border-border bg-surface p-1 shadow-sm">
             <button
               type="button"
@@ -740,7 +826,58 @@ export function WorkflowStudioPage() {
           </div>
         </div>
 
-        {configDrawerOpen && <WorkflowConfigDrawer graph={store.graph} onClose={() => setConfigDrawerOpen(false)} />}
+        {configDrawerOpen && (
+          <WorkflowConfigDrawer
+            graph={store.graph}
+            onClose={() => setConfigDrawerOpen(false)}
+            knownNodeTypeIds={nodeTypes ? new Set(nodeTypes.keys()) : undefined}
+            onImportGraph={replaceGraphUndoably}
+            canvasHasContent={!isEmptyGraph(store.graph)}
+            exportName={workflowName ?? workflowId}
+          />
+        )}
+
+        {collaborationTab && (
+          <StudioCollaborationDrawer
+            tab={collaborationTab}
+            onTabChange={setCollaborationTab}
+            onClose={() => setCollaborationTab(null)}
+            client={collaborationClient}
+            workflowId={workflowId.trim()}
+            currentUserId={session?.userId}
+            graph={store.graph}
+            selectedNodeId={selectedNodeId}
+            onSelectNode={(nodeId) => {
+              setSelectedNodeId(nodeId);
+              setSelectedEdgeId(null);
+            }}
+            onOpenThreadCount={setOpenCommentThreads}
+          />
+        )}
+
+        {templatesOpen && <TemplateGalleryDialog canvasHasContent={!isEmptyGraph(store.graph)} onApply={handleApplyTemplate} onClose={handleCloseTemplates} />}
+
+        {runDrawerOpen && (
+          <RunPanel
+            workflowId={workflowId.trim()}
+            versionsClient={versionsClient}
+            session={runSession}
+            controls={runControls}
+            hasUnsavedChanges={graphJson !== lastSavedGraphJsonRef.current}
+            refreshKey={versionsRefreshKey}
+            onOpenPromote={() => {
+              setRunDrawerOpen(false);
+              setVersionsDrawerTab('promote');
+            }}
+            onClose={() => setRunDrawerOpen(false)}
+            onSelectNode={(nodeId) => {
+              setSelectedNodeId(nodeId);
+              setSelectedEdgeId(null);
+            }}
+          />
+        )}
+
+        {triggersOpen && <TriggersPanel workflowId={workflowId.trim()} client={triggersClient} onClose={() => setTriggersOpen(false)} />}
 
         {versionsDrawerTab && (
           <StudioVersionsDrawer
@@ -763,9 +900,11 @@ export function WorkflowStudioPage() {
         {(selectedNode || selectedEdge || blockingIssues.length > 0 || simulationResult) && (
           <div className="max-h-[45%] overflow-y-auto border-b border-line bg-surface-2 flex flex-col">
             {selectedNode && (
-              <NodePropertyEditor
+              <BoundNodePropertyEditor
                 node={selectedNode}
                 definition={nodeTypes?.get(selectedNode.nodeType)}
+                graph={store.graph}
+                registry={nodeTypes}
                 isStart={selectedNode.nodeId === store.graph.startNodeId}
                 onPropertyChange={(key, value) =>
                   store.dispatch({ type: 'UPDATE_NODE_PROPERTIES', nodeId: selectedNode.nodeId, properties: { [key]: value } })

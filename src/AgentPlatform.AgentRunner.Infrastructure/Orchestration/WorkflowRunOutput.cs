@@ -12,4 +12,22 @@ namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 /// <param name="Succeeded">Whether the run finished on a terminal node reached via success routing, rather than an unrecovered failure.</param>
 /// <param name="OutputSummary">A short, human-readable summary of the run's final node output.</param>
 /// <param name="OutputPayloadJson">The final node's structured output as JSON, if any.</param>
-public sealed record WorkflowRunOutput(string FinalNodeId, bool Succeeded, string? OutputSummary, string? OutputPayloadJson);
+/// <param name="InlineSteps">
+/// Steps that ran without an activity, so they left no record in engine history: orchestration-level
+/// nodes, and a node that failed before its activity was scheduled (an unresolved binding, say). The
+/// output is the only place their result and failure reason can be seen. Optional and last so an
+/// output recorded before this field existed still deserializes.
+/// </param>
+public sealed record WorkflowRunOutput(string FinalNodeId, bool Succeeded, string? OutputSummary, string? OutputPayloadJson, IReadOnlyList<InlineNodeStep>? InlineSteps = null);
+
+/// <summary>One node execution that left no activity record in engine history.</summary>
+/// <param name="NodeId">The node that ran.</param>
+/// <param name="NodeType">The node's type.</param>
+/// <param name="Visit">Which visit to this node within the run.</param>
+/// <param name="Succeeded">Whether the node routed on success.</param>
+/// <param name="StartedAt">Orchestration time when the step began.</param>
+/// <param name="CompletedAt">Orchestration time when the step ended.</param>
+/// <param name="Summary">The step's summary, if any. Carries counts, never resolved values.</param>
+/// <param name="ErrorCategory">Why the step failed, by category, when it did.</param>
+/// <param name="ErrorMessage">The failure text, which names a property and reference but no resolved value.</param>
+public sealed record InlineNodeStep(string NodeId, string NodeType, int Visit, bool Succeeded, DateTime StartedAt, DateTime CompletedAt, string? Summary, string? ErrorCategory, string? ErrorMessage);

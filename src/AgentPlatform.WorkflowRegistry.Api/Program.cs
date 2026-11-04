@@ -112,6 +112,7 @@ app.UseWhen(
 
 app.MapWorkflowDefinitionEndpoints();
 app.MapPromotionEndpoints();
+app.MapTriggerAdminEndpoints();
 app.MapWebhookEndpoints();
 
 app.Run();

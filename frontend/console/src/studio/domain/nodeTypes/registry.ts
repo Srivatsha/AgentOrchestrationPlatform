@@ -17,6 +17,7 @@ import { parallelForkNodeType } from './parallelForkNodeType';
 import { parallelJoinNodeType } from './parallelJoinNodeType';
 import { subWorkflowNodeType } from './subWorkflowNodeType';
 import { terminalNodeType } from './terminalNodeType';
+import { transformSetNodeType } from './transformSetNodeType';
 import { buildToolkitHttpNodeType } from './toolkitHttpNodeType';
 import { waitTimerNodeType } from './waitTimerNodeType';
 
@@ -49,6 +50,7 @@ export function buildNodeTypeRegistry(catalogConnectorTypes: readonly string[]):
     parallelJoinNodeType,
     forEachNodeType,
     subWorkflowNodeType,
+    transformSetNodeType,
     terminalNodeType,
   ];
 

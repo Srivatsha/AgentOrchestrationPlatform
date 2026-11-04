@@ -106,7 +106,7 @@ public sealed class ApprovalsHitlTestHost : IAsyncDisposable
         // overrides AddApprovalsHitl's own InMemoryWorkflowEventPublisher default (see this file's header).
         builder.Services.AddSingleton(sp =>
         {
-            var settings = new SqlOrchestrationServiceSettings(SqlTestSupport.ConnectionString, taskHubName, "dt");
+            var settings = new SqlOrchestrationServiceSettings(SqlTestSupport.ConnectionString, taskHubName, SqlTestSupport.DtfSchemaFor(taskHubName));
             return new SqlOrchestrationService(settings);
         });
         builder.Services.AddSingleton<IOrchestrationServiceClient>(sp => sp.GetRequiredService<SqlOrchestrationService>());

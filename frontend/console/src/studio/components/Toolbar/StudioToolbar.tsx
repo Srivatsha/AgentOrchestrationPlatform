@@ -69,6 +69,22 @@ export interface StudioToolbarProps {
   readonly onToggleVersionsDrawer: (tab: 'versions' | 'promote') => void;
   /** True while a save conflict is unresolved; saving is blocked until the author chooses. */
   readonly conflictActive: boolean;
+  /** Opens the starter-template gallery (More menu). Optional so older call sites keep compiling. */
+  readonly onOpenTemplates?: () => void;
+  /** Which tab of the comments/activity drawer is open, or null when closed. */
+  readonly collaborationTab?: 'comments' | 'activity' | null;
+  /** Opens (or, if already on that tab, closes) the comments/activity drawer. */
+  readonly onToggleCollaboration?: (tab: 'comments' | 'activity') => void;
+  /** Number of open comment threads, shown on the Comments button. */
+  readonly openCommentThreads?: number;
+  /** Run feature ("run from Studio"): toggles the run drawer. Absent hides the button. */
+  readonly onToggleRunPanel?: () => void;
+  readonly runPanelOpen?: boolean;
+  /** True while a run is being watched, so the Run button can show it. */
+  readonly runActive?: boolean;
+  /** Toggles the triggers drawer (schedules + webhooks). Absent hides the button. */
+  readonly onToggleTriggers?: () => void;
+  readonly triggersOpen?: boolean;
 }
 
 /** Shared class for the bar's secondary buttons: compact, never wraps its own label. */
@@ -105,6 +121,15 @@ export function StudioToolbar({
   versionsDrawerTab,
   onToggleVersionsDrawer,
   conflictActive,
+  onOpenTemplates,
+  collaborationTab = null,
+  onToggleCollaboration,
+  openCommentThreads = 0,
+  onToggleRunPanel,
+  runPanelOpen = false,
+  runActive = false,
+  onToggleTriggers,
+  triggersOpen = false,
 }: StudioToolbarProps) {
   const saveDisabled = blockingIssueCount > 0 || publishState.kind === 'publishing' || conflictActive;
   const saveTitle = conflictActive
@@ -206,6 +231,42 @@ export function StudioToolbar({
       >
         Promote
       </button>
+      {onToggleRunPanel && (
+        <button
+          type="button"
+          onClick={onToggleRunPanel}
+          aria-pressed={runPanelOpen}
+          title="Run the version promoted to Dev and watch it live"
+          className={toggleClass(runPanelOpen || runActive)}
+          data-testid="run-button"
+        >
+          {runActive ? 'Run ●' : 'Run'}
+        </button>
+      )}
+      {onToggleTriggers && (
+        <button
+          type="button"
+          onClick={onToggleTriggers}
+          aria-pressed={triggersOpen}
+          title="Schedules and webhooks that start this workflow"
+          className={toggleClass(triggersOpen)}
+          data-testid="triggers-button"
+        >
+          Triggers
+        </button>
+      )}
+      {onToggleCollaboration && (
+        <button
+          type="button"
+          onClick={() => onToggleCollaboration('comments')}
+          aria-pressed={collaborationTab === 'comments'}
+          title="Comments on this workflow and its nodes"
+          className={toggleClass(collaborationTab === 'comments')}
+          data-testid="comments-button"
+        >
+          Comments{openCommentThreads > 0 ? ` (${openCommentThreads})` : ''}
+        </button>
+      )}
 
       <div className="flex-1 min-w-0" />
 
@@ -265,6 +326,36 @@ export function StudioToolbar({
           style={{ top: menuPos.top, right: menuPos.right }}
           className="fixed z-50 w-64 rounded-md border border-line bg-surface-raised p-1 shadow-lg"
         >
+          {onOpenTemplates && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMoreOpen(false);
+                onOpenTemplates();
+              }}
+              className="block w-full rounded-sm px-2 py-1.5 text-left text-sm text-ink hover:bg-surface-2"
+              data-testid="templates-menuitem"
+            >
+              Templates…
+              <span className="block text-xs text-ink-muted">Start from a ready-made workflow.</span>
+            </button>
+          )}
+          {onToggleCollaboration && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMoreOpen(false);
+                onToggleCollaboration('activity');
+              }}
+              className="block w-full rounded-sm px-2 py-1.5 text-left text-sm text-ink hover:bg-surface-2"
+              data-testid="activity-menuitem"
+            >
+              Activity log
+              <span className="block text-xs text-ink-muted">Who saved, promoted or rolled back this workflow.</span>
+            </button>
+          )}
           <p className="px-2 py-1 text-[11px] uppercase tracking-wide text-ink-muted">Sample / dev actions</p>
           <button
             type="button"

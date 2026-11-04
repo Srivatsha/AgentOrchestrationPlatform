@@ -22,12 +22,16 @@ public sealed class TriggerSchedulerHostedService : BackgroundService
     /// <summary>Creates the hosted service.</summary>
     /// <param name="scopeFactory">Used to create one DI scope per polling cycle.</param>
     /// <param name="logger">Logger for cycle-level diagnostics.</param>
-    /// <param name="pollInterval">How often to run a polling cycle; defaults to 30 seconds.</param>
+    /// <param name="pollInterval">How often to run a polling cycle; defaults to 15 seconds. This is
+    /// deliberately HALF of TriggerSchedulerService's 30-second look-back window: with interval ==
+    /// window, any tick that runs even slightly late leaves a gap no window covers, and a cron
+    /// occurrence landing in it never fires. Overlapping windows are safe - the occurrence's exact
+    /// instant is the fire-ledger key, so it still fires once.</param>
     public TriggerSchedulerHostedService(IServiceScopeFactory scopeFactory, ILogger<TriggerSchedulerHostedService> logger, TimeSpan? pollInterval = null)
     {
         _scopeFactory = scopeFactory;
         _logger = logger;
-        _pollInterval = pollInterval ?? TimeSpan.FromSeconds(30);
+        _pollInterval = pollInterval ?? TimeSpan.FromSeconds(15);
     }
 
     /// <inheritdoc />

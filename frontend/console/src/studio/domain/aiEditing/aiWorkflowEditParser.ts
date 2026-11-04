@@ -314,8 +314,8 @@ export function validateAiOperations(
 }
 
 /** Renders one JsonSchemaProperty as "Key (required): type one of [...]" for describeNodeTypesForPrompt's own per-role groupings below. */
-function describeField(key: string, prop: { readonly required?: boolean; readonly type: string; readonly enumValues?: readonly string[] }): string {
-  return `${key}${prop.required ? ' (required)' : ''}: ${prop.type}${prop.enumValues ? ` one of [${prop.enumValues.join(', ')}]` : ''}`;
+function describeField(key: string, prop: { readonly required?: boolean; readonly bindable?: boolean; readonly type: string; readonly enumValues?: readonly string[] }): string {
+  return `${key}${prop.required ? ' (required)' : ''}${prop.bindable ? ' (bindable)' : ''}: ${prop.type}${prop.enumValues ? ` one of [${prop.enumValues.join(', ')}]` : ''}`;
 }
 
 /**

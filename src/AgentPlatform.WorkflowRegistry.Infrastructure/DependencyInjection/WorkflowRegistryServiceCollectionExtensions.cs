@@ -75,7 +75,14 @@ public static class WorkflowRegistryServiceCollectionExtensions
         services.AddScoped<ITrigger, WebhookTrigger>();
         services.AddScoped<ITriggerScheduler, TriggerSchedulerService>();
 
+        services.AddScoped<ITriggerAdminService, EfTriggerAdminService>();
+
         services.Configure<WorkflowRunTriggerOptions>(configuration.GetSection(WorkflowRunTriggerOptions.SectionName));
+        // Trigger-initiated runs authenticate to the Gateway with a short-lived token signed by the
+        // platform's one shared Jwt key (see ServiceTokenIssuer's header).
+        services.Configure<ServiceTokenOptions>(configuration.GetSection(ServiceTokenOptions.SectionName));
+        services.AddSingleton<ServiceTokenIssuer>();
+        services.AddSingleton<IWorkflowTenantLookup>(_ => new SqlWorkflowTenantLookup(connectionString));
         services.AddHttpClient<IWorkflowRunTrigger, HttpWorkflowRunTrigger>();
 
         return services;

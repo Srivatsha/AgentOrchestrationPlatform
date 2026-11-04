@@ -30,16 +30,20 @@ public sealed class RunsController : ControllerBase
     /// on the reader directly, per component-technical-specification.md §3's own ISP reasoning
     /// ("a reporting endpoint depends only on the reader"), not through <see cref="_runService"/>.</summary>
     private readonly IWorkflowRunReader _runReader;
+    /// <summary>Added 2026-11-03, for <see cref="GetTimeline"/> only: builds the live run view's per-node read model.</summary>
+    private readonly IRunTimelineService _timelineService;
 
     /// <summary>Creates the controller over the application-layer run service and its request validator.</summary>
     /// <param name="runService">Holds the actual orchestration-triggering logic; this controller never bypasses it.</param>
     /// <param name="startRunValidator">Rejects a malformed <see cref="StartRunHttpRequest"/> before it reaches <paramref name="runService"/> (OWASP A03/input validation).</param>
     /// <param name="runReader">Read-only access used only by <see cref="ListRuns"/>.</param>
-    public RunsController(IWorkflowRunService runService, IValidator<StartRunHttpRequest> startRunValidator, IWorkflowRunReader runReader)
+    /// <param name="timelineService">Builds the per-node timeline served by <see cref="GetTimeline"/>.</param>
+    public RunsController(IWorkflowRunService runService, IValidator<StartRunHttpRequest> startRunValidator, IWorkflowRunReader runReader, IRunTimelineService timelineService)
     {
         _runService = runService;
         _startRunValidator = startRunValidator;
         _runReader = runReader;
+        _timelineService = timelineService;
     }
 
     /// <summary>
@@ -147,6 +151,54 @@ public sealed class RunsController : ControllerBase
         {
             var summary = await _runService.GetRunAsync(parsedRunId, tenantId).ConfigureAwait(false);
             return Ok(ToHttpResponse(summary));
+        }
+        catch (RunNotFoundException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Added 2026-11-03: the live run view's read model - run status plus what each node has
+    /// actually done, from the engine's own history, and (for a run paused on a person) the pending
+    /// approval with its SLA. Cheap enough for Studio to poll every couple of seconds.
+    /// </summary>
+    /// <param name="runId">The run to read.</param>
+    /// <param name="cancellationToken">Signaled if the poller goes away.</param>
+    /// <returns>200 with the timeline, or 404 if the run does not exist for this tenant (identical for another tenant's run).</returns>
+    [HttpGet("{runId}/timeline")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanReadRun)]
+    public async Task<IActionResult> GetTimeline(string runId, CancellationToken cancellationToken)
+    {
+        var tenantId = ResolveTenantId();
+
+        if (!RunId.TryParse(runId, out var parsedRunId))
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: $"Run '{runId}' was not found.");
+        }
+
+        try
+        {
+            var timeline = await _timelineService.GetTimelineAsync(parsedRunId, tenantId, cancellationToken).ConfigureAwait(false);
+            var now = DateTime.UtcNow;
+            return Ok(new RunTimelineHttpResponse(
+                timeline.RunId,
+                timeline.Status,
+                timeline.IsTerminal,
+                timeline.Outcome,
+                timeline.OutcomeSummary,
+                timeline.FinalNodeId,
+                timeline.StartedAt,
+                timeline.CompletedAt,
+                timeline.Nodes.Select(n => new RunNodeStepHttpResponse(
+                    n.NodeId, n.NodeType, n.Visit, n.State.ToString(), n.StartedAt, n.CompletedAt, n.Summary, n.ErrorCategory, n.ErrorMessage)).ToList(),
+                timeline.Approval is null
+                    ? null
+                    : new RunApprovalWaitHttpResponse(
+                        timeline.Approval.ApprovalTaskId, timeline.Approval.NodeId, timeline.Approval.AssigneeRule,
+                        timeline.Approval.CreatedAt, timeline.Approval.SlaDeadline, timeline.Approval.SlaDeadline < now),
+                timeline.WaitingUntilUtc,
+                timeline.HistoryAvailable));
         }
         catch (RunNotFoundException ex)
         {

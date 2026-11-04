@@ -44,6 +44,23 @@
 # Every step is safe to re-run: closing an already-closed window, stopping an
 # already-stopped process, and starting fresh after stopping are all no-ops/
 # the whole point.
+#
+# Added 2026-11-03 (Studio feature pass - "make workflows actually runnable"): three BACKGROUND
+# services join the three above, because without them a Studio "Run" or a schedule could never
+# complete anything:
+#   - Agent Runner Worker: the Durable Task worker that actually executes a dispatched run. Before
+#     this, the Gateway happily queued a run into DTF and nothing ever picked it up.
+#   - Workflow Registry Worker: the polling loop that fires enabled Cron (scheduled) triggers. Without
+#     it a schedule created in Studio would never fire.
+#   - Approvals API (http://localhost:5299, the address the Runner's ApprovalsHitlBaseAddress defaults
+#     to): an approval.human node calls it to create its task; without it such a run fails at that node.
+# These have no HTTP port to probe or free, so "stop the stale one" works on the recorded window's
+# whole process tree instead (Stop-ProcessTree) - never by process name, so another developer-started
+# dotnet process is never touched.
+#
+# NOT started, deliberately: the Credential Broker (needs Vault, i.e. Docker via scripts/dev-up.ps1,
+# which this machine does not have running). Runs whose nodes need a credential will fail at that
+# node with a credential error; runs made of other node types are unaffected.
 
 [CmdletBinding()]
 param(
@@ -56,7 +73,10 @@ param(
     [switch]$SkipBuild,
 
     [int]$GatewayPort = 5000,
-    [int]$RegistryPort = 5130
+    [int]$RegistryPort = 5130,
+    # Where the Runner's approval.human node expects the Approvals API (AgentRunner.Worker's
+    # ApprovalsHitlBaseAddress default) - keep in step with that setting if you change it.
+    [int]$ApprovalsPort = 5299
 )
 
 $ErrorActionPreference = "Stop"
@@ -78,7 +98,7 @@ function Close-TrackedWindows {
     $tracked = Get-Content $windowStateFile -Raw | ConvertFrom-Json
     # Only these three properties are window PIDs - ConsolePort (read separately, by the Console
     # port-cleanup step below) is not a process id and must not be passed to Stop-Process.
-    foreach ($label in @('Gateway', 'Registry', 'Console')) {
+    foreach ($label in @('Gateway', 'Registry', 'Console', 'Runner', 'RegistryWorker', 'Approvals')) {
         $windowPid = $tracked.$label
         if (-not $windowPid) {
             continue
@@ -86,9 +106,22 @@ function Close-TrackedWindows {
         $proc = Get-Process -Id $windowPid -ErrorAction SilentlyContinue
         if ($proc) {
             Write-Host "    Closing previous $label terminal window (PID $windowPid)" -ForegroundColor Yellow
-            Stop-Process -Id $windowPid -Force -ErrorAction SilentlyContinue
+            # Workers have no port for Stop-ProcessOnPort to find, so end the window's whole
+            # process tree (the `dotnet run` host and its child) - see this file's header.
+            Stop-ProcessTree -RootPid $windowPid
         }
     }
+}
+
+# Kills a process and every descendant, children first. Uses the parent-pid relationship from WMI,
+# so it only ever touches processes this script's own recorded window started.
+function Stop-ProcessTree {
+    param([int]$RootPid)
+    $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $RootPid" -ErrorAction SilentlyContinue
+    foreach ($child in $children) {
+        Stop-ProcessTree -RootPid $child.ProcessId
+    }
+    Stop-Process -Id $RootPid -Force -ErrorAction SilentlyContinue
 }
 
 function Test-SqlInstanceReachable {
@@ -186,6 +219,8 @@ Stop-ProcessOnPort -Port $RegistryPort -Label "Registry"
 if ($previousState -and $previousState.ConsolePort) {
     Stop-ProcessOnPort -Port $previousState.ConsolePort -Label "Console"
 }
+Stop-ProcessOnPort -Port $ApprovalsPort -Label "Approvals API"
+# (The Runner and Registry workers have no port; Close-TrackedWindows above already ended their trees.)
 
 if (-not $SkipBuild) {
     Write-Step "Building the solution"
@@ -221,9 +256,32 @@ $consoleWindow = Start-Process powershell -ArgumentList @(
     "cd '$repoRoot\frontend\console'; npm run dev"
 ) -WindowStyle Normal -PassThru
 
-Write-Step "Waiting for all three to come up"
+Write-Step "Starting the Approvals API (http://localhost:$ApprovalsPort)"
+$approvalsWindow = Start-Process powershell -ArgumentList @(
+    '-NoExit', '-Command',
+    "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.ApprovalsHitl.Api/AgentPlatform.ApprovalsHitl.Api.csproj --urls http://localhost:$ApprovalsPort --no-build"
+) -WindowStyle Normal -PassThru
+
+Write-Step "Starting the Agent Runner Worker (executes dispatched runs; no HTTP port)"
+# ServedEnvironment defaults to Dev, matching the Gateway's Gateway:Environment - both must agree or
+# a run is queued for an environment the worker will not serve.
+$runnerWindow = Start-Process powershell -ArgumentList @(
+    '-NoExit', '-Command',
+    "cd '$repoRoot'; `$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj --no-build"
+) -WindowStyle Normal -PassThru
+
+Write-Step "Starting the Workflow Registry Worker (fires scheduled triggers; no HTTP port)"
+$registryWorkerWindow = Start-Process powershell -ArgumentList @(
+    '-NoExit', '-Command',
+    "cd '$repoRoot'; `$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.WorkflowRegistry.Worker/AgentPlatform.WorkflowRegistry.Worker.csproj --no-build"
+) -WindowStyle Normal -PassThru
+
+Write-Step "Waiting for the HTTP services to come up"
 Wait-ForHttp -Url "http://localhost:$GatewayPort/health" -Label "Gateway" | Out-Null
 Wait-ForHttp -Url "http://localhost:$RegistryPort/health" -Label "Registry" | Out-Null
+# Any HTTP answer (even 404) proves the Approvals API is listening; it has no /health route.
+Wait-ForHttp -Url "http://localhost:$ApprovalsPort/" -Label "Approvals API" | Out-Null
+Write-Host "    Runner Worker and Registry Worker have no port to probe - check their own windows for 'Application started'." -ForegroundColor Yellow
 $consolePort = Wait-ForConsole
 
 # Record this run's window PIDs (and the Console's actual port, which is only known now) so the
@@ -233,13 +291,18 @@ $consolePort = Wait-ForConsole
     Gateway     = $gatewayWindow.Id
     Registry    = $registryWindow.Id
     Console     = $consoleWindow.Id
+    Runner         = $runnerWindow.Id
+    RegistryWorker = $registryWorkerWindow.Id
+    Approvals      = $approvalsWindow.Id
     ConsolePort = $consolePort
 } | ConvertTo-Json | Set-Content -Path $windowStateFile -Encoding utf8
 
 Write-Host ""
-Write-Host "Done. Three windows are now running:" -ForegroundColor Green
+Write-Host "Done. Six windows are now running:" -ForegroundColor Green
 Write-Host "  Gateway  : http://localhost:$GatewayPort"
 Write-Host "  Registry : http://localhost:$RegistryPort"
+Write-Host "  Approvals: http://localhost:$ApprovalsPort"
+Write-Host "  Runner Worker + Registry Worker: background windows (no port)"
 if ($consolePort) {
     Write-Host "  Console  : http://localhost:$consolePort"
 } else {
@@ -247,5 +310,5 @@ if ($consolePort) {
 }
 Write-Host ""
 Write-Host "Re-run this script (.\scripts\dev-services-up.ps1) any time after making a change -" -ForegroundColor Yellow
-Write-Host "it closes these three windows and frees their ports first, so you're always looking at" -ForegroundColor Yellow
+Write-Host "it closes these windows (and their process trees) and frees their ports first, so you're always looking at" -ForegroundColor Yellow
 Write-Host "fresh windows running your latest code, never a pile of stale ones." -ForegroundColor Yellow

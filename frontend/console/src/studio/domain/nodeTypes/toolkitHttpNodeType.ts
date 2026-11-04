@@ -31,8 +31,8 @@ export const TOOLKIT_HTTP_TYPE_ID = 'toolkit.http';
  */
 export function buildToolkitHttpNodeType(catalogConnectorTypes: readonly string[]): INodeTypeDefinition {
   const schema: JsonSchema = {
-    Url: { type: 'string', title: 'URL', required: true, role: 'input', description: 'Absolute target URL, checked against the outbound allowlist by the real connector.' },
-    Body: { type: 'string', title: 'Request body (optional)', role: 'input' },
+    Url: { type: 'string', title: 'URL', required: true, role: 'input', bindable: true, description: 'Absolute target URL, checked against the outbound allowlist by the real connector.' },
+    Body: { type: 'string', title: 'Request body (optional)', role: 'input', bindable: true },
     Method: { type: 'enum', title: 'HTTP Method', default: 'GET', role: 'config', enumValues: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
     ConnectorType: {
       type: 'enum',
@@ -42,14 +42,15 @@ export function buildToolkitHttpNodeType(catalogConnectorTypes: readonly string[
       enumValues: catalogConnectorTypes,
       description: 'Which real Agent Toolkit connector handles this call - populated from the real connector catalog.',
     },
-    ScopeName: { type: 'string', title: 'Credential scope', default: 'invoke', role: 'config' },
+    ScopeName: { type: 'string', title: 'Credential scope', default: 'invoke', role: 'config', credentialScope: true, description: 'Which credential scope the Credential Broker checks out for this call. Pick a Credential asset to fill this in; the secret itself is never visible here or in any value.' },
     ...RETRY_POLICY_SCHEMA,
   };
 
   /** What a toolkit.http node produces when it runs - authoring-time documentation only, see getOutputSchema's own doc comment on INodeTypeDefinition. */
   const outputSchema: JsonSchema = {
-    StatusCode: { type: 'number', title: 'Status code', role: 'output' },
-    Body: { type: 'string', title: 'Response body', role: 'output' },
+    // Exact runtime names (HttpApiConnector emits {statusCode, body}); body is JSON text, so deeper paths like body.rate also work.
+    statusCode: { type: 'number', title: 'Status code', role: 'output' },
+    body: { type: 'string', title: 'Response body', role: 'output' },
   };
 
   return {

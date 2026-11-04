@@ -96,6 +96,7 @@ public sealed class WorkerProcessHandle : IAsyncDisposable
         {
             $"\"{WorkerDllPath}\"",
             $"--DurableTask:TaskHubName={_taskHubName}",
+            $"--DurableTask:SchemaName={SqlTestSupport.DtfSchemaFor(_taskHubName)}",
             $"--DurableTask:WorkItemLockTimeoutSeconds={_workItemLockTimeoutSeconds}",
             $"--CredentialBrokerBaseAddress={_credentialBrokerBaseAddress}",
             $"--ApprovalsHitlBaseAddress={_approvalsHitlBaseAddress}",
@@ -190,6 +191,7 @@ public sealed class WorkerProcessHandle : IAsyncDisposable
         }
 
         _process?.Dispose();
-        return ValueTask.CompletedTask;
+        // Drop this test's private queue schema now the only worker on it is gone.
+        return new ValueTask(SqlTestSupport.DropDtfSchemaAsync(SqlTestSupport.DtfSchemaFor(_taskHubName)));
     }
 }

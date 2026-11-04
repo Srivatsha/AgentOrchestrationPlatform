@@ -45,7 +45,10 @@ public sealed class SessionIntegrationTests : IClassFixture<SessionIntegrationTe
                     ["ConnectionStrings:Gateway"] = TestSupport.ConnectionString,
                     ["ConnectionStrings:WorkflowRegistry"] = TestSupport.ConnectionString,
                     ["DurableTask:TaskHubName"] = "AgentPlatformGatewaySessionTests",
-                    ["DurableTask:SchemaName"] = "dt",
+                    // Private DTF schema, NOT the shared "dt": the SQL provider does not isolate by task hub
+                    // name, so Pending instances these tests dispatch on "dt" were being picked up (and
+                    // failed) by any Agent Runner worker on the same database, e.g. the dev stack's.
+                    ["DurableTask:SchemaName"] = TestSupport.DtfSchemaName,
                     ["Gateway:Environment"] = "Dev"
                 });
             });

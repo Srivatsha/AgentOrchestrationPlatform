@@ -74,6 +74,7 @@
 
 using System.Text;
 using System.Text.Json;
+using AgentPlatform.AgentRunner.Application.Bindings;
 using AgentPlatform.AgentRunner.Application.Interfaces;
 using AgentPlatform.AgentRunner.Application.Models;
 using AgentPlatform.AgentRunner.Application.Services;
@@ -93,6 +94,9 @@ public sealed partial class WorkflowOrchestration
 
     /// <summary>Most branches one fork may fan out to.</summary>
     public const int MaxForkBranches = 20;
+
+    /// <summary>Most inline steps one run reports. A for-each around a transform could otherwise grow the recorded output by thousands of rows.</summary>
+    public const int MaxInlineSteps = 200;
 
     /// <summary>
     /// Node types that never take a retry/timeout policy: a decision is a pure local evaluation, a
@@ -121,6 +125,29 @@ public sealed partial class WorkflowOrchestration
 
         /// <summary>External-event names currently being awaited by some walker of this run - used to refuse a second concurrent wait on the same name.</summary>
         public HashSet<string> ActiveExternalWaits { get; } = new();
+
+        /// <summary>
+        /// Node ids some bindable property references (computed once from the graph). Only these
+        /// outputs are retained, which bounds state: a graph with no bindings retains nothing.
+        /// </summary>
+        public IReadOnlySet<string> ReferencedNodeIds { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Retained outputs by node id, last write wins (so a node re-run in a loop exposes its most
+        /// recent output). SHARED by fork branches: DTF runs the orchestration on one logical thread, so
+        /// there is no race, and a branch can read anything already finished before the fork. Reading a
+        /// sibling branch's node is the author's mistake; the Studio validator rejects it (reachability).
+        /// </summary>
+        public Dictionary<string, RetainedOutput> NodeOutputs { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Assets looked up once at run start (see ResolveAssetsActivity); empty when the graph binds none.</summary>
+        public IReadOnlyDictionary<string, AssetBindingValue> Assets { get; set; } = new Dictionary<string, AssetBindingValue>();
+
+        /// <summary>Steps with no activity record, reported in the run's output (see <see cref="WorkflowRunOutput"/>). In-memory only, so collecting them issues no DTF command and cannot disturb replay.</summary>
+        public List<InlineNodeStep> InlineSteps { get; } = new();
+
+        /// <summary>The binding scope for a node executing under <paramref name="loop"/>.</summary>
+        public BindingScope ScopeFor(LoopFrame? loop) => new(InputPayloadJson, NodeOutputs, Assets, loop);
     }
 
     /// <summary>A mutable node-execution counter feeding the interpreter's run-away ceiling. One per walk (top level / each loop iteration); fork branches share their parent's.</summary>
@@ -130,7 +157,7 @@ public sealed partial class WorkflowOrchestration
     }
 
     /// <summary>Where a walker must stop BEFORE executing a node, so its caller can take over.</summary>
-    private sealed record WalkStops(bool StopAtJoin, IReadOnlySet<string> LoopNodeIds)
+    private sealed record WalkStops(bool StopAtJoin, IReadOnlySet<string> LoopNodeIds, LoopFrame? Loop = null)
     {
         public static WalkStops TopLevel { get; } = new(false, new HashSet<string>());
 
@@ -185,6 +212,7 @@ public sealed partial class WorkflowOrchestration
 
             budget.Count++;
             run.VisitCounts[node.NodeId] = run.VisitCounts.TryGetValue(node.NodeId, out var priorVisits) ? priorVisits + 1 : 1;
+            var startedAt = run.Context.CurrentUtcDateTime;
 
             var handled = node.NodeType switch
             {
@@ -193,10 +221,17 @@ public sealed partial class WorkflowOrchestration
                 ControlNodeTypes.Join => new NodeStepResult(NodeResult.Failed(node.NodeId, NodeErrorCategory.Validation, $"Join node '{node.NodeId}' was reached without a fork that owns it.")),
                 ControlNodeTypes.ForEach => await ExecuteForEachAsync(run, node, previousOutputPayloadJson, stops, budget).ConfigureAwait(true),
                 ControlNodeTypes.SubWorkflow => await ExecuteSubWorkflowAsync(run, node, previousOutputPayloadJson).ConfigureAwait(true),
-                _ => new NodeStepResult(await ExecutePlainNodeAsync(run, node, previousOutputPayloadJson).ConfigureAwait(true))
+                ControlNodeTypes.Transform => ExecuteTransform(run, node, previousOutputPayloadJson, stops.Loop),
+                _ => new NodeStepResult(await ExecutePlainNodeAsync(run, node, previousOutputPayloadJson, stops.Loop).ConfigureAwait(true))
             };
 
             var result = handled.Result;
+            RetainOutput(run, result);
+            if (node.NodeType is ControlNodeTypes.Wait or ControlNodeTypes.Fork or ControlNodeTypes.Join or ControlNodeTypes.ForEach or ControlNodeTypes.SubWorkflow or ControlNodeTypes.Transform)
+            {
+                RecordInlineStep(run, node, result, startedAt);
+            }
+
             lastResult = result;
             previousOutputPayloadJson = result.OutputPayloadJson;
 
@@ -207,25 +242,107 @@ public sealed partial class WorkflowOrchestration
         return new WalkEnd(null, lastResult, previousOutputPayloadJson);
     }
 
+    /// <summary>Records a step that leaves no activity in engine history, so its result and failure reason stay visible.</summary>
+    private static void RecordInlineStep(RunScope run, GraphNode node, NodeResult result, DateTime startedAt)
+    {
+        if (run.InlineSteps.Count >= MaxInlineSteps)
+        {
+            return;
+        }
+
+        var succeeded = result.GetRoutingOutcome() == NodeOutcome.Succeeded;
+        run.InlineSteps.Add(new InlineNodeStep(
+            node.NodeId,
+            node.NodeType,
+            run.VisitCounts[node.NodeId],
+            succeeded,
+            startedAt,
+            run.Context.CurrentUtcDateTime,
+            result.OutputSummary,
+            succeeded ? null : result.ErrorCategory?.ToString(),
+            result.ErrorMessage));
+    }
+
+    /// <summary>Fails a plain node before its activity is scheduled, keeping the reason visible (see <see cref="RecordInlineStep"/>).</summary>
+    private static NodeResult FailWithoutActivity(RunScope run, GraphNode node, string message)
+    {
+        var failed = NodeResult.Failed(node.NodeId, NodeErrorCategory.Validation, message);
+        RecordInlineStep(run, node, failed, run.Context.CurrentUtcDateTime);
+        return failed;
+    }
+
     // ------------------------------------------------------------------ plain nodes (+ retry/timeout)
 
-    private NodeContext BuildNodeContext(RunScope run, GraphNode node, string? previousOutputPayloadJson) => new(
+    private NodeContext BuildNodeContext(RunScope run, GraphNode node, string? previousOutputPayloadJson, IReadOnlyDictionary<string, string>? properties = null) => new(
         RunId: run.RunId,
         TenantId: run.TenantId,
         NodeId: node.NodeId,
         NodeType: node.NodeType,
-        Properties: node.Properties,
+        Properties: properties ?? node.Properties,
         NodeVisitCount: run.VisitCounts[node.NodeId],
         PreviousOutputPayloadJson: previousOutputPayloadJson,
         ExternalEventPayloadJson: null);
+
+    // ------------------------------------------------------------------ data flow (bindings)
+    //
+    // DATA FLOW CONTRACT (the runner half of the Studio's binding syntax; grammar in
+    // Application/Bindings/BindingTemplate.cs):
+    //   * Input-role properties of toolkit.http / notify.webhook / harness.turn / decision may hold
+    //     {{input.x}}, {{nodes.<id>.output.x}}, {{assets.Name}}, {{item.x}}, {{index}}, {{count}}.
+    //   * Resolution happens HERE, in the orchestrator, immediately before the node's activity is
+    //     scheduled, so the activity (and DTF history) sees the final values. It is pure: node outputs
+    //     come from results DTF already recorded, assets from ResolveAssetsActivity's recorded result.
+    //   * Node outputs are retained ONLY for nodes some binding names (see RunScope.ReferencedNodeIds).
+    //   * Scoping: fork branches share the run's output table (reads of finished nodes work, last
+    //     write wins); for-each exposes item/index/count to every node in the body, innermost loop wins,
+    //     and a fork inside a body inherits them. A sub-workflow is its own run with its own scope: it
+    //     sees its own input, not the parent's node outputs.
+    //   * A binding that does not resolve FAILS the node (Validation category, so never retried) with a
+    //     message naming the property and the reference. The node's activity is not scheduled.
+    //   * Credential assets are never resolvable (see BindingResolver); resolved values are never logged.
+
+    /// <summary>Remembers a node's output if some binding references that node.</summary>
+    private static void RetainOutput(RunScope run, NodeResult result)
+    {
+        if (run.ReferencedNodeIds.Contains(result.NodeId) && result.Status != NodeExecutionStatus.AwaitingExternalEvent)
+        {
+            run.NodeOutputs[result.NodeId] = BindingResolver.Retain(result.OutputPayloadJson);
+        }
+    }
+
+    /// <summary>
+    /// Executes a transform.set node inline: pure computation over orchestrator state, so it issues no
+    /// DTF command at all (and therefore cannot disturb replay of any other node).
+    /// </summary>
+    private static NodeStepResult ExecuteTransform(RunScope run, GraphNode node, string? previousOutputPayloadJson, LoopFrame? loop)
+    {
+        if (!NodeBindings.TryExecuteTransform(node.Properties, previousOutputPayloadJson, run.ScopeFor(loop), out var outputJson, out var fieldCount, out var error))
+        {
+            return new NodeStepResult(NodeResult.Failed(node.NodeId, NodeErrorCategory.Validation, $"Transform '{node.NodeId}': {error}"));
+        }
+
+        // The summary deliberately states only a count: resolved values may be sensitive and summaries are surfaced in run history.
+        return new NodeStepResult(NodeResult.Succeeded(node.NodeId, outputJson, $"Transform '{node.NodeId}' set {fieldCount} field(s)."));
+    }
 
     /// <summary>
     /// Executes an ordinary node as an activity, applying its retry/timeout policy when it has one
     /// and handling the generic AwaitingExternalEvent suspension (see WorkflowOrchestration.cs's header).
     /// </summary>
-    private async Task<NodeResult> ExecutePlainNodeAsync(RunScope run, GraphNode node, string? previousOutputPayloadJson)
+    private async Task<NodeResult> ExecutePlainNodeAsync(RunScope run, GraphNode node, string? previousOutputPayloadJson, LoopFrame? loop)
     {
-        var nodeContext = BuildNodeContext(run, node, previousOutputPayloadJson);
+        var properties = node.Properties;
+        if (NodeBindings.BindableKeys(node.NodeType).Any(k => node.Properties.TryGetValue(k, out var v) && BindingTemplate.ContainsBinding(v)))
+        {
+            if (!NodeBindings.TryResolveForNode(node.NodeType, node.Properties, run.ScopeFor(loop), out properties, out var overridePrevious, out var bindingError))
+            {
+                return FailWithoutActivity(run, node, $"Node '{node.NodeId}' could not resolve its data bindings. {bindingError}");
+            }
+
+            previousOutputPayloadJson = overridePrevious ?? previousOutputPayloadJson;
+        }
+
+        var nodeContext = BuildNodeContext(run, node, previousOutputPayloadJson, properties);
 
         if (!NoPolicyNodeTypes.Contains(node.NodeType))
         {
@@ -236,7 +353,7 @@ public sealed partial class WorkflowOrchestration
             }
             catch (InvalidOperationException ex)
             {
-                return NodeResult.Failed(node.NodeId, NodeErrorCategory.Validation, ex.Message);
+                return FailWithoutActivity(run, node, ex.Message);
             }
 
             if (policy.IsActive)
@@ -381,7 +498,7 @@ public sealed partial class WorkflowOrchestration
                 FailureRoute(run, fork.NodeId, branchEdgeIds, budget));
         }
 
-        var branchStops = new WalkStops(true, stops.LoopNodeIds);
+        var branchStops = new WalkStops(true, stops.LoopNodeIds, stops.Loop);
         var forkSeed = NodeResult.Succeeded(fork.NodeId, previousOutputPayloadJson, outputSummary: null);
 
         // ToList() forces every branch to START now, in edge order, before the first await - that
@@ -551,13 +668,14 @@ public sealed partial class WorkflowOrchestration
             return Fail(NodeErrorCategory.Validation, $"For-each '{node.NodeId}' collection has {items.Count} items, above its MaxItems cap of {options.MaxItems}. Raise MaxItems (ceiling {ForEachNodeOptions.MaxItemsCeiling}) or narrow the collection.");
         }
 
-        var bodyStops = new WalkStops(true, new HashSet<string>(stops.LoopNodeIds) { node.NodeId });
         var bodyEntry = run.Graph.GetNode(bodyEdge.ToNodeId);
         var iterationOutputs = new List<string?>(items.Count);
 
         for (var index = 0; index < items.Count; index++)
         {
             var itemPayload = CollectionPathReader.BuildItemPayload(items[index], index, items.Count);
+            // Per-iteration stops so {{item}}/{{index}}/{{count}} in the body refer to THIS element.
+            var bodyStops = new WalkStops(true, new HashSet<string>(stops.LoopNodeIds) { node.NodeId }, new LoopFrame(items[index], index, items.Count));
             var iterationSeed = NodeResult.Succeeded(node.NodeId, itemPayload, outputSummary: null);
 
             var end = await WalkAsync(run, GraphWalkStep.ForNode(bodyEntry), iterationSeed, itemPayload, bodyStops, new IterationBudget()).ConfigureAwait(true);

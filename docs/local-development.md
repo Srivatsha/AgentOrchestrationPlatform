@@ -73,14 +73,14 @@ who runs this with Docker Desktop actually running should see it complete
 without further changes; if it doesn't, that's a real gap in this chunk to
 report back, not an expected outcome.
 
-## Starting the application services (Gateway, Registry, Console UI)
+## Starting the application services (Gateway, Registry, Console UI, and the services that make runs work)
 
 `dev-up` only brings up infra (SQL Server/Vault) plus schema migrations - it
 deliberately stops short of starting any application process. For day-to-day
 validation of Web API Gateway / Workflow Registry / Console (Studio UI)
 changes, use its sibling script instead, and re-run it after every change
-you want to see live - it stops any stale instance on those ports first, so
-you're never validating against old code:
+you want to see live - it stops any stale instance first, so you're never
+validating against old code:
 
 ```powershell
 # Windows
@@ -92,11 +92,53 @@ you're never validating against old code:
 ./scripts/dev-services-up.sh
 ```
 
-This builds the solution once, then starts the Gateway (`http://localhost:5000`),
-the Workflow Registry API (`http://localhost:5130`), and the Console dev
-server, polling each until it actually answers before printing a summary.
-Pass `-SkipBuild` (PowerShell) / `SKIP_BUILD=true` (Bash) to restart without
-rebuilding. See either script's own header comment for the full detail.
+This builds the solution once, then starts six things, each in its own
+window (PowerShell) or log file under `scripts/.logs/` (Bash):
+
+| Service | Where | Why it must run |
+| --- | --- | --- |
+| Web API Gateway | `http://localhost:5000` | Studio's API; starts and reads runs |
+| Workflow Registry API | `http://localhost:5130` | Workflows, versions, promotion, triggers |
+| Console (Studio UI) | Vite, `5173` or the next free port | The UI |
+| **Agent Runner Worker** | no port | Executes dispatched runs. Without it a run sits `Queued` forever |
+| **Workflow Registry Worker** | no port | Fires scheduled (cron) triggers every ~15 s. Without it a schedule never fires |
+| **Approvals API** | `http://localhost:5299` | Where an `approval.human` node creates its task (the Runner's `ApprovalsHitlBaseAddress` default) |
+
+The workers have no HTTP port, so the script stops them by their recorded
+window's process tree (PowerShell) or recorded PID (Bash) - never by process
+name - and the script reports that it cannot probe them; look for
+"Application started" in their own windows/logs. Pass `-SkipBuild`
+(PowerShell) / `SKIP_BUILD=true` (Bash) to restart without rebuilding.
+
+### What a Studio run needs, and what still cannot run
+
+- The Gateway and the Runner must agree on the environment: the Gateway's
+  `Gateway:Environment` and the Runner's `DurableTask:ServedEnvironment`
+  both default to `Dev`. **Run** in Studio executes the version promoted to
+  `Dev` (Promote a saved version first); it never runs the canvas draft.
+- Scheduled and webhook triggers start the same promoted `Dev` version. The
+  Registry Worker signs a short-lived token with the shared `Jwt` key
+  (`appsettings.Development.json` in the Gateway, Registry API and Registry
+  Worker must carry the same `Jwt:SigningKeyBase64`) and calls the Gateway's
+  `POST /api/v1/runs` with the workflow's owning tenant.
+- **Not started: the Credential Broker.** It needs Vault, i.e. Docker via
+  `scripts/dev-up.ps1`, which is not part of this script. A run containing a
+  node that needs a credential (for example a Toolkit HTTP action) fails at
+  that node with a credential error; runs made of other nodes (terminal,
+  decision, transform, wait, fork/join, ...) are unaffected.
+- A human can be shown a pending approval in Studio, but resolving it
+  through the Gateway is still the placeholder `UnavailableApprovalTaskService`
+  (see that file's header), so an `approval.human` run waits until its SLA
+  logic or a direct Approvals API call resolves it.
+
+### Test isolation from the dev worker
+
+The Durable Task SQL provider does not isolate by task hub name: every
+instance on schema `dt` shares one queue. The Agent Runner and Gateway test
+suites therefore use private schemas (`dtt<hash>` per replay test,
+`dtgwtests` for Gateway tests, a `cf...` schema per control-flow host) so a
+running dev worker never consumes test instances and tests never consume your
+runs. The production default schema (`dt`) is unchanged.
 
 ## Running the walking skeleton after `dev-up`
 

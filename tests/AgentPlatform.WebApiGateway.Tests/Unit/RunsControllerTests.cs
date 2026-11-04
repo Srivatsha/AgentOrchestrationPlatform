@@ -26,7 +26,7 @@ public sealed class RunsControllerTests
     /// <param name="reader">The fake <see cref="IWorkflowRunReader"/> to inject, used only by <see cref="RunsController.ListRuns"/> - defaults to a fresh empty fake for tests that don't exercise it.</param>
     private static RunsController BuildController(FakeWorkflowRunService service, FakeTenantContextAccessor accessor, FakeWorkflowRunReader? reader = null)
     {
-        var controller = new RunsController(service, new StartRunHttpRequestValidator(), reader ?? new FakeWorkflowRunReader());
+        var controller = new RunsController(service, new StartRunHttpRequestValidator(), reader ?? new FakeWorkflowRunReader(), new FakeRunTimelineService());
         controller.ControllerContext = ControllerTestHelpers.BuildContext(accessor);
         return controller;
     }

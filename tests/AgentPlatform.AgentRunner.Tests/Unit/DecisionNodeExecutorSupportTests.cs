@@ -40,6 +40,35 @@ public sealed class DecisionNodeExecutorSupportTests
         Assert.Equal(expected, result);
     }
 
+    /// <summary>Every operator Studio's decision node offers evaluates, including at the boundary. The operator names are parsed from authored text, so they are written out here rather than taken from the enum.</summary>
+    [Theory]
+    [InlineData("NotEquals", 7, true)]
+    [InlineData("NotEquals", 5, false)]
+    [InlineData("GreaterThan", 7, true)]
+    [InlineData("GreaterThan", 5, false)]
+    [InlineData("GreaterThanOrEqual", 5, true)]
+    [InlineData("GreaterThanOrEqual", 4, false)]
+    [InlineData("LessThan", 4, true)]
+    [InlineData("LessThan", 5, false)]
+    [InlineData("LessThanOrEqual", 5, true)]
+    [InlineData("LessThanOrEqual", 7, false)]
+    public void Evaluate_EveryStudioOperator_ComparesAgainstFive(string operatorName, int value, bool expected)
+    {
+        var comparison = Enum.Parse<DecisionComparisonOperator>(operatorName);
+
+        Assert.Equal(expected, DecisionNodeExecutorSupport.Evaluate($"{{\"v\":{value}}}", "v", comparison, "5"));
+    }
+
+    /// <summary>A non-numeric expected value is an authoring mistake, reported as one rather than as a bare format error.</summary>
+    [Fact]
+    public void Evaluate_OrderingWithNonNumericExpectedValue_NamesTheMistake()
+    {
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => DecisionNodeExecutorSupport.Evaluate("{\"v\":1}", "v", DecisionComparisonOperator.LessThan, "soon"));
+
+        Assert.Contains("'soon'", ex.Message);
+    }
+
     /// <summary>A decision node with nothing upstream to evaluate is a graph-authoring error, surfaced loudly rather than defaulting to a branch.</summary>
     [Fact]
     public void Evaluate_NullPreviousOutput_Throws()

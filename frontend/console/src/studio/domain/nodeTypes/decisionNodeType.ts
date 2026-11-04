@@ -15,7 +15,14 @@ import { validateAgainstSchema } from './schemaValidation';
 export const DECISION_TYPE_ID = 'decision';
 
 const schema: JsonSchema = {
-  Field: { type: 'string', title: 'Field', required: true, role: 'input', description: 'The output field this decision inspects.' },
+  Field: {
+    type: 'string',
+    title: 'Field',
+    required: true,
+    role: 'input',
+    bindable: true,
+    description: "The field of the previous node's output to test, e.g. score - or pick a value from any earlier node with a binding such as {{nodes.score.output.n}} (it must be the only thing in the field).",
+  },
   Operator: {
     type: 'enum',
     title: 'Operator',

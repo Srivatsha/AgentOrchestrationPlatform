@@ -1,0 +1,38 @@
+// File: IRunTimelineService.cs
+// The ports behind GET /api/v1/runs/{runId}/timeline. Split three ways (ISP / DIP) so the
+// interpretation logic - the part worth testing - depends on no SDK:
+//   IRunTraceSource        raw engine facts (Durable Task history + terminal output)
+//   IRunApprovalWaitReader the pending human approval for a run, if any
+//   IRunTimelineService    composes them with the run reader into a RunTimeline
+
+using AgentPlatform.WebApiGateway.Application.Models;
+using AgentPlatform.WebApiGateway.Domain.ValueObjects;
+
+namespace AgentPlatform.WebApiGateway.Application.Interfaces;
+
+/// <summary>Raw facts about a run from the execution engine.</summary>
+/// <param name="HistoryJson">The orchestration's history events as a JSON array, or null if the engine has none (not started yet).</param>
+/// <param name="FailureOutput">For an orchestration that crashed (as opposed to a workflow that ran and failed), the engine's failure text.</param>
+public sealed record RunTrace(string? HistoryJson, string? FailureOutput, DateTime? EngineStartedAt = null, DateTime? EngineCompletedAt = null);
+
+/// <summary>Reads engine-level facts for a run. Callers must have tenant-checked the run first.</summary>
+public interface IRunTraceSource
+{
+    /// <summary>Reads the run's history, or an empty trace if the engine has no record of it yet.</summary>
+    Task<RunTrace> GetTraceAsync(RunId runId, CancellationToken cancellationToken = default);
+}
+
+/// <summary>Reads the human approval a run is currently waiting on.</summary>
+public interface IRunApprovalWaitReader
+{
+    /// <summary>Returns the run's oldest pending approval within the tenant, or null.</summary>
+    Task<RunApprovalWait?> GetPendingAsync(RunId runId, TenantId tenantId, CancellationToken cancellationToken = default);
+}
+
+/// <summary>Builds the live run view's read model.</summary>
+public interface IRunTimelineService
+{
+    /// <summary>Builds a run's timeline, tenant-scoped.</summary>
+    /// <exception cref="Domain.Exceptions.RunNotFoundException">No such run for this tenant (identical for another tenant's run).</exception>
+    Task<RunTimeline> GetTimelineAsync(RunId runId, TenantId tenantId, CancellationToken cancellationToken = default);
+}

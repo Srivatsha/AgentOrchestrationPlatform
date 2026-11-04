@@ -24,8 +24,8 @@ const schema: JsonSchema = {
     role: 'input',
     description: 'https URL of the receiver. Checked against the Toolkit outbound allowlist when the node runs.',
   },
-  Message: { type: 'string', title: 'Message', required: true, role: 'input', description: 'The notification text, sent as the "text" field.' },
-  Title: { type: 'string', title: 'Title (optional)', role: 'input' },
+  Message: { type: 'string', title: 'Message', required: true, role: 'input', bindable: true, description: 'The notification text, sent as the "text" field. Supports bindings such as {{nodes.fetch.output.statusCode}}.' },
+  Title: { type: 'string', title: 'Title (optional)', role: 'input', bindable: true },
   ...RETRY_POLICY_SCHEMA,
 };
 

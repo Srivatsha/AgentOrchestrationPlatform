@@ -60,7 +60,8 @@ public sealed class InProcessDtfHost : IAsyncDisposable
 
     /// <summary>Builds, schema-initialises and starts a host with <paramref name="executors"/> as its leaf node executors (plus the real terminal and decision executors).</summary>
     /// <param name="executors">Test leaf executors to register alongside the real terminal/decision ones.</param>
-    public static async Task<InProcessDtfHost> StartAsync(IEnumerable<INodeExecutor> executors)
+    /// <param name="assetSource">Optional asset lookup for {{assets.*}} bindings; defaults to the real SQL-backed source over the test database.</param>
+    public static async Task<InProcessDtfHost> StartAsync(IEnumerable<INodeExecutor> executors, IAssetValueSource? assetSource = null)
     {
         var schema = "cf" + Guid.NewGuid().ToString("N")[..10];
         var service = new SqlOrchestrationService(new SqlOrchestrationServiceSettings(SqlTestSupport.ConnectionString, schema, schema));
@@ -87,7 +88,10 @@ public sealed class InProcessDtfHost : IAsyncDisposable
         {
             new LoadGraphActivity(graphSource, NullLogger<LoadGraphActivity>.Instance),
             new NodeExecutionActivity(registry, NullLogger<NodeExecutionActivity>.Instance),
-            new ResolveSubWorkflowActivity(resolver, NullLogger<ResolveSubWorkflowActivity>.Instance)
+            new ResolveSubWorkflowActivity(resolver, NullLogger<ResolveSubWorkflowActivity>.Instance),
+            new ResolveAssetsActivity(
+                assetSource ?? new SqlAssetValueSource(SqlTestSupport.ConnectionString, NullLogger<SqlAssetValueSource>.Instance),
+                NullLogger<ResolveAssetsActivity>.Instance)
         });
         await worker.StartAsync().ConfigureAwait(false);
 
@@ -125,6 +129,21 @@ public sealed class InProcessDtfHost : IAsyncDisposable
         }
 
         return new RunOutcome(state.OrchestrationStatus, output, DateTime.UtcNow - started, state.Output);
+    }
+
+    /// <summary>
+    /// Reads the run's raw DTF history exactly as the Gateway's timeline endpoint does
+    /// (<c>TaskHubClient.GetOrchestrationHistoryAsync</c>) - used to capture a real history sample
+    /// for the Gateway's parser tests and to prove the format that parser relies on.
+    /// </summary>
+    /// <param name="runId">The run / DTF instance id.</param>
+    public async Task<string> GetHistoryJsonAsync(Guid runId)
+    {
+        // History is keyed by execution id too; the caller only knows the instance id, so read the
+        // latest execution's id from the instance state first (what the Gateway does as well).
+        var state = await _client.GetOrchestrationStateAsync(runId.ToString()).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"No DTF state for run {runId}.");
+        return await _client.GetOrchestrationHistoryAsync(state.OrchestrationInstance).ConfigureAwait(false);
     }
 
     /// <inheritdoc />

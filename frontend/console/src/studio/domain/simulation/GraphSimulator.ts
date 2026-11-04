@@ -25,6 +25,7 @@ import { PARALLEL_JOIN_TYPE_ID } from '../nodeTypes/parallelJoinNodeType';
 import type { NodeTypeRegistry } from '../nodeTypes/registry';
 import { SUB_WORKFLOW_TYPE_ID } from '../nodeTypes/subWorkflowNodeType';
 import { WAIT_TIMER_TYPE_ID } from '../nodeTypes/waitTimerNodeType';
+import { simulateBindings } from '../dataMapping/mockBindings';
 import { getDeclaredIterationCap, type GraphEdge, type GraphNode, type WorkflowGraph } from '../types';
 import { findCycles, type CycleComponent } from '../validation/cycles';
 import type { IGraphSimulator, SimulationResult, SimulationStep } from './IGraphSimulator';
@@ -112,7 +113,16 @@ export class GraphSimulator implements IGraphSimulator {
   /** Records one executed node and bumps its visit counter; returns the visit number used. */
   private record(state: RunState, node: GraphNode, matched: boolean, summary: string, branch: string | undefined): void {
     const visitNumber = state.visitCounts.get(node.nodeId) ?? 1;
-    state.steps.push({ nodeId: node.nodeId, nodeType: node.nodeType, visitNumber, outcome: matched ? 'succeeded' : 'failed', summary, ...(branch ? { branch } : {}) });
+    const bindings = simulateBindings(state.graph, this.nodeTypes, node);
+    state.steps.push({
+      nodeId: node.nodeId,
+      nodeType: node.nodeType,
+      visitNumber,
+      outcome: matched ? 'succeeded' : 'failed',
+      summary,
+      ...(branch ? { branch } : {}),
+      ...(bindings.length > 0 ? { bindings } : {}),
+    });
   }
 
   /** Increments and returns a node's visit counter. */

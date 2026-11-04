@@ -41,4 +41,9 @@
     <PackageReference Include="System.Text.Json" Version="8.0.5" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Real DTF history captured from a live run; RunTimelineTests parses it. -->
+    <None Include="Unit\Fixtures/run-history-real-sample.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

@@ -21,8 +21,8 @@ const schema: JsonSchema = {
 
 /** What a Human Approval node produces once resolved - authoring-time documentation only, see getOutputSchema's own doc comment on INodeTypeDefinition. */
 const outputSchema: JsonSchema = {
-  Decision: { type: 'enum', title: 'Decision', role: 'output', enumValues: ['Approved', 'Rejected'] },
-  Comment: { type: 'string', title: 'Approver comment', role: 'output' },
+  // The runner emits {"decision": "<code>"} only; there is no comment field in the output today.
+  decision: { type: 'string', title: 'Decision', role: 'output' },
 };
 
 /** The "approval.human" node type definition. */

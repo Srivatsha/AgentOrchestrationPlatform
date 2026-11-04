@@ -39,7 +39,7 @@ public static class AgentRunnerTestHostFactory
             ["ConnectionStrings:AgentRunner"] = SqlTestSupport.ConnectionString,
             ["ConnectionStrings:Tenancy"] = SqlTestSupport.ConnectionString,
             ["DurableTask:TaskHubName"] = taskHubName,
-            ["DurableTask:SchemaName"] = "dt",
+            ["DurableTask:SchemaName"] = SqlTestSupport.DtfSchemaFor(taskHubName),
             ["DurableTask:WorkItemLockTimeoutSeconds"] = workItemLockTimeoutSeconds.ToString(),
             // NOTE: the real OutboundUrlAllowlistPolicy (build-agent-toolkit, already Approved)
             // rejects loopback/private/link-local addresses UNCONDITIONALLY, regardless of this

@@ -23,6 +23,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { findCycles } from '../../domain/validation/cycles';
 import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
 import type { WorkflowGraph } from '../../domain/types';
+import type { NodeRunVisual } from '../../domain/runs/runView';
 import { planConnect, planReconnect } from '../../state/graphSelectionOps';
 import { AddNextNodeMenu } from './AddNextNodeMenu';
 import { computeContentSize, nodesInRect, rectFromPoints, translatePositions, type Rect } from './canvasGeometry';
@@ -64,6 +65,8 @@ export interface GraphCanvasProps {
   readonly direction: LayoutDirection;
   /** The current zoom factor (1 = 100%). */
   readonly zoom: number;
+  /** Live run status per node id while a run is being watched ("run from Studio"); absent/empty otherwise. */
+  readonly runVisuals?: ReadonlyMap<string, NodeRunVisual>;
 }
 
 /** A drag-to-connect or edge-reconnect gesture in progress. */
@@ -117,6 +120,7 @@ export function GraphCanvas({
   onMoveNodes,
   direction,
   zoom,
+  runVisuals,
 }: GraphCanvasProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const cycles = useMemo(() => findCycles(graph), [graph]);
@@ -370,6 +374,7 @@ export function GraphCanvas({
             isSelected={selectedNodeIds.has(node.nodeId)}
             isConnectTarget={gesture !== null && hoverTargetId === node.nodeId && isValidDrop(gesture, node.nodeId)}
             hasBlockingIssue={nodeIdsWithBlockingIssues.has(node.nodeId)}
+            runVisual={runVisuals?.get(node.nodeId)}
             onSelect={onSelectNode}
             onRequestAddNext={(nodeId) => setAddMenuForNodeId(nodeId)}
             onPositionChange={handlePositionChange}

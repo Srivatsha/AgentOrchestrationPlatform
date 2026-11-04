@@ -37,6 +37,19 @@ export interface JsonSchemaProperty {
    * editor and the AI Assist chat can discover and explain/configure a node type's shape.
    */
   readonly role: 'input' | 'config' | 'output';
+  /**
+   * True when the runner resolves `{{ ... }}` bindings (see dataMapping/bindingSyntax.ts) inside this
+   * property's value. ONLY input-role properties can be bindable, and each one MUST have a matching
+   * entry in the Agent Runner's NodeBindings.BindableKeys table (Application/Bindings/NodeBindings.cs):
+   * a binding in a property the runner does not resolve would silently stay literal text, which is
+   * exactly the "Studio-only fake" this flag exists to rule out. Config properties (prompts, methods,
+   * credential scopes) are deliberately never bindable.
+   */
+  readonly bindable?: boolean;
+  /** Render a multi-line text area (for values that hold several lines, such as transform.set's Fields). */
+  readonly multiline?: boolean;
+  /** True when this property names a Credential Broker scope: the editor offers Credential assets here (and only here) and fills in the asset's scope name. The secret is never shown or substituted. */
+  readonly credentialScope?: boolean;
 }
 
 /** A node type's full property schema: one entry per property key. */
@@ -90,8 +103,14 @@ export interface INodeTypeDefinition {
    * no execution engine currently consumes this (see this method's own call sites: PropertyEditor's
    * read-only "Output" section and the AI chat's node-type description). Omit entirely (undefined)
    * for a node type that produces nothing a downstream node could reference (e.g. a pure router).
+   *
+   * Since data flow shipped, these keys ARE consumed: they populate the binding picker and the
+   * validator's unknown-field check, and they must be the exact JSON property names the Agent Runner
+   * emits at runtime (the runner matches names exactly first, then case-insensitively when unambiguous).
+   * The optional `node` argument lets a type whose output depends on its configuration (transform.set)
+   * describe THIS node's fields.
    */
-  getOutputSchema?(): JsonSchema;
+  getOutputSchema?(node?: GraphNode): JsonSchema;
 
   /**
    * Validates one node instance beyond generic schema validation.

@@ -6,7 +6,9 @@
 // by-name integration-contract rationale. This type is deliberately shaped identically
 // (same property names, same order, same types) so DTF's JSON-based activity/orchestration input
 // serialization deserializes the Gateway's actual wire payload correctly, WITHOUT this component
-// taking a ProjectReference on AgentPlatform.WebApiGateway.Infrastructure - the same "duplicate
+// taking a ProjectReference on AgentPlatform.WebApiGateway.Infrastructure. This only holds because
+// the Gateway's TaskHubClient writes no "$type" (see its AddWebApiGatewayCore registration); the
+// test client DtfTestClient dispatches the same way to keep that honest. The same "duplicate
 // the wire shape at a cross-deployable boundary, document the source of truth" pattern
 // AgentPlatform.AgentRuntime.Infrastructure.ExternalServices.HttpCredentialBrokerClient's own
 // header already established for the identical situation (Runtime vs. the Credential Broker Api).

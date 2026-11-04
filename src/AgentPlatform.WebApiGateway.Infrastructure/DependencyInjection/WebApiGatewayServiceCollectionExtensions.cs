@@ -25,12 +25,14 @@ using AgentPlatform.WebApiGateway.Infrastructure.HealthChecks;
 using AgentPlatform.WebApiGateway.Infrastructure.Persistence;
 using AgentPlatform.WorkflowRegistry.Infrastructure.DependencyInjection;
 using DurableTask.Core;
+using DurableTask.Core.Serializing;
 using DurableTask.SqlServer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
+using Newtonsoft.Json;
 
 namespace AgentPlatform.WebApiGateway.Infrastructure.DependencyInjection;
 
@@ -122,7 +124,14 @@ public static class WebApiGatewayServiceCollectionExtensions
         });
         services.AddSingleton<IOrchestrationService>(sp => sp.GetRequiredService<SqlOrchestrationService>());
         services.AddSingleton<IOrchestrationServiceClient>(sp => sp.GetRequiredService<SqlOrchestrationService>());
-        services.AddSingleton(sp => new TaskHubClient(sp.GetRequiredService<IOrchestrationServiceClient>()));
+        // No CLR type names on the wire. DTF's default converter writes "$type" naming this
+        // assembly's WorkflowRunOrchestrationInput, which the Agent Runner (a separate deployable
+        // that deliberately does not reference this project) cannot resolve, so every run failed
+        // before its first node. Without "$type" the Runner binds its own WorkflowRunInput by
+        // property name, which is the by-shape contract both files' headers describe.
+        services.AddSingleton(sp => new TaskHubClient(
+            sp.GetRequiredService<IOrchestrationServiceClient>(),
+            new JsonDataConverter(new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.None })));
         services.AddHostedService<DurableTaskSchemaEnsureHostedService>();
 
         // Added 2026-10-30 (flat project scoping): EfWorkflowRunRepository now also takes the
@@ -141,6 +150,12 @@ public static class WebApiGatewayServiceCollectionExtensions
         // Studio canvas per-workflow node layout (studio.WorkflowLayouts) - same context, same reason.
         services.AddScoped<IWorkflowLayoutStore, EfWorkflowLayoutStore>();
 
+        // Studio collaboration: comments (studio.WorkflowComments), the audit feed (read-only over registry.*)
+        // and the tenant-scoped member directory.
+        services.AddScoped<IWorkflowCommentStore, EfWorkflowCommentStore>();
+        services.AddScoped<IWorkflowAuditReader, EfWorkflowAuditReader>();
+        services.AddScoped<ITenantUserDirectory, EfTenantUserDirectory>();
+
         // AddWorkflowRegistry registers IWorkflowDefinitionStore (which extends IWorkflowVersionReader
         // per its own ISP split), but never separately exposes IWorkflowVersionReader as its own
         // resolvable DI service type - registering it here, delegating to the same scoped
@@ -157,6 +172,12 @@ public static class WebApiGatewayServiceCollectionExtensions
         services.AddScoped<IRunQuotaGuard, MultiTenancyRunQuotaGuard>();
         services.AddScoped<IWorkflowRunDispatcher, DurableTaskWorkflowRunDispatcher>();
         services.AddScoped<IWorkflowRunReader, DtfReconcilingWorkflowRunReader>();
+
+        // Live run view (GET /api/v1/runs/{id}/timeline): DTF history for per-node status, the
+        // hitl approval row for "waiting on a person", composed by RunTimelineService.
+        services.AddScoped<IRunTraceSource, DurableTaskRunTraceSource>();
+        services.AddScoped<IRunApprovalWaitReader>(_ => new EfRunApprovalWaitReader(connectionString));
+        services.AddScoped<IRunTimelineService, RunTimelineService>();
 
         // EnvironmentName is a struct, so the generic AddSingleton<TService> overloads (which
         // require a reference type) don't apply - the non-generic, Type+object overload accepts

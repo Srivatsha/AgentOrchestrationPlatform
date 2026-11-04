@@ -49,6 +49,9 @@ public sealed class WebApiGatewayDbContext : DbContext, IHasTenantContextAccesso
     /// <summary><c>studio.WorkflowLayouts</c> - per-workflow canvas node positions, kept out of the versioned graph document on purpose (see 0021_Studio_WorkflowLayoutsSchemaAndTable.sql).</summary>
     public DbSet<WorkflowLayoutRecord> WorkflowLayouts => Set<WorkflowLayoutRecord>();
 
+    /// <summary><c>studio.WorkflowComments</c> - threaded review comments per workflow/node (0026); kept out of the versioned graph for the same reason as layouts.</summary>
+    public DbSet<WorkflowCommentRecord> WorkflowComments => Set<WorkflowCommentRecord>();
+
     /// <summary>
     /// Creates the context, capturing the ambient tenant accessor both for
     /// <see cref="IHasTenantContextAccessor"/> (required by
@@ -93,6 +96,7 @@ public sealed class WebApiGatewayDbContext : DbContext, IHasTenantContextAccesso
         modelBuilder.ApplyConfiguration(new ChatMessageRecordConfiguration());
         modelBuilder.ApplyConfiguration(new ChatSessionShareRecordConfiguration());
         modelBuilder.ApplyConfiguration(new WorkflowLayoutRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new WorkflowCommentRecordConfiguration());
 
         modelBuilder.ApplyTenantFilters(TenantContextAccessor);
     }

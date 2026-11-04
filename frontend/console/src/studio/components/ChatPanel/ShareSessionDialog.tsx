@@ -10,7 +10,7 @@ import { useEffect, useState } from 'react';
 import { Dialog } from '../../../components/Dialog';
 import type { IProjectClient } from '../../../api/IProjectClient';
 import type { IChatSessionsClient } from '../../api/chatSessionsClient';
-import { labelForUser } from './chatParticipants';
+import { labelForUser, useMemberNames } from './chatParticipants';
 
 interface ShareSessionDialogProps {
   readonly sessionsClient: IChatSessionsClient;
@@ -36,6 +36,8 @@ export function ShareSessionDialog({
   onChanged,
   onClose,
 }: ShareSessionDialogProps) {
+  // Real names for share candidates once the tenant directory has loaded.
+  useMemberNames();
   const [memberIds, setMemberIds] = useState<readonly string[] | null>(projectId ? null : []);
   const [shared, setShared] = useState<ReadonlySet<string>>(new Set(sharedWithUserIds));
   const [busyUserId, setBusyUserId] = useState<string | null>(null);

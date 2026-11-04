@@ -1,0 +1,122 @@
+// File: RunTimelineService.cs
+// Composes the run's reconciled status (IWorkflowRunReader, which also enforces tenant ownership
+// and throws RunNotFoundException for another tenant's run), the engine history (IRunTraceSource,
+// interpreted by RunHistoryParser) and, only when a node is actually paused on a person, the
+// pending approval (IRunApprovalWaitReader). Holds no I/O of its own, so it is unit-tested with fakes.
+
+using System.Text.Json;
+using AgentPlatform.WebApiGateway.Application.Interfaces;
+using AgentPlatform.WebApiGateway.Application.Models;
+using AgentPlatform.WebApiGateway.Domain.Enums;
+using AgentPlatform.WebApiGateway.Domain.ValueObjects;
+
+namespace AgentPlatform.WebApiGateway.Application.Services;
+
+/// <summary>The real <see cref="IRunTimelineService"/>.</summary>
+public sealed class RunTimelineService : IRunTimelineService
+{
+    /// <summary>Failure text from the engine can include stack traces; cap what Studio is sent.</summary>
+    private const int MaxReasonLength = 500;
+
+    private readonly IWorkflowRunReader _runReader;
+    private readonly IRunTraceSource _traceSource;
+    private readonly IRunApprovalWaitReader _approvalReader;
+
+    /// <summary>Creates the service over its three ports.</summary>
+    public RunTimelineService(IWorkflowRunReader runReader, IRunTraceSource traceSource, IRunApprovalWaitReader approvalReader)
+    {
+        _runReader = runReader;
+        _traceSource = traceSource;
+        _approvalReader = approvalReader;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the run through IWorkflowRunReader - this is the tenant check; it throws for a run the caller does not own.
+    /// 2. Read and parse the engine history into node steps.
+    /// 3. Derive the run-level outcome: a Completed orchestration carries a WorkflowRunOutput whose
+    ///    Succeeded flag says whether the WORKFLOW succeeded (a workflow that ends on a failed node is
+    ///    still a Completed orchestration); a Failed orchestration crashed and carries the engine's text.
+    /// 4. If a step is paused on an approval, attach the pending approval row (assignee + SLA).
+    /// </remarks>
+    public async Task<RunTimeline> GetTimelineAsync(RunId runId, TenantId tenantId, CancellationToken cancellationToken = default)
+    {
+        var run = await _runReader.GetAsync(runId, tenantId, cancellationToken).ConfigureAwait(false);
+        var trace = await _traceSource.GetTraceAsync(runId, cancellationToken).ConfigureAwait(false);
+        var parsed = RunHistoryParser.Parse(trace.HistoryJson);
+
+        var terminal = run.Status is RunStatus.Completed or RunStatus.Failed or RunStatus.Cancelled;
+        var (outcome, summary, finalNode) = DeriveOutcome(run, trace);
+
+        RunApprovalWait? approval = null;
+        if (!terminal && parsed.Nodes.Any(n => n.State == RunNodeState.WaitingOnApproval))
+        {
+            approval = await _approvalReader.GetPendingAsync(runId, tenantId, cancellationToken).ConfigureAwait(false);
+        }
+
+        return new RunTimeline(
+            runId.ToString(),
+            run.Status.ToString(),
+            terminal,
+            outcome,
+            summary,
+            finalNode,
+            // The persisted times are when the Gateway first OBSERVED each status, which for a short
+            // run is the same read for both (a false "took 0 ms"). The engine knows the real ones.
+            trace.EngineStartedAt ?? run.StartedAt,
+            trace.EngineCompletedAt ?? run.CompletedAt,
+            WithInlineSteps(parsed.Nodes, run.OutputPayloadJson),
+            approval,
+            terminal ? null : parsed.WaitingUntilUtc,
+            HistoryAvailable: trace.HistoryJson is not null);
+    }
+
+    /// <summary>Merges the steps only the run's output reports into the activity steps, in time order. A stable sort keeps same-instant steps in recorded order.</summary>
+    private static IReadOnlyList<RunNodeStep> WithInlineSteps(IReadOnlyList<RunNodeStep> activitySteps, string? outputPayloadJson)
+    {
+        var inline = RunHistoryParser.ParseInlineSteps(outputPayloadJson);
+        return inline.Count == 0 ? activitySteps : activitySteps.Concat(inline).OrderBy(s => s.StartedAt).ToList();
+    }
+
+    private static (string? Outcome, string? Summary, string? FinalNodeId) DeriveOutcome(Application.Dtos.RunSummary run, RunTrace trace)
+    {
+        switch (run.Status)
+        {
+            case RunStatus.Cancelled:
+                return ("Cancelled", null, null);
+            case RunStatus.Failed:
+                return ("Failed", Truncate(FirstLine(trace.FailureOutput)) ?? "The run failed in the execution engine; no detail was recorded.", null);
+            case RunStatus.Completed:
+                if (!string.IsNullOrWhiteSpace(run.OutputPayloadJson))
+                {
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(run.OutputPayloadJson);
+                        var root = doc.RootElement;
+                        var succeeded = root.ValueKind == JsonValueKind.Object
+                            && root.TryGetProperty("Succeeded", out var s) && s.ValueKind == JsonValueKind.True;
+                        var text = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("OutputSummary", out var o) && o.ValueKind == JsonValueKind.String
+                            ? o.GetString() : null;
+                        var final = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("FinalNodeId", out var f) && f.ValueKind == JsonValueKind.String
+                            ? f.GetString() : null;
+                        return (succeeded ? "Succeeded" : "Failed", Truncate(text), final);
+                    }
+                    catch (JsonException)
+                    {
+                    }
+                }
+
+                // Completed but no readable output: say only that it finished; claiming success would be a guess.
+                return (null, null, null);
+            default:
+                return (null, null, null);
+        }
+    }
+
+    private static string? FirstLine(string? text) =>
+        string.IsNullOrWhiteSpace(text) ? null : text.Split('\n', 2)[0].Trim();
+
+    private static string? Truncate(string? text) =>
+        text is { Length: > MaxReasonLength } ? text[..MaxReasonLength] + "..." : text;
+}

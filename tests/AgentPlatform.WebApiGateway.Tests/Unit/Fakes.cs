@@ -66,6 +66,8 @@ public sealed class FakeWorkflowRunRepository : IWorkflowRunRepository
     public List<(WorkflowRun Run, string? OutputPayloadJson)> Updated { get; } = new();
     /// <summary>The value <see cref="CountActiveRunsAsync"/> returns.</summary>
     public int ActiveRunCountToReturn { get; set; }
+    /// <summary>When true, <see cref="CountActiveRunsAsync"/> counts non-terminal runs in the backing store instead of returning <see cref="ActiveRunCountToReturn"/>.</summary>
+    public bool CountFromStore { get; set; }
     /// <summary>The in-memory backing store, keyed by run id.</summary>
     private readonly Dictionary<Guid, WorkflowRun> _byId = new();
 
@@ -96,9 +98,18 @@ public sealed class FakeWorkflowRunRepository : IWorkflowRunRepository
         return Task.CompletedTask;
     }
 
-    /// <summary>Returns the scripted <see cref="ActiveRunCountToReturn"/> value.</summary>
+    /// <summary>Returns the scripted <see cref="ActiveRunCountToReturn"/> value, or the store's real count when <see cref="CountFromStore"/> is set.</summary>
     public Task<int> CountActiveRunsAsync(TenantId tenantId, CancellationToken cancellationToken = default) =>
-        Task.FromResult(ActiveRunCountToReturn);
+        Task.FromResult(CountFromStore ? ActiveInStore(tenantId).Count() : ActiveRunCountToReturn);
+
+    /// <summary>Lists the ids of the backing store's non-terminal runs for the given tenant.</summary>
+    public Task<IReadOnlyList<RunId>> ListActiveRunIdsAsync(TenantId tenantId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<RunId>>(ActiveInStore(tenantId).Select(r => r.RunId).ToList());
+
+    /// <summary>The backing store's non-terminal runs for the given tenant.</summary>
+    private IEnumerable<WorkflowRun> ActiveInStore(TenantId tenantId) =>
+        _byId.Values.Where(r => r.TenantId.Value == tenantId.Value
+            && r.Status is not (RunStatus.Completed or RunStatus.Failed or RunStatus.Cancelled));
 
     /// <summary>Lists the in-memory backing store's runs for the given tenant, newest-StartedAt-first, paged by offset/pageSize. Ignores `projectId` - no test exercises this fake's project filter.</summary>
     public Task<IReadOnlyList<WorkflowRun>> ListAsync(TenantId tenantId, int pageSize, int offset, Guid? projectId = null, CancellationToken cancellationToken = default)

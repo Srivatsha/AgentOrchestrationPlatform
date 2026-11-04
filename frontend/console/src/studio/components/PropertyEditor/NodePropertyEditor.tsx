@@ -4,9 +4,14 @@
 // node type registry itself guarantees: a new node type's property form appears automatically the
 // moment its own INodeTypeDefinition is registered, with zero changes to this file).
 
-import type { ChangeEvent } from 'react';
+import { useRef, type ChangeEvent } from 'react';
+import type { AssetSummary } from '../../../api/IAssetClient';
+import { findBindingReferences } from '../../domain/dataMapping/bindingSyntax';
+import { validateNodeBindings } from '../../domain/dataMapping/validateBindings';
 import type { INodeTypeDefinition } from '../../domain/nodeTypes/INodeTypeDefinition';
-import type { GraphNode } from '../../domain/types';
+import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
+import type { GraphNode, ValidationIssue, WorkflowGraph } from '../../domain/types';
+import { BindingPicker } from './BindingPicker';
 
 /** Props for the property editor. */
 export interface NodePropertyEditorProps {
@@ -17,36 +22,76 @@ export interface NodePropertyEditorProps {
   readonly onDisplayNameChange: (value: string) => void;
   readonly onSetAsStart: () => void;
   readonly onDelete: () => void;
+  /**
+   * The whole graph and node-type registry, which the insert-binding picker and the binding checks
+   * need to know what this node can legitimately reference. Optional so the editor still works
+   * (without a picker) wherever they are not available.
+   */
+  readonly graph?: WorkflowGraph;
+  readonly registry?: NodeTypeRegistry;
+  /** Assets visible to the workflow (its project's plus tenant-level); undefined while unknown. */
+  readonly assets?: readonly AssetSummary[];
+}
+
+/** What the data-flow helpers (picker, credential-scope chooser) need, bundled so EditableField's props stay small. */
+interface DataFlowContext {
+  readonly graph?: WorkflowGraph;
+  readonly registry?: NodeTypeRegistry;
+  readonly assets?: readonly AssetSummary[];
 }
 
 /** One schema field + its key, as iterated by renderField/renderFieldGroup below. */
 type SchemaEntry = readonly [string, ReturnType<INodeTypeDefinition['getPropertySchema']>[string]];
 
 /**
- * Renders one editable field (label + enum `<select>` or plain `<input>`, wired to the node's
- * current properties value) - factored out so the Input and Config sections below share identical
- * rendering, differing only in which properties they're handed.
+ * Renders one editable field (label + enum `<select>`, text `<input>` or `<textarea>`, wired to the
+ * node's current properties value) - factored out so the Input and Config sections below share
+ * identical rendering, differing only in which properties they're handed.
+ *
+ * Data flow additions:
+ *  - a `bindable` property gets an "Insert binding" picker (raw typing of {{...}} still works);
+ *  - a `credentialScope` property gets a chooser of Credential assets that fills in the asset's
+ *    scope NAME (a pointer) - the only place a credential asset can be selected, and never a secret.
  */
-function renderEditableField(
-  [key, field]: SchemaEntry,
-  node: GraphNode,
-  onPropertyChange: (key: string, value: string) => void,
-) {
+function EditableField({
+  entry: [key, field],
+  node,
+  onPropertyChange,
+  dataFlow,
+}: {
+  readonly entry: SchemaEntry;
+  readonly node: GraphNode;
+  readonly onPropertyChange: (key: string, value: string) => void;
+  readonly dataFlow: DataFlowContext;
+}) {
   const inputId = `prop-${node.nodeId}-${key}`;
   const currentValue = node.properties[key] ?? field.default ?? '';
+  const textRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const showPicker = field.bindable === true && dataFlow.graph !== undefined && dataFlow.registry !== undefined;
+  const credentialAssets = (dataFlow.assets ?? []).filter((a) => a.assetTypeName === 'Credential' && a.credentialScopeName);
+
+  /** Inserts a binding at the caret (or replaces the value for a decision Field, which must be exactly one binding). */
+  const insertBinding = (text: string) => {
+    if (node.nodeType === 'decision' && key === 'Field') {
+      onPropertyChange(key, text);
+      return;
+    }
+    const element = textRef.current;
+    const start = element?.selectionStart ?? currentValue.length;
+    const end = element?.selectionEnd ?? currentValue.length;
+    onPropertyChange(key, currentValue.slice(0, start) + text + currentValue.slice(end));
+  };
+
+  const className = 'border border-border rounded-sm px-2 py-1 text-sm bg-surface text-ink';
+
   return (
-    <div key={key} className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1">
       <label htmlFor={inputId} className="text-xs text-ink-soft">
         {field.title}
         {field.required && <span className="text-danger"> *</span>}
       </label>
       {field.type === 'enum' ? (
-        <select
-          id={inputId}
-          value={currentValue}
-          onChange={(e: ChangeEvent<HTMLSelectElement>) => onPropertyChange(key, e.target.value)}
-          className="border border-border rounded-sm px-2 py-1 text-sm bg-surface text-ink"
-        >
+        <select id={inputId} value={currentValue} className={className} onChange={(e: ChangeEvent<HTMLSelectElement>) => onPropertyChange(key, e.target.value)}>
           <option value="">— choose —</option>
           {(field.enumValues ?? []).map((value) => (
             <option key={value} value={value}>
@@ -54,18 +99,92 @@ function renderEditableField(
             </option>
           ))}
         </select>
+      ) : field.multiline ? (
+        <textarea
+          id={inputId}
+          value={currentValue}
+          className={className}
+          ref={(el) => {
+            textRef.current = el;
+          }}
+          rows={4}
+          spellCheck={false}
+          onChange={(e: ChangeEvent<HTMLTextAreaElement>) => onPropertyChange(key, e.target.value)}
+        />
       ) : (
         <input
           id={inputId}
-          type={field.type === 'number' ? 'number' : 'text'}
           value={currentValue}
+          className={className}
+          ref={(el) => {
+            textRef.current = el;
+          }}
+          type={field.type === 'number' ? 'number' : 'text'}
           onChange={(e: ChangeEvent<HTMLInputElement>) => onPropertyChange(key, e.target.value)}
-          className="border border-border rounded-sm px-2 py-1 text-sm bg-surface text-ink"
         />
+      )}
+      {showPicker && (
+        <BindingPicker
+          graph={dataFlow.graph!}
+          registry={dataFlow.registry!}
+          nodeId={node.nodeId}
+          assets={dataFlow.assets}
+          describedBy={inputId}
+          onInsert={insertBinding}
+        />
+      )}
+      {field.credentialScope && (
+        <div className="flex flex-col gap-1">
+          <select
+            aria-label="Credential asset"
+            value=""
+            onChange={(e: ChangeEvent<HTMLSelectElement>) => {
+              const chosen = credentialAssets.find((a) => a.name === e.target.value);
+              if (chosen?.credentialScopeName) onPropertyChange(key, chosen.credentialScopeName);
+            }}
+            className="border border-border rounded-sm px-2 py-1 text-xs bg-surface text-ink"
+          >
+            <option value="">Use a Credential asset…</option>
+            {credentialAssets.map((a) => (
+              <option key={`${a.projectId ?? 'tenant'}-${a.name}`} value={a.name}>
+                {a.name} → scope {a.credentialScopeName}
+              </option>
+            ))}
+          </select>
+          <p className="text-[10px] text-ink-muted">Only the asset&apos;s scope name is stored. The secret is checked out by the Credential Broker at run time and is never shown or substituted into a value.</p>
+        </div>
       )}
       {field.description && <p className="text-xs text-ink-muted">{field.description}</p>}
     </div>
   );
+}
+
+/**
+ * Checks the selected node's bindings: graph rules (reachability, unknown node/field, loop-only
+ * names - shared with GraphValidator) plus asset rules that need the asset list (exists, not a
+ * Credential). Asset checks are skipped while the asset list is unknown.
+ */
+function bindingIssuesFor(node: GraphNode, dataFlow: DataFlowContext, definition: INodeTypeDefinition | undefined): ValidationIssue[] {
+  if (!dataFlow.graph || !dataFlow.registry) return [];
+  const issues = validateNodeBindings(dataFlow.graph, dataFlow.registry, node);
+
+  if (dataFlow.assets) {
+    const schema = definition?.getPropertySchema() ?? {};
+    for (const [key, value] of Object.entries(node.properties)) {
+      if (!schema[key]?.bindable) continue;
+      for (const reference of findBindingReferences(value)) {
+        if (reference.root !== 'asset') continue;
+        const matches = dataFlow.assets.filter((a) => a.name === reference.id);
+        if (matches.length === 0) {
+          issues.push({ severity: 'blocking', code: 'BINDING_UNKNOWN_ASSET', message: `Asset "${reference.id}" in {{${reference.text}}} was not found in this project or the tenant.`, nodeId: node.nodeId });
+        } else if (matches.every((a) => a.assetTypeName === 'Credential')) {
+          issues.push({ severity: 'blocking', code: 'BINDING_CREDENTIAL_ASSET', message: `"${reference.id}" is a Credential asset. Credentials are never inserted into values; select it in a Credential scope field instead.`, nodeId: node.nodeId });
+        }
+      }
+    }
+  }
+
+  return issues;
 }
 
 /**
@@ -88,9 +207,11 @@ function renderEditableField(
  * 4. Every input carries a real, associated `<label>` (via htmlFor/id) - no icon-only or
  *    unlabeled control, per this chunk's accessibility bar.
  */
-export function NodePropertyEditor({ node, definition, isStart, onPropertyChange, onDisplayNameChange, onSetAsStart, onDelete }: NodePropertyEditorProps) {
+export function NodePropertyEditor({ node, definition, isStart, onPropertyChange, onDisplayNameChange, onSetAsStart, onDelete, graph, registry, assets }: NodePropertyEditorProps) {
+  const dataFlow: DataFlowContext = { graph, registry, assets };
+  const bindingIssues = bindingIssuesFor(node, dataFlow, definition);
   const schema = definition?.getPropertySchema() ?? {};
-  const outputSchema = definition?.getOutputSchema?.();
+  const outputSchema = definition?.getOutputSchema?.(node);
   const entries = Object.entries(schema);
   const inputFields = entries.filter(([, field]) => field.role === 'input');
   const configFields = entries.filter(([, field]) => field.role === 'config');
@@ -114,21 +235,36 @@ export function NodePropertyEditor({ node, definition, isStart, onPropertyChange
       {inputFields.length > 0 && (
         <div className="flex flex-col gap-3" data-testid="node-property-input-section">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Input</h3>
-          {inputFields.map((entry) => renderEditableField(entry, node, onPropertyChange))}
+          {inputFields.map((entry) => (
+            <EditableField key={entry[0]} entry={entry} node={node} onPropertyChange={onPropertyChange} dataFlow={dataFlow} />
+          ))}
         </div>
       )}
 
       {configFields.length > 0 && (
         <div className="flex flex-col gap-3" data-testid="node-property-config-section">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Config</h3>
-          {configFields.map((entry) => renderEditableField(entry, node, onPropertyChange))}
+          {configFields.map((entry) => (
+            <EditableField key={entry[0]} entry={entry} node={node} onPropertyChange={onPropertyChange} dataFlow={dataFlow} />
+          ))}
+        </div>
+      )}
+
+      {bindingIssues.length > 0 && (
+        <div className="flex flex-col gap-1" role="alert" data-testid="node-binding-issues">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Binding problems</h3>
+          {bindingIssues.map((issue, i) => (
+            <p key={`${issue.code}-${i}`} className={`text-xs px-2 py-1 rounded-sm ${issue.severity === 'blocking' ? 'bg-danger-tint text-danger' : 'bg-warning-tint text-warning'}`}>
+              {issue.message}
+            </p>
+          ))}
         </div>
       )}
 
       {outputEntries.length > 0 && (
         <div className="flex flex-col gap-2 pt-2 border-t border-line" data-testid="node-property-output-section">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Output</h3>
-          <p className="text-xs text-ink-muted">What this node produces when it runs (read-only - not user-settable).</p>
+          <p className="text-xs text-ink-muted">What this node produces when it runs (read-only). Later steps can use these through Insert binding.</p>
           {outputEntries.map(([key, field]) => (
             <div key={key} className="flex items-baseline justify-between gap-2 text-sm">
               <span className="text-ink">{field.title}</span>

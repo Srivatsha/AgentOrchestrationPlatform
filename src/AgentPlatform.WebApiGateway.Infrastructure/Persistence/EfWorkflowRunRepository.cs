@@ -158,6 +158,22 @@ public sealed class EfWorkflowRunRepository : IWorkflowRunRepository
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<Domain.ValueObjects.RunId>> ListActiveRunIdsAsync(Domain.ValueObjects.TenantId tenantId, CancellationToken cancellationToken = default)
+    {
+        var tenant = new TenantId(tenantId.Value);
+        var terminalCodes = new[] { RunStatus.Completed.ToString(), RunStatus.Failed.ToString(), RunStatus.Cancelled.ToString() };
+
+        var ids = await _dbContext.WorkflowRuns
+            .AsNoTracking()
+            .Where(x => x.TenantId == tenant && !terminalCodes.Contains(x.Status))
+            .Select(x => x.RunId)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return ids.Select(id => new Domain.ValueObjects.RunId(id)).ToList();
+    }
+
+    /// <inheritdoc />
     /// <remarks>
     /// Steps:
     /// 1. Query WorkflowRuns filtered to tenantId (the Multi-Tenancy library's ambient global
