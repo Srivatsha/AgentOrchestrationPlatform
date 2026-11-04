@@ -75,7 +75,7 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
 
     private static async Task<int> GetWorkflowCountAsync(SqlConnection connection, Guid tenantId, Guid projectId)
     {
-        const string sql = "SELECT COUNT(*) FROM registry.WorkflowDefinitions WHERE TenantId = @TenantId AND ProjectId = @ProjectId;";
+        const string sql = "SELECT COUNT(*) FROM registry.WorkflowDefinitions WHERE TenantId = @TenantId AND ProjectId = @ProjectId AND DeletedAt IS NULL;";
         await using var command = new SqlCommand(sql, connection);
         command.Parameters.AddWithValue("@TenantId", tenantId);
         command.Parameters.AddWithValue("@ProjectId", projectId);

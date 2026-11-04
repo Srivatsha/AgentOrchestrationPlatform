@@ -76,7 +76,7 @@ public sealed class EfPromotionService : IPromotionService
         }
 
         var workflowId = new WorkflowId(version.WorkflowId);
-        var ownerVisible = await _db.WorkflowDefinitions.AnyAsync(d => d.WorkflowId == workflowId.Value).ConfigureAwait(false);
+        var ownerVisible = await _db.ActiveWorkflowDefinitions.AnyAsync(d => d.WorkflowId == workflowId.Value).ConfigureAwait(false);
         if (!ownerVisible)
         {
             throw new WorkflowVersionNotFoundException(versionId);

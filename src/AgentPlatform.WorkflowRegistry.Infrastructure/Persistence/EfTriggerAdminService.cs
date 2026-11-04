@@ -140,7 +140,7 @@ public sealed class EfTriggerAdminService : ITriggerAdminService
     /// <summary>Throws <see cref="WorkflowNotFoundException"/> unless the workflow is visible to the ambient tenant.</summary>
     private async Task EnsureWorkflowVisibleAsync(WorkflowId workflowId, CancellationToken cancellationToken)
     {
-        var visible = await _db.WorkflowDefinitions.AsNoTracking()
+        var visible = await _db.ActiveWorkflowDefinitions.AsNoTracking()
             .AnyAsync(w => w.WorkflowId == workflowId.Value, cancellationToken).ConfigureAwait(false);
         if (!visible)
         {

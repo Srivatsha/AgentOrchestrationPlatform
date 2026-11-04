@@ -32,6 +32,7 @@ public static class WorkflowDefinitionEndpoints
         app.MapGet("/api/v1/workflows", ListAsync);
         app.MapGet("/api/v1/workflows/{workflowId:guid}", GetAsync);
         app.MapPut("/api/v1/workflows/{workflowId:guid}", UpdateAsync);
+        app.MapDelete("/api/v1/workflows/{workflowId:guid}", DeleteAsync);
         app.MapPost("/api/v1/workflows/{workflowId:guid}/versions/draft", SaveDraftAsync);
         app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/draft", GetLatestDraftGraphAsync);
         app.MapGet("/api/v1/workflows/{workflowId:guid}/promoted", GetPromotedGraphAsync);
@@ -115,6 +116,33 @@ public static class WorkflowDefinitionEndpoints
         catch (WorkflowNameAlreadyExistsException ex)
         {
             return Results.Conflict(new { error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Handles <c>DELETE /api/v1/workflows/{workflowId}</c>. See
+    /// <see cref="IWorkflowDefinitionStore.DeleteAsync"/> for what deletion does and keeps.
+    /// </summary>
+    /// <param name="workflowId">The workflow, from the route.</param>
+    /// <param name="http">The request context, for the validated caller recorded as the deleter.</param>
+    /// <param name="store">The injected <see cref="IWorkflowDefinitionStore"/>.</param>
+    /// <returns>204 on success; 401 with no valid caller; 404 if the workflow isn't visible to this
+    /// tenant or is already deleted.</returns>
+    private static async Task<IResult> DeleteAsync(Guid workflowId, HttpContext http, IWorkflowDefinitionStore store)
+    {
+        if (!CallerIdentity.TryGetUserId(http.User, out var caller))
+        {
+            return Results.Unauthorized();
+        }
+
+        try
+        {
+            await store.DeleteAsync(new WorkflowId(workflowId), caller).ConfigureAwait(false);
+            return Results.NoContent();
+        }
+        catch (WorkflowNotFoundException)
+        {
+            return Results.NotFound();
         }
     }
 

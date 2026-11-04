@@ -179,7 +179,7 @@ public sealed class EfWorkflowVersionCatalog : IWorkflowVersionCatalog
     /// <summary>Throws <see cref="WorkflowNotFoundException"/> unless the workflow is visible to the current tenant.</summary>
     private async Task EnsureWorkflowVisibleAsync(WorkflowId workflowId)
     {
-        var exists = await _db.WorkflowDefinitions.AnyAsync(d => d.WorkflowId == workflowId.Value).ConfigureAwait(false);
+        var exists = await _db.ActiveWorkflowDefinitions.AnyAsync(d => d.WorkflowId == workflowId.Value).ConfigureAwait(false);
         if (!exists)
         {
             throw new WorkflowNotFoundException(workflowId);

@@ -13,11 +13,12 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Dialog } from '../../../components/Dialog';
-import { IconEdit, IconPlus, IconStudio } from '../../../components/icons';
+import { IconEdit, IconPlus, IconStudio, IconTrash } from '../../../components/icons';
 import { ApiError } from '../../../api/errors';
 import { useAuth } from '../../../auth/AuthContext';
 import { useWorkflowDefinitions } from '../../state/useWorkflowDefinitions';
 import { HttpWorkflowDefinitionClient, type WorkflowDefinitionSummary } from '../../api/workflowDefinitionClient';
+import { DeleteWorkflowDialog } from '../DeleteWorkflow/DeleteWorkflowDialog';
 
 const client = new HttpWorkflowDefinitionClient();
 
@@ -46,6 +47,8 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
   const [editDescription, setEditDescription] = useState('');
   const [editFormError, setEditFormError] = useState<string | null>(null);
   const [editSubmitting, setEditSubmitting] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState<WorkflowDefinitionSummary | null>(null);
 
   async function handleCreate() {
     setFormError(null);
@@ -157,6 +160,10 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
                         <IconEdit size={14} />
                         Edit
                       </button>
+                      <button type="button" onClick={() => setDeleteTarget(w)} className="btn-danger-text flex items-center gap-1.5 text-xs" aria-label={`Delete ${w.name}`}>
+                        <IconTrash size={14} />
+                        Delete
+                      </button>
                     </div>
                   </td>
                 </tr>
@@ -202,6 +209,18 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
             </div>
           </div>
         </Dialog>
+      )}
+
+      {deleteTarget && (
+        <DeleteWorkflowDialog
+          workflow={deleteTarget}
+          client={client}
+          onClose={() => setDeleteTarget(null)}
+          onDeleted={() => {
+            setDeleteTarget(null);
+            refresh();
+          }}
+        />
       )}
 
       {editTarget && (

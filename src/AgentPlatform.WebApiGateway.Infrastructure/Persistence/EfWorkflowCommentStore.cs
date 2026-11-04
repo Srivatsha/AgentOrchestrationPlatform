@@ -200,7 +200,7 @@ public sealed class EfWorkflowCommentStore : IWorkflowCommentStore
     private async Task EnsureWorkflowVisibleAsync(Guid workflowId, Guid tenantId, CancellationToken ct)
     {
         var owned = await _dbContext.Database
-            .SqlQuery<Guid>($"SELECT WorkflowId AS Value FROM registry.WorkflowDefinitions WHERE WorkflowId = {workflowId} AND TenantId = {tenantId}")
+            .SqlQuery<Guid>($"SELECT WorkflowId AS Value FROM registry.WorkflowDefinitions WHERE WorkflowId = {workflowId} AND TenantId = {tenantId} AND DeletedAt IS NULL")
             .ToListAsync(ct).ConfigureAwait(false);
         if (owned.Count == 0)
         {

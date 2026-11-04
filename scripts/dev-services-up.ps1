@@ -124,6 +124,17 @@ function Stop-ProcessTree {
     Stop-Process -Id $RootPid -Force -ErrorAction SilentlyContinue
 }
 
+# Opens one service's PowerShell window with a title naming the service, so six identical-looking
+# terminals can be told apart. The title is set inside the window because Start-Process has no
+# title option for a console window.
+function Start-ServiceWindow {
+    param([string]$Title, [string]$Command)
+    return Start-Process powershell -ArgumentList @(
+        '-NoExit', '-Command',
+        "`$Host.UI.RawUI.WindowTitle = 'AgentPlatform - $Title'; $Command"
+    ) -WindowStyle Normal -PassThru
+}
+
 function Test-SqlInstanceReachable {
     param([string]$Instance)
     $sqlcmd = Get-Command sqlcmd -ErrorAction SilentlyContinue
@@ -239,42 +250,26 @@ if (-not $SkipBuild) {
 }
 
 Write-Step "Starting the Web API Gateway (http://localhost:$GatewayPort)"
-$gatewayWindow = Start-Process powershell -ArgumentList @(
-    '-NoExit', '-Command',
-    "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.WebApiGateway.Api/AgentPlatform.WebApiGateway.Api.csproj --urls http://localhost:$GatewayPort --no-build"
-) -WindowStyle Normal -PassThru
+$gatewayWindow = Start-ServiceWindow -Title "Gateway :$GatewayPort" -Command "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.WebApiGateway.Api/AgentPlatform.WebApiGateway.Api.csproj --urls http://localhost:$GatewayPort --no-build"
 
 Write-Step "Starting the Workflow Registry API (http://localhost:$RegistryPort)"
-$registryWindow = Start-Process powershell -ArgumentList @(
-    '-NoExit', '-Command',
-    "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.WorkflowRegistry.Api/AgentPlatform.WorkflowRegistry.Api.csproj --urls http://localhost:$RegistryPort --no-build"
-) -WindowStyle Normal -PassThru
+$registryWindow = Start-ServiceWindow -Title "Registry :$RegistryPort" -Command "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.WorkflowRegistry.Api/AgentPlatform.WorkflowRegistry.Api.csproj --urls http://localhost:$RegistryPort --no-build"
 
 Write-Step "Starting the Console (Studio UI) dev server"
-$consoleWindow = Start-Process powershell -ArgumentList @(
-    '-NoExit', '-Command',
-    "cd '$repoRoot\frontend\console'; npm run dev"
-) -WindowStyle Normal -PassThru
+# Runs Vite directly rather than `npm run dev`: npm overwrites the window title with its own command
+# line while it runs, which would undo the name. "dev" in package.json is just `vite`, so nothing is lost.
+$consoleWindow = Start-ServiceWindow -Title "Console (Studio UI)" -Command "cd '$repoRoot\frontend\console'; node node_modules/vite/bin/vite.js"
 
 Write-Step "Starting the Approvals API (http://localhost:$ApprovalsPort)"
-$approvalsWindow = Start-Process powershell -ArgumentList @(
-    '-NoExit', '-Command',
-    "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.ApprovalsHitl.Api/AgentPlatform.ApprovalsHitl.Api.csproj --urls http://localhost:$ApprovalsPort --no-build"
-) -WindowStyle Normal -PassThru
+$approvalsWindow = Start-ServiceWindow -Title "Approvals API :$ApprovalsPort" -Command "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.ApprovalsHitl.Api/AgentPlatform.ApprovalsHitl.Api.csproj --urls http://localhost:$ApprovalsPort --no-build"
 
 Write-Step "Starting the Agent Runner Worker (executes dispatched runs; no HTTP port)"
 # ServedEnvironment defaults to Dev, matching the Gateway's Gateway:Environment - both must agree or
 # a run is queued for an environment the worker will not serve.
-$runnerWindow = Start-Process powershell -ArgumentList @(
-    '-NoExit', '-Command',
-    "cd '$repoRoot'; `$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj --no-build"
-) -WindowStyle Normal -PassThru
+$runnerWindow = Start-ServiceWindow -Title "Agent Runner Worker" -Command "cd '$repoRoot'; `$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj --no-build"
 
 Write-Step "Starting the Workflow Registry Worker (fires scheduled triggers; no HTTP port)"
-$registryWorkerWindow = Start-Process powershell -ArgumentList @(
-    '-NoExit', '-Command',
-    "cd '$repoRoot'; `$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.WorkflowRegistry.Worker/AgentPlatform.WorkflowRegistry.Worker.csproj --no-build"
-) -WindowStyle Normal -PassThru
+$registryWorkerWindow = Start-ServiceWindow -Title "Registry Worker (schedules)" -Command "cd '$repoRoot'; `$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.WorkflowRegistry.Worker/AgentPlatform.WorkflowRegistry.Worker.csproj --no-build"
 
 Write-Step "Waiting for the HTTP services to come up"
 Wait-ForHttp -Url "http://localhost:$GatewayPort/health" -Label "Gateway" | Out-Null

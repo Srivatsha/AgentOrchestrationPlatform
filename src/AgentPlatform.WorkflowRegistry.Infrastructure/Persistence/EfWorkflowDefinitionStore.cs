@@ -86,7 +86,7 @@ public sealed class EfWorkflowDefinitionStore : IWorkflowDefinitionStore
     /// to one project - the same tenant isolation every other read in this store relies on.</remarks>
     public async Task<IReadOnlyList<WorkflowSummary>> ListAsync(Guid? projectId)
     {
-        var query = _db.WorkflowDefinitions.AsNoTracking().AsQueryable();
+        var query = _db.ActiveWorkflowDefinitions.AsNoTracking();
         if (projectId.HasValue)
         {
             query = query.Where(d => d.ProjectId == projectId.Value);
@@ -124,7 +124,7 @@ public sealed class EfWorkflowDefinitionStore : IWorkflowDefinitionStore
     {
         _validator.Validate(graph);
 
-        var definitionExists = await _db.WorkflowDefinitions
+        var definitionExists = await _db.ActiveWorkflowDefinitions
             .AnyAsync(d => d.WorkflowId == workflowId.Value)
             .ConfigureAwait(false);
         if (!definitionExists)
@@ -210,7 +210,7 @@ public sealed class EfWorkflowDefinitionStore : IWorkflowDefinitionStore
     /// </remarks>
     public async Task<WorkflowGraphDocument?> GetLatestDraftGraphAsync(WorkflowId workflowId)
     {
-        var definitionExists = await _db.WorkflowDefinitions
+        var definitionExists = await _db.ActiveWorkflowDefinitions
             .AnyAsync(d => d.WorkflowId == workflowId.Value)
             .ConfigureAwait(false);
         if (!definitionExists)
@@ -239,7 +239,7 @@ public sealed class EfWorkflowDefinitionStore : IWorkflowDefinitionStore
     /// </remarks>
     public async Task<WorkflowGraphDocument> GetPromotedGraphAsync(WorkflowId workflowId, EnvironmentName environment)
     {
-        var definitionExists = await _db.WorkflowDefinitions
+        var definitionExists = await _db.ActiveWorkflowDefinitions
             .AnyAsync(d => d.WorkflowId == workflowId.Value)
             .ConfigureAwait(false);
         if (!definitionExists)
@@ -275,7 +275,7 @@ public sealed class EfWorkflowDefinitionStore : IWorkflowDefinitionStore
     /// </remarks>
     public async Task UpdateAsync(WorkflowId workflowId, string name, string? description)
     {
-        var record = await _db.WorkflowDefinitions
+        var record = await _db.ActiveWorkflowDefinitions
             .SingleOrDefaultAsync(d => d.WorkflowId == workflowId.Value)
             .ConfigureAwait(false);
         if (record is null)
@@ -303,12 +303,40 @@ public sealed class EfWorkflowDefinitionStore : IWorkflowDefinitionStore
     /// step a write depends on.</remarks>
     public async Task<WorkflowSummary?> GetAsync(WorkflowId workflowId)
     {
-        var record = await _db.WorkflowDefinitions.AsNoTracking()
+        var record = await _db.ActiveWorkflowDefinitions.AsNoTracking()
             .SingleOrDefaultAsync(d => d.WorkflowId == workflowId.Value)
             .ConfigureAwait(false);
 
         return record is null
             ? null
             : new WorkflowSummary(record.WorkflowId, record.Name, record.Description, record.ProjectId, record.CreatedAt);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Resolves the definition first, like every other method here, because triggers and
+    /// promotions are only tenant-scoped through it. One SaveChanges makes the three changes atomic.</remarks>
+    public async Task DeleteAsync(WorkflowId workflowId, UserId deletedBy)
+    {
+        var record = await _db.ActiveWorkflowDefinitions
+            .SingleOrDefaultAsync(d => d.WorkflowId == workflowId.Value)
+            .ConfigureAwait(false);
+        if (record is null)
+        {
+            throw new WorkflowNotFoundException(workflowId);
+        }
+
+        record.DeletedAt = _timeProvider.GetUtcNow().UtcDateTime;
+        record.DeletedBy = deletedBy.Value;
+
+        var triggers = await _db.Triggers.Where(t => t.WorkflowId == workflowId.Value && t.IsEnabled).ToListAsync().ConfigureAwait(false);
+        foreach (var trigger in triggers)
+        {
+            trigger.IsEnabled = false;
+        }
+
+        var promotions = await _db.WorkflowPromotions.Where(p => p.WorkflowId == workflowId.Value).ToListAsync().ConfigureAwait(false);
+        _db.WorkflowPromotions.RemoveRange(promotions);
+
+        await _db.SaveChangesAsync().ConfigureAwait(false);
     }
 }

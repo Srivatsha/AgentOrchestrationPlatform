@@ -93,7 +93,8 @@ validating against old code:
 ```
 
 This builds the solution once, then starts six things, each in its own
-window (PowerShell) or log file under `scripts/.logs/` (Bash):
+window (PowerShell, titled `AgentPlatform - <service>`) or log file under
+`scripts/.logs/` (Bash):
 
 | Service | Where | Why it must run |
 | --- | --- | --- |

@@ -44,6 +44,14 @@ public sealed class WorkflowRegistryDbContext : DbContext, IHasTenantContextAcce
     /// <summary><c>registry.WorkflowDefinitions</c>.</summary>
     public DbSet<WorkflowDefinitionRecord> WorkflowDefinitions => Set<WorkflowDefinitionRecord>();
 
+    /// <summary>
+    /// The workflows that still exist as far as any caller can tell: every read and write resolves
+    /// through this, so a deleted workflow behaves exactly like one that was never there. Not a
+    /// second global query filter because EF Core allows one per entity and the tenant filter
+    /// (<see cref="OnModelCreating"/>) already holds it; this composes on top of that filter.
+    /// </summary>
+    public IQueryable<WorkflowDefinitionRecord> ActiveWorkflowDefinitions => WorkflowDefinitions.Where(d => d.DeletedAt == null);
+
     /// <summary><c>registry.WorkflowVersions</c>.</summary>
     public DbSet<WorkflowVersionRecord> WorkflowVersions => Set<WorkflowVersionRecord>();
 

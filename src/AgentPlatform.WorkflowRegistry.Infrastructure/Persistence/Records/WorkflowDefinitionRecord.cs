@@ -41,4 +41,11 @@ public sealed class WorkflowDefinitionRecord : IHasTenant
 
     /// <summary>Creation timestamp, UTC.</summary>
     public DateTime CreatedAt { get; set; }
+
+    /// <summary>When the workflow was deleted, UTC, or null while it is live. See
+    /// 0027_Registry_WorkflowSoftDelete.sql for why deletion keeps the row.</summary>
+    public DateTime? DeletedAt { get; set; }
+
+    /// <summary>Who deleted the workflow, or null while it is live.</summary>
+    public Guid? DeletedBy { get; set; }
 }

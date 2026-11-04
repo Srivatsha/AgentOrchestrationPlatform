@@ -46,6 +46,10 @@ export interface IWorkflowDefinitionClient {
    * in place. Throws `ApiError` with status 409 if the new name is already taken in this tenant,
    * or 404 if the workflow isn't visible to this tenant. */
   updateWorkflow(workflowId: string, name: string, description: string | null): Promise<void>;
+
+  /** Deletes a workflow: it can no longer be opened or started, while its history is kept. Throws
+   * `ApiError` with status 404 if it isn't visible to this tenant or is already deleted. */
+  deleteWorkflow(workflowId: string): Promise<void>;
 }
 
 /** The real HTTP implementation, calling the Registry's own endpoints directly. */
@@ -89,6 +93,13 @@ export class HttpWorkflowDefinitionClient implements IWorkflowDefinitionClient {
     return apiFetch(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}`, {
       method: 'PUT',
       body: { name, description },
+    });
+  }
+
+  /** @inheritdoc */
+  deleteWorkflow(workflowId: string): Promise<void> {
+    return apiFetch(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}`, {
+      method: 'DELETE',
     });
   }
 }

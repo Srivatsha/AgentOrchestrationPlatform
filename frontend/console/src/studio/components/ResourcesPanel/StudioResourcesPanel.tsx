@@ -16,6 +16,9 @@
 // updates the current page's own `?workflowId=` in place (via onOpenWorkflow) instead of navigating
 // away and back through a Project's Workflows tab. Assets/Queues stay read-only by design - this
 // panel is a reference surface for them, not a second place to manage them from.
+//
+// Workflows can also be deleted here. Deleting the one currently open clears the canvas (opening the
+// empty id), because leaving it on screen would let autosave write to a workflow that no longer exists.
 
 import { useState } from 'react';
 import { useAssets } from '../../../hooks/useAssets';
@@ -23,9 +26,10 @@ import { useQueues } from '../../../hooks/useQueues';
 import { Dialog } from '../../../components/Dialog';
 import { useAuth } from '../../../auth/AuthContext';
 import { ApiError } from '../../../api/errors';
-import { IconAssets, IconLock, IconPlus, IconProjects, IconQueues, IconStudio } from '../../../components/icons';
+import { IconAssets, IconLock, IconPlus, IconProjects, IconQueues, IconStudio, IconTrash } from '../../../components/icons';
 import { useWorkflowDefinitions } from '../../state/useWorkflowDefinitions';
-import { HttpWorkflowDefinitionClient } from '../../api/workflowDefinitionClient';
+import { HttpWorkflowDefinitionClient, type WorkflowDefinitionSummary } from '../../api/workflowDefinitionClient';
+import { DeleteWorkflowDialog } from '../DeleteWorkflow/DeleteWorkflowDialog';
 
 const client = new HttpWorkflowDefinitionClient();
 
@@ -55,6 +59,7 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
   const [description, setDescription] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<WorkflowDefinitionSummary | null>(null);
 
   const { workflows, isLoading: workflowsLoading, refresh: refreshWorkflows } = useWorkflowDefinitions(selectedProjectId);
   const { assets, isLoading: assetsLoading } = useAssets(selectedProjectId);
@@ -134,17 +139,24 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
             {workflowsLoading && <p className="px-2 text-xs text-ink-soft">Loading…</p>}
             {!workflowsLoading && workflows.length === 0 && <p className="px-2 text-xs text-ink-soft">No workflows yet in this project.</p>}
             {workflows.map((w) => (
-              <button
+              <div
                 key={w.workflowId}
-                type="button"
-                onClick={() => onOpenWorkflow(w.workflowId)}
-                className={`flex items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs ${
-                  w.workflowId === currentWorkflowId ? 'bg-accent-tint text-accent' : 'text-ink hover:bg-surface'
-                }`}
+                className={`flex items-center rounded-sm ${w.workflowId === currentWorkflowId ? 'bg-accent-tint text-accent' : 'text-ink hover:bg-surface'}`}
               >
-                <IconStudio size={13} className="flex-shrink-0" />
-                <span className="truncate">{w.name}</span>
-              </button>
+                <button type="button" onClick={() => onOpenWorkflow(w.workflowId)} className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-xs">
+                  <IconStudio size={13} className="flex-shrink-0" />
+                  <span className="truncate">{w.name}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(w)}
+                  aria-label={`Delete ${w.name}`}
+                  title={`Delete ${w.name}`}
+                  className="flex-shrink-0 rounded-sm p-1 text-ink-muted hover:text-danger"
+                >
+                  <IconTrash size={13} />
+                </button>
+              </div>
             ))}
           </div>
         )}
@@ -186,6 +198,21 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
           </div>
         )}
       </div>
+
+      {deleteTarget && (
+        <DeleteWorkflowDialog
+          workflow={deleteTarget}
+          client={client}
+          onClose={() => setDeleteTarget(null)}
+          onDeleted={(deletedId) => {
+            setDeleteTarget(null);
+            refreshWorkflows();
+            if (deletedId === currentWorkflowId) {
+              onOpenWorkflow('');
+            }
+          }}
+        />
+      )}
 
       {showCreate && (
         <Dialog title="New workflow" onClose={() => setShowCreate(false)}>
