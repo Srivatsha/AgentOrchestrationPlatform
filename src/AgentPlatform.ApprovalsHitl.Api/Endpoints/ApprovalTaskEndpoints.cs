@@ -7,10 +7,13 @@
 
 namespace AgentPlatform.ApprovalsHitl.Api.Endpoints;
 
+using System.Security.Claims;
+
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 
+using AgentPlatform.ApprovalsHitl.Api.Auth;
 using AgentPlatform.ApprovalsHitl.Api.Contracts;
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;
 using AgentPlatform.ApprovalsHitl.Application.Models;
@@ -31,10 +34,15 @@ public static class ApprovalTaskEndpoints
     {
         var group = app.MapGroup("/api/v1/approval-tasks");
 
-        group.MapPost("/", CreateAsync);
-        group.MapPost("/{id:guid}/resolve", ResolveAsync);
-        group.MapGet("/{id:guid}", GetByIdAsync);
-        group.MapGet("/pending", GetPendingForAssigneeAsync);
+        // Service-only: the Runner (service token) raises a task and closes a cancelled run's tasks.
+        group.MapPost("/", CreateAsync).RequireAuthorization(ApprovalsAuthPolicies.Service);
+        group.MapPost("/cancel-for-run", CancelForRunAsync).RequireAuthorization(ApprovalsAuthPolicies.Service);
+
+        // Caller-only: a person (user token). The resolver is the token's "sub", never the body.
+        group.MapPost("/{id:guid}/resolve", ResolveAsync).RequireAuthorization(ApprovalsAuthPolicies.Caller);
+        group.MapGet("/{id:guid}", GetByIdAsync).RequireAuthorization(ApprovalsAuthPolicies.Caller);
+        group.MapGet("/pending", GetPendingForAssigneeAsync).RequireAuthorization(ApprovalsAuthPolicies.Caller);
+        group.MapGet("/closed", GetClosedAsync).RequireAuthorization(ApprovalsAuthPolicies.Caller);
 
         return app;
     }
@@ -56,12 +64,21 @@ public static class ApprovalTaskEndpoints
     }
 
     /// <summary>Handles a human's resolution decision.</summary>
-    private static async Task<IResult> ResolveAsync(Guid id, ResolveApprovalTaskContract request, IApprovalTaskService service)
+    private static async Task<IResult> ResolveAsync(Guid id, ResolveApprovalTaskContract request, ClaimsPrincipal caller, IApprovalTaskService service)
     {
+        if (!ApprovalsAuthenticationExtensions.TryGetCallerId(caller, out var resolverUserId))
+        {
+            return Results.Unauthorized();
+        }
+
         try
         {
-            var decision = Enum.Parse<ApprovalDecision>(request.Decision, ignoreCase: true);
-            await service.ResolveAsync(new ApprovalTaskId(id), decision, new UserId(request.ResolverUserId), request.Comment);
+            if (!Enum.TryParse<ApprovalDecision>(request.Decision, ignoreCase: true, out var decision) || !Enum.IsDefined(decision))
+            {
+                return Results.BadRequest(new { error = $"'{request.Decision}' is not a valid decision." });
+            }
+
+            await service.ResolveAsync(new ApprovalTaskId(id), decision, new UserId(resolverUserId), request.Comment);
             return Results.NoContent();
         }
         catch (ApprovalTaskNotFoundException)
@@ -88,13 +105,50 @@ public static class ApprovalTaskEndpoints
     private static async Task<IResult> GetByIdAsync(Guid id, IApprovalTaskQuery query)
     {
         var detail = await query.GetByIdAsync(new ApprovalTaskId(id));
-        return detail is null ? Results.NotFound() : Results.Ok(detail);
+        return detail is null ? Results.NotFound() : Results.Ok(ToContract(detail));
     }
 
-    /// <summary>Lists every Pending task assignable to the given user - the Console's task inbox endpoint.</summary>
-    private static async Task<IResult> GetPendingForAssigneeAsync(Guid userId, IApprovalTaskQuery query)
+    /// <summary>Lists every Pending task the CALLER may resolve (the validated token's subject, never a query parameter).</summary>
+    private static async Task<IResult> GetPendingForAssigneeAsync(ClaimsPrincipal caller, IApprovalTaskQuery query)
     {
+        if (!ApprovalsAuthenticationExtensions.TryGetCallerId(caller, out var userId))
+        {
+            return Results.Unauthorized();
+        }
+
         var summaries = await query.GetPendingForAssigneeAsync(new UserId(userId));
-        return Results.Ok(summaries);
+        return Results.Ok(summaries.Select(s => new ApprovalTaskSummaryContract(s.ApprovalTaskId.Value, s.RunId.Value, s.NodeId, s.SlaDeadline, s.CreatedAt)).ToList());
     }
+
+    /// <summary>Lists closed (Resolved or Cancelled) tasks the caller may see - the inbox's "resolved" view.</summary>
+    private static async Task<IResult> GetClosedAsync(ClaimsPrincipal caller, IApprovalTaskQuery query, int limit = 50)
+    {
+        if (!ApprovalsAuthenticationExtensions.TryGetCallerId(caller, out var userId))
+        {
+            return Results.Unauthorized();
+        }
+
+        var details = await query.GetClosedVisibleToAsync(new UserId(userId), limit);
+        return Results.Ok(details.Select(ToContract).ToList());
+    }
+
+    /// <summary>Closes a cancelled run's pending tasks. Service token only; the tenant comes from the token.</summary>
+    private static async Task<IResult> CancelForRunAsync(CancelApprovalTasksForRunContract request, IApprovalTaskService service)
+    {
+        var closed = await service.CancelForRunAsync(new RunId(request.RunId));
+        return Results.Ok(new CancelApprovalTasksForRunResultContract(closed));
+    }
+
+    private static ApprovalTaskDetailContract ToContract(ApprovalTaskDetail d) => new(
+        d.ApprovalTaskId.Value,
+        d.RunId.Value,
+        d.NodeId,
+        d.AssigneeRule,
+        d.Status.ToCode(),
+        d.SlaDeadline,
+        d.CreatedAt,
+        d.ResolvedBy?.Value,
+        d.Decision?.ToCode(),
+        d.Comment,
+        d.ResolvedAt);
 }

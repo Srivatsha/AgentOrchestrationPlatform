@@ -98,6 +98,14 @@ public sealed class ApprovalTaskService : IApprovalTaskService
     }
 
     /// <inheritdoc />
+    public async Task<int> CancelForRunAsync(RunId runId)
+    {
+        var closed = await _store.CancelPendingForRunAsync(runId, _timeProvider.GetUtcNow()).ConfigureAwait(false);
+        _logger.LogInformation("Closed {ClosedCount} pending approval task(s) of cancelled run {RunId}.", closed, runId);
+        return closed;
+    }
+
+    /// <inheritdoc />
     public async Task ResolveAsync(ApprovalTaskId taskId, ApprovalDecision decision, UserId resolver, string? comment)
     {
         var task = await _store.FindByIdAsync(taskId).ConfigureAwait(false)

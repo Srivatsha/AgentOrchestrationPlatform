@@ -77,13 +77,22 @@ builder.Services.AddWorkflowRegistry(builder.Configuration);
 // explicit, enumerated allowlist (never a wildcard/predicate "any localhost port"), just one that
 // actually covers the real range this dev setup can land on.
 const string BrowserClientsCorsPolicy = "BrowserClients";
+// Cors:AdditionalOrigins mirrors the Gateway's setting: an explicit, enumerated allowlist extension
+// (absolute http/https origins only, never a wildcard), so the isolated run-operations stack can serve
+// the Console on :6174 without a code change.
+var additionalCorsOrigins = (builder.Configuration.GetSection("Cors:AdditionalOrigins").Get<string[]>() ?? Array.Empty<string>())
+    .Where(o => Uri.TryCreate(o, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps) && o != "*")
+    .ToArray();
 builder.Services.AddCors(options =>
 {
     options.AddPolicy(BrowserClientsCorsPolicy, policy => policy
         .WithOrigins(
-            "http://localhost:4173",
-            "http://localhost:5173", "http://localhost:5174", "http://localhost:5175", "http://localhost:5176",
-            "http://localhost:5177", "http://localhost:5178", "http://localhost:5179", "http://localhost:5180")
+            new[]
+            {
+                "http://localhost:4173",
+                "http://localhost:5173", "http://localhost:5174", "http://localhost:5175", "http://localhost:5176",
+                "http://localhost:5177", "http://localhost:5178", "http://localhost:5179", "http://localhost:5180",
+            }.Concat(additionalCorsOrigins).ToArray())
         .AllowAnyHeader()
         .AllowAnyMethod());
 });

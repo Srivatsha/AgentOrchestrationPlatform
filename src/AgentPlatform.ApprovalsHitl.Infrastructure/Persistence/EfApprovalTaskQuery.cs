@@ -8,9 +8,11 @@
 namespace AgentPlatform.ApprovalsHitl.Infrastructure.Persistence;
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;
 using AgentPlatform.ApprovalsHitl.Application.Models;
+using AgentPlatform.ApprovalsHitl.Application.Options;
 using AgentPlatform.ApprovalsHitl.Domain.Enums;
 using AgentPlatform.ApprovalsHitl.Domain.ValueObjects;
 using AgentPlatform.ApprovalsHitl.Infrastructure.Persistence.Records;
@@ -24,10 +26,13 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
     /// <summary>Creates the query service.</summary>
     /// <param name="db">The tenant-scoped EF Core context.</param>
     /// <param name="assigneeResolver">Used to check role-based assignee membership per candidate task.</param>
-    public EfApprovalTaskQuery(ApprovalsHitlDbContext db, IAssigneeResolutionService assigneeResolver)
+    private readonly ApprovalsHitlOptions _options;
+
+    public EfApprovalTaskQuery(ApprovalsHitlDbContext db, IAssigneeResolutionService assigneeResolver, IOptions<ApprovalsHitlOptions> options)
     {
         _db = db;
         _assigneeResolver = assigneeResolver;
+        _options = options.Value;
     }
 
     /// <inheritdoc />
@@ -62,10 +67,11 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
             .ConfigureAwait(false);
 
         var summaries = new List<ApprovalTaskSummary>();
+        var isOverride = await HoldsOverrideRoleAsync(tenantId, userId).ConfigureAwait(false);
         foreach (var record in pendingRecords)
         {
             var rule = AssigneeRule.Parse(record.AssigneeRule);
-            var isMember = await _assigneeResolver.IsMemberAsync(rule, tenantId, userId, CancellationToken.None).ConfigureAwait(false);
+            var isMember = isOverride || await _assigneeResolver.IsMemberAsync(rule, tenantId, userId, CancellationToken.None).ConfigureAwait(false);
             if (isMember)
             {
                 summaries.Add(new ApprovalTaskSummary(new ApprovalTaskId(record.ApprovalTaskId), new RunId(record.RunId), record.NodeId, record.SlaDeadline, record.CreatedAt));
@@ -77,6 +83,52 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
 
     /// <summary>Maps one EF-mapped <see cref="ApprovalTaskRecord"/> to its full read-side <see cref="ApprovalTaskDetail"/>.</summary>
     /// <param name="record">The record read back from the database.</param>
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the newest closed (non-Pending) tasks of the caller's tenant - the RunHistory join is
+    ///    the tenant filter, so another tenant's tasks never appear.
+    /// 2. Keep a task if the caller resolved it, holds the override role, or matches its rule.
+    /// 3. Stop at the requested limit.
+    /// </remarks>
+    public async Task<IReadOnlyList<ApprovalTaskDetail>> GetClosedVisibleToAsync(UserId userId, int limit)
+    {
+        var tenantId = _db.TenantContextAccessor.Current.Value;
+        var pendingCode = ApprovalTaskStatus.Pending.ToCode();
+        var take = Math.Clamp(limit, 1, 200);
+
+        // Over-read a bounded window, then filter by visibility in memory: the rule check is a
+        // per-task role lookup, and the window keeps the cost bounded however many tasks exist.
+        var records = await _db.ApprovalTasks
+            .Where(t => t.Status != pendingCode && _db.RunHistory.Any(rh => rh.RunId == t.RunId))
+            .OrderByDescending(t => t.ResolvedAt ?? t.CreatedAt)
+            .Take(take * 4)
+            .ToListAsync()
+            .ConfigureAwait(false);
+
+        var isOverride = await HoldsOverrideRoleAsync(tenantId, userId).ConfigureAwait(false);
+        var visible = new List<ApprovalTaskDetail>();
+        foreach (var record in records)
+        {
+            var allowed = isOverride
+                || record.ResolvedBy == userId.Value
+                || await _assigneeResolver.IsMemberAsync(AssigneeRule.Parse(record.AssigneeRule), tenantId, userId, CancellationToken.None).ConfigureAwait(false);
+            if (allowed)
+            {
+                visible.Add(ToDetail(record));
+                if (visible.Count == take)
+                {
+                    break;
+                }
+            }
+        }
+
+        return visible;
+    }
+
+    private Task<bool> HoldsOverrideRoleAsync(Guid tenantId, UserId userId) =>
+        _assigneeResolver.IsMemberAsync(AssigneeRule.Role(_options.OverrideRoleName), tenantId, userId, CancellationToken.None);
+
     private static ApprovalTaskDetail ToDetail(ApprovalTaskRecord record) => new(
         new ApprovalTaskId(record.ApprovalTaskId),
         new RunId(record.RunId),

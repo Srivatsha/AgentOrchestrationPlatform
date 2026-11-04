@@ -21,4 +21,5 @@ namespace AgentPlatform.WebApiGateway.Application.Dtos;
 /// instance's configured environment is what actually executes.</param>
 /// <param name="InputPayloadJson">The run's input payload, opaque to this component - passed
 /// through verbatim to the orchestration.</param>
-public sealed record StartRunRequest(Domain.ValueObjects.WorkflowId WorkflowId, string InputPayloadJson);
+/// <param name="RerunOfRunId">The run this one repeats, when started through run-again; null otherwise.</param>
+public sealed record StartRunRequest(Domain.ValueObjects.WorkflowId WorkflowId, string InputPayloadJson, Guid? RerunOfRunId = null);

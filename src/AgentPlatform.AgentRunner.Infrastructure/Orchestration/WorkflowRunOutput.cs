@@ -18,7 +18,7 @@ namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 /// output is the only place their result and failure reason can be seen. Optional and last so an
 /// output recorded before this field existed still deserializes.
 /// </param>
-public sealed record WorkflowRunOutput(string FinalNodeId, bool Succeeded, string? OutputSummary, string? OutputPayloadJson, IReadOnlyList<InlineNodeStep>? InlineSteps = null);
+public sealed record WorkflowRunOutput(string FinalNodeId, bool Succeeded, string? OutputSummary, string? OutputPayloadJson, IReadOnlyList<InlineNodeStep>? InlineSteps = null, bool Cancelled = false, string? CancelReason = null);
 
 /// <summary>One node execution that left no activity record in engine history.</summary>
 /// <param name="NodeId">The node that ran.</param>

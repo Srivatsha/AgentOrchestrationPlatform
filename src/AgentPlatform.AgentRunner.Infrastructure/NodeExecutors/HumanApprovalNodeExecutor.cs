@@ -34,6 +34,7 @@ using AgentPlatform.ApprovalsHitl.Domain.ValueObjects;
 using AgentPlatform.AgentRunner.Application.Interfaces;
 using AgentPlatform.AgentRunner.Application.Models;
 using AgentPlatform.AgentRunner.Domain.Enums;
+using AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 using AgentPlatform.AgentRunner.Infrastructure.Options;
 using AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 using Microsoft.Extensions.Logging;
@@ -84,6 +85,9 @@ public sealed class HumanApprovalNodeExecutor : INodeExecutor
         }
 
         var options = HumanApprovalNodeOptions.FromProperties(context.Properties);
+
+        // The Approvals API call below is authenticated with a service token for THIS run's tenant.
+        using var tenantScope = ServiceCallScope.ForTenant(context.TenantId);
 
         try
         {

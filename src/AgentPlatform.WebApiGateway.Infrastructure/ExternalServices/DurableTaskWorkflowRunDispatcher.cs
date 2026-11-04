@@ -12,7 +12,9 @@
 // queue in Pending status forever, with no worker able to claim it - this is expected, verified
 // directly (see this chunk's completion report), and is not a defect in this component.
 
+using System.Text.Json;
 using AgentPlatform.WebApiGateway.Application.Interfaces;
+using AgentPlatform.WebApiGateway.Application.Services;
 using AgentPlatform.WebApiGateway.Domain.Enums;
 using AgentPlatform.WebApiGateway.Domain.ValueObjects;
 using DurableTask.Core;
@@ -45,7 +47,7 @@ public sealed class DurableTaskWorkflowRunDispatcher : IWorkflowRunDispatcher
     /// </remarks>
     public async Task DispatchAsync(RunId runId, WorkflowVersionId workflowVersionId, string inputPayloadJson, CancellationToken cancellationToken = default)
     {
-        var input = new WorkflowRunOrchestrationInput(workflowVersionId.Value, inputPayloadJson);
+        var input = new WorkflowRunOrchestrationInput(workflowVersionId.Value, inputPayloadJson, CancellationAware: true);
 
         await _taskHubClient.CreateOrchestrationInstanceAsync(
             IWorkflowRunDispatcher.OrchestrationName,
@@ -72,31 +74,87 @@ public sealed class DurableTaskWorkflowRunDispatcher : IWorkflowRunDispatcher
             return (null, null);
         }
 
-        var status = MapStatus(state.OrchestrationStatus);
         var output = state.OrchestrationStatus == OrchestrationStatus.Completed ? state.Output : null;
 
-        return (status, output);
+        // Paused and Retrying are only visible in the instance's history, so it is read only while
+        // the engine says Running (a bounded, indexed read; a finished or pending run needs none).
+        var awaitingApproval = false;
+        var inRetryBackoff = false;
+        if (state.OrchestrationStatus is not (OrchestrationStatus.Completed or OrchestrationStatus.Failed or OrchestrationStatus.Terminated
+            or OrchestrationStatus.Canceled or OrchestrationStatus.Pending) && state.OrchestrationInstance is not null)
+        {
+            var history = await _taskHubClient.GetOrchestrationHistoryAsync(state.OrchestrationInstance).ConfigureAwait(false);
+            var parsed = RunHistoryParser.Parse(history);
+            awaitingApproval = parsed.AwaitingApproval;
+            inRetryBackoff = parsed.InRetryBackoff;
+        }
+
+        return (MapStatus(state.OrchestrationStatus, output, awaitingApproval, inRetryBackoff), output);
     }
 
-    /// <summary>Maps a DTF <see cref="OrchestrationStatus"/> onto this component's own <see cref="RunStatus"/>.</summary>
-    /// <param name="dtfStatus">The status value read from DTF's orchestration state.</param>
-    /// <returns>The corresponding <see cref="RunStatus"/>.</returns>
-    /// <remarks>
-    /// Steps:
-    /// 1. Map Completed directly to Completed.
-    /// 2. Map Failed and Terminated to Failed; Canceled to Cancelled - matching each DTF term to
-    ///    the closest of this component's own eight ref.RunStatusCodes values.
-    /// 3. Map Pending to Queued (DTF's own "accepted, not yet started" state).
-    /// 4. Treat every remaining value (Running, ContinuedAsNew, Suspended) as Running, since from
-    ///    a caller's perspective the run is still in flight.
-    /// </remarks>
-    private static RunStatus MapStatus(OrchestrationStatus dtfStatus) => dtfStatus switch
+    /// <summary>The external event the Runner's orchestration listens for (WorkflowOrchestration.RunCancelRequestedEventName).</summary>
+    public const string RunCancelRequestedEventName = "RunCancelRequested";
+
+    /// <summary>
+    /// Maps the engine's own state to a platform run status. This is the honest definition of the
+    /// three statuses nothing used to produce (section 22, C1); the atlas's "event bus" is the
+    /// Durable Task hub here.
+    ///   Queued     - the run row exists but no orchestration instance does (not returned here: the
+    ///                absence of an instance reads as null and leaves the stored status alone).
+    ///   Dispatched - the instance is in the task hub and no worker has started it (engine Pending).
+    ///   Running    - a worker has started it.
+    ///   Paused     - Running, and suspended on an approval task (history shows the wait is open).
+    ///   Retrying   - Running, and sitting in a retry backoff after a failed attempt.
+    ///   Cancelled  - the engine reports Completed but the run's own output says it was ended by a
+    ///                cancellation (or by an approval rejection, C3); a cooperative end is an engine
+    ///                "Completed", so the output is the only place the difference lives.
+    /// </summary>
+    private static RunStatus MapStatus(OrchestrationStatus dtfStatus, string? output, bool awaitingApproval, bool inRetryBackoff) => dtfStatus switch
     {
-        OrchestrationStatus.Completed => RunStatus.Completed,
+        OrchestrationStatus.Completed => IsCancelledOutput(output) ? RunStatus.Cancelled : RunStatus.Completed,
         OrchestrationStatus.Failed => RunStatus.Failed,
         OrchestrationStatus.Terminated => RunStatus.Failed,
         OrchestrationStatus.Canceled => RunStatus.Cancelled,
-        OrchestrationStatus.Pending => RunStatus.Queued,
-        _ => RunStatus.Running
+        OrchestrationStatus.Pending => RunStatus.Dispatched,
+        _ => awaitingApproval ? RunStatus.Paused : inRetryBackoff ? RunStatus.Retrying : RunStatus.Running
     };
+
+    /// <summary>True when a run's recorded output says it ended cancelled (WorkflowRunOutput.Cancelled).</summary>
+    private static bool IsCancelledOutput(string? output)
+    {
+        if (string.IsNullOrWhiteSpace(output))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(output);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("Cancelled", out var c) && c.ValueKind == JsonValueKind.True;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> TryRaiseCancelAsync(RunId runId, CancellationToken cancellationToken = default)
+    {
+        var state = await _taskHubClient.GetOrchestrationStateAsync(runId.ToString()).ConfigureAwait(false);
+        if (state?.OrchestrationInstance is null)
+        {
+            return false;
+        }
+
+        if (state.OrchestrationStatus is OrchestrationStatus.Completed or OrchestrationStatus.Failed or OrchestrationStatus.Terminated or OrchestrationStatus.Canceled)
+        {
+            // Already over: nothing to signal (the caller's status read raced the engine finishing).
+            return true;
+        }
+
+        await _taskHubClient.RaiseEventAsync(state.OrchestrationInstance, RunCancelRequestedEventName, "cancel").ConfigureAwait(false);
+        return true;
+    }
 }

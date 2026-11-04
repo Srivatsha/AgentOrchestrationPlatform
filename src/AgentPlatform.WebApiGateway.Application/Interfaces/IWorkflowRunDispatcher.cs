@@ -60,4 +60,14 @@ public interface IWorkflowRunDispatcher
     /// exists in DTF's store (a dispatch that has not yet been observed, or an id from another
     /// task hub).</returns>
     Task<(RunStatus? Status, string? OutputPayloadJson)> GetStatusAsync(RunId runId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Raises the "RunCancelRequested" event for a run's orchestration instance through the shared
+    /// task hub. The Runner ends the run cooperatively; this never terminates it.
+    /// </summary>
+    /// <param name="runId">The run whose instance receives the event.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns><see langword="true"/> if the event was raised; <see langword="false"/> when no orchestration
+    /// instance exists yet (a Queued run whose dispatch has not created it).</returns>
+    Task<bool> TryRaiseCancelAsync(RunId runId, CancellationToken cancellationToken = default);
 }

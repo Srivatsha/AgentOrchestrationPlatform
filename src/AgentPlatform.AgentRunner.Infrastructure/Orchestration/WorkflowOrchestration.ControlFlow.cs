@@ -123,6 +123,31 @@ public sealed partial class WorkflowOrchestration
         /// <summary>Per-node visit counters, shared across the whole run so NodeVisitCount keeps increasing across loop iterations and branches.</summary>
         public Dictionary<string, int> VisitCounts { get; } = new();
 
+        /// <summary>
+        /// Completes when the RunCancelRequested event reaches this instance. Created per episode at the
+        /// start of RunTask and completed by OnEvent in history order, so a replay reaches the same
+        /// decision at the same point (see WorkflowOrchestration.RegisterCancelSignal).
+        /// </summary>
+        public Task CancelSignal { get; init; } = new TaskCompletionSource<string>().Task;
+
+        /// <summary>True once the cancel event has been delivered to this instance.</summary>
+        public bool IsCancelRequested => CancelSignal.IsCompleted;
+
+        /// <summary>This orchestration instance's id; the root of the explicit ids given to its sub-workflow children.</summary>
+        public string InstanceId { get; init; } = string.Empty;
+
+        /// <summary>True when this run was started by a build that supports cancel propagation (see WorkflowRunInput.CancellationAware).</summary>
+        public bool CancellationAware { get; init; }
+
+        /// <summary>Set when a walker stopped because of the cancel signal; the top level then cleans up and ends the run Cancelled.</summary>
+        public bool Cancelled { get; set; }
+
+        /// <summary>Set when an approval node of this run resumed with a Rejected decision (see RunEndClassifier).</summary>
+        public bool ApprovalRejected { get; set; }
+
+        /// <summary>Counter for deterministic sub-workflow instance ids. Advanced synchronously, in call order.</summary>
+        public int SubWorkflowSequence { get; set; }
+
         /// <summary>External-event names currently being awaited by some walker of this run - used to refuse a second concurrent wait on the same name.</summary>
         public HashSet<string> ActiveExternalWaits { get; } = new();
 
@@ -203,6 +228,16 @@ public sealed partial class WorkflowOrchestration
 
         while (!step.IsComplete)
         {
+            // COOPERATIVE CANCEL (section 22): checked before every node. An activity already in flight
+            // is never interrupted (DTF cannot cancel one); this is the next boundary after it ends.
+            // The check reads state OnEvent set in history order, so it adds no DTF command and a
+            // replay decides identically.
+            if (run.IsCancelRequested)
+            {
+                run.Cancelled = true;
+                return new WalkEnd(null, lastResult, previousOutputPayloadJson);
+            }
+
             var node = step.NextNode!;
 
             if (stops.IsStop(node))
@@ -377,9 +412,25 @@ public sealed partial class WorkflowOrchestration
 
             try
             {
-                var eventPayload = await WaitForExternalEventAsync(run.Context, eventName).ConfigureAwait(true);
+                // The wait races the cancel signal: a run paused on an approval must not sit there until
+                // someone decides a task that nobody needs any more. WhenAny over two in-memory tasks
+                // issues no DTF command, so the run's history is identical to the pre-cancel build's.
+                var eventWait = WaitForExternalEventAsync(run.Context, eventName);
+                var winner = await Task.WhenAny(eventWait, run.CancelSignal).ConfigureAwait(true);
+                if (!ReferenceEquals(winner, eventWait))
+                {
+                    AbandonExternalWait(run.Context, eventName);
+                    run.Cancelled = true;
+                    return NodeResult.Failed(node.NodeId, NodeErrorCategory.Transient, $"Run cancelled while node '{node.NodeId}' was waiting.");
+                }
+
+                var eventPayload = await eventWait.ConfigureAwait(true);
                 var resumedContext = nodeContext with { ExternalEventPayloadJson = eventPayload };
                 result = await run.Context.ScheduleTask<NodeResult>(typeof(NodeExecutionActivity), resumedContext).ConfigureAwait(true);
+                if (RunEndClassifier.IsRejectedApproval(node.NodeType, result))
+                {
+                    run.ApprovalRejected = true;
+                }
             }
             finally
             {
@@ -405,7 +456,16 @@ public sealed partial class WorkflowOrchestration
                 var delay = policy.GetDelayBeforeRetry(attempt - 1);
                 if (delay > TimeSpan.Zero)
                 {
-                    await run.Context.CreateTimer(run.Context.CurrentUtcDateTime.Add(delay), nodeContext.NodeId).ConfigureAwait(true);
+                    // The backoff races the cancel signal; the timer is cancelled if cancel wins.
+                    if (!await WaitOrCancelAsync(run, delay, nodeContext.NodeId).ConfigureAwait(true))
+                    {
+                        return NodeResult.Failed(nodeContext.NodeId, NodeErrorCategory.Transient, $"Run cancelled while node '{nodeContext.NodeId}' was waiting to retry.");
+                    }
+                }
+                else if (run.IsCancelRequested)
+                {
+                    run.Cancelled = true;
+                    return NodeResult.Failed(nodeContext.NodeId, NodeErrorCategory.Transient, $"Run cancelled before node '{nodeContext.NodeId}' retried.");
                 }
             }
 
@@ -476,9 +536,45 @@ public sealed partial class WorkflowOrchestration
             return new NodeStepResult(NodeResult.Failed(node.NodeId, NodeErrorCategory.Validation, ex.Message));
         }
 
-        await run.Context.CreateTimer(run.Context.CurrentUtcDateTime.Add(options.Duration), node.NodeId).ConfigureAwait(true);
+        if (!await WaitOrCancelAsync(run, options.Duration, node.NodeId).ConfigureAwait(true))
+        {
+            // Cancelled mid-wait: end the walk here (Complete) so the top level cleans up.
+            return new NodeStepResult(
+                NodeResult.Failed(node.NodeId, NodeErrorCategory.Transient, $"Run cancelled while wait node '{node.NodeId}' was waiting."),
+                GraphWalkStep.Complete());
+        }
 
         return new NodeStepResult(NodeResult.Succeeded(node.NodeId, previousOutputPayloadJson, $"Waited {options.Duration}."));
+    }
+
+    /// <summary>
+    /// Waits for a durable timer, or for the cancel signal, whichever comes first.
+    /// </summary>
+    /// <param name="run">Shared run state.</param>
+    /// <param name="duration">How long to wait.</param>
+    /// <param name="timerState">The state object the timer carries (the node id).</param>
+    /// <returns><see langword="true"/> when the timer elapsed; <see langword="false"/> when the run was cancelled first (the timer is cancelled).</returns>
+    /// <remarks>
+    /// The timer is created exactly as before (same fire time, same position in the command sequence),
+    /// so a run started before cancellation existed replays unchanged; only a CancellationToken is added,
+    /// which issues no command of its own. When cancel wins, the token cancels the timer so the engine is
+    /// not held open until it would have fired.
+    /// </remarks>
+    private static async Task<bool> WaitOrCancelAsync(RunScope run, TimeSpan duration, string timerState)
+    {
+        using var cancelTimer = new CancellationTokenSource();
+        var timer = run.Context.CreateTimer(run.Context.CurrentUtcDateTime.Add(duration), timerState, cancelTimer.Token);
+
+        var winner = await Task.WhenAny(timer, run.CancelSignal).ConfigureAwait(true);
+        if (ReferenceEquals(winner, timer))
+        {
+            await timer.ConfigureAwait(true);
+            return true;
+        }
+
+        cancelTimer.Cancel();
+        run.Cancelled = true;
+        return false;
     }
 
     // ------------------------------------------------------------------ fork / join
@@ -508,6 +604,15 @@ public sealed partial class WorkflowOrchestration
             .ToList();
 
         var ends = await Task.WhenAll(branchTasks).ConfigureAwait(true);
+
+        if (run.Cancelled)
+        {
+            // Every branch stopped at its next boundary (or its wait was cancelled). Do not judge the
+            // fork: end the walk so the top level cleans up and reports Cancelled.
+            return new NodeStepResult(
+                NodeResult.Failed(fork.NodeId, NodeErrorCategory.Transient, $"Run cancelled during fork '{fork.NodeId}'."),
+                GraphWalkStep.Complete());
+        }
 
         var failures = new List<string>();
         var arrivedJoinIds = new HashSet<string>(StringComparer.Ordinal);
@@ -680,6 +785,13 @@ public sealed partial class WorkflowOrchestration
 
             var end = await WalkAsync(run, GraphWalkStep.ForNode(bodyEntry), iterationSeed, itemPayload, bodyStops, new IterationBudget()).ConfigureAwait(true);
 
+            if (run.Cancelled)
+            {
+                return new NodeStepResult(
+                    NodeResult.Failed(node.NodeId, NodeErrorCategory.Transient, $"Run cancelled during for-each '{node.NodeId}'."),
+                    GraphWalkStep.Complete());
+            }
+
             if (end.Reached && end.ReachedNodeId != node.NodeId)
             {
                 return Fail(NodeErrorCategory.ToolFailure, $"For-each '{node.NodeId}' iteration {index + 1}/{items.Count} escaped its body into '{end.ReachedNodeId}'. A loop body must loop back to the for-each node.");
@@ -762,18 +874,63 @@ public sealed partial class WorkflowOrchestration
             targetVersionId.Value,
             previousOutputPayloadJson ?? run.InputPayloadJson,
             Depth: run.Depth + 1,
-            ParentRunId: run.RunId);
+            ParentRunId: run.RunId,
+            CancellationAware: run.CancellationAware);
 
         WorkflowRunOutput childOutput;
         try
         {
-            childOutput = await run.Context
-                .CreateSubOrchestrationInstance<WorkflowRunOutput>(OrchestrationName, OrchestrationVersion, childInput)
-                .ConfigureAwait(true);
+            if (run.CancellationAware)
+            {
+                // A run started by a cancel-aware build gives its child an explicit, deterministic instance
+                // id so the cancel event can be forwarded to it. A run started BEFORE that build keeps the
+                // engine-generated id (the else branch), because changing the id would alter its recorded
+                // history and it would no longer replay.
+                var childInstanceId = $"{run.InstanceId}:w{++run.SubWorkflowSequence}";
+                var childTask = run.Context.CreateSubOrchestrationInstance<WorkflowRunOutput>(OrchestrationName, OrchestrationVersion, childInstanceId, childInput);
+
+                var winner = await Task.WhenAny(childTask, run.CancelSignal).ConfigureAwait(true);
+                if (!ReferenceEquals(winner, childTask))
+                {
+                    // Forward the cancel to the child, then wait for it to stop at its own next boundary
+                    // so nothing keeps running under this run's id after the parent reports Cancelled.
+                    run.Context.SendEvent(new OrchestrationInstance { InstanceId = childInstanceId }, RunCancelRequestedEventName, "cancel");
+                    run.Cancelled = true;
+                    try
+                    {
+                        await childTask.ConfigureAwait(true);
+                    }
+                    catch (SubOrchestrationFailedException)
+                    {
+                        // The child failed while stopping; the run is being cancelled either way.
+                    }
+
+                    return new NodeStepResult(
+                        NodeResult.Failed(node.NodeId, NodeErrorCategory.Transient, $"Run cancelled while sub-workflow '{node.NodeId}' was running."),
+                        GraphWalkStep.Complete());
+                }
+
+                childOutput = await childTask.ConfigureAwait(true);
+            }
+            else
+            {
+                childOutput = await run.Context
+                    .CreateSubOrchestrationInstance<WorkflowRunOutput>(OrchestrationName, OrchestrationVersion, childInput)
+                    .ConfigureAwait(true);
+            }
         }
         catch (SubOrchestrationFailedException ex)
         {
             return Fail(NodeErrorCategory.ToolFailure, $"Sub-workflow '{node.NodeId}' crashed: {ex.InnerException?.Message ?? ex.Message}");
+        }
+
+        if (childOutput.Cancelled)
+        {
+            // The child ended cancelled on its own signal (forwarded earlier, or cancelled directly).
+            run.Cancelled = true;
+            return new NodeStepResult(
+                NodeResult.Failed(node.NodeId, NodeErrorCategory.Transient, $"Sub-workflow '{node.NodeId}' was cancelled."),
+                GraphWalkStep.Complete());
         }
 
         if (!childOutput.Succeeded)

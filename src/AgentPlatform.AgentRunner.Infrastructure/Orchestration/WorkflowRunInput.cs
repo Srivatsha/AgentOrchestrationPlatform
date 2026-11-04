@@ -32,4 +32,4 @@ namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 /// credential checkout and approval tasks are keyed to a real execution.RunHistory row, and only
 /// the top-level run has one. Null for a Gateway-dispatched run (its own instance id is the RunId).
 /// </param>
-public sealed record WorkflowRunInput(Guid WorkflowVersionId, string InputPayloadJson, int Depth = 0, Guid? ParentRunId = null);
+public sealed record WorkflowRunInput(Guid WorkflowVersionId, string InputPayloadJson, int Depth = 0, Guid? ParentRunId = null, bool CancellationAware = false);

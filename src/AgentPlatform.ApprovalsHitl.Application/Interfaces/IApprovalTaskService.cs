@@ -50,4 +50,22 @@ public interface IApprovalTaskService
     /// 4. Cancel any pending SLA-escalation notifications for this task.
     /// </remarks>
     Task ResolveAsync(ApprovalTaskId taskId, ApprovalDecision decision, UserId resolver, string? comment);
+
+    /// <summary>
+    /// Closes every Pending task of a cancelled run as <c>Cancelled</c> (component spec section 22).
+    /// Called by the Runner's cancellation cleanup with its tenant-scoped service token.
+    /// </summary>
+    /// <param name="runId">The cancelled run.</param>
+    /// <returns>How many tasks were closed; zero when the run has none pending (idempotent).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Conditionally update every task of the run that is still Pending (and belongs to the
+    ///    caller's tenant, via the RunHistory join) to Cancelled - the same conditional-update
+    ///    guard ResolveAsync uses, so a task resolved a moment earlier is left alone.
+    /// 2. Only Pending tasks are ever swept for SLA escalation, so a Cancelled task stops
+    ///    producing SLA notifications by construction.
+    /// 3. A later ResolveAsync on a Cancelled task finds it already closed and throws
+    ///    TaskAlreadyResolvedException - the same 409 as a double-resolve.
+    /// </remarks>
+    Task<int> CancelForRunAsync(RunId runId);
 }

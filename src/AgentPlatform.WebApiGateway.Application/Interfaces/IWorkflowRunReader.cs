@@ -39,17 +39,27 @@ public interface IWorkflowRunReader
     Task<RunSummary> GetAsync(RunId runId, TenantId tenantId, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Added 2026-10-30: lists a tenant's runs, newest-first, for the Console's run-list view.
-    /// Deliberately returns each row's last-persisted status rather than reconciling every row
-    /// against live Durable Task Framework state the way GetAsync does for one run - doing that
-    /// for a whole page would be N live DTF queries per list request, not worth the cost for an
-    /// overview list; a reader who opens a specific run still gets the live-reconciled GetAsync.
+    /// Lists a tenant's runs, newest-first, for the Console's Execution section, with every filter
+    /// applied server-side. Section 22 (C6) corrects an earlier design choice: this used to return
+    /// last-persisted statuses without reconciling, which would make a status filter and live refresh
+    /// stale (a run Completed in the engine still read Queued until someone opened it).
     /// </summary>
     /// <param name="tenantId">The tenant to list runs for.</param>
+    /// <param name="filter">Project, status, workflow and time-window filters.</param>
     /// <param name="pageSize">Maximum rows to return.</param>
-    /// <param name="offset">Simple offset cursor - see IWorkflowRunRepository.ListAsync's own remarks.</param>
-    /// <param name="projectId">Added 2026-10-30 (flat project scoping): optional project filter -
-    /// see IWorkflowRunRepository.ListAsync's own remarks.</param>
+    /// <param name="offset">Simple offset cursor.</param>
     /// <param name="cancellationToken">Propagates cancellation of the underlying read.</param>
-    Task<IReadOnlyList<RunSummary>> ListAsync(TenantId tenantId, int pageSize, int offset, Guid? projectId = null, CancellationToken cancellationToken = default);
+    /// <remarks>
+    /// Steps:
+    /// 1. Find the runs in the filter's scope whose STORED status is not final - at most
+    ///    <c>DtfReconcilingWorkflowRunReader.MaxReconcilePerList</c> of them, newest first. Final rows
+    ///    never change again, so they cost nothing; active runs are capped per tenant by the quota
+    ///    guard, so the cap is not normally reached.
+    /// 2. Reconcile each against the engine exactly as a single read does and persist the change.
+    /// 3. Only then run the filtered, paged query, so status filters and page contents are
+    ///    correct. Cost per call is therefore bounded by the cap, independent of history size.
+    /// A scope with more non-final rows than the cap leaves the oldest ones as last stored until
+    /// they are individually read.
+    /// </remarks>
+    Task<IReadOnlyList<RunSummary>> ListAsync(TenantId tenantId, RunListFilter filter, int pageSize, int offset, CancellationToken cancellationToken = default);
 }

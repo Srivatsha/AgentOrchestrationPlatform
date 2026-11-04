@@ -32,18 +32,32 @@ public sealed class RunsController : ControllerBase
     private readonly IWorkflowRunReader _runReader;
     /// <summary>Added 2026-11-03, for <see cref="GetTimeline"/> only: builds the live run view's per-node read model.</summary>
     private readonly IRunTimelineService _timelineService;
+    /// <summary>Added 2026-11-04 (section 22): asks the Runner to end a run cooperatively.</summary>
+    private readonly IWorkflowRunCanceller _canceller;
+    /// <summary>Added 2026-11-04 (section 22): starts a new run from an earlier one.</summary>
+    private readonly IWorkflowRunRerunner _rerunner;
 
     /// <summary>Creates the controller over the application-layer run service and its request validator.</summary>
     /// <param name="runService">Holds the actual orchestration-triggering logic; this controller never bypasses it.</param>
     /// <param name="startRunValidator">Rejects a malformed <see cref="StartRunHttpRequest"/> before it reaches <paramref name="runService"/> (OWASP A03/input validation).</param>
     /// <param name="runReader">Read-only access used only by <see cref="ListRuns"/>.</param>
     /// <param name="timelineService">Builds the per-node timeline served by <see cref="GetTimeline"/>.</param>
-    public RunsController(IWorkflowRunService runService, IValidator<StartRunHttpRequest> startRunValidator, IWorkflowRunReader runReader, IRunTimelineService timelineService)
+    /// <param name="canceller">Requests cooperative cancellation (section 22).</param>
+    /// <param name="rerunner">Starts a run again from an earlier one (section 22).</param>
+    public RunsController(
+        IWorkflowRunService runService,
+        IValidator<StartRunHttpRequest> startRunValidator,
+        IWorkflowRunReader runReader,
+        IRunTimelineService timelineService,
+        IWorkflowRunCanceller canceller,
+        IWorkflowRunRerunner rerunner)
     {
         _runService = runService;
         _startRunValidator = startRunValidator;
         _runReader = runReader;
         _timelineService = timelineService;
+        _canceller = canceller;
+        _rerunner = rerunner;
     }
 
     /// <summary>
@@ -103,25 +117,139 @@ public sealed class RunsController : ControllerBase
     }
 
     /// <summary>
-    /// Added 2026-10-30: lists the ambient tenant's runs, newest-first. See
-    /// IWorkflowRunReader.ListAsync's own remarks for why this does not reconcile every row
-    /// against live DTF state the way GetRun does for one run.
+    /// Lists the ambient tenant's runs, newest-first. Every filter is applied server-side; see
+    /// IWorkflowRunReader.ListAsync's remarks for how the statuses stay fresh at a bounded cost.
     /// </summary>
     /// <param name="cursor">Opaque offset cursor from a previous page's response, or absent for the first page.</param>
     /// <param name="pageSize">Rows per page, clamped to [1, 200].</param>
-    /// <param name="projectId">Added 2026-10-30 (flat project scoping): optional project filter.</param>
+    /// <param name="projectId">Optional project filter.</param>
+    /// <param name="status">Optional status filter: Queued, Dispatched, Running, Paused, Retrying, Completed, Failed or Cancelled.</param>
+    /// <param name="workflowId">Optional workflow filter.</param>
+    /// <param name="from">Optional start of the window (ISO 8601, inclusive).</param>
+    /// <param name="to">Optional end of the window (ISO 8601, exclusive).</param>
+    /// <returns>200 with a page and <c>nextCursor</c>; 400 for an unknown status or an inverted window.</returns>
     [HttpGet]
     [Authorize(Policy = AuthorizationPolicyNames.CanReadRun)]
-    public async Task<IActionResult> ListRuns([FromQuery] string? cursor, [FromQuery] int pageSize = 50, [FromQuery] Guid? projectId = null)
+    public async Task<IActionResult> ListRuns(
+        [FromQuery] string? cursor,
+        [FromQuery] int pageSize = 50,
+        [FromQuery] Guid? projectId = null,
+        [FromQuery] string? status = null,
+        [FromQuery] Guid? workflowId = null,
+        [FromQuery] DateTime? from = null,
+        [FromQuery] DateTime? to = null)
     {
         var tenantId = ResolveTenantId();
         var clampedPageSize = Math.Clamp(pageSize, 1, 200);
         var offset = int.TryParse(cursor, out var parsedOffset) && parsedOffset >= 0 ? parsedOffset : 0;
 
-        var runs = await _runReader.ListAsync(tenantId, clampedPageSize, offset, projectId).ConfigureAwait(false);
+        Domain.Enums.RunStatus? statusFilter = null;
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            if (!Enum.TryParse<Domain.Enums.RunStatus>(status, ignoreCase: true, out var parsedStatus) || !Enum.IsDefined(parsedStatus))
+            {
+                return Problem(statusCode: StatusCodes.Status400BadRequest, title: "The status filter is not a run status.");
+            }
+
+            statusFilter = parsedStatus;
+        }
+
+        if (from is { } f && to is { } t && f >= t)
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "'from' must be earlier than 'to'.");
+        }
+
+        var filter = new RunListFilter(projectId, statusFilter, workflowId, from?.ToUniversalTime(), to?.ToUniversalTime());
+        var runs = await _runReader.ListAsync(tenantId, filter, clampedPageSize, offset).ConfigureAwait(false);
         var nextCursor = runs.Count == clampedPageSize ? (offset + clampedPageSize).ToString() : null;
 
         return Ok(new RunSummaryPageHttpResponse(runs.Select(ToHttpResponse).ToList(), nextCursor));
+    }
+
+    /// <summary>
+    /// Asks the Runner to cancel a run (section 22). The run ends cooperatively: an in-flight step
+    /// finishes, cleanup runs, and the run ends Cancelled. Idempotent through the Idempotency-Key header.
+    /// </summary>
+    /// <param name="runId">The run to cancel.</param>
+    /// <param name="request">Optional reason (at most 500 characters).</param>
+    /// <param name="cancellationToken">Signaled if the caller gives up waiting.</param>
+    /// <returns>202 when the request is recorded (the body carries the run's status now and the cancellation-requested fact); 404 for a missing or other-tenant run; 409 for a run that already finished.</returns>
+    [HttpPost("{runId}/cancel")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanCancelRun)]
+    [ServiceFilter(typeof(IdempotencyKeyActionFilter))]
+    public async Task<IActionResult> CancelRun(string runId, [FromBody] CancelRunHttpRequest? request, CancellationToken cancellationToken)
+    {
+        if (!RunId.TryParse(runId, out var parsedRunId))
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: $"Run '{runId}' was not found.");
+        }
+
+        if (request?.Reason is { Length: > 500 })
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "The reason must be at most 500 characters.");
+        }
+
+        if (!UserId.TryParse(User.FindFirst("sub")?.Value, out var requestedBy))
+        {
+            return Problem(statusCode: StatusCodes.Status401Unauthorized, title: "The token carries no valid subject.");
+        }
+
+        var tenantId = ResolveTenantId();
+        try
+        {
+            await _canceller.RequestCancelAsync(parsedRunId, tenantId, requestedBy, request?.Reason, cancellationToken).ConfigureAwait(false);
+            var summary = await _runReader.GetAsync(parsedRunId, tenantId, cancellationToken).ConfigureAwait(false);
+            return Accepted($"/api/v1/runs/{parsedRunId}", new CancelRunHttpResponse(
+                parsedRunId.ToString(), summary.Status.ToString(), summary.Details?.CancellationRequested ?? true));
+        }
+        catch (RunNotFoundException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
+        }
+        catch (RunAlreadyTerminalException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Starts a new run with the original run's input, on the workflow's CURRENTLY promoted version
+    /// (which may differ from the version the original ran). The new run records the one it repeats.
+    /// </summary>
+    /// <param name="runId">The run to run again.</param>
+    /// <param name="cancellationToken">Signaled if the caller gives up waiting.</param>
+    /// <returns>202 with the new run's id; 404 for a missing or other-tenant run; 409 when the workflow has no promoted version or the run kept no input; 429 over quota.</returns>
+    [HttpPost("{runId}/rerun")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanStartRun)]
+    [ServiceFilter(typeof(IdempotencyKeyActionFilter))]
+    public async Task<IActionResult> Rerun(string runId, CancellationToken cancellationToken)
+    {
+        if (!RunId.TryParse(runId, out var parsedRunId))
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: $"Run '{runId}' was not found.");
+        }
+
+        try
+        {
+            var newRunId = await _rerunner.RerunAsync(parsedRunId, ResolveTenantId(), cancellationToken).ConfigureAwait(false);
+            return Accepted($"/api/v1/runs/{newRunId}", new StartRunHttpResponse(newRunId.ToString()));
+        }
+        catch (RunNotFoundException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
+        }
+        catch (WorkflowNotPromotedException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
+        }
+        catch (RunRerunSourceUnavailableException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
+        }
+        catch (RunQuotaExceededException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status429TooManyRequests, title: ex.Message);
+        }
     }
 
     /// <summary>
@@ -198,7 +326,17 @@ public sealed class RunsController : ControllerBase
                         timeline.Approval.ApprovalTaskId, timeline.Approval.NodeId, timeline.Approval.AssigneeRule,
                         timeline.Approval.CreatedAt, timeline.Approval.SlaDeadline, timeline.Approval.SlaDeadline < now),
                 timeline.WaitingUntilUtc,
-                timeline.HistoryAvailable));
+                timeline.HistoryAvailable,
+                timeline.Details?.WorkflowId,
+                timeline.Details?.WorkflowName,
+                timeline.Details?.WorkflowVersionNumber,
+                timeline.Details?.ProjectId,
+                timeline.Details?.ProjectName,
+                timeline.Details?.TriggerType,
+                timeline.Details?.RerunOfRunId,
+                timeline.Details?.CancellationRequested ?? false,
+                timeline.Details?.CancellationRequestedAt,
+                timeline.Details?.InputPayloadJson));
         }
         catch (RunNotFoundException ex)
         {
@@ -222,5 +360,15 @@ public sealed class RunsController : ControllerBase
         summary.WorkflowVersionId.ToString(),
         summary.StartedAt,
         summary.CompletedAt,
-        summary.OutputPayloadJson);
+        summary.OutputPayloadJson,
+        summary.Details?.WorkflowId,
+        summary.Details?.WorkflowName,
+        summary.Details?.WorkflowVersionNumber,
+        summary.Details?.ProjectId,
+        summary.Details?.ProjectName,
+        summary.Details?.TriggerType,
+        summary.Details?.RerunOfRunId,
+        summary.Details?.CancellationRequested ?? false,
+        summary.Details?.CancellationRequestedAt,
+        summary.Details?.InputPayloadJson);
 }

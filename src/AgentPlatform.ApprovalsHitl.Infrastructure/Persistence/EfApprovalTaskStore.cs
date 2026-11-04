@@ -130,6 +130,23 @@ public sealed class EfApprovalTaskStore : IApprovalTaskStore
     /// 3. Exclude any task that already has at least one SlaEscalations row - "not yet escalated,"
     ///    per this chunk's own escalate-once policy (see SlaMonitorSweepService.cs).
     /// </remarks>
+    /// <inheritdoc />
+    /// <remarks>
+    /// One conditional UPDATE: only rows still Pending change, and the RunHistory join (tenant
+    /// filtered by the ambient tenant) means another tenant's run id matches nothing.
+    /// </remarks>
+    public async Task<int> CancelPendingForRunAsync(RunId runId, DateTimeOffset cancelledAt)
+    {
+        return await _db.ApprovalTasks
+            .Where(t => t.RunId == runId.Value
+                     && t.Status == ApprovalTaskStatus.Pending.ToCode()
+                     && _db.RunHistory.Any(rh => rh.RunId == t.RunId))
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(t => t.Status, ApprovalTaskStatus.Cancelled.ToCode())
+                .SetProperty(t => t.ResolvedAt, cancelledAt.UtcDateTime))
+            .ConfigureAwait(false);
+    }
+
     public async Task<IReadOnlyList<ApprovalTask>> GetBreachedUnescalatedPendingTasksAsync(DateTimeOffset asOf)
     {
         var pendingCode = ApprovalTaskStatus.Pending.ToCode();

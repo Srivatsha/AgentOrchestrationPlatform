@@ -33,6 +33,9 @@
   <ItemGroup>
     <!-- The one place concrete SDKs are referenced, per the Project structure convention. -->
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.10" />
+    <PackageReference Include="Microsoft.Azure.DurableTask.Core" Version="3.9.0" />
+    <PackageReference Include="Microsoft.DurableTask.SqlServer" Version="1.8.1" />
+    <PackageReference Include="Polly.Core" Version="8.4.2" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />

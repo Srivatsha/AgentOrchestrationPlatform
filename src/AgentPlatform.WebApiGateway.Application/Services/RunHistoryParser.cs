@@ -71,18 +71,32 @@ public static class RunHistoryParser
             var stepByTaskId = new Dictionary<int, int>();
             var openTimers = new Dictionary<int, DateTime>();
 
+            // Retry-backoff detection (section 22, C1): the Runner's retry timer is created straight
+            // after a failed attempt of a node whose policy allows another attempt, with no activity
+            // scheduled in between. The timer carries no node id in history, so the evidence is the
+            // ORDER of events: failed-retryable attempt -> timer created -> (still open).
+            var maxAttemptsByTask = new Dictionary<int, (string Key, int Max)>();
+            var failedAttempts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var lastEvent = LastNodeEvent.None;
+
             foreach (var e in document.RootElement.EnumerateArray())
             {
                 switch (GetInt(e, "EventType"))
                 {
                     case EventTaskScheduled:
                         OnTaskScheduled(e, steps, stepByTaskId);
+                        RememberPolicy(e, maxAttemptsByTask);
+                        lastEvent = LastNodeEvent.Other;
                         break;
                     case EventTaskCompleted:
                         OnTaskCompleted(e, steps, stepByTaskId);
+                        lastEvent = IsRetryableFailure(e, steps, stepByTaskId, maxAttemptsByTask, failedAttempts)
+                            ? LastNodeEvent.RetryableFailure
+                            : LastNodeEvent.Other;
                         break;
                     case EventTaskFailed:
                         OnTaskFailed(e, steps, stepByTaskId);
+                        lastEvent = LastNodeEvent.Other;
                         break;
                     case EventTimerCreated:
                         if (GetInt(e, "EventId") is { } timerId && GetDate(e, "FireAt") is { } fireAt)
@@ -90,6 +104,7 @@ public static class RunHistoryParser
                             openTimers[timerId] = fireAt;
                         }
 
+                        lastEvent = lastEvent == LastNodeEvent.RetryableFailure ? LastNodeEvent.RetryTimer : LastNodeEvent.Other;
                         break;
                     case EventTimerFired:
                         if (GetInt(e, "TimerId") is { } firedId)
@@ -102,7 +117,9 @@ public static class RunHistoryParser
             }
 
             DateTime? waitingUntil = openTimers.Count == 0 ? null : openTimers.Values.Max();
-            return new ParsedRunHistory(steps, waitingUntil);
+            var awaitingApproval = steps.Any(s => s.State == RunNodeState.WaitingOnApproval);
+            var inRetryBackoff = lastEvent == LastNodeEvent.RetryTimer && openTimers.Count > 0;
+            return new ParsedRunHistory(steps, waitingUntil, awaitingApproval, inRetryBackoff);
         }
     }
 
@@ -143,6 +160,113 @@ public static class RunHistoryParser
 
             return parsed;
         }
+    }
+
+    /// <summary>
+    /// Finds what the node before an approval produced: the PreviousOutputPayloadJson the Runner
+    /// handed to the approval node's first activity (the one that asks for the decision).
+    /// </summary>
+    /// <param name="historyJson">The raw history JSON array.</param>
+    /// <param name="nodeId">The approval node's id.</param>
+    /// <returns>The preceding output JSON, or null when the history has none for that node.</returns>
+    public static string? FindPreviousOutput(string? historyJson, string nodeId)
+    {
+        if (string.IsNullOrWhiteSpace(historyJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(historyJson);
+            if (document.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                return null;
+            }
+
+            foreach (var e in document.RootElement.EnumerateArray())
+            {
+                if (GetInt(e, "EventType") != EventTaskScheduled)
+                {
+                    continue;
+                }
+
+                var name = GetString(e, "Name");
+                if (name is null || !name.EndsWith(NodeActivityNameSuffix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var node = TryFirstArrayObject(GetString(e, "Input"));
+                if (node is { } n && GetString(n, "NodeId") == nodeId && GetString(n, "ExternalEventPayloadJson") is null)
+                {
+                    return GetString(n, "PreviousOutputPayloadJson");
+                }
+            }
+        }
+        catch (JsonException)
+        {
+        }
+
+        return null;
+    }
+
+    private enum LastNodeEvent
+    {
+        None,
+        Other,
+        RetryableFailure,
+        RetryTimer,
+    }
+
+    /// <summary>Remembers the MaxAttempts of a scheduled node activity, keyed by node id and visit.</summary>
+    private static void RememberPolicy(JsonElement e, Dictionary<int, (string Key, int Max)> maxAttemptsByTask)
+    {
+        var name = GetString(e, "Name");
+        if (name is null || !name.EndsWith(NodeActivityNameSuffix, StringComparison.Ordinal) || GetInt(e, "EventId") is not { } taskId)
+        {
+            return;
+        }
+
+        var node = TryFirstArrayObject(GetString(e, "Input"));
+        if (node is not { } n || GetString(n, "NodeId") is not { } nodeId)
+        {
+            return;
+        }
+
+        var max = 1;
+        if (n.TryGetProperty("Properties", out var props) && props.ValueKind == JsonValueKind.Object
+            && GetString(props, "MaxAttempts") is { } raw && int.TryParse(raw, out var parsed))
+        {
+            max = parsed;
+        }
+
+        maxAttemptsByTask[taskId] = ($"{nodeId}#{GetInt(n, "NodeVisitCount") ?? 1}", max);
+    }
+
+    /// <summary>True when a completed activity is a non-validation failure of a node with attempts left.</summary>
+    private static bool IsRetryableFailure(
+        JsonElement e,
+        List<RunNodeStep> steps,
+        Dictionary<int, int> stepByTaskId,
+        Dictionary<int, (string Key, int Max)> maxAttemptsByTask,
+        Dictionary<string, int> failedAttempts)
+    {
+        if (GetInt(e, "TaskScheduledId") is not { } taskId
+            || !stepByTaskId.TryGetValue(taskId, out var index)
+            || !maxAttemptsByTask.TryGetValue(taskId, out var policy))
+        {
+            return false;
+        }
+
+        var step = steps[index];
+        if (step.State != RunNodeState.Failed || step.ErrorCategory == "Validation")
+        {
+            return false;
+        }
+
+        failedAttempts[policy.Key] = failedAttempts.TryGetValue(policy.Key, out var n) ? n + 1 : 1;
+        return failedAttempts[policy.Key] < policy.Max;
     }
 
     private static void OnTaskScheduled(JsonElement e, List<RunNodeStep> steps, Dictionary<int, int> stepByTaskId)

@@ -28,4 +28,13 @@ public interface IApprovalTaskQuery
     /// <param name="userId">The candidate assignee.</param>
     /// <returns>Every matching Pending task, newest-created first.</returns>
     Task<IReadOnlyList<ApprovalTaskSummary>> GetPendingForAssigneeAsync(UserId userId);
+
+    /// <summary>
+    /// Lists tasks that are no longer pending (Resolved or Cancelled) which the caller may see: the
+    /// task's own rule matches them, they hold the override role, or they resolved it themselves.
+    /// </summary>
+    /// <param name="userId">The caller.</param>
+    /// <param name="limit">Most rows to return (clamped to 1..200).</param>
+    /// <returns>Newest-closed first.</returns>
+    Task<IReadOnlyList<ApprovalTaskDetail>> GetClosedVisibleToAsync(UserId userId, int limit);
 }

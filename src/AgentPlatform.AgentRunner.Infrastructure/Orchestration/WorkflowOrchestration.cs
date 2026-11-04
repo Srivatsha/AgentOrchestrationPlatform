@@ -114,6 +114,13 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
     public const string ApprovalResolvedEventName = "ApprovalResolved";
 
     /// <summary>
+    /// The DTF external event the Gateway raises to ask this run to stop (component spec section 22).
+    /// Duplicated, not referenced, from the Gateway's DurableTaskWorkflowRunDispatcher across the deployable
+    /// boundary, like the orchestration name; a test pins the two strings equal.
+    /// </summary>
+    public const string RunCancelRequestedEventName = "RunCancelRequested";
+
+    /// <summary>
     /// The hard ceiling on node executions for a single run, independent of the graph author's own
     /// exit condition.
     /// </summary>
@@ -153,6 +160,13 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
     private readonly object _externalEventLock = new();
     private readonly Dictionary<(string InstanceId, string EventName), TaskCompletionSource<string>> _pendingExternalEventWaits = new();
     private readonly Dictionary<(string InstanceId, string EventName), string> _bufferedExternalEvents = new();
+
+    // COOPERATIVE CANCEL (section 22). One completion source per in-flight instance, replaced at the start
+    // of every episode of RunTask and completed by OnEvent when RunCancelRequested is delivered. The
+    // singleton orchestration object is shared by every instance and survives across episodes, so the
+    // reset at RunTask's start is what makes a replay see the signal arrive at the same history position
+    // it did originally, never earlier because a previous episode had already set it.
+    private readonly Dictionary<string, TaskCompletionSource<string>> _cancelSignals = new();
 
     /// <summary>Creates the orchestration with the pure graph-interpreting service it delegates routing decisions to.</summary>
     /// <param name="graphInterpreter">
@@ -201,6 +215,21 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
     /// </remarks>
     public override async Task<WorkflowRunOutput> RunTask(OrchestrationContext context, WorkflowRunInput input)
     {
+        var instanceId = context.OrchestrationInstance.InstanceId;
+        var cancelSignal = RegisterCancelSignal(instanceId);
+        try
+        {
+            return await RunCoreAsync(context, input, instanceId, cancelSignal).ConfigureAwait(true);
+        }
+        finally
+        {
+            UnregisterCancelSignal(instanceId, cancelSignal);
+        }
+    }
+
+    /// <summary>The body of <see cref="RunTask"/>; split out only so the cancel signal can be registered and released around it.</summary>
+    private async Task<WorkflowRunOutput> RunCoreAsync(OrchestrationContext context, WorkflowRunInput input, string instanceId, Task cancelSignal)
+    {
         var loadedGraph = await context.ScheduleTask<LoadedGraphDto>(typeof(LoadGraphActivity), input.WorkflowVersionId).ConfigureAwait(true);
         var graph = GraphDocumentMapper.ToDomain(loadedGraph.Graph);
 
@@ -227,7 +256,10 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
             InputPayloadJson: input.InputPayloadJson,
             Depth: input.Depth)
         {
-            ReferencedNodeIds = referencedNodeIds
+            ReferencedNodeIds = referencedNodeIds,
+            CancelSignal = cancelSignal,
+            InstanceId = instanceId,
+            CancellationAware = input.CancellationAware,
         };
 
         if (referencedAssets.Count > 0)
@@ -253,9 +285,108 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
         var end = await WalkAsync(run, _graphInterpreter.GetFirstStep(graph), seed, previousOutputPayloadJson: null, WalkStops.TopLevel, new IterationBudget()).ConfigureAwait(true);
 
         var lastResult = end.LastResult;
+
+        // CANCELLED (section 22): a walker stopped on the cancel signal. A sub-workflow just reports it
+        // upward (its parent cleans up); the top-level run cleans up here and ends Cancelled. The engine
+        // records this as Completed - a cooperative end is a normal return - so the output's Cancelled
+        // flag is the explicit signal the Gateway turns into the Cancelled status.
+        if (run.Cancelled)
+        {
+            var cleanupNote = input.Depth == 0 ? await CleanUpCancelledRunAsync(run).ConfigureAwait(true) : null;
+            return new WorkflowRunOutput(
+                lastResult.NodeId,
+                Succeeded: false,
+                OutputSummary: cleanupNote ?? "The run was cancelled.",
+                OutputPayloadJson: null,
+                InlineSteps: run.InlineSteps,
+                Cancelled: true,
+                CancelReason: RunEndClassifier.CancellationRequested);
+        }
+
+        // REJECTION (section 22, C3; kept in RunEndClassifier so the rule is reviewable on its own).
+        var finalNodeIsTerminal = graph.Nodes.Any(n => n.NodeId == lastResult.NodeId && n.NodeType == NodeExecutors.TerminalNodeExecutor.NodeType);
+        var rejectionReason = RunEndClassifier.ClassifyRejection(run.ApprovalRejected, lastResult.GetRoutingOutcome(), finalNodeIsTerminal);
+
         // A failed node carries its explanation in ErrorMessage (OutputSummary is null for a Failed
         // result), so fall back to it - otherwise a failed run would surface no reason at all.
-        return new WorkflowRunOutput(lastResult.NodeId, lastResult.GetRoutingOutcome() == Domain.Enums.NodeOutcome.Succeeded, lastResult.OutputSummary ?? lastResult.ErrorMessage, lastResult.OutputPayloadJson, run.InlineSteps);
+        return new WorkflowRunOutput(
+            lastResult.NodeId,
+            lastResult.GetRoutingOutcome() == Domain.Enums.NodeOutcome.Succeeded,
+            lastResult.OutputSummary ?? lastResult.ErrorMessage,
+            lastResult.OutputPayloadJson,
+            run.InlineSteps,
+            Cancelled: rejectionReason is not null,
+            CancelReason: rejectionReason);
+    }
+
+    /// <summary>
+    /// Runs the cancelled run's cleanup in the execution plane: closes its pending approval tasks.
+    /// </summary>
+    /// <param name="run">The cancelled run.</param>
+    /// <returns>A note for the run's output when cleanup could not finish; <see langword="null"/> when it did.</returns>
+    /// <remarks>
+    /// Credentials and sessions need no step here: each node executor opens its session inside its own
+    /// activity and closes it (and so revokes its lease) in a finally before the activity returns, and the
+    /// cancel check only runs BETWEEN activities - so by the time the run is cancelled no session of this
+    /// run is open. What outlives an activity is an approval task, which this closes. The activity is retried
+    /// a few times on failure; a cleanup that still fails does not stop the run from ending Cancelled, but it
+    /// is stated in the output so the run does not silently claim a clean stop.
+    /// </remarks>
+    private static async Task<string?> CleanUpCancelledRunAsync(RunScope run)
+    {
+        try
+        {
+            await run.Context.ScheduleWithRetry<RunCleanupResult>(
+                typeof(RunCleanupActivity),
+                new RetryOptions(TimeSpan.FromSeconds(2), 3) { BackoffCoefficient = 2.0 },
+                new RunCleanupRequest(run.RunId, run.TenantId)).ConfigureAwait(true);
+            return null;
+        }
+        catch (DurableTask.Core.Exceptions.TaskFailedException ex)
+        {
+            return $"The run was cancelled, but closing its approval tasks failed: {ex.InnerException?.Message ?? ex.Message}";
+        }
+    }
+
+    /// <summary>
+    /// Replaces the instance's cancel signal with a fresh, uncompleted one. Called at the start of every
+    /// episode of RunTask; see the <c>_cancelSignals</c> field for why.
+    /// </summary>
+    /// <param name="instanceId">The orchestration instance id.</param>
+    /// <returns>The task that completes when the cancel event is delivered.</returns>
+    private Task RegisterCancelSignal(string instanceId)
+    {
+        var source = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_externalEventLock)
+        {
+            _cancelSignals[instanceId] = source;
+        }
+
+        return source.Task;
+    }
+
+    /// <summary>Releases the instance's cancel signal when its RunTask finishes (only if it is still the one this episode registered).</summary>
+    private void UnregisterCancelSignal(string instanceId, Task signal)
+    {
+        lock (_externalEventLock)
+        {
+            if (_cancelSignals.TryGetValue(instanceId, out var current) && ReferenceEquals(current.Task, signal))
+            {
+                _cancelSignals.Remove(instanceId);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Drops a pending wait for an external event that the run no longer needs (it was cancelled while
+    /// waiting), so nothing keeps a reference to it and a late event for it is simply buffered and ignored.
+    /// </summary>
+    private void AbandonExternalWait(OrchestrationContext context, string eventName)
+    {
+        lock (_externalEventLock)
+        {
+            _pendingExternalEventWaits.Remove((context.OrchestrationInstance.InstanceId, eventName));
+        }
     }
 
     /// <summary>
@@ -347,6 +478,18 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
 
         lock (_externalEventLock)
         {
+            // The cancel event is not an approval-style wait: it only completes the instance's cancel
+            // signal (a repeat is ignored), and is never buffered or logged as an unmatched event.
+            if (string.Equals(name, RunCancelRequestedEventName, StringComparison.Ordinal))
+            {
+                if (_cancelSignals.TryGetValue(key.InstanceId, out var cancelSource))
+                {
+                    cancelSource.TrySetResult(input);
+                }
+
+                return;
+            }
+
             if (_pendingExternalEventWaits.TryGetValue(key, out var tcs))
             {
                 _pendingExternalEventWaits.Remove(key);

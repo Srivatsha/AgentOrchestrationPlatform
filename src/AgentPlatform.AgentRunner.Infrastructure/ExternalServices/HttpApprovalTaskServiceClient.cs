@@ -80,12 +80,36 @@ public sealed class HttpApprovalTaskServiceClient : IApprovalTaskService
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. POST the run id to the Approvals API's service-only cancel-for-run route (the request
+    ///    carries the run's tenant-scoped service token, added by <see cref="ServiceTokenHandler"/>).
+    /// 2. Idempotent: closing a run's tasks twice closes nothing the second time and returns zero.
+    /// 3. Throw on a non-success status so the cleanup activity fails visibly and DTF retries it.
+    /// </remarks>
+    public async Task<int> CancelForRunAsync(RunId runId)
+    {
+        var response = await _httpClient.PostAsJsonAsync("/api/v1/approval-tasks/cancel-for-run", new CancelForRunWire(runId.Value)).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+
+        var body = await response.Content.ReadFromJsonAsync<CancelForRunResultWire>().ConfigureAwait(false)
+            ?? throw new HttpRequestException("ApprovalsHitl.Api's cancel-for-run response body could not be parsed.");
+        return body.Closed;
+    }
+
+    /// <inheritdoc/>
     /// <exception cref="NotSupportedException">Always thrown - see this file's own header for why the Runner never calls this method.</exception>
     public Task ResolveAsync(ApprovalTaskId taskId, ApprovalDecision decision, UserId resolver, string? comment) =>
         throw new NotSupportedException("The Agent Runner never resolves approval tasks itself - resolution is a human action taken through the Console/Approvals UI, calling ApprovalsHitl.Api directly.");
 
     /// <summary>Wire shape matching ApprovalsHitl.Api's own <c>CreateApprovalTaskContract</c> exactly.</summary>
     private sealed record CreateApprovalTaskContractWire(Guid RunId, string NodeId, string AssigneeRule, int SlaWindowMinutes);
+
+    /// <summary>Wire shape matching ApprovalsHitl.Api's own <c>CancelApprovalTasksForRunContract</c> exactly.</summary>
+    private sealed record CancelForRunWire(Guid RunId);
+
+    /// <summary>Wire shape matching ApprovalsHitl.Api's own <c>CancelApprovalTasksForRunResultContract</c> exactly.</summary>
+    private sealed record CancelForRunResultWire(int Closed);
 
     /// <summary>Wire shape matching ApprovalsHitl.Api's own <c>ApprovalTaskCreatedContract</c> exactly.</summary>
     private sealed record ApprovalTaskCreatedContractWire(Guid ApprovalTaskId);

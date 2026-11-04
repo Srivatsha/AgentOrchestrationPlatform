@@ -6,6 +6,7 @@
 // every port this component defines to its concrete implementation - Program.cs stays a short,
 // declarative list of calls.
 
+using Polly;
 using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.AgentToolkit.Infrastructure.Persistence;
 using AgentPlatform.AssetsService.Infrastructure.DependencyInjection;
@@ -138,8 +139,8 @@ public static class WebApiGatewayServiceCollectionExtensions
         // Registry's connection string (same physical database, reused exactly like
         // EfPromotedWorkflowVersionResolver below) for ListAsync's optional project filter - a
         // factory registration rather than the parameterless AddScoped<T, TImpl>() this used before.
-        services.AddScoped<IWorkflowRunRepository>(sp => new EfWorkflowRunRepository(
-            sp.GetRequiredService<WebApiGatewayDbContext>(), connectionString));
+        services.AddScoped<IWorkflowRunRepository, EfWorkflowRunRepository>();
+        services.AddScoped<IRunListStore>(_ => new SqlRunListStore(connectionString));
         services.AddScoped<IIdempotencyStore, EfIdempotencyStore>();
 
         // Added 2026-11-01 (Workflow Studio chat session persistence): registered right next to
@@ -187,7 +188,20 @@ public static class WebApiGatewayServiceCollectionExtensions
         services.AddSingleton(typeof(EnvironmentName), servedEnvironment);
 
         services.AddScoped<IWorkflowRunService, WorkflowRunService>();
-        services.AddScoped<IApprovalTaskService, UnavailableApprovalTaskService>();
+        // Section 22: the real Approvals client. It forwards the CALLER's bearer token (see
+        // ICallerBearerToken, supplied by the Api layer) to the Approvals API at Approvals:BaseAddress,
+        // under a hard timeout and a circuit breaker so a degraded Approvals API cannot pile up
+        // blocked requests here. No retry: ResolveAsync is a write.
+        var approvalsBaseAddress = configuration["Approvals:BaseAddress"] ?? "http://localhost:5299";
+        services.AddHttpClient<IApprovalTaskService, HttpApprovalTaskService>(client => client.BaseAddress = new Uri(approvalsBaseAddress))
+            .AddPolicyHandler(Polly.Policy.TimeoutAsync<HttpResponseMessage>(TimeSpan.FromSeconds(10)))
+            .AddTransientHttpErrorPolicy(b => b.CircuitBreakerAsync(5, TimeSpan.FromSeconds(30)));
+        services.AddScoped<IApprovalInbox, ApprovalInbox>();
+
+        // Section 22: cancel and run-again. One class implements both seams; the Gateway depends only on the interfaces.
+        services.AddScoped<WorkflowRunCanceller>();
+        services.AddScoped<IWorkflowRunCanceller>(sp => sp.GetRequiredService<WorkflowRunCanceller>());
+        services.AddScoped<IWorkflowRunRerunner>(sp => sp.GetRequiredService<WorkflowRunCanceller>());
 
         // Step 8 - see this method's own remarks for why the full AddAgentToolkit() is not used.
         services.AddDbContext<AgentToolkitDbContext>(options => options.UseSqlServer(connectionString));

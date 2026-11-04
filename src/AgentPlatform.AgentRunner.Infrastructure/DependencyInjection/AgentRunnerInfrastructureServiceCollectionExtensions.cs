@@ -17,6 +17,7 @@
 //     asserted equal in this chunk's own integration test so a future edit cannot silently drift.
 namespace AgentPlatform.AgentRunner.Infrastructure.DependencyInjection;
 
+using Polly;
 using AgentPlatform.AgentHarness.Application.Interfaces;
 using AgentPlatform.AgentHarness.Infrastructure.DependencyInjection;
 using AgentPlatform.AgentRunner.Application.Interfaces;
@@ -145,10 +146,21 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<IToolInvoker, ToolkitInvokerAdapter>();
 
         var approvalsHitlBaseAddress = configuration["ApprovalsHitlBaseAddress"] ?? "http://localhost:5299";
+        // The Runner authenticates to the Approvals API with a short-lived service token for the
+        // run's tenant (ServiceTokenHandler), signed with a key separate from the Gateway's. Every
+        // call has a hard timeout and a circuit breaker so a degraded Approvals API cannot pile up
+        // blocked activities; there is deliberately NO automatic retry on the POSTs (task creation is
+        // not idempotent - the executor documents its own replay behaviour).
+        services.Configure<ServiceAuthOptions>(configuration.GetSection(ServiceAuthOptions.SectionName));
+        services.AddSingleton<ServiceTokenIssuer>();
+        services.AddTransient<ServiceTokenHandler>();
         services.AddHttpClient<IApprovalTaskService, HttpApprovalTaskServiceClient>(client =>
-        {
-            client.BaseAddress = new Uri(approvalsHitlBaseAddress);
-        });
+            {
+                client.BaseAddress = new Uri(approvalsHitlBaseAddress);
+            })
+            .AddHttpMessageHandler<ServiceTokenHandler>()
+            .AddPolicyHandler(Polly.Policy.TimeoutAsync<HttpResponseMessage>(TimeSpan.FromSeconds(15)))
+            .AddTransientHttpErrorPolicy(b => b.CircuitBreakerAsync(5, TimeSpan.FromSeconds(30)));
         services.AddSingleton<IWorkflowEventPublisher, DurableTaskWorkflowEventPublisher>();
 
         // ToolkitActionNodeExecutor is registered as its own concrete type AND as an INodeExecutor
@@ -190,6 +202,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<NodeExecutionActivity>();
         services.AddSingleton<ResolveSubWorkflowActivity>();
         services.AddSingleton<ResolveAssetsActivity>();
+        services.AddSingleton<RunCleanupActivity>();
         services.AddSingleton<WorkflowOrchestration>();
 
         services.AddSingleton(sp =>
@@ -211,7 +224,8 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
                 sp.GetRequiredService<LoadGraphActivity>(),
                 sp.GetRequiredService<NodeExecutionActivity>(),
                 sp.GetRequiredService<ResolveSubWorkflowActivity>(),
-                sp.GetRequiredService<ResolveAssetsActivity>()
+                sp.GetRequiredService<ResolveAssetsActivity>(),
+                sp.GetRequiredService<RunCleanupActivity>()
             });
 
             return worker;

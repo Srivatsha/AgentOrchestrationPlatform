@@ -21,6 +21,9 @@
 
   <ItemGroup>
     <PackageReference Include="NLog.Web.AspNetCore" Version="6.2.1" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.10" />
+    <!-- A06: JwtBearer's Microsoft.IdentityModel graph resolves System.Text.Json 6.0.9 (GHSA-8g4q-xg66-9fp4); pinned above it, as in the Gateway. -->
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
   </ItemGroup>
 
   <ItemGroup>

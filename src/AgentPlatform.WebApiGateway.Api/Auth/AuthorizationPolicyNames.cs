@@ -17,6 +17,9 @@ public static class AuthorizationPolicyNames
     /// <summary>Required to call <c>GET /api/v1/runs/{'{'}runId{'}'}</c> - any authenticated role (Operator, Viewer, Approver, Admin).</summary>
     public const string CanReadRun = "CanReadRun";
 
+    /// <summary>Cancelling a run (section 22). Operator and Admin for now; <c>runs.cancel</c> is seeded for Admin, Project Owner and Author so build-identity-provider can move this onto IPermissionChecker.</summary>
+    public const string CanCancelRun = "CanCancelRun";
+
     /// <summary>Required to call <c>POST /api/v1/approvals/{'{'}taskId{'}'}/resolve</c> - an Approver or Admin role claim.</summary>
     public const string CanResolveApproval = "CanResolveApproval";
 

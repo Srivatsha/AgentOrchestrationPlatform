@@ -68,4 +68,10 @@ public interface IApprovalTaskStore
     /// </summary>
     /// <param name="runId">The run to resolve the tenant for.</param>
     Task<Guid> GetOwningTenantIdAsync(RunId runId);
+
+    /// <summary>Atomically closes every still-Pending task of a run as Cancelled (tenant-checked).</summary>
+    /// <param name="runId">The cancelled run.</param>
+    /// <param name="cancelledAt">Recorded as the closing time.</param>
+    /// <returns>The number of tasks closed.</returns>
+    Task<int> CancelPendingForRunAsync(RunId runId, DateTimeOffset cancelledAt);
 }
