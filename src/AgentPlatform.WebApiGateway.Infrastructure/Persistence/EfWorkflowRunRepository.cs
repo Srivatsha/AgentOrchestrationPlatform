@@ -95,46 +95,28 @@ public sealed class EfWorkflowRunRepository : IWorkflowRunRepository
 
     /// <inheritdoc />
     /// <remarks>
-    /// Steps:
-    /// 1. Load the tracked WorkflowRunRecord by RunId (tenant-filtered via the ambient accessor,
-    ///    same as GetByIdAsync).
-    /// 2. Update its Status/StartedAt/CompletedAt from the reconciled Domain entity.
-    /// 3. If an output payload was supplied, upsert the RunOutputRecord child row.
-    /// 4. Save - a single UPDATE (plus, on first completion, one INSERT for RunOutputs).
+    /// One raw statement batch rather than load, mutate and save, for two reasons. Several readers
+    /// can reconcile the same just-finished run at once, and through the change tracker the loser's
+    /// failed output insert stayed tracked and was retried by the next save on that request, which
+    /// is how a quota check became a 500. Nothing is tracked here, so nothing can linger. And the
+    /// first output recorded wins, so the race has no loser: a finished run's output doesn't change.
+    /// The batch has its own transaction so a status can't commit without its output, and it nests
+    /// safely inside the run-start gate's. The tenant is explicit because raw SQL skips the filter.
+    /// A row that no longer exists, or belongs to another tenant, updates nothing and adds no output.
     /// </remarks>
     public async Task UpdateStatusAsync(Domain.Entities.WorkflowRun run, string? outputPayloadJson, CancellationToken cancellationToken = default)
     {
-        var record = await _dbContext.WorkflowRuns
-            .Include(x => x.Output)
-            .FirstOrDefaultAsync(x => x.RunId == run.RunId.Value, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (record is null)
-        {
-            // The row was deleted or never existed by the time reconciliation tried to persist -
-            // nothing to update. This is a best-effort write (see IWorkflowRunReader.GetAsync's
-            // own Steps text: "not required for this read to succeed if it fails"), so this is
-            // logged upstream, never thrown from here.
-            return;
-        }
-
-        record.Status = run.Status.ToString();
-        record.StartedAt = run.StartedAt;
-        record.CompletedAt = run.CompletedAt;
-
-        if (outputPayloadJson is not null)
-        {
-            if (record.Output is null)
-            {
-                record.Output = new RunOutputRecord { RunId = run.RunId.Value, OutputPayloadJson = outputPayloadJson };
-            }
-            else
-            {
-                record.Output.OutputPayloadJson = outputPayloadJson;
-            }
-        }
-
-        await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        await _dbContext.Database.ExecuteSqlInterpolatedAsync($@"
+            SET XACT_ABORT ON;
+            BEGIN TRANSACTION;
+            UPDATE execution.RunHistory
+               SET Status = {run.Status.ToString()}, StartedAt = {run.StartedAt}, CompletedAt = {run.CompletedAt}
+             WHERE RunId = {run.RunId.Value} AND TenantId = {run.TenantId.Value};
+            IF @@ROWCOUNT = 1 AND {outputPayloadJson} IS NOT NULL
+                INSERT INTO execution.RunOutputs (RunId, OutputPayloadJson)
+                SELECT {run.RunId.Value}, {outputPayloadJson}
+                 WHERE NOT EXISTS (SELECT 1 FROM execution.RunOutputs WITH (UPDLOCK, HOLDLOCK) WHERE RunId = {run.RunId.Value});
+            COMMIT TRANSACTION;", cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -158,7 +140,7 @@ public sealed class EfWorkflowRunRepository : IWorkflowRunRepository
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<Domain.ValueObjects.RunId>> ListActiveRunIdsAsync(Domain.ValueObjects.TenantId tenantId, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<Domain.ValueObjects.RunId>> ListActiveRunIdsAsync(Domain.ValueObjects.TenantId tenantId, int limit, CancellationToken cancellationToken = default)
     {
         var tenant = new TenantId(tenantId.Value);
         var terminalCodes = new[] { RunStatus.Completed.ToString(), RunStatus.Failed.ToString(), RunStatus.Cancelled.ToString() };
@@ -166,6 +148,8 @@ public sealed class EfWorkflowRunRepository : IWorkflowRunRepository
         var ids = await _dbContext.WorkflowRuns
             .AsNoTracking()
             .Where(x => x.TenantId == tenant && !terminalCodes.Contains(x.Status))
+            .OrderBy(x => x.StartedAt)
+            .Take(limit)
             .Select(x => x.RunId)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);

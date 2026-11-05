@@ -127,6 +127,7 @@ public sealed class WorkflowStudioCollaborationController : ControllerBase
         }
     }
 
+    /// <summary>The caller's tenant, from the validated request context rather than anything the client sent.</summary>
     private Guid Tenant() => _tenantContext.Current.Value;
 
     /// <summary>The calling user from the validated "sub" claim.</summary>

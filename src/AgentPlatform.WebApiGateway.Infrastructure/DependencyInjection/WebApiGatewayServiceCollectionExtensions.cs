@@ -30,6 +30,7 @@ using DurableTask.SqlServer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using Newtonsoft.Json;
@@ -170,6 +171,9 @@ public static class WebApiGatewayServiceCollectionExtensions
             sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<EfPromotedWorkflowVersionResolver>>()));
 
         services.AddScoped<IRunQuotaGuard, MultiTenancyRunQuotaGuard>();
+        services.AddScoped<IRunStartGate, SqlAppLockRunStartGate>();
+        services.AddSingleton<RunReconcileThrottle>();
+        services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<IWorkflowRunDispatcher, DurableTaskWorkflowRunDispatcher>();
         services.AddScoped<IWorkflowRunReader, DtfReconcilingWorkflowRunReader>();
 

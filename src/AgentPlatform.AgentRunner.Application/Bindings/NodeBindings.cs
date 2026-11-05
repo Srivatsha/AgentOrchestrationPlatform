@@ -212,6 +212,7 @@ public static class NodeBindings
         return true;
     }
 
+    /// <summary>True for a field name a transform may set. Limited to plain names so a field can later be referenced by a binding.</summary>
     private static bool IsValidFieldName(string name) =>
         name.Length > 0 && !char.IsDigit(name[0]) && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
 

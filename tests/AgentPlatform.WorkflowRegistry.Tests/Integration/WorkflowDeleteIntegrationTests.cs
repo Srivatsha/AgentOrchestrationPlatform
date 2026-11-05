@@ -23,9 +23,11 @@ public sealed class WorkflowDeleteIntegrationTests : IAsyncLifetime
     private Guid _workflowId;
     private readonly List<Guid> _created = new();
 
+    /// <summary>Builds the store under test.</summary>
     private static EfWorkflowDefinitionStore Store(WorkflowRegistryDbContext db) =>
         new(db, new DefaultGraphStructuralValidator(), TimeProvider.System);
 
+    /// <summary>A minimal valid graph.</summary>
     private static WorkflowGraphDocument Graph() => new(
         "start",
         new[] { new GraphNode("start", "terminal", "Start", new Dictionary<string, string>()) },

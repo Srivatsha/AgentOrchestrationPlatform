@@ -35,6 +35,7 @@ public sealed class ToolkitActionNodeExecutorTests
         public string TargetType { get; init; } = "HttpApi";
         public DateTimeOffset CredentialExpiresAt { get; } = DateTimeOffset.UtcNow.AddMinutes(5);
         public bool IsOpen { get; init; } = true;
+        /// <inheritdoc />
         public Task<string> ExecuteCommandAsync(string command, CancellationToken ct) => throw new NotSupportedException();
     }
 
@@ -47,6 +48,7 @@ public sealed class ToolkitActionNodeExecutorTests
         public bool ThrowOnOpen { get; set; }
         public IRuntimeSessionHandle? OpenedHandle { get; private set; }
 
+        /// <inheritdoc />
         public Task<IRuntimeSessionHandle> OpenAsync(SessionRequest request, CancellationToken ct)
         {
             if (ThrowOnOpen)
@@ -59,6 +61,7 @@ public sealed class ToolkitActionNodeExecutorTests
             return Task.FromResult(OpenedHandle);
         }
 
+        /// <inheritdoc />
         public Task CloseAsync(IRuntimeSessionHandle handle)
         {
             CloseCalled = true;
@@ -75,12 +78,14 @@ public sealed class ToolkitActionNodeExecutorTests
         public ToolInvocationResult ResultToReturn { get; set; } = ToolInvocationResult.Ok("{\"ok\":true}", wasTruncated: false);
         public bool ThrowOnInvoke { get; set; }
 
+        /// <inheritdoc />
         public Task ConnectAsync(IToolkitSessionHandle session, CancellationToken ct)
         {
             ConnectCalled = true;
             return Task.CompletedTask;
         }
 
+        /// <inheritdoc />
         public Task<ToolInvocationResult> InvokeAsync(ToolInvocationRequest request, CancellationToken ct)
         {
             if (ThrowOnInvoke)
@@ -91,6 +96,7 @@ public sealed class ToolkitActionNodeExecutorTests
             return Task.FromResult(ResultToReturn);
         }
 
+        /// <inheritdoc />
         public Task DisconnectAsync()
         {
             DisconnectCalled = true;
@@ -102,7 +108,9 @@ public sealed class ToolkitActionNodeExecutorTests
     private sealed class FakeConnectorRegistry : IConnectorRegistry
     {
         public FakeConnector Connector { get; } = new();
+        /// <inheritdoc />
         public IToolConnector CreateConnector(string connectorType) => Connector;
+        /// <inheritdoc />
         public IReadOnlyCollection<string> GetRegisteredConnectorTypes() => new[] { "HttpApi" };
     }
 
@@ -133,6 +141,41 @@ public sealed class ToolkitActionNodeExecutorTests
         Assert.True(sessionProvider.CloseCalled);
         Assert.True(registry.Connector.ConnectCalled);
         Assert.True(registry.Connector.DisconnectCalled);
+    }
+
+    /// <summary>Collects every formatted log line, so a test can assert what never reached the log.</summary>
+    private sealed class CapturingLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
+    {
+        public List<string> Lines { get; } = new();
+
+        /// <inheritdoc />
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        /// <inheritdoc />
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        /// <inheritdoc />
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Lines.Add(formatter(state, exception));
+    }
+
+    /// <summary>A URL can carry a bound secret in its query or path, so the log may name only the host.</summary>
+    [Fact]
+    public async Task ExecuteAsync_LogsOnlyTheHost_NeverTheResolvedUrl()
+    {
+        var logger = new CapturingLogger<ToolkitActionNodeExecutor>();
+        var sut = new ToolkitActionNodeExecutor(new FakeSessionProvider(), new FakeConnectorRegistry(), logger);
+        var context = BuildContext() with
+        {
+            Properties = new Dictionary<string, string> { ["Url"] = "https://api.example.test/v1/SECRETPATH?key=SECRETKEY", ["Method"] = "GET" }
+        };
+
+        await sut.ExecuteAsync(context, CancellationToken.None);
+
+        var log = string.Join("\n", logger.Lines);
+        Assert.Contains("api.example.test", log);
+        Assert.DoesNotContain("SECRETKEY", log);
+        Assert.DoesNotContain("SECRETPATH", log);
     }
 
     /// <summary>A failure to open a session is a categorized CredentialFailure, never an uncaught exception, and never attempts to connect a connector.</summary>

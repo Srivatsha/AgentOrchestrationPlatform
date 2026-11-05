@@ -55,6 +55,7 @@ public sealed class RunHistoryContractTests : IClassFixture<ControlFlowHostFixtu
         Assert.True(scheduled[0].TryGetProperty("Timestamp", out _));
     }
 
+    /// <summary>Reads the NodeContext out of a scheduled activity event, the same way the Gateway's parser does.</summary>
     private static JsonElement NodeContext(JsonElement scheduled) =>
         JsonDocument.Parse(scheduled.GetProperty("Input").GetString()!).RootElement[0];
 }

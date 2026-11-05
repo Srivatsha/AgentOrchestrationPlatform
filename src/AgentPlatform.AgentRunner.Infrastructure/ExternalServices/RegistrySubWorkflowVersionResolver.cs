@@ -36,7 +36,7 @@ public sealed class RegistrySubWorkflowVersionResolver : ISubWorkflowVersionReso
     }
 
     /// <inheritdoc />
-    public async Task<Guid?> ResolvePromotedVersionAsync(Guid tenantId, Guid targetWorkflowId, CancellationToken cancellationToken)
+    public async Task<Guid?> ResolvePromotedVersionAsync(Guid tenantId, Guid callerWorkflowId, Guid targetWorkflowId, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(_registryConnectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -46,8 +46,12 @@ public sealed class RegistrySubWorkflowVersionResolver : ISubWorkflowVersionReso
             "SELECT wp.PromotedVersionId " +
             "FROM registry.WorkflowPromotions wp " +
             "JOIN registry.WorkflowDefinitions wd ON wp.WorkflowId = wd.WorkflowId " +
-            "WHERE wp.WorkflowId = @WorkflowId AND wp.Environment = @Environment AND wd.TenantId = @TenantId;";
+            "JOIN registry.WorkflowDefinitions caller ON caller.WorkflowId = @CallerWorkflowId AND caller.TenantId = wd.TenantId " +
+            "WHERE wp.WorkflowId = @WorkflowId AND wp.Environment = @Environment AND wd.TenantId = @TenantId " +
+            "AND wd.DeletedAt IS NULL AND caller.DeletedAt IS NULL " +
+            "AND (wd.ProjectId = caller.ProjectId OR (wd.ProjectId IS NULL AND caller.ProjectId IS NULL));";
         command.Parameters.AddWithValue("@WorkflowId", targetWorkflowId);
+        command.Parameters.AddWithValue("@CallerWorkflowId", callerWorkflowId);
         command.Parameters.AddWithValue("@Environment", _environment);
         command.Parameters.AddWithValue("@TenantId", tenantId);
 

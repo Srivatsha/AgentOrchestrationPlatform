@@ -79,6 +79,7 @@ public sealed class RunTimelineService : IRunTimelineService
         return inline.Count == 0 ? activitySteps : activitySteps.Concat(inline).OrderBy(s => s.StartedAt).ToList();
     }
 
+    /// <summary>Works out the run-level result. A Completed orchestration may still be a failed workflow, so its output decides. With no readable output it reports nothing, because claiming success would be a guess.</summary>
     private static (string? Outcome, string? Summary, string? FinalNodeId) DeriveOutcome(Application.Dtos.RunSummary run, RunTrace trace)
     {
         switch (run.Status)
@@ -114,9 +115,11 @@ public sealed class RunTimelineService : IRunTimelineService
         }
     }
 
+    /// <summary>Keeps the first line of engine failure text, which is the message; the lines after it are a stack trace.</summary>
     private static string? FirstLine(string? text) =>
         string.IsNullOrWhiteSpace(text) ? null : text.Split('\n', 2)[0].Trim();
 
+    /// <summary>Caps text sent to Studio, because engine failure text has no length limit.</summary>
     private static string? Truncate(string? text) =>
         text is { Length: > MaxReasonLength } ? text[..MaxReasonLength] + "..." : text;
 }

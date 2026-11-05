@@ -80,6 +80,7 @@ public sealed class BindingTemplate
     /// <summary>Longest path (steps) one reference may carry.</summary>
     public const int MaxPathSteps = 16;
 
+    /// <summary>Private so a template can only come from parsing, which is what guarantees every reference in it is valid.</summary>
     private BindingTemplate(IReadOnlyList<BindingSegment> segments) => Segments = segments;
 
     /// <summary>The segments in order.</summary>
@@ -171,6 +172,7 @@ public sealed class BindingTemplate
         return true;
     }
 
+    /// <summary>Parses the text between the braces into a reference. Hand-written rather than regex so each rejection can say exactly what was wrong and where, because bindings are references and never expressions.</summary>
     private static bool TryParseReference(string inner, out BindingReference reference, out string error)
     {
         reference = null!;
@@ -264,6 +266,7 @@ public sealed class BindingTemplate
         return true;
     }
 
+    /// <summary>Reads a run of name characters from pos, advancing it. Dashes are allowed only where a node id can contain one.</summary>
     private static string ReadWord(string s, ref int pos, bool allowDash)
     {
         var start = pos;
@@ -275,8 +278,10 @@ public sealed class BindingTemplate
         return s[start..pos];
     }
 
+    /// <summary>True for the characters a binding name may contain. Deliberately ASCII only, so a lookalike character cannot produce a reference that reads as something else.</summary>
     private static bool IsWordChar(char c) => c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '_';
 
+    /// <summary>Consumes the dot that must separate two parts of a reference, reporting its position if it is missing.</summary>
     private static bool ExpectDot(string s, ref int pos, out string error)
     {
         error = string.Empty;

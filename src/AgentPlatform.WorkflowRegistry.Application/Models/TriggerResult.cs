@@ -28,6 +28,11 @@ public sealed class TriggerResult
     /// <summary>A human-readable description of the fault, set only when <see cref="Faulted"/> is <c>true</c>.</summary>
     public string? FaultMessage { get; private init; }
 
+    /// <summary>Whether the occurrence was valid and due, but the run could not be started. Distinct
+    /// from <see cref="Faulted"/>, which a webhook reports as an authentication failure: this caller
+    /// authenticated fine and should simply retry.</summary>
+    public bool RunStartFailed { get; private init; }
+
     /// <summary>Private - instances are only ever created through the <see cref="Fire"/>,
     /// <see cref="NotDue"/>, and <see cref="Fault"/> factory methods.</summary>
     private TriggerResult()
@@ -57,4 +62,14 @@ public sealed class TriggerResult
     /// <param name="message">A human-readable description of what went wrong.</param>
     /// <returns>A <see cref="TriggerResult"/> with <see cref="Faulted"/> set.</returns>
     public static TriggerResult Fault(string message) => new() { Faulted = true, FaultMessage = message };
+
+    /// <summary>Creates a result for a due occurrence that already started a run, so this call started nothing.</summary>
+    /// <param name="fireKey">The occurrence that was already recorded.</param>
+    /// <returns>A <see cref="TriggerResult"/> with <see cref="ShouldFire"/> unset and no fault.</returns>
+    public static TriggerResult Duplicate(string fireKey) => new() { ShouldFire = false, FireKey = fireKey };
+
+    /// <summary>Creates a result for a due occurrence whose run could not be started.</summary>
+    /// <param name="fireKey">The occurrence that was attempted.</param>
+    /// <returns>A <see cref="TriggerResult"/> with <see cref="RunStartFailed"/> set.</returns>
+    public static TriggerResult StartFailed(string fireKey) => new() { ShouldFire = false, FireKey = fireKey, RunStartFailed = true };
 }

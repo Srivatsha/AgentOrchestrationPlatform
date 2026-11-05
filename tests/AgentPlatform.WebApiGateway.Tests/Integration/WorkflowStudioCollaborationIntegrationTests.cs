@@ -35,6 +35,7 @@ public sealed class WorkflowStudioCollaborationIntegrationTests : IAsyncLifetime
         return Task.CompletedTask;
     }
 
+    /// <summary>Runs one raw statement against the shared test database.</summary>
     private static async Task ExecAsync(string sql, params (string, object)[] ps)
     {
         await using var c = new SqlConnection(TestSupport.ConnectionString);
@@ -45,6 +46,7 @@ public sealed class WorkflowStudioCollaborationIntegrationTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
+    /// <summary>Creates a workflow row in the given tenant.</summary>
     private static async Task<Guid> CreateWorkflowAsync(Guid tenantId, Guid author)
     {
         var id = Guid.NewGuid();
@@ -53,6 +55,7 @@ public sealed class WorkflowStudioCollaborationIntegrationTests : IAsyncLifetime
         return id;
     }
 
+    /// <summary>Creates a user and makes them a member of the tenant.</summary>
     private static async Task<Guid> AddMemberAsync(Guid tenantId, string name)
     {
         var uid = Guid.NewGuid();
@@ -62,6 +65,7 @@ public sealed class WorkflowStudioCollaborationIntegrationTests : IAsyncLifetime
         return uid;
     }
 
+    /// <summary>Builds the controller as a given user, so the identity comes from claims as in production.</summary>
     private static WorkflowStudioCollaborationController Controller(IServiceProvider scoped, Guid userId) =>
         new(scoped.GetRequiredService<IWorkflowCommentStore>(), scoped.GetRequiredService<IWorkflowAuditReader>(),
             scoped.GetRequiredService<ITenantUserDirectory>(), scoped.GetRequiredService<ITenantContextAccessor>())
@@ -72,6 +76,7 @@ public sealed class WorkflowStudioCollaborationIntegrationTests : IAsyncLifetime
             }
         };
 
+    /// <summary>Reads the HTTP status from an action result.</summary>
     private static int Status(IActionResult r) => r switch
     {
         ObjectResult o => o.StatusCode ?? 200,

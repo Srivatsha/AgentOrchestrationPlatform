@@ -20,4 +20,11 @@ public sealed class FakeTriggerFireLedger : ITriggerFireLedger
     /// <inheritdoc />
     public Task<bool> TryRecordFireAsync(TriggerId triggerId, string fireKey, CancellationToken cancellationToken = default) =>
         Task.FromResult(_recorded.Add((triggerId.Value, fireKey)));
+
+    /// <inheritdoc />
+    public Task ReleaseFireAsync(TriggerId triggerId, string fireKey, CancellationToken cancellationToken = default)
+    {
+        _recorded.Remove((triggerId.Value, fireKey));
+        return Task.CompletedTask;
+    }
 }

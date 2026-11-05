@@ -25,4 +25,13 @@ public interface ITriggerFireLedger
     /// a run); <c>false</c> if this exact occurrence was already recorded by a prior call (the
     /// caller must not start a second run).</returns>
     Task<bool> TryRecordFireAsync(Domain.ValueObjects.TriggerId triggerId, string fireKey, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Removes a recorded occurrence whose run could not be started, so a retry of it can start the
+    /// run instead of being suppressed as a duplicate of something that never happened.
+    /// </summary>
+    /// <param name="triggerId">The trigger that fired.</param>
+    /// <param name="fireKey">The occurrence to release.</param>
+    /// <param name="cancellationToken">Propagates cancellation of the underlying write.</param>
+    Task ReleaseFireAsync(Domain.ValueObjects.TriggerId triggerId, string fireKey, CancellationToken cancellationToken = default);
 }

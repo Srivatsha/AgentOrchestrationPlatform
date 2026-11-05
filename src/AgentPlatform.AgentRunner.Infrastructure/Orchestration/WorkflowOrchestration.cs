@@ -184,9 +184,9 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
     ///    activity call, so its result is recorded in orchestration history and replayed (not
     ///    re-fetched) on restart.
     /// 2. Map the returned wire-shaped GraphDocumentDto into a validated Domain WorkflowGraphDocument.
-    /// 3. A sub-workflow run (Depth &gt; 0) is refused up front if its graph contains an
-    ///    approval.human node: approvals are resumed by an event raised at the top-level run's DTF
-    ///    instance, which a child orchestration can never receive, so it would hang forever.
+    /// 3. A sub-workflow run (Depth &gt; 0) is refused up front if its graph holds a node outside
+    ///    SubWorkflowAllowedNodeTypes (see WorkflowOrchestration.ControlFlow.cs). This is before any
+    ///    asset lookup, so a refused child reads nothing.
     /// 4. Walk the graph from its start node with <see cref="WalkAsync"/> (see
     ///    WorkflowOrchestration.ControlFlow.cs): the one loop that executes ordinary nodes as
     ///    activities and the orchestration-level nodes (wait, fork/join, for-each, sub-workflow)
@@ -204,12 +204,12 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
         var loadedGraph = await context.ScheduleTask<LoadedGraphDto>(typeof(LoadGraphActivity), input.WorkflowVersionId).ConfigureAwait(true);
         var graph = GraphDocumentMapper.ToDomain(loadedGraph.Graph);
 
-        if (input.Depth > 0 && graph.Nodes.Any(n => n.NodeType == NodeExecutors.HumanApprovalNodeExecutor.NodeType))
+        if (input.Depth > 0 && graph.Nodes.FirstOrDefault(n => !SubWorkflowAllowedNodeTypes.Contains(n.NodeType)) is { } refusedNode)
         {
             return new WorkflowRunOutput(
-                graph.StartNodeId,
+                refusedNode.NodeId,
                 Succeeded: false,
-                OutputSummary: "A sub-workflow cannot contain an approval.human node: approval resolution is delivered to the top-level run, which a nested run cannot receive.",
+                OutputSummary: $"A sub-workflow cannot contain a '{refusedNode.NodeType}' node (node '{refusedNode.NodeId}'). Sub-workflows have no run identity of their own yet, so they are limited to data and flow-control nodes.",
                 OutputPayloadJson: null);
         }
 

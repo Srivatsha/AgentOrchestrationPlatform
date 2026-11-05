@@ -60,6 +60,7 @@ public sealed class TriggerAdminIntegrationTests : IAsyncLifetime
         await db.SaveChangesAsync();
     }
 
+    /// <summary>Builds the service, with a fixed clock when a test needs one.</summary>
     private static EfTriggerAdminService Service(WorkflowRegistryDbContext db, TimeProvider? clock = null) => new(db, clock ?? TimeProvider.System);
 
     /// <summary>A valid cron expression is stored enabled with a next fire time; a bad one is rejected and nothing is stored.</summary>
@@ -193,6 +194,7 @@ public sealed class TriggerAdminIntegrationTests : IAsyncLifetime
         Assert.Equal(0, await read.TriggerFireLog.CountAsync(f => f.TriggerId == disabledWorkflowTrigger.Trigger.TriggerId));
     }
 
+    /// <summary>Runs one real scheduler poll with the HTTP call to the Gateway captured.</summary>
     private static async Task RunPollCycleAsync(RecordingHandler handler, DateTimeOffset now)
     {
         await using var db = TestSupport.BuildContext();
@@ -218,7 +220,9 @@ public sealed class TriggerAdminIntegrationTests : IAsyncLifetime
     private sealed class FixedClock : TimeProvider
     {
         private readonly DateTimeOffset _now;
+        /// <summary>Creates a clock stopped at the given instant.</summary>
         public FixedClock(DateTimeOffset now) => _now = now;
+        /// <inheritdoc />
         public override DateTimeOffset GetUtcNow() => _now;
     }
 
@@ -229,6 +233,7 @@ public sealed class TriggerAdminIntegrationTests : IAsyncLifetime
         private readonly List<Captured> _requests = new();
         public IReadOnlyList<Captured> Requests { get { lock (_requests) { return _requests.ToList(); } } }
 
+        /// <inheritdoc />
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);

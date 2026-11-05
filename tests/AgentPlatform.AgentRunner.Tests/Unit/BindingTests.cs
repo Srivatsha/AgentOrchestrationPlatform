@@ -15,6 +15,7 @@ using Xunit;
 /// <summary>Tests for <see cref="BindingTemplate"/>, <see cref="BindingResolver"/> and <see cref="NodeBindings"/>.</summary>
 public sealed class BindingTests
 {
+    /// <summary>Builds a binding scope with defaults for whatever a test doesn't care about.</summary>
     private static BindingScope Scope(
         string? input = null,
         Dictionary<string, string?>? outputs = null,
@@ -26,12 +27,14 @@ public sealed class BindingTests
             assets ?? new(),
             loop);
 
+    /// <summary>Parses and resolves a template that must succeed, returning its text.</summary>
     private static string Text(string template, BindingScope scope)
     {
         Assert.True(BindingResolver.TryResolveText(template, scope, out var result, out var error), error);
         return result;
     }
 
+    /// <summary>Parses and resolves a template that must fail, returning the error.</summary>
     private static string Fails(string template, BindingScope scope)
     {
         Assert.False(BindingResolver.TryResolveText(template, scope, out _, out var error));

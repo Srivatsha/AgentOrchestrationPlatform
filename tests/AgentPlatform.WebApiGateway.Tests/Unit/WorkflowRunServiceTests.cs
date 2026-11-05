@@ -28,7 +28,7 @@ public sealed class WorkflowRunServiceTests
         var reader = new FakeWorkflowRunReader();
 
         var service = new WorkflowRunService(
-            resolver, quota, repository, dispatcher, reader,
+            resolver, quota, new FakeRunStartGate(), repository, dispatcher, reader,
             environment ?? EnvironmentName.Dev,
             NullLogger<WorkflowRunService>.Instance);
 

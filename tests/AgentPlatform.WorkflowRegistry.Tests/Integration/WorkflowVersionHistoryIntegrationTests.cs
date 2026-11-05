@@ -65,17 +65,21 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
         await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM tenancy.Users WHERE UserId = {_secondUserId}");
     }
 
+    /// <summary>A minimal graph whose tag makes each version's content distinct.</summary>
     private static WorkflowGraphDocument Graph(string tag) => new(
         "start",
         new[] { new GraphNode("start", "noop", null, new Dictionary<string, string> { ["tag"] = tag }) },
         Array.Empty<GraphEdge>());
 
+    /// <summary>Builds the store under test.</summary>
     private static EfWorkflowDefinitionStore Store(WorkflowRegistryDbContext c) =>
         new(c, new DefaultGraphStructuralValidator(), TimeProvider.System);
 
+    /// <summary>Builds the catalog under test.</summary>
     private static EfWorkflowVersionCatalog Catalog(WorkflowRegistryDbContext c, bool makerChecker = true) =>
         new(c, Store(c), new FixedPolicy(makerChecker), new FixedAccessor(TestSupport.DevTenantId));
 
+    /// <summary>Builds the promotion service, with maker-checker on or off.</summary>
     private static EfPromotionService Promotions(WorkflowRegistryDbContext c, bool makerChecker = true) =>
         new(c, new FixedPolicy(makerChecker), new FixedAccessor(TestSupport.DevTenantId),
             new LoggingDomainEventPublisher(NullLogger<LoggingDomainEventPublisher>.Instance), TimeProvider.System);
@@ -434,6 +438,7 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
 
     private sealed class FixedAccessor : ITenantContextAccessor
     {
+        /// <summary>Creates the accessor fixed to the given tenant.</summary>
         public FixedAccessor(Guid tenantId) => Current = new TenantId(tenantId);
 
         public TenantId Current { get; }
@@ -443,8 +448,10 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
     {
         private readonly bool _required;
 
+        /// <summary>Creates the policy with maker-checker on or off.</summary>
         public FixedPolicy(bool required) => _required = required;
 
+        /// <inheritdoc />
         public Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, CancellationToken cancellationToken = default) => Task.FromResult(_required);
     }
 }

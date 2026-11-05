@@ -22,6 +22,8 @@ public sealed class WorkflowRunService : IWorkflowRunService
     private readonly IPromotedWorkflowVersionResolver _versionResolver;
     /// <summary>Enforces the calling tenant's active-run quota before a new run is accepted.</summary>
     private readonly IRunQuotaGuard _quotaGuard;
+    /// <summary>Makes the quota check and the insert one step per tenant.</summary>
+    private readonly IRunStartGate _startGate;
     /// <summary>Persists the run's thin pointer row (<c>execution.RunHistory</c>).</summary>
     private readonly IWorkflowRunRepository _repository;
     /// <summary>Schedules the Durable Task Framework orchestration instance for a new run.</summary>
@@ -34,11 +36,12 @@ public sealed class WorkflowRunService : IWorkflowRunService
     private readonly ILogger<WorkflowRunService> _logger;
 
     /// <summary>
-    /// Creates the service over its five collaborating ports and this API instance's configured
+    /// Creates the service over its six collaborating ports and this API instance's configured
     /// environment.
     /// </summary>
     /// <param name="versionResolver">Resolves and validates the promoted version to run.</param>
     /// <param name="quotaGuard">Enforces the tenant's active-run quota.</param>
+    /// <param name="startGate">Makes the quota check and the insert one step per tenant.</param>
     /// <param name="repository">Persists the run's thin pointer row.</param>
     /// <param name="dispatcher">Schedules the Durable Task Framework orchestration instance.</param>
     /// <param name="reader">Reads a run's current, DTF-reconciled status.</param>
@@ -48,6 +51,7 @@ public sealed class WorkflowRunService : IWorkflowRunService
     public WorkflowRunService(
         IPromotedWorkflowVersionResolver versionResolver,
         IRunQuotaGuard quotaGuard,
+        IRunStartGate startGate,
         IWorkflowRunRepository repository,
         IWorkflowRunDispatcher dispatcher,
         IWorkflowRunReader reader,
@@ -56,6 +60,7 @@ public sealed class WorkflowRunService : IWorkflowRunService
     {
         _versionResolver = versionResolver;
         _quotaGuard = quotaGuard;
+        _startGate = startGate;
         _repository = repository;
         _dispatcher = dispatcher;
         _reader = reader;
@@ -67,8 +72,10 @@ public sealed class WorkflowRunService : IWorkflowRunService
     /// <remarks>
     /// Steps (see IWorkflowRunService.cs for the full contract-level documentation):
     /// 1. Resolve and validate the promoted version for this API instance's environment.
-    /// 2. Enforce the tenant's active-run quota.
-    /// 3. Construct a new WorkflowRun in Queued status and persist it, along with its input payload.
+    /// 2. Inside the tenant's run-start gate, so concurrent starts can't all see the same free slot:
+    ///    enforce the active-run quota.
+    /// 3. Still inside the gate: construct a new WorkflowRun in Queued status and persist it, along
+    ///    with its input payload.
     /// 4. Dispatch a Durable Task Framework orchestration instance for it, keyed by RunId.
     /// 5. Return the RunId - dispatch is fire-and-forget from the caller's perspective.
     /// </remarks>
@@ -78,12 +85,14 @@ public sealed class WorkflowRunService : IWorkflowRunService
             .ResolvePromotedVersionAsync(request.WorkflowId, _servedEnvironment)
             .ConfigureAwait(false);
 
-        await _quotaGuard.EnsureCapacityAsync(tenantId).ConfigureAwait(false);
-
         var runId = RunId.New();
         var run = new WorkflowRun(runId, tenantId, workflowVersionId, triggerId: null);
 
-        await _repository.InsertAsync(run, request.InputPayloadJson).ConfigureAwait(false);
+        await _startGate.RunExclusiveAsync(tenantId, async () =>
+        {
+            await _quotaGuard.EnsureCapacityAsync(tenantId).ConfigureAwait(false);
+            await _repository.InsertAsync(run, request.InputPayloadJson).ConfigureAwait(false);
+        }).ConfigureAwait(false);
 
         _logger.LogInformation(
             "Starting run {RunId} for tenant {TenantId}, workflow version {WorkflowVersionId}.",

@@ -166,7 +166,11 @@ public sealed class TriggerSchedulerService : ITriggerScheduler
     ///    ledger or starting a run.
     /// 3. If due to fire, call ITriggerFireLedger.TryRecordFireAsync - this is the idempotency
     ///    checkpoint. Only a true return proceeds to start a run; a false return means this exact
-    ///    occurrence already fired (e.g. before a scheduler restart) and is logged, not repeated.
+    ///    occurrence already fired (e.g. before a scheduler restart) and is logged, not repeated,
+    ///    and is reported as a duplicate because this call started nothing.
+    /// 4. If starting the run fails (the Gateway refused or is down), release the occurrence so a
+    ///    retry can start it, and report that no run started. A webhook caller can then retry; a
+    ///    cron occurrence gets another attempt on later polls that still fall inside the poll window.
     /// </remarks>
     private async Task<TriggerResult> EvaluateAndDispatchAsync(
         ITrigger trigger,
@@ -202,7 +206,7 @@ public sealed class TriggerSchedulerService : ITriggerScheduler
             _logger.LogInformation(
                 "Trigger {TriggerId} occurrence {FireKey} was already recorded as fired; suppressing duplicate run start.",
                 definition.TriggerId, result.FireKey);
-            return result;
+            return TriggerResult.Duplicate(result.FireKey!);
         }
 
         try
@@ -215,10 +219,32 @@ public sealed class TriggerSchedulerService : ITriggerScheduler
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "IWorkflowRunTrigger.StartRunAsync failed for trigger {TriggerId}; the fire was already recorded and will not be retried automatically.", definition.TriggerId);
+            _logger.LogError(ex, "IWorkflowRunTrigger.StartRunAsync failed for trigger {TriggerId}, occurrence {FireKey}; no run started.", definition.TriggerId, result.FireKey);
+            await ReleaseOccurrenceAsync(definition, result.FireKey!).ConfigureAwait(false);
+            return TriggerResult.StartFailed(result.FireKey!);
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Releases an occurrence whose run did not start. Not tied to the request's cancellation token,
+    /// because a cancelled start is one of the failures this cleans up after. A failure here is only
+    /// logged: the caller already knows no run started, and the cost is a later retry being
+    /// suppressed, which the error line makes diagnosable.
+    /// </summary>
+    /// <param name="definition">The trigger that fired.</param>
+    /// <param name="fireKey">The occurrence to release.</param>
+    private async Task ReleaseOccurrenceAsync(Domain.Entities.TriggerDefinition definition, string fireKey)
+    {
+        try
+        {
+            await _fireLedger.ReleaseFireAsync(definition.TriggerId, fireKey, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Could not release occurrence {FireKey} of trigger {TriggerId}; a retry of it will be suppressed as a duplicate.", fireKey, definition.TriggerId);
+        }
     }
 
     /// <summary>Builds the polling-cycle evaluation context for one trigger definition at the given instant.</summary>

@@ -62,9 +62,11 @@ public sealed class FakeRunTimelineService : IRunTimelineService
 /// <summary>Tests for <see cref="RunHistoryParser"/> and <see cref="RunTimelineService"/>.</summary>
 public sealed class RunTimelineTests
 {
+    /// <summary>Reads a history captured from a real run, so the parser is tested against what the engine really writes.</summary>
     private static string RealSample() =>
         File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Unit", "Fixtures", "run-history-real-sample.json"));
 
+    /// <summary>Builds a run summary in the given status.</summary>
     private static RunSummary Summary(RunStatus status, string? output = null) =>
         new(RunId.New(), status, new WorkflowVersionId(Guid.NewGuid()), DateTime.UtcNow.AddMinutes(-1), status is RunStatus.Completed or RunStatus.Failed ? DateTime.UtcNow : null, output);
 
@@ -103,6 +105,7 @@ public sealed class RunTimelineTests
         Assert.Null(parsed.WaitingUntilUtc);
     }
 
+    /// <summary>Builds a scheduled-activity history event for a node.</summary>
     private static string ActivityHistory(string nodeId, string nodeType, int eventId, string? resumePayload, string at) =>
         JsonSerializer.Serialize(new Dictionary<string, object?>
         {
@@ -116,6 +119,7 @@ public sealed class RunTimelineTests
             }),
         });
 
+    /// <summary>Builds a completed-activity history event.</summary>
     private static string Completed(int scheduledId, string at, string resultJson) =>
         JsonSerializer.Serialize(new Dictionary<string, object?> { ["EventType"] = 5, ["TaskScheduledId"] = scheduledId, ["Timestamp"] = at, ["Result"] = resultJson });
 
@@ -176,6 +180,29 @@ public sealed class RunTimelineTests
         var parsed = RunHistoryParser.Parse("[" + timer + "]");
 
         Assert.Equal(DateTime.Parse("2026-11-03T12:00:00Z").ToUniversalTime(), parsed.WaitingUntilUtc!.Value.ToUniversalTime());
+    }
+
+    /// <summary>A finished node's timeout timer stays open in history until it would have fired, but nothing is waiting on it while the next node runs.</summary>
+    [Fact]
+    public void Parse_StaleTimeoutTimer_WhileANodeRuns_IsNotAWait()
+    {
+        var timer = JsonSerializer.Serialize(new Dictionary<string, object?> { ["EventType"] = 10, ["EventId"] = 7, ["FireAt"] = "2026-11-03T12:00:00Z" });
+
+        var parsed = RunHistoryParser.Parse("[" + timer + "," + ActivityHistory("next", "toolkit.http", 8, null, "2026-11-03T10:00:03Z") + "]");
+
+        Assert.Null(parsed.WaitingUntilUtc);
+    }
+
+    /// <summary>With a stale timer and a real wait both open, the earliest is the real wait.</summary>
+    [Fact]
+    public void Parse_TwoOpenTimers_ReportsTheEarliest()
+    {
+        var stale = JsonSerializer.Serialize(new Dictionary<string, object?> { ["EventType"] = 10, ["EventId"] = 7, ["FireAt"] = "2026-11-03T12:00:00Z" });
+        var wait = JsonSerializer.Serialize(new Dictionary<string, object?> { ["EventType"] = 10, ["EventId"] = 8, ["FireAt"] = "2026-11-03T10:05:00Z" });
+
+        var parsed = RunHistoryParser.Parse("[" + stale + "," + wait + "]");
+
+        Assert.Equal(DateTime.Parse("2026-11-03T10:05:00Z").ToUniversalTime(), parsed.WaitingUntilUtc!.Value.ToUniversalTime());
     }
 
     /// <summary>A completed orchestration whose workflow ended on a failed node is reported as a FAILED run with the node's reason, even though DTF says Completed.</summary>

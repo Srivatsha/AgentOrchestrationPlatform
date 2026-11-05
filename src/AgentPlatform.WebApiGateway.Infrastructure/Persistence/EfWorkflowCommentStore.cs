@@ -178,6 +178,7 @@ public sealed class EfWorkflowCommentStore : IWorkflowCommentStore
         throw new WorkflowCommentForbiddenException($"Only the author can {verb} this comment.");
     }
 
+    /// <summary>Reloads one comment with its author's name, so a write returns exactly what a later read would.</summary>
     private async Task<WorkflowCommentDto> LoadOneAsync(Guid commentId, TenantId tenant, CancellationToken ct)
     {
         var row = await _dbContext.WorkflowComments.AsNoTracking()
@@ -197,6 +198,7 @@ public sealed class EfWorkflowCommentStore : IWorkflowCommentStore
         return rows.ToDictionary(r => r.UserId, r => r.DisplayName);
     }
 
+    /// <summary>Confirms the workflow is live and in this tenant. Raw SQL because this context does not map the Registry's tables, and a miss looks like not-found so another tenant learns nothing.</summary>
     private async Task EnsureWorkflowVisibleAsync(Guid workflowId, Guid tenantId, CancellationToken ct)
     {
         var owned = await _dbContext.Database
@@ -208,6 +210,7 @@ public sealed class EfWorkflowCommentStore : IWorkflowCommentStore
         }
     }
 
+    /// <summary>Trims and bounds comment text, on the server because a client limit can be bypassed.</summary>
     private static string ValidateBody(string body)
     {
         var trimmed = (body ?? "").Trim();
@@ -218,6 +221,7 @@ public sealed class EfWorkflowCommentStore : IWorkflowCommentStore
         return trimmed;
     }
 
+    /// <summary>Maps a stored comment to its response, resolving the author id to a display name so Studio never shows raw ids.</summary>
     private static WorkflowCommentDto ToDto(WorkflowCommentRecord r, IReadOnlyDictionary<Guid, string> names) =>
         new(r.CommentId, r.WorkflowId, r.ParentCommentId, r.NodeId, r.Body, r.AuthorId,
             names.TryGetValue(r.AuthorId, out var n) ? n : "Unknown member",

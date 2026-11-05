@@ -39,10 +39,11 @@ public static class WebhookEndpoints
     /// <param name="triggerId">The trigger being invoked, from the route.</param>
     /// <param name="httpContext">Used to read the shared-secret/idempotency headers and raw body.</param>
     /// <param name="scheduler">The injected <see cref="ITriggerScheduler"/>.</param>
-    /// <returns>200 with <see cref="WebhookHttpResponse"/> when the call authenticated (whether
-    /// or not it actually started a new run - a duplicate idempotency key is still a 200, not an
-    /// error); 401 when authentication failed. The 401 body is deliberately generic - see this
-    /// file's header on never revealing why.</returns>
+    /// <returns>200 with <see cref="WebhookHttpResponse"/> when the call authenticated and either
+    /// started a run or repeated one that already started (a duplicate idempotency key, reported
+    /// with <c>fired</c> false); 502 when it authenticated but no run could be started, which is
+    /// safe to retry with the same key; 401 when authentication failed. The 401 body is deliberately
+    /// generic - see this file's header on never revealing why.</returns>
     /// <remarks>
     /// Steps:
     /// 1. Read the shared secret and optional idempotency key from headers, and the raw body as
@@ -51,7 +52,8 @@ public static class WebhookEndpoints
     ///    call, not here.
     /// 3. Map a faulted TriggerResult to 401 (this is also what a not-found/disabled trigger maps
     ///    to, per FireWebhookTriggerAsync's own doc comment on not distinguishing the two); map a
-    ///    successful result (fired or a suppressed duplicate) to 200.
+    ///    failed run start to 502 (the caller already proved the secret, so saying so reveals
+    ///    nothing); map a successful result (fired or a suppressed duplicate) to 200.
     /// </remarks>
     private static async Task<IResult> FireWebhookAsync(Guid triggerId, HttpContext httpContext, ITriggerScheduler scheduler)
     {
@@ -67,6 +69,11 @@ public static class WebhookEndpoints
         if (result.Faulted)
         {
             return Results.Unauthorized();
+        }
+
+        if (result.RunStartFailed)
+        {
+            return Results.Problem(title: "The trigger was accepted but no run could be started. Retry with the same idempotency key.", statusCode: StatusCodes.Status502BadGateway);
         }
 
         return Results.Ok(new WebhookHttpResponse { Fired = result.ShouldFire });

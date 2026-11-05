@@ -58,9 +58,9 @@
 # whole process tree instead (Stop-ProcessTree) - never by process name, so another developer-started
 # dotnet process is never touched.
 #
-# NOT started, deliberately: the Credential Broker (needs Vault, i.e. Docker via scripts/dev-up.ps1,
-# which this machine does not have running). Runs whose nodes need a credential will fail at that
-# node with a credential error; runs made of other node types are unaffected.
+# Added 2026-11-05: the Credential Broker (http://localhost:8443, the Runner's CredentialBrokerBaseAddress
+# default). Every toolkit.http and notify.webhook node checks out a lease from it before it calls
+# anything. It needs no Vault or Docker here: its default secret backend is in memory.
 
 [CmdletBinding()]
 param(
@@ -76,7 +76,10 @@ param(
     [int]$RegistryPort = 5130,
     # Where the Runner's approval.human node expects the Approvals API (AgentRunner.Worker's
     # ApprovalsHitlBaseAddress default) - keep in step with that setting if you change it.
-    [int]$ApprovalsPort = 5299
+    [int]$ApprovalsPort = 5299,
+    # Where the Runner expects the Credential Broker (AgentRunner.Worker's CredentialBrokerBaseAddress
+    # default) - keep in step with that setting if you change it.
+    [int]$CredentialBrokerPort = 8443
 )
 
 $ErrorActionPreference = "Stop"
@@ -98,7 +101,7 @@ function Close-TrackedWindows {
     $tracked = Get-Content $windowStateFile -Raw | ConvertFrom-Json
     # Only these three properties are window PIDs - ConsolePort (read separately, by the Console
     # port-cleanup step below) is not a process id and must not be passed to Stop-Process.
-    foreach ($label in @('Gateway', 'Registry', 'Console', 'Runner', 'RegistryWorker', 'Approvals')) {
+    foreach ($label in @('Gateway', 'Registry', 'Console', 'Runner', 'RegistryWorker', 'Approvals', 'CredentialBroker')) {
         $windowPid = $tracked.$label
         if (-not $windowPid) {
             continue
@@ -231,6 +234,7 @@ if ($previousState -and $previousState.ConsolePort) {
     Stop-ProcessOnPort -Port $previousState.ConsolePort -Label "Console"
 }
 Stop-ProcessOnPort -Port $ApprovalsPort -Label "Approvals API"
+Stop-ProcessOnPort -Port $CredentialBrokerPort -Label "Credential Broker"
 # (The Runner and Registry workers have no port; Close-TrackedWindows above already ended their trees.)
 
 if (-not $SkipBuild) {
@@ -263,6 +267,11 @@ $consoleWindow = Start-ServiceWindow -Title "Console (Studio UI)" -Command "cd '
 Write-Step "Starting the Approvals API (http://localhost:$ApprovalsPort)"
 $approvalsWindow = Start-ServiceWindow -Title "Approvals API :$ApprovalsPort" -Command "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.ApprovalsHitl.Api/AgentPlatform.ApprovalsHitl.Api.csproj --urls http://localhost:$ApprovalsPort --no-build"
 
+Write-Step "Starting the Credential Broker (http://localhost:$CredentialBrokerPort)"
+# The configuration-key override, not --urls: the Broker's appsettings.json sets the Kestrel endpoint,
+# and --urls has no effect against that.
+$credentialBrokerWindow = Start-ServiceWindow -Title "Credential Broker :$CredentialBrokerPort" -Command "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$CredentialBrokerPort"
+
 Write-Step "Starting the Agent Runner Worker (executes dispatched runs; no HTTP port)"
 # ServedEnvironment defaults to Dev, matching the Gateway's Gateway:Environment - both must agree or
 # a run is queued for an environment the worker will not serve.
@@ -276,6 +285,8 @@ Wait-ForHttp -Url "http://localhost:$GatewayPort/health" -Label "Gateway" | Out-
 Wait-ForHttp -Url "http://localhost:$RegistryPort/health" -Label "Registry" | Out-Null
 # Any HTTP answer (even 404) proves the Approvals API is listening; it has no /health route.
 Wait-ForHttp -Url "http://localhost:$ApprovalsPort/" -Label "Approvals API" | Out-Null
+# Same: any HTTP answer proves it is listening.
+Wait-ForHttp -Url "http://localhost:$CredentialBrokerPort/" -Label "Credential Broker" | Out-Null
 Write-Host "    Runner Worker and Registry Worker have no port to probe - check their own windows for 'Application started'." -ForegroundColor Yellow
 $consolePort = Wait-ForConsole
 
@@ -289,14 +300,16 @@ $consolePort = Wait-ForConsole
     Runner         = $runnerWindow.Id
     RegistryWorker = $registryWorkerWindow.Id
     Approvals      = $approvalsWindow.Id
+    CredentialBroker = $credentialBrokerWindow.Id
     ConsolePort = $consolePort
 } | ConvertTo-Json | Set-Content -Path $windowStateFile -Encoding utf8
 
 Write-Host ""
-Write-Host "Done. Six windows are now running:" -ForegroundColor Green
+Write-Host "Done. Seven windows are now running:" -ForegroundColor Green
 Write-Host "  Gateway  : http://localhost:$GatewayPort"
 Write-Host "  Registry : http://localhost:$RegistryPort"
 Write-Host "  Approvals: http://localhost:$ApprovalsPort"
+Write-Host "  Credential Broker: http://localhost:$CredentialBrokerPort"
 Write-Host "  Runner Worker + Registry Worker: background windows (no port)"
 if ($consolePort) {
     Write-Host "  Console  : http://localhost:$consolePort"

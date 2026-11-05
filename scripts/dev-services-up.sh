@@ -16,7 +16,11 @@
 # Approvals API (port 5299, where approval.human nodes create their tasks).
 # See the PowerShell sibling's header for why. Workers have no port, so their
 # PIDs are recorded in scripts/.logs/*.pid and stopped from there on re-run -
-# never by process name. The Credential Broker is NOT started (needs Vault/Docker).
+# never by process name.
+#
+# Added 2026-11-05: also starts the Credential Broker (port 8443), which toolkit.http and
+# notify.webhook nodes check out a lease from. It needs no Vault or Docker: its default secret
+# backend is in memory.
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,6 +28,7 @@ SQL_INSTANCE="${SQL_INSTANCE:-.\\SRI}"
 GATEWAY_PORT="${GATEWAY_PORT:-5000}"
 REGISTRY_PORT="${REGISTRY_PORT:-5130}"
 APPROVALS_PORT="${APPROVALS_PORT:-5299}"
+CREDENTIAL_BROKER_PORT="${CREDENTIAL_BROKER_PORT:-8443}"
 SKIP_BUILD="${SKIP_BUILD:-false}"
 LOG_DIR="$REPO_ROOT/scripts/.logs"
 mkdir -p "$LOG_DIR"
@@ -91,6 +96,7 @@ step "Stopping any stale Gateway/Registry instances"
 stop_process_on_port "$GATEWAY_PORT" "Gateway"
 stop_process_on_port "$REGISTRY_PORT" "Registry"
 stop_process_on_port "$APPROVALS_PORT" "Approvals API"
+stop_process_on_port "$CREDENTIAL_BROKER_PORT" "Credential Broker"
 stop_recorded runner
 stop_recorded registry-worker
 
@@ -118,6 +124,9 @@ step "Starting the Workflow Registry API (http://localhost:$REGISTRY_PORT)"
 step "Starting the Approvals API (http://localhost:$APPROVALS_PORT)"
 (cd "$REPO_ROOT" && ASPNETCORE_ENVIRONMENT=Development nohup dotnet run     --project src/AgentPlatform.ApprovalsHitl.Api/AgentPlatform.ApprovalsHitl.Api.csproj     --urls "http://localhost:$APPROVALS_PORT" --no-build > "$LOG_DIR/approvals.log" 2>&1 & echo $! > "$LOG_DIR/approvals.pid")
 
+step "Starting the Credential Broker (http://localhost:$CREDENTIAL_BROKER_PORT)"
+(cd "$REPO_ROOT" && ASPNETCORE_ENVIRONMENT=Development nohup dotnet run --project src/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url="http://localhost:$CREDENTIAL_BROKER_PORT" > "$LOG_DIR/credential-broker.log" 2>&1 &)
+
 step "Starting the Agent Runner Worker (no HTTP port)"
 (cd "$REPO_ROOT" && DOTNET_ENVIRONMENT=Development ASPNETCORE_ENVIRONMENT=Development nohup dotnet run     --project src/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj     --no-build > "$LOG_DIR/runner.log" 2>&1 & echo $! > "$LOG_DIR/runner.pid")
 
@@ -134,8 +143,9 @@ echo "    Console dev server: check $LOG_DIR/console.log for the port Vite picke
 
 echo ""
 wait_for_http "http://localhost:$APPROVALS_PORT/" "Approvals API" || true
+wait_for_http "http://localhost:$CREDENTIAL_BROKER_PORT/" "Credential Broker" || true
 echo "    Runner and Registry workers have no port: check $LOG_DIR/runner.log and registry-worker.log."
 
 echo ""
-echo "Done. Logs: $LOG_DIR/{gateway,registry,approvals,runner,registry-worker,console}.log"
+echo "Done. Logs: $LOG_DIR/{gateway,registry,approvals,credential-broker,runner,registry-worker,console}.log"
 echo "Re-run this script any time after making a change - it stops any stale instance first."

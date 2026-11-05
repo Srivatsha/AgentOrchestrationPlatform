@@ -73,6 +73,7 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
         return new ProjectMetricsSummary(workflowCount, runs, assetCount, queueItems);
     }
 
+    /// <summary>Counts a project's live workflows. Deleted ones are excluded because nobody can see or open them.</summary>
     private static async Task<int> GetWorkflowCountAsync(SqlConnection connection, Guid tenantId, Guid projectId)
     {
         const string sql = "SELECT COUNT(*) FROM registry.WorkflowDefinitions WHERE TenantId = @TenantId AND ProjectId = @ProjectId AND DeletedAt IS NULL;";
@@ -82,6 +83,7 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
         return (int)await command.ExecuteScalarAsync().ConfigureAwait(false);
     }
 
+    /// <summary>Summarizes runs of a project's workflows, including deleted ones, because those runs really happened.</summary>
     private static async Task<RunSummary> GetProjectRunSummaryAsync(SqlConnection connection, Guid tenantId, Guid projectId)
     {
         const string sql = @"
@@ -111,6 +113,7 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
         return new RunSummary(Count("Queued"), running, Count("Paused"), completed, failed, Count("Cancelled"), successRate);
     }
 
+    /// <summary>Counts a project's assets.</summary>
     private static async Task<int> GetAssetCountAsync(SqlConnection connection, Guid tenantId, Guid projectId)
     {
         const string sql = "SELECT COUNT(*) FROM assets.Assets WHERE TenantId = @TenantId AND ProjectId = @ProjectId;";
@@ -120,6 +123,7 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
         return (int)await command.ExecuteScalarAsync().ConfigureAwait(false);
     }
 
+    /// <summary>Summarizes queue item outcomes for a project's queues.</summary>
     private static async Task<QueueThroughputSummary> GetProjectQueueThroughputSummaryAsync(SqlConnection connection, Guid tenantId, Guid projectId)
     {
         const string sql = @"
@@ -144,6 +148,7 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
         return new QueueThroughputSummary(Count(1), Count(2), Count(3), Count(4));
     }
 
+    /// <summary>Summarizes the tenant's runs for the dashboard.</summary>
     private static async Task<RunSummary> GetRunSummaryAsync(SqlConnection connection, Guid tenantId, DateTimeOffset windowStart)
     {
         const string sql = @"
@@ -171,6 +176,7 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
         return new RunSummary(Count("Queued"), running, Count("Paused"), completed, failed, Count("Cancelled"), successRate);
     }
 
+    /// <summary>Summarizes pending approvals and how many are past their SLA.</summary>
     private static async Task<ApprovalSlaSummary> GetApprovalSlaSummaryAsync(SqlConnection connection, Guid tenantId)
     {
         const string sql = @"
@@ -199,6 +205,7 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
         return new ApprovalSlaSummary(pending, breached, median);
     }
 
+    /// <summary>Summarizes queue item outcomes across the tenant.</summary>
     private static async Task<QueueThroughputSummary> GetQueueThroughputSummaryAsync(SqlConnection connection, Guid tenantId, DateTimeOffset windowStart)
     {
         const string sql = @"
@@ -223,6 +230,7 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
         return new QueueThroughputSummary(Count(1), Count(2), Count(3), Count(4));
     }
 
+    /// <summary>Summarizes LLM spend from the cost ledger.</summary>
     private static async Task<CostSummary> GetCostSummaryAsync(SqlConnection connection, Guid tenantId, DateTimeOffset windowStart)
     {
         const string sql = @"
@@ -247,6 +255,7 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
             reader.GetInt32(3));
     }
 
+    /// <summary>Counts the tenant's recorded agent sessions in the window, and how many are still active.</summary>
     private static async Task<AgentActivitySummary> GetAgentActivitySummaryAsync(SqlConnection connection, Guid tenantId, DateTimeOffset windowStart)
     {
         const string sql = @"

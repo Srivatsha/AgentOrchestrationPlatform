@@ -44,6 +44,21 @@ public sealed class HttpApiConnectorClassificationTests
     private static ToolInvocationRequest MakeRequest() =>
         new(Guid.NewGuid(), "n1", """{"method":"GET","url":"https://example.invalid/anything"}""");
 
+    /// <summary>A URL that isn't absolute may still hold a bound secret, and this error text reaches engine history and the run timeline, so it must not echo the URL.</summary>
+    [Fact]
+    public async Task InvokeAsync_NonAbsoluteUrl_DoesNotEchoTheUrlInItsError()
+    {
+        var connector = await BuildConnectedConnectorAsync((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+
+        var result = await connector.InvokeAsync(
+            new ToolInvocationRequest(Guid.NewGuid(), "n1", """{"method":"GET","url":"relative/path?key=SECRETKEY"}"""),
+            CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(ConnectorErrorCategory.TargetRejected, result.ErrorCategory);
+        Assert.DoesNotContain("SECRETKEY", result.ErrorMessage);
+    }
+
     /// <summary>A 5xx response or a 429 (rate-limited) must classify as Transient — likely to succeed on retry.</summary>
     [Theory]
     [InlineData(HttpStatusCode.InternalServerError)]

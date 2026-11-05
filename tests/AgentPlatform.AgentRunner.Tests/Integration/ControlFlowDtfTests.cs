@@ -51,6 +51,7 @@ public sealed class ControlFlowDtfTests : IClassFixture<ControlFlowHostFixture>
     /// <summary>Receives the shared host.</summary>
     public ControlFlowDtfTests(ControlFlowHostFixture fixture) => _fx = fixture;
 
+    /// <summary>Seeds a promoted workflow and picks a fresh run id for it.</summary>
     private async Task<(Guid RunId, Guid WorkflowId, Guid VersionId)> SeedAsync(
         string start, IReadOnlyList<SqlTestSupport.GraphNodeSeed> nodes, IReadOnlyList<SqlTestSupport.GraphEdgeSeed> edges, Guid? workflowId = null)
     {
@@ -59,6 +60,7 @@ public sealed class ControlFlowDtfTests : IClassFixture<ControlFlowHostFixture>
         return (Guid.NewGuid(), wf, ver);
     }
 
+    /// <summary>Parses the run's final output payload.</summary>
     private static JsonElement Payload(RunOutcome outcome) => JsonDocument.Parse(outcome.Output!.OutputPayloadJson!).RootElement;
 
     // ------------------------------------------------------------------ baseline
@@ -314,12 +316,12 @@ public sealed class ControlFlowDtfTests : IClassFixture<ControlFlowHostFixture>
 
     // ------------------------------------------------------------------ sub-workflow
 
-    /// <summary>The parent starts the child's PROMOTED version as a sub-orchestration, waits for it, and continues with the child's output; the child's nodes act under the parent's RunId.</summary>
+    /// <summary>The parent starts the child's PROMOTED version as a sub-orchestration, waits for it, and continues with the child's output.</summary>
     [Fact]
     public async Task SubWorkflow_RunsChildPromotedVersion_AndReturnsItsOutput()
     {
         var (_, childWf, _) = await SeedAsync("c1",
-            new[] { N("c1", "test.echo"), N("cend", "terminal") },
+            new[] { N("c1", "transform.set", ("Fields", "node = c1")), N("cend", "terminal") },
             new[] { E("c1", "cend") });
         var (runId, _, ver) = await SeedAsync("call",
             new[] { N("call", "workflow.call", ("TargetWorkflowId", childWf.ToString())), N("after", "test.echo"), N("end", "terminal") },
@@ -329,9 +331,7 @@ public sealed class ControlFlowDtfTests : IClassFixture<ControlFlowHostFixture>
 
         Assert.Equal(OrchestrationStatus.Completed, outcome.Status);
         Assert.True(outcome.Output!.Succeeded, outcome.Output.OutputSummary);
-        var child = _fx.Log.For("c1").Single(r => r.RunId == runId); // same RunId as the parent
-        Assert.Equal(1, child.VisitCount);
-        Assert.Equal("{\"node\":\"c1\"}", _fx.Log.For("after").Single(r => r.RunId == runId).PreviousOutput); // child output flowed on
+        Assert.Contains("\"node\":\"c1\"", _fx.Log.For("after").Single(r => r.RunId == runId).PreviousOutput); // child output flowed on
     }
 
     /// <summary>A child that ends Failed fails the calling node; an OnFailure edge handles it.</summary>
@@ -339,7 +339,7 @@ public sealed class ControlFlowDtfTests : IClassFixture<ControlFlowHostFixture>
     public async Task SubWorkflow_ChildFails_CallerRoutesOnFailure()
     {
         var (_, childWf, _) = await SeedAsync("c1",
-            new[] { N("c1", "test.fail") },
+            new[] { N("c1", "terminal", ("Outcome", "Failed")) },
             Array.Empty<SqlTestSupport.GraphEdgeSeed>());
         var (runId, _, ver) = await SeedAsync("call",
             new[] { N("call", "workflow.call", ("TargetWorkflowId", childWf.ToString())), N("handler", "test.echo"), N("end", "terminal") },
@@ -349,6 +349,54 @@ public sealed class ControlFlowDtfTests : IClassFixture<ControlFlowHostFixture>
 
         Assert.Equal(OrchestrationStatus.Completed, outcome.Status);
         Assert.Single(_fx.Log.For("handler").Where(r => r.RunId == runId));
+    }
+
+    /// <summary>
+    /// A child may only hold node types proven not to act under the parent's identity. Anything else,
+    /// including a node type added later, is refused before it runs, so the parent's credentials and
+    /// LLM transcript cannot be reached through a sub-workflow.
+    /// </summary>
+    [Theory]
+    [InlineData("test.echo")]
+    [InlineData("toolkit.http")]
+    [InlineData("notify.webhook")]
+    [InlineData("harness.turn")]
+    [InlineData("a.node.type.added.later")]
+    public async Task SubWorkflow_ChildHoldingANodeOutsideTheAllowList_IsRefusedBeforeItRuns(string nodeType)
+    {
+        var (_, childWf, _) = await SeedAsync("c1",
+            new[] { N("c1", nodeType), N("cend", "terminal") },
+            new[] { E("c1", "cend") });
+        var (runId, _, ver) = await SeedAsync("call",
+            new[] { N("call", "workflow.call", ("TargetWorkflowId", childWf.ToString())), N("end", "terminal") },
+            new[] { E("call", "end", "OnSuccess") });
+
+        var outcome = await _fx.Host.RunAsync(runId, ver, "{}", RunTimeout);
+
+        Assert.False(outcome.Output!.Succeeded);
+        Assert.Contains("cannot contain", outcome.RawOutput);
+        Assert.Empty(_fx.Log.For("c1").Where(r => r.RunId == runId));
+    }
+
+    /// <summary>A node budget stops loops nested inside loops, whose per-level limits multiply into hundreds of thousands of executions.</summary>
+    [Fact]
+    public async Task NestedLoops_StopAtTheRunWideNodeBudget()
+    {
+        var (runId, _, ver) = await SeedAsync("outer",
+            new[]
+            {
+                N("outer", "loop.foreach", ("Source", "input"), ("Path", "xs"), ("MaxItems", "200")),
+                N("inner", "loop.foreach", ("Source", "input"), ("Path", "xs"), ("MaxItems", "200")),
+                N("body", "transform.set", ("Fields", "n = 1")),
+                N("end", "terminal")
+            },
+            new[] { E("outer", "inner", "OnSuccess"), E("inner", "body", "OnSuccess"), E("body", "inner"), E("inner", "outer"), E("outer", "end") });
+        var input = "{\"xs\":[" + string.Join(",", Enumerable.Range(0, 200)) + "]}";
+
+        var outcome = await _fx.Host.RunAsync(runId, ver, input, RunTimeout);
+
+        Assert.False(outcome.Output!.Succeeded);
+        Assert.Contains("node limit", outcome.RawOutput);
     }
 
     /// <summary>A workflow calling ITSELF is refused at runtime without starting anything.</summary>
@@ -402,9 +450,9 @@ public sealed class ControlFlowDtfTests : IClassFixture<ControlFlowHostFixture>
         Assert.Empty(_fx.Log.For("c1").Where(r => r.RunId == runId));
     }
 
-    /// <summary>Mutual recursion A -> B -> A is stopped by the depth cap instead of recursing forever.</summary>
+    /// <summary>Mutual recursion A -> B -> A is stopped at the first level, because a child may not hold workflow.call.</summary>
     [Fact]
-    public async Task SubWorkflow_MutualRecursion_IsStoppedByDepthCap()
+    public async Task SubWorkflow_MutualRecursion_IsRefusedBecauseCallsDoNotNest()
     {
         var a = Guid.NewGuid();
         var b = Guid.NewGuid();
@@ -415,7 +463,7 @@ public sealed class ControlFlowDtfTests : IClassFixture<ControlFlowHostFixture>
         var outcome = await _fx.Host.RunAsync(Guid.NewGuid(), aVer, "{}", RunTimeout);
 
         Assert.False(outcome.Output!.Succeeded);
-        Assert.Contains("deeper than the limit", outcome.RawOutput);
+        Assert.Contains("cannot contain a 'workflow.call' node", outcome.RawOutput);
     }
 
     // ------------------------------------------------------------------ retry / timeout

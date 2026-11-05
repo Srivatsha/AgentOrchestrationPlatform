@@ -10,6 +10,8 @@
 using Microsoft.EntityFrameworkCore;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
+using AgentPlatform.WorkflowRegistry.Application.Mapping;
+using AgentPlatform.WorkflowRegistry.Application.Services;
 using AgentPlatform.WorkflowRegistry.Domain.Enums;
 using AgentPlatform.WorkflowRegistry.Domain.Events;
 using AgentPlatform.WorkflowRegistry.Domain.Exceptions;
@@ -122,6 +124,7 @@ public sealed class EfPromotionService : IPromotionService
         });
 
         version.Status = WorkflowVersionStatus.Promoted.ToCode();
+        await DeclareCredentialScopesAsync(version).ConfigureAwait(false);
 
         await _db.SaveChangesAsync().ConfigureAwait(false);
         await transaction.CommitAsync().ConfigureAwait(false);
@@ -149,6 +152,15 @@ public sealed class EfPromotionService : IPromotionService
     /// </remarks>
     public async Task RollbackAsync(WorkflowId workflowId, EnvironmentName environment, UserId approver)
     {
+        // The promotion tables carry no tenant column, so the tenant-filtered definition is the only
+        // ownership check available (see WorkflowRegistryDbContext's header). Reported the same as
+        // "nothing to roll back" so another tenant's caller cannot tell whether the workflow exists.
+        var ownerVisible = await _db.ActiveWorkflowDefinitions.AnyAsync(d => d.WorkflowId == workflowId.Value).ConfigureAwait(false);
+        if (!ownerVisible)
+        {
+            throw new NoRollbackTargetException(workflowId, environment);
+        }
+
         var currentPromotion = await _db.WorkflowPromotions
             .SingleOrDefaultAsync(p => p.WorkflowId == workflowId.Value && p.Environment == environment.Value)
             .ConfigureAwait(false);
@@ -196,12 +208,42 @@ public sealed class EfPromotionService : IPromotionService
         });
 
         targetVersion.Status = WorkflowVersionStatus.Promoted.ToCode();
+        // A version promoted before scopes were derived has none, and rollback makes it live again.
+        await DeclareCredentialScopesAsync(targetVersion).ConfigureAwait(false);
 
         await _db.SaveChangesAsync().ConfigureAwait(false);
         await transaction.CommitAsync().ConfigureAwait(false);
 
         await _eventPublisher.PublishAsync(new WorkflowPromotedEvent(
             workflowId, environment, new WorkflowVersionId(targetVersion.WorkflowVersionId), now)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Adds any credential scope this version's nodes use that isn't declared yet, as part of the
+    /// caller's transaction. Promotion is the right moment: only a promoted version can run, and
+    /// the approver has just reviewed this exact graph, so a draft's scopes grant nothing.
+    /// </summary>
+    /// <param name="version">The version becoming live.</param>
+    private async Task DeclareCredentialScopesAsync(WorkflowVersionRecord version)
+    {
+        var existing = await _db.CredentialScopeDeclarations
+            .Where(d => d.WorkflowVersionId == version.WorkflowVersionId)
+            .Select(d => new { d.TargetType, d.ScopeName })
+            .ToListAsync()
+            .ConfigureAwait(false);
+
+        foreach (var (targetType, scopeName) in CredentialScopeDeriver.Derive(GraphDocumentJsonMapper.FromJson(version.GraphDocument)))
+        {
+            if (!existing.Any(d => d.TargetType == targetType && d.ScopeName == scopeName))
+            {
+                _db.CredentialScopeDeclarations.Add(new CredentialScopeDeclarationRecord
+                {
+                    WorkflowVersionId = version.WorkflowVersionId,
+                    TargetType = targetType,
+                    ScopeName = scopeName,
+                });
+            }
+        }
     }
 
     /// <summary>

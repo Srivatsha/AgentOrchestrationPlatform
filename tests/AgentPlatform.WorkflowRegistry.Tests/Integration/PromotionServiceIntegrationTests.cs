@@ -69,6 +69,9 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
     public async Task DisposeAsync()
     {
         await using var context = TestSupport.BuildContext();
+        var versionIds = await context.WorkflowVersions.Where(v => v.WorkflowId == _workflowId).Select(v => v.WorkflowVersionId).ToListAsync();
+        context.CredentialScopeDeclarations.RemoveRange(context.CredentialScopeDeclarations.Where(d => versionIds.Contains(d.WorkflowVersionId)));
+        await context.SaveChangesAsync();
         context.PromotionHistory.RemoveRange(context.PromotionHistory.Where(h => h.WorkflowId == _workflowId));
         context.WorkflowPromotions.RemoveRange(context.WorkflowPromotions.Where(p => p.WorkflowId == _workflowId));
         context.WorkflowVersions.RemoveRange(context.WorkflowVersions.Where(v => v.WorkflowId == _workflowId));
@@ -218,6 +221,81 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
 
         await Assert.ThrowsAsync<NoRollbackTargetException>(() =>
             service.RollbackAsync(new WorkflowId(_workflowId), EnvironmentName.Dev, new UserId(_secondUserId)));
+    }
+
+    /// <summary>
+    /// A caller in another tenant cannot roll back this tenant's workflow, and learns nothing about
+    /// it. Promotion tables carry no tenant column, so without an owner check on the definition a
+    /// valid token from any tenant could move another tenant's live version.
+    /// </summary>
+    [Fact]
+    public async Task RollbackAsync_FromAnotherTenant_IsRefused_AndChangesNothing()
+    {
+        WorkflowVersionId secondVersionId;
+        await using (var owner = TestSupport.BuildContext())
+        {
+            var firstVersionId = await SaveDraftAsync(owner, "v1", TestSupport.DevUserId);
+            secondVersionId = await SaveDraftAsync(owner, "v2", TestSupport.DevUserId);
+            var ownerService = BuildService(owner);
+            await ownerService.PromoteAsync(firstVersionId, EnvironmentName.Dev, new UserId(_secondUserId));
+            await ownerService.PromoteAsync(secondVersionId, EnvironmentName.Dev, new UserId(_secondUserId));
+        }
+
+        var otherTenantId = Guid.NewGuid();
+        await using (var attacker = TestSupport.BuildContext(otherTenantId))
+        {
+            var attackerService = new EfPromotionService(
+                attacker,
+                new NeverRequireMakerCheckerPolicyProvider(),
+                new FixedAccessor(otherTenantId),
+                new LoggingDomainEventPublisher(NullLogger<LoggingDomainEventPublisher>.Instance),
+                TimeProvider.System);
+
+            await Assert.ThrowsAsync<NoRollbackTargetException>(() =>
+                attackerService.RollbackAsync(new WorkflowId(_workflowId), EnvironmentName.Dev, new UserId(_secondUserId)));
+        }
+
+        await using var check = TestSupport.BuildContext();
+        var promotion = await check.WorkflowPromotions.SingleAsync(p => p.WorkflowId == _workflowId && p.Environment == "Dev");
+        Assert.Equal(secondVersionId.Value, promotion.PromotedVersionId);
+        Assert.False(await check.PromotionHistory.AnyAsync(h => h.WorkflowId == _workflowId && h.Action == "Rollback"));
+    }
+
+    /// <summary>
+    /// Promoting declares the credential scopes the version's nodes need, with defaults spelled out
+    /// and duplicates collapsed. The Credential Broker refuses any scope not declared, and nothing
+    /// else writes these rows, so every HTTP node in a Studio-authored workflow was refused.
+    /// </summary>
+    [Fact]
+    public async Task PromoteAsync_DeclaresTheCredentialScopesItsNodesUse()
+    {
+        await using var context = TestSupport.BuildContext();
+        var store = new EfWorkflowDefinitionStore(context, new DefaultGraphStructuralValidator(), TimeProvider.System);
+        var graph = new WorkflowGraphDocument(
+            "http",
+            new[]
+            {
+                new GraphNode("http", "toolkit.http", null, new Dictionary<string, string> { ["Url"] = "https://a.test" }),
+                new GraphNode("custom", "toolkit.http", null, new Dictionary<string, string> { ["Url"] = "https://b.test", ["ConnectorType"] = "Mainframe", ["ScopeName"] = "read" }),
+                new GraphNode("notify", "notify.webhook", null, new Dictionary<string, string> { ["WebhookUrl"] = "https://c.test", ["Message"] = "m" }),
+                new GraphNode("end", "terminal", null, new Dictionary<string, string>()),
+            },
+            new[]
+            {
+                new GraphEdge("e1", "http", "custom", AgentPlatform.WorkflowRegistry.Domain.Enums.EdgeConditionType.Always),
+                new GraphEdge("e2", "custom", "notify", AgentPlatform.WorkflowRegistry.Domain.Enums.EdgeConditionType.Always),
+                new GraphEdge("e3", "notify", "end", AgentPlatform.WorkflowRegistry.Domain.Enums.EdgeConditionType.Always),
+            });
+        var versionId = await store.SaveDraftAsync(new WorkflowId(_workflowId), graph, new UserId(TestSupport.DevUserId));
+
+        await BuildService(context).PromoteAsync(versionId, EnvironmentName.Dev, new UserId(_secondUserId));
+
+        await using var check = TestSupport.BuildContext();
+        var declared = await check.CredentialScopeDeclarations
+            .Where(d => d.WorkflowVersionId == versionId.Value)
+            .Select(d => d.TargetType + "/" + d.ScopeName)
+            .ToListAsync();
+        Assert.Equal(new[] { "HttpApi/invoke", "Mainframe/read" }, declared.OrderBy(d => d, StringComparer.Ordinal));
     }
 
     /// <summary>Fixed-tenant <see cref="ITenantContextAccessor"/> double for these tests.</summary>

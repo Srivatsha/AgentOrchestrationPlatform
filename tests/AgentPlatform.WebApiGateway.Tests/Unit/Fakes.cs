@@ -57,6 +57,13 @@ public sealed class FakeRunQuotaGuard : IRunQuotaGuard
     }
 }
 
+/// <summary>Fake <see cref="IRunStartGate"/> - just runs the critical section.</summary>
+public sealed class FakeRunStartGate : IRunStartGate
+{
+    /// <summary>Runs <paramref name="critical"/> directly.</summary>
+    public Task RunExclusiveAsync(TenantId tenantId, Func<Task> critical, CancellationToken cancellationToken = default) => critical();
+}
+
 /// <summary>Fake <see cref="IWorkflowRunRepository"/> - an in-memory store, inspectable by tests.</summary>
 public sealed class FakeWorkflowRunRepository : IWorkflowRunRepository
 {
@@ -103,8 +110,8 @@ public sealed class FakeWorkflowRunRepository : IWorkflowRunRepository
         Task.FromResult(CountFromStore ? ActiveInStore(tenantId).Count() : ActiveRunCountToReturn);
 
     /// <summary>Lists the ids of the backing store's non-terminal runs for the given tenant.</summary>
-    public Task<IReadOnlyList<RunId>> ListActiveRunIdsAsync(TenantId tenantId, CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<RunId>>(ActiveInStore(tenantId).Select(r => r.RunId).ToList());
+    public Task<IReadOnlyList<RunId>> ListActiveRunIdsAsync(TenantId tenantId, int limit, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<RunId>>(ActiveInStore(tenantId).Take(limit).Select(r => r.RunId).ToList());
 
     /// <summary>The backing store's non-terminal runs for the given tenant.</summary>
     private IEnumerable<WorkflowRun> ActiveInStore(TenantId tenantId) =>

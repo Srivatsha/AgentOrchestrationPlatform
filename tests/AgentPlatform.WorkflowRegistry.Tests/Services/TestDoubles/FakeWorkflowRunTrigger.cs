@@ -16,10 +16,19 @@ public sealed class FakeWorkflowRunTrigger : IWorkflowRunTrigger
     /// <summary>Every call this fake has received so far, in order.</summary>
     public IReadOnlyList<(WorkflowId WorkflowId, EnvironmentName Environment, TriggerId TriggerId)> Calls => _calls;
 
+    /// <summary>When true, the next start fails the way the real trigger does when the Gateway refuses or is down.</summary>
+    public bool FailNextStart { get; set; }
+
     /// <inheritdoc />
     public Task StartRunAsync(WorkflowId workflowId, EnvironmentName environment, TriggerId triggerId, CancellationToken cancellationToken = default)
     {
         _calls.Add((workflowId, environment, triggerId));
+        if (FailNextStart)
+        {
+            FailNextStart = false;
+            throw new HttpRequestException("simulated Gateway refusal");
+        }
+
         return Task.CompletedTask;
     }
 }

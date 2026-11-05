@@ -51,6 +51,7 @@ public sealed class InProcessDtfHost : IAsyncDisposable
     private readonly TaskHubClient _client;
     private readonly SqlOrchestrationService _service;
 
+    /// <summary>Private so a host can only come from StartAsync, which starts the worker before anything uses it.</summary>
     private InProcessDtfHost(TaskHubWorker worker, TaskHubClient client, SqlOrchestrationService service)
     {
         _worker = worker;
@@ -86,7 +87,7 @@ public sealed class InProcessDtfHost : IAsyncDisposable
         });
         worker.AddTaskActivities(new TaskActivity[]
         {
-            new LoadGraphActivity(graphSource, NullLogger<LoadGraphActivity>.Instance),
+            new LoadGraphActivity(graphSource, new SqlRunStartRecorder(SqlTestSupport.ConnectionString), NullLogger<LoadGraphActivity>.Instance),
             new NodeExecutionActivity(registry, NullLogger<NodeExecutionActivity>.Instance),
             new ResolveSubWorkflowActivity(resolver, NullLogger<ResolveSubWorkflowActivity>.Instance),
             new ResolveAssetsActivity(

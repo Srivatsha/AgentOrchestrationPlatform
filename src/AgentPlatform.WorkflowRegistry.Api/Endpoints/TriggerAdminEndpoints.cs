@@ -31,6 +31,7 @@ public static class TriggerAdminEndpoints
         return app;
     }
 
+    /// <summary>Handles listing a workflow's triggers. Never returns a secret or its hash.</summary>
     private static async Task<IResult> ListAsync(Guid workflowId, ITriggerAdminService service, CancellationToken ct)
     {
         try
@@ -44,6 +45,7 @@ public static class TriggerAdminEndpoints
         }
     }
 
+    /// <summary>Handles creating a cron or webhook trigger. A webhook secret appears only in this response and cannot be read again.</summary>
     private static async Task<IResult> CreateAsync(Guid workflowId, CreateTriggerHttpRequest request, ITriggerAdminService service, CancellationToken ct)
     {
         try
@@ -76,6 +78,7 @@ public static class TriggerAdminEndpoints
         }
     }
 
+    /// <summary>Handles enabling or disabling a trigger.</summary>
     private static async Task<IResult> SetEnabledAsync(Guid workflowId, Guid triggerId, SetTriggerEnabledHttpRequest request, ITriggerAdminService service, CancellationToken ct)
     {
         try
@@ -91,6 +94,7 @@ public static class TriggerAdminEndpoints
         }
     }
 
+    /// <summary>Maps a trigger to its response. An explicit field list, so a new secret-bearing field can never leak by default.</summary>
     private static TriggerHttpResponse ToResponse(TriggerSummary t) => new()
     {
         TriggerId = t.TriggerId,
