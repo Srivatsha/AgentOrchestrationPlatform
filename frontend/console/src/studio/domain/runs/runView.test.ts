@@ -121,10 +121,9 @@ describe('run input', () => {
 
 describe('resolveRunTarget', () => {
   const overview = (devVersion: number | null): PromotionOverview => ({
-    makerCheckerRequired: false,
     environments: [
-      { environment: 'Dev', versionId: devVersion === null ? null : 'v', versionNumber: devVersion, promotedAtUtc: null },
-      { environment: 'Prod', versionId: 'p', versionNumber: 9, promotedAtUtc: null },
+      { environment: 'Dev', versionId: devVersion === null ? null : 'v', versionNumber: devVersion, promotedAtUtc: null, requiresSeparateApprover: false },
+      { environment: 'Prod', versionId: 'p', versionNumber: 9, promotedAtUtc: null, requiresSeparateApprover: false },
     ],
     history: [],
   });

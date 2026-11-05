@@ -355,6 +355,8 @@ CREATE TABLE ref.EnvironmentCodes (
     EnvironmentCode NVARCHAR(20) PRIMARY KEY
 );
 INSERT INTO ref.EnvironmentCodes VALUES ('Dev'), ('Staging'), ('Prod');
+-- Added by 0028_Ref_EnvironmentPromotionReview.sql: RequiresSeparateApprover BIT NOT NULL DEFAULT 1,
+-- 0 for Dev. Whether a promotion there must be approved by someone other than the version's author.
 GO
 ```
 

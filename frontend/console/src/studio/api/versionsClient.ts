@@ -41,6 +41,8 @@ export interface EnvironmentState {
   versionId: string | null;
   versionNumber: number | null;
   promotedAtUtc: string | null;
+  /** Whether a change here must be approved by someone other than the version's author. Comes from the server's configuration. */
+  requiresSeparateApprover: boolean;
 }
 
 /** One promote/rollback audit entry. */
@@ -56,8 +58,6 @@ export interface PromotionHistoryEntry {
 
 /** Everything the promotion panel renders. */
 export interface PromotionOverview {
-  /** Whether this tenant forbids approving a version you authored yourself. */
-  makerCheckerRequired: boolean;
   environments: EnvironmentState[];
   history: PromotionHistoryEntry[];
 }
@@ -78,7 +78,7 @@ export interface IVersionsClient {
   getHead(workflowId: string): Promise<VersionDetail | null>;
   /** Saves an old version's graph as a NEW draft version and returns it (the old one is untouched). */
   restoreVersion(workflowId: string, versionId: string): Promise<VersionDetail>;
-  /** Reads live-per-environment pointers, the maker-checker policy and recent promotion history. */
+  /** Reads the live version and review rule per environment, and recent promotion history. */
   getPromotionOverview(workflowId: string): Promise<PromotionOverview>;
 }
 

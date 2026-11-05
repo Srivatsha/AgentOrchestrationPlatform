@@ -84,7 +84,7 @@ public sealed class EfPromotionService : IPromotionService
             throw new WorkflowVersionNotFoundException(versionId);
         }
 
-        await EnsureMakerCheckerAsync(new UserId(version.AuthorId), approver).ConfigureAwait(false);
+        await EnsureMakerCheckerAsync(new UserId(version.AuthorId), approver, environment).ConfigureAwait(false);
 
         var now = _timeProvider.GetUtcNow().UtcDateTime;
 
@@ -185,7 +185,7 @@ public sealed class EfPromotionService : IPromotionService
             .SingleAsync(v => v.WorkflowVersionId == rollbackTargetVersionId.Value)
             .ConfigureAwait(false);
 
-        await EnsureMakerCheckerAsync(new UserId(targetVersion.AuthorId), approver).ConfigureAwait(false);
+        await EnsureMakerCheckerAsync(new UserId(targetVersion.AuthorId), approver, environment).ConfigureAwait(false);
 
         var now = _timeProvider.GetUtcNow().UtcDateTime;
 
@@ -247,15 +247,16 @@ public sealed class EfPromotionService : IPromotionService
     }
 
     /// <summary>
-    /// Enforces maker-checker separation for the current tenant, if its policy requires it.
+    /// Enforces maker-checker separation, if this tenant and environment require it.
     /// </summary>
     /// <param name="authorId">The user who authored the version being promoted/rolled back to.</param>
     /// <param name="approver">The user attempting to approve the action.</param>
-    /// <exception cref="MakerCheckerViolationException">Thrown when the tenant requires
-    /// maker-checker and <paramref name="authorId"/> equals <paramref name="approver"/>.</exception>
-    private async Task EnsureMakerCheckerAsync(UserId authorId, UserId approver)
+    /// <param name="environment">The environment being changed, whose configuration decides.</param>
+    /// <exception cref="MakerCheckerViolationException">Thrown when separation is required
+    /// and <paramref name="authorId"/> equals <paramref name="approver"/>.</exception>
+    private async Task EnsureMakerCheckerAsync(UserId authorId, UserId approver, EnvironmentName environment)
     {
-        var required = await _policyProvider.IsMakerCheckerRequiredAsync(_tenantContextAccessor.Current.Value).ConfigureAwait(false);
+        var required = await _policyProvider.IsMakerCheckerRequiredAsync(_tenantContextAccessor.Current.Value, environment.Value).ConfigureAwait(false);
         if (required && authorId.Value == approver.Value)
         {
             throw new MakerCheckerViolationException(approver);

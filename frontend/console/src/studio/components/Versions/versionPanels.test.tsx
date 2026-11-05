@@ -10,7 +10,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { IPromotionClient, PromotionResult } from '../../api/promotionClient';
-import type { IVersionsClient, PromotionOverview, VersionDetail, VersionSummary } from '../../api/versionsClient';
+import type { EnvironmentName, IVersionsClient, PromotionOverview, VersionDetail, VersionSummary } from '../../api/versionsClient';
 import type { WorkflowGraph } from '../../domain/types';
 import { StudioToolbar, type StudioToolbarProps } from '../Toolbar/StudioToolbar';
 import { ConflictBanner } from './ConflictBanner';
@@ -48,11 +48,10 @@ function fakeVersions(versions: VersionSummary[], overview?: PromotionOverview):
     restoreVersion: vi.fn(async (): Promise<VersionDetail> => ({ version: v(3, { isHead: true }), graph: graphA })),
     getPromotionOverview: async () =>
       overview ?? {
-        makerCheckerRequired: true,
         environments: [
-          { environment: 'Dev', versionId: null, versionNumber: null, promotedAtUtc: null },
-          { environment: 'Staging', versionId: null, versionNumber: null, promotedAtUtc: null },
-          { environment: 'Prod', versionId: 'v-1', versionNumber: 1, promotedAtUtc: '2026-11-01T09:00:00' },
+          { environment: 'Dev', versionId: null, versionNumber: null, promotedAtUtc: null, requiresSeparateApprover: false },
+          { environment: 'Staging', versionId: null, versionNumber: null, promotedAtUtc: null, requiresSeparateApprover: true },
+          { environment: 'Prod', versionId: 'v-1', versionNumber: 1, promotedAtUtc: '2026-11-01T09:00:00', requiresSeparateApprover: true },
         ],
         history: [
           { action: 'Promote', environment: 'Prod', fromVersionNumber: null, toVersionNumber: 1, performedBy: 'u-2', performedByDisplayName: 'Reviewer', performedAtUtc: '2026-11-01T09:00:00' },
@@ -113,13 +112,13 @@ describe('VersionHistoryPanel', () => {
 describe('PromotionPanel', () => {
   const versions = [v(2, { isHead: true }), v(1)];
 
-  function setup(promotion: Partial<IPromotionClient>, currentUserId = 'user-9') {
+  function setup(promotion: Partial<IPromotionClient>, currentUserId = 'user-9', overview?: PromotionOverview) {
     const promotionClient: IPromotionClient = {
       promote: vi.fn(async (): Promise<PromotionResult> => ({ kind: 'done' })),
       rollback: vi.fn(async (): Promise<PromotionResult> => ({ kind: 'done' })),
       ...promotion,
     };
-    render(<PromotionPanel versionsClient={fakeVersions(versions)} promotionClient={promotionClient} workflowId="wf" currentUserId={currentUserId} preselectedVersionId={null} refreshKey={null} />);
+    render(<PromotionPanel versionsClient={fakeVersions(versions, overview)} promotionClient={promotionClient} workflowId="wf" currentUserId={currentUserId} preselectedVersionId={null} refreshKey={null} />);
     return promotionClient;
   }
 
@@ -129,7 +128,10 @@ describe('PromotionPanel', () => {
     expect(prod.textContent).toContain('Live: v1');
     expect(screen.getByTestId('env-Dev').textContent).toContain('Nothing live');
     expect(screen.getByRole('table', { name: 'Promotion history' }).textContent).toContain('Reviewer');
-    expect(screen.getByTestId('maker-checker-note')).toBeTruthy();
+    // Named from the server's data, so Dev is absent because the server said so.
+    const note = screen.getByTestId('maker-checker-note').textContent;
+    expect(note).toContain('Staging or Prod');
+    expect(note).not.toContain('Dev');
   });
 
   it('requires a second click, then promotes the selected (latest) version', async () => {
@@ -152,10 +154,20 @@ describe('PromotionPanel', () => {
     expect(client.promote).toHaveBeenCalledTimes(1);
   });
 
-  it('warns up front when you authored the version, but still lets the server decide', async () => {
+  it('warns only where the server says you cannot approve your own version, and still lets the server decide', async () => {
     setup({}, 'user-1');
-    expect(await screen.findByText(/You authored this version/)).toBeTruthy();
-    expect((screen.getByText('Promote v2 to Dev') as HTMLButtonElement).disabled).toBe(false);
+    expect((await screen.findByTestId('env-Staging')).textContent).toContain('You authored this version');
+    expect(screen.getByTestId('env-Prod').textContent).toContain('You authored this version');
+    expect(screen.getByTestId('env-Dev').textContent).not.toContain('You authored this version');
+    expect((screen.getByText('Promote v2 to Staging') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('follows the server when its configuration changes, naming nothing itself', async () => {
+    const none = (environment: EnvironmentName, requiresSeparateApprover: boolean) => ({ environment, versionId: null, versionNumber: null, promotedAtUtc: null, requiresSeparateApprover });
+    setup({}, 'user-1', { environments: [none('Dev', true), none('Staging', false), none('Prod', false)], history: [] });
+    expect((await screen.findByTestId('env-Dev')).textContent).toContain('You authored this version');
+    expect(screen.getByTestId('env-Staging').textContent).not.toContain('You authored this version');
+    expect(screen.getByTestId('maker-checker-note').textContent).toContain('Promoting to Dev must');
   });
 
   it('rolls back with confirmation and only where something is live', async () => {

@@ -361,7 +361,7 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
 
         var overview = await Catalog(c).GetPromotionOverviewAsync(new WorkflowId(_workflowId));
 
-        Assert.True(overview.MakerCheckerRequired);
+        Assert.All(overview.Environments, e => Assert.True(e.RequiresSeparateApprover));
         Assert.Equal(new[] { "Dev", "Staging", "Prod" }, overview.Environments.Select(e => e.Environment));
         Assert.Equal(2, overview.Environments[0].VersionNumber);
         Assert.Null(overview.Environments[1].VersionId);
@@ -399,7 +399,7 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
     {
         await using var c = TestSupport.BuildContext();
         var overview = await Catalog(c, makerChecker: false).GetPromotionOverviewAsync(new WorkflowId(_workflowId));
-        Assert.False(overview.MakerCheckerRequired);
+        Assert.All(overview.Environments, e => Assert.False(e.RequiresSeparateApprover));
     }
 
     /// <summary>Promoting your own version is rejected, nothing is written, and the overview is unchanged.</summary>
@@ -452,6 +452,6 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
         public FixedPolicy(bool required) => _required = required;
 
         /// <inheritdoc />
-        public Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, CancellationToken cancellationToken = default) => Task.FromResult(_required);
+        public Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, string environmentCode, CancellationToken cancellationToken = default) => Task.FromResult(_required);
     }
 }

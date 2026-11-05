@@ -122,8 +122,106 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
         Assert.Equal("Promoted", version.Status);
     }
 
-    /// <summary>Promoting with the same user as both author and approver is rejected server-side,
-    /// and leaves the version's status untouched.</summary>
+    /// <summary>
+    /// With the seeded configuration, anyone can put their own version in Dev without waiting for a
+    /// colleague, even in a tenant whose policy requires separation. Uses the real provider, because
+    /// the rule lives in ref.EnvironmentCodes, and fakes here once hid a real provider bug.
+    /// </summary>
+    [Fact]
+    public async Task PromoteAsync_ToDev_ByTheAuthor_Succeeds_EvenWhenPolicyRequiresSeparation()
+    {
+        await using var context = TestSupport.BuildContext();
+        var versionId = await SaveDraftAsync(context, "v1", TestSupport.DevUserId);
+
+        await BuildService(context, new EfPromotionPolicyProvider(context)).PromoteAsync(versionId, EnvironmentName.Dev, new UserId(TestSupport.DevUserId));
+
+        var promotion = await context.WorkflowPromotions.SingleAsync(p => p.WorkflowId == _workflowId && p.Environment == "Dev");
+        Assert.Equal(versionId.Value, promotion.PromotedVersionId);
+    }
+
+    /// <summary>
+    /// The rule comes from the database, per environment: changing the row changes the answer with no
+    /// code involved. The change is made inside a transaction that is rolled back, so nothing else
+    /// sharing this database ever sees it.
+    /// </summary>
+    [Fact]
+    public async Task PolicyProvider_ReadsTheRulePerEnvironment_FromTheDatabase()
+    {
+        await using var context = TestSupport.BuildContext();
+        var provider = new EfPromotionPolicyProvider(context);
+        var tenant = TestSupport.DevTenantId;
+
+        Assert.False(await provider.IsMakerCheckerRequiredAsync(tenant, "Dev"));
+        Assert.True(await provider.IsMakerCheckerRequiredAsync(tenant, "Staging"));
+        Assert.True(await provider.IsMakerCheckerRequiredAsync(tenant, "Prod"));
+        Assert.True(await provider.IsMakerCheckerRequiredAsync(tenant, "NoSuchEnvironment")); // Unknown is reviewed, not exempt.
+
+        await using var transaction = await context.Database.BeginTransactionAsync();
+        await context.Database.ExecuteSqlRawAsync("UPDATE ref.EnvironmentCodes SET RequiresSeparateApprover = CASE WHEN EnvironmentCode = 'Dev' THEN 1 ELSE 0 END;");
+
+        Assert.True(await provider.IsMakerCheckerRequiredAsync(tenant, "Dev"));
+        Assert.False(await provider.IsMakerCheckerRequiredAsync(tenant, "Prod"));
+
+        await transaction.RollbackAsync();
+    }
+
+    /// <summary>A tenant whose policy turns separation off has none anywhere, whatever an environment asks for.</summary>
+    [Fact]
+    public async Task PolicyProvider_TenantPolicyOff_WinsOverTheEnvironment()
+    {
+        await using var context = TestSupport.BuildContext();
+        var tenant = TestSupport.DevTenantId;
+        await using var transaction = await context.Database.BeginTransactionAsync();
+        context.TenantPromotionPolicies.RemoveRange(context.TenantPromotionPolicies.IgnoreQueryFilters().Where(p => p.TenantId == new TenantId(tenant)));
+        await context.SaveChangesAsync();
+        context.TenantPromotionPolicies.Add(new TenantPromotionPolicyRecord { TenantId = new TenantId(tenant), RequireMakerChecker = false, UpdatedAt = DateTime.UtcNow });
+        await context.SaveChangesAsync();
+
+        Assert.False(await new EfPromotionPolicyProvider(context).IsMakerCheckerRequiredAsync(tenant, "Prod"));
+
+        await transaction.RollbackAsync();
+    }
+
+    /// <summary>Rolling Dev back to your own version doesn't need a colleague either.</summary>
+    [Fact]
+    public async Task RollbackAsync_InDev_ByTheAuthor_Succeeds()
+    {
+        await using var context = TestSupport.BuildContext();
+        var firstVersionId = await SaveDraftAsync(context, "v1", TestSupport.DevUserId);
+        var secondVersionId = await SaveDraftAsync(context, "v2", TestSupport.DevUserId);
+        var service = BuildService(context, new EfPromotionPolicyProvider(context));
+        var author = new UserId(TestSupport.DevUserId);
+        await service.PromoteAsync(firstVersionId, EnvironmentName.Dev, author);
+        await service.PromoteAsync(secondVersionId, EnvironmentName.Dev, author);
+
+        await service.RollbackAsync(new WorkflowId(_workflowId), EnvironmentName.Dev, author);
+
+        var promotion = await context.WorkflowPromotions.SingleAsync(p => p.WorkflowId == _workflowId && p.Environment == "Dev");
+        Assert.Equal(firstVersionId.Value, promotion.PromotedVersionId);
+    }
+
+    /// <summary>A version having reached Dev is no approval: Staging and Prod still need someone other than its author.</summary>
+    [Theory]
+    [InlineData("Staging")]
+    [InlineData("Prod")]
+    public async Task PromoteAsync_ToAHigherEnvironment_ByTheAuthor_IsRefused_AfterDevWasAllowed(string environment)
+    {
+        await using var context = TestSupport.BuildContext();
+        var versionId = await SaveDraftAsync(context, "v1", TestSupport.DevUserId);
+        var service = BuildService(context, new EfPromotionPolicyProvider(context));
+        await service.PromoteAsync(versionId, EnvironmentName.Dev, new UserId(TestSupport.DevUserId));
+
+        await Assert.ThrowsAsync<MakerCheckerViolationException>(() =>
+            service.PromoteAsync(versionId, new EnvironmentName(environment), new UserId(TestSupport.DevUserId)));
+
+        Assert.False(await context.WorkflowPromotions.AnyAsync(p => p.WorkflowId == _workflowId && p.Environment == environment));
+
+        await service.PromoteAsync(versionId, new EnvironmentName(environment), new UserId(_secondUserId));
+        Assert.True(await context.WorkflowPromotions.AnyAsync(p => p.WorkflowId == _workflowId && p.Environment == environment));
+    }
+
+    /// <summary>Promoting to a higher environment with the same user as both author and approver is
+    /// rejected server-side, and leaves the version's status untouched.</summary>
     [Fact]
     public async Task PromoteAsync_WithSameApproverAsAuthor_ThrowsMakerCheckerViolation()
     {
@@ -132,7 +230,7 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
         var service = BuildService(context);
 
         await Assert.ThrowsAsync<MakerCheckerViolationException>(() =>
-            service.PromoteAsync(versionId, EnvironmentName.Dev, new UserId(TestSupport.DevUserId)));
+            service.PromoteAsync(versionId, EnvironmentName.Staging, new UserId(TestSupport.DevUserId)));
 
         var version = await context.WorkflowVersions.SingleAsync(v => v.WorkflowVersionId == versionId.Value);
         Assert.Equal("Draft", version.Status);
@@ -312,13 +410,13 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
     private sealed class AlwaysRequireMakerCheckerPolicyProvider : IPromotionPolicyProvider
     {
         /// <inheritdoc />
-        public Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, string environmentCode, CancellationToken cancellationToken = default) => Task.FromResult(true);
     }
 
     /// <summary><see cref="IPromotionPolicyProvider"/> double that never requires maker-checker separation.</summary>
     private sealed class NeverRequireMakerCheckerPolicyProvider : IPromotionPolicyProvider
     {
         /// <inheritdoc />
-        public Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, CancellationToken cancellationToken = default) => Task.FromResult(false);
+        public Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, string environmentCode, CancellationToken cancellationToken = default) => Task.FromResult(false);
     }
 }

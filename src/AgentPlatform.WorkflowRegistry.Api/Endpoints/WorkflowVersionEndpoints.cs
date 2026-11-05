@@ -100,15 +100,14 @@ public static class WorkflowVersionEndpoints
         }
     }
 
-    /// <summary>Handles <c>GET /promotions</c>: live version per environment, maker-checker policy and recent history.</summary>
+    /// <summary>Handles <c>GET /promotions</c>: live version and review rule per environment, and recent history.</summary>
     private static async Task<IResult> GetPromotionOverviewAsync(Guid workflowId, IWorkflowVersionCatalog catalog)
     {
         try
         {
             var overview = await catalog.GetPromotionOverviewAsync(new WorkflowId(workflowId)).ConfigureAwait(false);
             return Results.Ok(new PromotionOverviewHttpResponse(
-                overview.MakerCheckerRequired,
-                overview.Environments.Select(e => new EnvironmentPromotionHttpDto(e.Environment, e.VersionId, e.VersionNumber, e.PromotedAtUtc)).ToList(),
+                overview.Environments.Select(e => new EnvironmentPromotionHttpDto(e.Environment, e.VersionId, e.VersionNumber, e.PromotedAtUtc, e.RequiresSeparateApprover)).ToList(),
                 overview.History.Select(h => new PromotionHistoryHttpDto(
                     h.Action, h.Environment, h.FromVersionNumber, h.ToVersionNumber, h.PerformedBy, h.PerformedByDisplayName, h.PerformedAtUtc)).ToList()));
         }

@@ -79,8 +79,7 @@ describe('HttpVersionsClient', () => {
 
   it('reads the promotion overview', async () => {
     const overview = {
-      makerCheckerRequired: true,
-      environments: [{ environment: 'Dev', versionId: 'v-2', versionNumber: 2, promotedAtUtc: '2026-11-01T10:00:00Z' }],
+      environments: [{ environment: 'Dev', versionId: 'v-2', versionNumber: 2, promotedAtUtc: '2026-11-01T10:00:00Z', requiresSeparateApprover: false }],
       history: [],
     };
     mockServer.use(http.get(`${B}/api/v1/workflows/wf-1/promotions`, () => HttpResponse.json(overview)));

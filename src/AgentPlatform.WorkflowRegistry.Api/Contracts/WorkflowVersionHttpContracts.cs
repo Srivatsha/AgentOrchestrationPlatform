@@ -26,7 +26,7 @@ public sealed class WorkflowVersionDetailHttpResponse
 }
 
 /// <summary>Live version for one environment.</summary>
-public sealed record EnvironmentPromotionHttpDto(string Environment, Guid? VersionId, int? VersionNumber, DateTime? PromotedAtUtc);
+public sealed record EnvironmentPromotionHttpDto(string Environment, Guid? VersionId, int? VersionNumber, DateTime? PromotedAtUtc, bool RequiresSeparateApprover);
 
 /// <summary>One promotion/rollback audit entry.</summary>
 public sealed record PromotionHistoryHttpDto(
@@ -40,6 +40,5 @@ public sealed record PromotionHistoryHttpDto(
 
 /// <summary>The promotion panel's whole read.</summary>
 public sealed record PromotionOverviewHttpResponse(
-    bool MakerCheckerRequired,
     IReadOnlyList<EnvironmentPromotionHttpDto> Environments,
     IReadOnlyList<PromotionHistoryHttpDto> History);

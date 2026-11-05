@@ -118,6 +118,9 @@ name - and the script reports that it cannot probe them; look for
   `Gateway:Environment` and the Runner's `DurableTask:ServedEnvironment`
   both default to `Dev`. **Run** in Studio executes the version promoted to
   `Dev` (Promote a saved version first); it never runs the canvas draft.
+- Anyone can promote to `Dev`. `Staging` and `Prod` must be approved by someone
+  other than the version's author. This is data, not code: change
+  `ref.EnvironmentCodes.RequiresSeparateApprover` to change it, no deployment needed.
 - Scheduled and webhook triggers start the same promoted `Dev` version. The
   Registry Worker signs a short-lived token with the shared `Jwt` key
   (`appsettings.Development.json` in the Gateway, Registry API and Registry

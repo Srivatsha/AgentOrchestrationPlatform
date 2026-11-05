@@ -20,11 +20,10 @@ import { TriggersPanel } from '../Triggers/TriggersPanel';
 import { RunPanel } from './RunPanel';
 
 const overview = (devVersion: number | null): PromotionOverview => ({
-  makerCheckerRequired: false,
   environments: [
-    { environment: 'Dev', versionId: devVersion === null ? null : 'v', versionNumber: devVersion, promotedAtUtc: null },
-    { environment: 'Staging', versionId: null, versionNumber: null, promotedAtUtc: null },
-    { environment: 'Prod', versionId: null, versionNumber: null, promotedAtUtc: null },
+    { environment: 'Dev', versionId: devVersion === null ? null : 'v', versionNumber: devVersion, promotedAtUtc: null, requiresSeparateApprover: false },
+    { environment: 'Staging', versionId: null, versionNumber: null, promotedAtUtc: null, requiresSeparateApprover: false },
+    { environment: 'Prod', versionId: null, versionNumber: null, promotedAtUtc: null, requiresSeparateApprover: false },
   ],
   history: [],
 });

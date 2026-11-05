@@ -16,14 +16,16 @@ namespace AgentPlatform.WorkflowRegistry.Application.Interfaces;
 public interface IPromotionPolicyProvider
 {
     /// <summary>
-    /// Determines whether the given tenant requires the promotion/rollback approver to differ
-    /// from the version's author.
+    /// Determines whether a promotion or rollback in the given environment must be approved by
+    /// someone other than the version's author. Both the environment's configuration and the
+    /// tenant's policy must ask for it.
     /// </summary>
     /// <param name="tenantId">The tenant whose policy is being checked (the raw
     /// <c>tenancy.Tenants.TenantId</c> GUID - see WorkflowDefinition.cs's file header for why
     /// Domain/Application stay at a raw Guid rather than MultiTenancy's own TenantId type).</param>
+    /// <param name="environmentCode">The environment being promoted to or rolled back, as in <c>ref.EnvironmentCodes</c>.</param>
     /// <param name="cancellationToken">Propagates cancellation of the underlying read.</param>
-    /// <returns><c>true</c> if maker-checker separation is required for this tenant; defaults to
-    /// <c>true</c> (the secure default) when no explicit policy row exists.</returns>
-    Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, CancellationToken cancellationToken = default);
+    /// <returns><c>true</c> if separation is required here; defaults to <c>true</c> (the secure
+    /// default) when no tenant policy row or no environment row exists.</returns>
+    Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, string environmentCode, CancellationToken cancellationToken = default);
 }

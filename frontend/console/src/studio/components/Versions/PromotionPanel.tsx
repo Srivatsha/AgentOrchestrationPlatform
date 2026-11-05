@@ -5,6 +5,8 @@
 // token), maker-checker refusals are shown with the server's own message, and the buttons stay
 // clickable even when the UI predicts a refusal so the authoritative answer always comes from the
 // server. Every promote/rollback needs an explicit second click because it changes what runs.
+// Which environments need a separate approver comes from the server's configuration, so this panel
+// names no environment itself and follows a change to that configuration.
 
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '../../../api/errors';
@@ -87,6 +89,7 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
 
   const selected = versions.find((v) => v.versionId === selectedId) ?? versions[0];
   const authoredByMe = currentUserId !== undefined && selected.authorId.toLowerCase() === currentUserId.toLowerCase();
+  const reviewedEnvironments = overview.environments.filter((env) => env.requiresSeparateApprover).map((env) => env.environment);
 
   /** Runs the confirmed action, then refreshes so the page shows the server's resulting state. */
   async function run(action: Pending): Promise<void> {
@@ -111,9 +114,9 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
 
   return (
     <div className="space-y-3 text-xs">
-      {overview.makerCheckerRequired && (
+      {reviewedEnvironments.length > 0 && (
         <p className="rounded-sm bg-warning-tint px-2 py-1 text-ink" data-testid="maker-checker-note">
-          Maker-checker is on for this workspace: a version must be approved by someone other than its author.
+          Promoting to {reviewedEnvironments.join(' or ')} must be approved by someone other than the version's author.
         </p>
       )}
 
@@ -136,9 +139,6 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
             </option>
           ))}
         </select>
-        {authoredByMe && overview.makerCheckerRequired && (
-          <span className="text-warning">You authored this version, so the server will likely refuse your approval.</span>
-        )}
       </div>
 
       {outcome && (
@@ -159,6 +159,9 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
                 <span className="text-ink-soft">
                   {env.versionNumber === null ? 'Nothing live' : `Live: v${env.versionNumber} (promoted ${formatWhen(env.promotedAtUtc)})`}
                 </span>
+                {authoredByMe && env.requiresSeparateApprover && (
+                  <span className="text-warning">You authored this version, so someone else needs to promote it here.</span>
+                )}
               </div>
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                 {promoteConfirming ? (
