@@ -193,6 +193,19 @@ public sealed class RunTimelineTests
         Assert.Null(parsed.WaitingUntilUtc);
     }
 
+    /// <summary>A run paused on a person isn't waiting on a timer, even with a stale one open.</summary>
+    [Fact]
+    public void Parse_StaleTimer_WhilePausedOnApproval_IsNotAWait()
+    {
+        var timer = JsonSerializer.Serialize(new Dictionary<string, object?> { ["EventType"] = 10, ["EventId"] = 7, ["FireAt"] = "2026-11-03T12:00:00Z" });
+        var history = "[" + string.Join(",",
+            timer,
+            ActivityHistory("gate", "approval.human", 1, null, "2026-11-03T10:00:00Z"),
+            Completed(1, "2026-11-03T10:00:01Z", "{\"NodeId\":\"gate\",\"Status\":2,\"ExternalEventName\":\"ApprovalResolved\"}")) + "]";
+
+        Assert.Null(RunHistoryParser.Parse(history).WaitingUntilUtc);
+    }
+
     /// <summary>With a stale timer and a real wait both open, the earliest is the real wait.</summary>
     [Fact]
     public void Parse_TwoOpenTimers_ReportsTheEarliest()

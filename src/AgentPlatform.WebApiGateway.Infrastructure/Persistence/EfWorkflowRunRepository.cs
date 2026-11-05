@@ -100,8 +100,10 @@ public sealed class EfWorkflowRunRepository : IWorkflowRunRepository
     /// failed output insert stayed tracked and was retried by the next save on that request, which
     /// is how a quota check became a 500. Nothing is tracked here, so nothing can linger. And the
     /// first output recorded wins, so the race has no loser: a finished run's output doesn't change.
-    /// The batch has its own transaction so a status can't commit without its output, and it nests
-    /// safely inside the run-start gate's. The tenant is explicit because raw SQL skips the filter.
+    /// The batch has its own transaction so a status can't commit without its output. It must not run
+    /// inside another transaction: under XACT_ABORT a failure here would roll back the outer one too,
+    /// which is why quota reconciling happens before the run-start lock is taken.
+    /// The tenant is explicit because raw SQL skips the filter.
     /// A row that no longer exists, or belongs to another tenant, updates nothing and adds no output.
     /// </remarks>
     public async Task UpdateStatusAsync(Domain.Entities.WorkflowRun run, string? outputPayloadJson, CancellationToken cancellationToken = default)

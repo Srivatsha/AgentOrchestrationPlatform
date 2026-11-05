@@ -17,6 +17,6 @@ public interface IRunStartGate
     /// <param name="cancellationToken">Propagates cancellation.</param>
     /// <exception cref="Domain.Exceptions.RunQuotaExceededException">Thrown by <paramref name="critical"/>
     /// when the tenant is at quota, or by the gate when it cannot be entered in time, since both
-    /// mean "try again shortly". Work <paramref name="critical"/> did before refusing is kept.</exception>
+    /// mean "try again shortly". Anything <paramref name="critical"/> wrote before throwing is rolled back.</exception>
     Task RunExclusiveAsync(TenantId tenantId, Func<Task> critical, CancellationToken cancellationToken = default);
 }

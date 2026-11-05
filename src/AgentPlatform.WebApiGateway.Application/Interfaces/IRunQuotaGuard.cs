@@ -22,4 +22,13 @@ public interface IRunQuotaGuard
     /// <exception cref="Domain.Exceptions.RunQuotaExceededException">Thrown when the tenant's
     /// active-run quota is already exhausted.</exception>
     Task EnsureCapacityAsync(TenantId tenantId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// If the tenant looks full, re-checks its active runs against the engine so finished ones stop
+    /// counting. Separate from <see cref="EnsureCapacityAsync"/> because it does slow reads and writes
+    /// of its own, which must happen before the run-start lock is taken, not inside it.
+    /// </summary>
+    /// <param name="tenantId">The tenant requesting a new run.</param>
+    /// <param name="cancellationToken">Propagates cancellation of the underlying reads.</param>
+    Task ReconcileIfAtCapacityAsync(TenantId tenantId, CancellationToken cancellationToken = default);
 }

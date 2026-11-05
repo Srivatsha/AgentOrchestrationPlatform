@@ -26,7 +26,8 @@ export function validateAgainstSchema(node: GraphNode, schema: JsonSchema, typeI
   for (const [key, field] of Object.entries(schema)) {
     const value = node.properties[key];
 
-    if (field.required && (value === undefined || value.trim() === '')) {
+    // Typed as string, but a graph can arrive from outside; a stray number must be a validation issue, not a crash.
+    if (field.required && (typeof value !== 'string' || value.trim() === '')) {
       issues.push({
         severity: 'blocking',
         code: 'MISSING_REQUIRED_PROPERTY',

@@ -103,9 +103,12 @@ public static class RunHistoryParser
 
             // A cancelled timeout timer stays open in history until it would have fired, so an open
             // timer alone doesn't mean a wait: a node with a one-hour timeout that finished in a second
-            // leaves one behind. Nothing is waiting while a node runs, and the earliest open timer is
-            // the real wait when a stale one is also open.
-            DateTime? waitingUntil = openTimers.Count == 0 || steps.Any(s => s.State == RunNodeState.Running) ? null : openTimers.Values.Min();
+            // leaves one behind. So nothing is timer-waiting while a node runs or is paused on a person.
+            // With several open, the earliest is reported: history can't tell a cancelled timer from a
+            // live one, so a stale timer earlier than a longer real wait will show too soon, which is
+            // the less misleading way to be wrong.
+            var nodeIsBusy = steps.Any(s => s.State is RunNodeState.Running or RunNodeState.WaitingOnApproval or RunNodeState.Waiting);
+            DateTime? waitingUntil = openTimers.Count == 0 || nodeIsBusy ? null : openTimers.Values.Min();
             return new ParsedRunHistory(steps, waitingUntil);
         }
     }

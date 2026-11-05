@@ -1,0 +1,213 @@
+// File: PromotionGraphValidator.cs
+// The server-side gate on promotion. Studio's validator only advises: autosave stores incomplete
+// graphs on purpose, and anything can call the promote endpoint directly. So the rules that decide
+// whether a version may run are enforced here, whatever the client did.
+//
+// Deliberately mirrors the frontend's GraphValidator.ts, cycleExitRule.ts and each node type's
+// required fields, because the Registry has no node-type catalog of its own to read them from. If
+// a node type changes in one place it must change in the other. The cost of drifting is bounded in
+// one direction: an unknown node type here is refused, never waved through.
+//
+// Structure (start node, dangling edges, reachability) is not rechecked: WorkflowGraphDocument cannot
+// be constructed without it. Bindings are not checked either: a binding's target can only be judged
+// with the Runner's rules, and an unresolved one fails its node with a clear message at run time.
+
+using AgentPlatform.WorkflowRegistry.Application.Services;
+using AgentPlatform.WorkflowRegistry.Domain.Entities;
+using AgentPlatform.WorkflowRegistry.Domain.Enums;
+
+namespace AgentPlatform.WorkflowRegistry.Application.Validation;
+
+/// <summary>Decides whether a graph is fit to be promoted.</summary>
+public static class PromotionGraphValidator
+{
+    /// <summary>The node property declaring an explicit cap on a loop. Matches MAX_ITERATIONS_PROPERTY_KEY in the frontend.</summary>
+    private const string MaxIterationsKey = "MaxIterations";
+
+    /// <summary>The node type that ends a run.</summary>
+    private const string TerminalNodeType = "terminal";
+
+    /// <summary>The node type whose own item limit bounds the loop it forms with its body.</summary>
+    private const string ForEachNodeType = "loop.foreach";
+
+    /// <summary>Every node type that can run, with the properties it can't run without.</summary>
+    private static readonly IReadOnlyDictionary<string, string[]> RequiredPropertiesByNodeType = new Dictionary<string, string[]>(StringComparer.Ordinal)
+    {
+        ["approval.human"] = new[] { "AssigneeRule", "SlaWindowMinutes" },
+        ["decision"] = new[] { "Field", "Operator", "ExpectedValue" },
+        ["harness.turn"] = new[] { "SystemInstructions" },
+        ["loop.foreach"] = Array.Empty<string>(),
+        ["notify.webhook"] = new[] { "WebhookUrl", "Message" },
+        ["parallel.fork"] = Array.Empty<string>(),
+        ["parallel.join"] = Array.Empty<string>(),
+        [TerminalNodeType] = Array.Empty<string>(),
+        ["toolkit.http"] = new[] { "Url" },
+        ["transform.set"] = new[] { "Fields" },
+        ["wait.timer"] = new[] { "Duration" },
+        ["workflow.call"] = new[] { "TargetWorkflowId" },
+    };
+
+    /// <summary>Checks a graph against every promotion rule, returning all the problems rather than stopping at the first.</summary>
+    /// <param name="graph">The graph about to be promoted.</param>
+    /// <param name="allowedScopes">The credential scopes a workflow may use, from <c>registry.AllowedCredentialScopes</c>.</param>
+    /// <returns>The blocking problems; empty if the graph may be promoted.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Require a terminal node, since a run must have a defined way to end.
+    /// 2. Refuse unknown node types, and known ones missing a required property.
+    /// 3. Refuse any loop with no way out (see <see cref="CheckCycles"/>).
+    /// 4. Refuse any credential scope that isn't on the allowed list.
+    /// </remarks>
+    public static IReadOnlyList<PromotionIssue> Validate(WorkflowGraphDocument graph, IReadOnlyCollection<(string TargetType, string ScopeName)> allowedScopes)
+    {
+        var issues = new List<PromotionIssue>();
+
+        if (!graph.Nodes.Any(n => n.NodeType == TerminalNodeType))
+        {
+            issues.Add(new PromotionIssue("NO_TERMINAL_NODE", "It has no end node, so a run could never reach a defined end."));
+        }
+
+        foreach (var node in graph.Nodes)
+        {
+            if (!RequiredPropertiesByNodeType.TryGetValue(node.NodeType, out var required))
+            {
+                issues.Add(new PromotionIssue("UNKNOWN_NODE_TYPE", $"{Name(node)} has an unknown type '{node.NodeType}'.", node.NodeId));
+                continue;
+            }
+
+            foreach (var key in required.Where(k => !node.Properties.TryGetValue(k, out var value) || string.IsNullOrWhiteSpace(value)))
+            {
+                issues.Add(new PromotionIssue("MISSING_REQUIRED_PROPERTY", $"{Name(node)} is missing '{key}'.", node.NodeId));
+            }
+        }
+
+        issues.AddRange(CheckCycles(graph));
+
+        foreach (var (targetType, scopeName) in CredentialScopeDeriver.Derive(graph))
+        {
+            if (!allowedScopes.Contains((targetType, scopeName)))
+            {
+                issues.Add(new PromotionIssue("SCOPE_NOT_ALLOWED", $"It asks for credential scope '{targetType} / {scopeName}', which isn't on the allowed list."));
+            }
+        }
+
+        return issues;
+    }
+
+    /// <summary>
+    /// Refuses a loop that could run forever. A loop passes if a member has a non-Always edge leaving
+    /// it, holds a for-each (whose item limit bounds it), or declares a positive MaxIterations. The
+    /// same reading as cycleExitRule.ts, whose header records why an escape edge counts even though
+    /// it isn't literally "an edge in the cycle".
+    /// </summary>
+    /// <param name="graph">The graph to check.</param>
+    /// <returns>One issue per loop with no way out.</returns>
+    private static IEnumerable<PromotionIssue> CheckCycles(WorkflowGraphDocument graph)
+    {
+        foreach (var cycle in FindCycles(graph))
+        {
+            var hasEscape = graph.Edges.Any(e => cycle.Contains(e.FromNodeId) && !cycle.Contains(e.ToNodeId) && e.ConditionType != EdgeConditionType.Always);
+            var members = graph.Nodes.Where(n => cycle.Contains(n.NodeId)).ToList();
+            var isBounded = members.Any(n => n.NodeType == ForEachNodeType
+                || (n.Properties.TryGetValue(MaxIterationsKey, out var cap) && int.TryParse(cap, out var value) && value > 0));
+
+            if (!hasEscape && !isBounded)
+            {
+                var names = string.Join(", ", members.Select(Name));
+                yield return new PromotionIssue("CYCLE_NO_EXIT", $"The loop through {names} has no way out: add a conditional edge leaving it, or set MaxIterations.", members[0].NodeId);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Finds every loop with Tarjan's strongly-connected-components algorithm, which reports which
+    /// nodes are co-cyclic without enumerating every path through them (exponential in the worst case).
+    /// Iterative, so the largest graph a save allows cannot overflow the stack.
+    /// </summary>
+    /// <param name="graph">The graph to search.</param>
+    /// <returns>Each loop's node ids: a component of two or more nodes, or one node with an edge to itself.</returns>
+    private static List<HashSet<string>> FindCycles(WorkflowGraphDocument graph)
+    {
+        var successors = graph.Nodes.ToDictionary(n => n.NodeId, _ => new List<string>(), StringComparer.Ordinal);
+        foreach (var edge in graph.Edges)
+        {
+            successors[edge.FromNodeId].Add(edge.ToNodeId);
+        }
+
+        var index = new Dictionary<string, int>(StringComparer.Ordinal);
+        var lowLink = new Dictionary<string, int>(StringComparer.Ordinal);
+        var onStack = new HashSet<string>(StringComparer.Ordinal);
+        var stack = new Stack<string>();
+        var cycles = new List<HashSet<string>>();
+        var counter = 0;
+
+        foreach (var root in graph.Nodes.Select(n => n.NodeId))
+        {
+            if (index.ContainsKey(root))
+            {
+                continue;
+            }
+
+            var work = new Stack<(string Node, int NextSuccessor)>();
+            work.Push((root, 0));
+            while (work.Count > 0)
+            {
+                var (node, next) = work.Pop();
+                if (next == 0)
+                {
+                    index[node] = lowLink[node] = counter++;
+                    stack.Push(node);
+                    onStack.Add(node);
+                }
+
+                var nodeSuccessors = successors[node];
+                if (next < nodeSuccessors.Count)
+                {
+                    work.Push((node, next + 1));
+                    var successor = nodeSuccessors[next];
+                    if (!index.ContainsKey(successor))
+                    {
+                        work.Push((successor, 0));
+                    }
+                    else if (onStack.Contains(successor))
+                    {
+                        lowLink[node] = Math.Min(lowLink[node], index[successor]);
+                    }
+
+                    continue;
+                }
+
+                if (work.Count > 0)
+                {
+                    var parent = work.Peek().Node;
+                    lowLink[parent] = Math.Min(lowLink[parent], lowLink[node]);
+                }
+
+                if (lowLink[node] == index[node])
+                {
+                    var component = new HashSet<string>(StringComparer.Ordinal);
+                    string member;
+                    do
+                    {
+                        member = stack.Pop();
+                        onStack.Remove(member);
+                        component.Add(member);
+                    }
+                    while (member != node);
+
+                    if (component.Count > 1 || nodeSuccessors.Contains(node))
+                    {
+                        cycles.Add(component);
+                    }
+                }
+            }
+        }
+
+        return cycles;
+    }
+
+    /// <summary>Names a node the way its author sees it.</summary>
+    /// <param name="node">The node.</param>
+    /// <returns>Its display name in quotes, or its id if it has none.</returns>
+    private static string Name(GraphNode node) => $"'{(string.IsNullOrWhiteSpace(node.DisplayName) ? node.NodeId : node.DisplayName)}'";
+}

@@ -7,9 +7,10 @@
 //
 // Authentication: a short-lived token minted by ServiceTokenIssuer, carrying the tenant of the
 // workflow that owns the trigger (looked up server-side - see SqlWorkflowTenantLookup). The
-// Idempotency-Key header the endpoint requires is a fresh GUID: duplicate-fire suppression already
-// happens earlier, in ITriggerFireLedger (a unique-constraint insert keyed on the occurrence),
-// so by the time this runs the fire is known to be new.
+// Idempotency-Key header is derived from the occurrence, not random. ITriggerFireLedger suppresses
+// repeats of an occurrence that started, but a failed start releases its entry so it can be retried,
+// and "failed" can mean the Gateway started the run and only its response was lost. A stable key
+// makes the Gateway answer that retry with the original run instead of starting a second one.
 //
 // Exceptions propagate to TriggerSchedulerService, which already wraps this call in its own
 // try/catch and logs - this class does not swallow errors, so a genuine failure (for example "no
@@ -63,7 +64,7 @@ public sealed class HttpWorkflowRunTrigger : IWorkflowRunTrigger
     ///    promoted to ITS configured environment and never accepts one per request.
     /// 3. EnsureSuccessStatusCode - a non-2xx response throws to the caller, per the file header.
     /// </remarks>
-    public async Task StartRunAsync(WorkflowId workflowId, EnvironmentName environment, TriggerId triggerId, CancellationToken cancellationToken = default)
+    public async Task StartRunAsync(WorkflowId workflowId, EnvironmentName environment, TriggerId triggerId, string fireKey, CancellationToken cancellationToken = default)
     {
         var tenantId = await _tenantLookup.GetTenantIdAsync(workflowId.Value, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"Workflow {workflowId.Value} no longer exists; trigger {triggerId.Value} cannot start a run.");
@@ -73,7 +74,7 @@ public sealed class HttpWorkflowRunTrigger : IWorkflowRunTrigger
             Content = JsonContent.Create(new { workflowId = workflowId.Value, inputPayloadJson = "{}" }),
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _tokenIssuer.Issue(triggerId.Value, tenantId));
-        request.Headers.Add("Idempotency-Key", $"trigger-{triggerId.Value:N}-{Guid.NewGuid():N}");
+        request.Headers.Add("Idempotency-Key", IdempotencyKeyFor(triggerId, fireKey));
 
         var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
         _logger.LogInformation(
@@ -81,4 +82,14 @@ public sealed class HttpWorkflowRunTrigger : IWorkflowRunTrigger
             triggerId.Value, workflowId.Value, tenantId, (int)response.StatusCode);
         response.EnsureSuccessStatusCode();
     }
+
+    /// <summary>
+    /// Derives the Gateway idempotency key for one occurrence. Hashed because a webhook's fire key can
+    /// come from its caller at any length, and the Gateway limits keys to 200 characters.
+    /// </summary>
+    /// <param name="triggerId">The trigger that fired.</param>
+    /// <param name="fireKey">The occurrence.</param>
+    /// <returns>The same key every time for the same occurrence.</returns>
+    public static string IdempotencyKeyFor(TriggerId triggerId, string fireKey) =>
+        $"trigger-{triggerId.Value:N}-{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(fireKey)))}";
 }

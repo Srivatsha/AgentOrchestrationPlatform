@@ -215,7 +215,7 @@ public sealed class TriggerSchedulerService : ITriggerScheduler
             // run for its workflow); Prod is this component's documented default until a future
             // chunk's trigger authoring surface lets an author pick a target environment per
             // trigger. Flagged here rather than silently hardcoded without explanation.
-            await _runTrigger.StartRunAsync(definition.WorkflowId, EnvironmentName.Prod, definition.TriggerId, cancellationToken).ConfigureAwait(false);
+            await _runTrigger.StartRunAsync(definition.WorkflowId, EnvironmentName.Prod, definition.TriggerId, result.FireKey!, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

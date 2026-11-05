@@ -220,6 +220,7 @@ export class GraphSimulator implements IGraphSimulator {
     stops: Stops,
     branch: string | undefined,
   ): { nextId: string } | { end: WalkEnd } {
+    /** Fails the fork the way the Runner does: along its OnFailure edge if it has one, otherwise ending the walk. */
     const failFork = (reason: string): { nextId: string } | { end: WalkEnd } => {
       this.record(state, node, false, reason, branch);
       const failureEdge = outgoing.find((e) => e.conditionType === 'OnFailure');
@@ -296,6 +297,7 @@ export class GraphSimulator implements IGraphSimulator {
     stops: Stops,
     branch: string | undefined,
   ): { nextId: string } | { end: WalkEnd } {
+    /** Fails the for-each the way the Runner does: along its OnFailure edge if it has one, otherwise ending the walk. */
     const failLoop = (reason: string): { nextId: string } | { end: WalkEnd } => {
       this.record(state, node, false, reason, branch);
       const failureEdge = outgoing.find((e) => e.conditionType === 'OnFailure');

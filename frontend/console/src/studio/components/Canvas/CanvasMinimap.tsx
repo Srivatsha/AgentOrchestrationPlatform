@@ -53,6 +53,7 @@ export function CanvasMinimap({ positions, selectedNodeIds, zoom, scrollRef }: C
   useEffect(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
+    /** Copies the canvas scroll position and size into state, so the minimap viewport box follows them. */
     const sync = () =>
       setViewport({ scrollLeft: scroller.scrollLeft, scrollTop: scroller.scrollTop, clientWidth: scroller.clientWidth, clientHeight: scroller.clientHeight });
     sync();

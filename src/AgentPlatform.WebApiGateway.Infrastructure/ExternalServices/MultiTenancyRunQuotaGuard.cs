@@ -48,16 +48,9 @@ public sealed class MultiTenancyRunQuotaGuard : IRunQuotaGuard
 
     /// <inheritdoc />
     /// <remarks>
-    /// Steps:
-    /// 1. Count this tenant's currently active runs via IWorkflowRunRepository.CountActiveRunsAsync.
-    /// 2. Evaluate that count against the tenant's configured MaxActiveRuns via the real
-    ///    ITenantQuotaService.HasActiveRunCapacityAsync.
-    /// 3. If no capacity remains, reconcile the active runs and evaluate once more: a persisted
-    ///    status only moves on read, so a finished run nobody read (a scheduled or webhook firing)
-    ///    still counts as active. Doing this only on the denial path keeps the normal start cheap,
-    ///    and the throttle keeps a client retrying at quota from repeating it on every attempt.
-    /// 4. Throw RunQuotaExceededException if there is still no capacity - mapped to HTTP 429 at the
-    ///    Api layer, per component-technical-specification.md §3's StartRunAsync Step 2.
+    /// Evaluates the persisted count only, and throws RunQuotaExceededException if no capacity remains
+    /// (mapped to HTTP 429 at the Api layer, per component-technical-specification.md section 3's
+    /// StartRunAsync Step 2). Runs inside the run-start lock, so it stays one count and one policy read.
     /// </remarks>
     public async Task EnsureCapacityAsync(Domain.ValueObjects.TenantId tenantId, CancellationToken cancellationToken = default)
     {
@@ -66,18 +59,27 @@ public sealed class MultiTenancyRunQuotaGuard : IRunQuotaGuard
             return;
         }
 
-        if (_reconcileThrottle.TryAcquire(tenantId.Value))
-        {
-            await ReconcileActiveRunsAsync(tenantId, cancellationToken).ConfigureAwait(false);
-        }
+        _logger.LogWarning("Tenant {TenantId} denied a new run: active-run quota exhausted.", tenantId);
+        throw new RunQuotaExceededException(tenantId.ToString());
+    }
 
-        if (await HasCapacityAsync(tenantId, cancellationToken).ConfigureAwait(false))
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Do nothing if the tenant has capacity, which keeps a normal start cheap.
+    /// 2. Do nothing if this tenant reconciled moments ago, so a client retrying at quota doesn't
+    ///    repeat the work on every attempt.
+    /// 3. Reconcile: a persisted status only moves on read, so a finished run nobody read (a
+    ///    scheduled or webhook firing) would otherwise hold its slot forever.
+    /// </remarks>
+    public async Task ReconcileIfAtCapacityAsync(Domain.ValueObjects.TenantId tenantId, CancellationToken cancellationToken = default)
+    {
+        if (await HasCapacityAsync(tenantId, cancellationToken).ConfigureAwait(false) || !_reconcileThrottle.TryAcquire(tenantId.Value))
         {
             return;
         }
 
-        _logger.LogWarning("Tenant {TenantId} denied a new run: active-run quota exhausted.", tenantId);
-        throw new RunQuotaExceededException(tenantId.ToString());
+        await ReconcileActiveRunsAsync(tenantId, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Evaluates the tenant's current persisted active-run count against its quota.</summary>

@@ -103,6 +103,7 @@ export function RunPanel(props: RunPanelProps) {
   const now = useNow(active);
   const busy = session.phase === 'starting';
 
+  /** Starts a real run with the input the author entered, refusing input that isn't valid JSON before any request is made. */
   function handleRun(): void {
     const parsed = parseRunInput(inputText);
     if (!parsed.ok) {
@@ -304,6 +305,7 @@ export function RunPanel(props: RunPanelProps) {
   );
 }
 
+/** One node in the run timeline. Clicking it selects that node on the canvas. */
 function StepRow({ step, nowMs, isLatest, onSelect }: { step: RunNodeStepDto; nowMs: number; isLatest: boolean; onSelect: () => void }) {
   const visual = toVisual(step.state);
   const duration = stepDurationMs(step, nowMs);

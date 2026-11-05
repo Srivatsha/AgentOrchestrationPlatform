@@ -69,6 +69,7 @@ export function groupNodeTypes(registry: NodeTypeRegistry, query: string): NodeT
     }
   }
 
+  /** Orders a group by the palette's fixed order, with unknown groups last. */
   const rank = (title: string): number => {
     const index = GROUP_ORDER.indexOf(title);
     return index === -1 ? GROUP_ORDER.length : index;

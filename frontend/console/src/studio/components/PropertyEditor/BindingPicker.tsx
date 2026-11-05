@@ -41,6 +41,7 @@ export function BindingPicker({ graph, registry, nodeId, assets, describedBy, on
   const available = computeAvailableBindings(graph, nodeId, registry);
   const valueAssets = (assets ?? []).filter((a) => a.assetTypeName !== 'Credential' && isBindableAssetName(a.name));
 
+  /** Inserts the chosen binding and closes the picker. */
   const choose = (text: string) => {
     onInsert(text);
     setOpen(false);

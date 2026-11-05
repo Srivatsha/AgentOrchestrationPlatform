@@ -63,6 +63,7 @@ public sealed class MultiTenancyRunQuotaGuardTests
     {
         var (guard, repository, tenant) = await GuardAtQuotaAsync(RunStatus.Completed);
 
+        await guard.ReconcileIfAtCapacityAsync(tenant);
         await guard.EnsureCapacityAsync(tenant);
 
         Assert.Equal(RunStatus.Completed, Assert.Single(repository.Updated).Run.Status);
@@ -78,8 +79,8 @@ public sealed class MultiTenancyRunQuotaGuardTests
         var reader = new CountingRunReader();
         var guard = new MultiTenancyRunQuotaGuard(repository, new FixedQuotaService(1), reader, new RunReconcileThrottle(TimeProvider.System), NullLogger<MultiTenancyRunQuotaGuard>.Instance);
 
-        await Assert.ThrowsAsync<RunQuotaExceededException>(() => guard.EnsureCapacityAsync(tenant));
-        await Assert.ThrowsAsync<RunQuotaExceededException>(() => guard.EnsureCapacityAsync(tenant));
+        await guard.ReconcileIfAtCapacityAsync(tenant);
+        await guard.ReconcileIfAtCapacityAsync(tenant);
 
         Assert.Equal(1, reader.Reads);
     }
@@ -107,6 +108,7 @@ public sealed class MultiTenancyRunQuotaGuardTests
     public async Task EnsureCapacityAsync_WhenAtQuotaWithARunStillInFlight_Refuses()
     {
         var (guard, _, tenant) = await GuardAtQuotaAsync(RunStatus.Running);
+        await guard.ReconcileIfAtCapacityAsync(tenant);
 
         await Assert.ThrowsAsync<RunQuotaExceededException>(() => guard.EnsureCapacityAsync(tenant));
     }
@@ -116,6 +118,7 @@ public sealed class MultiTenancyRunQuotaGuardTests
     public async Task EnsureCapacityAsync_WhenAtQuotaWithARunTheEngineDoesNotKnow_Refuses()
     {
         var (guard, _, tenant) = await GuardAtQuotaAsync(engineStatus: null);
+        await guard.ReconcileIfAtCapacityAsync(tenant);
 
         await Assert.ThrowsAsync<RunQuotaExceededException>(() => guard.EnsureCapacityAsync(tenant));
     }

@@ -40,8 +40,10 @@ public sealed class SqlAppLockRunStartGate : IRunStartGate
 
     /// <inheritdoc />
     /// <remarks>
-    /// Commits on a quota refusal as well as on success: a refused start may already have reconciled
-    /// finished runs, and rolling that back would make the next start pay for the same work again.
+    /// Steps:
+    /// 1. Begin a transaction on the request's context, so the repository's count and insert join it.
+    /// 2. Take this tenant's lock for that transaction; giving up is reported as a retryable refusal.
+    /// 3. Run the critical section and commit, which also releases the lock.
     /// </remarks>
     public async Task RunExclusiveAsync(TenantId tenantId, Func<Task> critical, CancellationToken cancellationToken = default)
     {
@@ -53,15 +55,9 @@ public sealed class SqlAppLockRunStartGate : IRunStartGate
             throw new RunQuotaExceededException(tenantId.ToString());
         }
 
-        try
-        {
-            await critical().ConfigureAwait(false);
-        }
-        catch (RunQuotaExceededException)
-        {
-            await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
-            throw;
-        }
+        // Any exception, a quota refusal included, disposes the transaction and rolls it back. The
+        // critical section only counts and inserts, so a refusal has nothing worth keeping.
+        await critical().ConfigureAwait(false);
 
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }

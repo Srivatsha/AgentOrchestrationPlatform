@@ -20,7 +20,7 @@ public sealed class FakeWorkflowRunTrigger : IWorkflowRunTrigger
     public bool FailNextStart { get; set; }
 
     /// <inheritdoc />
-    public Task StartRunAsync(WorkflowId workflowId, EnvironmentName environment, TriggerId triggerId, CancellationToken cancellationToken = default)
+    public Task StartRunAsync(WorkflowId workflowId, EnvironmentName environment, TriggerId triggerId, string fireKey, CancellationToken cancellationToken = default)
     {
         _calls.Add((workflowId, environment, triggerId));
         if (FailNextStart)

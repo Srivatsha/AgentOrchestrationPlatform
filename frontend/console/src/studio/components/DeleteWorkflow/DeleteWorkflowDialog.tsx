@@ -23,6 +23,7 @@ export function DeleteWorkflowDialog({ workflow, client, onClose, onDeleted }: D
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  /** Deletes after the explicit confirm. A 404 counts as done, and a real failure stays on screen for a retry. */
   async function handleDelete() {
     setError(null);
     setDeleting(true);

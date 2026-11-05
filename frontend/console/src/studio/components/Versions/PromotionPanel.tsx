@@ -6,12 +6,14 @@
 // clickable even when the UI predicts a refusal so the authoritative answer always comes from the
 // server. Every promote/rollback needs an explicit second click because it changes what runs.
 // Which environments need a separate approver comes from the server's configuration, so this panel
-// names no environment itself and follows a change to that configuration.
+// names no environment itself and follows a change to that configuration. It also shows, for the
+// selected version, what would block promoting it and which credential scopes promoting it would
+// grant, because an approver shouldn't have to read the graph to learn what they are authorizing.
 
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '../../../api/errors';
 import type { IPromotionClient, PromotionResult } from '../../api/promotionClient';
-import type { EnvironmentName, IVersionsClient, PromotionOverview, VersionSummary } from '../../api/versionsClient';
+import type { EnvironmentName, IVersionsClient, PromotionCheck, PromotionOverview, VersionSummary } from '../../api/versionsClient';
 import { authorLabel, formatWhen } from './versionFormat';
 
 /** Props for {@link PromotionPanel}. */
@@ -53,6 +55,7 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [check, setCheck] = useState<{ versionId: string; result: PromotionCheck } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -72,6 +75,24 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
   useEffect(() => {
     if (preselectedVersionId) setSelectedId(preselectedVersionId);
   }, [preselectedVersionId]);
+
+  const checkedVersionId = versions?.find((v) => v.versionId === selectedId)?.versionId ?? versions?.[0]?.versionId ?? null;
+  useEffect(() => {
+    if (!checkedVersionId) return;
+    let cancelled = false;
+    // Advisory only, because promotion enforces this itself, so a failed read just shows nothing.
+    versionsClient
+      .getPromotionCheck(workflowId, checkedVersionId)
+      .then((result) => {
+        if (!cancelled) setCheck({ versionId: checkedVersionId, result });
+      })
+      .catch(() => {
+        if (!cancelled) setCheck(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [versionsClient, workflowId, checkedVersionId, refreshKey]);
 
   if (error) {
     return (
@@ -140,6 +161,27 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
           ))}
         </select>
       </div>
+
+      {check?.versionId === selected.versionId && (
+        <div className="space-y-1" data-testid="promotion-check">
+          <p className="text-ink-soft">
+            Credentials this version would be granted:{' '}
+            <span className="font-medium text-ink">
+              {check.result.credentialScopes.length === 0 ? 'none' : check.result.credentialScopes.map((s) => `${s.targetType} / ${s.scopeName}`).join(', ')}
+            </span>
+          </p>
+          {check.result.issues.length > 0 && (
+            <div className="rounded-sm bg-danger-tint px-2 py-1 text-danger" data-testid="promotion-blockers">
+              <p className="font-semibold">This version can't be promoted yet:</p>
+              <ul className="list-disc pl-4">
+                {check.result.issues.map((issue) => (
+                  <li key={`${issue.code}-${issue.message}`}>{issue.message}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
 
       {outcome && (
         <p role="alert" className={`rounded-sm px-2 py-1 ${outcome.tone === 'success' ? 'bg-success-tint text-success' : 'bg-danger-tint text-danger'}`}>

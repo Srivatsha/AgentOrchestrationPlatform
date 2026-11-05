@@ -72,8 +72,11 @@ public sealed class WorkflowRunService : IWorkflowRunService
     /// <remarks>
     /// Steps (see IWorkflowRunService.cs for the full contract-level documentation):
     /// 1. Resolve and validate the promoted version for this API instance's environment.
-    /// 2. Inside the tenant's run-start gate, so concurrent starts can't all see the same free slot:
-    ///    enforce the active-run quota.
+    /// 2. If the tenant looks full, re-check its active runs against the engine. Before the gate, so
+    ///    the gate's transaction holds only a count and an insert, and a failed status write can't
+    ///    abort it and silently release the lock.
+    ///    Then, inside the tenant's run-start gate, so concurrent starts can't all see the same free
+    ///    slot: enforce the active-run quota.
     /// 3. Still inside the gate: construct a new WorkflowRun in Queued status and persist it, along
     ///    with its input payload.
     /// 4. Dispatch a Durable Task Framework orchestration instance for it, keyed by RunId.
@@ -87,6 +90,8 @@ public sealed class WorkflowRunService : IWorkflowRunService
 
         var runId = RunId.New();
         var run = new WorkflowRun(runId, tenantId, workflowVersionId, triggerId: null);
+
+        await _quotaGuard.ReconcileIfAtCapacityAsync(tenantId).ConfigureAwait(false);
 
         await _startGate.RunExclusiveAsync(tenantId, async () =>
         {

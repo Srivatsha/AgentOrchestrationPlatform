@@ -19,6 +19,7 @@ export interface TemplateGalleryDialogProps {
 export function TemplateGalleryDialog({ canvasHasContent, onApply, onClose }: TemplateGalleryDialogProps) {
   const [pending, setPending] = useState<WorkflowTemplate | null>(null);
 
+  /** Applies a template, asking first if it would replace work already on the canvas. */
   function choose(template: WorkflowTemplate): void {
     if (canvasHasContent) setPending(template);
     else onApply(template);

@@ -86,6 +86,14 @@ public sealed class EfPromotionService : IPromotionService
 
         await EnsureMakerCheckerAsync(new UserId(version.AuthorId), approver, environment).ConfigureAwait(false);
 
+        // Autosave stores incomplete graphs on purpose, so being saved says nothing about being fit
+        // to run. Rollback skips this: it must always be able to return to what was running.
+        var readiness = await PromotionReadiness.CheckAsync(_db, GraphDocumentJsonMapper.FromJson(version.GraphDocument)).ConfigureAwait(false);
+        if (readiness.Issues.Count > 0)
+        {
+            throw new WorkflowVersionNotPromotableException(readiness.Issues);
+        }
+
         var now = _timeProvider.GetUtcNow().UtcDateTime;
 
         await using var transaction = await _db.Database.BeginTransactionAsync().ConfigureAwait(false);

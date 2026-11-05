@@ -45,4 +45,11 @@ public interface IWorkflowVersionCatalog
     /// <param name="workflowId">The workflow.</param>
     /// <exception cref="Domain.Exceptions.WorkflowNotFoundException">The workflow is not visible to the tenant.</exception>
     Task<PromotionOverview> GetPromotionOverviewAsync(WorkflowId workflowId);
+
+    /// <summary>Reports whether a version could be promoted and which credential scopes that would grant, using the same check promotion enforces.</summary>
+    /// <param name="workflowId">The workflow.</param>
+    /// <param name="versionId">The version, which must belong to <paramref name="workflowId"/>.</param>
+    /// <exception cref="Domain.Exceptions.WorkflowNotFoundException">The workflow is not visible to the tenant.</exception>
+    /// <exception cref="Domain.Exceptions.WorkflowVersionNotFoundException">The version is not part of this workflow.</exception>
+    Task<PromotionCheck> GetPromotionCheckAsync(WorkflowId workflowId, WorkflowVersionId versionId);
 }

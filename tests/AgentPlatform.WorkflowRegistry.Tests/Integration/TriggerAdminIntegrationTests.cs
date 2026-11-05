@@ -194,6 +194,40 @@ public sealed class TriggerAdminIntegrationTests : IAsyncLifetime
         Assert.Equal(0, await read.TriggerFireLog.CountAsync(f => f.TriggerId == disabledWorkflowTrigger.Trigger.TriggerId));
     }
 
+    /// <summary>
+    /// A retried occurrence reuses its Gateway idempotency key, and a different occurrence doesn't. A fresh
+    /// key per attempt is what let a lost response start a second run.
+    /// </summary>
+    [Fact]
+    public void IdempotencyKey_IsStablePerOccurrence_AndWithinTheGatewayLimit()
+    {
+        var trigger = new TriggerId(_workflowId);
+
+        var key = HttpWorkflowRunTrigger.IdempotencyKeyFor(trigger, "delivery-1");
+
+        Assert.Equal(key, HttpWorkflowRunTrigger.IdempotencyKeyFor(trigger, "delivery-1"));
+        Assert.NotEqual(key, HttpWorkflowRunTrigger.IdempotencyKeyFor(trigger, "delivery-2"));
+        Assert.True(HttpWorkflowRunTrigger.IdempotencyKeyFor(trigger, new string('x', 5000)).Length <= 200);
+    }
+
+    /// <summary>The real ledger: a released occurrence can be recorded again, and on the same context too.</summary>
+    [Fact]
+    public async Task FireLedger_ReleasedOccurrence_CanBeRecordedAgain()
+    {
+        await using var db = TestSupport.BuildContext();
+        var service = Service(db);
+        var created = await service.CreateCronAsync(new WorkflowId(_workflowId), "*/5 * * * *");
+        var triggerId = new TriggerId(created.Trigger.TriggerId);
+        var ledger = new IdempotentTriggerFireLedger(db, TimeProvider.System);
+
+        Assert.True(await ledger.TryRecordFireAsync(triggerId, "occurrence"));
+        Assert.False(await ledger.TryRecordFireAsync(triggerId, "occurrence"));
+
+        await ledger.ReleaseFireAsync(triggerId, "occurrence");
+
+        Assert.True(await ledger.TryRecordFireAsync(triggerId, "occurrence"));
+    }
+
     /// <summary>Runs one real scheduler poll with the HTTP call to the Gateway captured.</summary>
     private static async Task RunPollCycleAsync(RecordingHandler handler, DateTimeOffset now)
     {

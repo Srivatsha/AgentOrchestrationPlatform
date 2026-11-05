@@ -137,6 +137,7 @@ export function GraphCanvas({
   /** Start positions of every node moving in the current drag, captured when the drag begins. */
   const dragStartsRef = useRef<ReadonlyMap<string, NodePosition> | null>(null);
 
+  /** Remembers where a node drag began, so multi-selection moves together and the drag can be saved as one layout change. */
   const handleDragStart = (nodeId: string) => {
     const movingIds = selectedNodeIds.has(nodeId) ? Array.from(selectedNodeIds) : [nodeId];
     if (!selectedNodeIds.has(nodeId)) {
@@ -150,6 +151,7 @@ export function GraphCanvas({
     dragStartsRef.current = starts;
   };
 
+  /** Moves a dragged node live, without saving, because a save per pointer move would flood the server. */
   const handlePositionChange = (nodeId: string, position: NodePosition) => {
     const starts = dragStartsRef.current;
     const anchorStart = starts?.get(nodeId);
@@ -160,6 +162,7 @@ export function GraphCanvas({
     onMoveNodes(translatePositions(starts, starts.keys(), position.x - anchorStart.x, position.y - anchorStart.y));
   };
 
+  /** Saves the layout once, when the drag ends. */
   const handleDragEnd = () => {
     dragStartsRef.current = null;
   };
@@ -177,12 +180,14 @@ export function GraphCanvas({
   useEffect(() => {
     if (!gestureActive) return;
 
+    /** Tracks the pointer so the connection being drawn follows it. */
     const onMove = (e: PointerEvent) => {
       const svg = svgRef.current;
       const point = svg ? clientToSvgPoint(svg, e.clientX, e.clientY) : null;
       if (point) setGesture((g) => (g ? { ...g, pointer: point } : g));
       setHoverTargetId(nodeIdAtClientPoint(e.clientX, e.clientY));
     };
+    /** Ends a connection drag, connecting to the node under the pointer if there is one. Null means it was cancelled. */
     const finish = (e: PointerEvent | null) => {
       const { gesture: g, onConnectNodes: connect, onReconnectEdge: reconnect } = latestRef.current;
       const targetId = e ? nodeIdAtClientPoint(e.clientX, e.clientY) : null;
@@ -197,6 +202,7 @@ export function GraphCanvas({
     };
     const onUp = (e: PointerEvent) => finish(e);
     const onCancel = () => finish(null);
+    /** Cancels a connection drag on Escape. */
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') finish(null);
     };
@@ -213,6 +219,7 @@ export function GraphCanvas({
     };
   }, [gestureActive]);
 
+  /** Begins drawing a new connection out of a node. */
   const startConnect = (nodeId: string, e: React.PointerEvent<SVGGElement>) => {
     const svg = e.currentTarget.ownerSVGElement;
     const pointer = svg ? clientToSvgPoint(svg, e.clientX, e.clientY) : null;
@@ -221,6 +228,7 @@ export function GraphCanvas({
     setGesture({ kind: 'connect', fromNodeId: nodeId, pointer });
   };
 
+  /** Begins moving one end of an existing connection to another node. */
   const startReconnect = (edgeId: string, end: 'from' | 'to', e: React.PointerEvent<SVGGElement>) => {
     const edge = graph.edges.find((ed) => ed.edgeId === edgeId);
     const svg = e.currentTarget.ownerSVGElement;
@@ -258,6 +266,7 @@ export function GraphCanvas({
     setMarquee({ start, current: start, startClientX: e.clientX, startClientY: e.clientY, additive: e.shiftKey || e.ctrlKey || e.metaKey, moved: false });
   };
 
+  /** Grows the marquee selection rectangle with the pointer. */
   const handleBackgroundPointerMove = (e: React.PointerEvent<SVGRectElement>) => {
     if (!marquee) return;
     const svg = e.currentTarget.ownerSVGElement;
@@ -267,6 +276,7 @@ export function GraphCanvas({
     setMarquee({ ...marquee, current, moved });
   };
 
+  /** Finishes a marquee selection, or treats a plain click on empty canvas as clearing the selection. */
   const handleBackgroundPointerUp = (e: React.PointerEvent<SVGRectElement>) => {
     const m = marquee;
     setMarquee(null);

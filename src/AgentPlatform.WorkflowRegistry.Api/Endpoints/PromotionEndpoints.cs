@@ -74,6 +74,13 @@ public static class PromotionEndpoints
         {
             return MakerCheckerProblem(ex);
         }
+        catch (WorkflowVersionNotPromotableException ex)
+        {
+            return Results.Problem(
+                title: ex.Message,
+                statusCode: StatusCodes.Status422UnprocessableEntity,
+                extensions: new Dictionary<string, object?> { ["code"] = "NOT_PROMOTABLE", ["issues"] = ex.Issues });
+        }
     }
 
     /// <summary>

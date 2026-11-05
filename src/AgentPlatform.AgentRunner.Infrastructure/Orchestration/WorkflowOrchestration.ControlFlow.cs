@@ -65,9 +65,12 @@
 //   project (see ISubWorkflowVersionResolver), and a run has a limit on calls (MaxWorkflowCallsPerRun).
 //   Child failure = node failure (route with OnFailure); output = the child's output.
 //
-// RUN-WIDE BUDGET: per-level limits multiply (fork branches x for-each items x calls), so a run also
-//   has a total node limit (MaxNodesPerRun). Over it, each further node fails at once, so failure
-//   routes still run and the walk ends. Counters are orchestrator state, so replay reproduces them.
+// RUN-WIDE BUDGET: per-level limits multiply (fork branches x for-each items x calls), so each
+//   orchestration has a total node limit: MaxNodesPerRun at the top level, MaxNodesPerSubWorkflow in a
+//   child. Children count separately, so the most one started run can execute is
+//   MaxNodesPerRun + MaxWorkflowCallsPerRun x MaxNodesPerSubWorkflow. Over its limit, each further node
+//   fails at once, so failure routes still run and the walk ends. Counters are orchestrator state, so
+//   replay reproduces them.
 //
 // RETRY / TIMEOUT: honoured for every ordinary action node (toolkit.http, harness.turn, notify.webhook, ...; not decision/terminal/approval). Retries use a
 //   durable timer with exponential backoff (BackoffSeconds * 2^(n-1), capped); a Validation-category
@@ -107,8 +110,11 @@ public sealed partial class WorkflowOrchestration
     /// <summary>Most inline steps one run reports. A for-each around a transform could otherwise grow the recorded output by thousands of rows.</summary>
     public const int MaxInlineSteps = 200;
 
-    /// <summary>Most nodes one run may execute, across every branch, iteration and loop-back.</summary>
+    /// <summary>Most nodes a top-level run may execute itself, across every branch, iteration and loop-back.</summary>
     public const int MaxNodesPerRun = 10_000;
+
+    /// <summary>Most nodes one sub-workflow may execute. Lower than a run's, because a run may start many of them.</summary>
+    public const int MaxNodesPerSubWorkflow = 1_000;
 
     /// <summary>Most sub-workflows one run may start. Each is a separate orchestration on the shared worker.</summary>
     public const int MaxWorkflowCallsPerRun = 100;
@@ -248,8 +254,9 @@ public sealed partial class WorkflowOrchestration
             run.VisitCounts[node.NodeId] = run.VisitCounts.TryGetValue(node.NodeId, out var priorVisits) ? priorVisits + 1 : 1;
             var startedAt = run.Context.CurrentUtcDateTime;
 
-            var handled = ++run.NodesExecuted > MaxNodesPerRun
-                ? new NodeStepResult(NodeResult.Failed(node.NodeId, NodeErrorCategory.Validation, $"This run reached the node limit of {MaxNodesPerRun} executions, so node '{node.NodeId}' did not run."))
+            var nodeLimit = run.Depth > 0 ? MaxNodesPerSubWorkflow : MaxNodesPerRun;
+            var handled = ++run.NodesExecuted > nodeLimit
+                ? new NodeStepResult(NodeResult.Failed(node.NodeId, NodeErrorCategory.Validation, $"This run reached the node limit of {nodeLimit} executions, so node '{node.NodeId}' did not run."))
                 : node.NodeType switch
             {
                 ControlNodeTypes.Wait => await ExecuteWaitAsync(run, node, previousOutputPayloadJson).ConfigureAwait(true),
@@ -523,6 +530,13 @@ public sealed partial class WorkflowOrchestration
     // ------------------------------------------------------------------ fork / join
 
     /// <summary>Walks every branch concurrently up to their shared join, then applies the wait-all-then-fail policy in this file's header. Siblings of a failed branch still finish because activities cannot be cancelled.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Parse the branches: the fork's Always and OnSuccess edges. Its OnFailure edge is the fork-level failure route, not a branch.
+    /// 2. Walk every branch concurrently with Task.WhenAll, each stopping before it would execute a join.
+    /// 3. After all settle, decide: every branch reaching one shared join continues from that join with the combined output; no join at all succeeds only if every branch ended well.
+    /// 4. Otherwise the fork fails, naming every failed branch, and routes along its OnFailure edge if it has one.
+    /// </remarks>
     private async Task<NodeStepResult> ExecuteForkAsync(RunScope run, GraphNode fork, string? previousOutputPayloadJson, WalkStops stops, IterationBudget budget)
     {
         var branchEdges = run.Graph.GetOutgoingEdges(fork.NodeId).Where(e => e.ConditionType != EdgeConditionType.OnFailure).ToList();
@@ -677,6 +691,13 @@ public sealed partial class WorkflowOrchestration
     // ------------------------------------------------------------------ for-each
 
     /// <summary>Runs the body once per item, in order, stopping at the first failed iteration. A collection over the limit fails the node rather than being truncated, because silently skipping items would look like success.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the collection from the run input or the previous output, and fail the node if it is over the limit.
+    /// 2. For each item in order, walk the body from the for-each's OnSuccess edge until it returns to this node, exposing item, index and count to bindings.
+    /// 3. Stop at the first iteration whose body ends in an unhandled failure, and fail the node.
+    /// 4. Otherwise output every iteration's last output, and continue along the Always edge.
+    /// </remarks>
     private async Task<NodeStepResult> ExecuteForEachAsync(RunScope run, GraphNode node, string? previousOutputPayloadJson, WalkStops stops, IterationBudget budget)
     {
         ForEachNodeOptions options;
@@ -769,6 +790,13 @@ public sealed partial class WorkflowOrchestration
     // ------------------------------------------------------------------ sub-workflow
 
     /// <summary>Starts the target's promoted version as a child orchestration and waits for it. See this file's header (SUB-WORKFLOW) for the limits on what a child may do and why.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Refuse a bad target id, a call to itself, too much nesting, an unidentifiable caller, or a run over its call limit, all before any work starts.
+    /// 2. Resolve the target's promoted version in an activity, so the choice is recorded and replay cannot pick a different one.
+    /// 3. Start the child orchestration, which refuses itself up front if it holds a node outside the allow-list.
+    /// 4. Map the child's result onto this node: a crash or unsuccessful end fails it, and its output becomes this node's output.
+    /// </remarks>
     private async Task<NodeStepResult> ExecuteSubWorkflowAsync(RunScope run, GraphNode node, string? previousOutputPayloadJson)
     {
         NodeStepResult Fail(NodeErrorCategory category, string message, string? payload = null) =>

@@ -44,6 +44,16 @@ public sealed class FakeRunQuotaGuard : IRunQuotaGuard
     /// <summary>The tenant the most recent call was made with, for assertions.</summary>
     public TenantId? LastTenantId { get; private set; }
 
+    /// <summary>How many calls asked for a reconcile, for asserting it happens before the gate.</summary>
+    public int ReconcileCalls { get; private set; }
+
+    /// <summary>Records the call.</summary>
+    public Task ReconcileIfAtCapacityAsync(TenantId tenantId, CancellationToken cancellationToken = default)
+    {
+        ReconcileCalls++;
+        return Task.CompletedTask;
+    }
+
     /// <summary>Records the call and either succeeds or throws the scripted exception.</summary>
     public Task EnsureCapacityAsync(TenantId tenantId, CancellationToken cancellationToken = default)
     {
@@ -60,8 +70,15 @@ public sealed class FakeRunQuotaGuard : IRunQuotaGuard
 /// <summary>Fake <see cref="IRunStartGate"/> - just runs the critical section.</summary>
 public sealed class FakeRunStartGate : IRunStartGate
 {
+    /// <summary>Called on entering the gate, so a test can observe what already happened by then.</summary>
+    public Action? OnEnter { get; set; }
+
     /// <summary>Runs <paramref name="critical"/> directly.</summary>
-    public Task RunExclusiveAsync(TenantId tenantId, Func<Task> critical, CancellationToken cancellationToken = default) => critical();
+    public Task RunExclusiveAsync(TenantId tenantId, Func<Task> critical, CancellationToken cancellationToken = default)
+    {
+        OnEnter?.Invoke();
+        return critical();
+    }
 }
 
 /// <summary>Fake <see cref="IWorkflowRunRepository"/> - an in-memory store, inspectable by tests.</summary>

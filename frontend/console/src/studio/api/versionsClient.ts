@@ -62,6 +62,12 @@ export interface PromotionOverview {
   history: PromotionHistoryEntry[];
 }
 
+/** Whether one version could be promoted, and what promoting it would grant. Promotion enforces the same check. */
+export interface PromotionCheck {
+  issues: { code: string; message: string; nodeId: string | null }[];
+  credentialScopes: { targetType: string; scopeName: string }[];
+}
+
 /** Wire shape of a version-with-graph response. */
 interface VersionDetailJson {
   version: VersionSummary;
@@ -80,6 +86,8 @@ export interface IVersionsClient {
   restoreVersion(workflowId: string, versionId: string): Promise<VersionDetail>;
   /** Reads the live version and review rule per environment, and recent promotion history. */
   getPromotionOverview(workflowId: string): Promise<PromotionOverview>;
+  /** Reads what blocks promoting a version, and the credential scopes promoting it would grant. */
+  getPromotionCheck(workflowId: string, versionId: string): Promise<PromotionCheck>;
 }
 
 /** Converts the wire shape to Studio's model. */
@@ -122,5 +130,12 @@ export class HttpVersionsClient implements IVersionsClient {
   /** @inheritdoc */
   getPromotionOverview(workflowId: string): Promise<PromotionOverview> {
     return apiFetch<PromotionOverview>(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/promotions`);
+  }
+
+  /** @inheritdoc */
+  getPromotionCheck(workflowId: string, versionId: string): Promise<PromotionCheck> {
+    return apiFetch<PromotionCheck>(
+      `${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/versions/${encodeURIComponent(versionId)}/promotion-check`,
+    );
   }
 }

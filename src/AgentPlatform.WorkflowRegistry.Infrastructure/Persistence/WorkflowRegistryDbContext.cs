@@ -67,6 +67,9 @@ public sealed class WorkflowRegistryDbContext : DbContext, IHasTenantContextAcce
     /// <summary><c>registry.Triggers</c>.</summary>
     public DbSet<TriggerRecord> Triggers => Set<TriggerRecord>();
 
+    /// <summary><c>registry.AllowedCredentialScopes</c>.</summary>
+    public DbSet<AllowedCredentialScopeRecord> AllowedCredentialScopes => Set<AllowedCredentialScopeRecord>();
+
     /// <summary><c>registry.TriggerFireLog</c>.</summary>
     public DbSet<TriggerFireLogRecord> TriggerFireLog => Set<TriggerFireLogRecord>();
 
@@ -112,6 +115,7 @@ public sealed class WorkflowRegistryDbContext : DbContext, IHasTenantContextAcce
         modelBuilder.ApplyConfiguration(new WorkflowPromotionRecordConfiguration());
         modelBuilder.ApplyConfiguration(new PromotionHistoryRecordConfiguration());
         modelBuilder.ApplyConfiguration(new CredentialScopeDeclarationRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new AllowedCredentialScopeRecordConfiguration());
         modelBuilder.ApplyConfiguration(new TriggerRecordConfiguration());
         modelBuilder.ApplyConfiguration(new TriggerFireLogRecordConfiguration());
         modelBuilder.ApplyConfiguration(new TenantPromotionPolicyRecordConfiguration());

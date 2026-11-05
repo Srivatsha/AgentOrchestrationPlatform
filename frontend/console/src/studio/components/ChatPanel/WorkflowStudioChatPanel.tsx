@@ -204,6 +204,7 @@ export function WorkflowStudioChatPanel({
     }
   }
 
+  /** Sends what the author typed as a new turn. */
   function handleSend(): void {
     const content = draft;
     if (!content.trim() || isSending) return;
@@ -218,6 +219,7 @@ export function WorkflowStudioChatPanel({
     );
   }
 
+  /** Ticks or unticks one proposed change in an AI preview, so the author can apply only some of them. */
   function toggleChange(messageIndex: number, changeIndex: number): void {
     const proposal = messages[messageIndex]?.proposal;
     if (!proposal || proposal.status !== 'pending') return;

@@ -16,6 +16,7 @@ import { QueuesPage } from './pages/QueuesPage';
 import { AssetsPage } from './pages/AssetsPage';
 import { PersonasPage } from './pages/PersonasPage';
 import { WorkflowStudioPage } from './studio/pages/WorkflowStudioPage';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { RouteGuard } from './auth/RouteGuard';
 import { TenantProvider } from './auth/TenantContext';
 import { SelectedProjectProvider } from './projects/ProjectContext';
@@ -126,7 +127,9 @@ export const router = createBrowserRouter([
         path: 'workflow-studio',
         element: (
           <RouteGuard roles={ANY_AUTHENTICATED_ROLE}>
-            <WorkflowStudioPage />
+            <ErrorBoundary title="Workflow Studio">
+              <WorkflowStudioPage />
+            </ErrorBoundary>
           </RouteGuard>
         ),
       },

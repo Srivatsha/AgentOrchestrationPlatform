@@ -89,7 +89,7 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
         var store = new EfWorkflowDefinitionStore(context, new DefaultGraphStructuralValidator(), TimeProvider.System);
         var graph = new WorkflowGraphDocument(
             "start",
-            new[] { new GraphNode("start", "noop", null, new Dictionary<string, string> { ["tag"] = discriminant }) },
+            new[] { new GraphNode("start", "terminal", null, new Dictionary<string, string> { ["tag"] = discriminant }) },
             Array.Empty<GraphEdge>());
         return await store.SaveDraftAsync(new WorkflowId(_workflowId), graph, new UserId(authorId));
     }
@@ -180,6 +180,139 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
         Assert.False(await new EfPromotionPolicyProvider(context).IsMakerCheckerRequiredAsync(tenant, "Prod"));
 
         await transaction.RollbackAsync();
+    }
+
+    /// <summary>Saves a graph and returns its version, for the promotion-check tests below.</summary>
+    private async Task<WorkflowVersionId> SaveGraphAsync(WorkflowRegistryDbContext context, WorkflowGraphDocument graph) =>
+        await new EfWorkflowDefinitionStore(context, new DefaultGraphStructuralValidator(), TimeProvider.System)
+            .SaveDraftAsync(new WorkflowId(_workflowId), graph, new UserId(TestSupport.DevUserId));
+
+    /// <summary>
+    /// Promotion refuses a graph Studio would call invalid, because autosave stores those and the
+    /// endpoint can be called directly. A refused promotion changes nothing, and the error names every
+    /// problem so one pass can fix them all.
+    /// </summary>
+    [Fact]
+    public async Task PromoteAsync_RefusesAnInvalidGraph_NamingEveryProblem_AndWritesNothing()
+    {
+        await using var context = TestSupport.BuildContext();
+        var versionId = await SaveGraphAsync(context, new WorkflowGraphDocument(
+            "http",
+            new[]
+            {
+                new GraphNode("http", "toolkit.http", "Fetch rate", new Dictionary<string, string>()),
+                new GraphNode("odd", "a.node.type.added.later", null, new Dictionary<string, string>()),
+            },
+            new[] { new GraphEdge("e1", "http", "odd", AgentPlatform.WorkflowRegistry.Domain.Enums.EdgeConditionType.Always) }));
+
+        var refused = await Assert.ThrowsAsync<WorkflowVersionNotPromotableException>(() =>
+            BuildService(context).PromoteAsync(versionId, EnvironmentName.Dev, new UserId(_secondUserId)));
+
+        Assert.Equal(new[] { "MISSING_REQUIRED_PROPERTY", "NO_TERMINAL_NODE", "UNKNOWN_NODE_TYPE" }, refused.Issues.Select(i => i.Code).OrderBy(c => c, StringComparer.Ordinal));
+        Assert.Contains("'Fetch rate' is missing 'Url'", refused.Message);
+        Assert.False(await context.WorkflowPromotions.AnyAsync(p => p.WorkflowId == _workflowId));
+    }
+
+    /// <summary>A loop with no way out is refused; an escape edge, a for-each, or a MaxIterations cap each make it acceptable.</summary>
+    [Theory]
+    [InlineData(false, null, "transform.set", true)]
+    [InlineData(true, null, "transform.set", false)]
+    [InlineData(false, "3", "transform.set", false)]
+    [InlineData(false, "0", "transform.set", true)]
+    [InlineData(false, null, "loop.foreach", false)]
+    public async Task PromoteAsync_ChecksThatEveryLoopHasAWayOut(bool escapeEdge, string? maxIterations, string loopNodeType, bool refused)
+    {
+        var properties = new Dictionary<string, string> { ["Fields"] = "a = 1" };
+        if (maxIterations is not null)
+        {
+            properties["MaxIterations"] = maxIterations;
+        }
+
+        var condition = escapeEdge ? AgentPlatform.WorkflowRegistry.Domain.Enums.EdgeConditionType.OnFailure : AgentPlatform.WorkflowRegistry.Domain.Enums.EdgeConditionType.Always;
+        await using var context = TestSupport.BuildContext();
+        var versionId = await SaveGraphAsync(context, new WorkflowGraphDocument(
+            "a",
+            new[]
+            {
+                new GraphNode("a", loopNodeType, null, properties),
+                new GraphNode("b", "transform.set", null, new Dictionary<string, string> { ["Fields"] = "b = 1" }),
+                new GraphNode("end", "terminal", null, new Dictionary<string, string>()),
+            },
+            new[]
+            {
+                new GraphEdge("e1", "a", "b", AgentPlatform.WorkflowRegistry.Domain.Enums.EdgeConditionType.Always),
+                new GraphEdge("e2", "b", "a", AgentPlatform.WorkflowRegistry.Domain.Enums.EdgeConditionType.Always),
+                new GraphEdge("e3", "b", "end", condition),
+            }));
+        var service = BuildService(context);
+
+        if (refused)
+        {
+            var thrown = await Assert.ThrowsAsync<WorkflowVersionNotPromotableException>(() => service.PromoteAsync(versionId, EnvironmentName.Dev, new UserId(_secondUserId)));
+            Assert.Equal("CYCLE_NO_EXIT", Assert.Single(thrown.Issues).Code);
+        }
+        else
+        {
+            await service.PromoteAsync(versionId, EnvironmentName.Dev, new UserId(_secondUserId));
+        }
+    }
+
+    /// <summary>
+    /// Typing a scope name doesn't grant it: a scope must be on the database's allowed list. Without this,
+    /// promotion would declare whatever an author asked for, and the Broker would then authorize it.
+    /// </summary>
+    [Fact]
+    public async Task PromoteAsync_RefusesACredentialScopeNotOnTheAllowedList()
+    {
+        await using var context = TestSupport.BuildContext();
+        var versionId = await SaveGraphAsync(context, new WorkflowGraphDocument(
+            "http",
+            new[]
+            {
+                new GraphNode("http", "toolkit.http", null, new Dictionary<string, string> { ["Url"] = "https://a.test", ["ScopeName"] = "admin" }),
+                new GraphNode("end", "terminal", null, new Dictionary<string, string>()),
+            },
+            new[] { new GraphEdge("e1", "http", "end", AgentPlatform.WorkflowRegistry.Domain.Enums.EdgeConditionType.Always) }));
+
+        var refused = await Assert.ThrowsAsync<WorkflowVersionNotPromotableException>(() =>
+            BuildService(context).PromoteAsync(versionId, EnvironmentName.Dev, new UserId(_secondUserId)));
+
+        Assert.Equal("SCOPE_NOT_ALLOWED", Assert.Single(refused.Issues).Code);
+        Assert.False(await context.CredentialScopeDeclarations.AnyAsync(d => d.WorkflowVersionId == versionId.Value));
+    }
+
+    /// <summary>
+    /// Rollback must stay available in an emergency, even to a version today's rules would refuse:
+    /// it returns to what was already running. The history is seeded directly, because promotion
+    /// itself would refuse this version.
+    /// </summary>
+    [Fact]
+    public async Task RollbackAsync_IsNotBlockedByThePromotionCheck()
+    {
+        await using var context = TestSupport.BuildContext();
+        var retired = await SaveGraphAsync(context, new WorkflowGraphDocument(
+            "old",
+            new[] { new GraphNode("old", "a.retired.node.type", null, new Dictionary<string, string>()) },
+            Array.Empty<GraphEdge>()));
+        var current = await SaveDraftAsync(context, "v2", TestSupport.DevUserId);
+        context.WorkflowPromotions.Add(new WorkflowPromotionRecord { WorkflowId = _workflowId, Environment = "Dev", PromotedVersionId = current.Value, PromotedAt = DateTime.UtcNow });
+        context.PromotionHistory.Add(new PromotionHistoryRecord
+        {
+            PromotionHistoryId = Guid.NewGuid(),
+            WorkflowId = _workflowId,
+            Environment = "Dev",
+            FromVersionId = retired.Value,
+            ToVersionId = current.Value,
+            PerformedBy = _secondUserId,
+            Action = "Promote",
+            PerformedAt = DateTime.UtcNow,
+        });
+        await context.SaveChangesAsync();
+
+        await BuildService(context).RollbackAsync(new WorkflowId(_workflowId), EnvironmentName.Dev, new UserId(_secondUserId));
+
+        var promotion = await context.WorkflowPromotions.SingleAsync(p => p.WorkflowId == _workflowId && p.Environment == "Dev");
+        Assert.Equal(retired.Value, promotion.PromotedVersionId);
     }
 
     /// <summary>Rolling Dev back to your own version doesn't need a colleague either.</summary>
@@ -386,7 +519,18 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
             });
         var versionId = await store.SaveDraftAsync(new WorkflowId(_workflowId), graph, new UserId(TestSupport.DevUserId));
 
-        await BuildService(context).PromoteAsync(versionId, EnvironmentName.Dev, new UserId(_secondUserId));
+        // Mainframe/read isn't seeded, so allow it for this test only.
+        const string allowRow = "INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES ('Mainframe', 'read');";
+        const string removeRow = "DELETE FROM registry.AllowedCredentialScopes WHERE TargetType = 'Mainframe' AND ScopeName = 'read';";
+        await context.Database.ExecuteSqlRawAsync(allowRow);
+        try
+        {
+            await BuildService(context).PromoteAsync(versionId, EnvironmentName.Dev, new UserId(_secondUserId));
+        }
+        finally
+        {
+            await context.Database.ExecuteSqlRawAsync(removeRow);
+        }
 
         await using var check = TestSupport.BuildContext();
         var declared = await check.CredentialScopeDeclarations

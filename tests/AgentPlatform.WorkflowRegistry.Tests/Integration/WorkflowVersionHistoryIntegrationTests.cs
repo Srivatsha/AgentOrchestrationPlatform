@@ -68,7 +68,7 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
     /// <summary>A minimal graph whose tag makes each version's content distinct.</summary>
     private static WorkflowGraphDocument Graph(string tag) => new(
         "start",
-        new[] { new GraphNode("start", "noop", null, new Dictionary<string, string> { ["tag"] = tag }) },
+        new[] { new GraphNode("start", "terminal", null, new Dictionary<string, string> { ["tag"] = tag }) },
         Array.Empty<GraphEdge>());
 
     /// <summary>Builds the store under test.</summary>

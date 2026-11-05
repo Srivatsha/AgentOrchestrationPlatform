@@ -62,3 +62,13 @@ public sealed record PromotionHistoryItem(
 public sealed record PromotionOverview(
     IReadOnlyList<EnvironmentPromotionState> Environments,
     IReadOnlyList<PromotionHistoryItem> History);
+
+/// <summary>A credential scope a version would be granted when promoted.</summary>
+/// <param name="TargetType">The connector, for example <c>HttpApi</c>.</param>
+/// <param name="ScopeName">The scope, for example <c>invoke</c>.</param>
+public sealed record CredentialScopeUse(string TargetType, string ScopeName);
+
+/// <summary>Whether a version could be promoted, and what an approver should know before doing it.</summary>
+/// <param name="Issues">Problems that block promotion; empty if there are none.</param>
+/// <param name="CredentialScopes">The credential scopes promoting it would grant.</param>
+public sealed record PromotionCheck(IReadOnlyList<AgentPlatform.WorkflowRegistry.Domain.Entities.PromotionIssue> Issues, IReadOnlyList<CredentialScopeUse> CredentialScopes);

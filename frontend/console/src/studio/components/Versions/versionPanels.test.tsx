@@ -10,7 +10,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { IPromotionClient, PromotionResult } from '../../api/promotionClient';
-import type { EnvironmentName, IVersionsClient, PromotionOverview, VersionDetail, VersionSummary } from '../../api/versionsClient';
+import type { EnvironmentName, IVersionsClient, PromotionCheck, PromotionOverview, VersionDetail, VersionSummary } from '../../api/versionsClient';
 import type { WorkflowGraph } from '../../domain/types';
 import { StudioToolbar, type StudioToolbarProps } from '../Toolbar/StudioToolbar';
 import { ConflictBanner } from './ConflictBanner';
@@ -39,13 +39,14 @@ const v = (n: number, over: Partial<VersionSummary> = {}): VersionSummary => ({
   ...over,
 });
 
-function fakeVersions(versions: VersionSummary[], overview?: PromotionOverview): IVersionsClient & { restoreVersion: ReturnType<typeof vi.fn> } {
+function fakeVersions(versions: VersionSummary[], overview?: PromotionOverview, check: PromotionCheck = { issues: [], credentialScopes: [] }): IVersionsClient & { restoreVersion: ReturnType<typeof vi.fn> } {
   const graphs: Record<string, WorkflowGraph> = { 'v-1': graphA, 'v-2': graphB };
   return {
     listVersions: async () => versions,
     getVersion: async (_w, id): Promise<VersionDetail> => ({ version: versions.find((x) => x.versionId === id)!, graph: graphs[id] ?? graphA }),
     getHead: async () => null,
     restoreVersion: vi.fn(async (): Promise<VersionDetail> => ({ version: v(3, { isHead: true }), graph: graphA })),
+    getPromotionCheck: async () => check,
     getPromotionOverview: async () =>
       overview ?? {
         environments: [
@@ -112,13 +113,13 @@ describe('VersionHistoryPanel', () => {
 describe('PromotionPanel', () => {
   const versions = [v(2, { isHead: true }), v(1)];
 
-  function setup(promotion: Partial<IPromotionClient>, currentUserId = 'user-9', overview?: PromotionOverview) {
+  function setup(promotion: Partial<IPromotionClient>, currentUserId = 'user-9', overview?: PromotionOverview, check?: PromotionCheck) {
     const promotionClient: IPromotionClient = {
       promote: vi.fn(async (): Promise<PromotionResult> => ({ kind: 'done' })),
       rollback: vi.fn(async (): Promise<PromotionResult> => ({ kind: 'done' })),
       ...promotion,
     };
-    render(<PromotionPanel versionsClient={fakeVersions(versions, overview)} promotionClient={promotionClient} workflowId="wf" currentUserId={currentUserId} preselectedVersionId={null} refreshKey={null} />);
+    render(<PromotionPanel versionsClient={fakeVersions(versions, overview, check)} promotionClient={promotionClient} workflowId="wf" currentUserId={currentUserId} preselectedVersionId={null} refreshKey={null} />);
     return promotionClient;
   }
 
@@ -132,6 +133,24 @@ describe('PromotionPanel', () => {
     const note = screen.getByTestId('maker-checker-note').textContent;
     expect(note).toContain('Staging or Prod');
     expect(note).not.toContain('Dev');
+  });
+
+  it('shows the credentials a version would be granted, and what blocks promoting it', async () => {
+    setup({}, 'user-9', undefined, {
+      credentialScopes: [{ targetType: 'HttpApi', scopeName: 'invoke' }],
+      issues: [{ code: 'CYCLE_NO_EXIT', message: 'The loop through a, b has no way out.', nodeId: 'a' }],
+    });
+    const check = await screen.findByTestId('promotion-check');
+    expect(check.textContent).toContain('HttpApi / invoke');
+    expect(screen.getByTestId('promotion-blockers').textContent).toContain('The loop through a, b has no way out.');
+    // Still clickable: the panel never predicts the server's answer by disabling the action.
+    expect((screen.getByText('Promote v2 to Dev') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('says plainly when a version needs no credentials, and shows no blockers when there are none', async () => {
+    setup({});
+    expect((await screen.findByTestId('promotion-check')).textContent).toContain('granted: none');
+    expect(screen.queryByTestId('promotion-blockers')).toBeNull();
   });
 
   it('requires a second click, then promotes the selected (latest) version', async () => {

@@ -173,6 +173,12 @@ public sealed class BindingTemplate
     }
 
     /// <summary>Parses the text between the braces into a reference. Hand-written rather than regex so each rejection can say exactly what was wrong and where, because bindings are references and never expressions.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the root word, which decides the shape: input, nodes.&lt;id&gt;.output, assets.&lt;name&gt;, or item, index, count.
+    /// 2. Read the remaining path of names and [n] indexes, up to the depth limit.
+    /// 3. Reject anything else with its position, because a binding is a reference, never an expression.
+    /// </remarks>
     private static bool TryParseReference(string inner, out BindingReference reference, out string error)
     {
         reference = null!;

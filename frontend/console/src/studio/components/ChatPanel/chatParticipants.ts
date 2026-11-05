@@ -13,6 +13,7 @@ let names: Readonly<Record<string, string>> = {};
 let loadPromise: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
+/** Registers a listener for changes to the shared name cache, in the form useSyncExternalStore expects. */
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);

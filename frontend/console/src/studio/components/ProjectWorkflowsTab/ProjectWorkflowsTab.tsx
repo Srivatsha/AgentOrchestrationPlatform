@@ -22,6 +22,7 @@ import { DeleteWorkflowDialog } from '../DeleteWorkflow/DeleteWorkflowDialog';
 
 const client = new HttpWorkflowDefinitionClient();
 
+/** Formats a timestamp in the viewer's locale. */
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleString();
 }
@@ -50,6 +51,7 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
 
   const [deleteTarget, setDeleteTarget] = useState<WorkflowDefinitionSummary | null>(null);
 
+  /** Creates the workflow and opens it in Studio, showing a name conflict plainly. */
   async function handleCreate() {
     setFormError(null);
     setSubmitting(true);
@@ -80,6 +82,7 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
     setEditFormError(null);
   }
 
+  /** Saves the new name and description, showing a name conflict plainly. */
   async function handleEditSave() {
     if (!editTarget) return;
     setEditFormError(null);
