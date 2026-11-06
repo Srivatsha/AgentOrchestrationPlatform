@@ -288,21 +288,22 @@ public sealed class CancellationDtfTests : IClassFixture<CancellationHostFixture
     public async Task Cancel_Parent_StopsTheChildSubWorkflow_AndOnlyTheParentCleansUp()
     {
         var childWorkflowId = Guid.NewGuid();
-        var (_, _, _) = await SeedAsync("c1",
-            new[] { N("c1", "test.slow", ("SleepSeconds", "4")), N("c2", "test.echo"), N("cend", "terminal") },
-            new[] { E("c1", "c2"), E("c2", "cend") },
+        var (_, _, _) = await SeedAsync("childSlow",
+            new[] { N("childSlow", "test.slow", ("SleepSeconds", "4")), N("childAfter", "test.echo"), N("cend", "terminal") },
+            new[] { E("childSlow", "childAfter"), E("childAfter", "cend") },
             childWorkflowId);
         var (runId, _, ver) = await SeedAsync("call",
             new[] { N("call", "workflow.call", ("TargetWorkflowId", childWorkflowId.ToString())), N("after", "test.echo"), N("end", "terminal") },
             new[] { E("call", "after"), E("after", "end") });
 
         await _fx.Host.StartAsync(runId, ver, "{}");
-        await WaitUntilAsync(() => Ran(runId, "c1"), "the child's first node");
+        // The child runs under its own run identity, so look for its node by name (unique to this test).
+        await WaitUntilAsync(() => _fx.Log.For("childSlow").Count > 0, "the child's first node");
         await _fx.Host.RaiseCancelAsync(runId);
         var outcome = await _fx.Host.WaitAsync(runId, RunTimeout);
 
         Assert.True(outcome.Output!.Cancelled);
-        Assert.False(Ran(runId, "c2"));
+        Assert.Empty(_fx.Log.For("childAfter"));
         Assert.False(Ran(runId, "after"));
         Assert.Single(_fx.Approvals.Cleaned.Where(r => r == runId));
     }
