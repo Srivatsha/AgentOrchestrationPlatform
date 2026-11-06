@@ -36,6 +36,7 @@ public sealed class RunOperationsPermissionTests : IClassFixture<AuthAndHealthIn
         string[] readers = { PlatformRoles.Operator, PlatformRoles.Viewer, PlatformRoles.Approver, PlatformRoles.Admin };
         yield return new object[] { "GET", "/api/v1/runs?status=Cancelled", readers, Array.Empty<string>() };
         yield return new object[] { "GET", "/api/v1/runs/PLACEHOLDER", readers, Array.Empty<string>() };
+        yield return new object[] { "GET", "/api/v1/runs/PLACEHOLDER/timeline", readers, Array.Empty<string>() };
         yield return new object[] { "POST", "/api/v1/runs/PLACEHOLDER/cancel", new[] { PlatformRoles.Operator, PlatformRoles.Admin }, new[] { PlatformRoles.Viewer, PlatformRoles.Approver } };
         yield return new object[] { "POST", "/api/v1/runs/PLACEHOLDER/rerun", new[] { PlatformRoles.Operator, PlatformRoles.Admin }, new[] { PlatformRoles.Viewer, PlatformRoles.Approver } };
         yield return new object[] { "GET", "/api/v1/approvals", new[] { PlatformRoles.Approver, PlatformRoles.Admin }, new[] { PlatformRoles.Viewer, PlatformRoles.Operator } };
