@@ -47,6 +47,20 @@ using Microsoft.Extensions.Logging;
 public sealed class ApprovalsHitlTestHost : IAsyncDisposable
 {
     private WebApplication? _app;
+    private int _cancelForRunHeld;
+    private int _cancelForRunServed;
+
+    /// <summary>
+    /// When true, the FIRST <c>cancel-for-run</c> request is held open (never answered, never executed) until its caller
+    /// disconnects - used to kill the Worker while its cleanup activity is mid-call. Later requests go through normally.
+    /// </summary>
+    public bool HoldFirstCancelForRun { get; set; }
+
+    /// <summary>Completed when the first <c>cancel-for-run</c> request reaches this host (i.e. the cleanup activity has started).</summary>
+    public TaskCompletionSource CancelForRunArrived { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>How many <c>cancel-for-run</c> requests were actually executed and answered successfully.</summary>
+    public int CancelForRunServed => Volatile.Read(ref _cancelForRunServed);
 
     /// <summary>The base address this test run's Worker process (or direct HttpClient) should point <c>ApprovalsHitlBaseAddress</c> at.</summary>
     public string BaseAddress { get; }
@@ -126,6 +140,36 @@ public sealed class ApprovalsHitlTestHost : IAsyncDisposable
 
         // The real Approvals auth pipeline (user + service JWT validation, then tenant resolution, then
         // authorization), in the same order as the Api's own Program.cs - no injected principal.
+        app.Use(async (context, next) =>
+        {
+            if (!context.Request.Path.Value!.EndsWith("/cancel-for-run", StringComparison.Ordinal))
+            {
+                await next(context).ConfigureAwait(false);
+                return;
+            }
+
+            host.CancelForRunArrived.TrySetResult();
+            if (host.HoldFirstCancelForRun && Interlocked.Increment(ref host._cancelForRunHeld) == 1)
+            {
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, context.RequestAborted).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // The caller (the killed Worker) went away; the held request is dropped unexecuted.
+                }
+
+                return;
+            }
+
+            await next(context).ConfigureAwait(false);
+            if (context.Response.StatusCode is >= 200 and < 300)
+            {
+                Interlocked.Increment(ref host._cancelForRunServed);
+            }
+        });
+
         app.UseAuthentication();
         app.UseTenantResolution();
         app.UseAuthorization();
