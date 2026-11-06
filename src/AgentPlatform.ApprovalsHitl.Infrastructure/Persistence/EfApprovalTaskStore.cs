@@ -135,6 +135,19 @@ public sealed class EfApprovalTaskStore : IApprovalTaskStore
     /// One conditional UPDATE: only rows still Pending change, and the RunHistory join (tenant
     /// filtered by the ambient tenant) means another tenant's run id matches nothing.
     /// </remarks>
+    public async Task<ApprovalTask?> FindPendingForNodeAsync(RunId runId, string nodeId)
+    {
+        var pending = ApprovalTaskStatus.Pending.ToCode();
+        var record = await _db.ApprovalTasks
+            .Where(t => t.RunId == runId.Value && t.NodeId == nodeId && t.Status == pending
+                     && _db.RunHistory.Any(rh => rh.RunId == t.RunId))
+            .OrderBy(t => t.CreatedAt)
+            .FirstOrDefaultAsync()
+            .ConfigureAwait(false);
+        return record is null ? null : ToDomain(record);
+    }
+
+    /// <inheritdoc />
     public async Task<int> CancelPendingForRunAsync(RunId runId, DateTimeOffset cancelledAt)
     {
         return await _db.ApprovalTasks

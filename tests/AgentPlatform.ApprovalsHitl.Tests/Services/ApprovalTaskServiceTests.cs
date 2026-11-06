@@ -80,6 +80,32 @@ public sealed class ApprovalTaskServiceTests
         Assert.Equal(1, failingChannel.CallCount);
     }
 
+    /// <summary>
+    /// The Runner's activity can be delivered twice; the second create for the same run and node returns the
+    /// pending task already waiting (no duplicate, no second notification). After that task is closed, the same
+    /// node gets a new task - a revisited gate is a new gate.
+    /// </summary>
+    [Fact]
+    public async Task CreateAsync_IsIdempotentWhileTheGateIsPending()
+    {
+        var recipient = new ResolvedAssignee(new UserId(Guid.NewGuid()), "approver@example.com", "Approver One");
+        var channel = new RecordingNotificationChannel();
+        var (service, store, assigneeResolver, _, _) = Build(channel);
+        var rule = AssigneeRule.Role("Approver");
+        assigneeResolver.Register(rule, store.TenantId, recipient);
+        var request = new CreateApprovalTaskRequest(new RunId(Guid.NewGuid()), "spend-approval", rule.ToString(), TimeSpan.FromHours(1));
+
+        var first = await service.CreateAsync(request);
+        var second = await service.CreateAsync(request);
+
+        Assert.Equal(first, second);
+        Assert.Single(channel.Sent);
+
+        await service.CancelForRunAsync(request.RunId);
+        var third = await service.CreateAsync(request);
+        Assert.NotEqual(first, third);
+    }
+
     /// <summary>A working channel actually receives the notification for each resolved assignee.</summary>
     [Fact]
     public async Task CreateAsync_ResolvesAssignees_AndDispatchesToEveryChannel()

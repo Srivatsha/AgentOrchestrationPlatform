@@ -74,4 +74,15 @@ public interface IApprovalTaskStore
     /// <param name="cancelledAt">Recorded as the closing time.</param>
     /// <returns>The number of tasks closed.</returns>
     Task<int> CancelPendingForRunAsync(RunId runId, DateTimeOffset cancelledAt);
+
+    /// <summary>
+    /// Finds a task for the same run and node that is still Pending (tenant-filtered through the run).
+    /// CreateAsync uses it to be idempotent: the Runner's activity can be delivered twice (a lock expiry,
+    /// a restart between the HTTP call and the activity's completion), and a second delivery must not
+    /// leave a second pending task for the same gate.
+    /// </summary>
+    /// <param name="runId">The run.</param>
+    /// <param name="nodeId">The approval node.</param>
+    /// <returns>The pending task, or <see langword="null"/>.</returns>
+    Task<ApprovalTask?> FindPendingForNodeAsync(RunId runId, string nodeId);
 }

@@ -64,6 +64,7 @@ public sealed class ApprovalTaskService : IApprovalTaskService
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
+    /// 0. If the same run and node already has a Pending task, return it (idempotent create).
     /// 1. Parse and validate the request's AssigneeRule text; construct a new Pending
     ///    ApprovalTask with its SlaDeadline computed from the injected clock.
     /// 2. Insert the row - this alone is this method's success condition.
@@ -76,6 +77,17 @@ public sealed class ApprovalTaskService : IApprovalTaskService
     public async Task<ApprovalTaskId> CreateAsync(CreateApprovalTaskRequest request)
     {
         var assigneeRule = AssigneeRule.Parse(request.AssigneeRule);
+
+        // Idempotent: a second delivery of the same gate (same run, same node, still Pending) returns the
+        // task already waiting instead of raising a duplicate. A node revisited after its earlier task was
+        // resolved or cancelled is not Pending, so it correctly gets a new task.
+        var existing = await _store.FindPendingForNodeAsync(request.RunId, request.NodeId).ConfigureAwait(false);
+        if (existing is not null)
+        {
+            _logger.LogInformation("Approval task {ApprovalTaskId} for run {RunId} node {NodeId} is already pending; not creating a duplicate.", existing.ApprovalTaskId, request.RunId, request.NodeId);
+            return existing.ApprovalTaskId;
+        }
+
         var now = _timeProvider.GetUtcNow();
         var task = ApprovalTask.Create(request.RunId, request.NodeId, assigneeRule, request.SlaWindow, now);
 

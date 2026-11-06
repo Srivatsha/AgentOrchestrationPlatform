@@ -196,6 +196,20 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
+    /// <summary>A repeated create for the same run and node (an activity delivered twice) returns the same pending task, through the real API and database.</summary>
+    [Fact]
+    public async Task Create_RepeatedForTheSameGate_ReturnsTheSamePendingTask()
+    {
+        var runId = await NewRunAsync();
+
+        var first = await CreateTaskAsync(runId);
+        var second = await CreateTaskAsync(runId);
+
+        Assert.Equal(first, second);
+        var pending = await Client(UserToken(_approverId)).GetFromJsonAsync<List<Created2>>("/api/v1/approval-tasks/pending");
+        Assert.Single(pending!, t => t.ApprovalTaskId == first);
+    }
+
     /// <summary>The Runner's service token cannot resolve, read or list tasks, and a refused resolve changes nothing.</summary>
     [Fact]
     public async Task ServiceToken_CannotResolveReadOrList()

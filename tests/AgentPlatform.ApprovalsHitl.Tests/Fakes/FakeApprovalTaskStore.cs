@@ -44,6 +44,15 @@ public sealed class FakeApprovalTaskStore : IApprovalTaskStore
     }
 
     /// <inheritdoc />
+    public Task<ApprovalTask?> FindPendingForNodeAsync(RunId runId, string nodeId)
+    {
+        lock (_lock)
+        {
+            return Task.FromResult(_tasks.Values.FirstOrDefault(t => t.RunId == runId && t.NodeId == nodeId && t.Status == ApprovalTaskStatus.Pending));
+        }
+    }
+
+    /// <inheritdoc />
     public Task InsertAsync(ApprovalTask task)
     {
         lock (_lock)
