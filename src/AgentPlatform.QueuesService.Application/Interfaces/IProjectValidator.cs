@@ -2,7 +2,7 @@
 // LOCAL PORT (added 2026-11-06, build-tenant-guards) through which this service asks "is this
 // ProjectId a real project in the caller's own tenant?" before it persists the id. Same
 // deliberate seam style as this project's local IPermissionChecker.cs: ProjectsService.Application
-// owns the real IProjectReader (component-technical-specification.md ง15), but this Application
+// owns the real IProjectReader (component-technical-specification.md ยง15), but this Application
 // project takes no ProjectReference on it, so the port is declared locally and the Gateway
 // composition root (WebApiGateway.Infrastructure/DependencyInjection/ProjectValidatorAdapters.cs)
 // bridges it to the real IProjectReader.FindAsync. No concrete implementation ships from here.

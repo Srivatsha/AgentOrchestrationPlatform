@@ -1,6 +1,6 @@
 // File: QueueProjectNotFoundException.cs
 // Thrown by CreateQueueAsync when the supplied ProjectId does not resolve to a project in the
-// caller's own tenant (component-technical-specification.md ง15's DIP rule: every service that
+// caller's own tenant (component-technical-specification.md ยง15's DIP rule: every service that
 // stores a ProjectId validates it through the project reader). A genuinely missing id and another
 // tenant's id raise this same exception with the same fixed message, which carries no id, so the
 // two are indistinguishable to the caller - a foreign project id can never be used to probe existence.

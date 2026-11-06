@@ -31,6 +31,14 @@ public sealed class AssetWriterServiceTests
         return (service, store, permissionChecker);
     }
 
+    /// <summary>
+    /// Builds an <see cref="AssetWriterService"/> over in-memory fakes and also returns the fake
+    /// project validator, so a test can set whether the project resolves and inspect which ids were checked.
+    /// </summary>
+    /// <param name="grantPermission">Whether the fake permission checker allows every write.</param>
+    /// <param name="projectExists">The answer the fake validator gives for every project id.</param>
+    /// <param name="tenantId">Tenant returned by the fixed tenant context.</param>
+    /// <param name="userId">User returned by the fixed caller context.</param>
     private static (AssetWriterService Service, FakeAssetStore Store, FakePermissionChecker PermissionChecker, FakeProjectValidator Validator) BuildServiceWithValidator(bool grantPermission, bool projectExists, Guid tenantId, Guid userId)
     {
         var store = new FakeAssetStore();
@@ -48,6 +56,18 @@ public sealed class AssetWriterServiceTests
         return (service, store, permissionChecker, validator);
     }
 
+    /// <summary>
+    /// Runs one of the six asset writes selected by <paramref name="kind"/>, so a single theory can cover them all.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Parse an empty JSON document for the Json case.
+    /// 2. Map <paramref name="kind"/> (Text, Integer, Bool, Json, Credential) to the matching Upsert method.
+    /// 3. Any other value falls through to DeleteAsync.
+    /// </remarks>
+    /// <param name="service">The service under test.</param>
+    /// <param name="kind">Which write to invoke.</param>
+    /// <param name="projectId">Project scope, or null for tenant level.</param>
     private static Task InvokeWriteAsync(AssetWriterService service, string kind, Guid? projectId)
     {
         using var json = JsonDocument.Parse("{}");
@@ -62,6 +82,10 @@ public sealed class AssetWriterServiceTests
         };
     }
 
+    /// <summary>
+    /// Proves that when the project id does not resolve for the tenant, every write kind throws
+    /// <see cref="AssetProjectNotFoundException"/>, validates exactly that id once, and never reaches the store.
+    /// </summary>
     [Theory]
     [InlineData("Text")]
     [InlineData("Integer")]
@@ -81,6 +105,10 @@ public sealed class AssetWriterServiceTests
         Assert.Equal(new[] { projectId }, validator.Checked);
     }
 
+    /// <summary>
+    /// Proves the permission check runs before the project check: a caller without permission gets
+    /// <see cref="AssetAuthorizationException"/> and the validator is never consulted, so project existence cannot be probed.
+    /// </summary>
     [Theory]
     [InlineData("Text")]
     [InlineData("Integer")]
@@ -97,6 +125,10 @@ public sealed class AssetWriterServiceTests
         Assert.Empty(validator.Checked);
     }
 
+    /// <summary>
+    /// Proves a null project id (tenant-level asset) is written normally and is never sent to the
+    /// validator, even when the validator would answer "not found".
+    /// </summary>
     [Theory]
     [InlineData("Text")]
     [InlineData("Integer")]
@@ -114,6 +146,10 @@ public sealed class AssetWriterServiceTests
         Assert.Empty(validator.Checked);
     }
 
+    /// <summary>
+    /// Proves the happy path: when the project resolves, the text asset is written once and the
+    /// validator was asked about exactly that project id.
+    /// </summary>
     [Fact]
     public async Task UpsertTextAsync_ProjectResolves_WritesToStore()
     {

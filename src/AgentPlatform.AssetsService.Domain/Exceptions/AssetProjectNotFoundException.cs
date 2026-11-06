@@ -1,6 +1,6 @@
 // File: AssetProjectNotFoundException.cs
 // Thrown by every AssetWriterService write when the supplied ProjectId does not resolve to a
-// project in the caller's own tenant (component-technical-specification.md ง15's DIP rule). A
+// project in the caller's own tenant (component-technical-specification.md ยง15's DIP rule). A
 // genuinely missing id and another tenant's id raise this same exception with the same fixed
 // message, which carries no id, so the two are indistinguishable to the caller.
 
