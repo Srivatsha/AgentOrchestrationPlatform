@@ -414,7 +414,7 @@ public sealed class CancellationDtfTests : IClassFixture<CancellationHostFixture
     /// <summary>
     /// Records what STILL happens when an approval task cannot be created (the reproduced defect: a 401 from the
     /// Approvals API). The approval node fails, and a graph whose edge from it is "Always" routes onward to the
-    /// decision node exactly as authored; the decision then fails with its own, misleading message. This is the
+    /// decision node exactly as authored; the decision node then throws with its own, misleading message and the engine ends the run Failed. This is the
     /// graph's edge semantics, not the Runner's, and is unchanged by this chunk - the real error is on the approval
     /// node's step in the timeline (and the task is no longer failing for auth reasons: see the live proof).
     /// </summary>
@@ -433,11 +433,10 @@ public sealed class CancellationDtfTests : IClassFixture<CancellationHostFixture
         _fx.Approvals.FailCreates = true;
         try
         {
-            var outcome = await _fx.Host.RunAsync(runId, ver, "{}", RunTimeout);
-
-            Assert.False(outcome.Output!.Succeeded);
-            Assert.Equal("decide", outcome.Output.FinalNodeId);
-            Assert.Contains("Decision node cannot evaluate field", outcome.Output.OutputSummary);
+            // The decision node throws on a missing payload, so the engine itself ends the run Failed (the
+            // host reports that as an InvalidOperationException carrying the engine's failure text).
+            var crashed = await Assert.ThrowsAsync<InvalidOperationException>(() => _fx.Host.RunAsync(runId, ver, "{}", RunTimeout));
+            Assert.Contains("Decision node cannot evaluate field", crashed.Message);
             Assert.Empty(_fx.Approvals.Created.Where(r => r == runId));
         }
         finally
