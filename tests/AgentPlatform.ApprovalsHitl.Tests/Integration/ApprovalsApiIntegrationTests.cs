@@ -275,7 +275,8 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var detail = await ReadAsync(taskId);
-        Assert.Equal("Approved", detail.Status);
+        Assert.Equal("Resolved", detail.Status);
+        Assert.Equal("Approved", detail.Decision);
         Assert.Equal(_approverId, detail.ResolvedBy);
     }
 
@@ -288,7 +289,9 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
         using var response = await Resolve(Client(UserToken(_approverId)), taskId, "Rejected");
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-        Assert.Equal("Rejected", (await ReadAsync(taskId)).Status);
+        var detail = await ReadAsync(taskId);
+        Assert.Equal("Resolved", detail.Status);
+        Assert.Equal("Rejected", detail.Decision);
     }
 
     /// <summary>A user who is not an assignee gets 403 and the task stays Pending.</summary>
@@ -406,7 +409,7 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(1, body!.Closed);
         Assert.Equal("Cancelled", (await ReadAsync(pending)).Status);
-        Assert.Equal("Approved", (await ReadAsync(alreadyResolved)).Status);
+        Assert.Equal("Resolved", (await ReadAsync(alreadyResolved)).Status);
         Assert.Equal("Pending", (await ReadAsync(otherRunsTask)).Status);
 
         using var late = await Resolve(Client(UserToken(_approverId)), pending, "Approved");

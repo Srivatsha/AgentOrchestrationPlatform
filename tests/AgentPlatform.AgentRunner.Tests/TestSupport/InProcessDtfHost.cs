@@ -62,7 +62,12 @@ public sealed class InProcessDtfHost : IAsyncDisposable
     /// <summary>Builds, schema-initialises and starts a host with <paramref name="executors"/> as its leaf node executors (plus the real terminal and decision executors).</summary>
     /// <param name="executors">Test leaf executors to register alongside the real terminal/decision ones.</param>
     /// <param name="assetSource">Optional asset lookup for {{assets.*}} bindings; defaults to the real SQL-backed source over the test database.</param>
-    public static async Task<InProcessDtfHost> StartAsync(IEnumerable<INodeExecutor> executors, IAssetValueSource? assetSource = null)
+    /// <param name="approvalTaskService">
+    /// Optional approvals port. When supplied, the REAL <see cref="HumanApprovalNodeExecutor"/> and the REAL
+    /// <see cref="RunCleanupActivity"/> are registered over it, so a test can drive an approval gate and a
+    /// cancelled run's cleanup (the HTTP client behind the port has its own tests and a live proof).
+    /// </param>
+    public static async Task<InProcessDtfHost> StartAsync(IEnumerable<INodeExecutor> executors, IAssetValueSource? assetSource = null, IApprovalTaskService? approvalTaskService = null)
     {
         var schema = "cf" + Guid.NewGuid().ToString("N")[..10];
         var service = new SqlOrchestrationService(new SqlOrchestrationServiceSettings(SqlTestSupport.ConnectionString, schema, schema));
@@ -72,6 +77,10 @@ public sealed class InProcessDtfHost : IAsyncDisposable
         var orchestration = new WorkflowOrchestration(interpreter, NullLogger<WorkflowOrchestration>.Instance);
 
         var allExecutors = executors.Concat(new INodeExecutor[] { new TerminalNodeExecutor(), new DecisionNodeExecutor() }).ToList();
+        if (approvalTaskService is not null)
+        {
+            allExecutors.Add(new HumanApprovalNodeExecutor(approvalTaskService, NullLogger<HumanApprovalNodeExecutor>.Instance));
+        }
         var registry = new DefaultNodeExecutorRegistry(allExecutors);
 
         var graphSource = new RegistryWorkflowGraphSource(SqlTestSupport.ConnectionString, NullLogger<RegistryWorkflowGraphSource>.Instance);
@@ -85,7 +94,7 @@ public sealed class InProcessDtfHost : IAsyncDisposable
         {
             new NameValueObjectCreator<TaskOrchestration>(WorkflowOrchestration.OrchestrationName, WorkflowOrchestration.OrchestrationVersion, orchestration)
         });
-        worker.AddTaskActivities(new TaskActivity[]
+        var activities = new List<TaskActivity>
         {
             new LoadGraphActivity(graphSource, new SqlRunStartRecorder(SqlTestSupport.ConnectionString), NullLogger<LoadGraphActivity>.Instance),
             new NodeExecutionActivity(registry, NullLogger<NodeExecutionActivity>.Instance),
@@ -93,10 +102,60 @@ public sealed class InProcessDtfHost : IAsyncDisposable
             new ResolveAssetsActivity(
                 assetSource ?? new SqlAssetValueSource(SqlTestSupport.ConnectionString, NullLogger<SqlAssetValueSource>.Instance),
                 NullLogger<ResolveAssetsActivity>.Instance)
-        });
+        };
+        if (approvalTaskService is not null)
+        {
+            activities.Add(new RunCleanupActivity(approvalTaskService, NullLogger<RunCleanupActivity>.Instance));
+        }
+
+        worker.AddTaskActivities(activities.ToArray());
         await worker.StartAsync().ConfigureAwait(false);
 
         return new InProcessDtfHost(worker, new TaskHubClient(service), service);
+    }
+
+    /// <summary>Starts a run exactly the way the Gateway does but does not wait for it.</summary>
+    /// <param name="runId">The run / DTF instance id.</param>
+    /// <param name="workflowVersionId">The seeded version to run.</param>
+    /// <param name="inputPayloadJson">The run input.</param>
+    public Task<OrchestrationInstance> StartAsync(Guid runId, Guid workflowVersionId, string inputPayloadJson) =>
+        _client.CreateOrchestrationInstanceAsync(
+            WorkflowOrchestration.OrchestrationName,
+            WorkflowOrchestration.OrchestrationVersion,
+            runId.ToString(),
+            new WorkflowRunInput(workflowVersionId, inputPayloadJson));
+
+    /// <summary>Raises the cancel event the Gateway raises (same name, same payload shape: none).</summary>
+    /// <param name="runId">The run / DTF instance id.</param>
+    public Task RaiseCancelAsync(Guid runId) =>
+        _client.RaiseEventAsync(new OrchestrationInstance { InstanceId = runId.ToString() }, WorkflowOrchestration.RunCancelRequestedEventName, string.Empty);
+
+    /// <summary>Raises the "ApprovalResolved" event the Approvals API raises when a person decides.</summary>
+    /// <param name="runId">The run / DTF instance id.</param>
+    /// <param name="decisionCode">"Approved" or "Rejected".</param>
+    public Task RaiseApprovalResolvedAsync(Guid runId, string decisionCode) =>
+        _client.RaiseEventAsync(
+            new OrchestrationInstance { InstanceId = runId.ToString() },
+            WorkflowOrchestration.ApprovalResolvedEventName,
+            JsonSerializer.Serialize(new { DecisionCode = decisionCode, ApprovalTaskId = Guid.NewGuid() }));
+
+    /// <summary>Waits for a started run to finish and returns its outcome (the same reading <see cref="RunAsync"/> does).</summary>
+    /// <param name="runId">The run / DTF instance id.</param>
+    /// <param name="timeout">How long to wait for a terminal state.</param>
+    public async Task<RunOutcome> WaitAsync(Guid runId, TimeSpan timeout)
+    {
+        var started = DateTime.UtcNow;
+        var state = await _client.WaitForOrchestrationAsync(new OrchestrationInstance { InstanceId = runId.ToString() }, timeout, CancellationToken.None).ConfigureAwait(false)
+            ?? throw new TimeoutException($"Run {runId} did not reach a terminal state within {timeout}.");
+        if (state.OrchestrationStatus != OrchestrationStatus.Completed)
+        {
+            throw new InvalidOperationException($"Run {runId} ended {state.OrchestrationStatus}: {state.Output}");
+        }
+
+        var output = string.IsNullOrEmpty(state.Output)
+            ? null
+            : JsonSerializer.Deserialize<WorkflowRunOutput>(state.Output, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        return new RunOutcome(state.OrchestrationStatus, output, DateTime.UtcNow - started, state.Output);
     }
 
     /// <summary>Dispatches a run exactly the way the Gateway does (by name/version, RunId as instance id) and waits for it to finish.</summary>
