@@ -1,6 +1,5 @@
 // File: ApprovalExceptions.cs
-// The three failures the Approvals API can report that the Gateway maps to HTTP statuses. They replace
-// the single ApprovalsServiceNotYetIntegratedException placeholder (deleted): the Gateway now really
+// The failures the Approvals API can report that the Gateway maps to HTTP statuses. The Gateway really
 // forwards to the Approvals API, so its answers - not a blanket "unavailable" - decide the response.
 
 namespace AgentPlatform.WebApiGateway.Domain.Exceptions;

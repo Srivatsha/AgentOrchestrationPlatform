@@ -74,8 +74,8 @@ public static class WebApiGatewayServiceCollectionExtensions
     ///    IChatSessionStore, IPromotedWorkflowVersionResolver, IRunQuotaGuard,
     ///    IWorkflowRunDispatcher, IWorkflowRunReader, IWorkflowRunService, and the EnvironmentName
     ///    singleton WorkflowRunService resolves the served environment from.
-    /// 6. Register the honest placeholder IApprovalTaskService (see
-    ///    UnavailableApprovalTaskService.cs's file header) until build-approvals-hitl lands a real one.
+    /// 6. Register the run-operations ports (AddRunOperations): the real Approvals client and inbox,
+    ///    cancel and run-again, and the run list store.
     /// 7. Register the two real-dependency health checks (DatabaseHealthCheck,
     ///    RegistryReachabilityHealthCheck) here, not in Program.cs, so the latter can reuse the
     ///    already-validated connectionString directly instead of re-deriving it.

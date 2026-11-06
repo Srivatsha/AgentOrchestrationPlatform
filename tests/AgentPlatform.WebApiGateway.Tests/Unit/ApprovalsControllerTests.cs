@@ -1,8 +1,7 @@
 // File: ApprovalsControllerTests.cs
 // Controller-level unit tests for ApprovalsController against a fake IApprovalTaskService, per
-// this chunk's own Definition of Done. Covers the mirrored-interface / not-yet-integrated path
-// explicitly (ApprovalsServiceNotYetIntegratedException -> 503), so that honest deferral is
-// itself verified, not just asserted in prose.
+// this chunk's own Definition of Done and section 22: every answer the real Approvals client can
+// produce (403, 404, 409, 503) has a mapping test.
 
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
