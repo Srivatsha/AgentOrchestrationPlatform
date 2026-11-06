@@ -353,3 +353,62 @@ public sealed class FakeApprovalTaskListReader : IApprovalTaskListReader
     /// <summary>Returns the scripted run input.</summary>
     public Task<string?> GetRunInputAsync(Guid runId, TenantId tenantId, CancellationToken cancellationToken = default) => Task.FromResult(RunInput);
 }
+
+/// <summary>Fake <see cref="IApprovalInbox"/> for controller-level tests.</summary>
+public sealed class FakeApprovalInbox : IApprovalInbox
+{
+    /// <summary>The views <see cref="ListAsync"/> returns.</summary>
+    public IReadOnlyList<ApprovalTaskView> Items { get; set; } = Array.Empty<ApprovalTaskView>();
+    /// <summary>The detail <see cref="GetAsync"/> returns unless <see cref="GetException"/> is set.</summary>
+    public ApprovalTaskDetailView? Detail { get; set; }
+    /// <summary>When set, reads fault with this exception.</summary>
+    public Exception? GetException { get; set; }
+    /// <summary>The state of the most recent list call, for assertions.</summary>
+    public ApprovalListState? LastState { get; private set; }
+    /// <summary>The tenant of the most recent call, for assertions.</summary>
+    public TenantId? LastTenantId { get; private set; }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<ApprovalTaskView>> ListAsync(TenantId tenantId, ApprovalListState state, int limit, CancellationToken cancellationToken = default)
+    {
+        LastTenantId = tenantId;
+        LastState = state;
+        return GetException is not null ? Task.FromException<IReadOnlyList<ApprovalTaskView>>(GetException) : Task.FromResult(Items);
+    }
+
+    /// <inheritdoc />
+    public Task<ApprovalTaskDetailView> GetAsync(TenantId tenantId, Guid taskId, CancellationToken cancellationToken = default)
+    {
+        LastTenantId = tenantId;
+        return GetException is not null ? Task.FromException<ApprovalTaskDetailView>(GetException) : Task.FromResult(Detail!);
+    }
+}
+
+/// <summary>Fake <see cref="IWorkflowRunCanceller"/> and <see cref="IWorkflowRunRerunner"/> for controller-level tests.</summary>
+public sealed class FakeRunOperations : IWorkflowRunCanceller, IWorkflowRunRerunner
+{
+    /// <summary>When set, cancel faults with this exception.</summary>
+    public Exception? CancelException { get; set; }
+    /// <summary>When set, rerun faults with this exception.</summary>
+    public Exception? RerunException { get; set; }
+    /// <summary>The id a successful rerun returns.</summary>
+    public RunId RerunResult { get; set; } = RunId.New();
+    /// <summary>The arguments of the most recent cancel, for assertions.</summary>
+    public (RunId RunId, TenantId TenantId, UserId RequestedBy, string? Reason)? LastCancel { get; private set; }
+    /// <summary>The arguments of the most recent rerun, for assertions.</summary>
+    public (RunId RunId, TenantId TenantId)? LastRerun { get; private set; }
+
+    /// <inheritdoc />
+    public Task RequestCancelAsync(RunId runId, TenantId tenantId, UserId requestedBy, string? reason, CancellationToken cancellationToken)
+    {
+        LastCancel = (runId, tenantId, requestedBy, reason);
+        return CancelException is not null ? Task.FromException(CancelException) : Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task<RunId> RerunAsync(RunId sourceRunId, TenantId tenantId, CancellationToken cancellationToken)
+    {
+        LastRerun = (sourceRunId, tenantId);
+        return RerunException is not null ? Task.FromException<RunId>(RerunException) : Task.FromResult(RerunResult);
+    }
+}

@@ -26,10 +26,10 @@ public sealed class ApprovalsControllerTests
     /// <summary>Builds an ApprovalsController with a real request validator, a fake approval service, and a "sub" claim standing in for the authenticated caller.</summary>
     /// <param name="service">The fake <see cref="IApprovalTaskService"/> to inject.</param>
     /// <param name="userId">The user id to embed as the authenticated caller's "sub" claim.</param>
-    /// <param name="listReader">The fake <see cref="IApprovalTaskListReader"/> to inject, used only by <see cref="ApprovalsController.ListPending"/> - defaults to a fresh empty fake for tests that don't exercise it.</param>
-    private static ApprovalsController BuildController(FakeApprovalTaskService service, Guid userId, FakeApprovalTaskListReader? listReader = null)
+    /// <param name="inbox">The fake <see cref="IApprovalInbox"/> to inject - defaults to a fresh empty fake.</param>
+    private static ApprovalsController BuildController(FakeApprovalTaskService service, Guid userId, FakeApprovalInbox? inbox = null)
     {
-        var controller = new ApprovalsController(service, new ResolveApprovalHttpRequestValidator(), listReader ?? new FakeApprovalTaskListReader());
+        var controller = new ApprovalsController(service, new ResolveApprovalHttpRequestValidator(), inbox ?? new FakeApprovalInbox());
         controller.ControllerContext = ControllerTestHelpers.BuildContext(
             new FakeTenantContextAccessor(),
             new Claim(JwtRegisteredClaimNames.Sub, userId.ToString()));
@@ -92,40 +92,90 @@ public sealed class ApprovalsControllerTests
         Assert.Equal(StatusCodes.Status409Conflict, problem.StatusCode);
     }
 
-    /// <summary>Verifies ApprovalsServiceNotYetIntegratedException maps to 503 - an honest "not implemented yet" report, never a fabricated success.</summary>
+    /// <summary>Verifies the Approvals service being unreachable is reported as 503, never as a fabricated success.</summary>
     [Fact]
-    public async Task Resolve_ApprovalsServiceNotYetIntegrated_Returns503_HonestlyNotAFabricatedSuccess()
+    public async Task Resolve_ApprovalsServiceUnavailable_Returns503()
     {
-        var service = new FakeApprovalTaskService { ResolveException = new ApprovalsServiceNotYetIntegratedException() };
+        var service = new FakeApprovalTaskService { ResolveException = new ApprovalsServiceUnavailableException() };
         var controller = BuildController(service, Guid.NewGuid());
 
         var result = await controller.Resolve(Guid.NewGuid().ToString(), new ResolveApprovalHttpRequest("approved", null));
 
-        var problem = Assert.IsType<ObjectResult>(result);
-        Assert.Equal(StatusCodes.Status503ServiceUnavailable, problem.StatusCode);
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, Assert.IsType<ObjectResult>(result).StatusCode);
     }
 
-    /// <summary>Added 2026-10-30: verifies ListPending maps the reader's items onto the wire
-    /// contract and resolves the tenant from the ambient accessor, not the request.</summary>
+    /// <summary>Verifies a caller who is not an assignee gets 403 from the Approvals service's own answer.</summary>
     [Fact]
-    public async Task ListPending_HappyPath_Returns200_WithMappedItems()
+    public async Task Resolve_NotPermitted_Returns403()
+    {
+        var service = new FakeApprovalTaskService { ResolveException = new ApprovalNotPermittedException("not an assignee") };
+        var controller = BuildController(service, Guid.NewGuid());
+
+        var result = await controller.Resolve(Guid.NewGuid().ToString(), new ResolveApprovalHttpRequest("approved", null));
+
+        Assert.Equal(StatusCodes.Status403Forbidden, Assert.IsType<ObjectResult>(result).StatusCode);
+    }
+
+    /// <summary>Verifies an unknown task, and a malformed id, are both 404.</summary>
+    [Fact]
+    public async Task Resolve_UnknownTaskOrMalformedId_Returns404()
+    {
+        var service = new FakeApprovalTaskService { ResolveException = new ApprovalTaskNotFoundException("x") };
+        var controller = BuildController(service, Guid.NewGuid());
+
+        var missing = await controller.Resolve(Guid.NewGuid().ToString(), new ResolveApprovalHttpRequest("approved", null));
+        var malformed = await controller.Resolve("not-a-guid", new ResolveApprovalHttpRequest("approved", null));
+
+        Assert.Equal(StatusCodes.Status404NotFound, Assert.IsType<ObjectResult>(missing).StatusCode);
+        Assert.Equal(StatusCodes.Status404NotFound, Assert.IsType<ObjectResult>(malformed).StatusCode);
+    }
+
+    /// <summary>Verifies List maps the inbox's views onto the wire contract and marks an overdue pending task.</summary>
+    [Fact]
+    public async Task List_HappyPath_Returns200_WithMappedItems()
     {
         var taskId = Guid.NewGuid();
         var runId = Guid.NewGuid();
-        var createdAt = DateTime.UtcNow.AddHours(-1);
-        var slaDeadline = DateTime.UtcNow.AddHours(23);
-        var item = new ApprovalTaskListItem(taskId.ToString(), runId.ToString(), "Approver", "human-approval-1", "Pending", createdAt, slaDeadline);
-        var listReader = new FakeApprovalTaskListReader { Items = new[] { item } };
-        var controller = BuildController(new FakeApprovalTaskService(), Guid.NewGuid(), listReader);
+        var view = new ApprovalTaskView(taskId, runId, "Gate", "Manager approval", "Role", "Approver", "Pending",
+            DateTime.UtcNow.AddHours(-3), DateTime.UtcNow.AddHours(-1), Guid.NewGuid(), "Expenses", 2, null, null, null, null, null);
+        var inbox = new FakeApprovalInbox { Items = new[] { view } };
+        var controller = BuildController(new FakeApprovalTaskService(), Guid.NewGuid(), inbox);
 
-        var result = await controller.ListPending(assignee: null);
+        var result = await controller.List(state: null);
 
         var ok = Assert.IsType<OkObjectResult>(result);
         var items = Assert.IsAssignableFrom<IEnumerable<ApprovalTaskHttpResponse>>(ok.Value).ToList();
         Assert.Single(items);
         Assert.Equal(taskId.ToString(), items[0].TaskId);
         Assert.Equal(runId.ToString(), items[0].RunId);
-        Assert.Equal("Pending", items[0].Status);
-        Assert.Contains("human-approval-1", items[0].Reason);
+        Assert.Equal("Expenses", items[0].WorkflowName);
+        Assert.True(items[0].SlaBreached);
+        Assert.Equal(ApprovalListState.Pending, inbox.LastState);
+    }
+
+    /// <summary>Verifies the "resolved" filter asks the inbox for closed tasks and an unknown filter is a 400.</summary>
+    [Fact]
+    public async Task List_StateFilter_ResolvedMapsToClosed_UnknownIs400()
+    {
+        var inbox = new FakeApprovalInbox();
+        var controller = BuildController(new FakeApprovalTaskService(), Guid.NewGuid(), inbox);
+
+        await controller.List(state: "resolved");
+        var bad = await controller.List(state: "bogus");
+
+        Assert.Equal(ApprovalListState.Closed, inbox.LastState);
+        Assert.Equal(StatusCodes.Status400BadRequest, Assert.IsType<ObjectResult>(bad).StatusCode);
+    }
+
+    /// <summary>Verifies a task the caller cannot see is a 404 on read.</summary>
+    [Fact]
+    public async Task Get_NotVisible_Returns404()
+    {
+        var inbox = new FakeApprovalInbox { GetException = new ApprovalTaskNotFoundException("t") };
+        var controller = BuildController(new FakeApprovalTaskService(), Guid.NewGuid(), inbox);
+
+        var result = await controller.Get(Guid.NewGuid().ToString(), CancellationToken.None);
+
+        Assert.Equal(StatusCodes.Status404NotFound, Assert.IsType<ObjectResult>(result).StatusCode);
     }
 }

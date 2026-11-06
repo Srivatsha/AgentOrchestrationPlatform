@@ -51,7 +51,7 @@ public sealed class MultiTenancyRunQuotaGuardTests
         await repository.InsertAsync(new WorkflowRun(RunId.New(), tenant, new WorkflowVersionId(Guid.NewGuid()), triggerId: null), "{}");
 
         var dispatcher = new FakeWorkflowRunDispatcher { StatusToReturn = (engineStatus, null) };
-        var reader = new DtfReconcilingWorkflowRunReader(repository, dispatcher, NullLogger<DtfReconcilingWorkflowRunReader>.Instance);
+        var reader = new DtfReconcilingWorkflowRunReader(repository, dispatcher, new FakeRunListStore(), NullLogger<DtfReconcilingWorkflowRunReader>.Instance);
         var guard = new MultiTenancyRunQuotaGuard(repository, new FixedQuotaService(1), reader, new RunReconcileThrottle(TimeProvider.System), NullLogger<MultiTenancyRunQuotaGuard>.Instance);
 
         return (guard, repository, tenant);

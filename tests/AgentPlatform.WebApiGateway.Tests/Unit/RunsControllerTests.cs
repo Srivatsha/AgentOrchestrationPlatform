@@ -24,9 +24,10 @@ public sealed class RunsControllerTests
     /// <param name="service">The fake <see cref="IWorkflowRunService"/> to inject.</param>
     /// <param name="accessor">The fake ambient tenant accessor the controller resolves via <c>HttpContext.RequestServices</c>.</param>
     /// <param name="reader">The fake <see cref="IWorkflowRunReader"/> to inject, used only by <see cref="RunsController.ListRuns"/> - defaults to a fresh empty fake for tests that don't exercise it.</param>
-    private static RunsController BuildController(FakeWorkflowRunService service, FakeTenantContextAccessor accessor, FakeWorkflowRunReader? reader = null)
+    private static RunsController BuildController(FakeWorkflowRunService service, FakeTenantContextAccessor accessor, FakeWorkflowRunReader? reader = null, FakeRunOperations? operations = null)
     {
-        var controller = new RunsController(service, new StartRunHttpRequestValidator(), reader ?? new FakeWorkflowRunReader(), new FakeRunTimelineService());
+        operations ??= new FakeRunOperations();
+        var controller = new RunsController(service, new StartRunHttpRequestValidator(), reader ?? new FakeWorkflowRunReader(), new FakeRunTimelineService(), operations, operations);
         controller.ControllerContext = ControllerTestHelpers.BuildContext(accessor);
         return controller;
     }
