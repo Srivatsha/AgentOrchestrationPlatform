@@ -1,7 +1,7 @@
--- File: 0028_RunOperations_CancellationAndRerun.sql
+-- File: 0030_RunOperations_CancellationAndRerun.sql
 -- build-run-operations (Tier 5.5), component-technical-specification.md section 22. Additive only.
--- Numbering: 0027 belongs to another in-flight session's workflow soft-delete work; this chunk
--- starts at 0028.
+-- Numbering: master owns 0027 (workflow soft delete), 0028 (promotion review) and 0029 (allowed
+-- credential scopes); this chunk starts at 0030.
 --
 --   1. execution.RunCancellationRequests - one row per run whose cancellation was requested. The row
 --      is the durable "Cancellation requested" fact the Console shows on a Running or Paused run
