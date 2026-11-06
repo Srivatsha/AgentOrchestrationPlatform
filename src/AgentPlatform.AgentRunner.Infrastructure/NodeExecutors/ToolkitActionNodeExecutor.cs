@@ -116,7 +116,9 @@ public sealed class ToolkitActionNodeExecutor : INodeExecutor
                 new ToolInvocationRequest(context.RunId, context.NodeId, argumentsJson),
                 cancellationToken).ConfigureAwait(false);
 
-            _logger.LogInformation("Node {NodeId}: toolkit call to {Url} succeeded={Success}.", context.NodeId, options.Url, toolkitResult.Success);
+            // Host only: a bound URL can carry a secret in its path or query. Same rule as HttpApiConnector.
+            var targetHost = Uri.TryCreate(options.Url, UriKind.Absolute, out var targetUri) ? targetUri.Host : "(non-absolute URL)";
+            _logger.LogInformation("Node {NodeId}: toolkit call to {Host} succeeded={Success}.", context.NodeId, targetHost, toolkitResult.Success);
 
             if (!toolkitResult.Success)
             {

@@ -131,6 +131,7 @@ export function useCanvasLayout({ graph, direction, workflowId, graphReady, onAd
       if (!id || !layoutAppliedRef.current) return;
       if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
       pendingSaveForRef.current = id;
+      /** Saves the layout, once the debounce has passed. */
       const run = () => {
         saveTimerRef.current = null;
         pendingSaveForRef.current = null;

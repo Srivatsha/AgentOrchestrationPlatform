@@ -52,7 +52,7 @@ public sealed class MultiTenancyRunQuotaGuardTests
 
         var dispatcher = new FakeWorkflowRunDispatcher { StatusToReturn = (engineStatus, null) };
         var reader = new DtfReconcilingWorkflowRunReader(repository, dispatcher, NullLogger<DtfReconcilingWorkflowRunReader>.Instance);
-        var guard = new MultiTenancyRunQuotaGuard(repository, new FixedQuotaService(1), reader, NullLogger<MultiTenancyRunQuotaGuard>.Instance);
+        var guard = new MultiTenancyRunQuotaGuard(repository, new FixedQuotaService(1), reader, new RunReconcileThrottle(TimeProvider.System), NullLogger<MultiTenancyRunQuotaGuard>.Instance);
 
         return (guard, repository, tenant);
     }
@@ -63,9 +63,44 @@ public sealed class MultiTenancyRunQuotaGuardTests
     {
         var (guard, repository, tenant) = await GuardAtQuotaAsync(RunStatus.Completed);
 
+        await guard.ReconcileIfAtCapacityAsync(tenant);
         await guard.EnsureCapacityAsync(tenant);
 
         Assert.Equal(RunStatus.Completed, Assert.Single(repository.Updated).Run.Status);
+    }
+
+    /// <summary>Retrying at quota must not repeat the reconcile on every attempt: only the first of two quick refusals reads the engine.</summary>
+    [Fact]
+    public async Task EnsureCapacityAsync_RefusedTwiceInQuickSuccession_ReconcilesOnce()
+    {
+        var tenant = new TenantId(Guid.NewGuid());
+        var repository = new FakeWorkflowRunRepository { CountFromStore = true };
+        await repository.InsertAsync(new WorkflowRun(RunId.New(), tenant, new WorkflowVersionId(Guid.NewGuid()), triggerId: null), "{}");
+        var reader = new CountingRunReader();
+        var guard = new MultiTenancyRunQuotaGuard(repository, new FixedQuotaService(1), reader, new RunReconcileThrottle(TimeProvider.System), NullLogger<MultiTenancyRunQuotaGuard>.Instance);
+
+        await guard.ReconcileIfAtCapacityAsync(tenant);
+        await guard.ReconcileIfAtCapacityAsync(tenant);
+
+        Assert.Equal(1, reader.Reads);
+    }
+
+    /// <summary>A reader that counts reads and never changes a run's status.</summary>
+    private sealed class CountingRunReader : IWorkflowRunReader
+    {
+        /// <summary>How many reconciling reads happened.</summary>
+        public int Reads { get; private set; }
+
+        /// <inheritdoc />
+        public Task<AgentPlatform.WebApiGateway.Application.Dtos.RunSummary> GetAsync(RunId runId, TenantId tenantId, CancellationToken cancellationToken = default)
+        {
+            Reads++;
+            return Task.FromResult<AgentPlatform.WebApiGateway.Application.Dtos.RunSummary>(null!);
+        }
+
+        /// <inheritdoc />
+        public Task<IReadOnlyList<AgentPlatform.WebApiGateway.Application.Dtos.RunSummary>> ListAsync(TenantId tenantId, int pageSize, int offset, Guid? projectId = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 
     /// <summary>A run still in flight really does hold its slot, so the tenant is still refused.</summary>
@@ -73,6 +108,7 @@ public sealed class MultiTenancyRunQuotaGuardTests
     public async Task EnsureCapacityAsync_WhenAtQuotaWithARunStillInFlight_Refuses()
     {
         var (guard, _, tenant) = await GuardAtQuotaAsync(RunStatus.Running);
+        await guard.ReconcileIfAtCapacityAsync(tenant);
 
         await Assert.ThrowsAsync<RunQuotaExceededException>(() => guard.EnsureCapacityAsync(tenant));
     }
@@ -82,6 +118,7 @@ public sealed class MultiTenancyRunQuotaGuardTests
     public async Task EnsureCapacityAsync_WhenAtQuotaWithARunTheEngineDoesNotKnow_Refuses()
     {
         var (guard, _, tenant) = await GuardAtQuotaAsync(engineStatus: null);
+        await guard.ReconcileIfAtCapacityAsync(tenant);
 
         await Assert.ThrowsAsync<RunQuotaExceededException>(() => guard.EnsureCapacityAsync(tenant));
     }

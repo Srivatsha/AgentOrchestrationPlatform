@@ -39,7 +39,7 @@ describe('describeAiOperations', () => {
     expect(describeAiOperations(ops, graph, nodeTypes)).toEqual([
       'Add node "Check amount" (Decision)',
       'Connect Fetch rate → Check amount (OnSuccess)',
-      'Set Url on "Fetch rate"',
+      'Set ⚠ Url = "https://x" on "Fetch rate"',
     ]);
   });
 

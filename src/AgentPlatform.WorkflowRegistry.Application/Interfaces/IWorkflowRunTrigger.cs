@@ -20,6 +20,8 @@ public interface IWorkflowRunTrigger
     /// <param name="workflowId">The workflow to run.</param>
     /// <param name="environment">The environment whose promoted version should run.</param>
     /// <param name="triggerId">The trigger that caused this run, for correlation.</param>
+    /// <param name="fireKey">The occurrence being started. Retrying the same occurrence must not start a
+    /// second run, even if the first attempt reached the Gateway and only its response was lost.</param>
     /// <param name="cancellationToken">Propagates cancellation of the start request.</param>
-    Task StartRunAsync(WorkflowId workflowId, EnvironmentName environment, TriggerId triggerId, CancellationToken cancellationToken = default);
+    Task StartRunAsync(WorkflowId workflowId, EnvironmentName environment, TriggerId triggerId, string fireKey, CancellationToken cancellationToken = default);
 }

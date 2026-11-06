@@ -146,13 +146,15 @@ public sealed class EfWorkflowVersionCatalog : IWorkflowVersionCatalog
             .ToListAsync()
             .ConfigureAwait(false);
 
-        var environments = EnvironmentOrder.Select(env =>
+        var environments = new List<EnvironmentPromotionState>();
+        foreach (var env in EnvironmentOrder)
         {
             var pointer = pointers.SingleOrDefault(p => p.Environment == env);
-            return pointer is null
-                ? new EnvironmentPromotionState(env, null, null, null)
-                : new EnvironmentPromotionState(env, pointer.PromotedVersionId, numberById.GetValueOrDefault(pointer.PromotedVersionId), pointer.PromotedAt);
-        }).ToList();
+            var requiresSeparateApprover = await _policyProvider.IsMakerCheckerRequiredAsync(_tenantContextAccessor.Current.Value, env).ConfigureAwait(false);
+            environments.Add(pointer is null
+                ? new EnvironmentPromotionState(env, null, null, null, requiresSeparateApprover)
+                : new EnvironmentPromotionState(env, pointer.PromotedVersionId, numberById.GetValueOrDefault(pointer.PromotedVersionId), pointer.PromotedAt, requiresSeparateApprover));
+        }
 
         var historyRows = await _db.PromotionHistory.AsNoTracking()
             .Where(h => h.WorkflowId == workflowId.Value)
@@ -172,14 +174,20 @@ public sealed class EfWorkflowVersionCatalog : IWorkflowVersionCatalog
                 h.PerformedAt))
             .ToList();
 
-        var makerChecker = await _policyProvider.IsMakerCheckerRequiredAsync(_tenantContextAccessor.Current.Value).ConfigureAwait(false);
-        return new PromotionOverview(makerChecker, environments, history);
+        return new PromotionOverview(environments, history);
+    }
+
+    /// <inheritdoc />
+    public async Task<PromotionCheck> GetPromotionCheckAsync(WorkflowId workflowId, WorkflowVersionId versionId)
+    {
+        var detail = await GetVersionAsync(workflowId, versionId).ConfigureAwait(false);
+        return await PromotionReadiness.CheckAsync(_db, detail.Graph).ConfigureAwait(false);
     }
 
     /// <summary>Throws <see cref="WorkflowNotFoundException"/> unless the workflow is visible to the current tenant.</summary>
     private async Task EnsureWorkflowVisibleAsync(WorkflowId workflowId)
     {
-        var exists = await _db.WorkflowDefinitions.AnyAsync(d => d.WorkflowId == workflowId.Value).ConfigureAwait(false);
+        var exists = await _db.ActiveWorkflowDefinitions.AnyAsync(d => d.WorkflowId == workflowId.Value).ConfigureAwait(false);
         if (!exists)
         {
             throw new WorkflowNotFoundException(workflowId);

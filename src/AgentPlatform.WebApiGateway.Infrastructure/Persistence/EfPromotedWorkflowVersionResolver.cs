@@ -97,7 +97,9 @@ public sealed class EfPromotedWorkflowVersionResolver : IPromotedWorkflowVersion
 
         await using var command = connection.CreateCommand();
         command.CommandText =
-            "SELECT PromotedVersionId FROM registry.WorkflowPromotions WHERE WorkflowId = @WorkflowId AND Environment = @Environment;";
+            "SELECT wp.PromotedVersionId FROM registry.WorkflowPromotions wp " +
+            "JOIN registry.WorkflowDefinitions wd ON wd.WorkflowId = wp.WorkflowId " +
+            "WHERE wp.WorkflowId = @WorkflowId AND wp.Environment = @Environment AND wd.DeletedAt IS NULL;";
         command.Parameters.AddWithValue("@WorkflowId", workflowId.Value);
         command.Parameters.AddWithValue("@Environment", environment.Value);
 

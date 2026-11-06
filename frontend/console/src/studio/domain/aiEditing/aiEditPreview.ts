@@ -53,9 +53,30 @@ export function validateSelection(
   return { kind: 'ok', actions: result.actions, summary: result.summary };
 }
 
+/** Longest property value shown in a line, so one huge value can't bury the rest of the proposal. */
+const MAX_PREVIEW_VALUE_LENGTH = 120;
+
+/** Properties that decide where data goes or what credentials are used, so a person must look at them. */
+const SENSITIVE_PROPERTIES: ReadonlySet<string> = new Set(['Url', 'WebhookUrl', 'Body', 'ScopeName', 'ConnectorType', 'TargetWorkflowId']);
+
+/**
+ * Renders properties as `Key = "value"`. Model output is untrusted, so the person approving it has
+ * to see the values: a Url pointing somewhere new and a harmless change read the same otherwise.
+ * Sensitive properties are marked. Never throws, because validation reports malformed values separately.
+ */
+function describeProperties(properties: Readonly<Record<string, unknown>> | undefined): string {
+  return Object.entries(properties ?? {})
+    .map(([key, value]) => {
+      const text = String(value);
+      const shown = text.length > MAX_PREVIEW_VALUE_LENGTH ? `${text.slice(0, MAX_PREVIEW_VALUE_LENGTH)}…` : text;
+      return `${SENSITIVE_PROPERTIES.has(key) ? '⚠ ' : ''}${key} = "${shown}"`;
+    })
+    .join(', ');
+}
+
 /**
  * Describes each operation in plain language, e.g. `Add node "Check amount" (Decision)`,
- * `Connect Start → Check amount (OnSuccess)`, `Set Url on "Fetch rate"`.
+ * `Connect Start → Check amount (OnSuccess)`, `Set ⚠ Url = "https://a.test" on "Fetch rate"`.
  *
  * Node names are resolved from the live graph plus nodes added EARLIER in the same proposal, so
  * an edge to a node the AI is adding in the same batch reads by name, not by raw id. Unknown
@@ -73,7 +94,8 @@ export function describeAiOperations(operations: readonly AiGraphOperation[], gr
         const name = op.displayName?.trim() || op.nodeId;
         names.set(op.nodeId, name);
         const typeLabel = nodeTypes.get(op.nodeType)?.displayName ?? op.nodeType;
-        return `Add node "${name}" (${typeLabel})`;
+        const properties = describeProperties(op.properties);
+        return `Add node "${name}" (${typeLabel})${properties ? ` with ${properties}` : ''}`;
       }
       case 'add_edge': {
         const condition = op.conditionType && op.conditionType !== 'Always' ? ` (${op.conditionType})` : '';
@@ -81,9 +103,9 @@ export function describeAiOperations(operations: readonly AiGraphOperation[], gr
         return `Connect ${nameOf(op.fromNodeId)} → ${nameOf(op.toNodeId)}${condition}`;
       }
       case 'update_node': {
-        const keys = Object.keys(op.properties ?? {});
+        const properties = describeProperties(op.properties);
         const parts: string[] = [];
-        if (keys.length > 0) parts.push(`Set ${keys.join(', ')} on "${nameOf(op.nodeId)}"`);
+        if (properties) parts.push(`Set ${properties} on "${nameOf(op.nodeId)}"`);
         if (op.displayName !== undefined && op.displayName.trim() !== nameOf(op.nodeId)) {
           parts.push(`Rename "${nameOf(op.nodeId)}" to "${op.displayName.trim()}"`);
           names.set(op.nodeId, op.displayName.trim());

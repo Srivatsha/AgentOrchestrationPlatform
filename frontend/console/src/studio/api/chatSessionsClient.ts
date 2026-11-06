@@ -63,12 +63,14 @@ const BASE = '/api/v1/workflow-studio/sessions';
 
 /** Real HTTP implementation. */
 export class HttpChatSessionsClient implements IChatSessionsClient {
+  /** @inheritdoc */
   listSessions(scope: { projectId?: string | null; workflowId: string }): Promise<ChatSessionSummary[]> {
     const query = new URLSearchParams({ workflowId: scope.workflowId });
     if (scope.projectId) query.set('projectId', scope.projectId);
     return apiFetch<ChatSessionSummary[]>(`${BASE}?${query.toString()}`);
   }
 
+  /** @inheritdoc */
   createSession(scope: ChatSessionScope, title: string): Promise<{ sessionId: string }> {
     return apiFetch<{ sessionId: string }>(BASE, {
       method: 'POST',
@@ -76,6 +78,7 @@ export class HttpChatSessionsClient implements IChatSessionsClient {
     });
   }
 
+  /** @inheritdoc */
   async getSession(sessionId: string): Promise<ChatSessionDetail> {
     const body = await apiFetch<Omit<ChatSessionDetail, 'sharedWithUserIds'> & { sharedWithUserIds?: string[] | null }>(
       `${BASE}/${encodeURIComponent(sessionId)}`,
@@ -83,10 +86,12 @@ export class HttpChatSessionsClient implements IChatSessionsClient {
     return { ...body, sharedWithUserIds: body.sharedWithUserIds ?? [] };
   }
 
+  /** @inheritdoc */
   shareSession(sessionId: string, userId: string): Promise<void> {
     return apiFetch<void>(`${BASE}/${encodeURIComponent(sessionId)}/share`, { method: 'POST', body: { userId } });
   }
 
+  /** @inheritdoc */
   revokeShare(sessionId: string, userId: string): Promise<void> {
     return apiFetch<void>(`${BASE}/${encodeURIComponent(sessionId)}/share/${encodeURIComponent(userId)}`, { method: 'DELETE' });
   }

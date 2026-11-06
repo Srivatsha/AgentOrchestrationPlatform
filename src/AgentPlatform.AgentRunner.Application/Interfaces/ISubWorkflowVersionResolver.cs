@@ -11,11 +11,14 @@ public interface ISubWorkflowVersionResolver
 {
     /// <summary>
     /// Returns the promoted version id of <paramref name="targetWorkflowId"/> in the runner's served
-    /// environment, or <c>null</c> when the workflow does not exist, belongs to a different tenant,
-    /// or has nothing promoted.
+    /// environment, or <c>null</c> when the workflow does not exist, belongs to a different tenant or
+    /// project than the caller, is deleted, or has nothing promoted. Same project because the call
+    /// binds to whatever is promoted when it runs, so another project's promotion would otherwise
+    /// change what this project's approved runs do, with nobody here reviewing it.
     /// </summary>
     /// <param name="tenantId">The calling run's tenant - the lookup is tenant-scoped (OWASP A01) so one tenant can never invoke another tenant's workflow by guessing its id.</param>
+    /// <param name="callerWorkflowId">The calling workflow, whose project the target must share. No project matches only no project.</param>
     /// <param name="targetWorkflowId">The workflow definition to call.</param>
     /// <param name="cancellationToken">Cancellation.</param>
-    Task<Guid?> ResolvePromotedVersionAsync(Guid tenantId, Guid targetWorkflowId, CancellationToken cancellationToken);
+    Task<Guid?> ResolvePromotedVersionAsync(Guid tenantId, Guid callerWorkflowId, Guid targetWorkflowId, CancellationToken cancellationToken);
 }

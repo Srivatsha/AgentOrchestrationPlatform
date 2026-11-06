@@ -32,9 +32,11 @@ public sealed class ExecutionLog
     /// <summary>Invocations of one node.</summary>
     public IReadOnlyList<ExecutionRecord> For(string nodeId) => _records.Where(r => r.NodeId == nodeId).ToList();
 
+    /// <summary>Records one invocation.</summary>
     internal void Add(NodeContext ctx) =>
         _records.Enqueue(new ExecutionRecord(ctx.RunId, ctx.NodeId, ctx.NodeType, ctx.NodeVisitCount, ctx.PreviousOutputPayloadJson, DateTime.UtcNow));
 
+    /// <summary>Counts attempts per run and node, so a flaky executor can fail a set number of times.</summary>
     internal int NextAttempt(NodeContext ctx) => _attempts.AddOrUpdate((ctx.RunId, ctx.NodeId), 1, (_, n) => n + 1);
 
     /// <summary>
@@ -91,8 +93,10 @@ public abstract class LoggingExecutor : INodeExecutor
 /// <summary>"test.echo": succeeds, emitting {"node":"&lt;id&gt;"}.</summary>
 public sealed class EchoExecutor : LoggingExecutor
 {
+    /// <summary>Creates the executor over the test's shared log.</summary>
     public EchoExecutor(ExecutionLog log) : base("test.echo", log) { }
 
+    /// <inheritdoc />
     protected override Task<NodeResult> RunAsync(NodeContext c) =>
         Task.FromResult(NodeResult.Succeeded(c.NodeId, JsonSerializer.Serialize(new { node = c.NodeId }), $"echo {c.NodeId}"));
 }
@@ -100,8 +104,10 @@ public sealed class EchoExecutor : LoggingExecutor
 /// <summary>"test.emit": succeeds, emitting the JSON in its "Json" property verbatim (a stand-in for a node that produced a collection).</summary>
 public sealed class EmitExecutor : LoggingExecutor
 {
+    /// <summary>Creates the executor over the test's shared log.</summary>
     public EmitExecutor(ExecutionLog log) : base("test.emit", log) { }
 
+    /// <inheritdoc />
     protected override Task<NodeResult> RunAsync(NodeContext c) =>
         Task.FromResult(NodeResult.Succeeded(c.NodeId, c.Properties["Json"], "emit"));
 }
@@ -109,8 +115,10 @@ public sealed class EmitExecutor : LoggingExecutor
 /// <summary>"test.fail": always fails with a ToolFailure.</summary>
 public sealed class FailExecutor : LoggingExecutor
 {
+    /// <summary>Creates the executor over the test's shared log.</summary>
     public FailExecutor(ExecutionLog log) : base("test.fail", log) { }
 
+    /// <inheritdoc />
     protected override Task<NodeResult> RunAsync(NodeContext c) =>
         Task.FromResult(NodeResult.Failed(c.NodeId, NodeErrorCategory.ToolFailure, $"{c.NodeId} failed on purpose"));
 }
@@ -118,8 +126,10 @@ public sealed class FailExecutor : LoggingExecutor
 /// <summary>"test.invalid": always fails with a Validation error (never retryable).</summary>
 public sealed class InvalidExecutor : LoggingExecutor
 {
+    /// <summary>Creates the executor over the test's shared log.</summary>
     public InvalidExecutor(ExecutionLog log) : base("test.invalid", log) { }
 
+    /// <inheritdoc />
     protected override Task<NodeResult> RunAsync(NodeContext c) =>
         Task.FromResult(NodeResult.Failed(c.NodeId, NodeErrorCategory.Validation, "bad configuration"));
 }
@@ -127,8 +137,10 @@ public sealed class InvalidExecutor : LoggingExecutor
 /// <summary>"test.flaky": fails with a Transient error for its first FailTimes attempts, then succeeds.</summary>
 public sealed class FlakyExecutor : LoggingExecutor
 {
+    /// <summary>Creates the executor over the test's shared log.</summary>
     public FlakyExecutor(ExecutionLog log) : base("test.flaky", log) { }
 
+    /// <inheritdoc />
     protected override Task<NodeResult> RunAsync(NodeContext c)
     {
         var attempt = Log.NextAttempt(c);
@@ -141,8 +153,10 @@ public sealed class FlakyExecutor : LoggingExecutor
 /// <summary>"test.slow": sleeps SleepSeconds then succeeds.</summary>
 public sealed class SlowExecutor : LoggingExecutor
 {
+    /// <summary>Creates the executor over the test's shared log.</summary>
     public SlowExecutor(ExecutionLog log) : base("test.slow", log) { }
 
+    /// <inheritdoc />
     protected override async Task<NodeResult> RunAsync(NodeContext c)
     {
         await Task.Delay(TimeSpan.FromSeconds(Int(c, "SleepSeconds", 5))).ConfigureAwait(false);
@@ -153,8 +167,10 @@ public sealed class SlowExecutor : LoggingExecutor
 /// <summary>"test.gate": blocks until Parties executions (same run, same Barrier) are in flight at once; fails if they never are.</summary>
 public sealed class GateExecutor : LoggingExecutor
 {
+    /// <summary>Creates the executor over the test's shared log.</summary>
     public GateExecutor(ExecutionLog log) : base("test.gate", log) { }
 
+    /// <inheritdoc />
     protected override async Task<NodeResult> RunAsync(NodeContext c)
     {
         var met = await Log.ArriveAtBarrierAsync(c.RunId, c.Properties.GetValueOrDefault("Barrier", "b"), Int(c, "Parties", 2), TimeSpan.FromSeconds(20)).ConfigureAwait(false);

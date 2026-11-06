@@ -102,8 +102,8 @@ public sealed class HttpApiSessionProvider : ISessionProvider
             session.MarkOpen(openedAt);
 
             _logger.LogInformation(
-                "Opened HttpApi session {SessionId} for run {RunId} (base address {BaseAddress}), credential expires {ExpiresAt}.",
-                sessionId, request.RunId, baseAddress?.ToString() ?? "(none - node supplies absolute URLs)", lease.ExpiresAt);
+                "Opened HttpApi session {SessionId} for run {RunId} (base address host {BaseAddressHost}), credential expires {ExpiresAt}.",
+                sessionId, request.RunId, baseAddress?.Host ?? "(none - node supplies absolute URLs)", lease.ExpiresAt);
 
             return new HttpApiSessionHandle(session, connectionInfo, lease, capacitySlot, _timeProvider);
         }

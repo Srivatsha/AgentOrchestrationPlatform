@@ -34,10 +34,12 @@ export interface StudioCollaborationDrawerProps {
 
 const WHOLE_WORKFLOW = '';
 
+/** Turns a failure into text a person can read. */
 function messageOf(err: unknown): string {
   return err instanceof ApiError ? err.message : 'Something went wrong. Try again.';
 }
 
+/** Formats a timestamp in the viewer's locale. */
 function formatWhen(iso: string): string {
   const date = new Date(iso.endsWith('Z') ? iso : `${iso}Z`);
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
@@ -50,7 +52,7 @@ export function StudioCollaborationDrawer(props: StudioCollaborationDrawerProps)
 
   return (
     <section className="max-h-[50%] overflow-y-auto border-t border-line bg-surface-2 p-3" aria-label="Comments and activity" data-testid="collaboration-drawer">
-      <div className="mb-3 flex items-center gap-2">
+      <div className="mb-3 flex items-center gap-2" role="tablist" aria-label="Comments and activity views">
         <button type="button" role="tab" aria-selected={tab === 'comments'} onClick={() => onTabChange('comments')} className={tabClass(tab === 'comments')}>
           Comments
         </button>
@@ -73,6 +75,7 @@ export function StudioCollaborationDrawer(props: StudioCollaborationDrawerProps)
   );
 }
 
+/** The comments tab: open threads, a new-comment box, and an option to show resolved threads. */
 function CommentsTab({ client, workflowId, currentUserId, graph, selectedNodeId, onSelectNode, onOpenThreadCount }: StudioCollaborationDrawerProps) {
   const [comments, setComments] = useState<WorkflowComment[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -122,6 +125,7 @@ function CommentsTab({ client, workflowId, currentUserId, graph, selectedNodeId,
     return counts;
   }, [openRoots]);
 
+  /** Runs one comment action and reloads, keeping a failure on screen. Returns whether it worked, so a form only clears on success. */
   async function run(action: () => Promise<unknown>): Promise<boolean> {
     setBusy(true);
     try {
@@ -136,6 +140,7 @@ function CommentsTab({ client, workflowId, currentUserId, graph, selectedNodeId,
     }
   }
 
+  /** Posts the new comment, keeping the draft if the post fails. */
   async function submit(): Promise<void> {
     const body = draft.trim();
     if (!body) return;
@@ -238,6 +243,7 @@ interface ThreadProps {
   onResolve(resolved: boolean): Promise<boolean>;
 }
 
+/** One comment thread with its replies. A thread on a node that no longer exists stays readable, it just can't jump to that node. */
 function Thread({ root, replies, currentUserId, nodeLabel, nodeExists, busy, onSelectNode, onReply, onEdit, onDelete, onResolve }: ThreadProps) {
   const [replyText, setReplyText] = useState('');
   const resolved = root.resolvedAt !== null;
@@ -296,6 +302,7 @@ interface CommentRowProps {
   onDelete(id: string): Promise<boolean>;
 }
 
+/** One comment, with edit and delete offered only to its author. The server enforces that too. */
 function CommentRow({ comment, currentUserId, busy, onEdit, onDelete }: CommentRowProps) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(comment.body);
@@ -345,6 +352,7 @@ function CommentRow({ comment, currentUserId, busy, onEdit, onDelete }: CommentR
   );
 }
 
+/** The read-only feed of who created, saved and promoted this workflow. */
 function ActivityTab({ client, workflowId }: { client: ICollaborationClient; workflowId: string }) {
   const [events, setEvents] = useState<WorkflowAuditEvent[] | null>(null);
   const [error, setError] = useState<string | null>(null);

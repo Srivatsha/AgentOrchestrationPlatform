@@ -148,10 +148,12 @@ export function StudioToolbar({
   // Close the menu on outside click or Escape, as any popover should.
   useEffect(() => {
     if (!moreOpen) return;
+    /** Closes the More menu on a press outside it. */
     const onDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (!menuRef.current?.contains(target) && !moreButtonRef.current?.contains(target)) setMoreOpen(false);
     };
+    /** Closes the More menu on Escape. */
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setMoreOpen(false);
     };
@@ -163,6 +165,7 @@ export function StudioToolbar({
     };
   }, [moreOpen]);
 
+  /** Opens or closes the More menu. */
   function toggleMore(): void {
     const rect = moreButtonRef.current?.getBoundingClientRect();
     if (rect) setMenuPos({ top: rect.bottom + 4, right: Math.max(8, window.innerWidth - rect.right) });
@@ -367,7 +370,7 @@ export function StudioToolbar({
             className="block w-full rounded-sm px-2 py-1.5 text-left text-sm text-ink hover:bg-surface-2"
           >
             Load atlas §02 sample graph
-            <span className="block text-xs text-ink-muted">Replaces the editor with a demo workflow (not saved until you save).</span>
+            <span className="block text-xs text-ink-muted">Replaces the canvas with a demo workflow, and autosave saves it. You can undo this.</span>
           </button>
         </div>
       )}

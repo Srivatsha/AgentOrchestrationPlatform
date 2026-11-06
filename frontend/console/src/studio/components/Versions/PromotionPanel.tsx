@@ -5,11 +5,15 @@
 // token), maker-checker refusals are shown with the server's own message, and the buttons stay
 // clickable even when the UI predicts a refusal so the authoritative answer always comes from the
 // server. Every promote/rollback needs an explicit second click because it changes what runs.
+// Which environments need a separate approver comes from the server's configuration, so this panel
+// names no environment itself and follows a change to that configuration. It also shows, for the
+// selected version, what would block promoting it and which credential scopes promoting it would
+// grant, because an approver shouldn't have to read the graph to learn what they are authorizing.
 
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '../../../api/errors';
 import type { IPromotionClient, PromotionResult } from '../../api/promotionClient';
-import type { EnvironmentName, IVersionsClient, PromotionOverview, VersionSummary } from '../../api/versionsClient';
+import type { EnvironmentName, IVersionsClient, PromotionCheck, PromotionOverview, VersionSummary } from '../../api/versionsClient';
 import { authorLabel, formatWhen } from './versionFormat';
 
 /** Props for {@link PromotionPanel}. */
@@ -51,6 +55,7 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [check, setCheck] = useState<{ versionId: string; result: PromotionCheck } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -71,6 +76,24 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
     if (preselectedVersionId) setSelectedId(preselectedVersionId);
   }, [preselectedVersionId]);
 
+  const checkedVersionId = versions?.find((v) => v.versionId === selectedId)?.versionId ?? versions?.[0]?.versionId ?? null;
+  useEffect(() => {
+    if (!checkedVersionId) return;
+    let cancelled = false;
+    // Advisory only, because promotion enforces this itself, so a failed read just shows nothing.
+    versionsClient
+      .getPromotionCheck(workflowId, checkedVersionId)
+      .then((result) => {
+        if (!cancelled) setCheck({ versionId: checkedVersionId, result });
+      })
+      .catch(() => {
+        if (!cancelled) setCheck(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [versionsClient, workflowId, checkedVersionId, refreshKey]);
+
   if (error) {
     return (
       <p role="alert" className="text-xs text-danger">
@@ -87,6 +110,7 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
 
   const selected = versions.find((v) => v.versionId === selectedId) ?? versions[0];
   const authoredByMe = currentUserId !== undefined && selected.authorId.toLowerCase() === currentUserId.toLowerCase();
+  const reviewedEnvironments = overview.environments.filter((env) => env.requiresSeparateApprover).map((env) => env.environment);
 
   /** Runs the confirmed action, then refreshes so the page shows the server's resulting state. */
   async function run(action: Pending): Promise<void> {
@@ -111,9 +135,9 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
 
   return (
     <div className="space-y-3 text-xs">
-      {overview.makerCheckerRequired && (
+      {reviewedEnvironments.length > 0 && (
         <p className="rounded-sm bg-warning-tint px-2 py-1 text-ink" data-testid="maker-checker-note">
-          Maker-checker is on for this workspace: a version must be approved by someone other than its author.
+          Promoting to {reviewedEnvironments.join(' or ')} must be approved by someone other than the version's author.
         </p>
       )}
 
@@ -136,10 +160,28 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
             </option>
           ))}
         </select>
-        {authoredByMe && overview.makerCheckerRequired && (
-          <span className="text-warning">You authored this version, so the server will likely refuse your approval.</span>
-        )}
       </div>
+
+      {check?.versionId === selected.versionId && (
+        <div className="space-y-1" data-testid="promotion-check">
+          <p className="text-ink-soft">
+            Credentials this version would be granted:{' '}
+            <span className="font-medium text-ink">
+              {check.result.credentialScopes.length === 0 ? 'none' : check.result.credentialScopes.map((s) => `${s.targetType} / ${s.scopeName}`).join(', ')}
+            </span>
+          </p>
+          {check.result.issues.length > 0 && (
+            <div className="rounded-sm bg-danger-tint px-2 py-1 text-danger" data-testid="promotion-blockers">
+              <p className="font-semibold">This version can't be promoted yet:</p>
+              <ul className="list-disc pl-4">
+                {check.result.issues.map((issue) => (
+                  <li key={`${issue.code}-${issue.message}`}>{issue.message}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
 
       {outcome && (
         <p role="alert" className={`rounded-sm px-2 py-1 ${outcome.tone === 'success' ? 'bg-success-tint text-success' : 'bg-danger-tint text-danger'}`}>
@@ -159,6 +201,9 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
                 <span className="text-ink-soft">
                   {env.versionNumber === null ? 'Nothing live' : `Live: v${env.versionNumber} (promoted ${formatWhen(env.promotedAtUtc)})`}
                 </span>
+                {authoredByMe && env.requiresSeparateApprover && (
+                  <span className="text-warning">You authored this version, so someone else needs to promote it here.</span>
+                )}
               </div>
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                 {promoteConfirming ? (

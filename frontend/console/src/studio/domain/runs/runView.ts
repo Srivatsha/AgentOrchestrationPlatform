@@ -153,6 +153,7 @@ export function nextPollDelayMs(elapsedMs: number): number {
   return 6000;
 }
 
+/** Keeps a duration from showing negative when client and server clocks disagree. */
 function elapsed(ms: number): number {
   return Number.isFinite(ms) && ms > 0 ? ms : 0;
 }

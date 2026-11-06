@@ -59,9 +59,11 @@ public interface IWorkflowRunRepository
     /// otherwise hold its quota slot forever.
     /// </summary>
     /// <param name="tenantId">The tenant to list active runs for.</param>
+    /// <param name="limit">Most ids to return, so one refused start has a bounded cost.</param>
     /// <param name="cancellationToken">Propagates cancellation of the underlying read.</param>
-    /// <returns>The ids of the runs <see cref="CountActiveRunsAsync"/> counts.</returns>
-    Task<IReadOnlyList<RunId>> ListActiveRunIdsAsync(TenantId tenantId, CancellationToken cancellationToken = default);
+    /// <returns>Ids of runs <see cref="CountActiveRunsAsync"/> counts, those never observed running
+    /// first, since an unread finished run is what this exists to find.</returns>
+    Task<IReadOnlyList<RunId>> ListActiveRunIdsAsync(TenantId tenantId, int limit, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Added 2026-10-30: lists a tenant's runs, newest-first, for the Console's run-list view.

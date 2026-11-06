@@ -13,14 +13,16 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Dialog } from '../../../components/Dialog';
-import { IconEdit, IconPlus, IconStudio } from '../../../components/icons';
+import { IconEdit, IconPlus, IconStudio, IconTrash } from '../../../components/icons';
 import { ApiError } from '../../../api/errors';
 import { useAuth } from '../../../auth/AuthContext';
 import { useWorkflowDefinitions } from '../../state/useWorkflowDefinitions';
 import { HttpWorkflowDefinitionClient, type WorkflowDefinitionSummary } from '../../api/workflowDefinitionClient';
+import { DeleteWorkflowDialog } from '../DeleteWorkflow/DeleteWorkflowDialog';
 
 const client = new HttpWorkflowDefinitionClient();
 
+/** Formats a timestamp in the viewer's locale. */
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleString();
 }
@@ -47,6 +49,9 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
   const [editFormError, setEditFormError] = useState<string | null>(null);
   const [editSubmitting, setEditSubmitting] = useState(false);
 
+  const [deleteTarget, setDeleteTarget] = useState<WorkflowDefinitionSummary | null>(null);
+
+  /** Creates the workflow and opens it in Studio, showing a name conflict plainly. */
   async function handleCreate() {
     setFormError(null);
     setSubmitting(true);
@@ -77,6 +82,7 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
     setEditFormError(null);
   }
 
+  /** Saves the new name and description, showing a name conflict plainly. */
   async function handleEditSave() {
     if (!editTarget) return;
     setEditFormError(null);
@@ -157,6 +163,10 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
                         <IconEdit size={14} />
                         Edit
                       </button>
+                      <button type="button" onClick={() => setDeleteTarget(w)} className="btn-danger-text flex items-center gap-1.5 text-xs" aria-label={`Delete ${w.name}`}>
+                        <IconTrash size={14} />
+                        Delete
+                      </button>
                     </div>
                   </td>
                 </tr>
@@ -202,6 +212,18 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
             </div>
           </div>
         </Dialog>
+      )}
+
+      {deleteTarget && (
+        <DeleteWorkflowDialog
+          workflow={deleteTarget}
+          client={client}
+          onClose={() => setDeleteTarget(null)}
+          onDeleted={() => {
+            setDeleteTarget(null);
+            refresh();
+          }}
+        />
       )}
 
       {editTarget && (

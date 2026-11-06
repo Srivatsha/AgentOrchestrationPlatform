@@ -44,11 +44,13 @@ export function AddNextNodeMenu({ anchorPosition, nodeTypes, onSelectType, onClo
   const groups = useMemo(() => groupNodeTypes(nodeTypes, query), [nodeTypes, query]);
 
   useEffect(() => {
+    /** Closes the menu on a press outside it, like any popup menu. */
     function handlePointerDown(e: PointerEvent) {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         onClose();
       }
     }
+    /** Closes the menu on Escape. */
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         onClose();

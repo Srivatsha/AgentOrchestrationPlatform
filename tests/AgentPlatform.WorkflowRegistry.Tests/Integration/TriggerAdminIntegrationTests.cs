@@ -60,6 +60,7 @@ public sealed class TriggerAdminIntegrationTests : IAsyncLifetime
         await db.SaveChangesAsync();
     }
 
+    /// <summary>Builds the service, with a fixed clock when a test needs one.</summary>
     private static EfTriggerAdminService Service(WorkflowRegistryDbContext db, TimeProvider? clock = null) => new(db, clock ?? TimeProvider.System);
 
     /// <summary>A valid cron expression is stored enabled with a next fire time; a bad one is rejected and nothing is stored.</summary>
@@ -193,6 +194,41 @@ public sealed class TriggerAdminIntegrationTests : IAsyncLifetime
         Assert.Equal(0, await read.TriggerFireLog.CountAsync(f => f.TriggerId == disabledWorkflowTrigger.Trigger.TriggerId));
     }
 
+    /// <summary>
+    /// A retried occurrence reuses its Gateway idempotency key, and a different occurrence doesn't. A fresh
+    /// key per attempt is what let a lost response start a second run.
+    /// </summary>
+    [Fact]
+    public void IdempotencyKey_IsStablePerOccurrence_AndWithinTheGatewayLimit()
+    {
+        var trigger = new TriggerId(_workflowId);
+
+        var key = HttpWorkflowRunTrigger.IdempotencyKeyFor(trigger, "delivery-1");
+
+        Assert.Equal(key, HttpWorkflowRunTrigger.IdempotencyKeyFor(trigger, "delivery-1"));
+        Assert.NotEqual(key, HttpWorkflowRunTrigger.IdempotencyKeyFor(trigger, "delivery-2"));
+        Assert.True(HttpWorkflowRunTrigger.IdempotencyKeyFor(trigger, new string('x', 5000)).Length <= 200);
+    }
+
+    /// <summary>The real ledger: a released occurrence can be recorded again, and on the same context too.</summary>
+    [Fact]
+    public async Task FireLedger_ReleasedOccurrence_CanBeRecordedAgain()
+    {
+        await using var db = TestSupport.BuildContext();
+        var service = Service(db);
+        var created = await service.CreateCronAsync(new WorkflowId(_workflowId), "*/5 * * * *");
+        var triggerId = new TriggerId(created.Trigger.TriggerId);
+        var ledger = new IdempotentTriggerFireLedger(db, TimeProvider.System);
+
+        Assert.True(await ledger.TryRecordFireAsync(triggerId, "occurrence"));
+        Assert.False(await ledger.TryRecordFireAsync(triggerId, "occurrence"));
+
+        await ledger.ReleaseFireAsync(triggerId, "occurrence");
+
+        Assert.True(await ledger.TryRecordFireAsync(triggerId, "occurrence"));
+    }
+
+    /// <summary>Runs one real scheduler poll with the HTTP call to the Gateway captured.</summary>
     private static async Task RunPollCycleAsync(RecordingHandler handler, DateTimeOffset now)
     {
         await using var db = TestSupport.BuildContext();
@@ -218,7 +254,9 @@ public sealed class TriggerAdminIntegrationTests : IAsyncLifetime
     private sealed class FixedClock : TimeProvider
     {
         private readonly DateTimeOffset _now;
+        /// <summary>Creates a clock stopped at the given instant.</summary>
         public FixedClock(DateTimeOffset now) => _now = now;
+        /// <inheritdoc />
         public override DateTimeOffset GetUtcNow() => _now;
     }
 
@@ -229,6 +267,7 @@ public sealed class TriggerAdminIntegrationTests : IAsyncLifetime
         private readonly List<Captured> _requests = new();
         public IReadOnlyList<Captured> Requests { get { lock (_requests) { return _requests.ToList(); } } }
 
+        /// <inheritdoc />
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);

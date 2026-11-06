@@ -28,6 +28,7 @@ public static class WorkflowVersionEndpoints
         app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/{versionId:guid}", GetAsync);
         app.MapPost("/api/v1/workflows/{workflowId:guid}/versions/{versionId:guid}/restore", RestoreAsync);
         app.MapGet("/api/v1/workflows/{workflowId:guid}/promotions", GetPromotionOverviewAsync);
+        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/{versionId:guid}/promotion-check", GetPromotionCheckAsync);
         return app;
     }
 
@@ -100,19 +101,39 @@ public static class WorkflowVersionEndpoints
         }
     }
 
-    /// <summary>Handles <c>GET /promotions</c>: live version per environment, maker-checker policy and recent history.</summary>
+    /// <summary>Handles <c>GET /promotions</c>: live version and review rule per environment, and recent history.</summary>
     private static async Task<IResult> GetPromotionOverviewAsync(Guid workflowId, IWorkflowVersionCatalog catalog)
     {
         try
         {
             var overview = await catalog.GetPromotionOverviewAsync(new WorkflowId(workflowId)).ConfigureAwait(false);
             return Results.Ok(new PromotionOverviewHttpResponse(
-                overview.MakerCheckerRequired,
-                overview.Environments.Select(e => new EnvironmentPromotionHttpDto(e.Environment, e.VersionId, e.VersionNumber, e.PromotedAtUtc)).ToList(),
+                overview.Environments.Select(e => new EnvironmentPromotionHttpDto(e.Environment, e.VersionId, e.VersionNumber, e.PromotedAtUtc, e.RequiresSeparateApprover)).ToList(),
                 overview.History.Select(h => new PromotionHistoryHttpDto(
                     h.Action, h.Environment, h.FromVersionNumber, h.ToVersionNumber, h.PerformedBy, h.PerformedByDisplayName, h.PerformedAtUtc)).ToList()));
         }
         catch (WorkflowNotFoundException)
+        {
+            return Results.NotFound();
+        }
+    }
+
+    /// <summary>Handles <c>GET .../promotion-check</c>: what the Promote panel shows before anyone clicks. Promotion enforces the same check regardless.</summary>
+    /// <param name="workflowId">The workflow, from the route.</param>
+    /// <param name="versionId">The version, from the route.</param>
+    /// <param name="catalog">The injected catalog.</param>
+    /// <returns>200 with the blocking issues and credential scopes; 404 if the workflow or version isn't visible.</returns>
+    private static async Task<IResult> GetPromotionCheckAsync(Guid workflowId, Guid versionId, IWorkflowVersionCatalog catalog)
+    {
+        try
+        {
+            return Results.Ok(await catalog.GetPromotionCheckAsync(new WorkflowId(workflowId), new WorkflowVersionId(versionId)).ConfigureAwait(false));
+        }
+        catch (WorkflowNotFoundException)
+        {
+            return Results.NotFound();
+        }
+        catch (WorkflowVersionNotFoundException)
         {
             return Results.NotFound();
         }

@@ -18,14 +18,17 @@ namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 public sealed class LoadGraphActivity : AsyncTaskActivity<Guid, LoadedGraphDto>
 {
     private readonly IWorkflowGraphSource _graphSource;
+    private readonly IRunStartRecorder _runStartRecorder;
     private readonly ILogger<LoadGraphActivity> _logger;
 
     /// <summary>Creates the activity with the graph source it delegates the actual lookup to.</summary>
     /// <param name="graphSource">The real Workflow Registry-backed port.</param>
+    /// <param name="runStartRecorder">Marks the dispatched run as running.</param>
     /// <param name="logger">Structured logger for this activity's invocations.</param>
-    public LoadGraphActivity(IWorkflowGraphSource graphSource, ILogger<LoadGraphActivity> logger)
+    public LoadGraphActivity(IWorkflowGraphSource graphSource, IRunStartRecorder runStartRecorder, ILogger<LoadGraphActivity> logger)
     {
         _graphSource = graphSource;
+        _runStartRecorder = runStartRecorder;
         _logger = logger;
     }
 
@@ -45,11 +48,25 @@ public sealed class LoadGraphActivity : AsyncTaskActivity<Guid, LoadedGraphDto>
     ///    shape to round-trip on replay.
     /// 3. Wrap it with the resolved TenantId (see LoadedGraphDto.cs's own header for why this
     ///    rides alongside the graph rather than through WorkflowRunInput).
+    /// 4. Mark the run Running. Here rather than in a new activity because this one already runs
+    ///    first on every run, so in-flight runs replay the same commands. A failed write is only
+    ///    logged: it can't lose work, and a credentialed node then fails closed at the Broker.
     /// </remarks>
     protected override async Task<LoadedGraphDto> ExecuteAsync(TaskContext context, Guid workflowVersionId)
     {
         _logger.LogInformation("Loading graph document for workflow version {WorkflowVersionId}.", workflowVersionId);
         var lookup = await _graphSource.GetGraphAsync(workflowVersionId, CancellationToken.None).ConfigureAwait(false);
-        return new LoadedGraphDto(lookup.TenantId, GraphDocumentMapper.ToDto(lookup.Graph), lookup.WorkflowId);
+        var loaded = new LoadedGraphDto(lookup.TenantId, GraphDocumentMapper.ToDto(lookup.Graph), lookup.WorkflowId);
+
+        try
+        {
+            await _runStartRecorder.MarkRunningAsync(context.OrchestrationInstance.InstanceId, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not mark run {InstanceId} as Running; a credentialed node in it will be refused.", context.OrchestrationInstance.InstanceId);
+        }
+
+        return loaded;
     }
 }

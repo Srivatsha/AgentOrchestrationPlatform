@@ -341,6 +341,7 @@ public static class BindingResolver
         return false;
     }
 
+    /// <summary>Renders one path step for an error message, so the message names the exact reference that failed.</summary>
     private static string Describe(PathStep step) => step.Name ?? $"[{step.Index}]";
 
     /// <summary>Builds the retained form of a node output, dropping (but flagging) one that is too large.</summary>

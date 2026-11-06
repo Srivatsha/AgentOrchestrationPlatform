@@ -36,6 +36,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useSelectedProject } from '../../projects/ProjectContext';
 import { IconPlus, IconSparkles } from '../../components/icons';
 import { Dialog } from '../../components/Dialog';
+import { useWorkflowAutosave } from '../state/useWorkflowAutosave';
 import { ATLAS_SAMPLE_GRAPH } from '../domain/__fixtures__/atlasSampleGraph';
 import type { EdgeConditionType, WorkflowGraph } from '../domain/types';
 import { GraphSimulator } from '../domain/simulation/GraphSimulator';
@@ -205,6 +206,8 @@ export function WorkflowStudioPage() {
   // save; the Registry answers 409 if a newer version exists (someone else saved). A ref because the
   // async save paths read it at call time and it must never itself cause a render.
   const baseVersionIdRef = useRef<string | null>(null);
+  // Bumped whenever a different workflow opens, so a save that finishes afterwards knows it is stale.
+  const loadGenerationRef = useRef(0);
   // Set when the Registry refused a save with 409. While non-null, autosave is paused and the
   // ConflictBanner asks the author to choose; nothing is resolved automatically.
   const [conflict, setConflict] = useState<{ message: string } | null>(null);
@@ -307,6 +310,7 @@ export function WorkflowStudioPage() {
   useEffect(() => {
     const fromUrl = searchParams.get('workflowId');
     const id = fromUrl ?? '';
+    loadGenerationRef.current += 1;
     setWorkflowId(id);
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
@@ -323,8 +327,10 @@ export function WorkflowStudioPage() {
     if (!id) {
       store.dispatch({ type: 'LOAD_GRAPH', graph: EMPTY_GRAPH });
       // No workflow to autosave against - null (as opposed to a JSON string) means "nothing to
-      // compare against," which the autosave effect below also treats as "don't save."
+      // compare against," which autosave treats as "don't save." Also clears a load this just
+      // abandoned, whose cleanup stops it from ever clearing the flag itself.
       lastSavedGraphJsonRef.current = null;
+      setDraftLoading(false);
       return;
     }
 
@@ -346,11 +352,16 @@ export function WorkflowStudioPage() {
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setDraftError(err instanceof ApiError ? err.message : 'Failed to load this workflow.');
+        // Says what it means for the author, not just what went wrong: the canvas below is a placeholder,
+        // and anything done on it can't be saved.
+        const reason = err instanceof ApiError ? err.message : 'Unknown error.';
+        setDraftError(`This workflow didn't load, so what you see isn't it and nothing here will be saved. Reload before editing. (${reason})`);
         store.dispatch({ type: 'LOAD_GRAPH', graph: EMPTY_GRAPH });
-        // The real draft failed to load - do NOT seed the baseline to EMPTY_GRAPH's JSON, or a
-        // subsequent edit's autosave could silently overwrite a draft we never actually saw.
+        // The real draft failed to load, and the canvas now shows an empty placeholder. A null
+        // baseline stops autosave saving that over a draft we never saw (see useWorkflowAutosave),
+        // and handlePublish refuses too, so say plainly that nothing here will be saved.
         lastSavedGraphJsonRef.current = null;
+        setAutosaveStatus({ kind: 'failed', message: 'Not saved: this workflow did not load.' });
       })
       .finally(() => {
         if (!cancelled) setDraftLoading(false);
@@ -427,11 +438,7 @@ export function WorkflowStudioPage() {
 
   /** Replaces the current graph document wholesale with the real atlas §02 / WorkflowReplayTests fixture, resetting selection, any prior simulation trace, and any prior publish result. */
   function handleLoadSample(): void {
-    store.dispatch({ type: 'LOAD_GRAPH', graph: ATLAS_SAMPLE_GRAPH });
-    setSelectedNodeId(null);
-    setSelectedEdgeId(null);
-    setSimulationResult(null);
-    setPublishState({ kind: 'idle' });
+    replaceGraphUndoably(ATLAS_SAMPLE_GRAPH);
   }
 
   /**
@@ -446,12 +453,14 @@ export function WorkflowStudioPage() {
     setPublishState({ kind: 'idle' });
   }
 
+  /** Applies a template as one undo step and stops the gallery reopening for this workflow. */
   function handleApplyTemplate(template: WorkflowTemplate): void {
     replaceGraphUndoably(template.graph);
     galleryDismissedRef.current.add(workflowId);
     setTemplatesOpen(false);
   }
 
+  /** Dismisses the gallery for this workflow, so it doesn't reopen on every edit of an empty canvas. */
   function handleCloseTemplates(): void {
     galleryDismissedRef.current.add(workflowId);
     setTemplatesOpen(false);
@@ -486,17 +495,27 @@ export function WorkflowStudioPage() {
       setPublishState({ kind: 'failed', message: 'Open a workflow first - pick one from the left panel or a Project\'s Workflows tab.' });
       return;
     }
+    if (lastSavedGraphJsonRef.current === null) {
+      // The real draft was never seen (see the load effect), so this canvas is a placeholder, and
+      // saving it would replace the workflow's head with no conflict check.
+      setPublishState({ kind: 'failed', message: 'This workflow did not load, so it can\'t be saved. Reload the page first.' });
+      return;
+    }
     if (isSavingRef.current) {
       // The autosave loop below (or another explicit click) is already saving this exact moment -
       // let it finish rather than racing a second concurrent POST for the same workflow.
+      setPublishState({ kind: 'failed', message: 'A save is already in progress. Try again in a moment.' });
       return;
     }
     isSavingRef.current = true;
     setPublishState({ kind: 'publishing' });
     const graphAtSaveTime = store.graph;
+    const generation = loadGenerationRef.current;
     try {
       const authorId = session?.userId ?? '';
       const result = await publishClient.saveDraft(workflowId.trim(), graphAtSaveTime, authorId, baseVersionIdRef.current);
+      // The author opened another workflow meanwhile: this result must not touch its baseline.
+      if (generation !== loadGenerationRef.current) return;
       if (result.kind === 'saved') {
         setPublishState({ kind: 'succeeded', workflowVersionId: result.workflowVersionId });
         lastSavedGraphJsonRef.current = JSON.stringify(graphAtSaveTime);
@@ -514,9 +533,10 @@ export function WorkflowStudioPage() {
         setPublishState({ kind: 'failed', message: result.error });
       }
     } catch (err) {
-      setPublishState({ kind: 'failed', message: err instanceof Error ? err.message : 'Unknown error.' });
+      if (generation === loadGenerationRef.current) setPublishState({ kind: 'failed', message: err instanceof Error ? err.message : 'Unknown error.' });
     } finally {
       isSavingRef.current = false;
+      rerunAutosave();
     }
   }
 
@@ -537,56 +557,21 @@ export function WorkflowStudioPage() {
    * see STRUCTURAL_VALIDATION_CODES's own doc comment for how this was discovered and why it's
    * scoped this way rather than either extreme (gate on everything, or gate on nothing).
    */
-  useEffect(() => {
-    if (!workflowId.trim() || draftLoading) return;
-    // A save conflict is unresolved: do not keep trying to save over someone else's work. Cleared
-    // by the author's explicit choice in the ConflictBanner, which also re-runs this effect.
-    if (conflict) return;
-
-    const currentJson = JSON.stringify(store.graph);
-    if (currentJson === lastSavedGraphJsonRef.current) return; // nothing has actually changed
-
-    if (hasStructuralBlockingIssue) {
-      // The Registry would hard-reject this exact shape no matter what - don't even attempt the
-      // call. This clears itself automatically on the next graph change once the author fixes it
-      // (e.g. connects the node), since this effect re-runs on every store.graph change.
-      setAutosaveStatus({ kind: 'blocked' });
-      return;
-    }
-
-    setAutosaveStatus({ kind: 'pending' });
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        if (isSavingRef.current) return; // an explicit Publish is mid-flight right now - the next edit (or this debounce re-firing once it's done) will catch up
-        isSavingRef.current = true;
-        setAutosaveStatus({ kind: 'saving' });
-        try {
-          const authorId = session?.userId ?? '';
-          const result = await publishClient.saveDraft(workflowId.trim(), store.graph, authorId, baseVersionIdRef.current);
-          if (result.kind === 'saved') {
-            lastSavedGraphJsonRef.current = currentJson;
-            baseVersionIdRef.current = result.workflowVersionId;
-            setVersionsRefreshKey(result.workflowVersionId);
-            setAutosaveStatus({ kind: 'saved' });
-          } else if (result.kind === 'conflict') {
-            setAutosaveStatus({ kind: 'conflict' });
-            setConflict({ message: result.message });
-          } else if (result.kind === 'workflow-not-found') {
-            setAutosaveStatus({ kind: 'failed', message: 'Workflow not found for this tenant.' });
-          } else {
-            setAutosaveStatus({ kind: 'failed', message: result.error });
-          }
-        } catch (err) {
-          setAutosaveStatus({ kind: 'failed', message: err instanceof Error ? err.message : 'Unknown error.' });
-        } finally {
-          isSavingRef.current = false;
-        }
-      })();
-    }, AUTOSAVE_DEBOUNCE_MS);
-
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [store.graph, workflowId, draftLoading, hasStructuralBlockingIssue, conflict]);
+  const rerunAutosave = useWorkflowAutosave({
+    workflowId,
+    graph: store.graph,
+    paused: draftLoading || conflict !== null,
+    structurallyBlocked: hasStructuralBlockingIssue,
+    debounceMs: AUTOSAVE_DEBOUNCE_MS,
+    lastSavedGraphJsonRef,
+    baseVersionIdRef,
+    isSavingRef,
+    generationRef: loadGenerationRef,
+    save: (id, graph, baseVersionId) => publishClient.saveDraft(id, graph, session?.userId ?? '', baseVersionId),
+    onStatus: setAutosaveStatus,
+    onSaved: setVersionsRefreshKey,
+    onConflict: (message) => setConflict({ message }),
+  });
 
   /** Loads a version fetched from the Registry into the editor as the new saved baseline: its id
    * becomes the concurrency base and its content the "nothing unsaved" reference, so autosave does
@@ -628,9 +613,11 @@ export function WorkflowStudioPage() {
     setConflictBusy(true);
     setConflictResolveError(null);
     const graphAtSaveTime = store.graph;
+    const generation = loadGenerationRef.current;
     try {
       const head = await versionsClient.getHead(workflowId.trim());
       const result = await publishClient.saveDraft(workflowId.trim(), graphAtSaveTime, session?.userId ?? '', head?.version.versionId ?? null);
+      if (generation !== loadGenerationRef.current) return;
       if (result.kind === 'saved') {
         baseVersionIdRef.current = result.workflowVersionId;
         lastSavedGraphJsonRef.current = JSON.stringify(graphAtSaveTime);

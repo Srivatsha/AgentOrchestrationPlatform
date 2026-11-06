@@ -46,6 +46,7 @@ export function WorkflowConfigDrawer({ graph, onClose, knownNodeTypeIds, onImpor
   const { authorId: _authorId, ...configOnly } = toSaveDraftHttpRequest(graph, '');
   const json = JSON.stringify(configOnly, null, 2);
 
+  /** Copies the graph JSON, showing a brief confirmation. */
   async function handleCopy() {
     try {
       await navigator.clipboard.writeText(json);

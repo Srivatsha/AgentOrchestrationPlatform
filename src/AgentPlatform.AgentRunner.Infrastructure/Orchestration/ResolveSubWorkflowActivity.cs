@@ -13,8 +13,9 @@ namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 
 /// <summary>Input to <see cref="ResolveSubWorkflowActivity"/>.</summary>
 /// <param name="TenantId">The calling run's tenant; the lookup is scoped to it.</param>
+/// <param name="CallerWorkflowId">The calling workflow, whose project the target must share.</param>
 /// <param name="TargetWorkflowId">The workflow definition to resolve.</param>
-public sealed record ResolveSubWorkflowRequest(Guid TenantId, Guid TargetWorkflowId);
+public sealed record ResolveSubWorkflowRequest(Guid TenantId, Guid CallerWorkflowId, Guid TargetWorkflowId);
 
 /// <summary>Activity wrapper around <see cref="ISubWorkflowVersionResolver"/>; returns the promoted version id, or <c>null</c> when none.</summary>
 public sealed class ResolveSubWorkflowActivity : AsyncTaskActivity<ResolveSubWorkflowRequest, Guid?>
@@ -37,6 +38,6 @@ public sealed class ResolveSubWorkflowActivity : AsyncTaskActivity<ResolveSubWor
     protected override async Task<Guid?> ExecuteAsync(TaskContext context, ResolveSubWorkflowRequest request)
     {
         _logger.LogInformation("Resolving promoted version of sub-workflow {WorkflowId}.", request.TargetWorkflowId);
-        return await _resolver.ResolvePromotedVersionAsync(request.TenantId, request.TargetWorkflowId, CancellationToken.None).ConfigureAwait(false);
+        return await _resolver.ResolvePromotedVersionAsync(request.TenantId, request.CallerWorkflowId, request.TargetWorkflowId, CancellationToken.None).ConfigureAwait(false);
     }
 }

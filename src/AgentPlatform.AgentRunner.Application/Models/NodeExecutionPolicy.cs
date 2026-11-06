@@ -68,6 +68,7 @@ public sealed record NodeExecutionPolicy(int MaxAttempts, int BackoffSeconds, in
         return new NodeExecutionPolicy(maxAttempts, backoff, timeout);
     }
 
+    /// <summary>Reads an integer policy setting, failing with the key named, because a mistyped retry setting should stop the node rather than silently disable retries.</summary>
     private static int ReadInt(IReadOnlyDictionary<string, string> properties, string key, int defaultValue, int min, int max)
     {
         if (!properties.TryGetValue(key, out var raw) || string.IsNullOrWhiteSpace(raw))

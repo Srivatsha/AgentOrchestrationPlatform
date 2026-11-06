@@ -39,7 +39,7 @@ public sealed class EfWorkflowAuditReader : IWorkflowAuditReader
         var created = await _dbContext.Database.SqlQuery<CreatedRow>(
             $@"SELECT d.CreatedBy AS ActorId, u.DisplayName AS ActorName, d.CreatedAt AS At, d.Name AS Name
                FROM registry.WorkflowDefinitions d JOIN tenancy.Users u ON u.UserId = d.CreatedBy
-               WHERE d.WorkflowId = {workflowId} AND d.TenantId = {tenantId}").ToListAsync(ct).ConfigureAwait(false);
+               WHERE d.WorkflowId = {workflowId} AND d.TenantId = {tenantId} AND d.DeletedAt IS NULL").ToListAsync(ct).ConfigureAwait(false);
         if (created.Count == 0)
         {
             throw new StudioWorkflowNotFoundException(workflowId);

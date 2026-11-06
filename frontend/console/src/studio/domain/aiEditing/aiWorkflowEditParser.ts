@@ -143,6 +143,29 @@ export function validateAiOperations(
   let updatedCount = 0;
   let removedCount = 0;
 
+  /**
+   * Checks an operation's properties before they reach the graph. Model output is untrusted, and
+   * the graph model holds only strings, so a number here would crash the validator during render.
+   * The same rule graphImport.ts applies to imported JSON.
+   */
+  function readProperties(properties: unknown, opIndex: number): Record<string, string> | null {
+    if (properties === undefined) return {};
+    if (typeof properties !== 'object' || properties === null || Array.isArray(properties)) {
+      errors.push(`Operation ${labelOf(opIndex)}: "properties" must be an object of text values.`);
+      return null;
+    }
+    const result: Record<string, string> = {};
+    for (const [key, value] of Object.entries(properties)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype' || typeof value !== 'string') {
+        errors.push(`Operation ${labelOf(opIndex)}: property "${key}" must have a text value.`);
+        return null;
+      }
+      result[key] = value;
+    }
+    return result;
+  }
+
+  /** Maps a node id from the proposal to the one actually applied (an added node may have been renamed to avoid a collision), recording an error if it doesn't exist. */
   function resolveNodeId(rawId: string, opIndex: number, field: string): string | null {
     const resolved = idRemap.get(rawId) ?? rawId;
     if (!knownNodeIds.has(resolved)) {
@@ -169,6 +192,8 @@ export function validateAiOperations(
           errors.push(`Operation ${labelOf(index)}: "add_node" requires a nodeId.`);
           return;
         }
+        const addProperties = readProperties(operation.properties, index);
+        if (addProperties === null) return;
         const appliedId = knownNodeIds.has(operation.nodeId) ? generateCollisionFreeId(knownNodeIds, operation.nodeId) : operation.nodeId;
         idRemap.set(operation.nodeId, appliedId);
         knownNodeIds.add(appliedId);
@@ -177,7 +202,7 @@ export function validateAiOperations(
           nodeId: appliedId,
           nodeType: operation.nodeType,
           displayName: operation.displayName,
-          properties: operation.properties ?? {},
+          properties: addProperties,
         };
         actions.push({ type: 'ADD_NODE', node });
         addedCount.nodes += 1;
@@ -209,10 +234,12 @@ export function validateAiOperations(
       case 'update_node': {
         const nodeId = resolveNodeId(operation.nodeId, index, 'nodeId');
         if (nodeId === null) return;
+        const updateProperties = readProperties(operation.properties, index);
+        if (updateProperties === null) return;
         actions.push({
           type: 'UPDATE_NODE_PROPERTIES',
           nodeId,
-          properties: operation.properties ?? {},
+          properties: updateProperties,
           displayName: operation.displayName,
         });
         updatedCount += 1;

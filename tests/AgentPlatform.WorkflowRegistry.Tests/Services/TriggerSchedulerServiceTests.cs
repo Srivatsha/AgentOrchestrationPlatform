@@ -142,6 +142,45 @@ public class TriggerSchedulerServiceTests
         Assert.Empty(runTrigger.Calls);
     }
 
+    /// <summary>A start the Gateway refused is not reported as fired, and the same occurrence can be retried.</summary>
+    [Fact]
+    public async Task FireWebhookTriggerAsync_WhenStartFails_ReportsNotFired_AndARetryStartsTheRun()
+    {
+        var repository = new FakeTriggerDefinitionRepository();
+        var triggerId = TriggerId.New();
+        repository.Add(new TriggerDefinition(triggerId, WorkflowId.New(), "Fake", "{}", isEnabled: true));
+        var runTrigger = new FakeWorkflowRunTrigger { FailNextStart = true };
+        var scheduler = BuildScheduler(repository, new FakeTriggerFireLedger(), runTrigger, new FakePollableTrigger("Fake", _ => TriggerResult.Fire("delivery-1")));
+
+        var failed = await scheduler.FireWebhookTriggerAsync(triggerId, "secret", "delivery-1", "{}");
+        var retried = await scheduler.FireWebhookTriggerAsync(triggerId, "secret", "delivery-1", "{}");
+
+        Assert.False(failed.ShouldFire);
+        Assert.True(failed.RunStartFailed);
+        Assert.False(failed.Faulted); // A fault means 401 to a webhook caller, which would be a lie here.
+        Assert.True(retried.ShouldFire);
+        Assert.Equal(2, runTrigger.Calls.Count);
+    }
+
+    /// <summary>A repeat of an occurrence that really did start a run reports that this call started nothing.</summary>
+    [Fact]
+    public async Task FireWebhookTriggerAsync_WhenDuplicate_ReportsNotFired_AndStartsNothing()
+    {
+        var repository = new FakeTriggerDefinitionRepository();
+        var triggerId = TriggerId.New();
+        repository.Add(new TriggerDefinition(triggerId, WorkflowId.New(), "Fake", "{}", isEnabled: true));
+        var runTrigger = new FakeWorkflowRunTrigger();
+        var scheduler = BuildScheduler(repository, new FakeTriggerFireLedger(), runTrigger, new FakePollableTrigger("Fake", _ => TriggerResult.Fire("delivery-1")));
+
+        var first = await scheduler.FireWebhookTriggerAsync(triggerId, "secret", "delivery-1", "{}");
+        var duplicate = await scheduler.FireWebhookTriggerAsync(triggerId, "secret", "delivery-1", "{}");
+
+        Assert.True(first.ShouldFire);
+        Assert.False(duplicate.ShouldFire);
+        Assert.False(duplicate.Faulted);
+        Assert.Single(runTrigger.Calls);
+    }
+
     /// <summary>Firing a webhook trigger id that doesn't resolve to any known, enabled trigger
     /// returns a faulted result rather than throwing.</summary>
     [Fact]

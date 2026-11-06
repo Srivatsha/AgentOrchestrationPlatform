@@ -56,12 +56,14 @@ export function containsBinding(text: string | undefined): boolean {
 
 const isWordChar = (c: string): boolean => /[A-Za-z0-9_]/.test(c);
 
+/** Reads a run of name characters starting at pos. */
 function readWord(s: string, pos: number, allowDash: boolean): { word: string; pos: number } {
   let end = pos;
   while (end < s.length && (isWordChar(s[end]) || (allowDash && s[end] === '-'))) end++;
   return { word: s.slice(pos, end), pos: end };
 }
 
+/** Parses the text between the braces. Must accept and reject exactly what the Runner's BindingTemplate does, or Studio would approve a binding the run then fails. */
 function parseReference(inner: string): { ok: true; reference: BindingReference } | { ok: false; error: string } {
   if (inner.length === 0) return { ok: false, error: 'the binding is empty.' };
 
@@ -71,6 +73,7 @@ function parseReference(inner: string): { ok: true; reference: BindingReference 
   let root: BindingRoot;
   let id: string | undefined;
 
+  /** Consumes the dot between two parts of a reference, returning an error message if it is missing. */
   const expectDot = (): string | null => {
     if (inner[pos] === '.') {
       pos++;

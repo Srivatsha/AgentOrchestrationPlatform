@@ -32,6 +32,7 @@ export function StudioVersionsDrawer(props: StudioVersionsDrawerProps) {
   const { tab, onTabChange, onClose, workflowId } = props;
   const [preselectedVersionId, setPreselectedVersionId] = useState<string | null>(null);
 
+  /** Styles a tab by whether it is selected. */
   const tabClass = (active: boolean) =>
     `px-2.5 py-1 text-xs rounded-sm border ${active ? 'border-accent text-accent' : 'border-border text-ink'} bg-surface`;
 

@@ -86,6 +86,9 @@ public static class AgentToolkitServiceCollectionExtensions
                 // — a Tier 0 finding this chunk was explicitly briefed to remember.
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("AgentOrchestrationPlatform-AgentToolkit/1.0");
             })
+            // The default logging handlers write each full request URL at Info, and a bound URL can
+            // hold a secret. HttpApiConnector logs what is needed, host only.
+            .RemoveAllLoggers()
             .ConfigurePrimaryHttpMessageHandler(sp => BuildSsrfSafeHandler(sp.GetRequiredService<IOutboundUrlAllowlistPolicy>()))
             .AddPolicyHandler((sp, _) => BuildRetryPolicy(sp.GetRequiredService<IOptions<AgentToolkitOptions>>().Value))
             .AddPolicyHandler((sp, _) => BuildCircuitBreakerPolicy(sp.GetRequiredService<IOptions<AgentToolkitOptions>>().Value));

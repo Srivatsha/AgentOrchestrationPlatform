@@ -4,10 +4,13 @@
 // ExecuteSubWorkflowAsync). Runtime guarantees this definition documents:
 //   * The target is resolved to its promoted version at execution time (recorded in history, so a
 //     promotion mid-run never changes an in-flight run), scoped to the caller's tenant.
-//   * The child receives the preceding node's output as its input and acts under the parent's run id.
+//   * The child receives the preceding node's output as its input.
 //   * Child failure = this node fails (route it with an OnFailure edge); its output is the child's output.
-//   * Guards: a workflow cannot call itself, and nesting is capped at depth 5 (so A -> B -> A cycles
-//     stop). A sub-workflow containing approval.human is refused at runtime.
+//   * Guards, all enforced by the runner: the target must be in the caller's project, a workflow cannot
+//     call itself, and a run has a limit on calls. Until sub-workflows have their own run identity, the
+//     target may only hold decision, terminal, transform, wait, fork/join and for-each nodes, so calls
+//     don't nest and it can make no HTTP or LLM call. Studio can't see the target's nodes from here, so
+//     a target breaking this passes validation and is refused when the run reaches it.
 //
 // Authoring-time the target is a workflow id (GUID). A picker UI is a follow-up; until then the id
 // is pasted in. "Not itself" can only be checked when the caller passes the current workflow id via
@@ -19,9 +22,6 @@ import { validateAgainstSchema } from './schemaValidation';
 
 /** Must match ControlNodeTypes.SubWorkflow in the Agent Runner. */
 export const SUB_WORKFLOW_TYPE_ID = 'workflow.call';
-
-/** Deepest sub-workflow nesting the runner allows (WorkflowOrchestration.MaxSubWorkflowDepth). */
-export const MAX_SUB_WORKFLOW_DEPTH = 5;
 
 const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

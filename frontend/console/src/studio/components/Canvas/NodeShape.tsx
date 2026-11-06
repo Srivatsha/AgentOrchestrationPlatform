@@ -216,6 +216,7 @@ export function NodeShape({
   // edge, so "+" keeps its original right-edge spot (where AddNextNodeMenu's popover opens).
   const addNext = direction === 'horizontal' ? { x: port.x + ADD_NEXT_GAP, y: port.y } : { x: NODE_WIDTH, y: NODE_HEIGHT / 2 };
 
+  /** Selects the node, adding to the selection when the modifier key is held. */
   const handleActivate = (additive: boolean) => {
     if (suppressNextClickRef.current) {
       // This click is the trailing click event from a drag gesture's pointer-up, not a real
@@ -227,6 +228,7 @@ export function NodeShape({
     onSelect(node.nodeId, additive);
   };
 
+  /** Starts a possible drag. It only becomes one past a small threshold, so a slightly shaky click still selects. */
   const handlePointerDown = (e: React.PointerEvent<SVGGElement>) => {
     // Ignore a non-primary mouse button (e.g. right-click for a context menu) - touch/pen report
     // button 0 too, so this never blocks them.
@@ -253,6 +255,7 @@ export function NodeShape({
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
+  /** Moves the node once the pointer has passed the drag threshold. */
   const handlePointerMove = (e: React.PointerEvent<SVGGElement>) => {
     const drag = dragStateRef.current;
     if (!drag) {
@@ -276,6 +279,7 @@ export function NodeShape({
     });
   };
 
+  /** Ends the drag, or selects the node if the pointer never passed the threshold. */
   const handlePointerUp = (e: React.PointerEvent<SVGGElement>) => {
     const drag = dragStateRef.current;
     dragStateRef.current = null;

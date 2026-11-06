@@ -112,6 +112,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<RegistrySubWorkflowVersionResolver>>()));
         services.AddSingleton<IAssetValueSource>(sp =>
             new SqlAssetValueSource(connectionString, sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SqlAssetValueSource>>()));
+        services.AddSingleton<IRunStartRecorder>(_ => new SqlRunStartRecorder(connectionString));
         services.AddSingleton<IWorkflowGraphSource>(sp =>
             new RegistryWorkflowGraphSource(connectionString, sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<RegistryWorkflowGraphSource>>()));
 

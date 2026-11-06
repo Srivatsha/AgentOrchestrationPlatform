@@ -92,8 +92,9 @@ validating against old code:
 ./scripts/dev-services-up.sh
 ```
 
-This builds the solution once, then starts six things, each in its own
-window (PowerShell) or log file under `scripts/.logs/` (Bash):
+This builds the solution once, then starts seven things, each in its own
+window (PowerShell, titled `AgentPlatform - <service>`) or log file under
+`scripts/.logs/` (Bash):
 
 | Service | Where | Why it must run |
 | --- | --- | --- |
@@ -103,6 +104,7 @@ window (PowerShell) or log file under `scripts/.logs/` (Bash):
 | **Agent Runner Worker** | no port | Executes dispatched runs. Without it a run sits `Queued` forever |
 | **Workflow Registry Worker** | no port | Fires scheduled (cron) triggers every ~15 s. Without it a schedule never fires |
 | **Approvals API** | `http://localhost:5299` | Where an `approval.human` node creates its task (the Runner's `ApprovalsHitlBaseAddress` default) |
+| **Credential Broker** | `http://localhost:8443` | Issues the lease every `toolkit.http` and `notify.webhook` node needs. No Vault or Docker here: its default secret backend is in memory |
 
 The workers have no HTTP port, so the script stops them by their recorded
 window's process tree (PowerShell) or recorded PID (Bash) - never by process
@@ -116,16 +118,23 @@ name - and the script reports that it cannot probe them; look for
   `Gateway:Environment` and the Runner's `DurableTask:ServedEnvironment`
   both default to `Dev`. **Run** in Studio executes the version promoted to
   `Dev` (Promote a saved version first); it never runs the canvas draft.
+- Anyone can promote to `Dev`. `Staging` and `Prod` must be approved by someone
+  other than the version's author. This is data, not code: change
+  `ref.EnvironmentCodes.RequiresSeparateApprover` to change it, no deployment needed.
 - Scheduled and webhook triggers start the same promoted `Dev` version. The
   Registry Worker signs a short-lived token with the shared `Jwt` key
   (`appsettings.Development.json` in the Gateway, Registry API and Registry
   Worker must carry the same `Jwt:SigningKeyBase64`) and calls the Gateway's
   `POST /api/v1/runs` with the workflow's owning tenant.
-- **Not started: the Credential Broker.** It needs Vault, i.e. Docker via
-  `scripts/dev-up.ps1`, which is not part of this script. A run containing a
-  node that needs a credential (for example a Toolkit HTTP action) fails at
-  that node with a credential error; runs made of other nodes (terminal,
-  decision, transform, wait, fork/join, ...) are unaffected.
+- Promoting a version declares the credential scopes its `toolkit.http` and
+  `notify.webhook` nodes use; the Credential Broker refuses anything undeclared.
+  A version promoted before this existed has no declarations, so promote it
+  again (or roll back to it) before its HTTP nodes can run.
+- An HTTP node can only call hosts on the Runner's outbound allowlist
+  (`AllowedHosts` in `AgentRunner.Worker`'s `appsettings.Development.json`).
+- A sub-workflow (`workflow.call`) must be in the caller's project and may only
+  hold decision, terminal, transform, wait, fork/join and for-each nodes, because
+  sub-workflows have no run identity of their own yet.
 - A human can be shown a pending approval in Studio, but resolving it
   through the Gateway is still the placeholder `UnavailableApprovalTaskService`
   (see that file's header), so an `approval.human` run waits until its SLA

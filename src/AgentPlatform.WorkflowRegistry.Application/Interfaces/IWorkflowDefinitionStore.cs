@@ -112,4 +112,23 @@ public interface IWorkflowDefinitionStore : IWorkflowVersionReader
     /// tenant - never an exception, since this is a lightweight read used only for display, the
     /// same "reads are open" precedent <see cref="ListAsync"/> already follows.</returns>
     Task<WorkflowSummary?> GetAsync(WorkflowId workflowId);
+
+    /// <summary>
+    /// Deletes a workflow so that it can no longer be seen, edited or started, while keeping its
+    /// versions, run history and promotion history as the audit record. The name becomes reusable.
+    /// Runs already in progress finish, since they hold their own version id.
+    /// </summary>
+    /// <param name="workflowId">The workflow to delete.</param>
+    /// <param name="deletedBy">The validated caller, recorded on the row.</param>
+    /// <exception cref="Domain.Exceptions.WorkflowNotFoundException">Thrown when
+    /// <paramref name="workflowId"/> does not resolve to a live workflow visible to the current tenant.</exception>
+    /// <remarks>
+    /// Steps, applied in one transaction so a workflow is never half-deleted:
+    /// 1. Mark the definition deleted, hiding it from every lookup in this component.
+    /// 2. Disable its triggers, because the schedule and webhook paths read triggers directly.
+    /// 3. Remove its current promotion pointers, because the Gateway and the Runner's sub-workflow
+    ///    resolver both start runs from those pointers. That one change makes every start path
+    ///    refuse it. registry.PromotionHistory is untouched.
+    /// </remarks>
+    Task DeleteAsync(WorkflowId workflowId, UserId deletedBy);
 }

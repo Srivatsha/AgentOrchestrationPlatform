@@ -86,6 +86,7 @@ public sealed class ServiceTokenIssuer
         return signingInput + "." + Base64Url(hmac.ComputeHash(Encoding.ASCII.GetBytes(signingInput)));
     }
 
+    /// <summary>Encodes bytes as base64url, the alphabet a JWT requires.</summary>
     private static string Base64Url(byte[] bytes) =>
         Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 }

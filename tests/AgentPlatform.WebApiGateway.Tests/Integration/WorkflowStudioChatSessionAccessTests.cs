@@ -47,6 +47,7 @@ public sealed class WorkflowStudioChatSessionAccessTests : IAsyncLifetime
     {
         public int Calls { get; private set; }
 
+        /// <inheritdoc />
         public Task<LlmResponse> CompleteAsync(LlmRequest request, CancellationToken ct)
         {
             Calls++;
@@ -56,9 +57,11 @@ public sealed class WorkflowStudioChatSessionAccessTests : IAsyncLifetime
 
     private sealed class FixedClassifier : IPromptComplexityClassifier
     {
+        /// <inheritdoc />
         public string Classify(IReadOnlyList<LlmMessage> messages) => "classification";
     }
 
+    /// <summary>Creates a second real user, so access rules can be tested between two people.</summary>
     private static async Task<Guid> CreateAdditionalUserAsync()
     {
         var userId = Guid.NewGuid();
@@ -89,6 +92,7 @@ public sealed class WorkflowStudioChatSessionAccessTests : IAsyncLifetime
         return workflowId;
     }
 
+    /// <summary>Builds the controller as a given user, so the identity comes from claims as in production.</summary>
     private static WorkflowStudioChatController BuildController(IServiceProvider scoped, Guid callerUserId, CountingLlmGateway gateway)
     {
         var controller = new WorkflowStudioChatController(
@@ -102,6 +106,7 @@ public sealed class WorkflowStudioChatSessionAccessTests : IAsyncLifetime
         return controller;
     }
 
+    /// <summary>Builds a chat request for a session.</summary>
     private static WorkflowStudioChatHttpRequest Request(Guid sessionId, string text) =>
         new("{}", new[] { new WorkflowStudioChatMessageHttpRequest("user", text) }, null, sessionId);
 

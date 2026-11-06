@@ -65,6 +65,7 @@ export function ShareSessionDialog({
   const isSelf = (id: string): boolean => !!currentUserId && id.toLowerCase() === currentUserId.toLowerCase();
   const candidates = Array.from(new Set([...(memberIds ?? []), ...shared])).filter((id) => !isSelf(id));
 
+  /** Shares the chat with a person or revokes it, whichever applies now, and refreshes from the server. */
   async function toggle(userId: string): Promise<void> {
     setBusyUserId(userId);
     setError(null);

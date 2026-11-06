@@ -36,7 +36,8 @@ public sealed record WorkflowVersionDetail(WorkflowVersionSummary Summary, Workf
 /// <param name="VersionId">Live version id, or null if never promoted there.</param>
 /// <param name="VersionNumber">Live version number, or null.</param>
 /// <param name="PromotedAtUtc">When it went live, or null.</param>
-public sealed record EnvironmentPromotionState(string Environment, Guid? VersionId, int? VersionNumber, DateTime? PromotedAtUtc);
+/// <param name="RequiresSeparateApprover">Whether a change here must be approved by someone other than the version's author.</param>
+public sealed record EnvironmentPromotionState(string Environment, Guid? VersionId, int? VersionNumber, DateTime? PromotedAtUtc, bool RequiresSeparateApprover);
 
 /// <summary>One audit-trail entry (promote or rollback).</summary>
 /// <param name="Action">"Promote" or "Rollback".</param>
@@ -56,10 +57,18 @@ public sealed record PromotionHistoryItem(
     DateTime PerformedAtUtc);
 
 /// <summary>Everything the promotion panel renders, in one read.</summary>
-/// <param name="MakerCheckerRequired">Whether this tenant forbids approving one's own version.</param>
 /// <param name="Environments">One entry per environment, in Dev, Staging, Prod order.</param>
 /// <param name="History">Most recent first, capped.</param>
 public sealed record PromotionOverview(
-    bool MakerCheckerRequired,
     IReadOnlyList<EnvironmentPromotionState> Environments,
     IReadOnlyList<PromotionHistoryItem> History);
+
+/// <summary>A credential scope a version would be granted when promoted.</summary>
+/// <param name="TargetType">The connector, for example <c>HttpApi</c>.</param>
+/// <param name="ScopeName">The scope, for example <c>invoke</c>.</param>
+public sealed record CredentialScopeUse(string TargetType, string ScopeName);
+
+/// <summary>Whether a version could be promoted, and what an approver should know before doing it.</summary>
+/// <param name="Issues">Problems that block promotion; empty if there are none.</param>
+/// <param name="CredentialScopes">The credential scopes promoting it would grant.</param>
+public sealed record PromotionCheck(IReadOnlyList<AgentPlatform.WorkflowRegistry.Domain.Entities.PromotionIssue> Issues, IReadOnlyList<CredentialScopeUse> CredentialScopes);

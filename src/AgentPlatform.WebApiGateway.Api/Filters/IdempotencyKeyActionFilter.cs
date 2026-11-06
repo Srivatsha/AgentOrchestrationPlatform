@@ -170,8 +170,11 @@ public sealed partial class IdempotencyKeyActionFilter : IAsyncActionFilter
             var statusCode = statusResult.StatusCode ?? StatusCodes.Status200OK;
             if (statusCode is >= 200 and < 300)
             {
+                // Web defaults (camelCase), matching what MVC writes for the original response. A replay
+                // has to be byte-for-byte what the first caller got: with the plain defaults a client
+                // reading "runId" found nothing on a retry, because the stored copy said "RunId".
                 var bodyJson = executed.Result is ObjectResult { Value: not null } objectResult
-                    ? JsonSerializer.Serialize(objectResult.Value)
+                    ? JsonSerializer.Serialize(objectResult.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web))
                     : null;
                 await _store.CompleteAsync(tenantId, endpoint, idempotencyKey, statusCode, bodyJson, cancellationToken).ConfigureAwait(false);
                 return;

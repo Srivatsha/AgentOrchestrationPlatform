@@ -58,9 +58,9 @@
 # whole process tree instead (Stop-ProcessTree) - never by process name, so another developer-started
 # dotnet process is never touched.
 #
-# NOT started, deliberately: the Credential Broker (needs Vault, i.e. Docker via scripts/dev-up.ps1,
-# which this machine does not have running). Runs whose nodes need a credential will fail at that
-# node with a credential error; runs made of other node types are unaffected.
+# Added 2026-11-05: the Credential Broker (http://localhost:8443, the Runner's CredentialBrokerBaseAddress
+# default). Every toolkit.http and notify.webhook node checks out a lease from it before it calls
+# anything. It needs no Vault or Docker here: its default secret backend is in memory.
 
 [CmdletBinding()]
 param(
@@ -76,7 +76,10 @@ param(
     [int]$RegistryPort = 5130,
     # Where the Runner's approval.human node expects the Approvals API (AgentRunner.Worker's
     # ApprovalsHitlBaseAddress default) - keep in step with that setting if you change it.
-    [int]$ApprovalsPort = 5299
+    [int]$ApprovalsPort = 5299,
+    # Where the Runner expects the Credential Broker (AgentRunner.Worker's CredentialBrokerBaseAddress
+    # default) - keep in step with that setting if you change it.
+    [int]$CredentialBrokerPort = 8443
 )
 
 $ErrorActionPreference = "Stop"
@@ -98,7 +101,7 @@ function Close-TrackedWindows {
     $tracked = Get-Content $windowStateFile -Raw | ConvertFrom-Json
     # Only these three properties are window PIDs - ConsolePort (read separately, by the Console
     # port-cleanup step below) is not a process id and must not be passed to Stop-Process.
-    foreach ($label in @('Gateway', 'Registry', 'Console', 'Runner', 'RegistryWorker', 'Approvals')) {
+    foreach ($label in @('Gateway', 'Registry', 'Console', 'Runner', 'RegistryWorker', 'Approvals', 'CredentialBroker')) {
         $windowPid = $tracked.$label
         if (-not $windowPid) {
             continue
@@ -122,6 +125,17 @@ function Stop-ProcessTree {
         Stop-ProcessTree -RootPid $child.ProcessId
     }
     Stop-Process -Id $RootPid -Force -ErrorAction SilentlyContinue
+}
+
+# Opens one service's PowerShell window with a title naming the service, so six identical-looking
+# terminals can be told apart. The title is set inside the window because Start-Process has no
+# title option for a console window.
+function Start-ServiceWindow {
+    param([string]$Title, [string]$Command)
+    return Start-Process powershell -ArgumentList @(
+        '-NoExit', '-Command',
+        "`$Host.UI.RawUI.WindowTitle = 'AgentPlatform - $Title'; $Command"
+    ) -WindowStyle Normal -PassThru
 }
 
 function Test-SqlInstanceReachable {
@@ -220,6 +234,7 @@ if ($previousState -and $previousState.ConsolePort) {
     Stop-ProcessOnPort -Port $previousState.ConsolePort -Label "Console"
 }
 Stop-ProcessOnPort -Port $ApprovalsPort -Label "Approvals API"
+Stop-ProcessOnPort -Port $CredentialBrokerPort -Label "Credential Broker"
 # (The Runner and Registry workers have no port; Close-TrackedWindows above already ended their trees.)
 
 if (-not $SkipBuild) {
@@ -239,48 +254,39 @@ if (-not $SkipBuild) {
 }
 
 Write-Step "Starting the Web API Gateway (http://localhost:$GatewayPort)"
-$gatewayWindow = Start-Process powershell -ArgumentList @(
-    '-NoExit', '-Command',
-    "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.WebApiGateway.Api/AgentPlatform.WebApiGateway.Api.csproj --urls http://localhost:$GatewayPort --no-build"
-) -WindowStyle Normal -PassThru
+$gatewayWindow = Start-ServiceWindow -Title "Gateway :$GatewayPort" -Command "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.WebApiGateway.Api/AgentPlatform.WebApiGateway.Api.csproj --urls http://localhost:$GatewayPort --no-build"
 
 Write-Step "Starting the Workflow Registry API (http://localhost:$RegistryPort)"
-$registryWindow = Start-Process powershell -ArgumentList @(
-    '-NoExit', '-Command',
-    "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.WorkflowRegistry.Api/AgentPlatform.WorkflowRegistry.Api.csproj --urls http://localhost:$RegistryPort --no-build"
-) -WindowStyle Normal -PassThru
+$registryWindow = Start-ServiceWindow -Title "Registry :$RegistryPort" -Command "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.WorkflowRegistry.Api/AgentPlatform.WorkflowRegistry.Api.csproj --urls http://localhost:$RegistryPort --no-build"
 
 Write-Step "Starting the Console (Studio UI) dev server"
-$consoleWindow = Start-Process powershell -ArgumentList @(
-    '-NoExit', '-Command',
-    "cd '$repoRoot\frontend\console'; npm run dev"
-) -WindowStyle Normal -PassThru
+# Runs Vite directly rather than `npm run dev`: npm overwrites the window title with its own command
+# line while it runs, which would undo the name. "dev" in package.json is just `vite`, so nothing is lost.
+$consoleWindow = Start-ServiceWindow -Title "Console (Studio UI)" -Command "cd '$repoRoot\frontend\console'; node node_modules/vite/bin/vite.js"
 
 Write-Step "Starting the Approvals API (http://localhost:$ApprovalsPort)"
-$approvalsWindow = Start-Process powershell -ArgumentList @(
-    '-NoExit', '-Command',
-    "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.ApprovalsHitl.Api/AgentPlatform.ApprovalsHitl.Api.csproj --urls http://localhost:$ApprovalsPort --no-build"
-) -WindowStyle Normal -PassThru
+$approvalsWindow = Start-ServiceWindow -Title "Approvals API :$ApprovalsPort" -Command "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.ApprovalsHitl.Api/AgentPlatform.ApprovalsHitl.Api.csproj --urls http://localhost:$ApprovalsPort --no-build"
+
+Write-Step "Starting the Credential Broker (http://localhost:$CredentialBrokerPort)"
+# The configuration-key override, not --urls: the Broker's appsettings.json sets the Kestrel endpoint,
+# and --urls has no effect against that.
+$credentialBrokerWindow = Start-ServiceWindow -Title "Credential Broker :$CredentialBrokerPort" -Command "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$CredentialBrokerPort"
 
 Write-Step "Starting the Agent Runner Worker (executes dispatched runs; no HTTP port)"
 # ServedEnvironment defaults to Dev, matching the Gateway's Gateway:Environment - both must agree or
 # a run is queued for an environment the worker will not serve.
-$runnerWindow = Start-Process powershell -ArgumentList @(
-    '-NoExit', '-Command',
-    "cd '$repoRoot'; `$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj --no-build"
-) -WindowStyle Normal -PassThru
+$runnerWindow = Start-ServiceWindow -Title "Agent Runner Worker" -Command "cd '$repoRoot'; `$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj --no-build"
 
 Write-Step "Starting the Workflow Registry Worker (fires scheduled triggers; no HTTP port)"
-$registryWorkerWindow = Start-Process powershell -ArgumentList @(
-    '-NoExit', '-Command',
-    "cd '$repoRoot'; `$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.WorkflowRegistry.Worker/AgentPlatform.WorkflowRegistry.Worker.csproj --no-build"
-) -WindowStyle Normal -PassThru
+$registryWorkerWindow = Start-ServiceWindow -Title "Registry Worker (schedules)" -Command "cd '$repoRoot'; `$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.WorkflowRegistry.Worker/AgentPlatform.WorkflowRegistry.Worker.csproj --no-build"
 
 Write-Step "Waiting for the HTTP services to come up"
 Wait-ForHttp -Url "http://localhost:$GatewayPort/health" -Label "Gateway" | Out-Null
 Wait-ForHttp -Url "http://localhost:$RegistryPort/health" -Label "Registry" | Out-Null
 # Any HTTP answer (even 404) proves the Approvals API is listening; it has no /health route.
 Wait-ForHttp -Url "http://localhost:$ApprovalsPort/" -Label "Approvals API" | Out-Null
+# Same: any HTTP answer proves it is listening.
+Wait-ForHttp -Url "http://localhost:$CredentialBrokerPort/" -Label "Credential Broker" | Out-Null
 Write-Host "    Runner Worker and Registry Worker have no port to probe - check their own windows for 'Application started'." -ForegroundColor Yellow
 $consolePort = Wait-ForConsole
 
@@ -294,14 +300,16 @@ $consolePort = Wait-ForConsole
     Runner         = $runnerWindow.Id
     RegistryWorker = $registryWorkerWindow.Id
     Approvals      = $approvalsWindow.Id
+    CredentialBroker = $credentialBrokerWindow.Id
     ConsolePort = $consolePort
 } | ConvertTo-Json | Set-Content -Path $windowStateFile -Encoding utf8
 
 Write-Host ""
-Write-Host "Done. Six windows are now running:" -ForegroundColor Green
+Write-Host "Done. Seven windows are now running:" -ForegroundColor Green
 Write-Host "  Gateway  : http://localhost:$GatewayPort"
 Write-Host "  Registry : http://localhost:$RegistryPort"
 Write-Host "  Approvals: http://localhost:$ApprovalsPort"
+Write-Host "  Credential Broker: http://localhost:$CredentialBrokerPort"
 Write-Host "  Runner Worker + Registry Worker: background windows (no port)"
 if ($consolePort) {
     Write-Host "  Console  : http://localhost:$consolePort"

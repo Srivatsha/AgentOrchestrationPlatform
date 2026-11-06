@@ -272,7 +272,9 @@ public sealed class HttpApiConnector : IToolConnector
             return combined;
         }
 
-        throw new UriFormatException($"'{url}' is not an absolute URL, and no session base address is configured to resolve it against.");
+        // Names no part of the URL: this text reaches engine history and the run timeline, and a
+        // bound URL can carry a secret.
+        throw new UriFormatException("The configured URL is not absolute, and no session base address is configured to resolve it against.");
     }
 
     /// <summary>Classifies a non-success HTTP status code into a <see cref="ConnectorErrorCategory"/>.</summary>

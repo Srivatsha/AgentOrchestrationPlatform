@@ -111,6 +111,7 @@ export function useStudioKeyboardShortcuts(handlers: ShortcutHandlers, enabled =
 
   useEffect(() => {
     if (!enabled) return;
+    /** Routes a shortcut to its action, ignoring keys typed into a field or dialog. */
     function onKeyDown(e: KeyboardEvent) {
       if (e.defaultPrevented || isEditableTarget(e.target)) return;
       const command = resolveShortcut(e);

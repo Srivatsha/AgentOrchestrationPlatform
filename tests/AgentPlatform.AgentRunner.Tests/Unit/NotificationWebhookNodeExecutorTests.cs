@@ -34,14 +34,17 @@ public sealed class NotificationWebhookNodeExecutorTests
         public string TargetType { get; init; } = "HttpApi";
         public DateTimeOffset CredentialExpiresAt { get; } = DateTimeOffset.UtcNow.AddMinutes(5);
         public bool IsOpen => true;
+        /// <inheritdoc />
         public Task<string> ExecuteCommandAsync(string command, CancellationToken ct) => throw new NotSupportedException();
     }
 
     private sealed class Sessions : ISessionProvider
     {
         public string TargetType => "HttpApi";
+        /// <inheritdoc />
         public Task<IRuntimeSessionHandle> OpenAsync(SessionRequest request, CancellationToken ct) =>
             Task.FromResult<IRuntimeSessionHandle>(new Handle { RunId = request.RunId });
+        /// <inheritdoc />
         public Task CloseAsync(IRuntimeSessionHandle handle) => Task.CompletedTask;
     }
 
@@ -50,22 +53,28 @@ public sealed class NotificationWebhookNodeExecutorTests
         public string ConnectorType => "HttpApi";
         public string? CapturedArguments { get; private set; }
         public ToolInvocationResult Result { get; set; } = ToolInvocationResult.Ok("{\"statusCode\":200}", wasTruncated: false);
+        /// <inheritdoc />
         public Task ConnectAsync(IToolkitSessionHandle session, CancellationToken ct) => Task.CompletedTask;
+        /// <inheritdoc />
         public Task<ToolInvocationResult> InvokeAsync(ToolInvocationRequest request, CancellationToken ct)
         {
             CapturedArguments = request.ArgumentsJson;
             return Task.FromResult(Result);
         }
+        /// <inheritdoc />
         public Task DisconnectAsync() => Task.CompletedTask;
     }
 
     private sealed class Registry : IConnectorRegistry
     {
         public CapturingConnector Connector { get; } = new();
+        /// <inheritdoc />
         public IToolConnector CreateConnector(string connectorType) => Connector;
+        /// <inheritdoc />
         public IReadOnlyCollection<string> GetRegisteredConnectorTypes() => new[] { "HttpApi" };
     }
 
+    /// <summary>Builds the executor over fakes, returning the connector registry so a test can inspect the call.</summary>
     private static (NotificationWebhookNodeExecutor Sut, Registry Registry) Build()
     {
         var registry = new Registry();
@@ -73,6 +82,7 @@ public sealed class NotificationWebhookNodeExecutorTests
         return (new NotificationWebhookNodeExecutor(toolkit), registry);
     }
 
+    /// <summary>Builds a node context with the given properties.</summary>
     private static NodeContext Ctx(params (string, string)[] props) => new(
         Guid.NewGuid(), Guid.NewGuid(), "notify", "notify.webhook", props.ToDictionary(p => p.Item1, p => p.Item2), 1, null, null);
 

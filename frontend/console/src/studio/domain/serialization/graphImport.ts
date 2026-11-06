@@ -26,6 +26,7 @@ const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor',
 /** Result of an import attempt. */
 export type GraphImportResult = { readonly ok: true; readonly graph: WorkflowGraph } | { readonly ok: false; readonly errors: readonly string[] };
 
+/** True only for a real object: arrays and null are also typeof "object", and imported text is untrusted. */
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -58,6 +59,7 @@ export function parseGraphImport(text: string, knownNodeTypeIds: ReadonlySet<str
   if (!isPlainObject(parsed)) return { ok: false, errors: ['The JSON must be an object with startNodeId, nodes and edges.'] };
 
   const errors: string[] = [];
+  /** Records one problem, so an import reports them all at once. */
   const fail = (message: string): void => {
     if (errors.length < 20) errors.push(message);
   };

@@ -50,6 +50,7 @@ export function CanvasTools({ nodes, onFit, onTidy, tidyDisabled, layoutSaveStat
   const results = useMemo(() => searchNodes(nodes, query), [nodes, query]);
   const statusLabel = SAVE_STATUS_LABEL[layoutSaveStatus];
 
+  /** Jumps to the chosen search result and clears the search. */
   const pick = (nodeId: string) => {
     onPickNode(nodeId);
     setQuery('');

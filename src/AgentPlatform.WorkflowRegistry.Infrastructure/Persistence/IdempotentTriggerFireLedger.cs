@@ -84,6 +84,24 @@ public sealed class IdempotentTriggerFireLedger : ITriggerFireLedger
         }
     }
 
+    /// <inheritdoc />
+    /// <remarks>Detaches any tracked copy first: <see cref="TryRecordFireAsync"/> treats a tracked
+    /// row as already fired, so leaving it would suppress a retry on this same context.</remarks>
+    public async Task ReleaseFireAsync(TriggerId triggerId, string fireKey, CancellationToken cancellationToken = default)
+    {
+        foreach (var entry in _db.ChangeTracker.Entries<TriggerFireLogRecord>()
+            .Where(e => e.Entity.TriggerId == triggerId.Value && e.Entity.FireKey == fireKey)
+            .ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
+
+        await _db.TriggerFireLog
+            .Where(f => f.TriggerId == triggerId.Value && f.FireKey == fireKey)
+            .ExecuteDeleteAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     /// <summary>True if the given <see cref="DbUpdateException"/> was caused by a SQL Server
     /// primary-key/unique-constraint or unique-index violation.</summary>
     private static bool IsUniqueConstraintViolation(DbUpdateException ex) =>

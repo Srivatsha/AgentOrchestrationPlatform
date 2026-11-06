@@ -65,17 +65,21 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
         await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM tenancy.Users WHERE UserId = {_secondUserId}");
     }
 
+    /// <summary>A minimal graph whose tag makes each version's content distinct.</summary>
     private static WorkflowGraphDocument Graph(string tag) => new(
         "start",
-        new[] { new GraphNode("start", "noop", null, new Dictionary<string, string> { ["tag"] = tag }) },
+        new[] { new GraphNode("start", "terminal", null, new Dictionary<string, string> { ["tag"] = tag }) },
         Array.Empty<GraphEdge>());
 
+    /// <summary>Builds the store under test.</summary>
     private static EfWorkflowDefinitionStore Store(WorkflowRegistryDbContext c) =>
         new(c, new DefaultGraphStructuralValidator(), TimeProvider.System);
 
+    /// <summary>Builds the catalog under test.</summary>
     private static EfWorkflowVersionCatalog Catalog(WorkflowRegistryDbContext c, bool makerChecker = true) =>
         new(c, Store(c), new FixedPolicy(makerChecker), new FixedAccessor(TestSupport.DevTenantId));
 
+    /// <summary>Builds the promotion service, with maker-checker on or off.</summary>
     private static EfPromotionService Promotions(WorkflowRegistryDbContext c, bool makerChecker = true) =>
         new(c, new FixedPolicy(makerChecker), new FixedAccessor(TestSupport.DevTenantId),
             new LoggingDomainEventPublisher(NullLogger<LoggingDomainEventPublisher>.Instance), TimeProvider.System);
@@ -357,7 +361,7 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
 
         var overview = await Catalog(c).GetPromotionOverviewAsync(new WorkflowId(_workflowId));
 
-        Assert.True(overview.MakerCheckerRequired);
+        Assert.All(overview.Environments, e => Assert.True(e.RequiresSeparateApprover));
         Assert.Equal(new[] { "Dev", "Staging", "Prod" }, overview.Environments.Select(e => e.Environment));
         Assert.Equal(2, overview.Environments[0].VersionNumber);
         Assert.Null(overview.Environments[1].VersionId);
@@ -395,7 +399,7 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
     {
         await using var c = TestSupport.BuildContext();
         var overview = await Catalog(c, makerChecker: false).GetPromotionOverviewAsync(new WorkflowId(_workflowId));
-        Assert.False(overview.MakerCheckerRequired);
+        Assert.All(overview.Environments, e => Assert.False(e.RequiresSeparateApprover));
     }
 
     /// <summary>Promoting your own version is rejected, nothing is written, and the overview is unchanged.</summary>
@@ -434,6 +438,7 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
 
     private sealed class FixedAccessor : ITenantContextAccessor
     {
+        /// <summary>Creates the accessor fixed to the given tenant.</summary>
         public FixedAccessor(Guid tenantId) => Current = new TenantId(tenantId);
 
         public TenantId Current { get; }
@@ -443,8 +448,10 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
     {
         private readonly bool _required;
 
+        /// <summary>Creates the policy with maker-checker on or off.</summary>
         public FixedPolicy(bool required) => _required = required;
 
-        public Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, CancellationToken cancellationToken = default) => Task.FromResult(_required);
+        /// <inheritdoc />
+        public Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, string environmentCode, CancellationToken cancellationToken = default) => Task.FromResult(_required);
     }
 }

@@ -195,6 +195,7 @@ export function useCanvasController({
     }
   }, [zoom, scrollRef]);
 
+  /** Zooms so the whole graph fits in the viewport. */
   function handleFitToScreen(): void {
     const scroller = scrollRef.current;
     if (!scroller) return;
@@ -228,6 +229,7 @@ export function useCanvasController({
   const clipboardRef = useRef<GraphClipboard | null>(null);
   const pasteCountRef = useRef(0);
 
+  /** Pastes a copied selection with new ids, offset so it doesn't land exactly on the original. Returns whether anything was pasted. */
   function pasteClip(clip: GraphClipboard, step: number): boolean {
     const plan = planPaste(clip, graph, { x: PASTE_OFFSET_STEP * step, y: PASTE_OFFSET_STEP * step });
     if (plan.actions.length === 0) return false;

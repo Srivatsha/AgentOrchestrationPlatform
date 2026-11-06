@@ -97,6 +97,7 @@ public sealed class DataFlowHostFixture : IAsyncLifetime
     /// <summary>A distinctive string used as the credential pointer's scope name, so tests can prove it never appears anywhere.</summary>
     public const string CredentialScopeMarker = "SECRET-SCOPE-MARKER-9f3a";
 
+    /// <summary>Seeds one real asset row of the given type, at tenant level or under a project.</summary>
     private async Task SeedAssetAsync(
         SqlConnection connection, Guid? projectId, string name, byte typeId,
         string? textValue = null, long? integerValue = null, string? jsonValue = null, string? credentialTarget = null, string? credentialScope = null)
@@ -131,6 +132,7 @@ public sealed class DataFlowDtfTests : IClassFixture<DataFlowHostFixture>
     /// <summary>Receives the shared host.</summary>
     public DataFlowDtfTests(DataFlowHostFixture fixture) => _fx = fixture;
 
+    /// <summary>Seeds a promoted workflow, optionally under the fixture's project, and picks a fresh run id.</summary>
     private async Task<(Guid RunId, Guid VersionId)> SeedAsync(
         string start, IReadOnlyList<SqlTestSupport.GraphNodeSeed> nodes, IReadOnlyList<SqlTestSupport.GraphEdgeSeed> edges, bool inProject = false)
     {
@@ -148,6 +150,7 @@ public sealed class DataFlowDtfTests : IClassFixture<DataFlowHostFixture>
         return (Guid.NewGuid(), versionId);
     }
 
+    /// <summary>The toolkit calls one run made. The host is shared, so tests must filter to their own run.</summary>
     private IReadOnlyList<RecordingToolkitExecutor.Call> CallsOf(Guid runId) => _fx.Toolkit.Calls.Where(c => c.RunId == runId).ToList();
 
     // ------------------------------------------------------------------ flow between nodes
@@ -182,6 +185,60 @@ public sealed class DataFlowDtfTests : IClassFixture<DataFlowHostFixture>
         Assert.Equal("shape", transform.NodeId);
         Assert.True(transform.Succeeded);
         Assert.DoesNotContain("EUR", transform.Summary);
+    }
+
+    /// <summary>
+    /// The engine's first step marks a dispatched run Running. Nothing else does for a run nobody
+    /// reads, and the Credential Broker refuses any run not marked Running, so without this every
+    /// scheduled or webhook run failed at its first HTTP node.
+    /// </summary>
+    [Fact]
+    public async Task FirstStep_MarksAQueuedRunRunning_WithoutAnyoneReadingIt()
+    {
+        var (runId, ver) = await SeedAsync("end", new[] { N("end", "terminal") }, Array.Empty<SqlTestSupport.GraphEdgeSeed>());
+        await using var connection = await SqlTestSupport.OpenConnectionAsync();
+        await SqlTestSupport.SeedRunHistoryAsync(connection, runId, _fx.TenantId, ver);
+        await using (var queue = connection.CreateCommand())
+        {
+            queue.CommandText = "UPDATE execution.RunHistory SET Status = 'Queued', StartedAt = NULL WHERE RunId = @R;";
+            queue.Parameters.AddWithValue("@R", runId);
+            await queue.ExecuteNonQueryAsync();
+        }
+
+        await _fx.Host.RunAsync(runId, ver, "{}", RunTimeout);
+
+        await using var read = connection.CreateCommand();
+        read.CommandText = "SELECT Status FROM execution.RunHistory WHERE RunId = @R;";
+        read.Parameters.AddWithValue("@R", runId);
+        Assert.Equal("Running", await read.ExecuteScalarAsync());
+    }
+
+    /// <summary>
+    /// A sub-workflow must share its caller's project. Otherwise a promotion in another project changes
+    /// what this project's approved runs do, with nobody here reviewing it. No project matches only no project.
+    /// </summary>
+    [Fact]
+    public async Task SubWorkflow_InADifferentProject_IsNotCallable()
+    {
+        var childWf = Guid.NewGuid();
+        var parentWf = Guid.NewGuid();
+        await using var connection = await SqlTestSupport.OpenConnectionAsync();
+        await SeedWorkflowAsync(connection, _fx.TenantId, childWf, "cend", new[] { N("cend", "terminal") }, Array.Empty<SqlTestSupport.GraphEdgeSeed>());
+        var (_, parentVer) = await SeedWorkflowAsync(connection, _fx.TenantId, parentWf, "call",
+            new[] { N("call", "workflow.call", ("TargetWorkflowId", childWf.ToString())), N("end", "terminal") },
+            new[] { E("call", "end", "OnSuccess") });
+        await using (var move = connection.CreateCommand())
+        {
+            move.CommandText = "UPDATE registry.WorkflowDefinitions SET ProjectId = @P WHERE WorkflowId = @W;";
+            move.Parameters.AddWithValue("@P", _fx.ProjectId);
+            move.Parameters.AddWithValue("@W", parentWf);
+            await move.ExecuteNonQueryAsync();
+        }
+
+        var outcome = await _fx.Host.RunAsync(Guid.NewGuid(), parentVer, "{}", RunTimeout);
+
+        Assert.False(outcome.Output!.Succeeded);
+        Assert.Contains("no promoted version", outcome.RawOutput);
     }
 
     /// <summary>A graph with no bindings hands the executor exactly its authored properties.</summary>

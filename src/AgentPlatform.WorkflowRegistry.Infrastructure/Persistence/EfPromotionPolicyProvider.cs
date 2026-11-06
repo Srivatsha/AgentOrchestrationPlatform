@@ -63,8 +63,11 @@ public sealed class EfPromotionPolicyProvider : IPromotionPolicyProvider
     /// 2. If no row exists, default to true (require maker-checker) - the secure default per this
     ///    component's own checklist ("Maker-checker enforced server-side, not just hidden in the
     ///    UI"), so a tenant that has never configured this setting is not silently exempted.
+    /// 3. A tenant that requires separation still only gets it where the environment asks for it,
+    ///    read from ref.EnvironmentCodes (0028_Ref_EnvironmentPromotionReview.sql) so the rule can
+    ///    change without a deployment. An environment with no row is treated as requiring it.
     /// </remarks>
-    public async Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, CancellationToken cancellationToken = default)
+    public async Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, string environmentCode, CancellationToken cancellationToken = default)
     {
         var tenantIdValue = new TenantId(tenantId);
         var policy = await _db.TenantPromotionPolicies
@@ -72,6 +75,16 @@ public sealed class EfPromotionPolicyProvider : IPromotionPolicyProvider
             .SingleOrDefaultAsync(p => p.TenantId == tenantIdValue, cancellationToken)
             .ConfigureAwait(false);
 
-        return policy?.RequireMakerChecker ?? true;
+        if (policy is { RequireMakerChecker: false })
+        {
+            return false;
+        }
+
+        var environment = await _db.Database
+            .SqlQuery<bool>($"SELECT RequiresSeparateApprover AS Value FROM ref.EnvironmentCodes WHERE EnvironmentCode = {environmentCode}")
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return environment.Count == 0 || environment[0];
     }
 }

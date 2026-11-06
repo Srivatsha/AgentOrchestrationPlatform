@@ -28,11 +28,32 @@ public sealed class WorkflowRunServiceTests
         var reader = new FakeWorkflowRunReader();
 
         var service = new WorkflowRunService(
-            resolver, quota, repository, dispatcher, reader,
+            resolver, quota, new FakeRunStartGate(), repository, dispatcher, reader,
             environment ?? EnvironmentName.Dev,
             NullLogger<WorkflowRunService>.Instance);
 
         return (service, resolver, quota, repository, dispatcher, reader);
+    }
+
+    /// <summary>
+    /// Reconciling happens before the run-start lock, never inside it. Its status writes carry their
+    /// own transaction under XACT_ABORT, so a failure inside the lock would abort the lock's transaction
+    /// and leave the count and insert unprotected.
+    /// </summary>
+    [Fact]
+    public async Task StartRunAsync_ReconcilesBeforeEnteringTheGate()
+    {
+        var quota = new FakeRunQuotaGuard();
+        var gate = new FakeRunStartGate();
+        var reconcilesWhenEntering = -1;
+        gate.OnEnter = () => reconcilesWhenEntering = quota.ReconcileCalls;
+        var service = new WorkflowRunService(
+            new FakePromotedWorkflowVersionResolver(), quota, gate, new FakeWorkflowRunRepository(), new FakeWorkflowRunDispatcher(), new FakeWorkflowRunReader(),
+            EnvironmentName.Dev, NullLogger<WorkflowRunService>.Instance);
+
+        await service.StartRunAsync(new StartRunRequest(new WorkflowId(Guid.NewGuid()), "{}"), new TenantId(Guid.NewGuid()));
+
+        Assert.Equal(1, reconcilesWhenEntering);
     }
 
     /// <summary>Verifies a successful start persists a Queued run row, dispatches it, and returns the new run id.</summary>

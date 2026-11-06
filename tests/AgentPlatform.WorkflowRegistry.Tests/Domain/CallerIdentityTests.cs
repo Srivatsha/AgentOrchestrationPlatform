@@ -11,6 +11,7 @@ namespace AgentPlatform.WorkflowRegistry.Tests.Domain;
 /// <summary>Tests for <see cref="CallerIdentity"/>.</summary>
 public class CallerIdentityTests
 {
+    /// <summary>Builds a principal holding the given claims.</summary>
     private static ClaimsPrincipal With(params Claim[] claims) => new(new ClaimsIdentity(claims, "test"));
 
     /// <summary>A well-formed "sub" claim yields the user id.</summary>

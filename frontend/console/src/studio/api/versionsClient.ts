@@ -41,6 +41,8 @@ export interface EnvironmentState {
   versionId: string | null;
   versionNumber: number | null;
   promotedAtUtc: string | null;
+  /** Whether a change here must be approved by someone other than the version's author. Comes from the server's configuration. */
+  requiresSeparateApprover: boolean;
 }
 
 /** One promote/rollback audit entry. */
@@ -56,10 +58,14 @@ export interface PromotionHistoryEntry {
 
 /** Everything the promotion panel renders. */
 export interface PromotionOverview {
-  /** Whether this tenant forbids approving a version you authored yourself. */
-  makerCheckerRequired: boolean;
   environments: EnvironmentState[];
   history: PromotionHistoryEntry[];
+}
+
+/** Whether one version could be promoted, and what promoting it would grant. Promotion enforces the same check. */
+export interface PromotionCheck {
+  issues: { code: string; message: string; nodeId: string | null }[];
+  credentialScopes: { targetType: string; scopeName: string }[];
 }
 
 /** Wire shape of a version-with-graph response. */
@@ -78,8 +84,10 @@ export interface IVersionsClient {
   getHead(workflowId: string): Promise<VersionDetail | null>;
   /** Saves an old version's graph as a NEW draft version and returns it (the old one is untouched). */
   restoreVersion(workflowId: string, versionId: string): Promise<VersionDetail>;
-  /** Reads live-per-environment pointers, the maker-checker policy and recent promotion history. */
+  /** Reads the live version and review rule per environment, and recent promotion history. */
   getPromotionOverview(workflowId: string): Promise<PromotionOverview>;
+  /** Reads what blocks promoting a version, and the credential scopes promoting it would grant. */
+  getPromotionCheck(workflowId: string, versionId: string): Promise<PromotionCheck>;
 }
 
 /** Converts the wire shape to Studio's model. */
@@ -122,5 +130,12 @@ export class HttpVersionsClient implements IVersionsClient {
   /** @inheritdoc */
   getPromotionOverview(workflowId: string): Promise<PromotionOverview> {
     return apiFetch<PromotionOverview>(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/promotions`);
+  }
+
+  /** @inheritdoc */
+  getPromotionCheck(workflowId: string, versionId: string): Promise<PromotionCheck> {
+    return apiFetch<PromotionCheck>(
+      `${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/versions/${encodeURIComponent(versionId)}/promotion-check`,
+    );
   }
 }

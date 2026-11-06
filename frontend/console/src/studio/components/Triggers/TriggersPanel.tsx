@@ -65,6 +65,7 @@ export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProp
     return () => window.clearInterval(id);
   }, [load]);
 
+  /** Runs one trigger action and reloads the list, keeping a failure on screen. */
   async function run(action: () => Promise<void>): Promise<void> {
     setBusy(true);
     setError(null);
@@ -77,6 +78,7 @@ export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProp
     }
   }
 
+  /** Adds a cron trigger. The server validates the expression, so a bad one comes back as a readable error. */
   async function addSchedule(): Promise<void> {
     const expr = (custom.trim() || preset).trim();
     const shape = cronShapeError(expr);
@@ -91,6 +93,7 @@ export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProp
     });
   }
 
+  /** Adds a webhook trigger and reveals its secret, which is shown only this once. */
   async function addWebhook(): Promise<void> {
     await run(async () => {
       const created = await client.createWebhook(workflowId);
@@ -99,6 +102,7 @@ export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProp
     });
   }
 
+  /** Enables or disables a trigger. */
   async function toggle(t: TriggerDto): Promise<void> {
     await run(async () => {
       await client.setEnabled(workflowId, t.triggerId, !t.isEnabled);
@@ -106,6 +110,7 @@ export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProp
     });
   }
 
+  /** Copies a webhook URL or secret, showing a brief confirmation. */
   async function copy(label: string, text: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(text);

@@ -259,6 +259,31 @@ public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthI
     }
 
     /// <summary>
+    /// A retry with the same key gets exactly what the first call got, with no second run. Compared as
+    /// text, not by parsing, because a difference in casing is what once hid this: the replay said
+    /// "RunId", so a client reading "runId" found nothing.
+    /// </summary>
+    [Fact]
+    public async Task StartRun_RetryWithSameIdempotencyKey_ReplaysTheIdenticalResponse()
+    {
+        var (tenantId, authorUserId) = await TestSupport.CreateTestTenantAsync();
+        var workflowId = await SeedAndPromoteWorkflowAsync(tenantId, authorUserId);
+        var token = await IssueTokenAsync(_factory.CreateClient(), authorUserId, tenantId, PlatformRoles.Operator);
+
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        client.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        var request = new StartRunHttpRequest(workflowId.ToString(), "{\"x\":1}");
+
+        var first = await client.PostAsJsonAsync("/api/v1/runs", request);
+        var retry = await client.PostAsJsonAsync("/api/v1/runs", request);
+
+        Assert.Equal(HttpStatusCode.Accepted, first.StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, retry.StatusCode);
+        Assert.Equal(await first.Content.ReadAsStringAsync(), await retry.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>
     /// The live-run-view endpoint against the real host, real database and real Durable Task
     /// schema: after starting a promoted workflow the owner can read its timeline (the engine has
     /// the instance, so HistoryAvailable is true; no worker is serving this private test schema, so

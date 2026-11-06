@@ -116,7 +116,14 @@ public static class RunHistoryParser
                 }
             }
 
-            DateTime? waitingUntil = openTimers.Count == 0 ? null : openTimers.Values.Max();
+            // A cancelled timeout timer stays open in history until it would have fired, so an open
+            // timer alone doesn't mean a wait: a node with a one-hour timeout that finished in a second
+            // leaves one behind. So nothing is timer-waiting while a node runs or is paused on a person.
+            // With several open, the earliest is reported: history can't tell a cancelled timer from a
+            // live one, so a stale timer earlier than a longer real wait will show too soon, which is
+            // the less misleading way to be wrong.
+            var nodeIsBusy = steps.Any(s => s.State is RunNodeState.Running or RunNodeState.WaitingOnApproval or RunNodeState.Waiting);
+            DateTime? waitingUntil = openTimers.Count == 0 || nodeIsBusy ? null : openTimers.Values.Min();
             var awaitingApproval = steps.Any(s => s.State == RunNodeState.WaitingOnApproval);
             var inRetryBackoff = lastEvent == LastNodeEvent.RetryTimer && openTimers.Count > 0;
             return new ParsedRunHistory(steps, waitingUntil, awaitingApproval, inRetryBackoff);
@@ -269,6 +276,7 @@ public static class RunHistoryParser
         return failedAttempts[policy.Key] < policy.Max;
     }
 
+    /// <summary>Opens a step when a node activity is scheduled, ignoring other activities such as the graph load, which are not nodes.</summary>
     private static void OnTaskScheduled(JsonElement e, List<RunNodeStep> steps, Dictionary<int, int> stepByTaskId)
     {
         var name = GetString(e, "Name");
@@ -307,6 +315,7 @@ public static class RunHistoryParser
         stepByTaskId[taskId] = steps.Count - 1;
     }
 
+    /// <summary>Closes a step from the activity's result. A completed activity can still be a failed or waiting node, because executors report those as results rather than exceptions.</summary>
     private static void OnTaskCompleted(JsonElement e, List<RunNodeStep> steps, Dictionary<int, int> stepByTaskId)
     {
         if (GetInt(e, "TaskScheduledId") is not { } taskId || !stepByTaskId.TryGetValue(taskId, out var index))
@@ -354,6 +363,7 @@ public static class RunHistoryParser
         }
     }
 
+    /// <summary>Marks a step failed when its activity threw. Executors are meant to return a failed result, so this is a crash, and the reason is all there is to show.</summary>
     private static void OnTaskFailed(JsonElement e, List<RunNodeStep> steps, Dictionary<int, int> stepByTaskId)
     {
         // The activity threw (an executor is supposed to return a failed NodeResult instead, so this is a crash).
@@ -369,9 +379,11 @@ public static class RunHistoryParser
         }
     }
 
+    /// <summary>Names an error category. The Runner serializes the enum by number, so an unknown number becomes null rather than a guess.</summary>
     private static string? CategoryName(int? value) =>
         value is { } v && v >= 0 && v < ErrorCategories.Length ? ErrorCategories[v] : null;
 
+    /// <summary>Reads the first object of an activity's input, which the engine stores as a JSON array of arguments. Returns null for anything else, because a history entry must never break the whole timeline.</summary>
     private static JsonElement? TryFirstArrayObject(string? json)
     {
         if (string.IsNullOrWhiteSpace(json))
@@ -396,6 +408,7 @@ public static class RunHistoryParser
         return null;
     }
 
+    /// <summary>Parses a JSON object, returning false rather than throwing, for the same reason as TryFirstArrayObject.</summary>
     private static bool TryParseObject(string? json, out JsonDocument document)
     {
         document = null!;
@@ -422,9 +435,11 @@ public static class RunHistoryParser
         return false;
     }
 
+    /// <summary>Reads a string property, or null if it is missing or another type.</summary>
     private static string? GetString(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
 
+    /// <summary>Reads an integer property, or null if it is missing or not a number.</summary>
     private static int? GetInt(JsonElement e, string name)
     {
         if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(name, out var p))
@@ -441,6 +456,7 @@ public static class RunHistoryParser
         };
     }
 
+    /// <summary>Reads a timestamp as UTC, or null if it is missing or unparseable.</summary>
     private static DateTime? GetDate(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String
         && DateTime.TryParse(p.GetString(), null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var d)
