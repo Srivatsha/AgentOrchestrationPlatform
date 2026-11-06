@@ -95,9 +95,13 @@ public sealed class FakeWorkflowRunRepository : IWorkflowRunRepository
     /// <summary>The in-memory backing store, keyed by run id.</summary>
     private readonly Dictionary<Guid, WorkflowRun> _byId = new();
 
+    /// <summary>Runs right after an insert, so a test can model a cancel request landing between the insert and the dispatch claim.</summary>
+    public Action<WorkflowRun>? AfterInsert { get; set; }
+
     /// <summary>Records the inserted run in both <see cref="Inserted"/> and the backing store.</summary>
     public Task InsertAsync(WorkflowRun run, string inputPayloadJson, CancellationToken cancellationToken = default)
     {
+        AfterInsert?.Invoke(run);
         Inserted.Add((run, inputPayloadJson));
         _byId[run.RunId.Value] = run;
         return Task.CompletedTask;
@@ -215,9 +219,13 @@ public sealed class FakeWorkflowRunDispatcher : IWorkflowRunDispatcher
     /// <summary>The scripted status/output pair <see cref="GetStatusAsync"/> returns - defaults to Running/null.</summary>
     public (RunStatus? Status, string? OutputPayloadJson) StatusToReturn { get; set; } = (RunStatus.Running, null);
 
+    /// <summary>Runs inside a dispatch, so a test can model a cancel request landing while the instance is being created.</summary>
+    public Action<RunId>? OnDispatch { get; set; }
+
     /// <summary>Records the dispatched run without contacting a real Durable Task Framework instance.</summary>
     public Task DispatchAsync(RunId runId, WorkflowVersionId workflowVersionId, string inputPayloadJson, CancellationToken cancellationToken = default)
     {
+        OnDispatch?.Invoke(runId);
         Dispatched.Add((runId, workflowVersionId, inputPayloadJson));
         return Task.CompletedTask;
     }
