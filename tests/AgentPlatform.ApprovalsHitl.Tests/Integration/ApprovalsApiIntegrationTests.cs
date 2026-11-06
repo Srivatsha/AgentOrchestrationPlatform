@@ -394,7 +394,7 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
         }
 
         using var response = await Client(ServiceToken()).PostAsJsonAsync("/api/v1/approval-tasks/cancel-for-run", new { runId });
-        var body = await response.Content.ReadFromJsonAsync<Closed>();
+        var body = await response.Content.ReadFromJsonAsync<CloseResult>();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(1, body!.Closed);
@@ -406,7 +406,7 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
         Assert.Equal(HttpStatusCode.Conflict, late.StatusCode);
     }
 
-    private sealed record Closed(int Closed);
+    private sealed record CloseResult(int Closed);
 
     /// <summary>A service token minted for another tenant cannot close this tenant's run's tasks.</summary>
     [Fact]
@@ -416,7 +416,7 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
         var taskId = await CreateTaskAsync(runId);
 
         using var response = await Client(ServiceToken(_otherTenantId)).PostAsJsonAsync("/api/v1/approval-tasks/cancel-for-run", new { runId });
-        var body = await response.Content.ReadFromJsonAsync<Closed>();
+        var body = await response.Content.ReadFromJsonAsync<CloseResult>();
 
         Assert.Equal(0, body!.Closed);
         Assert.Equal("Pending", (await ReadAsync(taskId)).Status);
