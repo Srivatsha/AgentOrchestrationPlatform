@@ -26,6 +26,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 
 using AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
+using AgentPlatform.ApprovalsHitl.Api.Auth;
 using AgentPlatform.ApprovalsHitl.Api.Contracts;
 using AgentPlatform.ApprovalsHitl.Api.Endpoints;
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;
@@ -96,11 +97,18 @@ public sealed class ApprovalsHitlTestHost : IAsyncDisposable
             {
                 ["ConnectionStrings:ApprovalsHitl"] = SqlTestSupport.ConnectionString,
                 ["ConnectionStrings:Tenancy"] = SqlTestSupport.ConnectionString,
+                ["Jwt:Issuer"] = UserIssuer,
+                ["Jwt:Audience"] = UserAudience,
+                ["Jwt:SigningKeyBase64"] = UserKeyBase64,
+                ["ServiceAuth:Issuer"] = "agentplatform-agent-runner",
+                ["ServiceAuth:Audience"] = "agentplatform-approvals-service",
+                ["ServiceAuth:SigningKeyBase64"] = ServiceKeyBase64,
             })
             .Build();
 
         builder.Services.AddMultiTenancy(SqlTestSupport.ConnectionString);
         builder.Services.AddApprovalsHitl(configuration);
+        builder.Services.AddApprovalsAuthentication(configuration);
 
         // Real DTF client, pointed at the same SQL-backed task hub the replay test's Worker uses -
         // overrides AddApprovalsHitl's own InMemoryWorkflowEventPublisher default (see this file's header).
@@ -116,19 +124,11 @@ public sealed class ApprovalsHitlTestHost : IAsyncDisposable
         var app = builder.Build();
         host._app = app;
 
-        // TEST-ONLY departure from ApprovalsHitl.Api's own real Program.cs (see this file's own
-        // header): injects a fixed tenant_id claim so the real ClaimBasedTenantResolutionStrategy
-        // (already registered by AddMultiTenancy, unmodified) resolves a tenant exactly like it
-        // would behind a real authentication layer production never actually wired up for this
-        // already-Approved chunk.
-        app.Use(async (context, next) =>
-        {
-            var identity = new ClaimsIdentity(new[] { new Claim("tenant_id", tenantId.ToString()) }, "TestAuth");
-            context.User = new ClaimsPrincipal(identity);
-            await next(context).ConfigureAwait(false);
-        });
-
+        // The real Approvals auth pipeline (user + service JWT validation, then tenant resolution, then
+        // authorization), in the same order as the Api's own Program.cs - no injected principal.
+        app.UseAuthentication();
         app.UseTenantResolution();
+        app.UseAuthorization();
         app.MapApprovalTaskEndpoints();
 
         await app.StartAsync().ConfigureAwait(false);
@@ -148,10 +148,32 @@ public sealed class ApprovalsHitlTestHost : IAsyncDisposable
     public async Task ResolveTaskAsync(Guid taskId, string decisionCode, Guid resolverUserId)
     {
         using var client = new HttpClient { BaseAddress = new Uri(BaseAddress) };
+        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", MintUserToken(resolverUserId));
         var response = await client.PostAsJsonAsync(
             $"/api/v1/approval-tasks/{taskId}/resolve",
-            new ResolveApprovalTaskContract(decisionCode, resolverUserId, Comment: "Resolved by AgentPlatform.AgentRunner.Tests")).ConfigureAwait(false);
+            new ResolveApprovalTaskContract(decisionCode, "Resolved by AgentPlatform.AgentRunner.Tests")).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
+    }
+
+    private const string UserIssuer = "https://webapi-gateway.local.agentplatform";
+    private const string UserAudience = "agentplatform-console";
+
+    // Fixed, publicly-visible, test-only keys (never real secrets); they differ, as the host requires. The service key is the same
+    // dev placeholder the Runner Worker process loads from its appsettings.Development.json, so the real Worker's service tokens validate here.
+    private const string UserKeyBase64 = "dGVzdC11c2VyLWtleS1ub3QtYS1zZWNyZXQtMDAwMDAwMQ==";
+    private const string ServiceKeyBase64 = "c3ZjLWRldi1wbGFjZWhvbGRlci1rZXktbm90LWEtc2VjcmV0LTAwMDE=";
+
+    /// <summary>Mints the same shape of user token the Gateway issues, signed with this host's user-token key.</summary>
+    private string MintUserToken(Guid userId)
+    {
+        var key = new Microsoft.IdentityModel.Tokens.SymmetricSecurityKey(Convert.FromBase64String(UserKeyBase64));
+        var token = new System.IdentityModel.Tokens.Jwt.JwtSecurityToken(
+            UserIssuer,
+            UserAudience,
+            new[] { new Claim("sub", userId.ToString()), new Claim("tenant_id", TenantId.ToString()) },
+            expires: DateTime.UtcNow.AddMinutes(5),
+            signingCredentials: new Microsoft.IdentityModel.Tokens.SigningCredentials(key, Microsoft.IdentityModel.Tokens.SecurityAlgorithms.HmacSha256));
+        return new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().WriteToken(token);
     }
 
     /// <summary>Stops the real Kestrel host.</summary>

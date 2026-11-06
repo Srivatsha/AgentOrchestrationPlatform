@@ -99,7 +99,7 @@ public sealed class MultiTenancyRunQuotaGuardTests
         }
 
         /// <inheritdoc />
-        public Task<IReadOnlyList<AgentPlatform.WebApiGateway.Application.Dtos.RunSummary>> ListAsync(TenantId tenantId, int pageSize, int offset, Guid? projectId = null, CancellationToken cancellationToken = default) =>
+        public Task<IReadOnlyList<AgentPlatform.WebApiGateway.Application.Dtos.RunSummary>> ListAsync(TenantId tenantId, AgentPlatform.WebApiGateway.Application.Dtos.RunListFilter filter, int pageSize, int offset, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
     }
 
