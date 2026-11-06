@@ -90,7 +90,7 @@ public static class ApprovalsAuthenticationExtensions
     /// <remarks>
     /// Steps:
     /// 1. Bind both settings sections; refuse to start if either signing key is missing or if the
-    ///    two keys or audiences are equal (they must stay separate, see this file's header).
+    ///    two keys, audiences or issuers are equal (they must stay separate, see this file's header).
     /// 2. Register the two strict JwtBearer validators, with MapInboundClaims off so claim types stay
     ///    "sub"/"tenant_id" exactly as the Gateway and the Multi-Tenancy library expect.
     /// 3. Log authentication failures and denials (OWASP A09) without logging the token.
@@ -108,9 +108,10 @@ public static class ApprovalsAuthenticationExtensions
         }
 
         if (string.Equals(user.SigningKeyBase64, service.SigningKeyBase64, StringComparison.Ordinal)
-            || string.Equals(user.Audience, service.Audience, StringComparison.Ordinal))
+            || string.Equals(user.Audience, service.Audience, StringComparison.Ordinal)
+            || string.Equals(user.Issuer, service.Issuer, StringComparison.Ordinal))
         {
-            throw new InvalidOperationException("The user-token and service-token keys and audiences must differ; a shared key would let a service token holder mint user tokens.");
+            throw new InvalidOperationException("The user-token and service-token keys, audiences and issuers must differ; a shared key would let a service token holder mint user tokens.");
         }
 
         services.AddAuthentication(ApprovalsAuthSchemes.Selector)
@@ -122,6 +123,7 @@ public static class ApprovalsAuthenticationExtensions
             .AddJwtBearer(ApprovalsAuthSchemes.Service, options => Configure(options, service));
 
         services.AddAuthorizationBuilder()
+            .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
             .AddPolicy(ApprovalsAuthPolicies.Caller, p => p
                 .AddAuthenticationSchemes(ApprovalsAuthSchemes.User)
                 .RequireAuthenticatedUser()
@@ -151,9 +153,18 @@ public static class ApprovalsAuthenticationExtensions
         {
             var raw = header["Bearer ".Length..].Trim();
             var handler = new JwtSecurityTokenHandler();
-            if (handler.CanReadToken(raw) && handler.ReadJwtToken(raw).Audiences.Contains(serviceAudience))
+            try
             {
-                return ApprovalsAuthSchemes.Service;
+                if (handler.CanReadToken(raw) && handler.ReadJwtToken(raw).Audiences.Contains(serviceAudience))
+                {
+                    return ApprovalsAuthSchemes.Service;
+                }
+            }
+            catch (Exception)
+            {
+                // A three-segment string whose parts are not a JWT (CanReadToken only checks the shape) makes
+                // ReadJwtToken throw. Choosing a scheme must never fail the request: fall through to the User
+                // scheme, which rejects the token with a 401 like any other bad token.
             }
         }
 

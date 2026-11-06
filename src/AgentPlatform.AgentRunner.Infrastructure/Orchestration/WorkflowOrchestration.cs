@@ -121,6 +121,12 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
     public const string RunCancelRequestedEventName = "RunCancelRequested";
 
     /// <summary>
+    /// The fixed text a cancelled run's output carries when its cleanup could not finish. Fixed on purpose: the
+    /// exception detail never goes into the stored run output (it is logged instead).
+    /// </summary>
+    public const string CleanupFailedSummary = "The run was cancelled, but closing its approval tasks failed. They may still be pending.";
+
+    /// <summary>
     /// The hard ceiling on node executions for a single run, independent of the graph author's own
     /// exit condition.
     /// </summary>
@@ -332,7 +338,7 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
     /// a few times on failure; a cleanup that still fails does not stop the run from ending Cancelled, but it
     /// is stated in the output so the run does not silently claim a clean stop.
     /// </remarks>
-    private static async Task<string?> CleanUpCancelledRunAsync(RunScope run)
+    private async Task<string?> CleanUpCancelledRunAsync(RunScope run)
     {
         try
         {
@@ -344,7 +350,14 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
         }
         catch (DurableTask.Core.Exceptions.TaskFailedException ex)
         {
-            return $"The run was cancelled, but closing its approval tasks failed: {ex.InnerException?.Message ?? ex.Message}";
+            // The output is stored with the run and shown to its readers, so it carries a FIXED message only. The
+            // failure detail (which can name internal hosts or contain upstream response text) goes to the log.
+            if (!run.Context.IsReplaying)
+            {
+                _logger.LogWarning(ex, "Cleanup of cancelled run {RunId} failed after retries; its approval tasks may still be pending.", run.RunId);
+            }
+
+            return CleanupFailedSummary;
         }
     }
 

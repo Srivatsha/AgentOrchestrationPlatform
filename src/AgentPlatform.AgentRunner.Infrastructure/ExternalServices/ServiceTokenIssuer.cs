@@ -37,7 +37,7 @@ public sealed class ServiceAuthOptions
     /// <summary>Gets or sets the base64 HMAC key, shared only with the Approvals API's service scheme.</summary>
     public string SigningKeyBase64 { get; set; } = string.Empty;
 
-    /// <summary>Gets or sets how long a minted token is valid.</summary>
+    /// <summary>Gets or sets how long a minted token is valid. Must be positive; values above <see cref="ServiceTokenIssuer.MaxLifetime"/> (5 minutes) are clamped to it.</summary>
     public TimeSpan Lifetime { get; set; } = TimeSpan.FromMinutes(2);
 }
 
@@ -49,6 +49,9 @@ public sealed class ServiceTokenIssuer
 
     /// <summary>The value of <see cref="TokenUseClaim"/>.</summary>
     public const string ServiceTokenUse = "service";
+
+    /// <summary>The longest a service token may live, whatever <see cref="ServiceAuthOptions.Lifetime"/> says.</summary>
+    public static readonly TimeSpan MaxLifetime = TimeSpan.FromMinutes(5);
 
     private readonly ServiceAuthOptions _options;
     private readonly TimeProvider _timeProvider;
@@ -79,6 +82,13 @@ public sealed class ServiceTokenIssuer
         }
 
         var key = new SymmetricSecurityKey(Convert.FromBase64String(_options.SigningKeyBase64));
+        if (_options.Lifetime <= TimeSpan.Zero)
+        {
+            throw new InvalidOperationException("ServiceAuth:Lifetime must be positive; a service token that is already expired is a misconfiguration, not a default.");
+        }
+
+        // A leaked service token is only as dangerous as it is long-lived, so the lifetime is capped no matter what is configured.
+        var lifetime = _options.Lifetime > MaxLifetime ? MaxLifetime : _options.Lifetime;
         var now = _timeProvider.GetUtcNow().UtcDateTime;
         var token = new JwtSecurityToken(
             issuer: _options.Issuer,
@@ -91,7 +101,7 @@ public sealed class ServiceTokenIssuer
                 new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
             },
             notBefore: now,
-            expires: now.Add(_options.Lifetime),
+            expires: now.Add(lifetime),
             signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
 
         return new JwtSecurityTokenHandler().WriteToken(token);

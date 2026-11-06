@@ -34,6 +34,14 @@ public sealed class RecordingApprovals : IApprovalTaskService
     private readonly ConcurrentQueue<Guid> _created = new();
     private readonly ConcurrentQueue<Guid> _cleaned = new();
 
+    private readonly ConcurrentDictionary<Guid, byte> _failCleanupFor = new();
+
+    /// <summary>Makes cleanup for this run fail the way an unreachable Approvals API does, with a message that names an internal host.</summary>
+    public void FailCleanupFor(Guid runId) => _failCleanupFor[runId] = 0;
+
+    /// <summary>The internal-looking text the failing cleanup throws; a test asserts it never reaches a run output.</summary>
+    public const string CleanupFailureDetail = "connect ECONNREFUSED approvals-internal.corp.local:5443 (service token eyJhbGciOi...)";
+
     /// <summary>When true, task creation fails like an unauthorised or unreachable Approvals API.</summary>
     public bool FailCreates { get; set; }
 
@@ -62,6 +70,11 @@ public sealed class RecordingApprovals : IApprovalTaskService
     /// <inheritdoc />
     public Task<int> CancelForRunAsync(RunId runId)
     {
+        if (_failCleanupFor.ContainsKey(runId.Value))
+        {
+            throw new HttpRequestException(CleanupFailureDetail);
+        }
+
         _cleaned.Enqueue(runId.Value);
         return Task.FromResult(1);
     }
@@ -222,6 +235,31 @@ public sealed class CancellationDtfTests : IClassFixture<CancellationHostFixture
         Assert.Equal(RunEndClassifier.CancellationRequested, outcome.Output.CancelReason);
         Assert.False(Ran(runId, "after"));
         Assert.Single(_fx.Approvals.Cleaned.Where(r => r == runId));
+    }
+
+    /// <summary>
+    /// Cleanup that still fails after its retries does not stop the run ending Cancelled, but the stored output carries
+    /// only the fixed message: the failure detail (an internal host, token text) is not echoed into it.
+    /// </summary>
+    [Fact]
+    public async Task Cancel_WhenCleanupKeepsFailing_EndsCancelled_WithAFixedMessageOnly()
+    {
+        var (runId, _, ver) = await SeedAsync("gate",
+            new[] { N("gate", "approval.human", ("AssigneeRule", "role:Approver"), ("SlaWindowMinutes", "60")), N("end", "terminal") },
+            new[] { E("gate", "end") });
+        _fx.Approvals.FailCleanupFor(runId);
+
+        await _fx.Host.StartAsync(runId, ver, "{}");
+        await WaitUntilAsync(() => _fx.Approvals.Created.Contains(runId), "the approval task to be created");
+        await Task.Delay(1000);
+        await _fx.Host.RaiseCancelAsync(runId);
+        var outcome = await _fx.Host.WaitAsync(runId, RunTimeout);
+
+        Assert.True(outcome.Output!.Cancelled);
+        Assert.Equal(WorkflowOrchestration.CleanupFailedSummary, outcome.Output.OutputSummary);
+        Assert.DoesNotContain("approvals-internal", outcome.RawOutput!, StringComparison.Ordinal);
+        Assert.DoesNotContain("ECONNREFUSED", outcome.RawOutput!, StringComparison.Ordinal);
+        Assert.DoesNotContain("eyJ", outcome.RawOutput!, StringComparison.Ordinal);
     }
 
     /// <summary>Cancelled during a retry back-off: it ends promptly and the node is not attempted again.</summary>
