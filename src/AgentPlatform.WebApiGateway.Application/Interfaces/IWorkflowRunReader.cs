@@ -60,6 +60,8 @@ public interface IWorkflowRunReader
     ///    correct. Cost per call is therefore bounded by the cap, independent of history size.
     /// A scope with more non-final rows than the cap leaves the oldest ones as last stored until
     /// they are individually read.
+    /// LIMITATION (by design, for now): freshness is bounded per call as above. A durable, push-updated status
+    /// for lists and metrics belongs to build-run-status-sync and is deliberately not built here.
     /// </remarks>
     Task<IReadOnlyList<RunSummary>> ListAsync(TenantId tenantId, RunListFilter filter, int pageSize, int offset, CancellationToken cancellationToken = default);
 }
