@@ -1,6 +1,6 @@
 // File: HttpApprovalTaskService.cs
 // The real Gateway IApprovalTaskService (component-technical-specification.md section 22): it
-// replaced UnavailableApprovalTaskService, which always failed. It calls the Approvals API over HTTP
+// replaced the earlier placeholder, which always failed. It calls the Approvals API over HTTP
 // and FORWARDS THE CALLER'S OWN BEARER TOKEN (ICallerBearerToken), so the Approvals service - which
 // owns the assignee rules - reads the resolver from the validated token. The Gateway never sends a
 // resolver id of its own.
