@@ -356,7 +356,11 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
     /// <returns>The task that completes when the cancel event is delivered.</returns>
     private Task RegisterCancelSignal(string instanceId)
     {
-        var source = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Deliberately WITHOUT RunContinuationsAsynchronously: OnEvent runs on the orchestration's own
+        // synchronization context, and completing the source inline lets the awaiting RunTask continuation
+        // be queued on that same context within the same event-processing step. An asynchronous
+        // completion races the engine finishing the episode, and the continuation can then be dropped.
+        var source = new TaskCompletionSource<string>();
         lock (_externalEventLock)
         {
             _cancelSignals[instanceId] = source;
@@ -482,11 +486,13 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
             // signal (a repeat is ignored), and is never buffered or logged as an unmatched event.
             if (string.Equals(name, RunCancelRequestedEventName, StringComparison.Ordinal))
             {
-                if (_cancelSignals.TryGetValue(key.InstanceId, out var cancelSource))
+                var found = _cancelSignals.TryGetValue(key.InstanceId, out var cancelSource);
+                if (found)
                 {
-                    cancelSource.TrySetResult(input);
+                    cancelSource!.TrySetResult(input);
                 }
 
+                _logger.LogInformation("OnEvent: RunCancelRequested for run {InstanceId}; signal registered for this episode: {Found}.", key.InstanceId, found);
                 return;
             }
 

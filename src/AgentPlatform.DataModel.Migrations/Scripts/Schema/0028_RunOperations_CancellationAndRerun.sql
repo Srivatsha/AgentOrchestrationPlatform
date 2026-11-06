@@ -29,7 +29,9 @@ ALTER TABLE execution.RunHistory
         CONSTRAINT FK_RunHistory_RerunOfRunId REFERENCES execution.RunHistory(RunId);
 GO
 
-CREATE INDEX IX_RunHistory_RerunOfRunId ON execution.RunHistory (RerunOfRunId) WHERE RerunOfRunId IS NOT NULL;
+-- A plain (unfiltered) index on purpose: a filtered index would force every client that writes to
+-- execution.RunHistory to run with QUOTED_IDENTIFIER ON, which sqlcmd and ODBC do not by default.
+CREATE INDEX IX_RunHistory_RerunOfRunId ON execution.RunHistory (RerunOfRunId);
 GO
 
 INSERT INTO ref.ApprovalStatusCodes (StatusCode, Description)

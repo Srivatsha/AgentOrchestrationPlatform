@@ -28,6 +28,22 @@ public sealed class FakeApprovalTaskStore : IApprovalTaskStore
     public Guid TenantId { get; set; } = Guid.NewGuid();
 
     /// <inheritdoc />
+    public Task<int> CancelPendingForRunAsync(RunId runId, DateTimeOffset cancelledAt)
+    {
+        lock (_lock)
+        {
+            var closed = 0;
+            foreach (var task in _tasks.Values.Where(t => t.RunId == runId && t.Status == ApprovalTaskStatus.Pending))
+            {
+                task.Cancel(cancelledAt);
+                closed++;
+            }
+
+            return Task.FromResult(closed);
+        }
+    }
+
+    /// <inheritdoc />
     public Task InsertAsync(ApprovalTask task)
     {
         lock (_lock)

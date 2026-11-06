@@ -27,6 +27,8 @@ public sealed class HumanApprovalNodeExecutorTests
         public ApprovalTaskId TaskIdToReturn { get; set; } = ApprovalTaskId.New();
         public bool ThrowOnCreate { get; set; }
 
+        public Task<int> CancelForRunAsync(RunId runId) => Task.FromResult(0);
+
         public Task<ApprovalTaskId> CreateAsync(CreateApprovalTaskRequest request)
         {
             if (ThrowOnCreate)
