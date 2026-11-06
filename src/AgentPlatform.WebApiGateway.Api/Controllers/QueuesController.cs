@@ -32,7 +32,8 @@ public sealed class QueuesController : ControllerBase
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] Guid? projectId) => Ok(await _management.ListQueuesAsync(projectId).ConfigureAwait(false));
 
-    /// <summary>Creates a queue. Requires <c>queues.manage</c>.</summary>
+    /// <summary>Creates a queue. Requires <c>queues.manage</c>. Returns 404 for a project id that is
+    /// missing or belongs to another tenant (indistinguishable), and 409 for a duplicate queue name.</summary>
     [HttpPost]
     public async Task<IActionResult> Create([FromBody] CreateQueueRequest request)
     {
@@ -44,6 +45,14 @@ public sealed class QueuesController : ControllerBase
         catch (QueueAuthorizationException ex)
         {
             return Problem(statusCode: StatusCodes.Status403Forbidden, title: ex.Message);
+        }
+        catch (QueueProjectNotFoundException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
+        }
+        catch (QueueNameAlreadyExistsException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
         }
     }
 

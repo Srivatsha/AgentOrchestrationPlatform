@@ -118,10 +118,18 @@ public sealed class ProjectsController : ControllerBase
     /// rollups for this project - workflow count, run-status breakdown, asset count, queue-item
     /// counts - for the Projects page's metrics panel. Read-only, not gated behind
     /// <c>projects.manage</c>, same "reads are open" precedent as <see cref="ListMembers"/>.
+    /// Returns 404 for an unknown or other-tenant project (build-tenant-guards).
     /// </summary>
     [HttpGet("{projectId:guid}/metrics")]
     public async Task<IActionResult> GetMetrics(Guid projectId)
     {
+        // A project id that is missing OR belongs to another tenant resolves to null here, and both
+        // get the identical 404 - never a 200 with zeros (build-tenant-guards, Cable G7).
+        if (await _reader.FindAsync(projectId).ConfigureAwait(false) is null)
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: "The specified project was not found.");
+        }
+
         var summary = await _metrics.GetProjectMetricsAsync(_tenantContext.Current.Value, projectId).ConfigureAwait(false);
         return Ok(summary);
     }

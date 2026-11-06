@@ -4,9 +4,16 @@
 // read-only and rely on _db.WorkQueues/_db.QueueItems' ambient Multi-Tenancy filtering the same
 // way every other reader in this chunk does - resolving QueueItems through its tenant-filtered
 // WorkQueues parent, per QueuesDbContext.cs's own header.
+//
+// Tenant guards (2026-11-06, build-tenant-guards): CreateQueueAsync validates a supplied ProjectId
+// through IProjectValidator (the local port bridged to the real IProjectReader) AFTER the
+// permission check, so a foreign and a missing project id are refused identically; and a duplicate
+// queue name surfaces as QueueNameAlreadyExistsException from an insert-first catch of the SQL
+// unique violation - never a check-then-insert - the same shape EfProjectStore uses.
 
 namespace AgentPlatform.QueuesService.Infrastructure.Persistence;
 
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 using AgentPlatform.MultiTenancy.Application.Interfaces;
@@ -21,31 +28,58 @@ public sealed class EfWorkQueueManagementService : IWorkQueueManagementService
 {
     private const string QueuesManagePermissionCode = "queues.manage";
 
+    /// <summary>SQL Server error numbers for a UNIQUE index/constraint violation (same pair EfProjectStore uses).</summary>
+    private static readonly int[] UniqueConstraintViolationErrorNumbers = { 2627, 2601 };
+
     private readonly QueuesDbContext _db;
     private readonly IPermissionChecker _permissionChecker;
+    private readonly IProjectValidator _projectValidator;
     private readonly ITenantContextAccessor _tenantContext;
     private readonly ICallerContextAccessor _callerContext;
     private readonly TimeProvider _timeProvider;
 
     /// <summary>Creates the service.</summary>
+    /// <param name="db">The tenant-scoped EF Core context.</param>
+    /// <param name="permissionChecker">The platform's authorization seam.</param>
+    /// <param name="projectValidator">Local port that confirms a ProjectId belongs to the caller's tenant.</param>
+    /// <param name="tenantContext">Ambient tenant accessor.</param>
+    /// <param name="callerContext">Ambient caller accessor.</param>
+    /// <param name="timeProvider">Source of the current time.</param>
     public EfWorkQueueManagementService(
         QueuesDbContext db,
         IPermissionChecker permissionChecker,
+        IProjectValidator projectValidator,
         ITenantContextAccessor tenantContext,
         ICallerContextAccessor callerContext,
         TimeProvider timeProvider)
     {
         _db = db;
         _permissionChecker = permissionChecker;
+        _projectValidator = projectValidator;
         _tenantContext = tenantContext;
         _callerContext = callerContext;
         _timeProvider = timeProvider;
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Reject the caller unless they hold queues.manage (always first, so an unauthorized caller
+    ///    learns nothing about project ids).
+    /// 2. When a ProjectId is supplied, require it to resolve in the caller's own tenant through
+    ///    IProjectValidator; a missing and a foreign id both throw QueueProjectNotFoundException.
+    ///    A null ProjectId is a tenant-level queue and stays valid.
+    /// 3. Insert and save. A UNIQUE (TenantId, Name) violation (SqlException 2627/2601) is
+    ///    translated to QueueNameAlreadyExistsException; any other failure propagates unchanged.
+    /// </remarks>
     public async Task<Guid> CreateQueueAsync(string name, int maxRetries, Guid? projectId)
     {
         await EnsureCallerCanManageAsync().ConfigureAwait(false);
+
+        if (projectId.HasValue && !await _projectValidator.ProjectExistsAsync(projectId.Value).ConfigureAwait(false))
+        {
+            throw new QueueProjectNotFoundException();
+        }
 
         var tenantId = _tenantContext.Current;
         var newQueueId = Guid.NewGuid();
@@ -60,7 +94,15 @@ public sealed class EfWorkQueueManagementService : IWorkQueueManagementService
             CreatedAt = _timeProvider.GetUtcNow().UtcDateTime,
         });
 
-        await _db.SaveChangesAsync().ConfigureAwait(false);
+        try
+        {
+            await _db.SaveChangesAsync().ConfigureAwait(false);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: var number } && UniqueConstraintViolationErrorNumbers.Contains(number))
+        {
+            throw new QueueNameAlreadyExistsException(name, ex);
+        }
+
         return newQueueId;
     }
 
