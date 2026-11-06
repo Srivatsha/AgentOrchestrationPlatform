@@ -15,17 +15,21 @@
     <ProjectReference Include="..\..\src\AgentPlatform.ApprovalsHitl.Domain\AgentPlatform.ApprovalsHitl.Domain.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.ApprovalsHitl.Application\AgentPlatform.ApprovalsHitl.Application.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.ApprovalsHitl.Infrastructure\AgentPlatform.ApprovalsHitl.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.ApprovalsHitl.Api\AgentPlatform.ApprovalsHitl.Api.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Domain\AgentPlatform.MultiTenancy.Domain.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.10" />
     <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.10" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
     <PackageReference Include="Microsoft.Extensions.Options" Version="8.0.2" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="7.6.2" />
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
     <PackageReference Include="xunit" Version="2.9.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
   </ItemGroup>
