@@ -122,18 +122,9 @@ public sealed class EfApprovalTaskStore : IApprovalTaskStore
 
     /// <inheritdoc />
     /// <remarks>
-    /// Steps:
-    /// 1. Query hitl.ApprovalTasks directly - no RunHistory join, since this is a system-level,
-    ///    cross-tenant read and neither ApprovalTasks nor SlaEscalations implements IHasTenant
-    ///    (see ApprovalsHitlDbContext.cs's header): there is no filter here to bypass.
-    /// 2. Filter to Status = Pending and SlaDeadline in the past as of asOf.
-    /// 3. Exclude any task that already has at least one SlaEscalations row - "not yet escalated,"
-    ///    per this chunk's own escalate-once policy (see SlaMonitorSweepService.cs).
-    /// </remarks>
-    /// <inheritdoc />
-    /// <remarks>
-    /// One conditional UPDATE: only rows still Pending change, and the RunHistory join (tenant
-    /// filtered by the ambient tenant) means another tenant's run id matches nothing.
+    /// A read, not a write: returns the oldest still-Pending task for this run and node. Only rows with
+    /// Status = Pending match, and the RunHistory join (tenant filtered by the ambient tenant) means
+    /// another tenant's run id matches nothing - the caller sees null, exactly as if no task existed.
     /// </remarks>
     public async Task<ApprovalTask?> FindPendingForNodeAsync(RunId runId, string nodeId)
     {
@@ -160,6 +151,16 @@ public sealed class EfApprovalTaskStore : IApprovalTaskStore
             .ConfigureAwait(false);
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Query hitl.ApprovalTasks directly - no RunHistory join, since this is a system-level,
+    ///    cross-tenant read and neither ApprovalTasks nor SlaEscalations implements IHasTenant
+    ///    (see ApprovalsHitlDbContext.cs's header): there is no filter here to bypass.
+    /// 2. Filter to Status = Pending and SlaDeadline in the past as of asOf.
+    /// 3. Exclude any task that already has at least one SlaEscalations row - "not yet escalated,"
+    ///    per this chunk's own escalate-once policy (see SlaMonitorSweepService.cs).
+    /// </remarks>
     public async Task<IReadOnlyList<ApprovalTask>> GetBreachedUnescalatedPendingTasksAsync(DateTimeOffset asOf)
     {
         var pendingCode = ApprovalTaskStatus.Pending.ToCode();

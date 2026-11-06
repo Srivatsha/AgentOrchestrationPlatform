@@ -23,11 +23,12 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
     private readonly ApprovalsHitlDbContext _db;
     private readonly IAssigneeResolutionService _assigneeResolver;
 
+    private readonly ApprovalsHitlOptions _options;
+
     /// <summary>Creates the query service.</summary>
     /// <param name="db">The tenant-scoped EF Core context.</param>
     /// <param name="assigneeResolver">Used to check role-based assignee membership per candidate task.</param>
-    private readonly ApprovalsHitlOptions _options;
-
+    /// <param name="options">Supplies the override role name.</param>
     public EfApprovalTaskQuery(ApprovalsHitlDbContext db, IAssigneeResolutionService assigneeResolver, IOptions<ApprovalsHitlOptions> options)
     {
         _db = db;
@@ -108,8 +109,6 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
         return summaries;
     }
 
-    /// <summary>Maps one EF-mapped <see cref="ApprovalTaskRecord"/> to its full read-side <see cref="ApprovalTaskDetail"/>.</summary>
-    /// <param name="record">The record read back from the database.</param>
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
@@ -153,9 +152,14 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
         return visible;
     }
 
+    /// <summary>Whether the user holds the configured override role (default Admin) in the tenant.</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="userId">The user.</param>
     private Task<bool> HoldsOverrideRoleAsync(Guid tenantId, UserId userId) =>
         _assigneeResolver.IsMemberAsync(AssigneeRule.Role(_options.OverrideRoleName), tenantId, userId, CancellationToken.None);
 
+    /// <summary>Maps one EF-mapped <see cref="ApprovalTaskRecord"/> to its full read-side <see cref="ApprovalTaskDetail"/>.</summary>
+    /// <param name="record">The record read back from the database.</param>
     private static ApprovalTaskDetail ToDetail(ApprovalTaskRecord record) => new(
         new ApprovalTaskId(record.ApprovalTaskId),
         new RunId(record.RunId),
