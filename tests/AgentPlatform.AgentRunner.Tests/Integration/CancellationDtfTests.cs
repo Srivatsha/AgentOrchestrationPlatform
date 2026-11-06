@@ -283,29 +283,51 @@ public sealed class CancellationDtfTests : IClassFixture<CancellationHostFixture
 
     // ------------------------------------------------------------------ sub-workflows
 
-    /// <summary>Cancelling the parent stops its child sub-workflow too: the child's later node never runs, and only the parent cleans up.</summary>
+    /// <summary>Cancelling the parent stops its child sub-workflow too: the child (waiting on a long timer) is told to stop, the parent returns promptly, and only the parent cleans up.</summary>
     [Fact]
     public async Task Cancel_Parent_StopsTheChildSubWorkflow_AndOnlyTheParentCleansUp()
     {
-        var childWorkflowId = Guid.NewGuid();
-        var (_, _, _) = await SeedAsync("childSlow",
-            new[] { N("childSlow", "test.slow", ("SleepSeconds", "4")), N("childAfter", "test.echo"), N("cend", "terminal") },
-            new[] { E("childSlow", "childAfter"), E("childAfter", "cend") },
-            childWorkflowId);
+        var (_, childWorkflowId, _) = await SeedAsync("childWait",
+            new[] { N("childWait", "wait.timer", ("Duration", "120"), ("Unit", "seconds")), N("cend", "terminal") },
+            new[] { E("childWait", "cend") });
         var (runId, _, ver) = await SeedAsync("call",
             new[] { N("call", "workflow.call", ("TargetWorkflowId", childWorkflowId.ToString())), N("after", "test.echo"), N("end", "terminal") },
             new[] { E("call", "after"), E("after", "end") });
 
         await _fx.Host.StartAsync(runId, ver, "{}");
-        // The child runs under its own run identity, so look for its node by name (unique to this test).
-        await WaitUntilAsync(() => _fx.Log.For("childSlow").Count > 0, "the child's first node");
+        await Task.Delay(4000); // let the parent start the child and the child start its timer
         await _fx.Host.RaiseCancelAsync(runId);
         var outcome = await _fx.Host.WaitAsync(runId, RunTimeout);
 
         Assert.True(outcome.Output!.Cancelled);
-        Assert.Empty(_fx.Log.For("childAfter"));
         Assert.False(Ran(runId, "after"));
+        Assert.True(outcome.Elapsed < TimeSpan.FromSeconds(60), $"The run took {outcome.Elapsed.TotalSeconds:F0}s; the child's 120s timer was waited out.");
         Assert.Single(_fx.Approvals.Cleaned.Where(r => r == runId));
+    }
+
+    /// <summary>
+    /// The documented limit for runs started BEFORE this build (CancellationAware off): the parent still ends
+    /// Cancelled at its next boundary, but its child sub-workflow cannot be told to stop (changing the child's
+    /// instance id would break replay), so the parent waits for the child to finish first.
+    /// </summary>
+    [Fact]
+    public async Task Cancel_RunStartedBeforeThisBuild_StillEndsCancelled_ButWaitsForItsChild()
+    {
+        var (_, childWorkflowId, _) = await SeedAsync("childWait",
+            new[] { N("childWait", "wait.timer", ("Duration", "8"), ("Unit", "seconds")), N("cend", "terminal") },
+            new[] { E("childWait", "cend") });
+        var (runId, _, ver) = await SeedAsync("call",
+            new[] { N("call", "workflow.call", ("TargetWorkflowId", childWorkflowId.ToString())), N("after", "test.echo"), N("end", "terminal") },
+            new[] { E("call", "after"), E("after", "end") });
+
+        await _fx.Host.StartAsync(runId, ver, "{}", cancellationAware: false);
+        await Task.Delay(3000);
+        await _fx.Host.RaiseCancelAsync(runId);
+        var outcome = await _fx.Host.WaitAsync(runId, RunTimeout);
+
+        Assert.True(outcome.Output!.Cancelled);
+        Assert.False(Ran(runId, "after"));
+        Assert.True(outcome.Elapsed >= TimeSpan.FromSeconds(7), $"Ended after {outcome.Elapsed.TotalSeconds:F0}s; expected to wait out the 8s child.");
     }
 
     // ------------------------------------------------------------------ rejection (C3)
