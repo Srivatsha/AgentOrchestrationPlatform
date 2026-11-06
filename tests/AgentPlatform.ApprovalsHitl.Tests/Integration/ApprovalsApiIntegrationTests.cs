@@ -76,8 +76,10 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
         /// <inheritdoc />
         protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
         {
-            builder.UseEnvironment("Development");
-            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            // Environment variables, not ConfigureAppConfiguration or UseSetting: Program reads its signing keys
+            // eagerly from builder.Configuration, and the Development appsettings file (which holds the dev
+            // placeholder keys) would override either of those; environment variables are added after it.
+            var settings = new Dictionary<string, string>
             {
                 ["ConnectionStrings:Tenancy"] = TestSupport.ConnectionString,
                 ["ConnectionStrings:ApprovalsHitl"] = TestSupport.ConnectionString,
@@ -89,7 +91,11 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
                 ["ServiceAuth:SigningKeyBase64"] = ServiceKey,
                 ["DurableTask:TaskHubName"] = DtfSchema,
                 ["DurableTask:SchemaName"] = DtfSchema,
-            }));
+            };
+            foreach (var (key, value) in settings)
+            {
+                Environment.SetEnvironmentVariable(key.Replace(":", "__"), value);
+            }
         }
     }
 
