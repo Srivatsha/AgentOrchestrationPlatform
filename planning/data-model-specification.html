@@ -476,8 +476,9 @@ CREATE TABLE ref.ApprovalStatusCodes (
     Description NVARCHAR(100) NOT NULL
 );
 INSERT INTO ref.ApprovalStatusCodes VALUES
-    ('Pending',  'Awaiting a human decision'),
-    ('Resolved', 'A decision has been recorded');
+    ('Pending',   'Awaiting a human decision'),
+    ('Resolved',  'A decision has been recorded'),
+    ('Cancelled', 'Closed because its run was cancelled');   <span class="code-comment">-- added by build-run-operations (migration 0030)</span>
 
 CREATE TABLE ref.WorkflowVersionStatusCodes (
     StatusCode  NVARCHAR(20) PRIMARY KEY,
@@ -625,9 +626,11 @@ CREATE TABLE execution.RunHistory (
     DtfInstanceId      NVARCHAR(100) NOT NULL,
     StartedAt          DATETIME2 NULL,
     CompletedAt        DATETIME2 NULL,
+    RerunOfRunId       UNIQUEIDENTIFIER NULL REFERENCES execution.RunHistory(RunId), <span class="code-comment">-- build-run-operations (0030): the run this one repeats</span>
     CONSTRAINT UQ_RunHistory_DtfInstance UNIQUE (DtfInstanceId),
     INDEX IX_RunHistory_Tenant_Status (TenantId, Status),
-    INDEX IX_RunHistory_WorkflowVersion (WorkflowVersionId)
+    INDEX IX_RunHistory_WorkflowVersion (WorkflowVersionId),
+    INDEX IX_RunHistory_RerunOfRunId (RerunOfRunId)
 );
 
 <span class="code-comment">-- Vertical partition: large payloads kept off the frequently-scanned status row.</span>
@@ -641,6 +644,14 @@ CREATE TABLE execution.RunOutputs (
     OutputPayloadJson  NVARCHAR(MAX) NULL,
     ErrorCategory      NVARCHAR(50) NULL,
     ErrorDetail        NVARCHAR(MAX) NULL
+);
+
+<span class="code-comment">-- build-run-operations (migration 0030): the durable "cancellation requested" fact. PK on RunId makes a repeat request a no-op.</span>
+CREATE TABLE execution.RunCancellationRequests (
+    RunId        UNIQUEIDENTIFIER NOT NULL PRIMARY KEY REFERENCES execution.RunHistory(RunId),
+    RequestedBy  UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    RequestedAt  DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    Reason       NVARCHAR(500) NULL
 );
 
 <span class="code-comment">-- DENORMALIZED READ PROJECTION — rebuilt from DTF's history; never authoritative.</span>
@@ -834,7 +845,7 @@ CREATE TABLE observability.CostLedger (
       <thead><tr><th>Table</th><th>Description</th><th>Used by</th><th>References →</th><th>Referenced by ←</th></tr></thead>
       <tbody>
         <tr><td class="k">RunStatusCodes</td><td>Every status a run's lifecycle can be in, plus an <code class="tok">IsTerminal</code> flag marking end states.</td><td>Seeded at deploy; read by Web API, Console, Runner</td><td>—</td><td>execution.RunHistory</td></tr>
-        <tr><td class="k">ApprovalStatusCodes</td><td>The two states an approval task can be in: Pending or Resolved.</td><td>Seeded at deploy; read by Approvals service, Console</td><td>—</td><td>hitl.ApprovalTasks</td></tr>
+        <tr><td class="k">ApprovalStatusCodes</td><td>The states an approval task can be in: Pending, Resolved, or Cancelled (closed because its run was cancelled).</td><td>Seeded at deploy; read by Approvals service, Console</td><td>—</td><td>hitl.ApprovalTasks</td></tr>
         <tr><td class="k">WorkflowVersionStatusCodes</td><td>A workflow version's stage (Draft/Promoted/Archived) with an <code class="tok">IsImmutable</code> flag the DB trigger checks.</td><td>Seeded at deploy; read by Registry, immutability trigger</td><td>—</td><td>registry.WorkflowVersions</td></tr>
         <tr><td class="k">CredentialDecisionCodes</td><td>The two outcomes a credential policy check can produce: Allow or Deny.</td><td>Seeded at deploy; written by Credential Broker's audit log</td><td>—</td><td>security.CredentialAuditLog</td></tr>
         <tr><td class="k">EnvironmentCodes</td><td>Deployable environments (Dev/Staging/Prod) a workflow can be promoted into.</td><td>Seeded at deploy; read by Registry promotion logic</td><td>—</td><td>registry.WorkflowPromotions, PromotionHistory</td></tr>
@@ -874,6 +885,7 @@ CREATE TABLE observability.CostLedger (
         <tr><td class="k">RunHistory</td><td>The thin, frequently-queried pointer for one execution: status, version, and the correlated DTF instance ID. The busiest table in the schema.</td><td>Web API (create/update status), Agent Runner (updates as orchestration progresses), Console (list/detail)</td><td>Tenants, WorkflowVersions, Triggers, ref.RunStatusCodes</td><td>RunInputs, RunOutputs, NodeExecutionLog, ApprovalTasks, CredentialAuditLog, SessionRecordingIndex, RunArtifacts, CostLedger</td></tr>
         <tr><td class="k">RunInputs</td><td>The (potentially large) input payload a run started with — split out so the hot status row stays narrow.</td><td>Web API (write once, at dispatch), Runner (read once, at start)</td><td>RunHistory (1:1)</td><td>— (leaf)</td></tr>
         <tr><td class="k">RunOutputs</td><td>Final output payload and, on failure, the categorized error for a completed run.</td><td>Agent Runner (write once, at completion), Console detail view</td><td>RunHistory (1:1)</td><td>— (leaf)</td></tr>
+        <tr><td class="k">RunCancellationRequests</td><td>One row per run whose cancellation was requested — the durable "cancellation requested" fact shown on a Running or Paused run (no ninth status), and what stops a not-yet-dispatched run from starting.</td><td>Web API (write once on cancel, read at dispatch and in run lists/details)</td><td>RunHistory (1:1), Users</td><td>— (leaf)</td></tr>
         <tr><td class="k">NodeExecutionLog</td><td>Denormalized, queryable projection of which nodes executed and in what order — rebuilt from DTF's authoritative history.</td><td>A background projector reading DTF history; Console timeline and cross-run analytics</td><td>RunHistory</td><td>— (leaf)</td></tr>
       </tbody>
     </table></div>
