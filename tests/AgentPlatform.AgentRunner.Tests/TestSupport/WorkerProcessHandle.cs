@@ -46,11 +46,20 @@ public sealed class WorkerProcessHandle : IAsyncDisposable
     }
 
     /// <summary>
-    /// Builds the Worker project once (to guarantee an up-to-date binary reflecting this chunk's
-    /// own current source) - call once before the first <see cref="StartAsync"/>.
+    /// Ensures the Worker binary exists (building it only if it does not, or when WORKER_FORCE_BUILD is set) -
+    /// call once before the first <see cref="StartAsync"/>.
     /// </summary>
     public static void Build()
     {
+        // The test project references the Worker project, so the build that produced this test assembly has
+        // already built the Worker into WorkerDllPath. A second, nested `dotnet build` from inside a running test
+        // adds nothing and can hang when MSBuild nodes left over from an earlier run are still alive, so it only
+        // runs when the binary is missing or WORKER_FORCE_BUILD is set.
+        if (File.Exists(WorkerDllPath) && Environment.GetEnvironmentVariable("WORKER_FORCE_BUILD") is null)
+        {
+            return;
+        }
+
         var startInfo = new ProcessStartInfo("dotnet", $"build \"{WorkerProjectDirectory}\" -c Debug --nologo")
         {
             WorkingDirectory = WorkerProjectDirectory,
