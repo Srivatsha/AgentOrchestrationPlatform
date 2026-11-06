@@ -18,6 +18,7 @@ using System.Collections.Concurrent;
 using AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 using AgentPlatform.AgentRunner.Tests.TestSupport;
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;
+using AgentPlatform.ApprovalsHitl.Application.Models;
 using AgentPlatform.ApprovalsHitl.Domain.Enums;
 using AgentPlatform.ApprovalsHitl.Domain.ValueObjects;
 

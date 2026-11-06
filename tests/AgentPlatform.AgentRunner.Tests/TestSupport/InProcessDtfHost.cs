@@ -30,6 +30,7 @@ using AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 using AgentPlatform.AgentRunner.Infrastructure.NodeExecutors;
 using AgentPlatform.AgentRunner.Infrastructure.Options;
 using AgentPlatform.AgentRunner.Infrastructure.Orchestration;
+using AgentPlatform.ApprovalsHitl.Application.Interfaces;
 
 using DurableTask.Core;
 using DurableTask.SqlServer;
