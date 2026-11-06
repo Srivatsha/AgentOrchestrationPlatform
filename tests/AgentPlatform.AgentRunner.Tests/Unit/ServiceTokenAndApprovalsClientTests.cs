@@ -102,7 +102,7 @@ public sealed class ServiceTokenAndApprovalsClientTests
 
     private sealed class Recording : HttpMessageHandler
     {
-        public HttpRequestMessage? Last { get; private set; }
+        public HttpRequestMessage? Last { get; set; }
         public string? Body { get; private set; }
         public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
         public string Json { get; set; } = "{}";
@@ -139,7 +139,7 @@ public sealed class ServiceTokenAndApprovalsClientTests
         Assert.Equal("Bearer", bearer.Scheme);
         Assert.Equal(tenant.ToString(), new JwtSecurityTokenHandler().ReadJwtToken(bearer.Parameter).Claims.Single(c => c.Type == "tenant_id").Value);
 
-        handler.Last = null!;
+        handler.Last = null;
         await Assert.ThrowsAsync<InvalidOperationException>(() => client.CancelForRunAsync(new RunId(Guid.NewGuid())));
     }
 
