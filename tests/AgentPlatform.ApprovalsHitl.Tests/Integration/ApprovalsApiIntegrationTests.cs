@@ -27,6 +27,7 @@ using System.Security.Claims;
 using DurableTask.Core;
 using DurableTask.SqlServer;
 
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
