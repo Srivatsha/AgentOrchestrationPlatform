@@ -158,9 +158,9 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
     }
 
     /// <summary>Creates a Pending task for <paramref name="runId"/> through the real route, as the Runner would.</summary>
-    private async Task<Guid> CreateTaskAsync(Guid runId)
+    private async Task<Guid> CreateTaskAsync(Guid runId, string nodeId = "Gate")
     {
-        using var response = await Client(ServiceToken()).PostAsJsonAsync("/api/v1/approval-tasks", new { runId, nodeId = "Gate", assigneeRule = "role:Approver", slaWindowMinutes = 60 });
+        using var response = await Client(ServiceToken()).PostAsJsonAsync("/api/v1/approval-tasks", new { runId, nodeId, assigneeRule = "role:Approver", slaWindowMinutes = 60 });
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<Created>())!.ApprovalTaskId;
     }
@@ -411,7 +411,7 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
         var runId = await NewRunAsync();
         var otherRun = await NewRunAsync();
         var pending = await CreateTaskAsync(runId);
-        var alreadyResolved = await CreateTaskAsync(runId);
+        var alreadyResolved = await CreateTaskAsync(runId, "OtherGate"); // a different node: the same node would be the same pending task (idempotent create)
         var otherRunsTask = await CreateTaskAsync(otherRun);
         using (await Resolve(Client(UserToken(_approverId)), alreadyResolved, "Approved"))
         {
