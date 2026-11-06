@@ -242,6 +242,10 @@ public sealed class RunsController : ControllerBase
         {
             return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
         }
+        catch (RunRerunWorkflowDeletedException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
+        }
         catch (RunRerunSourceUnavailableException ex)
         {
             return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
@@ -370,5 +374,6 @@ public sealed class RunsController : ControllerBase
         summary.Details?.RerunOfRunId,
         summary.Details?.CancellationRequested ?? false,
         summary.Details?.CancellationRequestedAt,
-        summary.Details?.InputPayloadJson);
+        summary.Details?.InputPayloadJson,
+        summary.Details?.WorkflowDeleted ?? false);
 }

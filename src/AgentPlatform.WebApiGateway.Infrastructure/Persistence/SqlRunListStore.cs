@@ -27,7 +27,7 @@ public sealed class SqlRunListStore : IRunListStore
         r.RunId, r.Status, r.WorkflowVersionId, r.StartedAt, r.CompletedAt, r.RerunOfRunId,
         wd.WorkflowId, wd.Name, wv.VersionNumber, wd.ProjectId, p.Name,
         CASE WHEN r.TriggerId IS NULL THEN 'Manual' ELSE COALESCE(t.TriggerType, 'Trigger') END,
-        c.RequestedAt";
+        c.RequestedAt, wd.DeletedAt";
 
     private const string FromAndJoins = @"
         FROM execution.RunHistory r
@@ -109,7 +109,7 @@ public sealed class SqlRunListStore : IRunListStore
             return null;
         }
 
-        var input = reader.IsDBNull(13) ? null : reader.GetString(13);
+        var input = reader.IsDBNull(14) ? null : reader.GetString(14);
         return ReadRow(reader, input).Details;
     }
 
@@ -161,7 +161,8 @@ public sealed class SqlRunListStore : IRunListStore
             RerunOfRunId: reader.IsDBNull(5) ? null : reader.GetGuid(5),
             CancellationRequested: !reader.IsDBNull(12),
             CancellationRequestedAt: reader.IsDBNull(12) ? null : DateTime.SpecifyKind(reader.GetDateTime(12), DateTimeKind.Utc),
-            InputPayloadJson: inputPayloadJson);
+            InputPayloadJson: inputPayloadJson,
+            WorkflowDeleted: !reader.IsDBNull(13));
 
         return new RunListRow(
             new RunId(reader.GetGuid(0)),

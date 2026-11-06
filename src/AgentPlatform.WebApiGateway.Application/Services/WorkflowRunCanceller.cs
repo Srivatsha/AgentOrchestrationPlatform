@@ -93,7 +93,8 @@ public sealed class WorkflowRunCanceller : IWorkflowRunCanceller, IWorkflowRunRe
     /// <remarks>
     /// Steps:
     /// 1. Read the source run (tenant-checked: another tenant's run is "not found").
-    /// 2. Read its stored input from execution.RunInputs and its workflow from the run's version.
+    /// 2. Read its stored input from execution.RunInputs and its workflow from the run's version;
+    ///    refuse when that workflow has been soft-deleted (the run row still shows its name).
     /// 3. Start a new run of that workflow through the same path a manual start takes, so quota, the
     ///    promoted-version lookup and dispatch behave identically; the request carries RerunOfRunId.
     /// The source run is never modified.
@@ -106,6 +107,12 @@ public sealed class WorkflowRunCanceller : IWorkflowRunCanceller, IWorkflowRunRe
             ?? throw new RunNotFoundException(sourceRunId.ToString());
         var input = await _repository.GetInputPayloadAsync(sourceRunId, tenantId, cancellationToken).ConfigureAwait(false)
             ?? throw new RunRerunSourceUnavailableException(sourceRunId.ToString());
+
+        if (details.WorkflowDeleted)
+        {
+            // Soft delete (migration 0027): the history keeps its name, but nothing new may start.
+            throw new RunRerunWorkflowDeletedException(sourceRunId.ToString(), details.WorkflowName);
+        }
 
         if (details.WorkflowId is not { } workflowId)
         {

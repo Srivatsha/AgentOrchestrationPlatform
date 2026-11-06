@@ -39,7 +39,8 @@ public sealed record RunSummaryHttpResponse(
     Guid? RerunOfRunId = null,
     bool CancellationRequested = false,
     DateTime? CancellationRequestedAt = null,
-    string? InputPayloadJson = null);
+    string? InputPayloadJson = null,
+    bool WorkflowDeleted = false);
 
 public sealed record CancelRunHttpRequest(string? Reason);
 

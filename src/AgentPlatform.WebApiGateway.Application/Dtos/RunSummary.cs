@@ -52,7 +52,8 @@ public sealed record RunDetails(
     Guid? RerunOfRunId,
     bool CancellationRequested,
     DateTime? CancellationRequestedAt,
-    string? InputPayloadJson = null);
+    string? InputPayloadJson = null,
+    bool WorkflowDeleted = false);
 
 /// <summary>Filters for the run list. Every filter is applied server-side, in the query.</summary>
 /// <param name="ProjectId">Only runs of workflows in this project.</param>
