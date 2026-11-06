@@ -1,0 +1,87 @@
+namespace AgentPlatform.AgentRunner.Tests.Integration;
+
+using AgentPlatform.AgentRunner.Tests.TestSupport;
+using AgentPlatform.ApprovalsHitl.Application.Interfaces;
+using AgentPlatform.ApprovalsHitl.Application.Models;
+using AgentPlatform.ApprovalsHitl.Domain.Enums;
+using AgentPlatform.ApprovalsHitl.Domain.ValueObjects;
+using Xunit;
+using static AgentPlatform.AgentRunner.Tests.TestSupport.ControlFlowSeeding;
+
+public sealed class FakeApprovals : IApprovalTaskService
+{
+    public Task<ApprovalTaskId> CreateAsync(CreateApprovalTaskRequest request) => Task.FromResult(ApprovalTaskId.New());
+    public Task ResolveAsync(ApprovalTaskId taskId, ApprovalDecision decision, UserId resolver, string? comment) => Task.CompletedTask;
+    public Task<int> CancelForRunAsync(RunId runId) => Task.FromResult(0);
+}
+
+public sealed partial class GoldenCaptureTests
+{
+    private static readonly string Out = Environment.GetEnvironmentVariable("GOLDEN_OUT")!;
+
+    [Fact]
+    public async Task Capture()
+    {
+        Directory.CreateDirectory(Out);
+        var log = new ExecutionLog();
+        await using var host = await InProcessDtfHost.StartAsync(AllExecutors(log), approvals: new FakeApprovals());
+        await using var c = await SqlTestSupport.OpenConnectionAsync();
+        var tenant = await SqlTestSupport.SeedTenantAsync(c, $"golden-{Guid.NewGuid():N}");
+
+        async Task<(Guid, Guid)> Seed(string start, IReadOnlyList<SqlTestSupport.GraphNodeSeed> n, IReadOnlyList<SqlTestSupport.GraphEdgeSeed> e, Guid? wf = null)
+        { var (w, v) = await SeedWorkflowAsync(c, tenant, wf ?? Guid.NewGuid(), start, n, e); return (w, v); }
+
+        // 1 timer wait
+        var (_, v1) = await Seed("before", new[] { N("before", "test.echo"), N("pause", "wait.timer", ("Duration", "3"), ("Unit", "seconds")), N("after", "test.echo"), N("end", "terminal") }, new[] { E("before", "pause"), E("pause", "after"), E("after", "end") });
+        var r1 = Guid.NewGuid(); await host.StartRaw(r1, v1); var o1 = await host.WaitRaw(r1);
+        File.WriteAllText(Path.Combine(Out, "timer-wait.history.json"), await host.HistoryOf(r1.ToString()));
+        File.WriteAllText(Path.Combine(Out, "timer-wait.output.txt"), o1);
+
+        // 2 approval wait
+        var (_, v2) = await Seed("gate", new[] { N("gate", "approval.human", ("AssigneeRule", "role:Approver"), ("SlaWindowMinutes", "60")), N("end", "terminal") }, new[] { E("gate", "end") });
+        var r2 = Guid.NewGuid(); await host.StartRaw(r2, v2); await Task.Delay(4000); await host.RaiseApproval(r2, "Approved"); var o2 = await host.WaitRaw(r2);
+        File.WriteAllText(Path.Combine(Out, "approval-wait.history.json"), await host.HistoryOf(r2.ToString()));
+        File.WriteAllText(Path.Combine(Out, "approval-wait.output.txt"), o2);
+
+        // 3 retry back-off
+        var (_, v3) = await Seed("flaky", new[] { N("flaky", "test.flaky", ("FailTimes", "2"), ("MaxAttempts", "3"), ("BackoffSeconds", "1")), N("end", "terminal") }, new[] { E("flaky", "end", "OnSuccess") });
+        var r3 = Guid.NewGuid(); await host.StartRaw(r3, v3); var o3 = await host.WaitRaw(r3);
+        File.WriteAllText(Path.Combine(Out, "retry-backoff.history.json"), await host.HistoryOf(r3.ToString()));
+        File.WriteAllText(Path.Combine(Out, "retry-backoff.output.txt"), o3);
+
+        // 4 sub-workflow
+        var (childWf, _) = await Seed("c1", new[] { N("c1", "transform.set", ("Fields", "node = c1")), N("cend", "terminal") }, new[] { E("c1", "cend") });
+        var (_, v4) = await Seed("call", new[] { N("call", "workflow.call", ("TargetWorkflowId", childWf.ToString())), N("after", "test.echo"), N("end", "terminal") }, new[] { E("call", "after", "OnSuccess"), E("after", "end") });
+        var r4 = Guid.NewGuid(); await host.StartRaw(r4, v4); var o4 = await host.WaitRaw(r4);
+        var parentHist = await host.HistoryOf(r4.ToString());
+        File.WriteAllText(Path.Combine(Out, "sub-workflow.history.json"), parentHist);
+        File.WriteAllText(Path.Combine(Out, "sub-workflow.output.txt"), o4);
+        // child instance id from the parent's SubOrchestrationInstanceCreated event
+        var all = System.Text.RegularExpressions.Regex.Matches(parentHist, @"""InstanceId"":""([^""]+)""").Select(x => x.Groups[1].Value).Distinct().ToList();
+        File.WriteAllText(Path.Combine(Out, "sub-workflow.instanceids.txt"), string.Join("\n", all));
+        string? childId = null;
+        foreach (var sch in await ListSchemasAsync(c))
+        {
+            await using var q = c.CreateCommand();
+            q.CommandText = $"SELECT TOP 1 InstanceID FROM [{sch}].Instances WHERE InstanceID NOT IN (@r, @a, @b, @d) ORDER BY CreatedTime DESC";
+            q.Parameters.AddWithValue("@r", r4.ToString()); q.Parameters.AddWithValue("@a", r1.ToString()); q.Parameters.AddWithValue("@b", r2.ToString()); q.Parameters.AddWithValue("@d", r3.ToString());
+            if (await q.ExecuteScalarAsync() is string s) { childId = s; }
+        }
+        File.WriteAllText(Path.Combine(Out, "sub-workflow.childid.txt"), childId ?? "NONE");
+        foreach (var id in new[] { childId! })
+        {
+            File.WriteAllText(Path.Combine(Out, "sub-workflow.child.history.json"), await host.HistoryOf(id));
+        }
+    }
+}
+public static class SchemaHelper { }
+public sealed partial class GoldenCaptureTests
+{
+    private static async Task<List<string>> ListSchemasAsync(Microsoft.Data.SqlClient.SqlConnection c)
+    {
+        var l = new List<string>();
+        await using var q = c.CreateCommand(); q.CommandText = "SELECT name FROM sys.schemas WHERE name LIKE 'cf%'";
+        await using var r = await q.ExecuteReaderAsync(); while (await r.ReadAsync()) { l.Add(r.GetString(0)); }
+        return l;
+    }
+}
