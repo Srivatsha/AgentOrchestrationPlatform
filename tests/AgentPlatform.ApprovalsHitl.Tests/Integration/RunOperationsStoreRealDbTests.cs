@@ -272,4 +272,49 @@ public sealed class RunOperationsStoreRealDbTests : IClassFixture<RunOperationsS
 
         Assert.DoesNotContain(closed, t => t.ApprovalTaskId == id);
     }
+
+    // ------------------------------------------------------------------ GetByIdVisibleToAsync (security N1)
+
+    /// <summary>Visible to the assignee role, the override role, and (after closing) its resolver; hidden from a Viewer, another tenant and a missing id alike.</summary>
+    [Fact]
+    public async Task Query_GetByIdVisibleTo_AppliesTheClosedListRule()
+    {
+        var runId = await _fx.NewRunAsync();
+        await using var dbA = TestSupport.BuildTenantScopedContext(_fx.TenantA);
+        var id = await TestServiceFactory.BuildRealService(dbA).CreateAsync(Request(runId, "gate"));
+
+        await using var readA = TestSupport.BuildTenantScopedContext(_fx.TenantA);
+        var query = BuildQuery(readA);
+        await using var readB = TestSupport.BuildTenantScopedContext(_fx.TenantB);
+
+        Assert.NotNull(await query.GetByIdVisibleToAsync(id, new UserId(_fx.ApproverA)));
+        Assert.NotNull(await query.GetByIdVisibleToAsync(id, new UserId(_fx.AdminA)));
+        Assert.Null(await query.GetByIdVisibleToAsync(id, new UserId(_fx.ViewerA)));
+        Assert.Null(await query.GetByIdVisibleToAsync(new ApprovalTaskId(Guid.NewGuid()), new UserId(_fx.AdminA)));
+        Assert.Null(await BuildQuery(readB).GetByIdVisibleToAsync(id, new UserId(_fx.ApproverB)));
+    }
+
+    /// <summary>A user who resolved the task keeps seeing it even though no rule or override role matches them.</summary>
+    [Fact]
+    public async Task Query_GetByIdVisibleTo_ShowsTheTaskToItsResolver()
+    {
+        var runId = await _fx.NewRunAsync();
+        await using var db = TestSupport.BuildTenantScopedContext(_fx.TenantA);
+        var id = await TestServiceFactory.BuildRealService(db).CreateAsync(Request(runId, "gate"));
+        await using (var connection = new SqlConnection(TestSupport.ConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE hitl.ApprovalTasks SET Status = 'Resolved', Decision = 'Approved', ResolvedBy = @U, ResolvedAt = SYSUTCDATETIME() WHERE ApprovalTaskId = @Id;";
+            command.Parameters.AddWithValue("@U", _fx.ViewerA);
+            command.Parameters.AddWithValue("@Id", id.Value);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        await using var read = TestSupport.BuildTenantScopedContext(_fx.TenantA);
+        var detail = await BuildQuery(read).GetByIdVisibleToAsync(id, new UserId(_fx.ViewerA));
+
+        Assert.NotNull(detail);
+        Assert.Equal(_fx.ViewerA, detail!.ResolvedBy!.Value.Value);
+    }
 }

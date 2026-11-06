@@ -22,6 +22,19 @@ public interface IApprovalTaskQuery
     Task<ApprovalTaskDetail?> GetByIdAsync(ApprovalTaskId taskId);
 
     /// <summary>
+    /// Reads one task's detail for a specific caller, applying the same visibility rule as
+    /// <see cref="GetClosedVisibleToAsync"/>: the caller resolved it, holds the override role, or matches the
+    /// task's assignee rule. Tenant scoping is the same as <see cref="GetByIdAsync"/>.
+    /// </summary>
+    /// <param name="taskId">The task to read.</param>
+    /// <param name="userId">The caller.</param>
+    /// <returns>
+    /// The task's detail, or <see langword="null"/> when it does not exist, belongs to another tenant, or the caller
+    /// may not see it - deliberately indistinguishable, so a caller cannot probe for task ids.
+    /// </returns>
+    Task<ApprovalTaskDetail?> GetByIdVisibleToAsync(ApprovalTaskId taskId, UserId userId);
+
+    /// <summary>
     /// Lists every Pending task assignable to the given user within the caller's ambient tenant -
     /// either because the task names them directly, or because it names a role they hold.
     /// </summary>

@@ -61,6 +61,7 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
     private Guid _approverId;
     private Guid _otherApproverId;
     private Guid _viewerId;
+    private Guid _adminId;
     private Guid _foreignApproverId;
 
     /// <summary>Creates the test class over the shared real host.</summary>
@@ -110,10 +111,12 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
         _approverId = await TestSupport.SeedUserAsync(connection, _tenantId, "Api Approver");
         _otherApproverId = await TestSupport.SeedUserAsync(connection, _tenantId, "Api Approver Two");
         _viewerId = await TestSupport.SeedUserAsync(connection, _tenantId, "Api Viewer");
+        _adminId = await TestSupport.SeedUserAsync(connection, _tenantId, "Api Admin");
         _foreignApproverId = await TestSupport.SeedUserAsync(connection, _otherTenantId, "Foreign Approver");
         await TestSupport.GrantRoleAsync(connection, _tenantId, _approverId, "Approver");
         await TestSupport.GrantRoleAsync(connection, _tenantId, _otherApproverId, "Approver");
         await TestSupport.GrantRoleAsync(connection, _tenantId, _viewerId, "Viewer");
+        await TestSupport.GrantRoleAsync(connection, _tenantId, _adminId, "Admin");
         await TestSupport.GrantRoleAsync(connection, _otherTenantId, _foreignApproverId, "Approver");
 
         await new SqlOrchestrationService(new SqlOrchestrationServiceSettings(TestSupport.ConnectionString, DtfSchema, DtfSchema))
@@ -444,6 +447,60 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
 
         Assert.Equal(0, body!.Closed);
         Assert.Equal("Pending", (await ReadAsync(taskId)).Status);
+    }
+
+    // --- GET /api/v1/approval-tasks/{id} visibility (security N1) ----------------------------------
+
+    /// <summary>A member of the task's assignee role may read it.</summary>
+    [Fact]
+    public async Task GetById_ByAssigneeRoleMember_Is200()
+    {
+        var taskId = await CreateTaskAsync(await NewRunAsync());
+
+        using var response = await Client(UserToken(_otherApproverId)).GetAsync($"/api/v1/approval-tasks/{taskId}");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    /// <summary>A holder of the override role (Admin) may read it although the rule names Approver.</summary>
+    [Fact]
+    public async Task GetById_ByOverrideRoleHolder_Is200()
+    {
+        var taskId = await CreateTaskAsync(await NewRunAsync());
+
+        using var response = await Client(UserToken(_adminId)).GetAsync($"/api/v1/approval-tasks/{taskId}");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    /// <summary>A Viewer in the same tenant is refused with the SAME 404 (same body) as for a task that does not exist.</summary>
+    [Fact]
+    public async Task GetById_ByViewer_IsTheSame404_AsAMissingTask()
+    {
+        var taskId = await CreateTaskAsync(await NewRunAsync());
+        var viewer = Client(UserToken(_viewerId));
+
+        using var existing = await viewer.GetAsync($"/api/v1/approval-tasks/{taskId}");
+        using var missing = await viewer.GetAsync($"/api/v1/approval-tasks/{Guid.NewGuid()}");
+
+        Assert.Equal(HttpStatusCode.NotFound, existing.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Equal(await missing.Content.ReadAsStringAsync(), await existing.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>The viewer is refused after the task closes too, and an assignee still sees the closed task.</summary>
+    [Fact]
+    public async Task GetById_AfterTheTaskCloses_StillFollowsTheSameRule()
+    {
+        var taskId = await CreateTaskAsync(await NewRunAsync());
+        using var resolved = await Resolve(Client(UserToken(_approverId)), taskId, "Approved");
+        Assert.Equal(HttpStatusCode.NoContent, resolved.StatusCode);
+
+        using var asViewer = await Client(UserToken(_viewerId)).GetAsync($"/api/v1/approval-tasks/{taskId}");
+        using var asApprover = await Client(UserToken(_otherApproverId)).GetAsync($"/api/v1/approval-tasks/{taskId}");
+
+        Assert.Equal(HttpStatusCode.NotFound, asViewer.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, asApprover.StatusCode);
     }
 
     // --- the real DTF publisher --------------------------------------------------------------------

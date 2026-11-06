@@ -49,6 +49,33 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
+    /// 1. Read the task through the tenant-filtered RunHistory join, as <see cref="GetByIdAsync"/> does.
+    /// 2. Keep it only if the caller resolved it, holds the override role, or matches its rule - the rule
+    ///    <see cref="GetClosedVisibleToAsync"/> applies. A task the caller may not see is reported exactly
+    ///    like one that does not exist.
+    /// </remarks>
+    public async Task<ApprovalTaskDetail?> GetByIdVisibleToAsync(ApprovalTaskId taskId, UserId userId)
+    {
+        var tenantId = _db.TenantContextAccessor.Current.Value;
+        var record = await _db.ApprovalTasks
+            .Where(t => t.ApprovalTaskId == taskId.Value && _db.RunHistory.Any(rh => rh.RunId == t.RunId))
+            .SingleOrDefaultAsync()
+            .ConfigureAwait(false);
+
+        if (record is null)
+        {
+            return null;
+        }
+
+        var allowed = record.ResolvedBy == userId.Value
+            || await HoldsOverrideRoleAsync(tenantId, userId).ConfigureAwait(false)
+            || await _assigneeResolver.IsMemberAsync(AssigneeRule.Parse(record.AssigneeRule), tenantId, userId, CancellationToken.None).ConfigureAwait(false);
+        return allowed ? ToDetail(record) : null;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
     /// 1. Read every Pending task visible to the ambient tenant (resolved through the
     ///    tenant-filtered RunHistory join, exactly as every other tenant-scoped read here does).
     /// 2. For each, check whether the candidate user matches its AssigneeRule - either directly

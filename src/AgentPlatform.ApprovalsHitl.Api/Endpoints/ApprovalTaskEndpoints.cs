@@ -101,10 +101,19 @@ public static class ApprovalTaskEndpoints
         }
     }
 
-    /// <summary>Reads one task's full detail.</summary>
-    private static async Task<IResult> GetByIdAsync(Guid id, IApprovalTaskQuery query)
+    /// <summary>
+    /// Reads one task's full detail, for a caller who may see it: the one who resolved it, a holder of the
+    /// override role, or someone its assignee rule matches. Anyone else gets the same 404 as for a task
+    /// that does not exist, so a task id cannot be probed.
+    /// </summary>
+    private static async Task<IResult> GetByIdAsync(Guid id, ClaimsPrincipal caller, IApprovalTaskQuery query)
     {
-        var detail = await query.GetByIdAsync(new ApprovalTaskId(id));
+        if (!ApprovalsAuthenticationExtensions.TryGetCallerId(caller, out var userId))
+        {
+            return Results.Unauthorized();
+        }
+
+        var detail = await query.GetByIdVisibleToAsync(new ApprovalTaskId(id), new UserId(userId));
         return detail is null ? Results.NotFound() : Results.Ok(ToContract(detail));
     }
 
