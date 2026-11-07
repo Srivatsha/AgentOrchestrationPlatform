@@ -63,7 +63,8 @@ cd frontend/console; npm run build; npx vitest run
 ## Owner decisions in force
 - **Identity:** Keycloak first, behind a provider-neutral OIDC seam (spec §20). Database personas are the only authorization authority.
 - **Agents:** reusable, versioned objects that workflows pin by version (spec §21).
-- **Run outcomes:** a rejected approval ends the run `Cancelled`. This is the §23 default and still awaits the owner's confirmation.
+- **§23 defaults, confirmed 2026-11-07:** a rejected approval ends the run `Cancelled`. The selected project is held in the URL, with an explicit "All projects" choice. Destructive actions ask for confirmation. Manual re-queue applies to Failed or Abandoned items only.
+- **Tier 12** (connectors, knowledge store, deployment target) waits for a separate owner discussion. Don't schedule it.
 - **Console nav:**
   - Overview: Dashboard
   - Build: Workflow Studio, then Library later
