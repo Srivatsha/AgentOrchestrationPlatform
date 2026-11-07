@@ -30,6 +30,7 @@ public class ReleaseOverviewIntegrationTests : IAsyncLifetime
     private Guid _secondUserId;
     private Guid _otherTenantId;
     private readonly List<Guid> _workflowIds = new();
+    private readonly List<Guid> _extraUserIds = new();
 
     /// <summary>Creates this test's project (in the dev tenant), a second real user and a second real tenant.</summary>
     public async Task InitializeAsync()
@@ -64,6 +65,23 @@ public class ReleaseOverviewIntegrationTests : IAsyncLifetime
         await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM projects.Projects WHERE ProjectId = {_projectId}");
         await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM tenancy.Tenants WHERE TenantId = {_otherTenantId}");
         await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM tenancy.Users WHERE UserId = {_secondUserId}");
+        foreach (var extra in _extraUserIds)
+        {
+            await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM tenancy.Users WHERE UserId = {extra}");
+        }
+    }
+
+    /// <summary>Creates one more real user (tracked, removed in DisposeAsync) so a test can use promoters who are all different people.</summary>
+    /// <param name="displayName">The display name the overview should show for this user.</param>
+    private async Task<Guid> CreateUserAsync(string displayName)
+    {
+        var id = Guid.NewGuid();
+        _extraUserIds.Add(id);
+        await using var context = TestSupport.BuildContext();
+        await context.Database.ExecuteSqlInterpolatedAsync($@"
+            INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName, CreatedAt)
+            VALUES ({id}, {$"ro-{id:N}@agentplatform.local"}, {$"ro-idp|{id:N}"}, {displayName}, SYSUTCDATETIME())");
+        return id;
     }
 
     /// <summary>A minimal graph whose tag makes each version's content distinct.</summary>
@@ -73,6 +91,9 @@ public class ReleaseOverviewIntegrationTests : IAsyncLifetime
         Array.Empty<GraphEdge>());
 
     /// <summary>Inserts a workflow row in the dev tenant and this test's project (or another tenant with no project).</summary>
+    /// <param name="name">The workflow name.</param>
+    /// <param name="tenantId">The owning tenant; null means the dev tenant.</param>
+    /// <param name="deleted">Whether the row is soft-deleted.</param>
     private async Task<Guid> AddWorkflowAsync(string name, Guid? tenantId = null, bool deleted = false)
     {
         var id = Guid.NewGuid();
@@ -93,26 +114,69 @@ public class ReleaseOverviewIntegrationTests : IAsyncLifetime
         return id;
     }
 
-    /// <summary>Saves a draft of a dev-tenant workflow through the real store and returns its version id.</summary>
-    private static async Task<Guid> SaveDraftAsync(Guid workflowId, string tag)
+    /// <summary>Saves a draft of a workflow through the real store, acting as the given tenant, and returns its version id.</summary>
+    /// <param name="workflowId">The workflow.</param>
+    /// <param name="tag">Content tag making the version distinct.</param>
+    /// <param name="tenantId">The acting tenant; null means the dev tenant.</param>
+    private static async Task<Guid> SaveDraftAsync(Guid workflowId, string tag, Guid? tenantId = null)
     {
-        await using var context = TestSupport.BuildContext();
+        await using var context = TestSupport.BuildContext(tenantId);
         var store = new EfWorkflowDefinitionStore(context, new DefaultGraphStructuralValidator(), TimeProvider.System);
         var id = await store.SaveDraftAsync(new WorkflowId(workflowId), Graph(tag), new UserId(TestSupport.DevUserId));
         return id.Value;
     }
 
-    /// <summary>Promotes a version through the real promotion service, as the second user.</summary>
-    private async Task PromoteAsync(Guid versionId, string environment)
+    /// <summary>Promotes a version through the real promotion service.</summary>
+    /// <param name="versionId">The version to promote.</param>
+    /// <param name="environment">The target environment code.</param>
+    /// <param name="by">The promoting user; null means the second user.</param>
+    /// <param name="at">The recorded time (a fixed clock gives each action a distinct PerformedAt); null means now.</param>
+    /// <param name="tenantId">The acting tenant; null means the dev tenant.</param>
+    private async Task PromoteAsync(Guid versionId, string environment, Guid? by = null, DateTimeOffset? at = null, Guid? tenantId = null)
+    {
+        await using var context = TestSupport.BuildContext(tenantId);
+        var service = BuildService(context, tenantId ?? TestSupport.DevTenantId, at);
+        await service.PromoteAsync(new WorkflowVersionId(versionId), new EnvironmentName(environment), new UserId(by ?? _secondUserId));
+    }
+
+    /// <summary>Rolls an environment back through the real promotion service.</summary>
+    /// <param name="workflowId">The workflow.</param>
+    /// <param name="environment">The environment code.</param>
+    /// <param name="by">The user performing the rollback.</param>
+    /// <param name="at">The recorded time.</param>
+    private static async Task RollbackAsync(Guid workflowId, string environment, Guid by, DateTimeOffset at)
     {
         await using var context = TestSupport.BuildContext();
-        var service = new EfPromotionService(
-            context,
-            new OpenPolicy(),
-            new FixedAccessor(TestSupport.DevTenantId),
-            new LoggingDomainEventPublisher(NullLogger<LoggingDomainEventPublisher>.Instance),
-            TimeProvider.System);
-        await service.PromoteAsync(new WorkflowVersionId(versionId), new EnvironmentName(environment), new UserId(_secondUserId));
+        var service = BuildService(context, TestSupport.DevTenantId, at);
+        await service.RollbackAsync(new WorkflowId(workflowId), new EnvironmentName(environment), new UserId(by));
+    }
+
+    /// <summary>Builds the real promotion service over the context, with a clock fixed to the given time when there is one.</summary>
+    /// <param name="context">The tenant-scoped context.</param>
+    /// <param name="tenantId">The ambient tenant.</param>
+    /// <param name="at">The fixed time, or null for the system clock.</param>
+    private static EfPromotionService BuildService(WorkflowRegistryDbContext context, Guid tenantId, DateTimeOffset? at) => new(
+        context,
+        new OpenPolicy(),
+        new FixedAccessor(tenantId),
+        new LoggingDomainEventPublisher(NullLogger<LoggingDomainEventPublisher>.Instance),
+        at.HasValue ? new FixedClock(at.Value) : TimeProvider.System);
+
+    /// <summary>Reads every page for a tenant and project filter and returns all rows, proving absence over the full result.</summary>
+    /// <param name="projectId">Optional project filter.</param>
+    /// <param name="tenantId">The acting tenant; null means the dev tenant.</param>
+    private static async Task<List<ReleaseWorkflowRow>> ReadAllAsync(Guid? projectId, Guid? tenantId = null)
+    {
+        var rows = new List<ReleaseWorkflowRow>();
+        string? cursor = null;
+        do
+        {
+            var page = await ReadAsync(projectId, IReleaseOverviewReader.MaxPageSize, cursor, tenantId);
+            rows.AddRange(page.Items);
+            cursor = page.NextCursor;
+        }
+        while (cursor is not null);
+        return rows;
     }
 
     /// <summary>Reads a page through the real reader as the given tenant.</summary>
@@ -298,22 +362,144 @@ public class ReleaseOverviewIntegrationTests : IAsyncLifetime
         Assert.DoesNotContain(page.Items, i => i.WorkflowId == gone);
     }
 
-    /// <summary>Another tenant's workflows never appear, and its own caller sees only its own.</summary>
+    /// <summary>Another tenant's workflows, versions, pointers and promoters never appear, in either direction, over the full result of every page.</summary>
     [Fact]
     public async Task OtherTenant_IsIsolatedBothWays()
     {
+        var otherPromoter = await CreateUserAsync("RO Other Promoter");
         var mine = await AddWorkflowAsync("ro-iso-mine");
-        var theirs = await AddWorkflowAsync("ro-iso-theirs", _otherTenantId);
+        var mineV1 = await SaveDraftAsync(mine, "one");
+        await PromoteAsync(mineV1, "Dev");
+        var mineDraft = await SaveDraftAsync(mine, "two");
 
-        var asDev = await ReadAsync(null, IReleaseOverviewReader.MaxPageSize, null);
-        var devProject = await ReadAsync(_projectId, null, null);
-        var asOther = await ReadAsync(null, null, null, _otherTenantId);
+        // Sorts before everything else, has no project, and carries a draft, a promotion pointer and history.
+        var theirs = await AddWorkflowAsync("000-ro-iso-theirs", _otherTenantId);
+        var theirV1 = await SaveDraftAsync(theirs, "one", _otherTenantId);
+        await PromoteAsync(theirV1, "Dev", otherPromoter, tenantId: _otherTenantId);
+        var theirDraft = await SaveDraftAsync(theirs, "two", _otherTenantId);
 
-        Assert.DoesNotContain(devProject.Items, i => i.WorkflowId == theirs);
-        Assert.DoesNotContain(asDev.Items, i => i.WorkflowId == theirs);
-        Assert.Contains(devProject.Items, i => i.WorkflowId == mine);
-        var only = Assert.Single(asOther.Items);
+        var asDev = await ReadAllAsync(null);
+        var devProject = await ReadAllAsync(_projectId);
+        var asOther = await ReadAllAsync(null, _otherTenantId);
+
+        foreach (var devRows in new[] { asDev, devProject })
+        {
+            Assert.DoesNotContain(devRows, r => r.WorkflowId == theirs);
+            Assert.DoesNotContain(devRows, r => r.LatestDraft?.VersionId == theirDraft || r.LatestDraft?.AuthorId == otherPromoter);
+            Assert.DoesNotContain(devRows, r => r.Environments.Any(e => e.VersionId == theirV1 || e.PromotedBy == otherPromoter));
+        }
+
+        Assert.Contains(asDev, r => r.WorkflowId == mine);
+        var mineRow = Assert.Single(devProject, r => r.WorkflowId == mine);
+        Assert.Equal(mineDraft, mineRow.LatestDraft!.VersionId);
+        Assert.Equal(_secondUserId, mineRow.Environments.Single(e => e.Environment == "Dev").PromotedBy);
+
+        var only = Assert.Single(asOther);
         Assert.Equal(theirs, only.WorkflowId);
+        Assert.Equal(theirDraft, only.LatestDraft!.VersionId);
+        var theirDev = only.Environments.Single(e => e.Environment == "Dev");
+        Assert.Equal(theirV1, theirDev.VersionId);
+        Assert.Equal(otherPromoter, theirDev.PromotedBy);
+        Assert.DoesNotContain(asOther, r => r.WorkflowId == mine);
+        Assert.DoesNotContain(asOther, r => r.LatestDraft?.VersionId == mineDraft);
+        Assert.DoesNotContain(asOther, r => r.Environments.Any(e => e.VersionId == mineV1 || e.PromotedBy == _secondUserId));
+    }
+
+    /// <summary>
+    /// Two live workflows cannot share a name within a tenant (unique index UQ_WorkflowDefinitions_TenantName,
+    /// filtered to non-deleted rows), so a tie in the page order cannot arise from live rows and the reader's
+    /// WorkflowId tiebreaker is defensive. This pins that fact: the duplicate is refused, while a soft-deleted twin
+    /// is allowed, never shown, and does not duplicate or displace its live namesake across pages.
+    /// </summary>
+    [Fact]
+    public async Task EqualNames_CannotTieAmongLiveRows_AndASoftDeletedTwinIsNeverShown()
+    {
+        var live = await AddWorkflowAsync("ro-tie");
+        await Assert.ThrowsAnyAsync<Exception>(() => AddWorkflowAsync("ro-tie"));
+        var twin = await AddWorkflowAsync("ro-tie", deleted: true);
+        var others = new List<Guid>();
+        foreach (var name in new[] { "ro-tie-1", "ro-tie-2", "ro-tie-3" })
+        {
+            others.Add(await AddWorkflowAsync(name));
+        }
+
+        var seen = new List<Guid>();
+        string? cursor = null;
+        var pages = 0;
+        do
+        {
+            var page = await ReadAsync(_projectId, 2, cursor);
+            seen.AddRange(page.Items.Select(i => i.WorkflowId));
+            cursor = page.NextCursor;
+            pages++;
+            Assert.True(pages <= 2, "more pages than the data allows");
+        }
+        while (cursor is not null);
+
+        Assert.Equal(2, pages);
+        Assert.Equal(seen.Count, seen.Distinct().Count());
+        Assert.Equal(new[] { live }.Concat(others).ToList(), seen);
+        Assert.DoesNotContain(twin, seen);
+    }
+
+    /// <summary>A cursor past the end returns no items and no next cursor.</summary>
+    [Fact]
+    public async Task Cursor_PastTheEnd_ReturnsEmptyWithNoNextCursor()
+    {
+        await AddWorkflowAsync("ro-end");
+
+        var past = await ReadAsync(_projectId, 2, "9999");
+
+        Assert.Empty(past.Items);
+        Assert.Null(past.NextCursor);
+        Assert.Equal(new[] { "Dev", "Staging", "Prod" }, past.Environments);
+    }
+
+    /// <summary>After a rollback the column shows the rolled-back-to version attributed to the user who rolled back, not its original promoter.</summary>
+    [Fact]
+    public async Task PromotedBy_AfterRollback_IsTheRollingBackUser()
+    {
+        var userA = TestSupport.DevUserId;
+        var userB = _secondUserId;
+        var userC = await CreateUserAsync("RO Roller");
+        var t0 = DateTimeOffset.UtcNow.AddHours(-1);
+        var id = await AddWorkflowAsync("ro-rollback");
+        var v1 = await SaveDraftAsync(id, "one");
+        var v2 = await SaveDraftAsync(id, "two");
+
+        await PromoteAsync(v1, "Dev", userA, t0);
+        await PromoteAsync(v2, "Dev", userB, t0.AddMinutes(1));
+        var beforeRollback = Assert.Single(await ReadAllAsync(_projectId), r => r.WorkflowId == id);
+        Assert.Equal(userB, beforeRollback.Environments.Single(e => e.Environment == "Dev").PromotedBy);
+
+        await RollbackAsync(id, "Dev", userC, t0.AddMinutes(2));
+
+        var dev = Assert.Single(await ReadAllAsync(_projectId), r => r.WorkflowId == id).Environments.Single(e => e.Environment == "Dev");
+        Assert.Equal(v1, dev.VersionId);
+        Assert.Equal(1, dev.VersionNumber);
+        Assert.Equal(userC, dev.PromotedBy);
+        Assert.Equal("RO Roller", dev.PromotedByDisplayName);
+    }
+
+    /// <summary>A version promoted twice to one environment shows the latest promoter, and one workflow can show different promoters per environment.</summary>
+    [Fact]
+    public async Task PromotedBy_LatestPromoterWins_AndDiffersPerEnvironment()
+    {
+        var userA = TestSupport.DevUserId;
+        var userB = _secondUserId;
+        var userC = await CreateUserAsync("RO Third");
+        var t0 = DateTimeOffset.UtcNow.AddHours(-1);
+        var id = await AddWorkflowAsync("ro-promoters");
+        var v1 = await SaveDraftAsync(id, "one");
+
+        await PromoteAsync(v1, "Dev", userA, t0);
+        await PromoteAsync(v1, "Dev", userB, t0.AddMinutes(1));
+        await PromoteAsync(v1, "Staging", userC, t0.AddMinutes(2));
+
+        var row = Assert.Single(await ReadAllAsync(_projectId), r => r.WorkflowId == id);
+        Assert.Equal(userB, row.Environments.Single(e => e.Environment == "Dev").PromotedBy);
+        Assert.Equal(userC, row.Environments.Single(e => e.Environment == "Staging").PromotedBy);
+        Assert.Null(row.Environments.Single(e => e.Environment == "Prod").PromotedBy);
     }
 
     /// <summary>The endpoint's mapper carries every field through to the wire DTO unchanged.</summary>
@@ -343,6 +529,19 @@ public class ReleaseOverviewIntegrationTests : IAsyncLifetime
 
         /// <inheritdoc />
         public TenantId Current { get; }
+    }
+
+    /// <summary>Clock fixed to one instant, so each promotion or rollback records a chosen, distinct PerformedAt.</summary>
+    private sealed class FixedClock : TimeProvider
+    {
+        private readonly DateTimeOffset _now;
+
+        /// <summary>Creates the clock fixed at the given instant.</summary>
+        /// <param name="now">The instant every read returns.</param>
+        public FixedClock(DateTimeOffset now) => _now = now;
+
+        /// <inheritdoc />
+        public override DateTimeOffset GetUtcNow() => _now;
     }
 
     /// <summary>Policy double that never requires a separate approver, so one promoter can promote anywhere.</summary>
