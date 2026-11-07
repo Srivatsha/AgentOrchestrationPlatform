@@ -2584,8 +2584,8 @@ records default decisions; contracts stay in the sections named below.
 | §21 Library section and Studio picker | `build-library-console` |
 
 ### Default decisions
-The owner confirmed all of these on 2026-11-07. `build-spec-reconciliation` writes them into the
-affected sections.
+The owner confirmed all of these on 2026-11-07. Amended 2026-11-07 (`build-spec-reconciliation`):
+each is now written into the section that owns it, as listed after the bullets.
 - **Dashboard reads:** tenant-scoped, read-only SQL is allowed in the metrics service, guarded by tests.
 - **Dashboard shape:** one summary call stays, and each metric family keeps its own private query.
 - **Session card:** renamed "Recorded sessions" until a real activity source exists.
@@ -2595,6 +2595,13 @@ affected sections.
 - **Manual re-queue:** Failed or Abandoned items only, requires `queues.manage`, and resets retries.
 - **Destructive actions:** asset delete and project archive both ask for confirmation.
 - **Rejected approvals:** the run ends `Cancelled`, as atlas §03 and `ref.RunStatusCodes` specify.
+
+Where each default now lives (added 2026-11-07):
+- Dashboard reads, dashboard shape and session card: §19 (SRP, DIP, Core contracts, session card wording).
+- Project scoping and selected project in the URL: §1 addendum (Projects) and its checklist.
+- Retry history and manual re-queue: §16 (`IWorkQueueManagementService.RequeueItemAsync`, "Retry history").
+- Destructive actions: §1 addendum (Assets, Projects) and its checklist.
+- Rejected approvals: §22 Decisions ("Rejection ends the run `Cancelled`") and atlas §§02 and 03.
 
 ### Decisions only the owner can make
 `build-connector-expansion`, `build-knowledge-store`, and `build-deployment-target` stay
