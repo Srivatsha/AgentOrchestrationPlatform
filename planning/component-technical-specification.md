@@ -1489,9 +1489,10 @@ queue itself has no graph, no nodes, and no DTF orchestration behind it.
 per-attempt history table for now; the Console must not imply one. A per-attempt table would be a new
 chunk proposal, not something to add inside the re-queue work. Note for readers of
 `ref.QueueItemStatusCodes`: `Abandoned` is a defined code, but today the stale-claim sweep writes only
-`New` (retries left) or `Failed` (ceiling reached), so no item is ever stored as `Abandoned`. The
-re-queue rule above still names both, as the owner confirmed it; in practice only `Failed` items
-qualify until something writes `Abandoned`.
+`New` (retries left) or `Failed` (ceiling reached), so no item is ever stored as `Abandoned`. Owner decision 2026-11-07:
+the stale-claim sweep must write `Abandoned` for an item whose claim went stale (its worker stopped
+heartbeating or crashed), so a crashed worker is distinguishable from a real processing failure.
+`build-queue-operations` delivers this. Until then only `Failed` items qualify for re-queue.
 
 ### Core contracts
 
@@ -1592,7 +1593,9 @@ public interface IWorkQueueManagementService
     ///    from Failed or Abandoned to New. Any other status is refused (a conflict, 409) and nothing
     ///    changes. An unknown item and another tenant's item are both not found, indistinguishably.
     /// 3. In that same statement reset RetryCount to 0 and clear ProcessedByConsumerId, StartedAt and
-    ///    EndedAt, so the item is claimable again by ClaimNextAsync under the normal ceiling.
+    ///    EndedAt, so the item is claimable again by ClaimNextAsync under the normal ceiling. Keep
+    ///    ExceptionMessage (owner decision 2026-11-07), so the last failure stays visible until the next
+    ///    attempt replaces it.
     /// 4. Never re-queues Successful, InProgress or New items.
     /// </remarks>
     Task RequeueItemAsync(Guid itemId);
@@ -1973,18 +1976,18 @@ public interface IPlatformMetricsService
     ///    assumption on a child table that has none (§12's known-limitation pattern).
     /// 2. When projectId is supplied, additionally scope the run family through
     ///    WorkflowDefinitions.ProjectId, after validating the project through IProjectReader for the
-    ///    caller's tenant (a missing and a foreign project id get the same 404). [PROPOSED, awaiting owner confirmation (ledger Escalation log, 2026-11-07)] Only the run family is
+    ///    caller's tenant (a missing and a foreign project id get the same 404). [Confirmed by the owner 2026-11-07] Only the run family is
     ///    project-scoped; approvals, queues, cost and sessions stay tenant-wide, and the Console says
     ///    so on those cards. This resolves the earlier contradiction: ProjectId belongs to this one
     ///    contract, not to every method.
-    /// 3. [PROPOSED, awaiting owner confirmation (ledger Escalation log, 2026-11-07)] Runs. In-flight statuses (Queued, Running, Paused) are CURRENT counts at the moment of the
+    /// 3. [Confirmed by the owner 2026-11-07] Runs. In-flight statuses (Queued, Running, Paused) are CURRENT counts at the moment of the
     ///    call, whatever the window; "Running" includes Dispatched and Retrying. Completed, Failed and
     ///    Cancelled are counted by EndedAt inside the window. Success rate is
     ///    Completed / (Completed + Failed) over those terminal rows, null when the denominator is zero.
     /// 4. Approvals. Pending and breached-SLA counts (SlaDeadline passed while still Pending) are
     ///    current. Median resolution time (ResolvedAt - CreatedAt, a true median, not an average) is
     ///    over tasks resolved inside the window, null when none.
-    /// 5. [PROPOSED, awaiting owner confirmation (ledger Escalation log, 2026-11-07)] Queues. New and InProgress item counts are current. Successful and Failed are counted by
+    /// 5. [Confirmed by the owner 2026-11-07] Queues. New and InProgress item counts are current. Successful and Failed are counted by
     ///    EndedAt inside the window. Average processing time over items completed in the window is
     ///    part of this family's contract.
     /// 6. Cost. Sums observability.CostLedger rows inside the window. Token sums are 64-bit; a
@@ -2520,7 +2523,8 @@ one winner; the loser gets the 409 "already handled".
   atlas §03 and `ref.RunStatusCodes` say so. Implemented in `RunEndClassifier`: a run whose approval
   was rejected and whose path ends at a terminal node with a Failed outcome ends `Cancelled`, reason
   `ApprovalRejected`. A graph whose author routes the rejection onward to a Succeeded terminal (for
-  example "notify and finish") stays `Completed`, as the author chose that ending. Any other failure
+  example "notify and finish") stays `Completed`, as the author chose that ending. The owner
+  confirmed this narrower rule on 2026-11-07. Any other failure
   stays as it was.
 - **Pending cancellation:** shown as a "Cancellation requested" fact on a `Running` or `Paused` run,
   since the Console must not add a ninth run status.

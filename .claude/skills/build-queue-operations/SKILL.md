@@ -16,7 +16,8 @@ description: Tier 8 — makes queues operable from the Console: add items, re-qu
 
 ## Deliverables
 - [ ] Add item dialog using the existing `addItem` client
-- [ ] Re-queue API and action for Failed or Abandoned items, requiring `queues.manage`
+- [ ] Re-queue API and action for Failed or Abandoned items, requiring `queues.manage`. Re-queue keeps the last `ExceptionMessage` until the next attempt replaces it (owner decision 2026-11-07)
+- [ ] The stale-claim sweep writes `Abandoned` for an item whose claim went stale, instead of only `New` or `Failed`, so a crashed worker is distinguishable from a real failure (owner decision 2026-11-07, spec §16)
 - [ ] Show the last error, start and end times, and retry count for each item
 - [ ] Pagination and a status filter
 - [ ] Polling reconciled by item, not a naive full re-fetch, pausing while the tab is hidden
