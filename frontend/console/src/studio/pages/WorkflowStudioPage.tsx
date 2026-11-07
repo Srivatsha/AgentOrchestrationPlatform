@@ -63,7 +63,7 @@ import { BoundNodePropertyEditor } from '../components/PropertyEditor/BoundNodeP
 import { NodePalette } from '../components/Palette/NodePalette';
 import { StudioResourcesPanel } from '../components/ResourcesPanel/StudioResourcesPanel';
 import { SimulationPanel } from '../components/SimulationPanel/SimulationPanel';
-import { StudioToolbar, type AutosaveStatus, type PublishUiState, type TestRunUiState } from '../components/Toolbar/StudioToolbar';
+import { StudioToolbar, type AutosaveStatus, type PublishUiState } from '../components/Toolbar/StudioToolbar';
 import { ValidationPanel } from '../components/ValidationPanel/ValidationPanel';
 import { WorkflowStudioChatPanel } from '../components/ChatPanel/WorkflowStudioChatPanel';
 import { useConnectorCatalog } from '../state/useConnectorCatalog';
@@ -80,6 +80,7 @@ import { RecentVersionsDialog } from '../components/Versions/RecentVersionsDialo
 import { HttpWorkflowStudioChatClient } from '../api/workflowStudioChatClient';
 import { useAuth } from '../../auth/AuthContext';
 import { HttpRunsClient } from '../api/runsClient';
+import { useTestRun } from '../state/useTestRun';
 import { overlayVisibility, useElementHeight } from '../state/useElementHeight';
 
 /** How long to wait after the last graph change before autosaving - long enough that a burst of
@@ -215,7 +216,7 @@ export function WorkflowStudioPage() {
   // compare and promote live on the workflow's release page.
   const [recentVersionsOpen, setRecentVersionsOpen] = useState(false);
   // Test run: starts a run of the promoted version, then navigates to it in Runs.
-  const [testRunState, setTestRunState] = useState<TestRunUiState>({ kind: 'idle' });
+  const { state: testRunState, start: handleTestRun, reset: resetTestRun } = useTestRun(workflowId, runsClient);
   // Floating canvas chrome (minimap, tools strip) is dropped when a drawer leaves the canvas short.
   const canvasViewportRef = useRef<HTMLDivElement>(null);
   const overlays = overlayVisibility(useElementHeight(canvasViewportRef));
@@ -315,7 +316,7 @@ export function WorkflowStudioPage() {
     setConflict(null);
     setConflictResolveError(null);
     setRecentVersionsOpen(false);
-    setTestRunState({ kind: 'idle' });
+    resetTestRun();
 
     if (!id) {
       store.dispatch({ type: 'LOAD_GRAPH', graph: EMPTY_GRAPH });
@@ -624,33 +625,6 @@ export function WorkflowStudioPage() {
       setConflictResolveError(err instanceof Error ? err.message : 'Could not save.');
     } finally {
       setConflictBusy(false);
-    }
-  }
-
-  /**
-   * Test run: starts a run of the workflow's PROMOTED version (never the draft on the canvas) with an
-   * empty input and lands on it in Runs, where the live timeline, cancel and run-again live.
-   *
-   * Steps:
-   * 1. Require an open workflow.
-   * 2. Start the run through the shared runs client (IWorkflowRunControlClient).
-   * 3. On success navigate to /runs/:runId, remembering this Studio URL as the Back target.
-   * 4. On failure (nothing promoted, quota, permission) say why in the toolbar; stay here.
-   */
-  async function handleTestRun(): Promise<void> {
-    const id = workflowId.trim();
-    if (!id) return;
-    setTestRunState({ kind: 'starting' });
-    try {
-      const { runId } = await runsClient.startRun(id, '{}');
-      setTestRunState({ kind: 'idle' });
-      navigate(`/runs/${encodeURIComponent(runId)}`, { state: { from: `/workflow-studio?workflowId=${encodeURIComponent(id)}` } });
-    } catch (err) {
-      const reason = err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Unknown error.';
-      setTestRunState({
-        kind: 'failed',
-        message: err instanceof ApiError && err.status === 404 ? 'Nothing is promoted to Dev yet. Use Promote... first.' : reason,
-      });
     }
   }
 

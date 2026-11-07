@@ -188,6 +188,7 @@ export function StudioToolbar({
     };
   }
 
+  /** Class list for a two-state toolbar button (Connect, layout direction): the shared secondary look, with the accent border and text while the mode is on. Pair with aria-pressed. */
   const toggleClass = (active: boolean) => `${SECONDARY_BUTTON} ${active ? 'border-accent text-accent' : 'border-border text-ink'}`;
 
   return (
