@@ -2282,6 +2282,34 @@ The Approvals service gains `CancelForRunAsync(RunId)`, which closes the run's p
       replay after a restart mid-cancellation (architect.md 6a)
 - [ ] The two-session double-resolve race is tested end to end
 
+### Redaction
+Added 2026-11-07 by `build-permission-enforcement`. It defines the "existing redaction" that the
+Security checklist above refers to.
+
+- **Where:** every Gateway response that returns run data: the run list and run detail
+  (`InputPayloadJson`, `OutputPayloadJson`), the run timeline (node inputs, outputs and error
+  messages), and approval task detail (`RunInputJson`, `PrecedingOutputJson`). Redaction is
+  applied in the Gateway's Application layer, at the point where those responses are built, so no
+  controller can skip it.
+- **What it uses:** the shared `IRedactionFilter` from the Observability library (§13), reached
+  through a Gateway-owned Application interface with an Infrastructure adapter, the same pattern as
+  the LLM Gateway's `IPromptRedactor`. There is no second
+  pattern list, and any new pattern is added to that filter.
+- **JSON awareness:** a payload that parses as JSON stays valid JSON. The value of any property
+  whose name matches a sensitive key (case-insensitive, ignoring `-` and `_`: `password`,
+  `passwd`, `secret`, `clientsecret`, `token`, `accesstoken`, `refreshtoken`, `apikey`,
+  `authorization`, `credential`, `privatekey`, `connectionstring`) is replaced with
+  `"[REDACTED]"`, whatever its type. Every other string value passes through `IRedactionFilter`.
+  A payload that is not JSON passes through `IRedactionFilter` as plain text.
+- **Order:** redact first, then shorten. The approval detail's 8,000-character limit applies to
+  the redacted text, so shortening can never cut a secret in half and let part of it escape.
+- **Stored data is unchanged:** redaction applies only to responses. `execution.RunInputs`,
+  DTF history and rerun keep the original input, so a rerun behaves exactly like the source run.
+- **Fail closed:** if redaction throws, the field is returned as `null` with a logged warning, and
+  the raw value is never returned.
+- **Who sees raw values:** no one, through the Gateway. A permission to view unredacted payloads
+  is not part of this section.
+
 ---
 
 ## 23. Gap Closure Program
