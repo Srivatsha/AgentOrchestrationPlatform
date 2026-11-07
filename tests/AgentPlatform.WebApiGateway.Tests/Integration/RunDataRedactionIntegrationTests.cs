@@ -313,7 +313,8 @@ public sealed class RunDataRedactionIntegrationTests : IClassFixture<AuthAndHeal
     public async Task ApprovalDetail_SecretStraddlingTheLimit_NeverEscapes()
     {
         const string secret = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-        var input = new string('x', 8_000 - "token=".Length - 10) + " token=" + secret + " tail";
+        // "token=" ends at index 7996, so the first four secret characters sit before the 8,000 cut.
+        var input = new string('x', 7989) + " token=" + secret + " tail";
         var versionId = await SeedVersionAsync();
         var runId = await SeedRunAsync(versionId, "Running", input);
         var taskId = Guid.NewGuid();
@@ -329,8 +330,8 @@ public sealed class RunDataRedactionIntegrationTests : IClassFixture<AuthAndHeal
         var body = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.DoesNotContain(secret[..6], body);
-        Assert.Contains("[REDACTED_SECRET]", body);
+        Assert.DoesNotContain("ABCD", body);
+        Assert.DoesNotContain(secret, body);
     }
 
     /// <summary>A rerun starts from the original stored input (secrets intact), while the new run's own response is redacted.</summary>

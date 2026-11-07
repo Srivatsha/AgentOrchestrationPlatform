@@ -224,16 +224,17 @@ public sealed class RunPayloadRedactorTests
     public async Task ApprovalDetail_SecretStraddlingTheLimit_IsRedactedBeforeShortening()
     {
         const string secret = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-        var prefix = new string('x', ApprovalInbox.MaxDisplayLength - "token=".Length - 10) + " ";
-        var input = prefix + "token=" + secret + " tail";
-        Assert.True(input.IndexOf(secret, StringComparison.Ordinal) < ApprovalInbox.MaxDisplayLength - 10);
-        Assert.True(input.IndexOf(secret, StringComparison.Ordinal) + secret.Length > ApprovalInbox.MaxDisplayLength);
+        // "token=" ends at index 7996, so the first four secret characters sit before the 8,000 cut.
+        var input = new string('x', 7989) + " token=" + secret + " tail";
+        var start = input.IndexOf(secret, StringComparison.Ordinal);
+        Assert.Equal(7996, start);
 
         var detail = await DetailAsync(input, preceding: null, Real());
 
         Assert.NotNull(detail.RunInputJson);
-        Assert.DoesNotContain(secret[..6], detail.RunInputJson);
-        Assert.Contains("[REDACTED_SECRET]", detail.RunInputJson);
+        Assert.True(detail.Truncated);
+        Assert.Equal(ApprovalInbox.MaxDisplayLength, detail.RunInputJson.Length);
+        Assert.DoesNotContain("ABCD", detail.RunInputJson);
     }
 
     /// <summary>A short payload is untouched by shortening; a long redacted one is flagged truncated and cut at the limit.</summary>
