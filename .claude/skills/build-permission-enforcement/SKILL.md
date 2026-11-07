@@ -24,6 +24,9 @@ The Registry has no role or permission check, so any signed-in tenant user can e
 - [ ] `PlatformRoles` and `Operator` removed; dev tokens carry identity only
 - [ ] `GET /api/v1/session/me` returns `permissionCodes`, and Console guards and nav use them
 - [ ] Registry takes author and creator only from the validated caller
+- [ ] The Registry release overview (`GET /api/v1/workflows/release-overview`) requires `workflows.view`, and the Console's `useCanPromote` reads `workflows.promote` from `permissionCodes` instead of "any role except Viewer" (added 2026-11-07)
+- [ ] Redaction of run input and output in Gateway responses (run detail, timeline, approval task detail), so §22's "pass through existing redaction" claim becomes true; define the redaction rule in the spec first (added 2026-11-07, flagged by run operations and the approval inbox)
+- [ ] Reconcile the `runs.cancel` grant (Admin, Project Owner, Author) with the old cancel policy (Operator, Admin), which goes away with `Operator`
 
 ## Definition of done
 - [ ] A real-implementation test proves a Viewer is refused on save-draft, promote, rollback, delete, and trigger changes
