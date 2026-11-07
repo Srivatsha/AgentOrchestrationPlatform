@@ -377,7 +377,7 @@ public sealed class RunTimelineTests
 
         Assert.Equal(tenantId.ToString(), principal.FindFirst("tenant_id")!.Value);
         Assert.Equal(triggerId.ToString(), principal.FindFirst("sub")!.Value);
-        Assert.Equal("Operator", principal.FindFirst("role")!.Value);
+        Assert.Null(principal.FindFirst("role"));
     }
 
     /// <summary>A token signed with a different key is rejected - the issuer is only as trusted as the shared key.</summary>

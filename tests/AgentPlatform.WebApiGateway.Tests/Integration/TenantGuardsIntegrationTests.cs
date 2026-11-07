@@ -130,7 +130,7 @@ public sealed class TenantGuardsIntegrationTests : IClassFixture<TenantGuardsInt
     private async Task<HttpClient> ClientForAsync(Seeded who)
     {
         var client = _factory.CreateClient();
-        var response = await client.PostAsJsonAsync("/api/v1/dev-auth/token", new DevTokenHttpRequest(who.UserId, who.TenantId, PlatformRoles.Viewer));
+        var response = await client.PostAsJsonAsync("/api/v1/dev-auth/token", new DevTokenHttpRequest(who.UserId, who.TenantId));
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<DevTokenHttpResponse>();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", body!.AccessToken);
