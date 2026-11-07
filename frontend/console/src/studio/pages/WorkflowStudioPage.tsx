@@ -1,4 +1,10 @@
 // File: WorkflowStudioPage.tsx
+// Updated for build-release-console: Studio is for EDITING the draft. The Versions / Promote / Run /
+// Triggers drawers moved out. "Promote..." navigates to the workflow's release page (Promotions tab),
+// "Test run" starts a run of the promoted version and navigates to it in Runs, and a small "Restore a
+// recent version" dialog (More menu) keeps the one editing-time version need. View config and
+// Comments moved into More.
+//
 // Agent Studio, merged into Console as "Workflow Studio" (2026-10-30), per the user's own layout
 // spec: a VS-Code-style screen -
 //   left  - a read-only browser of the selected project's own Workflows/Assets/Queues
