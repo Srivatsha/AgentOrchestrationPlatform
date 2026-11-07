@@ -3,9 +3,8 @@
 // "IWorkflowRunReader and IWorkflowRunDispatcher are separate interfaces; a reporting endpoint
 // depends only on the reader." Composes IWorkflowRunRepository's persisted row with a live read
 // of the Durable Task Framework's own orchestration state (via IWorkflowRunDispatcher's status
-// query member) to reconcile a status this component itself has no other way of learning about,
-// since build-agent-runner-executor's orchestrator - the component that would otherwise push
-// status updates - does not exist yet (Tier 2.5, not started).
+// query member). The Runner records every status as it happens (build-run-status-sync); the live
+// read here is the single-run safety net for a final status the Runner could not record.
 
 using AgentPlatform.WebApiGateway.Application.Dtos;
 using AgentPlatform.WebApiGateway.Domain.ValueObjects;
@@ -31,18 +30,20 @@ public interface IWorkflowRunReader
     ///    RunNotFoundException if none exists.
     /// 2. Query the live Durable Task Framework orchestration state for this run's instance id
     ///    via IWorkflowRunDispatcher.GetStatusAsync.
-    /// 3. Reconcile the observed status onto the persisted row (WorkflowRun.ReconcileObservedStatus);
-    ///    if it changed, persist the reconciled row back via IWorkflowRunRepository.UpdateStatusAsync
-    ///    - a best-effort write, not required for this read to succeed if it fails.
+    /// 3. Reconcile the observed status onto the row (WorkflowRun.ReconcileObservedStatus); if it
+    ///    changed AND is a final status, persist it via IWorkflowRunRepository.UpdateStatusAsync - a
+    ///    best-effort write, not required for this read to succeed if it fails. An unfinished status is
+    ///    returned to the caller but not persisted: the Runner owns those writes, and the repository
+    ///    refuses to overwrite a final row in any case.
     /// 4. Map the (possibly just-reconciled) WorkflowRun into a RunSummary and return it.
     /// </remarks>
     Task<RunSummary> GetAsync(RunId runId, TenantId tenantId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Lists a tenant's runs, newest-first, for the Console's Execution section, with every filter
-    /// applied server-side. Section 22 (C6) corrects an earlier design choice: this used to return
-    /// last-persisted statuses without reconciling, which would make a status filter and live refresh
-    /// stale (a run Completed in the engine still read Queued until someone opened it).
+    /// applied server-side. The statuses are the stored ones: the Runner records Running, Paused,
+    /// Retrying and the final status as they happen (build-run-status-sync), so a list needs no
+    /// engine reads.
     /// </summary>
     /// <param name="tenantId">The tenant to list runs for.</param>
     /// <param name="filter">Project, status, workflow and time-window filters.</param>
@@ -51,17 +52,9 @@ public interface IWorkflowRunReader
     /// <param name="cancellationToken">Propagates cancellation of the underlying read.</param>
     /// <remarks>
     /// Steps:
-    /// 1. Find the runs in the filter's scope whose STORED status is not final - at most
-    ///    <c>DtfReconcilingWorkflowRunReader.MaxReconcilePerList</c> of them, newest first. Final rows
-    ///    never change again, so they cost nothing; active runs are capped per tenant by the quota
-    ///    guard, so the cap is not normally reached.
-    /// 2. Reconcile each against the engine exactly as a single read does and persist the change.
-    /// 3. Only then run the filtered, paged query, so status filters and page contents are
-    ///    correct. Cost per call is therefore bounded by the cap, independent of history size.
-    /// A scope with more non-final rows than the cap leaves the oldest ones as last stored until
-    /// they are individually read.
-    /// LIMITATION (by design, for now): freshness is bounded per call as above. A durable, push-updated status
-    /// for lists and metrics belongs to build-run-status-sync and is deliberately not built here.
+    /// 1. Run the filtered, paged query over execution.RunHistory (tenant-scoped).
+    /// 2. Map the rows to summaries. No engine read happens here; a row the Runner could not record a
+    ///    final status for is corrected by a single read of that run, or by the repair tool.
     /// </remarks>
     Task<IReadOnlyList<RunSummary>> ListAsync(TenantId tenantId, RunListFilter filter, int pageSize, int offset, CancellationToken cancellationToken = default);
 }

@@ -3,9 +3,13 @@
 // it composes only this component's own Application-level ports (IWorkflowRunRepository,
 // IWorkflowRunDispatcher, IRunListStore) - no concrete SDK type crosses into this class.
 //
-// Section 22 (C6): the list used to return last-persisted statuses without reconciling, so a status
-// filter, a "Running" tab and live refresh would all have gone stale. ListAsync now reconciles the
-// bounded set of non-final rows in the filter's scope first - see MaxReconcilePerList.
+// build-run-status-sync (spec §23): the Runner now records Running, Paused, Retrying and the final
+// status in execution.RunHistory as they happen, so the table is trustworthy without anyone opening a
+// run. This reader therefore no longer reconciles the list (Section 22 C6 did, up to 50 engine reads
+// per list call). It keeps one job: a single-run read still asks the engine and persists a FINAL
+// status the Runner could not record - a run that began before the Runner recorded finals, a run the
+// engine terminated, or an orchestration fault that never reached the Runner's last command. It never
+// persists an unfinished status, which is the Runner's to write.
 
 using AgentPlatform.WebApiGateway.Application.Dtos;
 using AgentPlatform.WebApiGateway.Application.Interfaces;
@@ -18,14 +22,6 @@ namespace AgentPlatform.WebApiGateway.Application.Services;
 /// <summary>Reads runs, reconciling their stored status with the Durable Task engine first.</summary>
 public sealed class DtfReconcilingWorkflowRunReader : IWorkflowRunReader
 {
-    /// <summary>
-    /// The most non-final rows one list call reconciles. Bounds the cost of a list: each reconcile
-    /// is a few indexed reads, and a tenant's active runs are capped by the quota guard, so the cap
-    /// is not normally reached; it is the safety net that keeps a pathological backlog from turning
-    /// one list request into thousands of engine reads.
-    /// </summary>
-    public const int MaxReconcilePerList = 50;
-
     private readonly IWorkflowRunRepository _repository;
     private readonly IWorkflowRunDispatcher _dispatcher;
     private readonly IRunListStore _listStore;
@@ -60,30 +56,13 @@ public sealed class DtfReconcilingWorkflowRunReader : IWorkflowRunReader
     /// <inheritdoc />
     public async Task<IReadOnlyList<RunSummary>> ListAsync(TenantId tenantId, RunListFilter filter, int pageSize, int offset, CancellationToken cancellationToken = default)
     {
-        var stale = await _listStore.ListNonTerminalRunIdsAsync(tenantId, filter, MaxReconcilePerList, cancellationToken).ConfigureAwait(false);
-        foreach (var runId in stale)
-        {
-            try
-            {
-                await ReconcileAsync(runId, tenantId, cancellationToken).ConfigureAwait(false);
-            }
-            catch (RunNotFoundException)
-            {
-                // Deleted between the two reads; nothing to reconcile.
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // One unreadable engine instance must not fail the whole list.
-                _logger.LogWarning(ex, "Could not reconcile run {RunId} while listing; its stored status is returned as is.", runId);
-            }
-        }
-
         var rows = await _listStore.ListAsync(tenantId, filter, pageSize, offset, cancellationToken).ConfigureAwait(false);
         return rows.Select(r => new RunSummary(r.RunId, r.Status, r.WorkflowVersionId, r.StartedAt, r.CompletedAt, null, r.Details)).ToList();
     }
 
     /// <summary>
-    /// Reads the persisted row (tenant-scoped), observes the engine, and persists a changed status.
+    /// Reads the persisted row (tenant-scoped), observes the engine, and persists the observed status
+    /// only when it is final (see this file's header for why never an unfinished one).
     /// </summary>
     private async Task<(Domain.Entities.WorkflowRun Run, string? OutputPayloadJson)> ReconcileAsync(RunId runId, TenantId tenantId, CancellationToken cancellationToken)
     {
@@ -92,7 +71,7 @@ public sealed class DtfReconcilingWorkflowRunReader : IWorkflowRunReader
 
         var (observedStatus, outputPayloadJson) = await _dispatcher.GetStatusAsync(runId, cancellationToken).ConfigureAwait(false);
 
-        if (observedStatus is { } status && run.ReconcileObservedStatus(status, DateTime.UtcNow))
+        if (observedStatus is { } status && run.ReconcileObservedStatus(status, DateTime.UtcNow) && Domain.Entities.WorkflowRun.IsTerminalStatus(status))
         {
             try
             {

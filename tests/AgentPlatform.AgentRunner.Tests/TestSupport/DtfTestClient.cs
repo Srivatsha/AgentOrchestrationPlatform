@@ -24,7 +24,7 @@ public sealed class DtfTestClient
     /// so these tests fail the way production would if the payload ever carried a CLR type name.
     /// Dispatching the Runner's own WorkflowRunInput here is what once hid that every real run failed.
     /// </summary>
-    private sealed record GatewayDispatchPayload(Guid WorkflowVersionId, string InputPayloadJson, bool CancellationAware = false);
+    private sealed record GatewayDispatchPayload(Guid WorkflowVersionId, string InputPayloadJson, bool CancellationAware = false, bool RunStatusAware = true);
 
     private readonly TaskHubClient _taskHubClient;
 
@@ -49,7 +49,7 @@ public sealed class DtfTestClient
             WorkflowOrchestration.OrchestrationName,
             WorkflowOrchestration.OrchestrationVersion,
             runId.ToString(),
-            new GatewayDispatchPayload(workflowVersionId, inputPayloadJson, cancellationAware));
+            new GatewayDispatchPayload(workflowVersionId, inputPayloadJson, cancellationAware, RunStatusAware: true));
 
     /// <summary>Raises the cancel event the Gateway raises (same name, same payload text) against a run, whether or not any worker is alive to receive it.</summary>
     public Task RaiseCancelAsync(Guid runId) =>

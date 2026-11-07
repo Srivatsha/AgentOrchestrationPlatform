@@ -22,7 +22,7 @@ using DurableTask.Core;
 namespace AgentPlatform.WebApiGateway.Infrastructure.ExternalServices;
 
 /// <summary>The real <see cref="IWorkflowRunDispatcher"/> implementation over a Durable Task Framework <see cref="TaskHubClient"/>.</summary>
-public sealed class DurableTaskWorkflowRunDispatcher : IWorkflowRunDispatcher
+public sealed class DurableTaskWorkflowRunDispatcher : IWorkflowRunDispatcher, IEngineRunObserver
 {
     /// <summary>The Durable Task Framework client used to schedule and query orchestration instances.</summary>
     private readonly TaskHubClient _taskHubClient;
@@ -47,7 +47,7 @@ public sealed class DurableTaskWorkflowRunDispatcher : IWorkflowRunDispatcher
     /// </remarks>
     public async Task DispatchAsync(RunId runId, WorkflowVersionId workflowVersionId, string inputPayloadJson, CancellationToken cancellationToken = default)
     {
-        var input = new WorkflowRunOrchestrationInput(workflowVersionId.Value, inputPayloadJson, CancellationAware: true);
+        var input = new WorkflowRunOrchestrationInput(workflowVersionId.Value, inputPayloadJson, CancellationAware: true, RunStatusAware: true);
 
         await _taskHubClient.CreateOrchestrationInstanceAsync(
             IWorkflowRunDispatcher.OrchestrationName,
@@ -68,10 +68,21 @@ public sealed class DurableTaskWorkflowRunDispatcher : IWorkflowRunDispatcher
     /// </remarks>
     public async Task<(RunStatus? Status, string? OutputPayloadJson)> GetStatusAsync(RunId runId, CancellationToken cancellationToken = default)
     {
+        var observation = await ObserveAsync(runId, cancellationToken).ConfigureAwait(false);
+        return observation is null ? (null, null) : (observation.Status, observation.OutputPayloadJson);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The same read and mapping as <see cref="GetStatusAsync"/>, plus the engine's own timestamps, which the
+    /// run-status repair needs so a repaired row gets the time the run really finished rather than the time of the repair.
+    /// </remarks>
+    public async Task<EngineRunObservation?> ObserveAsync(RunId runId, CancellationToken cancellationToken = default)
+    {
         var state = await _taskHubClient.GetOrchestrationStateAsync(runId.ToString()).ConfigureAwait(false);
         if (state is null)
         {
-            return (null, null);
+            return null;
         }
 
         var output = state.OrchestrationStatus == OrchestrationStatus.Completed ? state.Output : null;
@@ -89,8 +100,17 @@ public sealed class DurableTaskWorkflowRunDispatcher : IWorkflowRunDispatcher
             inRetryBackoff = parsed.InRetryBackoff;
         }
 
-        return (MapStatus(state.OrchestrationStatus, output, awaitingApproval, inRetryBackoff), output);
+        var finished = state.OrchestrationStatus is OrchestrationStatus.Completed or OrchestrationStatus.Failed or OrchestrationStatus.Terminated or OrchestrationStatus.Canceled;
+        return new EngineRunObservation(
+            MapStatus(state.OrchestrationStatus, output, awaitingApproval, inRetryBackoff),
+            output,
+            AsUtc(state.CreatedTime),
+            finished ? AsUtc(state.CompletedTime) : null);
     }
+
+    /// <summary>Normalizes an engine timestamp: a default or sentinel value means "not set".</summary>
+    private static DateTime? AsUtc(DateTime value) =>
+        value == default || value.Year < 2000 || value.Year > 9000 ? null : DateTime.SpecifyKind(value, DateTimeKind.Utc);
 
     /// <summary>The external event the Runner's orchestration listens for (WorkflowOrchestration.RunCancelRequestedEventName).</summary>
     public const string RunCancelRequestedEventName = "RunCancelRequested";

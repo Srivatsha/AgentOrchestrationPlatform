@@ -184,27 +184,16 @@ public sealed class FakeRunListStore : IRunListStore
 {
     /// <summary>The rows <see cref="ListAsync"/> returns.</summary>
     public IReadOnlyList<RunListRow> Rows { get; set; } = Array.Empty<RunListRow>();
-    /// <summary>The non-final run ids <see cref="ListNonTerminalRunIdsAsync"/> returns.</summary>
-    public IReadOnlyList<RunId> NonTerminal { get; set; } = Array.Empty<RunId>();
     /// <summary>The details <see cref="GetDetailsAsync"/> returns.</summary>
     public RunDetails? Details { get; set; }
     /// <summary>The filter of the most recent list call, for assertions.</summary>
     public RunListFilter? LastFilter { get; private set; }
-    /// <summary>The cap of the most recent stale-id call, for assertions.</summary>
-    public int? LastMax { get; private set; }
 
     /// <inheritdoc />
     public Task<IReadOnlyList<RunListRow>> ListAsync(TenantId tenantId, RunListFilter filter, int pageSize, int offset, CancellationToken cancellationToken = default)
     {
         LastFilter = filter;
         return Task.FromResult(Rows);
-    }
-
-    /// <inheritdoc />
-    public Task<IReadOnlyList<RunId>> ListNonTerminalRunIdsAsync(TenantId tenantId, RunListFilter filter, int max, CancellationToken cancellationToken = default)
-    {
-        LastMax = max;
-        return Task.FromResult(NonTerminal);
     }
 
     /// <inheritdoc />
@@ -231,8 +220,14 @@ public sealed class FakeWorkflowRunDispatcher : IWorkflowRunDispatcher
     }
 
     /// <summary>Returns the scripted <see cref="StatusToReturn"/> value.</summary>
-    public Task<(RunStatus? Status, string? OutputPayloadJson)> GetStatusAsync(RunId runId, CancellationToken cancellationToken = default) =>
-        Task.FromResult(StatusToReturn);
+    public Task<(RunStatus? Status, string? OutputPayloadJson)> GetStatusAsync(RunId runId, CancellationToken cancellationToken = default)
+    {
+        StatusReadCount++;
+        return Task.FromResult(StatusToReturn);
+    }
+
+    /// <summary>How many times <see cref="GetStatusAsync"/> was called.</summary>
+    public int StatusReadCount { get; private set; }
 
     /// <summary>Run ids a cancel event was raised for.</summary>
     public List<RunId> CancelRaised { get; } = new();

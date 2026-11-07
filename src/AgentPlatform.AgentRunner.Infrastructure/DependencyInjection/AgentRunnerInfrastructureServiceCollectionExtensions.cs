@@ -112,7 +112,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<RegistrySubWorkflowVersionResolver>>()));
         services.AddSingleton<IAssetValueSource>(sp =>
             new SqlAssetValueSource(connectionString, sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SqlAssetValueSource>>()));
-        services.AddSingleton<IRunStartRecorder>(_ => new SqlRunStartRecorder(connectionString));
+        services.AddSingleton<IRunStatusRecorder>(_ => new SqlRunStatusRecorder(connectionString));
         services.AddSingleton<IWorkflowGraphSource>(sp =>
             new RegistryWorkflowGraphSource(connectionString, sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<RegistryWorkflowGraphSource>>()));
 
@@ -204,6 +204,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<ResolveSubWorkflowActivity>();
         services.AddSingleton<ResolveAssetsActivity>();
         services.AddSingleton<RunCleanupActivity>();
+        services.AddSingleton<RecordRunEndActivity>();
         services.AddSingleton<WorkflowOrchestration>();
 
         services.AddSingleton(sp =>
@@ -226,7 +227,8 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
                 sp.GetRequiredService<NodeExecutionActivity>(),
                 sp.GetRequiredService<ResolveSubWorkflowActivity>(),
                 sp.GetRequiredService<ResolveAssetsActivity>(),
-                sp.GetRequiredService<RunCleanupActivity>()
+                sp.GetRequiredService<RunCleanupActivity>(),
+                sp.GetRequiredService<RecordRunEndActivity>()
             });
 
             return worker;

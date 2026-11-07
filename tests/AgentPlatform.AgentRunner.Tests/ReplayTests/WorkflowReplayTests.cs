@@ -323,6 +323,22 @@ public sealed class WorkflowReplayTests
         Assert.Equal(expectedFinalNodeId, output.FinalNodeId);
         Assert.Equal(expectedSucceeded, output.Succeeded);
 
+        // build-run-status-sync: after two hard kills and restarts the run's row has exactly the final
+        // status the run ended with (Cancelled for the rejected path, Completed otherwise), a CompletedAt, and exactly one
+        // RunOutputs row. (This proves the end state, not how many times the status statement ran: replays may re-issue it.)
+        await using (var statusConnection = await SqlTestSupport.OpenConnectionAsync())
+        await using (var status = statusConnection.CreateCommand())
+        {
+            status.CommandText =
+                "SELECT r.Status, r.CompletedAt, (SELECT COUNT(*) FROM execution.RunOutputs o WHERE o.RunId = r.RunId) FROM execution.RunHistory r WHERE r.RunId = @R;";
+            status.Parameters.AddWithValue("@R", runId);
+            await using var statusReader = await status.ExecuteReaderAsync();
+            Assert.True(await statusReader.ReadAsync());
+            Assert.Equal(output.Cancelled ? "Cancelled" : "Completed", statusReader.GetString(0));
+            Assert.False(statusReader.IsDBNull(1));
+            Assert.Equal(1, statusReader.GetInt32(2));
+        }
+
         if (expectedSucceeded)
         {
             // REVISION CYCLE 1: the terminal's own OutputPayloadJson on the Approved path now comes

@@ -101,31 +101,36 @@ public sealed class WorkflowRun
 
     /// <summary>
     /// Reconciles this run's status against a status freshly read from the live Durable Task
-    /// Framework orchestration state, per GetRunAsync's role as "the way to observe the run reach
-    /// Completed" (this component's own SKILL.md, following the identical precedent
-    /// build-walking-skeleton's own DurableTaskRunService established for the same problem: no
-    /// Agent Runner/Executor exists yet to push status updates onto this row, so this component
-    /// opportunistically reconciles on read instead).
+    /// Framework orchestration state, for GetRunAsync's single-run read. Since build-run-status-sync the
+    /// Agent Runner writes Running, Paused, Retrying and the final status onto the row as they happen,
+    /// so the read path no longer discovers progress: it only corrects what the Runner could not
+    /// record - a final status (a run that began before finals were recorded, an engine-terminated run,
+    /// an orchestration fault) and a row still at Queued/Dispatched that the engine has already started.
+    /// An engine-observed unfinished status never replaces a stored unfinished status past Queued/
+    /// Dispatched, because the engine cannot see Paused or Retrying (a generic wait reads as Running) and
+    /// the Runner's row is the more precise truth.
     /// </summary>
     /// <param name="observedStatus">The status just read from DTF's own orchestration state.</param>
     /// <param name="observedAtUtc">The timestamp the reconciling read happened.</param>
-    /// <returns><c>true</c> if the status actually changed (the caller should persist the
-    /// update); <c>false</c> if the observed status matches what was already recorded (no write needed).</returns>
+    /// <returns><c>true</c> if the status actually changed (the caller persists it only when final);
+    /// <c>false</c> if nothing changed.</returns>
     /// <remarks>
     /// Steps:
-    /// 0. A run already in a terminal status is never changed (section 22, C2): the engine can still
-    ///    read as Completed for a run the Runner ended cooperatively, and a reconciling read must
-    ///    not undo a Cancelled that was recorded.
-    /// 1. If the observed status equals the currently recorded status, report no change - this
-    ///    is the common case on every poll once a run has reached a stable state.
-    /// 2. Otherwise, update Status; if the new status is terminal (Completed/Failed/Cancelled)
-    ///    and CompletedAt has not yet been set, record it; if this is the first time StartedAt
-    ///    would become observable (moving off Queued), record it.
-    /// 3. Report that a change occurred, so the caller writes the reconciled row back.
+    /// 0. A run already in a terminal status is never changed (section 22, C2).
+    /// 1. If the observed status equals the recorded status, report no change.
+    /// 2. If both the recorded and the observed status are unfinished and the recorded one is not
+    ///    Queued/Dispatched, keep the recorded status (R1 of the revision review).
+    /// 3. Otherwise update Status; a final status sets CompletedAt if unset, and moving off Queued
+    ///    sets StartedAt if unset.
     /// </remarks>
     public bool ReconcileObservedStatus(RunStatus observedStatus, DateTime observedAtUtc)
     {
         if (IsTerminal || observedStatus == Status)
+        {
+            return false;
+        }
+
+        if (!IsTerminalStatus(observedStatus) && Status is not (RunStatus.Queued or RunStatus.Dispatched))
         {
             return false;
         }

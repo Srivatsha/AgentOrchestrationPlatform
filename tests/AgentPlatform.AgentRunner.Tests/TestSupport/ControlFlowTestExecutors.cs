@@ -123,6 +123,17 @@ public sealed class FailExecutor : LoggingExecutor
         Task.FromResult(NodeResult.Failed(c.NodeId, NodeErrorCategory.ToolFailure, $"{c.NodeId} failed on purpose"));
 }
 
+/// <summary>"test.throw": throws, as an executor with an unhandled fault would (the activity then fails and so does the run).</summary>
+public sealed class ThrowExecutor : LoggingExecutor
+{
+    /// <summary>Creates the executor over the test's shared log.</summary>
+    public ThrowExecutor(ExecutionLog log) : base("test.throw", log) { }
+
+    /// <inheritdoc />
+    protected override Task<NodeResult> RunAsync(NodeContext c) =>
+        throw new InvalidOperationException($"{c.NodeId} threw on purpose");
+}
+
 /// <summary>"test.invalid": always fails with a Validation error (never retryable).</summary>
 public sealed class InvalidExecutor : LoggingExecutor
 {
@@ -187,7 +198,7 @@ public static class ControlFlowSeeding
     public static INodeExecutor[] AllExecutors(ExecutionLog log) => new INodeExecutor[]
     {
         new EchoExecutor(log), new EmitExecutor(log), new FailExecutor(log), new InvalidExecutor(log),
-        new FlakyExecutor(log), new SlowExecutor(log), new GateExecutor(log)
+        new FlakyExecutor(log), new SlowExecutor(log), new GateExecutor(log), new ThrowExecutor(log)
     };
 
     /// <summary>A node for <see cref="SqlTestSupport.BuildGraphDocumentJson"/>.</summary>

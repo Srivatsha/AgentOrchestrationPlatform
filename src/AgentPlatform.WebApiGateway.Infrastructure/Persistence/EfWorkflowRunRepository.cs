@@ -95,6 +95,9 @@ public sealed class EfWorkflowRunRepository : IWorkflowRunRepository
     /// which is why quota reconciling happens before the run-start lock is taken.
     /// The tenant is explicit because raw SQL skips the filter.
     /// A row that no longer exists, or belongs to another tenant, updates nothing and adds no output.
+    /// The terminal guard is in the WHERE clause on purpose (build-run-status-sync, S2): the Runner records
+    /// final statuses too, and a Gateway read that observed the engine a moment earlier must not write an
+    /// older, unfinished status over a final one. A row already final updates nothing and adds no output.
     /// </remarks>
     public async Task UpdateStatusAsync(Domain.Entities.WorkflowRun run, string? outputPayloadJson, CancellationToken cancellationToken = default)
     {
@@ -102,8 +105,12 @@ public sealed class EfWorkflowRunRepository : IWorkflowRunRepository
             SET XACT_ABORT ON;
             BEGIN TRANSACTION;
             UPDATE execution.RunHistory
-               SET Status = {run.Status.ToString()}, StartedAt = {run.StartedAt}, CompletedAt = {run.CompletedAt}
-             WHERE RunId = {run.RunId.Value} AND TenantId = {run.TenantId.Value};
+               SET Status = {run.Status.ToString()},
+                   StartedAt = COALESCE(StartedAt, {run.StartedAt}),
+                   CompletedAt = COALESCE(CompletedAt, {run.CompletedAt})
+             WHERE RunId = {run.RunId.Value} AND TenantId = {run.TenantId.Value}
+               AND {run.Status.ToString()} IN ('Completed', 'Failed', 'Cancelled')
+               AND Status NOT IN ('Completed', 'Failed', 'Cancelled');
             IF @@ROWCOUNT = 1 AND {outputPayloadJson} IS NOT NULL
                 INSERT INTO execution.RunOutputs (RunId, OutputPayloadJson)
                 SELECT {run.RunId.Value}, {outputPayloadJson}

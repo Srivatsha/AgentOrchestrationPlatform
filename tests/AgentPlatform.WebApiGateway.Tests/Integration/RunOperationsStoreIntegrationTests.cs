@@ -103,7 +103,7 @@ public sealed class RunOperationsStoreIntegrationTests : IAsyncLifetime
         Assert.Single(recent);
     }
 
-    /// <summary>Another tenant sees none of this tenant's rows, details or non-final ids.</summary>
+    /// <summary>Another tenant sees none of this tenant's rows or details.</summary>
     [Fact]
     public async Task List_IsTenantScoped()
     {
@@ -114,8 +114,6 @@ public sealed class RunOperationsStoreIntegrationTests : IAsyncLifetime
 
         Assert.Empty(await store.ListAsync(stranger, new RunListFilter(), 50, 0));
         Assert.Null(await store.GetDetailsAsync(new RunId(runId), stranger));
-        Assert.DoesNotContain(new RunId(runId), await store.ListNonTerminalRunIdsAsync(stranger, new RunListFilter(), 500));
-        Assert.Contains(new RunId(runId), await store.ListNonTerminalRunIdsAsync(new TenantId(_tenantId), new RunListFilter(WorkflowId: wf.WorkflowId), 500));
     }
 
     /// <summary>Details carry the stored input and the cancellation fact once a request is recorded.</summary>

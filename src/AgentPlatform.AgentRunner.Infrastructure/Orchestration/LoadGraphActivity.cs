@@ -9,6 +9,7 @@
 using AgentPlatform.AgentRunner.Application.Dtos;
 using AgentPlatform.AgentRunner.Application.Interfaces;
 using AgentPlatform.AgentRunner.Application.Mapping;
+using AgentPlatform.AgentRunner.Application.Models;
 using DurableTask.Core;
 using Microsoft.Extensions.Logging;
 
@@ -18,17 +19,17 @@ namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 public sealed class LoadGraphActivity : AsyncTaskActivity<Guid, LoadedGraphDto>
 {
     private readonly IWorkflowGraphSource _graphSource;
-    private readonly IRunStartRecorder _runStartRecorder;
+    private readonly IRunStatusRecorder _runStatusRecorder;
     private readonly ILogger<LoadGraphActivity> _logger;
 
     /// <summary>Creates the activity with the graph source it delegates the actual lookup to.</summary>
     /// <param name="graphSource">The real Workflow Registry-backed port.</param>
-    /// <param name="runStartRecorder">Marks the dispatched run as running.</param>
+    /// <param name="runStatusRecorder">Records the run as Running.</param>
     /// <param name="logger">Structured logger for this activity's invocations.</param>
-    public LoadGraphActivity(IWorkflowGraphSource graphSource, IRunStartRecorder runStartRecorder, ILogger<LoadGraphActivity> logger)
+    public LoadGraphActivity(IWorkflowGraphSource graphSource, IRunStatusRecorder runStatusRecorder, ILogger<LoadGraphActivity> logger)
     {
         _graphSource = graphSource;
-        _runStartRecorder = runStartRecorder;
+        _runStatusRecorder = runStatusRecorder;
         _logger = logger;
     }
 
@@ -60,7 +61,7 @@ public sealed class LoadGraphActivity : AsyncTaskActivity<Guid, LoadedGraphDto>
 
         try
         {
-            await _runStartRecorder.MarkRunningAsync(context.OrchestrationInstance.InstanceId, CancellationToken.None).ConfigureAwait(false);
+            await _runStatusRecorder.RecordAsync(context.OrchestrationInstance.InstanceId, RecordedRunStatus.Running, null, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

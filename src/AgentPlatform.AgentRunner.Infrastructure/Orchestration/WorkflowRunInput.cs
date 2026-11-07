@@ -32,4 +32,9 @@ namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 /// credential checkout and approval tasks are keyed to a real execution.RunHistory row, and only
 /// the top-level run has one. Null for a Gateway-dispatched run (its own instance id is the RunId).
 /// </param>
-public sealed record WorkflowRunInput(Guid WorkflowVersionId, string InputPayloadJson, int Depth = 0, Guid? ParentRunId = null, bool CancellationAware = false);
+/// <param name="RunStatusAware">
+/// True for a run started by a build that records final status itself: the orchestration then ends with a
+/// RecordRunEndActivity command. False (the default, and what an in-flight run from before this build carries)
+/// issues no such command, so its recorded history still replays. See RecordRunEndActivity.
+/// </param>
+public sealed record WorkflowRunInput(Guid WorkflowVersionId, string InputPayloadJson, int Depth = 0, Guid? ParentRunId = null, bool CancellationAware = false, bool RunStatusAware = false);

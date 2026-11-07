@@ -37,8 +37,6 @@ public sealed class SqlRunListStore : IRunListStore
         LEFT JOIN registry.Triggers t ON t.TriggerId = r.TriggerId
         LEFT JOIN execution.RunCancellationRequests c ON c.RunId = r.RunId";
 
-    private const string NonFinalPredicate = " AND r.Status NOT IN ('Completed','Failed','Cancelled')";
-
     private readonly string _connectionString;
 
     /// <summary>Creates the store.</summary>
@@ -55,7 +53,7 @@ public sealed class SqlRunListStore : IRunListStore
         await using var command = connection.CreateCommand();
 
         var sql = new StringBuilder("SELECT ").Append(SelectColumns).Append(FromAndJoins);
-        AppendWhere(sql, command, tenantId, filter, includeStatus: true);
+        AppendWhere(sql, command, tenantId, filter);
         sql.Append(" ORDER BY COALESCE(r.StartedAt, '9999-12-31') DESC, r.RunId DESC OFFSET @Offset ROWS FETCH NEXT @Take ROWS ONLY;");
         command.CommandText = sql.ToString();
         command.Parameters.AddWithValue("@Offset", Math.Max(0, offset));
@@ -69,28 +67,6 @@ public sealed class SqlRunListStore : IRunListStore
         }
 
         return rows;
-    }
-
-    /// <inheritdoc />
-    public async Task<IReadOnlyList<RunId>> ListNonTerminalRunIdsAsync(TenantId tenantId, RunListFilter filter, int max, CancellationToken cancellationToken = default)
-    {
-        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = connection.CreateCommand();
-
-        var sql = new StringBuilder("SELECT TOP (@Max) r.RunId").Append(FromAndJoins);
-        AppendWhere(sql, command, tenantId, filter, includeStatus: false);
-        sql.Append(NonFinalPredicate).Append(" ORDER BY COALESCE(r.StartedAt, '9999-12-31') DESC, r.RunId DESC;");
-        command.CommandText = sql.ToString();
-        command.Parameters.AddWithValue("@Max", Math.Clamp(max, 1, 500));
-
-        var ids = new List<RunId>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            ids.Add(new RunId(reader.GetGuid(0)));
-        }
-
-        return ids;
     }
 
     /// <inheritdoc />
@@ -113,7 +89,7 @@ public sealed class SqlRunListStore : IRunListStore
         return ReadRow(reader, input).Details;
     }
 
-    private static void AppendWhere(StringBuilder sql, SqlCommand command, TenantId tenantId, RunListFilter filter, bool includeStatus)
+    private static void AppendWhere(StringBuilder sql, SqlCommand command, TenantId tenantId, RunListFilter filter)
     {
         sql.Append(" WHERE r.TenantId = @TenantId");
         command.Parameters.AddWithValue("@TenantId", tenantId.Value);
@@ -124,7 +100,7 @@ public sealed class SqlRunListStore : IRunListStore
             command.Parameters.AddWithValue("@ProjectId", projectId);
         }
 
-        if (includeStatus && filter.Status is { } status)
+        if (filter.Status is { } status)
         {
             sql.Append(" AND r.Status = @Status");
             command.Parameters.AddWithValue("@Status", status.ToString());
