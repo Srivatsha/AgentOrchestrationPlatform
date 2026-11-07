@@ -178,14 +178,14 @@
     {
       "id": "build-approval-inbox-ui",
       "tier": "6",
-      "status": "Not started",
-      "assignedAgent": null
+      "status": "Approved",
+      "assignedAgent": "Tigra"
     },
     {
       "id": "build-release-console",
       "tier": "6.5",
-      "status": "Not started",
-      "assignedAgent": null
+      "status": "Completed",
+      "assignedAgent": "Triton"
     },
     {
       "id": "build-permission-enforcement",
@@ -854,6 +854,60 @@
       "status": "Completed",
       "startedAt": "2026-11-07T05:36:54.701Z",
       "completedAt": "2026-11-07T14:22:09.650Z"
+    },
+    {
+      "name": "Crystal",
+      "type": "architect",
+      "chunk": "build-release-console",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-07T14:26:07.057Z",
+      "completedAt": "2026-11-07T20:00:00.000Z"
+    },
+    {
+      "name": "Karnak",
+      "type": "middleware-api-agent",
+      "chunk": "build-release-console",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-07T14:35:00.000Z",
+      "completedAt": "2026-11-07T16:20:00.000Z"
+    },
+    {
+      "name": "Triton",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-release-console",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-07T14:46:00.000Z",
+      "completedAt": "2026-11-07T20:00:00.000Z"
+    },
+    {
+      "name": "Lockjaw",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-release-console",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-07T15:20:00.000Z",
+      "completedAt": "2026-11-07T16:45:00.000Z"
+    },
+    {
+      "name": "Gorgon",
+      "type": "architect",
+      "chunk": "build-approval-inbox-ui",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-07T16:41:33.452Z",
+      "completedAt": "2026-11-07T20:22:19.000Z"
+    },
+    {
+      "name": "Tigra",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-approval-inbox-ui",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-07T16:55:00.000Z",
+      "completedAt": "2026-11-07T20:22:19.000Z"
     }
   ]
 }

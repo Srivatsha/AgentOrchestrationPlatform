@@ -9,6 +9,33 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-07: Approval inbox
+`b77aee6` merges `feat/approval-inbox`. Chunk `build-approval-inbox-ui`: Architect Gorgon, built by Tigra, approved first time.
+- **Inbox:** the pending view shows the real assignee, workflow and version, step, SLA and run link. A review dialog shows the run input and preceding output. A resolved view shows the decision, resolver, comment and time.
+- **Errors and roles:** 403, 404 and 409 are clear states, and Approvals is hidden from the nav for roles other than Approver and Admin.
+- **Run detail:** the waiting banner names the real assignee.
+- **Dev text:** `dev-approver` and the 503 text are gone.
+- **Tests:** vitest 552 of 552. Real-stack Playwright 4 of 4: approve, reject ends `Cancelled`, Viewer has no link, and the two-session race with exactly one winner.
+- **Follow-ups:**
+  - Align spec §1's idempotency wording (`build-spec-reconciliation`).
+  - Gateway redaction of the approval run input and output (`build-permission-enforcement`).
+
+## 2026-11-07: Release console, Studio split
+`b12d733` merges `feat/release-console`. Chunk `build-release-console`: Architect Crystal, built by Karnak (backend) and Triton (UI), approved after 2 revisions.
+- **Release > Environments:** shows what is live in each environment. A workflow release page has Live config, Versions, Promotions and Triggers tabs.
+- **Studio:** keeps editing, with a reduced toolbar: Test run, Promote…, and a "Restore a recent version" menu.
+- **Moved panels:** one copy each.
+- **Registry:** one new read endpoint, `GET /api/v1/workflows/release-overview`. No migration.
+- **Review:** caught a `.gitignore` rule (`[Rr]elease/`) that hid all new `src/release` files from git; it is fixed with a negation.
+- **Tests:** WorkflowRegistry 125 of 125 on a real database, Console vitest 536 of 536 (552 after the inbox merge), and the browser test passed on an isolated stack.
+- **Follow-ups:**
+  - Restore the Test run JSON input, the unsaved-edits warning and the "nothing promoted" shortcut.
+  - Add a sort column on `ref.EnvironmentCodes`.
+  - Disable Save version while the draft loads.
+  - Remove the unused run-badge code and fix the stale `useRunTimeline.ts` header.
+  - Add an HTTP-level test of the overview route.
+  - Add a pending-promotion marker (`build-promotion-review`).
+
 ## 2026-11-07: Execution console and grouped navigation
 `8ab63b8` merges `feat/execution-console`. Chunk `build-execution-console`: Architect Black Bolt, built by Medusa, approved after 2 revisions.
 - **Left nav:** regrouped from one definition: Overview, Build, Execution (Runs, Approvals, Queues) and Configure. The Release group is one more entry.
