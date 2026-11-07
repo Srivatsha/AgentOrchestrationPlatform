@@ -1973,18 +1973,18 @@ public interface IPlatformMetricsService
     ///    assumption on a child table that has none (§12's known-limitation pattern).
     /// 2. When projectId is supplied, additionally scope the run family through
     ///    WorkflowDefinitions.ProjectId, after validating the project through IProjectReader for the
-    ///    caller's tenant (a missing and a foreign project id get the same 404). Only the run family is
+    ///    caller's tenant (a missing and a foreign project id get the same 404). [PROPOSED, awaiting owner confirmation (ledger Escalation log, 2026-11-07)] Only the run family is
     ///    project-scoped; approvals, queues, cost and sessions stay tenant-wide, and the Console says
     ///    so on those cards. This resolves the earlier contradiction: ProjectId belongs to this one
     ///    contract, not to every method.
-    /// 3. Runs. In-flight statuses (Queued, Running, Paused) are CURRENT counts at the moment of the
+    /// 3. [PROPOSED, awaiting owner confirmation (ledger Escalation log, 2026-11-07)] Runs. In-flight statuses (Queued, Running, Paused) are CURRENT counts at the moment of the
     ///    call, whatever the window; "Running" includes Dispatched and Retrying. Completed, Failed and
     ///    Cancelled are counted by EndedAt inside the window. Success rate is
     ///    Completed / (Completed + Failed) over those terminal rows, null when the denominator is zero.
     /// 4. Approvals. Pending and breached-SLA counts (SlaDeadline passed while still Pending) are
     ///    current. Median resolution time (ResolvedAt - CreatedAt, a true median, not an average) is
     ///    over tasks resolved inside the window, null when none.
-    /// 5. Queues. New and InProgress item counts are current. Successful and Failed are counted by
+    /// 5. [PROPOSED, awaiting owner confirmation (ledger Escalation log, 2026-11-07)] Queues. New and InProgress item counts are current. Successful and Failed are counted by
     ///    EndedAt inside the window. Average processing time over items completed in the window is
     ///    part of this family's contract.
     /// 6. Cost. Sums observability.CostLedger rows inside the window. Token sums are 64-bit; a
@@ -2494,7 +2494,8 @@ one winner; the loser gets the 409 "already handled".
 - **Cooperative cancel:** the Gateway raises a DTF event through the shared task hub, needing no new
   network path into the execution plane. The orchestration checks it before each node and races it
   against approval and timer waits. An in-flight activity finishes, then a DTF cleanup activity
-  revokes credentials, closes sessions, and closes pending approval tasks, and the run ends `Cancelled`.
+  closes pending approval tasks, and the run ends `Cancelled`. (Amended 2026-11-07: cleanup does not itself
+  revoke credentials or close sessions; those are closed per activity, see the next bullet.)
 - **Why not terminate:** `TerminateInstanceAsync` skips cleanup, and the dispatcher currently maps
   `Terminated` to `Failed`. It remains an operator last resort, not a Console action in this chunk.
 - **What cleanup does and does not do (amended 2026-11-07):** the cleanup activity a cancelled

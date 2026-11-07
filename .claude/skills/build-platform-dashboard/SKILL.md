@@ -26,9 +26,9 @@ fail on any write statement and prove two-tenant isolation.
 
 ## Deliverables
 Amended 2026-11-07: the five per-family methods are now five metric families inside one `GetDashboardSummaryAsync(tenantId, projectId?, windowStart)`, each a private query. Their rules are in §19's Steps:
-- [ ] Runs — in-flight statuses (Queued, Running, Paused) are current counts; Completed, Failed and Cancelled count by `EndedAt` in the window; success rate `Completed / (Completed + Failed)`; the only project-scoped family
+- [ ] [PROPOSED, awaiting owner confirmation (ledger Escalation log, 2026-11-07)] Runs — in-flight statuses (Queued, Running, Paused) are current counts; Completed, Failed and Cancelled count by `EndedAt` in the window; success rate `Completed / (Completed + Failed)`; the only project-scoped family
 - [ ] Approvals — pending and breached counts current; a true median resolution time over tasks resolved in the window
-- [ ] Queues — New and InProgress current; Successful and Failed by `EndedAt` in the window; average processing time
+- [ ] [PROPOSED, awaiting owner confirmation (ledger Escalation log, 2026-11-07)] Queues — New and InProgress current; Successful and Failed by `EndedAt` in the window; average processing time
 - [ ] Cost — a rollup of `observability.CostLedger`, adding no cost-tracking logic; 64-bit token sums
 - [ ] Recorded sessions — active and started-in-window counts from `security.SessionRecordingIndex` (no per-status breakdown, the table has no status column); labelled "Recorded sessions"
 - [ ] `GetProjectMetricsAsync(tenantId, projectId)` — the all-time project rollup, project validated through `IProjectReader` first
