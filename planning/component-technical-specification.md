@@ -1918,8 +1918,9 @@ public interface IPersonaAssignmentService
 
 ### Responsibility
 A read-only rollup surface for the Console's new landing page (§1 addendum): run status counts,
-approval SLA health, queue throughput, cost/token spend, and agent session activity, each scoped
-to the current tenant and optional project. This is **not a new service with its own tables** — it
+approval SLA health, queue throughput, cost/token spend, and recorded agent sessions, each scoped
+to the current tenant, and the run family additionally to an optional project (amended 2026-11-07;
+see Core contracts). This is **not a new service with its own tables** — it
 is a set of new controllers hosted in the already-`Approved` Web API Gateway (§3), reading across
 `execution.RunHistory`, `hitl.ApprovalTasks`, `queues.QueueItems`, `observability.CostLedger`, and
 Agent Runtime's session table. Adding read-only controllers to an already-approved component is the
@@ -1927,64 +1928,113 @@ same kind of additive change already made once for the connector-catalog endpoin
 does not reopen that chunk's verdict.
 
 ### SOLID application
-- **SRP** — one query method per metric family (`GetRunSummaryAsync`, `GetApprovalSlaSummaryAsync`,
-  `GetQueueThroughputAsync`, `GetCostSummaryAsync`, `GetAgentActivitySummaryAsync`) rather than one
-  "get everything" god-method — the Dashboard UI calls only the cards it actually renders.
-- **OCP** — a new metric card is added as a new method on `IPlatformMetricsService`; existing
-  methods and their callers are untouched.
-- **LSP** — every method accepts the same `(TenantId, ProjectId?, TimeWindow)` shape and returns an
-  empty/zeroed result for a window with no data — never an exception for "nothing happened in this
-  window," which is an entirely ordinary outcome, not an error.
-- **ISP** — N/A beyond the per-metric-family split above; there is no broader capability to
-  over-expose here since every method is read-only by construction.
-- **DIP** — `IPlatformMetricsService`'s implementation depends on each owning schema's existing
-  read abstractions (`IWorkflowRunReader`-style interfaces already defined per component) rather
-  than issuing raw cross-schema SQL itself, so it never becomes a second, divergent way to read
-  data another service already owns reading.
+- **SRP** — **Amended 2026-11-07 (owner decision, §23 defaults):** the dashboard is read through **one
+  summary call**, `GetDashboardSummaryAsync`, which returns every card's data at once; the Dashboard
+  page always renders every card on first paint, so a per-family call would only add round trips. The
+  single-responsibility split moves inside the implementation: each metric family (runs, approvals,
+  queues, cost, recorded sessions) keeps **its own private query method**, so one family's change never
+  edits another's. This replaces the original five public methods (`GetRunSummaryAsync` and the
+  rest).
+- **OCP** — a new metric card is a new field on `DashboardSummary` plus a new private query; existing
+  families and their callers are untouched.
+- **LSP** — **Amended 2026-11-07:** every public method takes the caller's `TenantId` and returns an
+  empty/zeroed result when nothing matches, never an exception — "nothing happened in this window" is
+  an entirely ordinary outcome, not an error. The earlier text said every method also took
+  `ProjectId?` and a `TimeWindow`; that contradicted the contract, which gave `ProjectId` to one
+  method only, and `TimeWindow` was never defined anywhere. The ratified shapes are in Core contracts.
+- **ISP** — N/A beyond the split above; there is no broader capability to over-expose here since every
+  method is read-only by construction.
+- **DIP** — **Amended 2026-11-07 (owner decision, §23 defaults), recorded exception:** no per-component
+  read abstraction exists for cross-schema aggregates (for example `IWorkflowRunReader` has only a
+  single get and a paged list, and there is no aggregate reader for queues, cost or sessions), so
+  `IPlatformMetricsService`'s implementation may issue **read-only, tenant-scoped SQL** across
+  `execution`, `hitl`, `queues`, `observability` and `security` itself. The exception is guarded by
+  tests (see the checklist), not by a comment. Adding a per-component aggregate reader later is
+  allowed and would remove the exception; it is not required now.
 
 ### Core contracts
 
 ```csharp
 /// <summary>Read-only cross-schema rollups for the Console's dashboard. Never writes anything.</summary>
+/// <remarks>
+/// Amended 2026-11-07 (owner decision, §23 defaults; ratifies the shipped shape). The five per-family
+/// public methods this section first specified are replaced by one summary call and one project call.
+/// The window is a plain `DateTimeOffset windowStart` (the window is `windowStart` up to now);
+/// the Gateway computes it from a `windowDays` query value clamped to 1..90, default 7. There is no
+/// `TimeWindow` type.
+/// </remarks>
 public interface IPlatformMetricsService
 {
     /// <remarks>
     /// Steps:
-    /// 1. Resolve the effective RunHistory scope: TenantId always,
-    ///    WorkflowDefinitions.ProjectId additionally when ProjectId is
-    ///    supplied (joining through the tenant-filtered parent, per
-    ///    §12's known-limitation pattern — never a direct ProjectId
-    ///    column assumption on a child table that doesn't have one).
-    /// 2. Count rows per RunStatus within the window; compute success
-    ///    rate as Completed / (Completed + Failed), excluding
-    ///    still-Running/Queued rows from the denominator.
+    /// 1. Scope every query to tenantId. RunHistory, CostLedger and SessionRecordingIndex carry the
+    ///    tenant themselves or resolve it through RunHistory; ApprovalTasks and QueueItems resolve it
+    ///    through their real owning parent (RunHistory, WorkQueues), never a direct TenantId column
+    ///    assumption on a child table that has none (§12's known-limitation pattern).
+    /// 2. When projectId is supplied, additionally scope the run family through
+    ///    WorkflowDefinitions.ProjectId, after validating the project through IProjectReader for the
+    ///    caller's tenant (a missing and a foreign project id get the same 404). Only the run family is
+    ///    project-scoped; approvals, queues, cost and sessions stay tenant-wide, and the Console says
+    ///    so on those cards. This resolves the earlier contradiction: ProjectId belongs to this one
+    ///    contract, not to every method.
+    /// 3. Runs. In-flight statuses (Queued, Running, Paused) are CURRENT counts at the moment of the
+    ///    call, whatever the window; "Running" includes Dispatched and Retrying. Completed, Failed and
+    ///    Cancelled are counted by EndedAt inside the window. Success rate is
+    ///    Completed / (Completed + Failed) over those terminal rows, null when the denominator is zero.
+    /// 4. Approvals. Pending and breached-SLA counts (SlaDeadline passed while still Pending) are
+    ///    current. Median resolution time (ResolvedAt - CreatedAt, a true median, not an average) is
+    ///    over tasks resolved inside the window, null when none.
+    /// 5. Queues. New and InProgress item counts are current. Successful and Failed are counted by
+    ///    EndedAt inside the window. Average processing time over items completed in the window is
+    ///    part of this family's contract.
+    /// 6. Cost. Sums observability.CostLedger rows inside the window. Token sums are 64-bit; a
+    ///    32-bit SUM overflows and would fail the whole dashboard.
+    /// 7. Recorded sessions. Counts security.SessionRecordingIndex rows: sessions with no EndedAt, and
+    ///    sessions started inside the window. There is no per-status breakdown, because the table has
+    ///    no status column. Only sessions with recording on are indexed, so this is "recorded
+    ///    sessions", not total agent activity.
+    /// 8. A family with no rows returns zeroes, never null or an exception.
+    /// 9. RunHistory.Status is the status the Runner records as it happens (§22 durable run status),
+    ///    so the counts reflect live runs without anyone opening them.
     /// </remarks>
-    Task<RunSummary> GetRunSummaryAsync(Guid tenantId, Guid? projectId, TimeWindow window);
+    Task<DashboardSummary> GetDashboardSummaryAsync(Guid tenantId, Guid? projectId, DateTimeOffset windowStart);
 
-    /// <remarks>Pending count, breached-SLA count (SlaDeadline passed
-    /// while still Pending), and median resolution time
-    /// (ResolvedAt - CreatedAt) over resolved tasks in the window.</remarks>
-    Task<ApprovalSlaSummary> GetApprovalSlaSummaryAsync(Guid tenantId, TimeWindow window);
-
-    Task<QueueThroughputSummary> GetQueueThroughputAsync(Guid tenantId, Guid? queueId, TimeWindow window);
-
-    /// <remarks>Rolls up observability.CostLedger — this method adds no
-    /// new cost-tracking logic of its own, it only aggregates what the
-    /// Observability library (§13) already records.</remarks>
-    Task<CostSummary> GetCostSummaryAsync(Guid tenantId, TimeWindow window);
-
-    Task<AgentActivitySummary> GetAgentActivitySummaryAsync(Guid tenantId, TimeWindow window);
+    /// <remarks>
+    /// Ratified 2026-11-07 (added in code 2026-10-30 for the Projects page's overall-metrics header).
+    /// All-time rather than windowed: workflow count, run-status counts (the same RunSummary shape),
+    /// asset count and queue-item status counts (the same QueueThroughputSummary shape) for one project.
+    /// Every query is scoped by tenantId as well as projectId, never by projectId alone, and projectId
+    /// is validated through IProjectReader first (404 for a missing or foreign id). It carries no
+    /// approvals, cost or sessions; it is not a replacement for the project-scoped summary above.
+    /// </remarks>
+    Task<ProjectMetricsSummary> GetProjectMetricsAsync(Guid tenantId, Guid projectId);
 }
+
+/// <summary>Every dashboard card's data for one tenant in one call: Runs (RunSummary), Approvals
+/// (ApprovalSlaSummary), Queues (QueueThroughputSummary), Cost (CostSummary), and the recorded-sessions
+/// card (AgentActivitySummary: active count and count started in the window).</summary>
+public sealed record DashboardSummary(RunSummary Runs, ApprovalSlaSummary Approvals,
+    QueueThroughputSummary Queues, CostSummary Cost, AgentActivitySummary AgentActivity);
 ```
+
+**Cost ledger ownership (amended 2026-11-07).** `observability.CostLedger` is written by the **LLM
+Gateway** (§9) as it records each model call; the Observability library (§13) does not write it. The
+dashboard only aggregates what the LLM Gateway has recorded and adds no cost-tracking logic of its own.
+
+**Session card wording (owner decision, §23 defaults).** The card is labelled **"Recorded sessions"**
+until a real agent-activity source exists, because it counts recorded sessions only. The response field
+keeps its name, and the Console must not call the number "agent activity".
 
 ### Checklist
 
 **Design & build**
 - [ ] Every method is read-only — a code-review/grep check confirms zero `INSERT`/`UPDATE`/`DELETE`
       anywhere in this controller set, matching its "aggregator, not an owner" responsibility
-- [ ] Cross-schema joins go through each owning component's existing tenant-filtered read path
-      (`IWorkflowRunReader` and equivalents), never a raw `DbContext` reaching directly into another
-      schema's tables
+- [ ] Amended 2026-11-07: the allowed read-only SQL (see DIP) is guarded by tests: a test that fails on
+      any `INSERT`/`UPDATE`/`DELETE`/`MERGE` in the metrics service, and a two-tenant test proving each
+      family counts only the caller's tenant, so the exception cannot quietly become a leak
+- [ ] Amended 2026-11-07: tenant-scoped SQL that crosses schemas resolves tenant through the owning
+      parent row (RunHistory, WorkQueues), as in §12, never a direct column on a child that has none
 - [ ] Each summary method tolerates a window with zero matching rows and returns a
       zeroed/empty result rather than null or an exception
 
@@ -1994,10 +2044,10 @@ public interface IPlatformMetricsService
       for the caller's own tenant — the same cross-tenant-probe protection as §15's own checklist
 
 **Testing**
-- [ ] Each summary method tested with a seeded window containing a representative mix (some
-      Completed, some Failed, some still Running) and asserted against hand-computed expected values,
-      not just "it returns 200"
-- [ ] `GetRunSummaryAsync` with a `ProjectId` filter tested against two projects' runs in the same
+- [ ] Each metric family tested with a seeded window containing a representative mix (some
+      Completed, some Failed, some still Running, one Queued, one Paused, one old Running run outside
+      the window) and asserted against hand-computed expected values, not just "it returns 200"
+- [ ] The run family with a `ProjectId` filter tested against two projects' runs in the same
       tenant, confirming cross-project leakage is zero
 
 ---
