@@ -22,10 +22,32 @@ public interface IApprovalTaskQuery
     Task<ApprovalTaskDetail?> GetByIdAsync(ApprovalTaskId taskId);
 
     /// <summary>
+    /// Reads one task's detail for a specific caller, applying the same visibility rule as
+    /// <see cref="GetClosedVisibleToAsync"/>: the caller resolved it, holds the override role, or matches the
+    /// task's assignee rule. Tenant scoping is the same as <see cref="GetByIdAsync"/>.
+    /// </summary>
+    /// <param name="taskId">The task to read.</param>
+    /// <param name="userId">The caller.</param>
+    /// <returns>
+    /// The task's detail, or <see langword="null"/> when it does not exist, belongs to another tenant, or the caller
+    /// may not see it - deliberately indistinguishable, so a caller cannot probe for task ids.
+    /// </returns>
+    Task<ApprovalTaskDetail?> GetByIdVisibleToAsync(ApprovalTaskId taskId, UserId userId);
+
+    /// <summary>
     /// Lists every Pending task assignable to the given user within the caller's ambient tenant -
     /// either because the task names them directly, or because it names a role they hold.
     /// </summary>
     /// <param name="userId">The candidate assignee.</param>
     /// <returns>Every matching Pending task, newest-created first.</returns>
     Task<IReadOnlyList<ApprovalTaskSummary>> GetPendingForAssigneeAsync(UserId userId);
+
+    /// <summary>
+    /// Lists tasks that are no longer pending (Resolved or Cancelled) which the caller may see: the
+    /// task's own rule matches them, they hold the override role, or they resolved it themselves.
+    /// </summary>
+    /// <param name="userId">The caller.</param>
+    /// <param name="limit">Most rows to return (clamped to 1..200).</param>
+    /// <returns>Newest-closed first.</returns>
+    Task<IReadOnlyList<ApprovalTaskDetail>> GetClosedVisibleToAsync(UserId userId, int limit);
 }

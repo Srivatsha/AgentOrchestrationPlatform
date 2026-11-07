@@ -21,22 +21,11 @@ public sealed class EfWorkflowRunRepository : IWorkflowRunRepository
     /// <summary>The scoped EF Core context to read and write through.</summary>
     private readonly WebApiGatewayDbContext _dbContext;
 
-    /// <summary>Connection string to the same physical database the Workflow Registry's own
-    /// DbContext uses - used only by <see cref="ListAsync"/>'s optional project filter, to read
-    /// <c>registry.WorkflowVersions</c>/<c>registry.WorkflowDefinitions</c> read-only. Same
-    /// established pattern as EfPromotedWorkflowVersionResolver.cs (see that file's own header):
-    /// a narrow, single-purpose cross-component read via plain ADO.NET, not a second EF model.</summary>
-    private readonly string _registryConnectionString;
-
     /// <summary>Creates the repository over the given context.</summary>
     /// <param name="dbContext">The scoped EF Core context to read and write through.</param>
-    /// <param name="registryConnectionString">Connection string to the same physical database the
-    /// Workflow Registry's own <c>WorkflowRegistryDbContext</c> uses - see this type's own field
-    /// header for why <see cref="ListAsync"/> needs it.</param>
-    public EfWorkflowRunRepository(WebApiGatewayDbContext dbContext, string registryConnectionString)
+    public EfWorkflowRunRepository(WebApiGatewayDbContext dbContext)
     {
         _dbContext = dbContext;
-        _registryConnectionString = registryConnectionString;
     }
 
     /// <inheritdoc />
@@ -56,6 +45,7 @@ public sealed class EfWorkflowRunRepository : IWorkflowRunRepository
             TenantId = new TenantId(run.TenantId.Value),
             WorkflowVersionId = run.WorkflowVersionId.Value,
             TriggerId = run.TriggerId,
+            RerunOfRunId = run.RerunOfRunId,
             Status = run.Status.ToString(),
             DtfInstanceId = run.RunId.ToString(),
             StartedAt = run.StartedAt,
@@ -161,72 +151,80 @@ public sealed class EfWorkflowRunRepository : IWorkflowRunRepository
 
     /// <inheritdoc />
     /// <remarks>
-    /// Steps:
-    /// 1. Query WorkflowRuns filtered to tenantId (the Multi-Tenancy library's ambient global
-    ///    query filter also applies, but the explicit predicate here matches GetByIdAsync's own
-    ///    defense-in-depth stance rather than relying solely on ambient state).
-    /// 2. Order by StartedAt descending, nulls (not-yet-started runs) sorted first - the most
-    ///    immediately relevant rows for an operator scanning the list.
-    /// 3. Skip/Take for the simple offset-cursor pagination this list uses.
+    /// One conditional UPDATE, so it arbitrates the race with <see cref="TryCancelQueuedAsync"/>: both
+    /// are "WHERE Status = 'Queued'", and a cancel request already recorded blocks the claim.
     /// </remarks>
-    public async Task<IReadOnlyList<Domain.Entities.WorkflowRun>> ListAsync(Domain.ValueObjects.TenantId tenantId, int pageSize, int offset, Guid? projectId = null, CancellationToken cancellationToken = default)
+    public async Task<bool> TryClaimForDispatchAsync(Domain.ValueObjects.RunId runId, CancellationToken cancellationToken = default)
+    {
+        var id = runId.Value;
+        var rows = await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $@"UPDATE execution.RunHistory
+               SET Status = 'Dispatched', StartedAt = COALESCE(StartedAt, SYSUTCDATETIME())
+               WHERE RunId = {id} AND Status = 'Queued'
+                 AND NOT EXISTS (SELECT 1 FROM execution.RunCancellationRequests c WHERE c.RunId = {id})",
+            cancellationToken).ConfigureAwait(false);
+        return rows == 1;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> TryCancelQueuedAsync(Domain.ValueObjects.RunId runId, DateTime atUtc, CancellationToken cancellationToken = default)
+    {
+        var id = runId.Value;
+        var rows = await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $@"UPDATE execution.RunHistory
+               SET Status = 'Cancelled', CompletedAt = {atUtc}
+               WHERE RunId = {id} AND Status = 'Queued'",
+            cancellationToken).ConfigureAwait(false);
+        return rows == 1;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> RecordCancellationRequestAsync(Domain.ValueObjects.RunId runId, Domain.ValueObjects.UserId requestedBy, string? reason, CancellationToken cancellationToken = default)
+    {
+        var id = runId.Value;
+        var by = requestedBy.Value;
+        try
+        {
+            var rows = await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+                $@"INSERT INTO execution.RunCancellationRequests (RunId, RequestedBy, Reason)
+                   SELECT {id}, {by}, {reason}
+                   WHERE NOT EXISTS (SELECT 1 FROM execution.RunCancellationRequests c WHERE c.RunId = {id})",
+                cancellationToken).ConfigureAwait(false);
+            return rows == 1;
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2627 or 2601 })
+        {
+            // Two requests raced past the NOT EXISTS check; the primary key made the second a no-op.
+            return false;
+        }
+        catch (SqlException ex) when (ex.Number is 2627 or 2601)
+        {
+            return false;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> IsCancellationRequestedAsync(Domain.ValueObjects.RunId runId, CancellationToken cancellationToken = default)
+    {
+        var id = runId.Value;
+        var rows = await _dbContext.Database
+            .SqlQuery<int>($"SELECT 1 AS Value FROM execution.RunCancellationRequests WHERE RunId = {id}")
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        return rows.Count > 0;
+    }
+
+    /// <inheritdoc />
+    public async Task<string?> GetInputPayloadAsync(Domain.ValueObjects.RunId runId, Domain.ValueObjects.TenantId tenantId, CancellationToken cancellationToken = default)
     {
         var tenant = new TenantId(tenantId.Value);
-        var query = _dbContext.WorkflowRuns.AsNoTracking().Where(x => x.TenantId == tenant);
-
-        if (projectId.HasValue)
-        {
-            var workflowVersionIds = await ListWorkflowVersionIdsForProjectAsync(projectId.Value, cancellationToken).ConfigureAwait(false);
-            query = query.Where(x => workflowVersionIds.Contains(x.WorkflowVersionId));
-        }
-
-        var records = await query
-            .OrderByDescending(x => x.StartedAt ?? DateTime.MaxValue)
-            .ThenByDescending(x => x.RunId)
-            .Skip(offset)
-            .Take(pageSize)
-            .ToListAsync(cancellationToken)
+        return await _dbContext.WorkflowRuns
+            .AsNoTracking()
+            .Where(x => x.RunId == runId.Value && x.TenantId == tenant)
+            .Select(x => x.Input == null ? null : x.Input.InputPayloadJson)
+            .FirstOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
-
-        return records.Select(ToDomain).ToList();
     }
 
-    /// <summary>
-    /// Added 2026-10-30 (flat project scoping): a narrow, read-only lookup of every
-    /// <c>WorkflowVersionId</c> belonging to workflow definitions under the given project - see
-    /// this type's own field header for why this is plain ADO.NET against the Registry's tables
-    /// rather than a second EF model. There is no write here and no tenant filter needed beyond
-    /// what <see cref="ListAsync"/> already applies to <c>execution.RunHistory</c> itself - a
-    /// project id that resolves to another tenant's workflows simply returns zero runs, the same
-    /// safe "exists nothing visible" outcome as any other cross-tenant miss in this codebase.
-    /// </summary>
-    /// <param name="projectId">The project to resolve workflow versions for.</param>
-    /// <param name="cancellationToken">Propagates cancellation of the underlying read.</param>
-    private async Task<List<Guid>> ListWorkflowVersionIdsForProjectAsync(Guid projectId, CancellationToken cancellationToken)
-    {
-        await using var connection = new SqlConnection(_registryConnectionString);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-
-        await using var command = connection.CreateCommand();
-        command.CommandText =
-            "SELECT wv.WorkflowVersionId FROM registry.WorkflowVersions wv " +
-            "JOIN registry.WorkflowDefinitions wd ON wd.WorkflowId = wv.WorkflowId " +
-            "WHERE wd.ProjectId = @ProjectId;";
-        command.Parameters.AddWithValue("@ProjectId", projectId);
-
-        var ids = new List<Guid>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            ids.Add(reader.GetGuid(0));
-        }
-
-        return ids;
-    }
-
-    /// <summary>Maps a persisted <see cref="WorkflowRunRecord"/> into its Domain representation.</summary>
-    /// <param name="record">The EF-mapped record just read.</param>
-    /// <returns>The equivalent <see cref="Domain.Entities.WorkflowRun"/>.</returns>
     private static Domain.Entities.WorkflowRun ToDomain(WorkflowRunRecord record) => new(
         new Domain.ValueObjects.RunId(record.RunId),
         new Domain.ValueObjects.TenantId(record.TenantId.Value),
@@ -234,5 +232,6 @@ public sealed class EfWorkflowRunRepository : IWorkflowRunRepository
         record.TriggerId,
         Enum.Parse<RunStatus>(record.Status),
         record.StartedAt,
-        record.CompletedAt);
+        record.CompletedAt,
+        record.RerunOfRunId);
 }

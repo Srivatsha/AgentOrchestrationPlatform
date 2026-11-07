@@ -63,13 +63,13 @@ public sealed class PersonaSeedDataIntegrationTests
         Assert.Equal(5, personas.Count);
 
         AssertPermissionSet(byName["Admin"].PermissionCodes,
-            "runs.view", "runs.start", "approvals.resolve", "projects.manage", "queues.manage", "assets.manage", "personas.manage");
+            "runs.view", "runs.start", "runs.cancel", "approvals.resolve", "projects.manage", "queues.manage", "assets.manage", "personas.manage");
 
         AssertPermissionSet(byName["Project Owner"].PermissionCodes,
-            "runs.view", "runs.start", "approvals.resolve", "projects.manage", "queues.manage", "assets.manage");
+            "runs.view", "runs.start", "runs.cancel", "approvals.resolve", "projects.manage", "queues.manage", "assets.manage");
 
         AssertPermissionSet(byName["Author"].PermissionCodes,
-            "runs.view", "runs.start", "queues.manage", "assets.manage");
+            "runs.view", "runs.start", "runs.cancel", "queues.manage", "assets.manage");
 
         AssertPermissionSet(byName["Approver"].PermissionCodes,
             "runs.view", "approvals.resolve");

@@ -122,6 +122,37 @@ public sealed class EfApprovalTaskStore : IApprovalTaskStore
 
     /// <inheritdoc />
     /// <remarks>
+    /// A read, not a write: returns the oldest still-Pending task for this run and node. Only rows with
+    /// Status = Pending match, and the RunHistory join (tenant filtered by the ambient tenant) means
+    /// another tenant's run id matches nothing - the caller sees null, exactly as if no task existed.
+    /// </remarks>
+    public async Task<ApprovalTask?> FindPendingForNodeAsync(RunId runId, string nodeId)
+    {
+        var pending = ApprovalTaskStatus.Pending.ToCode();
+        var record = await _db.ApprovalTasks
+            .Where(t => t.RunId == runId.Value && t.NodeId == nodeId && t.Status == pending
+                     && _db.RunHistory.Any(rh => rh.RunId == t.RunId))
+            .OrderBy(t => t.CreatedAt)
+            .FirstOrDefaultAsync()
+            .ConfigureAwait(false);
+        return record is null ? null : ToDomain(record);
+    }
+
+    /// <inheritdoc />
+    public async Task<int> CancelPendingForRunAsync(RunId runId, DateTimeOffset cancelledAt)
+    {
+        return await _db.ApprovalTasks
+            .Where(t => t.RunId == runId.Value
+                     && t.Status == ApprovalTaskStatus.Pending.ToCode()
+                     && _db.RunHistory.Any(rh => rh.RunId == t.RunId))
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(t => t.Status, ApprovalTaskStatus.Cancelled.ToCode())
+                .SetProperty(t => t.ResolvedAt, cancelledAt.UtcDateTime))
+            .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
     /// Steps:
     /// 1. Query hitl.ApprovalTasks directly - no RunHistory join, since this is a system-level,
     ///    cross-tenant read and neither ApprovalTasks nor SlaEscalations implements IHasTenant

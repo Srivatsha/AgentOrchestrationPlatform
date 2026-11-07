@@ -20,7 +20,7 @@ public sealed class DtfReconcilingWorkflowRunReaderTests
     {
         var repository = new FakeWorkflowRunRepository();
         var dispatcher = new FakeWorkflowRunDispatcher();
-        var reader = new DtfReconcilingWorkflowRunReader(repository, dispatcher, NullLogger<DtfReconcilingWorkflowRunReader>.Instance);
+        var reader = new DtfReconcilingWorkflowRunReader(repository, dispatcher, new FakeRunListStore(), NullLogger<DtfReconcilingWorkflowRunReader>.Instance);
 
         await Assert.ThrowsAsync<RunNotFoundException>(() =>
             reader.GetAsync(RunId.New(), new TenantId(Guid.NewGuid())));
@@ -32,7 +32,7 @@ public sealed class DtfReconcilingWorkflowRunReaderTests
     {
         var repository = new FakeWorkflowRunRepository();
         var dispatcher = new FakeWorkflowRunDispatcher();
-        var reader = new DtfReconcilingWorkflowRunReader(repository, dispatcher, NullLogger<DtfReconcilingWorkflowRunReader>.Instance);
+        var reader = new DtfReconcilingWorkflowRunReader(repository, dispatcher, new FakeRunListStore(), NullLogger<DtfReconcilingWorkflowRunReader>.Instance);
 
         var tenantId = new TenantId(Guid.NewGuid());
         var run = new WorkflowRun(RunId.New(), tenantId, new WorkflowVersionId(Guid.NewGuid()), triggerId: null);
@@ -54,7 +54,7 @@ public sealed class DtfReconcilingWorkflowRunReaderTests
     {
         var repository = new FakeWorkflowRunRepository();
         var dispatcher = new FakeWorkflowRunDispatcher();
-        var reader = new DtfReconcilingWorkflowRunReader(repository, dispatcher, NullLogger<DtfReconcilingWorkflowRunReader>.Instance);
+        var reader = new DtfReconcilingWorkflowRunReader(repository, dispatcher, new FakeRunListStore(), NullLogger<DtfReconcilingWorkflowRunReader>.Instance);
 
         var tenantId = new TenantId(Guid.NewGuid());
         var run = new WorkflowRun(RunId.New(), tenantId, new WorkflowVersionId(Guid.NewGuid()), triggerId: null);
@@ -73,7 +73,7 @@ public sealed class DtfReconcilingWorkflowRunReaderTests
     {
         var repository = new FakeWorkflowRunRepository();
         var dispatcher = new FakeWorkflowRunDispatcher { StatusToReturn = (null, null) };
-        var reader = new DtfReconcilingWorkflowRunReader(repository, dispatcher, NullLogger<DtfReconcilingWorkflowRunReader>.Instance);
+        var reader = new DtfReconcilingWorkflowRunReader(repository, dispatcher, new FakeRunListStore(), NullLogger<DtfReconcilingWorkflowRunReader>.Instance);
 
         var tenantId = new TenantId(Guid.NewGuid());
         var run = new WorkflowRun(RunId.New(), tenantId, new WorkflowVersionId(Guid.NewGuid()), triggerId: null);

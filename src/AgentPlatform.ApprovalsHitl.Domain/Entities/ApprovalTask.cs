@@ -137,6 +137,20 @@ public sealed class ApprovalTask
         ResolvedAt = resolvedAt;
     }
 
+    /// <summary>Closes a still-Pending task because its run was cancelled (section 22).</summary>
+    /// <param name="cancelledAt">When the run's cancellation closed it.</param>
+    /// <exception cref="TaskAlreadyResolvedException">The task was already closed.</exception>
+    public void Cancel(DateTimeOffset cancelledAt)
+    {
+        if (Status != ApprovalTaskStatus.Pending)
+        {
+            throw new TaskAlreadyResolvedException(ApprovalTaskId);
+        }
+
+        Status = ApprovalTaskStatus.Cancelled;
+        ResolvedAt = cancelledAt;
+    }
+
     /// <summary>Whether this task is still Pending and its SLA deadline has passed as of <paramref name="asOf"/>.</summary>
     /// <param name="asOf">The instant to evaluate against (injected, for deterministic SLA-monitor tests).</param>
     public bool IsSlaBreached(DateTimeOffset asOf) => Status == ApprovalTaskStatus.Pending && asOf >= SlaDeadline;

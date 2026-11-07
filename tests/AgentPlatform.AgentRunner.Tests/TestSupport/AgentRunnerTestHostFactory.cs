@@ -61,6 +61,7 @@ public static class AgentRunnerTestHostFactory
             ["Observability:LlmSpanExporter"] = "Null",
             ["CredentialBrokerBaseAddress"] = credentialBrokerBaseAddress,
             ["ApprovalsHitlBaseAddress"] = approvalsHitlBaseAddress,
+            ["ServiceAuth:SigningKeyBase64"] = "c3ZjLWRldi1wbGFjZWhvbGRlci1rZXktbm90LWEtc2VjcmV0LTAwMDE=",
         };
 
         return new ConfigurationBuilder().AddInMemoryCollection(settings).Build();

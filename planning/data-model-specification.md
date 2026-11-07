@@ -333,8 +333,9 @@ CREATE TABLE ref.ApprovalStatusCodes (
     Description NVARCHAR(100) NOT NULL
 );
 INSERT INTO ref.ApprovalStatusCodes VALUES
-    ('Pending',  'Awaiting a human decision'),
-    ('Resolved', 'A decision has been recorded');
+    ('Pending',   'Awaiting a human decision'),
+    ('Resolved',  'A decision has been recorded'),
+    ('Cancelled', 'Closed because its run was cancelled');   -- added by build-run-operations (migration 0030)
 
 CREATE TABLE ref.WorkflowVersionStatusCodes (
     StatusCode  NVARCHAR(20) PRIMARY KEY,
@@ -518,9 +519,11 @@ CREATE TABLE execution.RunHistory (
     DtfInstanceId      NVARCHAR(100) NOT NULL,
     StartedAt          DATETIME2 NULL,
     CompletedAt        DATETIME2 NULL,
+    RerunOfRunId       UNIQUEIDENTIFIER NULL REFERENCES execution.RunHistory(RunId), -- added by build-run-operations (0030): the run this one repeats
     CONSTRAINT UQ_RunHistory_DtfInstance UNIQUE (DtfInstanceId),
     INDEX IX_RunHistory_Tenant_Status (TenantId, Status),
-    INDEX IX_RunHistory_WorkflowVersion (WorkflowVersionId)
+    INDEX IX_RunHistory_WorkflowVersion (WorkflowVersionId),
+    INDEX IX_RunHistory_RerunOfRunId (RerunOfRunId)
 );
 
 -- Split from RunHistory: input payloads can be large and are written once,
@@ -536,6 +539,17 @@ CREATE TABLE execution.RunOutputs (
     OutputPayloadJson  NVARCHAR(MAX) NULL,
     ErrorCategory      NVARCHAR(50) NULL, -- Transient | ToolFailure | CredentialFailure | BusinessLogicFailure
     ErrorDetail        NVARCHAR(MAX) NULL
+);
+
+-- Added by build-run-operations (migration 0030, component spec section 22). One row per run whose
+-- cancellation was requested: the durable "cancellation requested" fact the Console shows on a Running or
+-- Paused run (there is deliberately no ninth run status). The PRIMARY KEY on RunId is what makes a repeat
+-- request a no-op; a pending dispatch reads it to decide not to start a run that was cancelled first.
+CREATE TABLE execution.RunCancellationRequests (
+    RunId        UNIQUEIDENTIFIER NOT NULL PRIMARY KEY REFERENCES execution.RunHistory(RunId),
+    RequestedBy  UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    RequestedAt  DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    Reason       NVARCHAR(500) NULL
 );
 
 -- Added by build-web-api-gateway (Tier 2): component-technical-specification.md §3 requires
@@ -873,7 +887,7 @@ both collide with the unique constraint and orphan `build-approvals-hitl`'s `Ove
 rows attach to the **existing** `Admin`/`Author`/`Approver`/`Viewer` `RoleId`s (looked up by
 `Name`, never re-inserted or renamed), and exactly **one** new role is `INSERT`ed —
 `Project Owner` — since project-scoped management has no pre-existing row to reuse. Permission
-codes: `runs.view`, `runs.start`, `approvals.resolve`, `projects.manage`, `queues.manage`,
+codes: `runs.view`, `runs.start`, `runs.cancel` (added by migration 0030 for Admin, Project Owner and Author), `approvals.resolve`, `projects.manage`, `queues.manage`,
 `assets.manage`, `personas.manage`, granted per role per the exact matrix in
 `build-identity-access-service/SKILL.md`'s Deliverables (the authoritative grant table — §18
 itself names the mechanism, not the per-role grants).

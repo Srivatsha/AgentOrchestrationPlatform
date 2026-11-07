@@ -24,7 +24,7 @@ public sealed class DtfTestClient
     /// so these tests fail the way production would if the payload ever carried a CLR type name.
     /// Dispatching the Runner's own WorkflowRunInput here is what once hid that every real run failed.
     /// </summary>
-    private sealed record GatewayDispatchPayload(Guid WorkflowVersionId, string InputPayloadJson);
+    private sealed record GatewayDispatchPayload(Guid WorkflowVersionId, string InputPayloadJson, bool CancellationAware = false);
 
     private readonly TaskHubClient _taskHubClient;
 
@@ -44,12 +44,16 @@ public sealed class DtfTestClient
     /// used verbatim as the DTF instance id, and a type-name-free payload that this chunk's own
     /// WorkflowOrchestration must bind to <see cref="WorkflowRunInput"/> by property name.
     /// </summary>
-    public Task<OrchestrationInstance> DispatchAsync(Guid runId, Guid workflowVersionId, string inputPayloadJson) =>
+    public Task<OrchestrationInstance> DispatchAsync(Guid runId, Guid workflowVersionId, string inputPayloadJson, bool cancellationAware = false) =>
         _taskHubClient.CreateOrchestrationInstanceAsync(
             WorkflowOrchestration.OrchestrationName,
             WorkflowOrchestration.OrchestrationVersion,
             runId.ToString(),
-            new GatewayDispatchPayload(workflowVersionId, inputPayloadJson));
+            new GatewayDispatchPayload(workflowVersionId, inputPayloadJson, cancellationAware));
+
+    /// <summary>Raises the cancel event the Gateway raises (same name, same payload text) against a run, whether or not any worker is alive to receive it.</summary>
+    public Task RaiseCancelAsync(Guid runId) =>
+        _taskHubClient.RaiseEventAsync(new OrchestrationInstance { InstanceId = runId.ToString() }, WorkflowOrchestration.RunCancelRequestedEventName, "cancel");
 
     /// <summary>Reads the live <see cref="OrchestrationState"/> for a dispatched run, or <c>null</c> if DTF has no record of it (yet, or ever).</summary>
     public Task<OrchestrationState?> GetStateAsync(Guid runId) =>

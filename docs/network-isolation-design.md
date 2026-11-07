@@ -92,17 +92,83 @@ Walking through the three scenarios this is meant to resolve:
   label, matching rule #2 for general execution-plane traffic and rule #3's
   narrower port-scoped allow for the Broker specifically. Traffic succeeds.
 
-## Why the Web API never needs a path here at all
+## Why the Web API never needs a path to the Broker or the Runner
 
 Per `build-web-api-gateway/SKILL.md`'s recorded chat decision, `StartRunAsync`
 dispatches by calling the Durable Task Framework client directly against the
 shared SQL Server task hub - not by making a synchronous HTTP call into the
 Runner/Runtime. That means the Web API Gateway has no legitimate reason to
-open a network connection into the execution-plane namespace at all, for
-anything, today. This policy doesn't carve out an exception for "but the Web
-API needs to reach X" because no such X currently exists - if a future chunk
+open a network connection to the Credential Broker, the Agent Runtime or the
+Agent Runner, for anything. This policy doesn't carve out an exception for
+"but the Web API needs to reach X" for any of those: if a future chunk
 introduces one, that's a deliberate, reviewable addition to
 `network-policy.tf`, not a gap being quietly worked around.
+
+Run operations (component-technical-specification.md section 22) did add one
+narrow, different path: the Gateway now calls the **Approvals API** over HTTP.
+That is described in the next section, because it is a new path into a
+component the earlier text did not cover, and it must not be mistaken for a
+loosening of the Broker isolation.
+
+## Run operations: the Approvals API paths
+
+The Approvals API (`AgentPlatform.ApprovalsHitl.Api`) is its own deployable. It
+has no connection to the Credential Broker and none must be added. Three
+network facts follow from section 22 and need explicit rules (none of them is in
+`network-policy.tf` yet - there is no Approvals manifest under `infra/k8s/base`
+today; this section is the requirement the manifest and policy must meet when it
+is written):
+
+1. **Gateway to Approvals API (HTTP, new).** The Gateway lists, reads and
+   resolves approval tasks by calling the Approvals API and forwarding the
+   caller's own bearer token (the *user* scheme: the Gateway's user-token issuer
+   and key). The Approvals API re-validates that token itself and takes the
+   resolver identity and tenant from its claims; the Gateway is not trusted to
+   say who is resolving. Needed rule: ingress to pods labeled
+   `app: approvals-api` from the `web-tier` namespace, on the Approvals API port
+   only. Nothing else in the execution-plane namespace becomes reachable from
+   `web-tier`, and `credential_broker_isolation` is untouched, so the Gateway
+   still has no path to the Broker.
+2. **Runner to Approvals API (HTTP, new).** The Runner creates an approval task
+   when a workflow reaches an approval node and, when a run is cancelled, calls
+   `POST /api/v1/approval-tasks/cancel-for-run` to close that run's pending tasks.
+   It authenticates with a *service* token: a separate signing key, audience and
+   issuer from the user tokens (the Approvals API refuses to start if any two of
+   them are equal), scoped to one tenant, expiring in at most five minutes, and
+   accepted only by the service routes; a user token is refused there and a
+   service token is refused on the person-facing routes. Needed rule: ingress to
+   `app: approvals-api` from execution-plane pods labeled
+   `network-segment: execution-plane`, on the Approvals API port only - the same
+   AND-ed namespace and pod selector shape as rule #2. The service-token key is
+   deployed to the Runner and the Approvals API only, never to the Gateway.
+3. **Approvals API to the Durable Task task hub (SQL, write).** When a person
+   resolves a task the Approvals API raises an `ApprovalResolved` external event
+   on the run's orchestration instance, so it writes to the shared task hub
+   (the `dt` schema on the SQL Server). This is a write path into the
+   orchestration engine's own store from a component that is reachable from the
+   web tier, so it is limited rather than assumed: the SQL login the Approvals
+   API uses should be able to raise events on existing instances and nothing
+   else in the task hub (it must not be able to create or terminate instances or
+   read other instances' payloads), plus its own `hitl` tables and the
+   tenancy and execution reads its tenant checks need. Egress from the
+   Approvals API pods is likewise only SQL Server and the notification
+   transport (SMTP), not the Runner, the Runtime or the Broker.
+
+What none of this changes: the Credential Broker is still reachable only from
+execution-plane pods labeled `network-segment: execution-plane`, policy
+evaluation in the Broker still runs for every caller, and cancelling a run does
+not call the Broker at all - each node closes its own session (revoking its
+lease) before its activity returns, and cancellation is only honoured between
+activities. If the Approvals API pods are placed in the execution-plane
+namespace, they must not carry the `app: credential-broker` label and the new
+allow-rule for the web tier must select `app: approvals-api` only; the
+default-deny baseline (#1) keeps every other pod there closed to `web-tier`.
+
+Because the Approvals API is reachable from the web tier, network location is
+not what protects it. Each route authorizes the token (user or service scheme),
+the tenant comes from the validated claims, and a task the caller may not see is
+reported as not found. The network rules above are the first layer; those checks
+are the second.
 
 ## Verified vs. deferred
 

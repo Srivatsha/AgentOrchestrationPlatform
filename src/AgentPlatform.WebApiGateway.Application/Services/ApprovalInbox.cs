@@ -1,0 +1,82 @@
+// File: ApprovalInbox.cs
+// The concrete IApprovalInbox. The Approvals service (via IApprovalTaskService, with the caller's own
+// token) decides which tasks the caller may see; this class enriches those ids with names and, for one
+// task, the context a decision needs. Because the id list comes from the Approvals service, a task the
+// caller may not resolve never reaches the enrichment step, and a task of another tenant is not found
+// by the tenant-scoped enrichment either.
+
+using AgentPlatform.WebApiGateway.Application.Interfaces;
+using AgentPlatform.WebApiGateway.Domain.Exceptions;
+using AgentPlatform.WebApiGateway.Domain.ValueObjects;
+
+namespace AgentPlatform.WebApiGateway.Application.Services;
+
+/// <summary>Lists and reads approval tasks for the Console.</summary>
+public sealed class ApprovalInbox : IApprovalInbox
+{
+    /// <summary>The longest JSON text returned for a run's input or the preceding output.</summary>
+    public const int MaxDisplayLength = 8_000;
+
+    private const int DetailVisibilityWindow = 200;
+
+    private readonly IApprovalTaskService _approvals;
+    private readonly IApprovalTaskListReader _reader;
+    private readonly IRunTraceSource _traceSource;
+
+    /// <summary>Creates the inbox.</summary>
+    /// <param name="approvals">The Approvals service, called as the caller.</param>
+    /// <param name="reader">Enrichment over the tables this component joins.</param>
+    /// <param name="traceSource">Engine history, for the preceding node's output.</param>
+    public ApprovalInbox(IApprovalTaskService approvals, IApprovalTaskListReader reader, IRunTraceSource traceSource)
+    {
+        _approvals = approvals;
+        _reader = reader;
+        _traceSource = traceSource;
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<ApprovalTaskView>> ListAsync(TenantId tenantId, ApprovalListState state, int limit, CancellationToken cancellationToken = default)
+    {
+        var ids = await _approvals.ListVisibleTaskIdsAsync(state, limit, cancellationToken).ConfigureAwait(false);
+        return ids.Count == 0 ? Array.Empty<ApprovalTaskView>() : await _reader.GetAsync(tenantId, ids, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Ask the Approvals service for the tasks the caller may see (pending and recently closed);
+    ///    a task outside both is "not found", the same answer as another tenant's task.
+    /// 2. Enrich it, then add the run's input and the preceding node's output (shortened for display).
+    /// </remarks>
+    public async Task<ApprovalTaskDetailView> GetAsync(TenantId tenantId, Guid taskId, CancellationToken cancellationToken = default)
+    {
+        var pending = await _approvals.ListVisibleTaskIdsAsync(ApprovalListState.Pending, DetailVisibilityWindow, cancellationToken).ConfigureAwait(false);
+        var visible = pending.Contains(taskId)
+            || (await _approvals.ListVisibleTaskIdsAsync(ApprovalListState.Closed, DetailVisibilityWindow, cancellationToken).ConfigureAwait(false)).Contains(taskId);
+        if (!visible)
+        {
+            throw new ApprovalTaskNotFoundException(taskId.ToString());
+        }
+
+        var view = (await _reader.GetAsync(tenantId, new[] { taskId }, cancellationToken).ConfigureAwait(false)).FirstOrDefault()
+            ?? throw new ApprovalTaskNotFoundException(taskId.ToString());
+
+        var input = await _reader.GetRunInputAsync(view.RunId, tenantId, cancellationToken).ConfigureAwait(false);
+        var trace = await _traceSource.GetTraceAsync(new RunId(view.RunId), cancellationToken).ConfigureAwait(false);
+        var preceding = RunHistoryParser.FindPreviousOutput(trace.HistoryJson, view.NodeId);
+
+        var truncated = false;
+        return new ApprovalTaskDetailView(view, Shorten(input, ref truncated), Shorten(preceding, ref truncated), truncated);
+    }
+
+    private static string? Shorten(string? text, ref bool truncated)
+    {
+        if (text is { Length: > MaxDisplayLength })
+        {
+            truncated = true;
+            return text[..MaxDisplayLength];
+        }
+
+        return text;
+    }
+}

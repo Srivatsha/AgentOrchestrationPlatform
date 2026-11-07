@@ -121,7 +121,7 @@ public sealed class WorkflowRunServiceIntegrationTests : IAsyncLifetime
             // dev environment, Running. Either is consistent with "real, durable dispatch
             // happened"; Completed/Failed would mean something else executed it, which is not
             // possible with no orchestrator registered under this task hub/name.
-            Assert.Contains(summary.Status, new[] { RunStatus.Queued, RunStatus.Running });
+            Assert.Contains(summary.Status, new[] { RunStatus.Queued, RunStatus.Dispatched, RunStatus.Running });
         });
 
         // Verify directly against the real execution.RunHistory row, independent of the

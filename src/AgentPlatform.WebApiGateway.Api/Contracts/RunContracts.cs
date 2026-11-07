@@ -29,7 +29,22 @@ public sealed record RunSummaryHttpResponse(
     string WorkflowVersionId,
     DateTime? StartedAt,
     DateTime? CompletedAt,
-    string? OutputPayloadJson);
+    string? OutputPayloadJson,
+    Guid? WorkflowId = null,
+    string? WorkflowName = null,
+    int? WorkflowVersionNumber = null,
+    Guid? ProjectId = null,
+    string? ProjectName = null,
+    string? Trigger = null,
+    Guid? RerunOfRunId = null,
+    bool CancellationRequested = false,
+    DateTime? CancellationRequestedAt = null,
+    string? InputPayloadJson = null,
+    bool WorkflowDeleted = false);
+
+public sealed record CancelRunHttpRequest(string? Reason);
+
+public sealed record CancelRunHttpResponse(string RunId, string Status, bool CancellationRequested);
 
 /// <summary>Added 2026-10-30. Response body for <c>GET /api/v1/runs</c> -- matches the shape
 /// Console's `HttpWorkflowRunReadClient.ts` has specified since Tier 3 (`RunSummaryPageHttpResponse`),
@@ -93,4 +108,14 @@ public sealed record RunTimelineHttpResponse(
     IReadOnlyList<RunNodeStepHttpResponse> Nodes,
     RunApprovalWaitHttpResponse? Approval,
     DateTime? WaitingUntilUtc,
-    bool HistoryAvailable);
+    bool HistoryAvailable,
+    Guid? WorkflowId = null,
+    string? WorkflowName = null,
+    int? WorkflowVersionNumber = null,
+    Guid? ProjectId = null,
+    string? ProjectName = null,
+    string? Trigger = null,
+    Guid? RerunOfRunId = null,
+    bool CancellationRequested = false,
+    DateTime? CancellationRequestedAt = null,
+    string? InputPayloadJson = null);

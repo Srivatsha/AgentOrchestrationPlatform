@@ -95,9 +95,13 @@ public sealed class FakeWorkflowRunRepository : IWorkflowRunRepository
     /// <summary>The in-memory backing store, keyed by run id.</summary>
     private readonly Dictionary<Guid, WorkflowRun> _byId = new();
 
+    /// <summary>Runs right after an insert, so a test can model a cancel request landing between the insert and the dispatch claim.</summary>
+    public Action<WorkflowRun>? AfterInsert { get; set; }
+
     /// <summary>Records the inserted run in both <see cref="Inserted"/> and the backing store.</summary>
     public Task InsertAsync(WorkflowRun run, string inputPayloadJson, CancellationToken cancellationToken = default)
     {
+        AfterInsert?.Invoke(run);
         Inserted.Add((run, inputPayloadJson));
         _byId[run.RunId.Value] = run;
         return Task.CompletedTask;
@@ -135,18 +139,76 @@ public sealed class FakeWorkflowRunRepository : IWorkflowRunRepository
         _byId.Values.Where(r => r.TenantId.Value == tenantId.Value
             && r.Status is not (RunStatus.Completed or RunStatus.Failed or RunStatus.Cancelled));
 
-    /// <summary>Lists the in-memory backing store's runs for the given tenant, newest-StartedAt-first, paged by offset/pageSize. Ignores `projectId` - no test exercises this fake's project filter.</summary>
-    public Task<IReadOnlyList<WorkflowRun>> ListAsync(TenantId tenantId, int pageSize, int offset, Guid? projectId = null, CancellationToken cancellationToken = default)
-    {
-        IReadOnlyList<WorkflowRun> page = _byId.Values
-            .Where(r => r.TenantId.Value == tenantId.Value)
-            .OrderByDescending(r => r.StartedAt ?? DateTime.MaxValue)
-            .Skip(offset)
-            .Take(pageSize)
-            .ToList();
+    /// <summary>Run ids with a recorded cancellation request, with who asked and why.</summary>
+    public Dictionary<Guid, (UserId RequestedBy, string? Reason)> CancellationRequests { get; } = new();
 
-        return Task.FromResult(page);
+    /// <summary>Mirrors the real conditional UPDATE: Queued becomes Dispatched unless a cancel request exists.</summary>
+    public Task<bool> TryClaimForDispatchAsync(RunId runId, CancellationToken cancellationToken = default)
+    {
+        if (_byId.TryGetValue(runId.Value, out var run) && run.Status == RunStatus.Queued && !CancellationRequests.ContainsKey(runId.Value))
+        {
+            run.ReconcileObservedStatus(RunStatus.Dispatched, DateTime.UtcNow);
+            return Task.FromResult(true);
+        }
+
+        return Task.FromResult(false);
     }
+
+    /// <summary>Mirrors the real conditional UPDATE: a still-Queued run becomes Cancelled.</summary>
+    public Task<bool> TryCancelQueuedAsync(RunId runId, DateTime atUtc, CancellationToken cancellationToken = default)
+    {
+        if (_byId.TryGetValue(runId.Value, out var run) && run.Status == RunStatus.Queued)
+        {
+            run.ReconcileObservedStatus(RunStatus.Cancelled, atUtc);
+            return Task.FromResult(true);
+        }
+
+        return Task.FromResult(false);
+    }
+
+    /// <summary>Records a request; a repeat records nothing.</summary>
+    public Task<bool> RecordCancellationRequestAsync(RunId runId, UserId requestedBy, string? reason, CancellationToken cancellationToken = default) =>
+        Task.FromResult(CancellationRequests.TryAdd(runId.Value, (requestedBy, reason)));
+
+    /// <summary>Whether a request was recorded.</summary>
+    public Task<bool> IsCancellationRequestedAsync(RunId runId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(CancellationRequests.ContainsKey(runId.Value));
+
+    /// <summary>The input stored for a run by <see cref="InsertAsync"/>, tenant-scoped.</summary>
+    public Task<string?> GetInputPayloadAsync(RunId runId, TenantId tenantId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(Inserted.Where(i => i.Run.RunId.Value == runId.Value && i.Run.TenantId.Value == tenantId.Value).Select(i => (string?)i.InputPayloadJson).FirstOrDefault());
+}
+
+/// <summary>Fake <see cref="IRunListStore"/>: scripted rows and details.</summary>
+public sealed class FakeRunListStore : IRunListStore
+{
+    /// <summary>The rows <see cref="ListAsync"/> returns.</summary>
+    public IReadOnlyList<RunListRow> Rows { get; set; } = Array.Empty<RunListRow>();
+    /// <summary>The non-final run ids <see cref="ListNonTerminalRunIdsAsync"/> returns.</summary>
+    public IReadOnlyList<RunId> NonTerminal { get; set; } = Array.Empty<RunId>();
+    /// <summary>The details <see cref="GetDetailsAsync"/> returns.</summary>
+    public RunDetails? Details { get; set; }
+    /// <summary>The filter of the most recent list call, for assertions.</summary>
+    public RunListFilter? LastFilter { get; private set; }
+    /// <summary>The cap of the most recent stale-id call, for assertions.</summary>
+    public int? LastMax { get; private set; }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<RunListRow>> ListAsync(TenantId tenantId, RunListFilter filter, int pageSize, int offset, CancellationToken cancellationToken = default)
+    {
+        LastFilter = filter;
+        return Task.FromResult(Rows);
+    }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<RunId>> ListNonTerminalRunIdsAsync(TenantId tenantId, RunListFilter filter, int max, CancellationToken cancellationToken = default)
+    {
+        LastMax = max;
+        return Task.FromResult(NonTerminal);
+    }
+
+    /// <inheritdoc />
+    public Task<RunDetails?> GetDetailsAsync(RunId runId, TenantId tenantId, CancellationToken cancellationToken = default) => Task.FromResult(Details);
 }
 
 /// <summary>Fake <see cref="IWorkflowRunDispatcher"/> - records dispatch calls and returns a scripted status.</summary>
@@ -157,9 +219,13 @@ public sealed class FakeWorkflowRunDispatcher : IWorkflowRunDispatcher
     /// <summary>The scripted status/output pair <see cref="GetStatusAsync"/> returns - defaults to Running/null.</summary>
     public (RunStatus? Status, string? OutputPayloadJson) StatusToReturn { get; set; } = (RunStatus.Running, null);
 
+    /// <summary>Runs inside a dispatch, so a test can model a cancel request landing while the instance is being created.</summary>
+    public Action<RunId>? OnDispatch { get; set; }
+
     /// <summary>Records the dispatched run without contacting a real Durable Task Framework instance.</summary>
     public Task DispatchAsync(RunId runId, WorkflowVersionId workflowVersionId, string inputPayloadJson, CancellationToken cancellationToken = default)
     {
+        OnDispatch?.Invoke(runId);
         Dispatched.Add((runId, workflowVersionId, inputPayloadJson));
         return Task.CompletedTask;
     }
@@ -167,6 +233,22 @@ public sealed class FakeWorkflowRunDispatcher : IWorkflowRunDispatcher
     /// <summary>Returns the scripted <see cref="StatusToReturn"/> value.</summary>
     public Task<(RunStatus? Status, string? OutputPayloadJson)> GetStatusAsync(RunId runId, CancellationToken cancellationToken = default) =>
         Task.FromResult(StatusToReturn);
+
+    /// <summary>Run ids a cancel event was raised for.</summary>
+    public List<RunId> CancelRaised { get; } = new();
+    /// <summary>The value <see cref="TryRaiseCancelAsync"/> returns (false models "no orchestration instance yet").</summary>
+    public bool InstanceExists { get; set; } = true;
+
+    /// <summary>Records the raise.</summary>
+    public Task<bool> TryRaiseCancelAsync(RunId runId, CancellationToken cancellationToken = default)
+    {
+        if (InstanceExists)
+        {
+            CancelRaised.Add(runId);
+        }
+
+        return Task.FromResult(InstanceExists);
+    }
 }
 
 /// <summary>Fake <see cref="IWorkflowRunReader"/> - returns a scripted summary, or throws if configured to.</summary>
@@ -191,9 +273,15 @@ public sealed class FakeWorkflowRunReader : IWorkflowRunReader
     /// <summary>The page <see cref="ListAsync"/> returns - defaults to empty so a test that only exercises <see cref="GetAsync"/> doesn't have to configure one.</summary>
     public IReadOnlyList<RunSummary> ListResult { get; set; } = Array.Empty<RunSummary>();
 
-    /// <summary>Returns the scripted <see cref="ListResult"/>. Ignores `projectId` - no test exercises this fake's project filter.</summary>
-    public Task<IReadOnlyList<RunSummary>> ListAsync(TenantId tenantId, int pageSize, int offset, Guid? projectId = null, CancellationToken cancellationToken = default) =>
-        Task.FromResult(ListResult);
+    /// <summary>The filter of the most recent list call, for assertions.</summary>
+    public RunListFilter? LastFilter { get; private set; }
+
+    /// <summary>Returns the scripted <see cref="ListResult"/>.</summary>
+    public Task<IReadOnlyList<RunSummary>> ListAsync(TenantId tenantId, RunListFilter filter, int pageSize, int offset, CancellationToken cancellationToken = default)
+    {
+        LastFilter = filter;
+        return Task.FromResult(ListResult);
+    }
 }
 
 /// <summary>Fake <see cref="IWorkflowRunService"/> for controller-level tests.</summary>
@@ -241,20 +329,94 @@ public sealed class FakeApprovalTaskService : IApprovalTaskService
         LastCall = (taskId, decision, resolver, comment);
         return ResolveException is not null ? Task.FromException(ResolveException) : Task.CompletedTask;
     }
+
+    /// <summary>The ids <see cref="ListVisibleTaskIdsAsync"/> returns for the pending state.</summary>
+    public IReadOnlyList<Guid> PendingIds { get; set; } = Array.Empty<Guid>();
+    /// <summary>The ids <see cref="ListVisibleTaskIdsAsync"/> returns for the closed state.</summary>
+    public IReadOnlyList<Guid> ClosedIds { get; set; } = Array.Empty<Guid>();
+
+    /// <summary>Returns the scripted ids for the requested state.</summary>
+    public Task<IReadOnlyList<Guid>> ListVisibleTaskIdsAsync(ApprovalListState state, int limit, CancellationToken cancellationToken = default) =>
+        Task.FromResult(state == ApprovalListState.Pending ? PendingIds : ClosedIds);
 }
 
 /// <summary>Fake <see cref="IApprovalTaskListReader"/> for controller-level tests. Added 2026-10-30.</summary>
 public sealed class FakeApprovalTaskListReader : IApprovalTaskListReader
 {
-    /// <summary>The items this fake returns - defaults to empty so a test that doesn't care about listing doesn't have to configure one.</summary>
-    public IReadOnlyList<ApprovalTaskListItem> Items { get; set; } = Array.Empty<ApprovalTaskListItem>();
+    /// <summary>The views this fake knows; <see cref="GetAsync"/> returns those whose id was asked for, in the order asked.</summary>
+    public IReadOnlyList<ApprovalTaskView> Items { get; set; } = Array.Empty<ApprovalTaskView>();
+    /// <summary>The run input <see cref="GetRunInputAsync"/> returns.</summary>
+    public string? RunInput { get; set; }
     /// <summary>The tenant id the most recent call was made with, for assertions.</summary>
     public TenantId? LastTenantId { get; private set; }
 
-    /// <summary>Records the call and returns the scripted <see cref="Items"/>.</summary>
-    public Task<IReadOnlyList<ApprovalTaskListItem>> ListPendingAsync(TenantId tenantId)
+    /// <summary>Records the call and returns the known views for the ids asked.</summary>
+    public Task<IReadOnlyList<ApprovalTaskView>> GetAsync(TenantId tenantId, IReadOnlyList<Guid> taskIds, CancellationToken cancellationToken = default)
     {
         LastTenantId = tenantId;
-        return Task.FromResult(Items);
+        IReadOnlyList<ApprovalTaskView> found = taskIds.Select(id => Items.FirstOrDefault(i => i.TaskId == id)).Where(v => v is not null).Select(v => v!).ToList();
+        return Task.FromResult(found);
+    }
+
+    /// <summary>Returns the scripted run input.</summary>
+    public Task<string?> GetRunInputAsync(Guid runId, TenantId tenantId, CancellationToken cancellationToken = default) => Task.FromResult(RunInput);
+}
+
+/// <summary>Fake <see cref="IApprovalInbox"/> for controller-level tests.</summary>
+public sealed class FakeApprovalInbox : IApprovalInbox
+{
+    /// <summary>The views <see cref="ListAsync"/> returns.</summary>
+    public IReadOnlyList<ApprovalTaskView> Items { get; set; } = Array.Empty<ApprovalTaskView>();
+    /// <summary>The detail <see cref="GetAsync"/> returns unless <see cref="GetException"/> is set.</summary>
+    public ApprovalTaskDetailView? Detail { get; set; }
+    /// <summary>When set, reads fault with this exception.</summary>
+    public Exception? GetException { get; set; }
+    /// <summary>The state of the most recent list call, for assertions.</summary>
+    public ApprovalListState? LastState { get; private set; }
+    /// <summary>The tenant of the most recent call, for assertions.</summary>
+    public TenantId? LastTenantId { get; private set; }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<ApprovalTaskView>> ListAsync(TenantId tenantId, ApprovalListState state, int limit, CancellationToken cancellationToken = default)
+    {
+        LastTenantId = tenantId;
+        LastState = state;
+        return GetException is not null ? Task.FromException<IReadOnlyList<ApprovalTaskView>>(GetException) : Task.FromResult(Items);
+    }
+
+    /// <inheritdoc />
+    public Task<ApprovalTaskDetailView> GetAsync(TenantId tenantId, Guid taskId, CancellationToken cancellationToken = default)
+    {
+        LastTenantId = tenantId;
+        return GetException is not null ? Task.FromException<ApprovalTaskDetailView>(GetException) : Task.FromResult(Detail!);
+    }
+}
+
+/// <summary>Fake <see cref="IWorkflowRunCanceller"/> and <see cref="IWorkflowRunRerunner"/> for controller-level tests.</summary>
+public sealed class FakeRunOperations : IWorkflowRunCanceller, IWorkflowRunRerunner
+{
+    /// <summary>When set, cancel faults with this exception.</summary>
+    public Exception? CancelException { get; set; }
+    /// <summary>When set, rerun faults with this exception.</summary>
+    public Exception? RerunException { get; set; }
+    /// <summary>The id a successful rerun returns.</summary>
+    public RunId RerunResult { get; set; } = RunId.New();
+    /// <summary>The arguments of the most recent cancel, for assertions.</summary>
+    public (RunId RunId, TenantId TenantId, UserId RequestedBy, string? Reason)? LastCancel { get; private set; }
+    /// <summary>The arguments of the most recent rerun, for assertions.</summary>
+    public (RunId RunId, TenantId TenantId)? LastRerun { get; private set; }
+
+    /// <inheritdoc />
+    public Task RequestCancelAsync(RunId runId, TenantId tenantId, UserId requestedBy, string? reason, CancellationToken cancellationToken)
+    {
+        LastCancel = (runId, tenantId, requestedBy, reason);
+        return CancelException is not null ? Task.FromException(CancelException) : Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task<RunId> RerunAsync(RunId sourceRunId, TenantId tenantId, CancellationToken cancellationToken)
+    {
+        LastRerun = (sourceRunId, tenantId);
+        return RerunException is not null ? Task.FromException<RunId>(RerunException) : Task.FromResult(RerunResult);
     }
 }

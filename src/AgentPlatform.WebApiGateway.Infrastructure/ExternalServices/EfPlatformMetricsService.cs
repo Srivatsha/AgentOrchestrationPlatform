@@ -52,7 +52,7 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
     ///    EfPromotedWorkflowVersionResolver.cs/EfWorkflowRunRepository.cs already use for reading
     ///    registry.* tables from this component.
     /// 2. Count all-time run-status rows via the same execution.RunHistory -> registry.WorkflowVersions
-    ///    -> registry.WorkflowDefinitions join EfWorkflowRunRepository.ListAsync's own project filter
+    ///    -> registry.WorkflowDefinitions join SqlRunListStore's own project filter
     ///    uses, grouped by Status instead of listing rows.
     /// 3. Count assets.Assets under this project.
     /// 4. Count queues.QueueItems under this project's own queues.

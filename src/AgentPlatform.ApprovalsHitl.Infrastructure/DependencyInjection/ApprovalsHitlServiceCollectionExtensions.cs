@@ -7,6 +7,8 @@
 
 namespace AgentPlatform.ApprovalsHitl.Infrastructure.DependencyInjection;
 
+using DurableTask.Core;
+using DurableTask.SqlServer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -76,6 +78,31 @@ public static class ApprovalsHitlServiceCollectionExtensions
         services.AddSingleton<InMemoryWorkflowEventPublisher>();
         services.AddSingleton<IWorkflowEventPublisher>(sp => sp.GetRequiredService<InMemoryWorkflowEventPublisher>());
 
+        return services;
+    }
+
+    /// <summary>
+    /// Replaces the in-memory event publisher with the real Durable Task one, over the same task hub
+    /// the Agent Runner worker claims work from (<c>DurableTask:TaskHubName</c> / <c>DurableTask:SchemaName</c>).
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configuration">Supplies the connection string and task hub settings.</param>
+    /// <returns>The same collection.</returns>
+    /// <remarks>
+    /// Called only by the Api composition root (not by <see cref="AddApprovalsHitl"/>), so unit and
+    /// store-level tests that build the services without a task hub keep the in-memory publisher.
+    /// </remarks>
+    public static IServiceCollection AddApprovalsHitlDurableTaskPublisher(this IServiceCollection services, IConfiguration configuration)
+    {
+        var connectionString = configuration.GetConnectionString("ApprovalsHitl")
+            ?? @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;";
+        var taskHub = configuration["DurableTask:TaskHubName"] ?? "AgentPlatform";
+        var schema = configuration["DurableTask:SchemaName"] ?? "dt";
+
+        services.AddSingleton(_ => new SqlOrchestrationService(new SqlOrchestrationServiceSettings(connectionString, taskHub, schema)));
+        services.AddSingleton<IOrchestrationServiceClient>(sp => sp.GetRequiredService<SqlOrchestrationService>());
+        services.AddSingleton(sp => new TaskHubClient(sp.GetRequiredService<IOrchestrationServiceClient>()));
+        services.AddSingleton<IWorkflowEventPublisher, DurableTaskApprovalEventPublisher>();
         return services;
     }
 }

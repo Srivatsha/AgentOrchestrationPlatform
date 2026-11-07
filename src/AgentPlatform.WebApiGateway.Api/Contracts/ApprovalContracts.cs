@@ -1,24 +1,58 @@
 // File: ApprovalContracts.cs
-// Wire-level shape for ApprovalsController's resolve endpoint, matching component-technical-
-// specification.md §1's IApprovalClient.resolve(taskId, decision: "approved" | "rejected",
-// comment?) exactly - Console/Studio build against this literal shape.
+// Wire-level shapes for ApprovalsController (component-technical-specification.md sections 1 and 22).
+// Resolve keeps the literal shape section 1 fixes (IApprovalClient.resolve(taskId, decision:
+// "approved" | "rejected", comment?)). The list and detail shapes replace the earlier row that echoed a
+// caller-supplied assignee: every field here is read from the task, its run and the registry.
 
 namespace AgentPlatform.WebApiGateway.Api.Contracts;
 
-/// <summary>Request body for <c>POST /api/v1/approvals/{'{'}taskId{'}'}/resolve</c>.</summary>
-/// <param name="Decision">Either <c>"approved"</c> or <c>"rejected"</c>, matching §1's IApprovalClient exactly.</param>
-/// <param name="Comment">Required when <paramref name="Decision"/> is <c>"rejected"</c> - validated by <see cref="Validation.ResolveApprovalHttpRequestValidator"/>.</param>
+/// <summary>Request body for <c>POST /api/v1/approvals/{taskId}/resolve</c>. There is no resolver field: the resolver is the caller's token.</summary>
+/// <param name="Decision">Exactly "approved" or "rejected".</param>
+/// <param name="Comment">Required when rejecting.</param>
 public sealed record ResolveApprovalHttpRequest(string Decision, string? Comment);
 
-/// <summary>Added 2026-10-30. Response item for <c>GET /api/v1/approvals</c> -- matches the shape
-/// Console's `HttpApprovalClient.ts` has specified since Tier 3 (`ApprovalTaskHttpResponse`), now
-/// backed for real.</summary>
-/// <param name="TaskId">The task's identity.</param>
-/// <param name="RunId">The paused run this task belongs to.</param>
-/// <param name="Assignee">The assignee rule this task was raised against - see
-/// `IApprovalTaskListReader.cs`'s own header for why this is a rule, not a literal user id.</param>
-/// <param name="Reason">A human-readable reason, derived from the paused node's id.</param>
-/// <param name="CreatedAt">When the task was raised.</param>
-/// <param name="SlaDueAt">When this task breaches its SLA.</param>
-/// <param name="Status">"Pending" or "Resolved".</param>
-public sealed record ApprovalTaskHttpResponse(string TaskId, string RunId, string Assignee, string Reason, DateTime CreatedAt, DateTime SlaDueAt, string Status);
+/// <summary>One approval task in the inbox.</summary>
+/// <param name="TaskId">The task.</param>
+/// <param name="RunId">The run that raised it (link to <c>/runs/{runId}</c>).</param>
+/// <param name="NodeId">The approval node's id.</param>
+/// <param name="NodeName">The node's display name.</param>
+/// <param name="AssigneeKind">"role" or "user".</param>
+/// <param name="Assignee">The real assignee: the role name, or the user's display name.</param>
+/// <param name="Status">Pending, Resolved or Cancelled.</param>
+/// <param name="CreatedAt">When it was raised.</param>
+/// <param name="SlaDueAt">When it breaches its SLA.</param>
+/// <param name="SlaBreached">True when the deadline has passed and the task is still pending.</param>
+/// <param name="WorkflowId">The run's workflow.</param>
+/// <param name="WorkflowName">That workflow's name.</param>
+/// <param name="WorkflowVersionNumber">The version number the run executes.</param>
+/// <param name="ResolvedBy">Who resolved it.</param>
+/// <param name="ResolvedByName">That person's display name.</param>
+/// <param name="Decision">Approved or Rejected.</param>
+/// <param name="Comment">The resolver's comment.</param>
+/// <param name="ResolvedAt">When it was resolved, or closed by its run being cancelled.</param>
+public sealed record ApprovalTaskHttpResponse(
+    string TaskId,
+    string RunId,
+    string NodeId,
+    string NodeName,
+    string AssigneeKind,
+    string Assignee,
+    string Status,
+    DateTime CreatedAt,
+    DateTime SlaDueAt,
+    bool SlaBreached,
+    Guid? WorkflowId,
+    string? WorkflowName,
+    int? WorkflowVersionNumber,
+    Guid? ResolvedBy,
+    string? ResolvedByName,
+    string? Decision,
+    string? Comment,
+    DateTime? ResolvedAt);
+
+/// <summary>A task with the context a decision needs.</summary>
+/// <param name="Task">The task.</param>
+/// <param name="RunInputJson">The run's input payload, shortened for display.</param>
+/// <param name="PrecedingOutputJson">What the node before the approval produced, shortened for display.</param>
+/// <param name="Truncated">True when either value was shortened.</param>
+public sealed record ApprovalTaskDetailHttpResponse(ApprovalTaskHttpResponse Task, string? RunInputJson, string? PrecedingOutputJson, bool Truncated);

@@ -1,10 +1,13 @@
 // File: ApprovalsController.cs
-// The HTTP endpoint backing component-technical-specification.md §1's IApprovalClient.resolve -
-// see Application/Interfaces/IApprovalTaskService.cs's file header for why this depends on a
-// MIRROR of build-approvals-hitl's real interface, not its implementation, and
-// Infrastructure/ExternalServices/UnavailableApprovalTaskService.cs for why calling this honestly
-// reports 503 until that sibling chunk lands a real backing service. The route and contract exist
-// now, stable, for Console/Studio to build against - only the backing implementation is deferred.
+// The HTTP surface of the approval inbox (component-technical-specification.md sections 1 and 22).
+// It translates HTTP to the Gateway's own ports only: IApprovalInbox (which tasks the caller may see,
+// enriched) and IApprovalTaskService (resolve, as the caller). The resolver is the validated "sub"
+// claim and the caller's own token is forwarded to the Approvals API, which decides whether they may
+// resolve; nothing the client sends can name a different resolver.
+//
+// Status mapping for resolve: 204 resolved; 409 "someone else already handled it" (a benign race, not
+// a failure); 403 the caller is not an assignee; 404 no such task for the caller's tenant (identical
+// for another tenant's task); 503 the Approvals service could not be reached.
 
 using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.WebApiGateway.Api.Contracts;
@@ -16,80 +19,98 @@ using AgentPlatform.WebApiGateway.Domain.ValueObjects;
 using FluentValidation;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.Security.Claims;
 
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 
-/// <summary>HTTP entry point for resolving human-in-the-loop approval tasks.</summary>
+/// <summary>Lists, reads and resolves approval tasks for the calling user.</summary>
 [ApiController]
 [Route("api/v1/approvals")]
 [Authorize]
 public sealed class ApprovalsController : ControllerBase
 {
-    /// <summary>The (currently mirrored/placeholder) approval task service - see this file's own header.</summary>
     private readonly IApprovalTaskService _approvalTaskService;
-    /// <summary>Rejects a malformed <see cref="ResolveApprovalHttpRequest"/> before it reaches <see cref="_approvalTaskService"/>.</summary>
     private readonly IValidator<ResolveApprovalHttpRequest> _resolveValidator;
-    /// <summary>Added 2026-10-30, for <see cref="ListPending"/> only - see IApprovalTaskListReader.cs's own header.</summary>
-    private readonly IApprovalTaskListReader _listReader;
+    private readonly IApprovalInbox _inbox;
 
-    /// <summary>Creates the controller over the (currently mirrored/placeholder) approval task service and its request validator.</summary>
-    /// <param name="approvalTaskService">See this file's own header for the mirror/placeholder status of this dependency.</param>
-    /// <param name="resolveValidator">Rejects a malformed <see cref="ResolveApprovalHttpRequest"/> before it reaches <paramref name="approvalTaskService"/>.</param>
-    /// <param name="listReader">Read-only listing, used only by <see cref="ListPending"/>.</param>
-    public ApprovalsController(IApprovalTaskService approvalTaskService, IValidator<ResolveApprovalHttpRequest> resolveValidator, IApprovalTaskListReader listReader)
+    /// <summary>Creates the controller.</summary>
+    /// <param name="approvalTaskService">Resolves tasks through the Approvals service, as the caller.</param>
+    /// <param name="resolveValidator">Rejects a malformed resolve request before it reaches the service.</param>
+    /// <param name="inbox">Lists and reads the tasks the caller may see.</param>
+    public ApprovalsController(IApprovalTaskService approvalTaskService, IValidator<ResolveApprovalHttpRequest> resolveValidator, IApprovalInbox inbox)
     {
         _approvalTaskService = approvalTaskService;
         _resolveValidator = resolveValidator;
-        _listReader = listReader;
+        _inbox = inbox;
     }
 
-    /// <summary>
-    /// Added 2026-10-30: lists Pending approval tasks for the ambient tenant. The
-    /// <paramref name="assignee"/> query parameter is accepted (matching §1's
-    /// `listPendingTasks(assignee)` contract) but not yet filtered on - see
-    /// `IApprovalTaskListReader.cs`'s own header for why AssigneeRule cannot yet be resolved
-    /// against a literal user id.
-    /// </summary>
+    /// <summary>Lists approval tasks the caller may see.</summary>
+    /// <param name="state"><c>pending</c> (default) or <c>resolved</c> (tasks already closed: decided, or cancelled with their run).</param>
+    /// <param name="limit">Most rows for the resolved list, 1 to 200 (default 50).</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>200 with the tasks; 400 for an unknown state; 503 when the Approvals service is unreachable.</returns>
     [HttpGet]
-    [Authorize(Policy = AuthorizationPolicyNames.CanReadRun)]
-    public async Task<IActionResult> ListPending([FromQuery] string? assignee)
+    [Authorize(Policy = AuthorizationPolicyNames.CanResolveApproval)]
+    public async Task<IActionResult> List([FromQuery] string? state, [FromQuery] int limit = 50, CancellationToken cancellationToken = default)
     {
-        var tenantId = ResolveTenantId();
-        var tasks = await _listReader.ListPendingAsync(tenantId).ConfigureAwait(false);
+        ApprovalListState listState;
+        switch (state?.ToLowerInvariant())
+        {
+            case null:
+            case "":
+            case "pending":
+                listState = ApprovalListState.Pending;
+                break;
+            case "resolved":
+            case "closed":
+                listState = ApprovalListState.Closed;
+                break;
+            default:
+                return Problem(statusCode: StatusCodes.Status400BadRequest, title: "The state filter must be 'pending' or 'resolved'.");
+        }
 
-        return Ok(tasks.Select(t => new ApprovalTaskHttpResponse(
-            t.TaskId,
-            t.RunId,
-            assignee ?? t.AssigneeRule,
-            $"Approval required at node '{t.NodeId}'",
-            t.CreatedAt,
-            t.SlaDeadline,
-            t.Status)));
+        try
+        {
+            var tasks = await _inbox.ListAsync(ResolveTenantId(), listState, Math.Clamp(limit, 1, 200), cancellationToken).ConfigureAwait(false);
+            return Ok(tasks.Select(ToResponse).ToList());
+        }
+        catch (ApprovalsServiceUnavailableException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: ex.Message);
+        }
     }
 
-    /// <summary>Resolves the calling tenant from the ambient, claims-populated Multi-Tenancy accessor.</summary>
-    private TenantId ResolveTenantId() =>
-        new(HttpContext.RequestServices
-            .GetRequiredService<AgentPlatform.MultiTenancy.Application.Interfaces.ITenantContextAccessor>()
-            .Current.Value);
+    /// <summary>Reads one task with its decision context: workflow, node, the run's input and the preceding node's output.</summary>
+    /// <param name="taskId">The task.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>200 with the detail; 404 when the task does not exist for this caller (identical for another tenant's task).</returns>
+    [HttpGet("{taskId}")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanResolveApproval)]
+    public async Task<IActionResult> Get(string taskId, CancellationToken cancellationToken)
+    {
+        if (!ApprovalTaskId.TryParse(taskId, out var parsedTaskId))
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: $"Approval task '{taskId}' was not found.");
+        }
 
-    /// <summary>
-    /// Resolves a pending approval task.
-    /// </summary>
-    /// <param name="taskId">The task to resolve.</param>
-    /// <param name="request">The decision and optional comment. Validated by <c>ResolveApprovalHttpRequestValidator</c>.</param>
-    /// <returns>204 on success, 409 if already resolved, 503 if the Approvals service is not yet integrated.</returns>
-    /// <remarks>
-    /// Steps:
-    /// 1. Resolve the calling user's id server-side from the validated "sub" claim - never from
-    ///    the request body.
-    /// 2. Map the wire-level decision string ("approved"/"rejected") into ApprovalDecision.
-    /// 3. Call IApprovalTaskService.ResolveAsync; map TaskAlreadyResolvedException to 409 per
-    ///    §1's own doc comment ("surface 'already handled' rather than a generic error - this is
-    ///    an expected race, not a failure"); map ApprovalsServiceNotYetIntegratedException to 503
-    ///    with its own explicit, honest message.
-    /// </remarks>
+        try
+        {
+            var detail = await _inbox.GetAsync(ResolveTenantId(), parsedTaskId.Value, cancellationToken).ConfigureAwait(false);
+            return Ok(new ApprovalTaskDetailHttpResponse(ToResponse(detail.Task), detail.RunInputJson, detail.PrecedingOutputJson, detail.Truncated));
+        }
+        catch (ApprovalTaskNotFoundException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
+        }
+        catch (ApprovalsServiceUnavailableException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: ex.Message);
+        }
+    }
+
+    /// <summary>Resolves a pending task as the caller.</summary>
+    /// <param name="taskId">The task.</param>
+    /// <param name="request">The decision ("approved" or "rejected") and an optional comment (required when rejecting).</param>
+    /// <returns>204 resolved; 400 invalid body; 403 not an assignee; 404 no such task; 409 already handled; 503 Approvals service unreachable.</returns>
     [HttpPost("{taskId}/resolve")]
     [Authorize(Policy = AuthorizationPolicyNames.CanResolveApproval)]
     [ServiceFilter(typeof(IdempotencyKeyActionFilter))]
@@ -123,20 +144,48 @@ public sealed class ApprovalsController : ControllerBase
         {
             return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
         }
-        catch (ApprovalsServiceNotYetIntegratedException ex)
+        catch (ApprovalNotPermittedException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status403Forbidden, title: ex.Message);
+        }
+        catch (ApprovalTaskNotFoundException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
+        }
+        catch (ApprovalsServiceUnavailableException ex)
         {
             return Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: ex.Message);
         }
     }
 
-    /// <summary>Resolves the calling user from the validated "sub" claim.</summary>
-    /// <returns>The authenticated caller's <see cref="UserId"/>.</returns>
-    /// <exception cref="InvalidOperationException">Thrown if the "sub" claim is missing or malformed
-    /// on an otherwise-authenticated request - a configuration/token-issuance defect, not a normal
-    /// caller error, since [Authorize] already guarantees an authenticated principal reached here.</exception>
+    private static ApprovalTaskHttpResponse ToResponse(ApprovalTaskView t) => new(
+        t.TaskId.ToString(),
+        t.RunId.ToString(),
+        t.NodeId,
+        t.NodeName,
+        t.AssigneeKind,
+        t.Assignee,
+        t.Status,
+        t.CreatedAt,
+        t.SlaDeadline,
+        t.Status == "Pending" && t.SlaDeadline < DateTime.UtcNow,
+        t.WorkflowId,
+        t.WorkflowName,
+        t.WorkflowVersionNumber,
+        t.ResolvedBy,
+        t.ResolvedByName,
+        t.Decision,
+        t.Comment,
+        t.ResolvedAt);
+
+    private TenantId ResolveTenantId() =>
+        new(HttpContext.RequestServices
+            .GetRequiredService<AgentPlatform.MultiTenancy.Application.Interfaces.ITenantContextAccessor>()
+            .Current.Value);
+
     private UserId ResolveUserId()
     {
-        var subClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        var subClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
         return UserId.TryParse(subClaim, out var userId)
             ? userId
             : throw new InvalidOperationException("Authenticated request has no valid 'sub' claim.");

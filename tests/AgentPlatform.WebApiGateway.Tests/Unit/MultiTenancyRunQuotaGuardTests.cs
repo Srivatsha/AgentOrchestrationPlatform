@@ -51,7 +51,7 @@ public sealed class MultiTenancyRunQuotaGuardTests
         await repository.InsertAsync(new WorkflowRun(RunId.New(), tenant, new WorkflowVersionId(Guid.NewGuid()), triggerId: null), "{}");
 
         var dispatcher = new FakeWorkflowRunDispatcher { StatusToReturn = (engineStatus, null) };
-        var reader = new DtfReconcilingWorkflowRunReader(repository, dispatcher, NullLogger<DtfReconcilingWorkflowRunReader>.Instance);
+        var reader = new DtfReconcilingWorkflowRunReader(repository, dispatcher, new FakeRunListStore(), NullLogger<DtfReconcilingWorkflowRunReader>.Instance);
         var guard = new MultiTenancyRunQuotaGuard(repository, new FixedQuotaService(1), reader, new RunReconcileThrottle(TimeProvider.System), NullLogger<MultiTenancyRunQuotaGuard>.Instance);
 
         return (guard, repository, tenant);
@@ -99,7 +99,7 @@ public sealed class MultiTenancyRunQuotaGuardTests
         }
 
         /// <inheritdoc />
-        public Task<IReadOnlyList<AgentPlatform.WebApiGateway.Application.Dtos.RunSummary>> ListAsync(TenantId tenantId, int pageSize, int offset, Guid? projectId = null, CancellationToken cancellationToken = default) =>
+        public Task<IReadOnlyList<AgentPlatform.WebApiGateway.Application.Dtos.RunSummary>> ListAsync(TenantId tenantId, AgentPlatform.WebApiGateway.Application.Dtos.RunListFilter filter, int pageSize, int offset, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
     }
 

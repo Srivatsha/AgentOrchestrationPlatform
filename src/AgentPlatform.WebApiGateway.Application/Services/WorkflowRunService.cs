@@ -89,7 +89,7 @@ public sealed class WorkflowRunService : IWorkflowRunService
             .ConfigureAwait(false);
 
         var runId = RunId.New();
-        var run = new WorkflowRun(runId, tenantId, workflowVersionId, triggerId: null);
+        var run = new WorkflowRun(runId, tenantId, workflowVersionId, triggerId: null, request.RerunOfRunId);
 
         await _quotaGuard.ReconcileIfAtCapacityAsync(tenantId).ConfigureAwait(false);
 
@@ -103,9 +103,26 @@ public sealed class WorkflowRunService : IWorkflowRunService
             "Starting run {RunId} for tenant {TenantId}, workflow version {WorkflowVersionId}.",
             runId, tenantId, workflowVersionId);
 
+        // Cancellation race (section 22): the claim is one conditional UPDATE (Queued -> Dispatched,
+        // unless a cancel request exists). If a canceller got there first the run is already
+        // Cancelled and nothing is dispatched.
+        if (!await _repository.TryClaimForDispatchAsync(runId).ConfigureAwait(false))
+        {
+            _logger.LogInformation("Run {RunId} was cancelled before it was dispatched; not handing it to the task hub.", runId);
+            return runId;
+        }
+
         await _dispatcher
             .DispatchAsync(runId, workflowVersionId, request.InputPayloadJson)
             .ConfigureAwait(false);
+
+        // A canceller that saw the claim but no orchestration instance yet (we had not finished
+        // creating it) relies on this re-check: the instance now exists, so deliver the signal.
+        if (await _repository.IsCancellationRequestedAsync(runId).ConfigureAwait(false))
+        {
+            _logger.LogInformation("Run {RunId} had a cancellation requested while it was being dispatched; signalling it now.", runId);
+            await _dispatcher.TryRaiseCancelAsync(runId).ConfigureAwait(false);
+        }
 
         return runId;
     }

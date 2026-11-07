@@ -83,12 +83,13 @@ public sealed class WorkflowRunEntityTests
         var completedAt = DateTime.UtcNow;
         run.ReconcileObservedStatus(RunStatus.Completed, completedAt);
 
-        // A later reconcile call observing the same terminal status is a no-op (same status),
-        // but even a hypothetical re-observation at a different terminal status must not move
-        // CompletedAt once set - Failed here stands in for a scripted-dispatcher edge case.
+        // Section 22 (C2) terminal guard: once a run is terminal, no later observation - not even a
+        // different terminal status, which stands in here for a scripted-dispatcher edge case - may
+        // change its status or move CompletedAt.
         var changed = run.ReconcileObservedStatus(RunStatus.Failed, completedAt.AddMinutes(10));
 
-        Assert.True(changed);
+        Assert.False(changed);
+        Assert.Equal(RunStatus.Completed, run.Status);
         Assert.Equal(completedAt, run.CompletedAt);
     }
 

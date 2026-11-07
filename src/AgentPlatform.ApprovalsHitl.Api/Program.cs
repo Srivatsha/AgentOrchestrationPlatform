@@ -5,6 +5,7 @@
 // component's own services, and the endpoint group. No business logic belongs here.
 
 using AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection;
+using AgentPlatform.ApprovalsHitl.Api.Auth;
 using AgentPlatform.ApprovalsHitl.Api.Endpoints;
 using AgentPlatform.ApprovalsHitl.Infrastructure.DependencyInjection;
 using NLog.Web;
@@ -22,9 +23,21 @@ var tenancyConnectionString = builder.Configuration.GetConnectionString("Tenancy
 builder.Services.AddMultiTenancy(tenancyConnectionString);
 builder.Services.AddApprovalsHitl(builder.Configuration);
 
+// Two strictly separate token families (user tokens from the Gateway, service tokens from the
+// Runner) - see Auth/ApprovalsAuthentication.cs. Fails startup if either key is missing.
+builder.Services.AddApprovalsAuthentication(builder.Configuration);
+
+// Resolving a task must wake the paused run, which lives in another process: use the real
+// Durable Task publisher, not AddApprovalsHitl's in-memory default.
+builder.Services.AddApprovalsHitlDurableTaskPublisher(builder.Configuration);
+
 var app = builder.Build();
 
+// Authentication first (it sets the principal the tenant claim is read from), then tenant
+// resolution (401 when no tenant can be attributed), then authorization (named policies per route).
+app.UseAuthentication();
 app.UseTenantResolution();
+app.UseAuthorization();
 
 app.MapApprovalTaskEndpoints();
 

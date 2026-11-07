@@ -147,4 +147,47 @@ public sealed class WorkflowRunServiceTests
 
         Assert.Equal(reader.ResultSummary, result);
     }
+
+    /// <summary>
+    /// The cancel/dispatch race, first half: a cancel request recorded after the run row exists but before
+    /// dispatch claims it stops the dispatch - nothing is handed to the task hub.
+    /// </summary>
+    [Fact]
+    public async Task StartRunAsync_CancelRequestedBeforeTheClaim_DoesNotDispatch()
+    {
+        var (service, _, _, repository, dispatcher, _) = Build();
+        repository.AfterInsert = run => repository.CancellationRequests[run.RunId.Value] = (new UserId(Guid.NewGuid()), "too late to start");
+
+        await service.StartRunAsync(new StartRunRequest(new WorkflowId(Guid.NewGuid()), "{}"), new TenantId(Guid.NewGuid()));
+
+        Assert.Empty(dispatcher.Dispatched);
+    }
+
+    /// <summary>
+    /// The race, second half: a cancel request that arrives while the instance is being created (so the
+    /// canceller found no instance to signal) is delivered by the starter's post-dispatch re-check.
+    /// </summary>
+    [Fact]
+    public async Task StartRunAsync_CancelRequestedDuringDispatch_SignalsTheNewInstance()
+    {
+        var (service, _, _, repository, dispatcher, _) = Build();
+        dispatcher.OnDispatch = runId => repository.CancellationRequests[runId.Value] = (new UserId(Guid.NewGuid()), null);
+
+        var runId = await service.StartRunAsync(new StartRunRequest(new WorkflowId(Guid.NewGuid()), "{}"), new TenantId(Guid.NewGuid()));
+
+        Assert.Single(dispatcher.Dispatched);
+        Assert.Equal(new[] { runId }, dispatcher.CancelRaised);
+    }
+
+    /// <summary>Run again: the request's source run id is stored on the new run row.</summary>
+    [Fact]
+    public async Task StartRunAsync_WithASourceRun_LinksTheNewRunToIt()
+    {
+        var (service, _, _, repository, _, _) = Build();
+        var source = Guid.NewGuid();
+
+        await service.StartRunAsync(new StartRunRequest(new WorkflowId(Guid.NewGuid()), "{}", source), new TenantId(Guid.NewGuid()));
+
+        Assert.Equal(source, repository.Inserted.Single().Run.RerunOfRunId);
+    }
 }

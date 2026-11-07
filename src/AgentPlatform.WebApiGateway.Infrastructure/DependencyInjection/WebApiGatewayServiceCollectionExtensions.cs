@@ -6,6 +6,7 @@
 // every port this component defines to its concrete implementation - Program.cs stays a short,
 // declarative list of calls.
 
+using Polly;
 using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.AgentToolkit.Infrastructure.Persistence;
 using AgentPlatform.AssetsService.Infrastructure.DependencyInjection;
@@ -73,8 +74,8 @@ public static class WebApiGatewayServiceCollectionExtensions
     ///    IChatSessionStore, IPromotedWorkflowVersionResolver, IRunQuotaGuard,
     ///    IWorkflowRunDispatcher, IWorkflowRunReader, IWorkflowRunService, and the EnvironmentName
     ///    singleton WorkflowRunService resolves the served environment from.
-    /// 6. Register the honest placeholder IApprovalTaskService (see
-    ///    UnavailableApprovalTaskService.cs's file header) until build-approvals-hitl lands a real one.
+    /// 6. Register the run-operations ports (AddRunOperations): the real Approvals client and inbox,
+    ///    cancel and run-again, and the run list store.
     /// 7. Register the two real-dependency health checks (DatabaseHealthCheck,
     ///    RegistryReachabilityHealthCheck) here, not in Program.cs, so the latter can reuse the
     ///    already-validated connectionString directly instead of re-deriving it.
@@ -139,8 +140,7 @@ public static class WebApiGatewayServiceCollectionExtensions
         // Registry's connection string (same physical database, reused exactly like
         // EfPromotedWorkflowVersionResolver below) for ListAsync's optional project filter - a
         // factory registration rather than the parameterless AddScoped<T, TImpl>() this used before.
-        services.AddScoped<IWorkflowRunRepository>(sp => new EfWorkflowRunRepository(
-            sp.GetRequiredService<WebApiGatewayDbContext>(), connectionString));
+        services.AddScoped<IWorkflowRunRepository, EfWorkflowRunRepository>();
         services.AddScoped<IIdempotencyStore, EfIdempotencyStore>();
 
         // Added 2026-11-01 (Workflow Studio chat session persistence): registered right next to
@@ -191,7 +191,8 @@ public static class WebApiGatewayServiceCollectionExtensions
         services.AddSingleton(typeof(EnvironmentName), servedEnvironment);
 
         services.AddScoped<IWorkflowRunService, WorkflowRunService>();
-        services.AddScoped<IApprovalTaskService, UnavailableApprovalTaskService>();
+        // Section 22 (run operations): approvals client and inbox, cancel and run-again, the run list store.
+        services.AddRunOperations(configuration, connectionString);
 
         // Step 8 - see this method's own remarks for why the full AddAgentToolkit() is not used.
         services.AddDbContext<AgentToolkitDbContext>(options => options.UseSqlServer(connectionString));
@@ -280,6 +281,41 @@ public static class WebApiGatewayServiceCollectionExtensions
         services.AddHealthChecks()
             .AddCheck<DatabaseHealthCheck>("database")
             .AddTypeActivatedCheck<RegistryReachabilityHealthCheck>("registry-reachability", HealthStatus.Unhealthy, tags: Array.Empty<string>(), args: new object[] { connectionString });
+
+        return services;
+    }
+
+    /// <summary>
+    /// Registers everything section 22 (run operations) adds to the Gateway, in one place so a merge with other
+    /// work on this file stays small: the real Approvals client, the approval inbox, cancel and run-again, and
+    /// the run list store.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configuration">Supplies <c>Approvals:BaseAddress</c>.</param>
+    /// <param name="connectionString">The platform database connection string the list store reads.</param>
+    /// <returns>The same collection.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. The run list store (joins run rows to workflow, project and trigger names; filters).
+    /// 2. The Approvals client: it forwards the CALLER's bearer token (ICallerBearerToken, supplied by the Api
+    ///    layer) to the Approvals API, under a hard timeout and a circuit breaker so a degraded Approvals API
+    ///    cannot pile up blocked requests here. No retry: ResolveAsync is a write.
+    /// 3. The inbox that enriches the tasks the Approvals service says the caller may see.
+    /// 4. Cancel and run-again: one class implements both seams; the Gateway depends only on the interfaces.
+    /// </remarks>
+    public static IServiceCollection AddRunOperations(this IServiceCollection services, IConfiguration configuration, string connectionString)
+    {
+        services.AddScoped<IRunListStore>(_ => new SqlRunListStore(connectionString));
+
+        var approvalsBaseAddress = configuration["Approvals:BaseAddress"] ?? "http://localhost:5299";
+        services.AddHttpClient<IApprovalTaskService, HttpApprovalTaskService>(client => client.BaseAddress = new Uri(approvalsBaseAddress))
+            .AddPolicyHandler(Polly.Policy.TimeoutAsync<HttpResponseMessage>(TimeSpan.FromSeconds(10)))
+            .AddTransientHttpErrorPolicy(b => b.CircuitBreakerAsync(5, TimeSpan.FromSeconds(30)));
+        services.AddScoped<IApprovalInbox, ApprovalInbox>();
+
+        services.AddScoped<WorkflowRunCanceller>();
+        services.AddScoped<IWorkflowRunCanceller>(sp => sp.GetRequiredService<WorkflowRunCanceller>());
+        services.AddScoped<IWorkflowRunRerunner>(sp => sp.GetRequiredService<WorkflowRunCanceller>());
 
         return services;
     }

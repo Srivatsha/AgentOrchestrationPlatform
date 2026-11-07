@@ -109,6 +109,7 @@ builder.Services
 builder.Services.AddAuthorizationBuilder()
     .AddPolicy(AuthorizationPolicyNames.CanStartRun, p => p.RequireClaim("role", PlatformRoles.Operator, PlatformRoles.Admin))
     .AddPolicy(AuthorizationPolicyNames.CanReadRun, p => p.RequireClaim("role", PlatformRoles.Operator, PlatformRoles.Viewer, PlatformRoles.Approver, PlatformRoles.Admin))
+    .AddPolicy(AuthorizationPolicyNames.CanCancelRun, p => p.RequireClaim("role", PlatformRoles.Operator, PlatformRoles.Admin))
     .AddPolicy(AuthorizationPolicyNames.CanResolveApproval, p => p.RequireClaim("role", PlatformRoles.Approver, PlatformRoles.Admin))
     .AddPolicy(AuthorizationPolicyNames.CanReadConnectorCatalog, p => p.RequireClaim("role", PlatformRoles.Operator, PlatformRoles.Viewer, PlatformRoles.Approver, PlatformRoles.Admin));
 
@@ -128,16 +129,30 @@ builder.Services.AddAuthorizationBuilder()
 // rather than an actual connectivity problem. Still an explicit, enumerated allowlist - just one
 // that actually covers the real range this dev setup can land on.
 const string BrowserClientsCorsPolicy = "BrowserClients";
+
+// Cors:AdditionalOrigins lets a developer (or a deployment) add a named Console origin without a code
+// change - for example the isolated run-operations stack serves the Console on :6174. Still an
+// explicit, enumerated allowlist: entries must be absolute http(s) origins, never a wildcard.
+var additionalOrigins = (builder.Configuration.GetSection("Cors:AdditionalOrigins").Get<string[]>() ?? Array.Empty<string>())
+    .Where(o => Uri.TryCreate(o, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps) && o != "*")
+    .ToArray();
 builder.Services.AddCors(options =>
 {
     options.AddPolicy(BrowserClientsCorsPolicy, policy => policy
         .WithOrigins(
-            "http://localhost:4173",
-            "http://localhost:5173", "http://localhost:5174", "http://localhost:5175", "http://localhost:5176",
-            "http://localhost:5177", "http://localhost:5178", "http://localhost:5179", "http://localhost:5180")
+            new[]
+            {
+                "http://localhost:4173",
+                "http://localhost:5173", "http://localhost:5174", "http://localhost:5175", "http://localhost:5176",
+                "http://localhost:5177", "http://localhost:5178", "http://localhost:5179", "http://localhost:5180",
+            }.Concat(additionalOrigins).ToArray())
         .AllowAnyHeader()
         .AllowAnyMethod());
 });
+
+// The Approvals client forwards the caller's own bearer token (section 22).
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.ICallerBearerToken, HttpContextCallerBearerToken>();
 
 // --- Input validation (OWASP A03/§3 Security checklist).
 builder.Services.AddScoped<IValidator<StartRunHttpRequest>, StartRunHttpRequestValidator>();

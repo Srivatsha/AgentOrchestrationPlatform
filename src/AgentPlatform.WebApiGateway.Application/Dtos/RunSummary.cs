@@ -24,4 +24,46 @@ public sealed record RunSummary(
     WorkflowVersionId WorkflowVersionId,
     DateTime? StartedAt,
     DateTime? CompletedAt,
-    string? OutputPayloadJson);
+    string? OutputPayloadJson,
+    RunDetails? Details = null);
+
+/// <summary>
+/// What a run row says about itself beyond its status: which workflow it ran, where it came from,
+/// and whether someone has asked for it to be cancelled. Populated on a single-run read, and on
+/// each list row.
+/// </summary>
+/// <param name="WorkflowId">The workflow the run's version belongs to.</param>
+/// <param name="WorkflowName">That workflow's name.</param>
+/// <param name="WorkflowVersionNumber">The version's number within the workflow.</param>
+/// <param name="ProjectId">The workflow's project, when it has one.</param>
+/// <param name="ProjectName">That project's name.</param>
+/// <param name="TriggerType">How the run started: Manual, Cron, Webhook, or whatever trigger type fired it.</param>
+/// <param name="RerunOfRunId">The run this one repeats, or null.</param>
+/// <param name="CancellationRequested">True when a cancellation request is recorded. This is a fact about a Running or Paused run, not a ninth status.</param>
+/// <param name="CancellationRequestedAt">When the request was recorded.</param>
+/// <param name="InputPayloadJson">The run's input (single-run read only; null on list rows).</param>
+public sealed record RunDetails(
+    Guid? WorkflowId,
+    string? WorkflowName,
+    int? WorkflowVersionNumber,
+    Guid? ProjectId,
+    string? ProjectName,
+    string TriggerType,
+    Guid? RerunOfRunId,
+    bool CancellationRequested,
+    DateTime? CancellationRequestedAt,
+    string? InputPayloadJson = null,
+    bool WorkflowDeleted = false);
+
+/// <summary>Filters for the run list. Every filter is applied server-side, in the query.</summary>
+/// <param name="ProjectId">Only runs of workflows in this project.</param>
+/// <param name="Status">Only runs currently in this status.</param>
+/// <param name="WorkflowId">Only runs of this workflow.</param>
+/// <param name="FromUtc">Only runs started at or after this instant (a run not yet started counts as started now).</param>
+/// <param name="ToUtc">Only runs started before this instant.</param>
+public sealed record RunListFilter(
+    Guid? ProjectId = null,
+    Domain.Enums.RunStatus? Status = null,
+    Guid? WorkflowId = null,
+    DateTime? FromUtc = null,
+    DateTime? ToUtc = null);

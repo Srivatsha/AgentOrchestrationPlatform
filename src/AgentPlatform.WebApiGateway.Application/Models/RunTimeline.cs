@@ -5,6 +5,8 @@
 // waiting on a person) the hitl.ApprovalTasks row. Nothing is inferred or invented; a node the
 // history has not recorded an execution for simply has no entry.
 
+using AgentPlatform.WebApiGateway.Application.Dtos;
+
 namespace AgentPlatform.WebApiGateway.Application.Models;
 
 /// <summary>Per-node execution state, as visible in the run's history.</summary>
@@ -58,7 +60,7 @@ public sealed record RunApprovalWait(string ApprovalTaskId, string NodeId, strin
 /// <summary>What the history parser extracts, before run-level status is layered on.</summary>
 /// <param name="Nodes">Node executions in the order they started.</param>
 /// <param name="WaitingUntilUtc">If the run is sleeping on a durable timer (a wait node), when it wakes.</param>
-public sealed record ParsedRunHistory(IReadOnlyList<RunNodeStep> Nodes, DateTime? WaitingUntilUtc);
+public sealed record ParsedRunHistory(IReadOnlyList<RunNodeStep> Nodes, DateTime? WaitingUntilUtc, bool AwaitingApproval = false, bool InRetryBackoff = false);
 
 /// <summary>The full timeline for one run.</summary>
 /// <param name="RunId">The run.</param>
@@ -85,4 +87,5 @@ public sealed record RunTimeline(
     IReadOnlyList<RunNodeStep> Nodes,
     RunApprovalWait? Approval,
     DateTime? WaitingUntilUtc,
-    bool HistoryAvailable);
+    bool HistoryAvailable,
+    RunDetails? Details = null);

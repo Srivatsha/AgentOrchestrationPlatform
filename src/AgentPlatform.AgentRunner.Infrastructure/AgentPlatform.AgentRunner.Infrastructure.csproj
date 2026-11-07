@@ -49,6 +49,7 @@
          file's own header. Same package/version this solution's own precedent
          (PollyCircuitBreakerGate.cs, AgentPlatform.LlmGateway.Infrastructure) already uses. -->
     <PackageReference Include="Polly.Core" Version="8.4.2" />
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="7.1.2" />
     <!--
       A06 dependency audit: this project transitively resolves the same vulnerable
       System.Text.Json 6.0.9 (GHSA-8g4q-xg66-9fp4, High) every other Tier 2 Infrastructure project

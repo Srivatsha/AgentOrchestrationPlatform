@@ -69,7 +69,8 @@ public sealed class RunTimelineService : IRunTimelineService
             WithInlineSteps(parsed.Nodes, run.OutputPayloadJson),
             approval,
             terminal ? null : parsed.WaitingUntilUtc,
-            HistoryAvailable: trace.HistoryJson is not null);
+            HistoryAvailable: trace.HistoryJson is not null,
+            Details: run.Details);
     }
 
     /// <summary>Merges the steps only the run's output reports into the activity steps, in time order. A stable sort keeps same-instant steps in recorded order.</summary>
@@ -85,7 +86,7 @@ public sealed class RunTimelineService : IRunTimelineService
         switch (run.Status)
         {
             case RunStatus.Cancelled:
-                return ("Cancelled", null, null);
+                return DeriveCancelledOutcome(run.OutputPayloadJson);
             case RunStatus.Failed:
                 return ("Failed", Truncate(FirstLine(trace.FailureOutput)) ?? "The run failed in the execution engine; no detail was recorded.", null);
             case RunStatus.Completed:
@@ -112,6 +113,38 @@ public sealed class RunTimelineService : IRunTimelineService
                 return (null, null, null);
             default:
                 return (null, null, null);
+        }
+    }
+
+    /// <summary>
+    /// Describes a Cancelled run. A run the Runner ended carries a reason in its output
+    /// (CancellationRequested, or ApprovalRejected for a run whose rejection ended it - section 22,
+    /// C3); a run cancelled while still Queued has no output at all.
+    /// </summary>
+    private static (string? Outcome, string? Summary, string? FinalNodeId) DeriveCancelledOutcome(string? outputPayloadJson)
+    {
+        if (string.IsNullOrWhiteSpace(outputPayloadJson))
+        {
+            return ("Cancelled", "The run was cancelled before it started.", null);
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(outputPayloadJson);
+            var root = doc.RootElement;
+            var reason = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("CancelReason", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null;
+            var final = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("FinalNodeId", out var f) && f.ValueKind == JsonValueKind.String ? f.GetString() : null;
+            var summary = reason switch
+            {
+                "ApprovalRejected" => "An approval was rejected, so the run was ended.",
+                "CancellationRequested" => "The run was cancelled on request.",
+                _ => null,
+            };
+            return ("Cancelled", summary, final);
+        }
+        catch (JsonException)
+        {
+            return ("Cancelled", null, null);
         }
     }
 

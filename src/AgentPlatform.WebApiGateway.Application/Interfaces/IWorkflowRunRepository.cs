@@ -66,20 +66,42 @@ public interface IWorkflowRunRepository
     Task<IReadOnlyList<RunId>> ListActiveRunIdsAsync(TenantId tenantId, int limit, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Added 2026-10-30: lists a tenant's runs, newest-first, for the Console's run-list view.
-    /// Not part of component-technical-specification.md §3's original scope (that chunk's own
-    /// Depends-on line explicitly authorized Console to start against a stub for this exact gap);
-    /// added once the Console's actual run-list page needed real data instead of MSW mocks.
+    /// Atomically moves a Queued run to Dispatched, unless a cancellation request already exists
+    /// for it. The one statement that arbitrates the race between a starter about to dispatch and a
+    /// canceller (exactly one of them wins the Queued row).
     /// </summary>
-    /// <param name="tenantId">The tenant to list runs for.</param>
-    /// <param name="pageSize">Maximum rows to return.</param>
-    /// <param name="offset">Rows to skip - a simple offset cursor, adequate for this list's scale and not worth a keyset-pagination scheme.</param>
-    /// <param name="projectId">Added 2026-10-30 (flat project scoping): when given, narrows the
-    /// list to runs of workflows belonging to this project (resolved via
-    /// registry.WorkflowVersions/WorkflowDefinitions); when null, unfiltered, exactly the prior
-    /// behavior.</param>
-    /// <param name="cancellationToken">Propagates cancellation of the underlying read.</param>
-    /// <returns>Up to <paramref name="pageSize"/> runs, ordered by StartedAt descending (a run that
-    /// has not yet started sorts first, as the most immediately relevant to an operator).</returns>
-    Task<IReadOnlyList<WorkflowRun>> ListAsync(TenantId tenantId, int pageSize, int offset, Guid? projectId = null, CancellationToken cancellationToken = default);
+    /// <param name="runId">The run about to be handed to the task hub.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns><see langword="true"/> when the caller may dispatch; <see langword="false"/> when the run was cancelled first.</returns>
+    Task<bool> TryClaimForDispatchAsync(RunId runId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Atomically moves a still-Queued run to Cancelled (it has no orchestration instance to signal).
+    /// </summary>
+    /// <param name="runId">The run.</param>
+    /// <param name="atUtc">Recorded as CompletedAt.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns><see langword="true"/> when this call cancelled it; <see langword="false"/> when the run had already been claimed for dispatch.</returns>
+    Task<bool> TryCancelQueuedAsync(RunId runId, DateTime atUtc, CancellationToken cancellationToken = default);
+
+    /// <summary>Records a cancellation request; a repeat is a no-op.</summary>
+    /// <param name="runId">The run.</param>
+    /// <param name="requestedBy">The validated caller.</param>
+    /// <param name="reason">Optional free text, at most 500 characters.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns><see langword="true"/> when a new request was recorded; <see langword="false"/> when one already existed.</returns>
+    Task<bool> RecordCancellationRequestAsync(RunId runId, UserId requestedBy, string? reason, CancellationToken cancellationToken = default);
+
+    /// <summary>Whether a cancellation request exists for the run.</summary>
+    /// <param name="runId">The run.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns><see langword="true"/> when one is recorded.</returns>
+    Task<bool> IsCancellationRequestedAsync(RunId runId, CancellationToken cancellationToken = default);
+
+    /// <summary>Reads the input payload stored for a run (execution.RunInputs), tenant-scoped.</summary>
+    /// <param name="runId">The run.</param>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The stored JSON, or null when the run or its input does not exist for this tenant.</returns>
+    Task<string?> GetInputPayloadAsync(RunId runId, TenantId tenantId, CancellationToken cancellationToken = default);
 }

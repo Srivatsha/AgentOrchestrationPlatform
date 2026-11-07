@@ -41,6 +41,12 @@ public sealed class WorkflowRun
     /// <summary>When this run reached a terminal status, if it has.</summary>
     public DateTime? CompletedAt { get; private set; }
 
+    /// <summary>The run this one repeats (<c>execution.RunHistory.RerunOfRunId</c>), or null for an original run.</summary>
+    public Guid? RerunOfRunId { get; }
+
+    /// <summary>Whether the run has reached a final status (Completed, Failed or Cancelled).</summary>
+    public bool IsTerminal => IsTerminalStatus(Status);
+
     /// <summary>
     /// Constructs a freshly accepted run in <see cref="RunStatus.Queued"/> - the only status a
     /// newly constructed <see cref="WorkflowRun"/> may start in, per
@@ -50,8 +56,10 @@ public sealed class WorkflowRun
     /// <param name="tenantId">The tenant this run belongs to.</param>
     /// <param name="workflowVersionId">The promoted version this run will execute.</param>
     /// <param name="triggerId">The trigger that caused this run, or null for a direct API call.</param>
-    public WorkflowRun(RunId runId, TenantId tenantId, WorkflowVersionId workflowVersionId, Guid? triggerId)
+    /// <param name="rerunOfRunId">The run this one repeats, or null.</param>
+    public WorkflowRun(RunId runId, TenantId tenantId, WorkflowVersionId workflowVersionId, Guid? triggerId, Guid? rerunOfRunId = null)
     {
+        RerunOfRunId = rerunOfRunId;
         RunId = runId;
         TenantId = tenantId;
         WorkflowVersionId = workflowVersionId;
@@ -70,6 +78,7 @@ public sealed class WorkflowRun
     /// <param name="status">The persisted status.</param>
     /// <param name="startedAt">The persisted start timestamp, if any.</param>
     /// <param name="completedAt">The persisted completion timestamp, if any.</param>
+    /// <param name="rerunOfRunId">The persisted source run of a re-run, if any.</param>
     public WorkflowRun(
         RunId runId,
         TenantId tenantId,
@@ -77,8 +86,10 @@ public sealed class WorkflowRun
         Guid? triggerId,
         RunStatus status,
         DateTime? startedAt,
-        DateTime? completedAt)
+        DateTime? completedAt,
+        Guid? rerunOfRunId = null)
     {
+        RerunOfRunId = rerunOfRunId;
         RunId = runId;
         TenantId = tenantId;
         WorkflowVersionId = workflowVersionId;
@@ -102,6 +113,9 @@ public sealed class WorkflowRun
     /// update); <c>false</c> if the observed status matches what was already recorded (no write needed).</returns>
     /// <remarks>
     /// Steps:
+    /// 0. A run already in a terminal status is never changed (section 22, C2): the engine can still
+    ///    read as Completed for a run the Runner ended cooperatively, and a reconciling read must
+    ///    not undo a Cancelled that was recorded.
     /// 1. If the observed status equals the currently recorded status, report no change - this
     ///    is the common case on every poll once a run has reached a stable state.
     /// 2. Otherwise, update Status; if the new status is terminal (Completed/Failed/Cancelled)
@@ -111,7 +125,7 @@ public sealed class WorkflowRun
     /// </remarks>
     public bool ReconcileObservedStatus(RunStatus observedStatus, DateTime observedAtUtc)
     {
-        if (observedStatus == Status)
+        if (IsTerminal || observedStatus == Status)
         {
             return false;
         }
@@ -123,7 +137,7 @@ public sealed class WorkflowRun
 
         Status = observedStatus;
 
-        if (IsTerminal(observedStatus) && CompletedAt is null)
+        if (IsTerminalStatus(observedStatus) && CompletedAt is null)
         {
             CompletedAt = observedAtUtc;
         }
@@ -135,6 +149,6 @@ public sealed class WorkflowRun
     /// <c>ref.RunStatusCodes.IsTerminal = 1</c>).</summary>
     /// <param name="status">The status to check.</param>
     /// <returns><c>true</c> for Completed, Failed, or Cancelled; otherwise <c>false</c>.</returns>
-    private static bool IsTerminal(RunStatus status) =>
+    public static bool IsTerminalStatus(RunStatus status) =>
         status is RunStatus.Completed or RunStatus.Failed or RunStatus.Cancelled;
 }

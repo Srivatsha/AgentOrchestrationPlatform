@@ -15,6 +15,9 @@ public enum ApprovalTaskStatus
 
     /// <summary>A decision has been recorded. Terminal - a resolved task is never reopened.</summary>
     Resolved = 1,
+
+    /// <summary>Closed because its run was cancelled; neither approved nor rejected (ref.ApprovalStatusCodes 'Cancelled').</summary>
+    Cancelled = 2,
 }
 
 /// <summary>Conversions between <see cref="ApprovalTaskStatus"/> and <c>ref.ApprovalStatusCodes.StatusCode</c>.</summary>
@@ -27,6 +30,7 @@ public static class ApprovalTaskStatusExtensions
     {
         ApprovalTaskStatus.Pending => "Pending",
         ApprovalTaskStatus.Resolved => "Resolved",
+        ApprovalTaskStatus.Cancelled => "Cancelled",
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, "Unknown ApprovalTaskStatus."),
     };
 
@@ -39,6 +43,7 @@ public static class ApprovalTaskStatusExtensions
     {
         "Pending" => ApprovalTaskStatus.Pending,
         "Resolved" => ApprovalTaskStatus.Resolved,
+        "Cancelled" => ApprovalTaskStatus.Cancelled,
         _ => throw new ArgumentOutOfRangeException(nameof(code), code, "Unknown ApprovalStatusCodes value."),
     };
 }
