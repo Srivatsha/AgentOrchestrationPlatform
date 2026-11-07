@@ -28,8 +28,18 @@ test('Studio -> Promote... -> promote to Dev -> Environments shows it -> Test ru
   await page.selectOption('#role', 'Admin');
   await page.click('button[type=submit]');
 
+  // The session lives in memory only, so every navigation after sign-in happens inside the app (a
+  // full page load would sign the user out). Open the workflow in Studio from its Environments row.
+  await expect(page.locator('nav a[href="/release/environments"]')).toBeVisible({ timeout: 30_000 });
+  await page.click('nav a[href="/release/environments"]');
+  await expect(page.getByRole('heading', { name: 'Environments' })).toBeVisible();
+  const firstRow = page.getByRole('row').filter({ has: page.getByRole('link', { name: WORKFLOW_NAME, exact: true }) });
+  const headLoaded = page.waitForResponse((r) => r.url().includes(`/workflows/${WORKFLOW_ID}/versions/head`), { timeout: 30_000 });
+  await firstRow.getByRole('link', { name: 'Open in Studio' }).click();
+  await headLoaded;
+  await expect(page.getByText('Loading workflow…')).toHaveCount(0);
+
   // Studio: the reduced toolbar offers Test run and Promote...; the moved drawers are gone.
-  await page.goto(`/workflow-studio?workflowId=${WORKFLOW_ID}`);
   await expect(page.getByTestId('promote-button')).toBeEnabled({ timeout: 30_000 });
   await expect(page.getByTestId('test-run-button')).toBeVisible();
   await expect(page.getByTestId('versions-button')).toHaveCount(0);
@@ -37,6 +47,10 @@ test('Studio -> Promote... -> promote to Dev -> Environments shows it -> Test ru
 
   // Save a NEW version so there is always something un-promoted to promote (a latest version that is
   // already live in Dev would otherwise make the promote step a no-op and the test vacuous).
+  // The Registry returns the existing head when the graph is unchanged, so the saved graph must
+  // differ: rename the first node to a unique name.
+  await page.getByTestId('graph-canvas').getByText(/^Wait/).first().click();
+  await page.locator('#displayName').fill(`Wait ${Date.now()}`);
   await expect(page.getByTestId('publish-button')).toBeEnabled({ timeout: 30_000 });
   await page.getByTestId('publish-button').click();
   await expect(page.getByText('Version saved.')).toBeVisible({ timeout: 30_000 });
@@ -60,7 +74,7 @@ test('Studio -> Promote... -> promote to Dev -> Environments shows it -> Test ru
   await page.click('nav a[href="/release/environments"]');
   await expect(page.getByRole('heading', { name: 'Environments' })).toBeVisible();
   const row = page.getByRole('row').filter({ has: page.getByRole('link', { name: WORKFLOW_NAME, exact: true }) });
-  await expect(row.getByTestId('cell-Dev')).toContainText(new RegExp(`v${promotedVersion}\\b`),{ timeout: 30_000 });
+  await expect(row.getByTestId('cell-Dev').locator('span.font-medium')).toHaveText(`v${promotedVersion}`, { timeout: 30_000 });
 
   // Back to Studio for the draft (deep link), then Test run lands on the run in Runs.
   await row.getByRole('link', { name: 'Open in Studio' }).click();
