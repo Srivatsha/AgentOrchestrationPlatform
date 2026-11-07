@@ -37,8 +37,6 @@ public sealed class SqlRunListStore : IRunListStore
         LEFT JOIN registry.Triggers t ON t.TriggerId = r.TriggerId
         LEFT JOIN execution.RunCancellationRequests c ON c.RunId = r.RunId";
 
-    private const string NonFinalPredicate = " AND r.Status NOT IN ('Completed','Failed','Cancelled')";
-
     private readonly string _connectionString;
 
     /// <summary>Creates the store.</summary>
@@ -55,7 +53,7 @@ public sealed class SqlRunListStore : IRunListStore
         await using var command = connection.CreateCommand();
 
         var sql = new StringBuilder("SELECT ").Append(SelectColumns).Append(FromAndJoins);
-        AppendWhere(sql, command, tenantId, filter, includeStatus: true);
+        AppendWhere(sql, command, tenantId, filter);
         sql.Append(" ORDER BY COALESCE(r.StartedAt, '9999-12-31') DESC, r.RunId DESC OFFSET @Offset ROWS FETCH NEXT @Take ROWS ONLY;");
         command.CommandText = sql.ToString();
         command.Parameters.AddWithValue("@Offset", Math.Max(0, offset));
@@ -91,7 +89,7 @@ public sealed class SqlRunListStore : IRunListStore
         return ReadRow(reader, input).Details;
     }
 
-    private static void AppendWhere(StringBuilder sql, SqlCommand command, TenantId tenantId, RunListFilter filter, bool includeStatus)
+    private static void AppendWhere(StringBuilder sql, SqlCommand command, TenantId tenantId, RunListFilter filter)
     {
         sql.Append(" WHERE r.TenantId = @TenantId");
         command.Parameters.AddWithValue("@TenantId", tenantId.Value);
@@ -102,7 +100,7 @@ public sealed class SqlRunListStore : IRunListStore
             command.Parameters.AddWithValue("@ProjectId", projectId);
         }
 
-        if (includeStatus && filter.Status is { } status)
+        if (filter.Status is { } status)
         {
             sql.Append(" AND r.Status = @Status");
             command.Parameters.AddWithValue("@Status", status.ToString());

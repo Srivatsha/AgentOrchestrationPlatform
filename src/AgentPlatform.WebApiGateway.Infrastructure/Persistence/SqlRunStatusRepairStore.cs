@@ -24,21 +24,27 @@ public sealed class SqlRunStatusRepairStore : IStuckRunSource, IRunStatusRepairW
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<StuckRun>> ListNonFinalAsync(int max, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<StuckRun>> ListNonFinalAsync(int max, StuckRun? after = null, CancellationToken cancellationToken = default)
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText =
-            "SELECT TOP (@Max) RunId, TenantId, Status FROM execution.RunHistory " +
-            "WHERE Status NOT IN ('Completed', 'Failed', 'Cancelled') ORDER BY COALESCE(StartedAt, '0001-01-01'), RunId;";
+            "SELECT TOP (@Max) RunId, TenantId, Status, StartedAt FROM execution.RunHistory " +
+            "WHERE Status NOT IN ('Completed', 'Failed', 'Cancelled') " +
+            "AND (@HasAfter = 0 OR COALESCE(StartedAt, '0001-01-01') > @AfterKey " +
+            "OR (COALESCE(StartedAt, '0001-01-01') = @AfterKey AND RunId > @AfterRunId)) " +
+            "ORDER BY COALESCE(StartedAt, '0001-01-01'), RunId;";
         command.Parameters.AddWithValue("@Max", Math.Clamp(max, 1, 100_000));
+        command.Parameters.AddWithValue("@HasAfter", after is null ? 0 : 1);
+        command.Parameters.Add("@AfterKey", System.Data.SqlDbType.DateTime2).Value = after?.StartedAt ?? new DateTime(1, 1, 1);
+        command.Parameters.Add("@AfterRunId", System.Data.SqlDbType.UniqueIdentifier).Value = after?.RunId.Value ?? Guid.Empty;
 
         var rows = new List<StuckRun>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            rows.Add(new StuckRun(new RunId(reader.GetGuid(0)), new TenantId(reader.GetGuid(1)), Enum.Parse<RunStatus>(reader.GetString(2))));
+            rows.Add(new StuckRun(new RunId(reader.GetGuid(0)), new TenantId(reader.GetGuid(1)), Enum.Parse<RunStatus>(reader.GetString(2)), reader.IsDBNull(3) ? null : reader.GetDateTime(3)));
         }
 
         return rows;
@@ -62,7 +68,7 @@ public sealed class SqlRunStatusRepairStore : IStuckRunSource, IRunStatusRepairW
             "UPDATE execution.RunHistory SET Status = @Status, " +
             "StartedAt = COALESCE(StartedAt, @CreatedAt, SYSUTCDATETIME()), " +
             "CompletedAt = COALESCE(CompletedAt, @CompletedAt, SYSUTCDATETIME()) " +
-            "WHERE RunId = @RunId AND TenantId = @TenantId AND Status NOT IN ('Completed', 'Failed', 'Cancelled'); " +
+            "WHERE RunId = @RunId AND TenantId = @TenantId AND @Status IN ('Completed', 'Failed', 'Cancelled') AND Status NOT IN ('Completed', 'Failed', 'Cancelled'); " +
             "DECLARE @Changed INT = @@ROWCOUNT; " +
             "IF @Changed = 1 AND @Output IS NOT NULL " +
             "INSERT INTO execution.RunOutputs (RunId, OutputPayloadJson) " +

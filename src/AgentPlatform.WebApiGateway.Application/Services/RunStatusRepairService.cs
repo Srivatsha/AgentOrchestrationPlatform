@@ -58,6 +58,8 @@ public sealed record RunStatusRepairReport(bool Applied, IReadOnlyList<RunRepair
 /// <summary>Finds run rows stuck in a non-final status and moves them to the status the engine reports.</summary>
 public sealed class RunStatusRepairService
 {
+    private const int PageSize = 500;
+
     private readonly IStuckRunSource _source;
     private readonly IEngineRunObserver _observer;
     private readonly IRunStatusRepairWriter _writer;
@@ -78,61 +80,93 @@ public sealed class RunStatusRepairService
 
     /// <summary>Runs the repair.</summary>
     /// <param name="apply">False (the default for the hosting tool) only reports; true writes.</param>
-    /// <param name="max">The most non-final rows to consider in this pass.</param>
+    /// <param name="max">The most ACTIONABLE rows (engine shows a final status, or the read or write failed) to handle in this pass. Rows the engine shows still going, and rows with no engine instance, are skipped without using up the budget, so repeated passes always progress past them.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The report.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. List the rows whose stored status is not final.
-    /// 2. For each, read the engine's state. No instance, or an instance still going, is left alone.
+    /// 1. Page through the rows whose stored status is not final, oldest first, with a keyset cursor
+    ///    (StartedAt, RunId) so rows already looked at are never listed again within the pass.
+    /// 2. For each, read the engine's state. No instance, or an instance still going, is left alone
+    ///    and does not count against max.
     /// 3. If the engine is final: in a dry run, report WouldUpdate; when applying, write the final
     ///    status with the engine's own timestamps and output through the guarded writer, and log the
-    ///    change. A row that turned final in the meantime reports AlreadyFinal.
-    /// 4. One run failing (engine read or write error) is logged and reported as Error; the pass goes on.
+    ///    change. A row that turned final in the meantime reports AlreadyFinal. These count against max.
+    /// 4. One run failing (engine read or write error) is logged and reported as Error (counts against
+    ///    max, which also bounds a persistent failure); the pass goes on.
+    /// 5. Stop when max actionable rows were handled or no rows remain.
     /// </remarks>
     public async Task<RunStatusRepairReport> RunAsync(bool apply, int max, CancellationToken cancellationToken = default)
     {
-        var stuck = await _source.ListNonFinalAsync(max, cancellationToken).ConfigureAwait(false);
-        var entries = new List<RunRepairEntry>(stuck.Count);
+        var entries = new List<RunRepairEntry>();
+        var actionable = 0;
+        StuckRun? cursor = null;
 
-        foreach (var run in stuck)
+        while (actionable < max)
         {
-            try
+            var page = await _source.ListNonFinalAsync(PageSize, cursor, cancellationToken).ConfigureAwait(false);
+            if (page.Count == 0)
             {
-                var observation = await _observer.ObserveAsync(run.RunId, cancellationToken).ConfigureAwait(false);
-                if (observation is null)
-                {
-                    entries.Add(new RunRepairEntry(run.RunId, run.StoredStatus, null, RepairAction.NoEngineInstance));
-                    continue;
-                }
-
-                if (!WorkflowRun.IsTerminalStatus(observation.Status))
-                {
-                    entries.Add(new RunRepairEntry(run.RunId, run.StoredStatus, observation.Status, RepairAction.StillRunning));
-                    continue;
-                }
-
-                if (!apply)
-                {
-                    entries.Add(new RunRepairEntry(run.RunId, run.StoredStatus, observation.Status, RepairAction.WouldUpdate));
-                    continue;
-                }
-
-                var changed = await _writer.ApplyFinalAsync(run, observation, cancellationToken).ConfigureAwait(false);
-                if (changed)
-                {
-                    _logger.LogInformation("Repaired run {RunId} (tenant {TenantId}): {Stored} -> {Observed}.", run.RunId, run.TenantId, run.StoredStatus, observation.Status);
-                }
-
-                entries.Add(new RunRepairEntry(run.RunId, run.StoredStatus, observation.Status, changed ? RepairAction.Updated : RepairAction.AlreadyFinal));
+                break;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+
+            foreach (var run in page)
             {
-                _logger.LogWarning(ex, "Could not repair run {RunId}; its row is left as is.", run.RunId);
-                entries.Add(new RunRepairEntry(run.RunId, run.StoredStatus, null, RepairAction.Error));
+                if (actionable >= max)
+                {
+                    break;
+                }
+
+                var entry = await RepairOneAsync(run, apply, cancellationToken).ConfigureAwait(false);
+                entries.Add(entry);
+                if (entry.Action is not (RepairAction.StillRunning or RepairAction.NoEngineInstance))
+                {
+                    actionable++;
+                }
+            }
+
+            cursor = page[page.Count - 1];
+            if (page.Count < PageSize)
+            {
+                break;
             }
         }
 
         return new RunStatusRepairReport(apply, entries);
+    }
+
+    private async Task<RunRepairEntry> RepairOneAsync(StuckRun run, bool apply, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var observation = await _observer.ObserveAsync(run.RunId, cancellationToken).ConfigureAwait(false);
+            if (observation is null)
+            {
+                return new RunRepairEntry(run.RunId, run.StoredStatus, null, RepairAction.NoEngineInstance);
+            }
+
+            if (!WorkflowRun.IsTerminalStatus(observation.Status))
+            {
+                return new RunRepairEntry(run.RunId, run.StoredStatus, observation.Status, RepairAction.StillRunning);
+            }
+
+            if (!apply)
+            {
+                return new RunRepairEntry(run.RunId, run.StoredStatus, observation.Status, RepairAction.WouldUpdate);
+            }
+
+            var changed = await _writer.ApplyFinalAsync(run, observation, cancellationToken).ConfigureAwait(false);
+            if (changed)
+            {
+                _logger.LogInformation("Repaired run {RunId} (tenant {TenantId}): {Stored} -> {Observed}.", run.RunId, run.TenantId, run.StoredStatus, observation.Status);
+            }
+
+            return new RunRepairEntry(run.RunId, run.StoredStatus, observation.Status, changed ? RepairAction.Updated : RepairAction.AlreadyFinal);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Could not repair run {RunId}; its row is left as is.", run.RunId);
+            return new RunRepairEntry(run.RunId, run.StoredStatus, null, RepairAction.Error);
+        }
     }
 }

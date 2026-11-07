@@ -324,7 +324,8 @@ public sealed class WorkflowReplayTests
         Assert.Equal(expectedSucceeded, output.Succeeded);
 
         // build-run-status-sync: after two hard kills and restarts the run's row has exactly the final
-        // status the run ended with (Cancelled for the rejected path, Completed otherwise), written once, with one output.
+        // status the run ended with (Cancelled for the rejected path, Completed otherwise), a CompletedAt, and exactly one
+        // RunOutputs row. (This proves the end state, not how many times the status statement ran: replays may re-issue it.)
         await using (var statusConnection = await SqlTestSupport.OpenConnectionAsync())
         await using (var status = statusConnection.CreateCommand())
         {

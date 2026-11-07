@@ -50,7 +50,7 @@ namespace AgentPlatform.AgentRunner.Application.Models;
 /// <c>context.WaitForExternalEvent</c> call has since resolved.
 /// </param>
 /// <param name="Attempt">Which attempt this is (1 for the first), for a node with a retry policy; 1 otherwise. Optional and
-/// last so an input recorded before this field existed still deserializes (a missing value is 1).</param>
+/// last so an input recorded before this field existed still deserializes. DTF's JsonDataConverter does NOT apply the parameter default for a missing property: it yields 0, which is safe because the activity writes Running only for Attempt > 1 and Retrying only for Attempt < MaxAttempts (see NodeContextBackCompatTests).</param>
 /// <param name="MaxAttempts">How many attempts the node's retry policy allows in total (1 when it has none). Lets the
 /// activity tell a failure that will be retried (the run is Retrying) from the last one.</param>
 public sealed record NodeContext(

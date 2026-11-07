@@ -18,6 +18,7 @@ public interface IRunStatusRecorder
     /// <param name="status">The status to record.</param>
     /// <param name="outputPayloadJson">For a final status, the run's recorded output; ignored otherwise. The first output recorded for a run wins.</param>
     /// <param name="cancellationToken">Propagates cancellation.</param>
+    /// <param name="yieldToPaused">Set by the retry path (a Retrying write, or the Running write at the start of attempt 2 or later). Such a write leaves a Paused row alone, so a parallel branch that is retrying cannot hide a sibling branch that is still waiting on an approval. The resume-from-event Running write leaves this false.</param>
     /// <returns><see langword="true"/> if a row changed; <see langword="false"/> when the run has no row (a sub-workflow), or is already final, or already had that status. A replayed or retried call is therefore harmless.</returns>
-    Task<bool> RecordAsync(string orchestrationInstanceId, RecordedRunStatus status, string? outputPayloadJson, CancellationToken cancellationToken);
+    Task<bool> RecordAsync(string orchestrationInstanceId, RecordedRunStatus status, string? outputPayloadJson, CancellationToken cancellationToken, bool yieldToPaused = false);
 }

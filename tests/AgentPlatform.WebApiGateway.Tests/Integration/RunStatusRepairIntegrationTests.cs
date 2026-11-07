@@ -103,13 +103,13 @@ public sealed class RunStatusRepairIntegrationTests : IAsyncLifetime
         await command.ExecuteNonQueryAsync();
     }
 
-    private async Task<Guid> SeedRunAsync(string status)
+    private async Task<Guid> SeedRunAsync(string status, DateTime? startedAt = null)
     {
         var runId = Guid.NewGuid();
         await ExecAsync(@"
             INSERT INTO execution.RunHistory (RunId, TenantId, WorkflowVersionId, TriggerId, Status, DtfInstanceId, StartedAt, CompletedAt)
-            VALUES (@R, @T, @V, NULL, @S, @R_s, SYSUTCDATETIME(), CASE WHEN @S IN ('Completed','Failed','Cancelled') THEN SYSUTCDATETIME() ELSE NULL END);",
-            ("@R", runId), ("@R_s", runId.ToString()), ("@T", _tenantId), ("@V", _versionId), ("@S", status));
+            VALUES (@R, @T, @V, NULL, @S, @R_s, COALESCE(@Started, SYSUTCDATETIME()), CASE WHEN @S IN ('Completed','Failed','Cancelled') THEN SYSUTCDATETIME() ELSE NULL END);",
+            ("@R", runId), ("@R_s", runId.ToString()), ("@T", _tenantId), ("@V", _versionId), ("@S", status), ("@Started", startedAt));
         return runId;
     }
 
@@ -122,17 +122,17 @@ public sealed class RunStatusRepairIntegrationTests : IAsyncLifetime
         Assert.NotNull(state);
     }
 
-    private static async Task<(string Status, DateTime? CompletedAt, int Outputs)> ReadAsync(Guid runId)
+    private static async Task<(string Status, DateTime? CompletedAt, int Outputs, DateTime? StartedAt)> ReadAsync(Guid runId)
     {
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText =
-            "SELECT r.Status, r.CompletedAt, (SELECT COUNT(*) FROM execution.RunOutputs o WHERE o.RunId = r.RunId) FROM execution.RunHistory r WHERE r.RunId = @R;";
+            "SELECT r.Status, r.CompletedAt, (SELECT COUNT(*) FROM execution.RunOutputs o WHERE o.RunId = r.RunId), r.StartedAt FROM execution.RunHistory r WHERE r.RunId = @R;";
         command.Parameters.AddWithValue("@R", runId);
         await using var reader = await command.ExecuteReaderAsync();
         Assert.True(await reader.ReadAsync());
-        return (reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetDateTime(1), reader.GetInt32(2));
+        return (reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetDateTime(1), reader.GetInt32(2), reader.IsDBNull(3) ? null : reader.GetDateTime(3));
     }
 
     private RunStatusRepairService NewService()
@@ -179,7 +179,8 @@ public sealed class RunStatusRepairIntegrationTests : IAsyncLifetime
 
         var applied = await NewService().RunAsync(apply: true, max: 100_000);
 
-        Assert.Equal(("Completed", 1), ((await ReadAsync(completed)).Status, (await ReadAsync(completed)).Outputs));
+        var completedRow = await ReadAsync(completed);
+        Assert.Equal(("Completed", 1), (completedRow.Status, completedRow.Outputs));
         Assert.Equal("Cancelled", (await ReadAsync(cancelled)).Status);
         Assert.Equal("Failed", (await ReadAsync(faulted)).Status);
         Assert.Equal("Failed", (await ReadAsync(terminated)).Status);
@@ -220,6 +221,159 @@ public sealed class RunStatusRepairIntegrationTests : IAsyncLifetime
         var row = await ReadAsync(runId);
         Assert.Equal("Completed", row.Status);
         Assert.Equal(0, row.Outputs);
+    }
+
+    /// <summary>
+    /// Genuinely concurrent: writers parked on one gate and released together race on one Running row - two final
+    /// writes through the Gateway repository (Completed, Failed), a repair-store final write (Cancelled), and stale
+    /// unfinished writes. Exactly one final status wins, with exactly its own output, and nothing moves it afterwards.
+    /// </summary>
+    [Fact]
+    public async Task GatewayStatusWrites_RacingEachOther_LeaveOneFinalStatusWithItsOwnOutput()
+    {
+        var tenant = new TenantId(_tenantId);
+        var repairStore = new SqlRunStatusRepairStore(TestSupport.ConnectionString);
+
+        for (var round = 0; round < 10; round++)
+        {
+            var runId = await SeedRunAsync("Running");
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            Task Gateway(RunStatus status, string? output) => Task.Run(async () =>
+            {
+                await gate.Task;
+                await TestSupport.RunAsTenantAsync(_root, _tenantId, scoped =>
+                    scoped.GetRequiredService<IWorkflowRunRepository>().UpdateStatusAsync(
+                        new WorkflowRun(new RunId(runId), tenant, new WorkflowVersionId(_versionId), null, status, DateTime.UtcNow, WorkflowRun.IsTerminalStatus(status) ? DateTime.UtcNow : null),
+                        output));
+            });
+
+            var writers = new List<Task>
+            {
+                Gateway(RunStatus.Completed, "{\"who\":\"Completed\"}"),
+                Gateway(RunStatus.Failed, "{\"who\":\"Failed\"}"),
+                Task.Run(async () =>
+                {
+                    await gate.Task;
+                    await repairStore.ApplyFinalAsync(new StuckRun(new RunId(runId), tenant, RunStatus.Running),
+                        new EngineRunObservation(RunStatus.Cancelled, "{\"who\":\"Cancelled\"}", null, DateTime.UtcNow), CancellationToken.None);
+                }),
+                Gateway(RunStatus.Running, null),
+                Gateway(RunStatus.Paused, null),
+                Gateway(RunStatus.Retrying, null),
+            };
+
+            await Task.Delay(50);
+            gate.SetResult();
+            await Task.WhenAll(writers);
+
+            var row = await ReadAsync(runId);
+            Assert.Contains(row.Status, new[] { "Completed", "Failed", "Cancelled" });
+            Assert.Equal(1, row.Outputs);
+            Assert.NotNull(row.CompletedAt);
+            Assert.Equal("{\"who\":\"" + row.Status + "\"}", await ReadOutputAsync(runId));
+        }
+    }
+
+    private static async Task<string?> ReadOutputAsync(Guid runId)
+    {
+        await using var connection = new SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT OutputPayloadJson FROM execution.RunOutputs WHERE RunId = @R;";
+        command.Parameters.AddWithValue("@R", runId);
+        return (string?)await command.ExecuteScalarAsync();
+    }
+
+    /// <summary>
+    /// A Gateway final write keeps the Runner's true StartedAt (COALESCE: never overwritten, never NULL),
+    /// and fills a CompletedAt the row never had.
+    /// </summary>
+    [Fact]
+    public async Task GatewayStatusWrite_KeepsTheRunnersTimes_AndFillsMissingOnes()
+    {
+        var runnerStart = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        var runId = await SeedRunAsync("Running", startedAt: runnerStart);
+        var tenant = new TenantId(_tenantId);
+        var gatewayCompleted = DateTime.UtcNow;
+
+        await TestSupport.RunAsTenantAsync(_root, _tenantId, scoped =>
+            scoped.GetRequiredService<IWorkflowRunRepository>().UpdateStatusAsync(
+                new WorkflowRun(new RunId(runId), tenant, new WorkflowVersionId(_versionId), null, RunStatus.Completed, DateTime.UtcNow.AddHours(5), gatewayCompleted), null));
+
+        var row = await ReadAsync(runId);
+        Assert.Equal("Completed", row.Status);
+        Assert.Equal(runnerStart, row.StartedAt);
+        Assert.NotNull(row.CompletedAt);
+        Assert.True(Math.Abs((row.CompletedAt!.Value - gatewayCompleted).TotalSeconds) < 2);
+
+        // A final write carrying NULL times must not blank the row's.
+        var other = await SeedRunAsync("Running", startedAt: runnerStart);
+        await TestSupport.RunAsTenantAsync(_root, _tenantId, scoped =>
+            scoped.GetRequiredService<IWorkflowRunRepository>().UpdateStatusAsync(
+                new WorkflowRun(new RunId(other), tenant, new WorkflowVersionId(_versionId), null, RunStatus.Failed, null, null), null));
+        var otherRow = await ReadAsync(other);
+        Assert.Equal("Failed", otherRow.Status);
+        Assert.Equal(runnerStart, otherRow.StartedAt);
+    }
+
+    /// <summary>Both Gateway-side writers refuse a non-final status in SQL itself: the row is left exactly as it was.</summary>
+    [Theory]
+    [InlineData(RunStatus.Queued)]
+    [InlineData(RunStatus.Dispatched)]
+    [InlineData(RunStatus.Running)]
+    [InlineData(RunStatus.Paused)]
+    [InlineData(RunStatus.Retrying)]
+    public async Task GatewayWriters_RefuseANonFinalStatus_InSql(RunStatus nonFinal)
+    {
+        var runId = await SeedRunAsync("Paused");
+        var tenant = new TenantId(_tenantId);
+
+        await TestSupport.RunAsTenantAsync(_root, _tenantId, scoped =>
+            scoped.GetRequiredService<IWorkflowRunRepository>().UpdateStatusAsync(
+                new WorkflowRun(new RunId(runId), tenant, new WorkflowVersionId(_versionId), null, nonFinal, DateTime.UtcNow, null), "{\"x\":1}"));
+        var changed = await new SqlRunStatusRepairStore(TestSupport.ConnectionString).ApplyFinalAsync(
+            new StuckRun(new RunId(runId), tenant, RunStatus.Paused), new EngineRunObservation(nonFinal, "{\"x\":1}", null, null));
+
+        Assert.False(changed);
+        var row = await ReadAsync(runId);
+        Assert.Equal("Paused", row.Status);
+        Assert.Null(row.CompletedAt);
+        Assert.Equal(0, row.Outputs);
+    }
+
+    /// <summary>
+    /// --max counts only actionable rows: head rows that are still running (or have no engine instance) are skipped
+    /// without using the budget, so repeated max=1 passes still reach and repair the rows behind them.
+    /// </summary>
+    [Fact]
+    public async Task Repair_Max_ProgressesPastStillRunningAndNoInstanceHeadRows()
+    {
+        var oldest = DateTime.UtcNow.AddYears(-30);
+        var headRunning1 = await SeedRunAsync("Running", oldest);
+        var headRunning2 = await SeedRunAsync("Running", oldest.AddMinutes(1));
+        var headNoInstance = await SeedRunAsync("Running", oldest.AddMinutes(2));
+        var behind1 = await SeedRunAsync("Running", oldest.AddMinutes(3));
+        var behind2 = await SeedRunAsync("Running", oldest.AddMinutes(4));
+        await StartInstanceAsync(headRunning1, "wait");
+        await StartInstanceAsync(headRunning2, "wait");
+        await StartInstanceAsync(behind1, "ok");
+        await StartInstanceAsync(behind2, "ok");
+        await WaitForEngineAsync(behind1);
+        await WaitForEngineAsync(behind2);
+
+        var first = await NewService().RunAsync(apply: true, max: 1);
+        Assert.Equal(1, first.Count(RepairAction.Updated));
+        Assert.Equal("Completed", (await ReadAsync(behind1)).Status);
+        Assert.Equal("Running", (await ReadAsync(behind2)).Status);
+
+        var second = await NewService().RunAsync(apply: true, max: 1);
+        Assert.Equal(1, second.Count(RepairAction.Updated));
+        Assert.Equal("Completed", (await ReadAsync(behind2)).Status);
+
+        Assert.Equal("Running", (await ReadAsync(headRunning1)).Status);
+        Assert.Equal("Running", (await ReadAsync(headRunning2)).Status);
+        Assert.Equal("Running", (await ReadAsync(headNoInstance)).Status);
     }
 
     /// <summary>The same write still moves a non-final row to a final status and records its output, as before.</summary>

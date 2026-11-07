@@ -105,6 +105,51 @@ public sealed class SqlRunStatusRecorderTests
         Assert.False(await _recorder.RecordAsync(Guid.NewGuid().ToString(), RecordedRunStatus.Completed, "{}", default));
     }
 
+    /// <summary>The retry-path writes (yieldToPaused) leave a Paused row alone; the same writes without the flag, and the resume write, move it.</summary>
+    [Fact]
+    public async Task YieldToPaused_RetryWrites_DoNotOverwritePaused_ButNonRetryWritesDo()
+    {
+        var runId = await SeedRunAsync("Paused");
+
+        Assert.False(await _recorder.RecordAsync(runId.ToString(), RecordedRunStatus.Retrying, null, default, yieldToPaused: true));
+        Assert.False(await _recorder.RecordAsync(runId.ToString(), RecordedRunStatus.Running, null, default, yieldToPaused: true));
+        Assert.Equal("Paused", (await ReadAsync(runId)).Status);
+
+        // Resume-from-event Running write: not flagged, so it does overwrite Paused.
+        Assert.True(await _recorder.RecordAsync(runId.ToString(), RecordedRunStatus.Running, null, default));
+        Assert.Equal("Running", (await ReadAsync(runId)).Status);
+
+        // A flagged write over a non-Paused row still applies.
+        Assert.True(await _recorder.RecordAsync(runId.ToString(), RecordedRunStatus.Retrying, null, default, yieldToPaused: true));
+        Assert.Equal("Retrying", (await ReadAsync(runId)).Status);
+    }
+
+    /// <summary>A flagged final write is not blocked by Paused (only retry-path unfinished writes yield).</summary>
+    [Fact]
+    public async Task YieldToPaused_DoesNotBlockAFinalWrite()
+    {
+        var runId = await SeedRunAsync("Paused");
+        Assert.True(await _recorder.RecordAsync(runId.ToString(), RecordedRunStatus.Completed, "{}", default));
+        Assert.Equal("Completed", (await ReadAsync(runId)).Status);
+    }
+
+    /// <summary>The terminal literal set the SQL guards use equals the ref.RunStatusCodes rows with IsTerminal = 1.</summary>
+    [Fact]
+    public async Task TerminalLiteralSet_EqualsRefRunStatusCodesTerminalRows()
+    {
+        await using var connection = await SqlTestSupport.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT StatusCode FROM ref.RunStatusCodes WHERE IsTerminal = 1 ORDER BY StatusCode;";
+        var codes = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            codes.Add(reader.GetString(0));
+        }
+
+        Assert.Equal(new[] { "Cancelled", "Completed", "Failed" }, codes);
+    }
+
     /// <summary>A late unfinished write racing the final write can never win: whichever order they land, the row ends final.</summary>
     [Fact]
     public async Task ConcurrentLateWriters_CannotMoveAFinalRunBack()
@@ -112,18 +157,29 @@ public sealed class SqlRunStatusRecorderTests
         for (var round = 0; round < 10; round++)
         {
             var runId = await SeedRunAsync("Running");
+            // All 17 writers are parked on one gate and released together so the race is forced, not incidental.
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            async Task Gated(RecordedRunStatus status, string? output)
+            {
+                await gate.Task;
+                await _recorder.RecordAsync(runId.ToString(), status, output, default);
+            }
+
             var writes = new List<Task>();
             for (var i = 0; i < 8; i++)
             {
-                writes.Add(_recorder.RecordAsync(runId.ToString(), i % 2 == 0 ? RecordedRunStatus.Paused : RecordedRunStatus.Running, null, default));
+                var status = i % 2 == 0 ? RecordedRunStatus.Paused : RecordedRunStatus.Running;
+                writes.Add(Task.Run(() => Gated(status, null)));
             }
 
-            writes.Add(_recorder.RecordAsync(runId.ToString(), RecordedRunStatus.Completed, "{}", default));
+            writes.Add(Task.Run(() => Gated(RecordedRunStatus.Completed, "{}")));
             for (var i = 0; i < 8; i++)
             {
-                writes.Add(_recorder.RecordAsync(runId.ToString(), RecordedRunStatus.Retrying, null, default));
+                writes.Add(Task.Run(() => Gated(RecordedRunStatus.Retrying, null)));
             }
 
+            await Task.Delay(50);
+            gate.SetResult();
             await Task.WhenAll(writes);
 
             Assert.Equal("Completed", (await ReadAsync(runId)).Status);

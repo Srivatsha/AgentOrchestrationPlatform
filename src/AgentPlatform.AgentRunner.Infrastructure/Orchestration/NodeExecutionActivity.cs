@@ -10,6 +10,13 @@
 // WorkflowOrchestration.cs's own remarks for the full mechanism. This activity itself has no
 // special-case branch for that: it simply calls ExecuteAsync twice with different input, exactly
 // as it would for any other node re-invocation.
+//
+// Run status (build-run-status-sync): this activity writes Running, Paused and Retrying through
+// IRunStatusRecorder. The retry-path writes (Retrying; Running at attempt > 1) pass yieldToPaused so
+// they never overwrite a Paused row (a fork branch that is retrying must not hide a sibling branch
+// waiting on an approval); the resume-from-event Running write does overwrite Paused. REMAINING
+// LIMITATION, for spec reconciliation: with multiple concurrent waits the first resume writes Running
+// while another branch still waits; the row is per run, not per branch, so that is not representable.
 
 using AgentPlatform.AgentRunner.Application.Interfaces;
 using AgentPlatform.AgentRunner.Application.Models;
@@ -64,7 +71,8 @@ public sealed class NodeExecutionActivity : AsyncTaskActivity<NodeContext, NodeR
 
         if (request.ExternalEventPayloadJson is not null || request.Attempt > 1)
         {
-            await RecordAsync(request.RunId, RecordedRunStatus.Running).ConfigureAwait(false);
+            // An event resume is the run genuinely resuming; an attempt > 1 start is the retry path.
+            await RecordAsync(request.RunId, RecordedRunStatus.Running, yieldToPaused: request.ExternalEventPayloadJson is null).ConfigureAwait(false);
         }
 
         var executor = _executorRegistry.Resolve(request.NodeType);
@@ -78,7 +86,7 @@ public sealed class NodeExecutionActivity : AsyncTaskActivity<NodeContext, NodeR
             && result.ErrorCategory != NodeErrorCategory.Validation
             && request.Attempt < request.MaxAttempts)
         {
-            await RecordAsync(request.RunId, RecordedRunStatus.Retrying).ConfigureAwait(false);
+            await RecordAsync(request.RunId, RecordedRunStatus.Retrying, yieldToPaused: true).ConfigureAwait(false);
         }
 
         _logger.LogInformation("Node {NodeId} finished with status {Status}.", request.NodeId, result.Status);
@@ -86,11 +94,11 @@ public sealed class NodeExecutionActivity : AsyncTaskActivity<NodeContext, NodeR
     }
 
     /// <summary>Records a status, logging and swallowing a failure: a status write must never fail the node.</summary>
-    private async Task RecordAsync(Guid runId, RecordedRunStatus status)
+    private async Task RecordAsync(Guid runId, RecordedRunStatus status, bool yieldToPaused = false)
     {
         try
         {
-            await _statusRecorder.RecordAsync(runId.ToString(), status, null, CancellationToken.None).ConfigureAwait(false);
+            await _statusRecorder.RecordAsync(runId.ToString(), status, null, CancellationToken.None, yieldToPaused).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

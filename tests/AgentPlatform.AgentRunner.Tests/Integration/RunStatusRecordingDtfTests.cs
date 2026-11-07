@@ -194,6 +194,41 @@ public sealed class RunStatusRecordingDtfTests : IClassFixture<CancellationHostF
     }
 
     /// <summary>
+    /// Parallel branches: branch A waits on an approval (Paused), branch B fails once, backs off (Retrying) and runs
+    /// attempt 2 (Running). The retry-path writes must not overwrite the Paused row while A still waits.
+    /// </summary>
+    [Fact]
+    public async Task Fork_OneBranchPaused_OtherBranchRetriesThenRuns_RowStaysPaused()
+    {
+        var (runId, ver) = await SeedQueuedRunAsync("fork",
+            new[]
+            {
+                N("fork", "parallel.fork"),
+                N("gate", "approval.human", ("AssigneeRule", "role:Approver"), ("SlaWindowMinutes", "60")),
+                N("flaky", "test.flaky", ("FailTimes", "1"), ("MaxAttempts", "3"), ("BackoffSeconds", "2")),
+                N("join", "parallel.join"),
+                N("end", "terminal"),
+            },
+            new[] { E("fork", "gate"), E("fork", "flaky"), E("gate", "join"), E("flaky", "join"), E("join", "end") });
+
+        await _fx.Host.StartAsync(runId, ver, "{}");
+        await WaitForStatusAsync(runId, "Paused");
+
+        // Long enough for B to fail, back off 2s and start and finish attempt 2.
+        var until = DateTime.UtcNow.AddSeconds(7);
+        while (DateTime.UtcNow < until)
+        {
+            Assert.Equal("Paused", (await ReadRowAsync(runId)).Status);
+            await Task.Delay(150);
+        }
+
+        await _fx.Host.RaiseApprovalResolvedAsync(runId, "Approved");
+        await _fx.Host.WaitAsync(runId, RunTimeout);
+
+        Assert.Equal("Completed", (await ReadRowAsync(runId)).Status);
+    }
+
+    /// <summary>
     /// A run started before final statuses were recorded (its input has no RunStatusAware flag) issues none of the
     /// new commands, so it keeps replaying; its row is left for the read path and the repair tool.
     /// </summary>

@@ -105,8 +105,11 @@ public sealed class EfWorkflowRunRepository : IWorkflowRunRepository
             SET XACT_ABORT ON;
             BEGIN TRANSACTION;
             UPDATE execution.RunHistory
-               SET Status = {run.Status.ToString()}, StartedAt = {run.StartedAt}, CompletedAt = {run.CompletedAt}
+               SET Status = {run.Status.ToString()},
+                   StartedAt = COALESCE(StartedAt, {run.StartedAt}),
+                   CompletedAt = COALESCE(CompletedAt, {run.CompletedAt})
              WHERE RunId = {run.RunId.Value} AND TenantId = {run.TenantId.Value}
+               AND {run.Status.ToString()} IN ('Completed', 'Failed', 'Cancelled')
                AND Status NOT IN ('Completed', 'Failed', 'Cancelled');
             IF @@ROWCOUNT = 1 AND {outputPayloadJson} IS NOT NULL
                 INSERT INTO execution.RunOutputs (RunId, OutputPayloadJson)

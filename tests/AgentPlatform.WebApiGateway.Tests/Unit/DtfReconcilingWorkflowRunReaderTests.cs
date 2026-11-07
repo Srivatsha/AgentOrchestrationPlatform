@@ -109,6 +109,44 @@ public sealed class DtfReconcilingWorkflowRunReaderTests
         Assert.Empty(repository.Updated);
     }
 
+    /// <summary>Verifies a stored Paused or Retrying row is not replaced by the engine's Running in the single-run read (a generic wait reads as Running).</summary>
+    [Theory]
+    [InlineData(RunStatus.Paused)]
+    [InlineData(RunStatus.Retrying)]
+    public async Task GetAsync_StoredPausedOrRetrying_EngineRunning_ReturnsStoredStatus(RunStatus stored)
+    {
+        var repository = new FakeWorkflowRunRepository();
+        var dispatcher = new FakeWorkflowRunDispatcher { StatusToReturn = (RunStatus.Running, null) };
+        var reader = new DtfReconcilingWorkflowRunReader(repository, dispatcher, new FakeRunListStore(), NullLogger<DtfReconcilingWorkflowRunReader>.Instance);
+
+        var tenantId = new TenantId(Guid.NewGuid());
+        var started = DateTime.UtcNow.AddMinutes(-1);
+        var run = new WorkflowRun(RunId.New(), tenantId, new WorkflowVersionId(Guid.NewGuid()), null, stored, started, null);
+        await repository.InsertAsync(run, "{}");
+
+        var summary = await reader.GetAsync(run.RunId, tenantId);
+
+        Assert.Equal(stored, summary.Status);
+        Assert.Empty(repository.Updated);
+    }
+
+    /// <summary>Verifies a terminal observation still wins over a stored Paused row.</summary>
+    [Fact]
+    public async Task GetAsync_StoredPaused_EngineFailed_FinalWins()
+    {
+        var repository = new FakeWorkflowRunRepository();
+        var dispatcher = new FakeWorkflowRunDispatcher { StatusToReturn = (RunStatus.Failed, null) };
+        var reader = new DtfReconcilingWorkflowRunReader(repository, dispatcher, new FakeRunListStore(), NullLogger<DtfReconcilingWorkflowRunReader>.Instance);
+
+        var tenantId = new TenantId(Guid.NewGuid());
+        var run = new WorkflowRun(RunId.New(), tenantId, new WorkflowVersionId(Guid.NewGuid()), null, RunStatus.Paused, DateTime.UtcNow.AddMinutes(-1), null);
+        await repository.InsertAsync(run, "{}");
+
+        var summary = await reader.GetAsync(run.RunId, tenantId);
+
+        Assert.Equal(RunStatus.Failed, summary.Status);
+    }
+
     /// <summary>Verifies a list makes no engine read: statuses are the stored ones.</summary>
     [Fact]
     public async Task ListAsync_ReturnsStoredStatuses_WithoutReadingTheEngine()

@@ -13,7 +13,7 @@ using Microsoft.Data.SqlClient;
 /// <param name="ConnectionString">The explicit connection string (there is no default and no environment fallback).</param>
 /// <param name="Database">The database that connection string targets.</param>
 /// <param name="Apply">True to write; false (the default) only reports.</param>
-/// <param name="Max">The most rows to consider in one pass.</param>
+/// <param name="Max">The most actionable rows (engine shows a final status) to handle in one pass; still-running and no-instance rows are skipped without using it up.</param>
 /// <param name="TaskHubName">The engine task hub name.</param>
 /// <param name="SchemaName">The engine's SQL schema.</param>
 public sealed record RepairCommand(string ConnectionString, string Database, bool Apply, int Max, string TaskHubName, string SchemaName);
