@@ -3,7 +3,8 @@
 // Studio's Versions and Promote panels. All run behind TenantResolutionMiddleware; the store
 // resolves the workflow through the tenant filter before touching any child row, so a workflow or
 // version id from another tenant is indistinguishable from a missing one (404 either way).
-// Registered from MapWorkflowDefinitionEndpoints so Program.cs needs no change.
+// Registered from MapWorkflowDefinitionEndpoints so Program.cs needs no change. Reads need
+// workflows.view and restore needs workflows.author (RequirePermission).
 
 using AgentPlatform.WorkflowRegistry.Api.Auth;
 using AgentPlatform.WorkflowRegistry.Api.Contracts;

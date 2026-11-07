@@ -6,6 +6,8 @@
 // TenantResolutionMiddleware: the tenant comes from the validated token's claim, and
 // ITriggerAdminService turns a workflow of another tenant into a plain 404.
 //
+// Reads need workflows.view; create and enable/disable need workflows.author (RequirePermission).
+//
 // The webhook shared secret is generated server-side and returned exactly once, in the create
 // response body; it is never logged here and never retrievable again (only its hash is stored).
 

@@ -4,7 +4,8 @@
 // list ("Do not let Studio or the Web API write directly to registry.* tables - they call this
 // service's API"). Every endpoint here runs behind TenantResolutionMiddleware (wired in
 // Program.cs), so IWorkflowDefinitionStore's implementation can rely on
-// ITenantContextAccessor.Current being populated.
+// ITenantContextAccessor.Current being populated. Every route also carries a permission policy
+// (RequirePermission): reads need workflows.view, create/update/save-draft/delete need workflows.author.
 
 using AgentPlatform.WorkflowRegistry.Api.Auth;
 using AgentPlatform.WorkflowRegistry.Api.Contracts;
