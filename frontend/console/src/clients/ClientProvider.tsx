@@ -18,6 +18,9 @@ import { HttpPersonaClient } from '../api/HttpPersonaClient';
 import { HttpRunsClient, type IRunTimelineReadClient, type IWorkflowRunControlClient } from '../studio/api/runsClient';
 import { HttpWorkflowDefinitionClient, type IWorkflowDefinitionClient } from '../studio/api/workflowDefinitionClient';
 import { HttpVersionsClient, type IVersionsClient } from '../studio/api/versionsClient';
+import { HttpPromotionClient, type IPromotionClient } from '../studio/api/promotionClient';
+import { HttpTriggersClient, type ITriggersClient } from '../studio/api/triggersClient';
+import { HttpReleaseOverviewClient, type IReleaseOverviewClient } from '../release/api/releaseOverviewClient';
 import type { IApprovalClient } from '../api/IApprovalClient';
 import type { IWorkflowRunReadClient } from '../api/IWorkflowRunReadClient';
 import type { IDashboardClient } from '../api/IDashboardClient';
@@ -43,6 +46,12 @@ export interface Clients {
   workflowDefinitionClient: IWorkflowDefinitionClient;
   /** Which version is promoted, for the Start-a-run dialog (Studio's client). */
   versionsClient: IVersionsClient;
+  /** The release console's tenant-wide overview (read-only, separate from the write clients). */
+  releaseOverviewClient: IReleaseOverviewClient;
+  /** Promote and roll back, for the release page's Promotions tab (the write side). */
+  promotionClient: IPromotionClient;
+  /** A workflow's triggers, for the release page's Triggers tab. */
+  triggersClient: ITriggersClient;
 }
 
 const ClientContext = createContext<Clients | null>(null);
@@ -63,6 +72,9 @@ function defaultClients(): Clients {
     runTimelineClient: runsClient,
     workflowDefinitionClient: new HttpWorkflowDefinitionClient(),
     versionsClient: new HttpVersionsClient(),
+    releaseOverviewClient: new HttpReleaseOverviewClient(),
+    promotionClient: new HttpPromotionClient(),
+    triggersClient: new HttpTriggersClient(),
   };
 }
 

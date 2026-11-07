@@ -39,7 +39,7 @@ export interface WorkflowAutosaveOptions {
   readonly generationRef: MutableRefObject<number>;
   readonly save: (workflowId: string, graph: WorkflowGraph, baseVersionId: string | null) => Promise<PublishResult>;
   readonly onStatus: (status: AutosaveStatus) => void;
-  readonly onSaved: (versionId: string) => void;
+  readonly onSaved?: (versionId: string) => void;
   readonly onConflict: (message: string) => void;
 }
 
@@ -101,7 +101,7 @@ export function useWorkflowAutosave(options: WorkflowAutosaveOptions): () => voi
           if (result.kind === 'saved') {
             opts.lastSavedGraphJsonRef.current = attemptedJson;
             opts.baseVersionIdRef.current = result.workflowVersionId;
-            opts.onSaved(result.workflowVersionId);
+            opts.onSaved?.(result.workflowVersionId);
             opts.onStatus({ kind: 'saved' });
           } else if (result.kind === 'conflict') {
             opts.onStatus({ kind: 'conflict' });

@@ -1,0 +1,123 @@
+/**
+ * File: StudioToolbar.test.tsx
+ * Component tests for Studio's conflict banner and reduced toolbar (Connect, Layout, Test run,
+ * Promote..., Save, More). Split out of the old versionPanels.test.tsx when the version and promotion
+ * panels moved to the release console.
+ */
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { StudioToolbar, type StudioToolbarProps } from './StudioToolbar';
+import { ConflictBanner } from '../Versions/ConflictBanner';
+
+describe('ConflictBanner', () => {
+  it('offers both explicit choices and reports a failed resolution', () => {
+    const onReload = vi.fn();
+    const onSaveMine = vi.fn();
+    render(<ConflictBanner message="Newer version v4 exists." busy={false} resolveError="Try again." onReloadLatest={onReload} onSaveMine={onSaveMine} />);
+    expect(screen.getByRole('alert').textContent).toContain('Autosave is paused');
+    expect(screen.getByText('Try again.')).toBeTruthy();
+    fireEvent.click(screen.getByText('Reload latest (discard my changes)'));
+    fireEvent.click(screen.getByText('Save mine as a new version anyway'));
+    expect(onReload).toHaveBeenCalledTimes(1);
+    expect(onSaveMine).toHaveBeenCalledTimes(1);
+  });
+
+  it('disables both choices while one is in flight', () => {
+    render(<ConflictBanner message="m" busy resolveError={null} onReloadLatest={() => {}} onSaveMine={() => {}} />);
+    expect((screen.getByText('Reload latest (discard my changes)') as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByText('Save mine as a new version anyway') as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('StudioToolbar', () => {
+  /**
+   * Builds toolbar props for a workflow that is open and idle, with no-op handlers.
+   * @param over Props to override.
+   * @returns A complete props object.
+   */
+  const props = (over: Partial<StudioToolbarProps> = {}): StudioToolbarProps => ({
+    canUndo: false,
+    canRedo: false,
+    onUndo: () => {},
+    onRedo: () => {},
+    connectMode: false,
+    onToggleConnectMode: () => {},
+    blockingIssueCount: 0,
+    onSaveVersion: () => {},
+    publishState: { kind: 'idle' },
+    onLoadSample: () => {},
+    layoutDirection: 'horizontal',
+    onToggleLayoutDirection: () => {},
+    configDrawerOpen: false,
+    onToggleConfigDrawer: () => {},
+    autosaveStatus: { kind: 'idle' },
+    conflictActive: false,
+    hasWorkflow: true,
+    onTestRun: () => {},
+    testRunState: { kind: 'idle' },
+    onPromote: () => {},
+    ...over,
+  });
+
+  it('calls the save action "Save version", never "Publish", and is one non-wrapping row', () => {
+    render(<StudioToolbar {...props()} />);
+    expect(screen.getByText('Save version')).toBeTruthy();
+    expect(screen.queryByText('Publish')).toBeNull();
+    expect(screen.getByRole('toolbar').className).toContain('flex-nowrap');
+  });
+
+  it('shows only Undo, Redo, Connect, Layout, Test run, Promote..., Save version and More in the bar', () => {
+    render(<StudioToolbar {...props()} />);
+    const labels = within(screen.getByRole('toolbar'))
+      .getAllByRole('button')
+      .map((b) => b.textContent?.trim());
+    expect(labels).toEqual(['Undo', 'Redo', 'Connect', '→ Horizontal', 'Test run', 'Promote…', 'Save version', 'More ▾']);
+  });
+
+  it('keeps the sample loader, View config and Restore inside the labelled More menu, not the bar', () => {
+    const onLoadSample = vi.fn();
+    const onToggleConfigDrawer = vi.fn();
+    const onOpenRecentVersions = vi.fn();
+    render(<StudioToolbar {...props({ onLoadSample, onToggleConfigDrawer, onOpenRecentVersions })} />);
+    expect(screen.queryByText(/atlas/i)).toBeNull();
+    expect(screen.queryByText('View config')).toBeNull();
+    fireEvent.click(screen.getByTestId('more-button'));
+    expect(screen.getByText('Sample / dev actions')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('config-menuitem'));
+    expect(onToggleConfigDrawer).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.click(screen.getByTestId('more-button'));
+    fireEvent.click(screen.getByTestId('versions-menuitem'));
+    expect(onOpenRecentVersions).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId('more-button'));
+    fireEvent.click(screen.getByText(/Load atlas/));
+    expect(onLoadSample).toHaveBeenCalledTimes(1);
+  });
+
+  it('Promote... and Test run call their handlers, and both are disabled with no workflow open', () => {
+    const onPromote = vi.fn();
+    const onTestRun = vi.fn();
+    const { rerender } = render(<StudioToolbar {...props({ onPromote, onTestRun })} />);
+    fireEvent.click(screen.getByTestId('promote-button'));
+    fireEvent.click(screen.getByTestId('test-run-button'));
+    expect(onPromote).toHaveBeenCalledTimes(1);
+    expect(onTestRun).toHaveBeenCalledTimes(1);
+    rerender(<StudioToolbar {...props({ onPromote, onTestRun, hasWorkflow: false })} />);
+    expect((screen.getByTestId('promote-button') as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId('test-run-button') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('says why a Test run failed and disables the button while it starts', () => {
+    const { rerender } = render(<StudioToolbar {...props({ testRunState: { kind: 'failed', message: 'Nothing is promoted to Dev yet.' } })} />);
+    expect(screen.getByTestId('test-run-error').textContent).toContain('Nothing is promoted to Dev yet.');
+    rerender(<StudioToolbar {...props({ testRunState: { kind: 'starting' } })} />);
+    expect((screen.getByTestId('test-run-button') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('blocks Save version while a conflict is unresolved and says why', () => {
+    render(<StudioToolbar {...props({ conflictActive: true })} />);
+    const save = screen.getByTestId('publish-button') as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(save.title).toMatch(/Resolve the conflict/);
+  });
+});

@@ -45,6 +45,17 @@ export function IconRuns(props: IconProps) {
   );
 }
 
+/** Release / environments: a box with an upward arrow (what is deployed). */
+export function IconRelease(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5" />
+      <path d="M12 16V3" />
+      <path d="m7.5 7.5 4.5-4.5 4.5 4.5" />
+    </svg>
+  );
+}
+
 export function IconApprovals(props: IconProps) {
   return (
     <svg {...base(props)}>

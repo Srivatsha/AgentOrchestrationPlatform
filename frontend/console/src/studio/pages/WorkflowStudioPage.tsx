@@ -57,7 +57,7 @@ import { BoundNodePropertyEditor } from '../components/PropertyEditor/BoundNodeP
 import { NodePalette } from '../components/Palette/NodePalette';
 import { StudioResourcesPanel } from '../components/ResourcesPanel/StudioResourcesPanel';
 import { SimulationPanel } from '../components/SimulationPanel/SimulationPanel';
-import { StudioToolbar, type AutosaveStatus, type PublishUiState } from '../components/Toolbar/StudioToolbar';
+import { StudioToolbar, type AutosaveStatus, type PublishUiState, type TestRunUiState } from '../components/Toolbar/StudioToolbar';
 import { ValidationPanel } from '../components/ValidationPanel/ValidationPanel';
 import { WorkflowStudioChatPanel } from '../components/ChatPanel/WorkflowStudioChatPanel';
 import { useConnectorCatalog } from '../state/useConnectorCatalog';
@@ -69,17 +69,11 @@ import type { GraphAction } from '../state/graphHistoryReducer';
 import { ApiError } from '../../api/errors';
 import { HttpWorkflowPublishClient } from '../api/publishClient';
 import { HttpVersionsClient, type VersionDetail } from '../api/versionsClient';
-import { HttpPromotionClient } from '../api/promotionClient';
 import { ConflictBanner } from '../components/Versions/ConflictBanner';
-import { StudioVersionsDrawer, type VersionsDrawerTab } from '../components/Versions/StudioVersionsDrawer';
+import { RecentVersionsDialog } from '../components/Versions/RecentVersionsDialog';
 import { HttpWorkflowStudioChatClient } from '../api/workflowStudioChatClient';
 import { useAuth } from '../../auth/AuthContext';
 import { HttpRunsClient } from '../api/runsClient';
-import { HttpTriggersClient } from '../api/triggersClient';
-import { RunPanel } from '../components/Runs/RunPanel';
-import { TriggersPanel } from '../components/Triggers/TriggersPanel';
-import { nodeVisuals } from '../domain/runs/runView';
-import { useRunSession } from '../state/useRunSession';
 import { overlayVisibility, useElementHeight } from '../state/useElementHeight';
 
 /** How long to wait after the last graph change before autosaving - long enough that a burst of
@@ -138,10 +132,8 @@ function generateNodeId(existingIds: ReadonlySet<string>, typeId: string): strin
 const publishClient = new HttpWorkflowPublishClient();
 const chatClient = new HttpWorkflowStudioChatClient();
 const versionsClient = new HttpVersionsClient();
-const promotionClient = new HttpPromotionClient();
 const collaborationClient = new HttpCollaborationClient();
 const runsClient = new HttpRunsClient();
-const triggersClient = new HttpTriggersClient();
 
 /** The full Workflow Studio screen: left resources pane, center canvas, right AI chat. */
 export function WorkflowStudioPage() {
@@ -213,17 +205,11 @@ export function WorkflowStudioPage() {
   const [conflict, setConflict] = useState<{ message: string } | null>(null);
   const [conflictBusy, setConflictBusy] = useState(false);
   const [conflictResolveError, setConflictResolveError] = useState<string | null>(null);
-  // Versions / Promote drawer (null = closed), and a key that changes after each successful save so
-  // the open drawer refreshes its lists.
-  const [versionsDrawerTab, setVersionsDrawerTab] = useState<VersionsDrawerTab | null>(null);
-  const [versionsRefreshKey, setVersionsRefreshKey] = useState<string | null>(null);
-  // Run / Triggers drawers ("run from Studio"). Like the versions drawer they share the bottom of the
-  // center column, so opening one closes the others (see the toolbar wiring below) - three stacked
-  // drawers would leave the canvas no room.
-  const [runDrawerOpen, setRunDrawerOpen] = useState(false);
-  const [triggersOpen, setTriggersOpen] = useState(false);
-  const [runSession, runControls] = useRunSession(runsClient, workflowId.trim());
-  const runVisuals = useMemo(() => nodeVisuals(runSession.timeline), [runSession.timeline]);
+  // Studio's small "restore a recent version of my draft" dialog (More menu). The full history,
+  // compare and promote live on the workflow's release page.
+  const [recentVersionsOpen, setRecentVersionsOpen] = useState(false);
+  // Test run: starts a run of the promoted version, then navigates to it in Runs.
+  const [testRunState, setTestRunState] = useState<TestRunUiState>({ kind: 'idle' });
   // Floating canvas chrome (minimap, tools strip) is dropped when a drawer leaves the canvas short.
   const canvasViewportRef = useRef<HTMLDivElement>(null);
   const overlays = overlayVisibility(useElementHeight(canvasViewportRef));
@@ -322,7 +308,8 @@ export function WorkflowStudioPage() {
     baseVersionIdRef.current = null;
     setConflict(null);
     setConflictResolveError(null);
-    setVersionsDrawerTab(null);
+    setRecentVersionsOpen(false);
+    setTestRunState({ kind: 'idle' });
 
     if (!id) {
       store.dispatch({ type: 'LOAD_GRAPH', graph: EMPTY_GRAPH });
@@ -520,7 +507,6 @@ export function WorkflowStudioPage() {
         setPublishState({ kind: 'succeeded', workflowVersionId: result.workflowVersionId });
         lastSavedGraphJsonRef.current = JSON.stringify(graphAtSaveTime);
         baseVersionIdRef.current = result.workflowVersionId;
-        setVersionsRefreshKey(result.workflowVersionId);
         setAutosaveStatus({ kind: 'idle' });
       } else if (result.kind === 'conflict') {
         // Someone else saved a newer version. Nothing was written; the banner makes the author choose.
@@ -569,7 +555,6 @@ export function WorkflowStudioPage() {
     generationRef: loadGenerationRef,
     save: (id, graph, baseVersionId) => publishClient.saveDraft(id, graph, session?.userId ?? '', baseVersionId),
     onStatus: setAutosaveStatus,
-    onSaved: setVersionsRefreshKey,
     onConflict: (message) => setConflict({ message }),
   });
 
@@ -580,7 +565,6 @@ export function WorkflowStudioPage() {
     store.dispatch({ type: 'LOAD_GRAPH', graph: detail.graph });
     baseVersionIdRef.current = detail.version.versionId;
     lastSavedGraphJsonRef.current = JSON.stringify(detail.graph);
-    setVersionsRefreshKey(detail.version.versionId);
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
     setPublishState({ kind: 'idle' });
@@ -621,7 +605,6 @@ export function WorkflowStudioPage() {
       if (result.kind === 'saved') {
         baseVersionIdRef.current = result.workflowVersionId;
         lastSavedGraphJsonRef.current = JSON.stringify(graphAtSaveTime);
-        setVersionsRefreshKey(result.workflowVersionId);
         setConflict(null);
         setAutosaveStatus({ kind: 'saved' });
       } else if (result.kind === 'conflict') {
@@ -636,6 +619,39 @@ export function WorkflowStudioPage() {
     } finally {
       setConflictBusy(false);
     }
+  }
+
+  /**
+   * Test run: starts a run of the workflow's PROMOTED version (never the draft on the canvas) with an
+   * empty input and lands on it in Runs, where the live timeline, cancel and run-again live.
+   *
+   * Steps:
+   * 1. Require an open workflow.
+   * 2. Start the run through the shared runs client (IWorkflowRunControlClient).
+   * 3. On success navigate to /runs/:runId, remembering this Studio URL as the Back target.
+   * 4. On failure (nothing promoted, quota, permission) say why in the toolbar; stay here.
+   */
+  async function handleTestRun(): Promise<void> {
+    const id = workflowId.trim();
+    if (!id) return;
+    setTestRunState({ kind: 'starting' });
+    try {
+      const { runId } = await runsClient.startRun(id, '{}');
+      setTestRunState({ kind: 'idle' });
+      navigate(`/runs/${encodeURIComponent(runId)}`, { state: { from: `/workflow-studio?workflowId=${encodeURIComponent(id)}` } });
+    } catch (err) {
+      const reason = err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Unknown error.';
+      setTestRunState({
+        kind: 'failed',
+        message: err instanceof ApiError && err.status === 404 ? 'Nothing is promoted to Dev yet. Use Promote... first.' : reason,
+      });
+    }
+  }
+
+  /** Opens this workflow's release page on its Promotions tab (the lifecycle now lives there). */
+  function handlePromote(): void {
+    const id = workflowId.trim();
+    if (id) navigate(`/release/workflows/${encodeURIComponent(id)}?tab=promotions`);
   }
 
   return (
@@ -658,25 +674,11 @@ export function WorkflowStudioPage() {
           onSaveVersion={() => void handlePublish()}
           publishState={publishState}
           autosaveStatus={autosaveStatus}
-          versionsDrawerTab={versionsDrawerTab}
-          onToggleVersionsDrawer={(tab) => {
-            setRunDrawerOpen(false);
-            setTriggersOpen(false);
-            setVersionsDrawerTab((current) => (current === tab ? null : tab));
-          }}
-          onToggleRunPanel={() => {
-            setVersionsDrawerTab(null);
-            setTriggersOpen(false);
-            setRunDrawerOpen((v) => !v);
-          }}
-          runPanelOpen={runDrawerOpen}
-          runActive={runSession.phase === 'starting' || runSession.phase === 'watching'}
-          onToggleTriggers={() => {
-            setVersionsDrawerTab(null);
-            setRunDrawerOpen(false);
-            setTriggersOpen((v) => !v);
-          }}
-          triggersOpen={triggersOpen}
+          hasWorkflow={workflowId.trim() !== ''}
+          onTestRun={() => void handleTestRun()}
+          testRunState={testRunState}
+          onPromote={handlePromote}
+          onOpenRecentVersions={() => setRecentVersionsOpen(true)}
           conflictActive={conflict !== null}
           onOpenTemplates={() => setTemplatesOpen(true)}
           collaborationTab={collaborationTab}
@@ -755,7 +757,6 @@ export function WorkflowStudioPage() {
               onMoveNodes={canvasLayout.setNodePositions}
               direction={layoutDirection}
               zoom={zoom}
-              runVisuals={runVisuals}
             />
           </div>
 
@@ -844,40 +845,13 @@ export function WorkflowStudioPage() {
 
         {templatesOpen && <TemplateGalleryDialog canvasHasContent={!isEmptyGraph(store.graph)} onApply={handleApplyTemplate} onClose={handleCloseTemplates} />}
 
-        {runDrawerOpen && (
-          <RunPanel
+        {recentVersionsOpen && (
+          <RecentVersionsDialog
             workflowId={workflowId.trim()}
-            versionsClient={versionsClient}
-            session={runSession}
-            controls={runControls}
-            hasUnsavedChanges={graphJson !== lastSavedGraphJsonRef.current}
-            refreshKey={versionsRefreshKey}
-            onOpenPromote={() => {
-              setRunDrawerOpen(false);
-              setVersionsDrawerTab('promote');
-            }}
-            onClose={() => setRunDrawerOpen(false)}
-            onSelectNode={(nodeId) => {
-              setSelectedNodeId(nodeId);
-              setSelectedEdgeId(null);
-            }}
-          />
-        )}
-
-        {triggersOpen && <TriggersPanel workflowId={workflowId.trim()} client={triggersClient} onClose={() => setTriggersOpen(false)} />}
-
-        {versionsDrawerTab && (
-          <StudioVersionsDrawer
-            tab={versionsDrawerTab}
-            onTabChange={setVersionsDrawerTab}
-            onClose={() => setVersionsDrawerTab(null)}
-            versionsClient={versionsClient}
-            promotionClient={promotionClient}
-            workflowId={workflowId}
-            currentUserId={session?.userId}
-            refreshKey={versionsRefreshKey}
+            client={versionsClient}
             hasUnsavedChanges={graphJson !== lastSavedGraphJsonRef.current}
             onRestored={adoptServerVersion}
+            onClose={() => setRecentVersionsOpen(false)}
           />
         )}
       </div>

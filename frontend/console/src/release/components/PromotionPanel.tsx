@@ -9,11 +9,16 @@
 // names no environment itself and follows a change to that configuration. It also shows, for the
 // selected version, what would block promoting it and which credential scopes promoting it would
 // grant, because an approver shouldn't have to read the graph to learn what they are authorizing.
+//
+// Moved from Studio's Versions drawer to the workflow release page (build-release-console). It gained
+// one input, `canPromote`: when false (the signed-in role may not promote) the Promote/Rollback buttons
+// are not rendered and the panel says it is read-only. That is advisory UX only; the server still
+// refuses every promote/rollback it does not allow, and those refusals are shown verbatim.
 
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError } from '../../../api/errors';
-import type { IPromotionClient, PromotionResult } from '../../api/promotionClient';
-import type { EnvironmentName, IVersionsClient, PromotionCheck, PromotionOverview, VersionSummary } from '../../api/versionsClient';
+import { ApiError } from '../../api/errors';
+import type { IPromotionClient, PromotionResult } from '../../studio/api/promotionClient';
+import type { EnvironmentName, IVersionsClient, PromotionCheck, PromotionOverview, VersionSummary } from '../../studio/api/versionsClient';
 import { authorLabel, formatWhen } from './versionFormat';
 
 /** Props for {@link PromotionPanel}. */
@@ -27,6 +32,8 @@ export interface PromotionPanelProps {
   readonly preselectedVersionId: string | null;
   /** Changes whenever the editor saved a new version, so the lists refresh. */
   readonly refreshKey: string | null;
+  /** False renders the panel read-only (no Promote/Rollback buttons). Defaults to true. UX only: the server decides. */
+  readonly canPromote?: boolean;
 }
 
 type Pending = { readonly kind: 'promote' | 'rollback'; readonly environment: EnvironmentName };
@@ -47,7 +54,7 @@ function outcomeOf(result: PromotionResult, successText: string): Outcome {
 }
 
 /** The promotion tab. */
-export function PromotionPanel({ versionsClient, promotionClient, workflowId, currentUserId, preselectedVersionId, refreshKey }: PromotionPanelProps) {
+export function PromotionPanel({ versionsClient, promotionClient, workflowId, currentUserId, preselectedVersionId, refreshKey, canPromote = true }: PromotionPanelProps) {
   const [versions, setVersions] = useState<VersionSummary[] | null>(null);
   const [overview, setOverview] = useState<PromotionOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -141,6 +148,12 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
         </p>
       )}
 
+      {!canPromote && (
+        <p className="rounded-sm bg-surface px-2 py-1 text-ink-soft" role="status" data-testid="promotions-read-only">
+          Read-only: your role cannot promote or roll back. You can see what is live and the promotion history.
+        </p>
+      )}
+
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor="promote-version" className="text-ink-soft">
           Version to promote
@@ -205,6 +218,7 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
                   <span className="text-warning">You authored this version, so someone else needs to promote it here.</span>
                 )}
               </div>
+              {canPromote && (
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                 {promoteConfirming ? (
                   <>
@@ -251,6 +265,7 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
                   </>
                 )}
               </div>
+              )}
             </li>
           );
         })}

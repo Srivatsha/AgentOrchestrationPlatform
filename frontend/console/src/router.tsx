@@ -15,6 +15,8 @@ import { ProjectsPage } from './pages/ProjectsPage';
 import { QueuesPage } from './pages/QueuesPage';
 import { AssetsPage } from './pages/AssetsPage';
 import { PersonasPage } from './pages/PersonasPage';
+import { EnvironmentsPage } from './release/pages/EnvironmentsPage';
+import { WorkflowReleasePage } from './release/pages/WorkflowReleasePage';
 import { WorkflowStudioPage } from './studio/pages/WorkflowStudioPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { RouteGuard } from './auth/RouteGuard';
@@ -48,6 +50,29 @@ export const router = createBrowserRouter([
         element: (
           <RouteGuard roles={ANY_AUTHENTICATED_ROLE}>
             <DashboardPage />
+          </RouteGuard>
+        ),
+      },
+      {
+        // Release console (build-release-console): what is live per environment, and one workflow's
+        // live config / versions / promotions / triggers (tab held in the URL). Read access matches
+        // the other modules; promote/rollback are re-checked by the Registry server-side.
+        path: 'release/environments',
+        element: (
+          <RouteGuard roles={ANY_AUTHENTICATED_ROLE}>
+            <ErrorBoundary title="Environments">
+              <EnvironmentsPage />
+            </ErrorBoundary>
+          </RouteGuard>
+        ),
+      },
+      {
+        path: 'release/workflows/:workflowId',
+        element: (
+          <RouteGuard roles={ANY_AUTHENTICATED_ROLE}>
+            <ErrorBoundary title="Workflow release">
+              <WorkflowReleasePage />
+            </ErrorBoundary>
           </RouteGuard>
         ),
       },
