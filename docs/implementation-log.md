@@ -9,6 +9,22 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-07: Execution console and grouped navigation
+`8ab63b8` merges `feat/execution-console`. Chunk `build-execution-console`: Architect Black Bolt, built by Medusa, approved after 2 revisions.
+- **Left nav:** regrouped from one definition: Overview, Build, Execution (Runs, Approvals, Queues) and Configure. The Release group is one more entry.
+- **Execution > Runs:**
+  - run list with server-side filters held in the URL, an explicit "All projects" choice, cursor paging and a Start run dialog;
+  - run detail on the shared timeline;
+  - Cancel and Run again, shown only where the run's state allows them;
+  - live refresh that stops at a final state.
+- **Shared runs client:** the §22 `IWorkflowRunControlClient` is implemented on Studio's `runsClient.ts`, and Studio's run panel gained Cancel.
+- **Tests:** vitest 513 of 513 passed. A real-stack Playwright test (start, watch, cancel, run again) passed against an isolated database.
+- **Follow-ups:**
+  - Remove the stray test workflow `3ef6aa66-…` from `AgentPlatformDev`.
+  - `build-approval-inbox-ui`: remove the dev-only inbox text.
+  - Document the older helpers in Studio's `runAndTriggers.test.tsx` and `runView.test.ts`.
+  - Seed a second dev user so separate-approver promotion can be tested.
+
 ## 2026-11-07: Run status recorded as it happens
 `4e160c6` merges `feat/run-status-sync`. Chunk `build-run-status-sync`: Architect Echo, built by Sunspot, approved after 1 revision.
 - **Problem confirmed:** runs nobody opened stayed `Running` after the engine finished them. Opening a run saved the time of the read as the finish time.

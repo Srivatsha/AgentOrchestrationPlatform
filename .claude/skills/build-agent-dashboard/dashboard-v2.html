@@ -138,8 +138,8 @@
 
 <script type="application/json" id="dashboard-data">{
   "meta": {
-    "snapshotAt": "2026-11-07T05:35:20.939Z",
-    "rosterLastUpdated": "2026-11-07T05:23:32.383Z",
+    "snapshotAt": "2026-11-07T14:25:31.853Z",
+    "rosterLastUpdated": "2026-11-07T13:43:51.379Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
@@ -693,6 +693,22 @@
       "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-11-07T04:31:17.398Z"
+    },
+    {
+      "name": "Black Bolt",
+      "type": "architect",
+      "chunk": "build-execution-console",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-07T05:36:54.701Z"
+    },
+    {
+      "name": "Medusa",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-execution-console",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-07T05:36:54.701Z"
     }
   ],
   "chunks": [
@@ -1515,11 +1531,11 @@
       "dependsOn": "`build-run-operations`, `build-run-status-sync`, `build-console-ui`",
       "blocks": "`build-workflow-insights`, `build-operations-console`, `build-project-scoping`",
       "precondition": null,
-      "preStart": "Not started",
-      "postCompletion": "Not started",
-      "revisionCycles": 0,
-      "notes": "Added 2026-11-05 (gap closure, component spec §23). Console Execution section, split out of `build-run-operations`. Dazzler was earmarked for this.",
-      "assignedAgent": null,
+      "preStart": "Approved",
+      "postCompletion": "Approved",
+      "revisionCycles": 2,
+      "notes": "Added 2026-11-05 (gap closure, component spec §23). Console Execution section, split out of `build-run-operations`. Dazzler was earmarked for this. **Pre-start review (Architect Black Bolt, 2026-11-07, judged at master `4e160c6`): Approved with conditions.** Dependencies verified in this ledger: `build-run-operations`, `build-run-status-sync`, `build-console-ui` all Post-Completion: Approved. Brief checked against spec §§1, 22, 23: no drift; the Gateway already serves `GET /api/v1/runs` with server-side status/workflow/project/from/to filters and an offset `nextCursor`, `POST /runs/{id}/cancel` (202, 409 terminal) and `POST /runs/{id}/rerun` (202, 409 not promoted), and the run summary carries workflow name, version number, project, trigger, cancellationRequested and input. No in-flight chunk claims these files; `build-release-console` (not started) will add a Release group to the nav defined here. Conditions: (1) owner nav decision of 2026-11-07 — Overview: Dashboard; Build: Workflow Studio; Execution: Runs, Approvals, Queues; Configure: Projects, Assets, Personas — in ONE nav definition that a Release group can be appended to; no Release pages. (2) Implement the TS `IWorkflowRunControlClient` of §22 by extending/sharing Studio's runs client and timeline model, not a second one. (3) Remove `dev-approver`/\"returns 503\" copy from run pages and run fixtures only; ApprovalInboxPage belongs to `build-approval-inbox-ui`. (4) Studio edits limited to adding Cancel to the run panel (owner's session edits Studio). (5) Branch `feat/execution-console`, worktree `C:/wt/exec`, browser test on DB `AgentPlatformExec` and non-default ports, overrides uncommitted. Specialist: Medusa (`ui-ux-ax-agent`). **Resumed 2026-11-07 after an accidental interrupt; DB `AgentPlatformExec` created by Black Bolt (33 schema migrations + seed). Post-completion review 1 (Black Bolt, branch `feat/execution-console` at `9f7fa3f`): Needs Revision.** Verified myself: `npm run build` OK, vitest 53 files / 508 passed; nav is one `NAV_GROUPS` definition matching the owner grouping; `IWorkflowRunControlClient` added on Studio's `runsClient.ts` (no second client/timeline model, read/control interfaces separate); filters and `nextCursor` server-side, explicit All projects, project tab in `?tab=`; Cancel/Run again gated on final states; no \"Cancelling\" status; run pages free of dev-approver/503 copy (approval fixtures and inbox left for `build-approval-inbox-ui`); no overrides committed. Gaps: (R1) architect.md 6a — real `HttpRunsClient.rerun` (and `cancelRun` request shape) is never exercised by any test; (R2) Documentation convention — touched files have undocumented functions: `AppShell.tsx` readPersistedCollapsed, toggleCollapsed; `ProjectsPage.tsx` ProjectsPage, handleCreate, handleEditSave, handleArchive. **Post-completion review 2 (Black Bolt, 2026-11-07, branch at `880abc5`): Needs Revision — browser test unverified; held for the owner.** Verified: R1(a) `runsClient.test.ts` exercises the real `HttpRunsClient` cancel/rerun (path, Idempotency-Key, body, 409); R2 doc comments added; `npm run build` OK; vitest 54 files / 513 passed. Not verified: the real-stack Playwright run, including the new Run again steps. In cycle 1 Medusa started Gateway 6101 (PID 42212), Registry 6130 (PID 20648), Runner (PID 8788) and vite preview 6173 (PID 40508) WITHOUT the DB overlay, so they connected to **AgentPlatformDev**, which breaks the isolation rule. They left an unpromoted workflow `3ef6aa66-c1a3-4fc4-96f4-915b2fcbed58` (draft version `8769e970-7a8a-419d-8c3e-de38e0700259`) and dev-token issuance there. Stopping the processes was denied by the permission system, and the Architect did not work around that. Commit messages were rewritten to drop the trailer (owner rule change); trees are identical. Next: the owner stops those PIDs and decides on the AgentPlatformDev cleanup; then re-run `run-lifecycle.spec.ts` against AgentPlatformExec with the overlay applied, and approve if it passes. **Post-completion review 3 (Black Bolt, 2026-11-07, branch `feat/execution-console` at `880abc5`): Approved.** The owner stopped the stray stack. I re-ran the browser test myself on Gateway 6101, Registry 6130, Runner and preview 6173. Every connection string was set through env vars (ConnectionStrings__Gateway/WorkflowRegistry/Tenancy/AgentRunner) plus the file overlay, all pointing at AgentPlatformExec. Isolation proven through sys.sysprocesses by host PID before and after the run: my PIDs 30264/48792/32348 held sessions only on AgentPlatformExec, and nothing connected to AgentPlatformDev. Test workflow `b8a9185b-6551-4ce6-962e-006dccbbd9b7` (promoted as the one seeded user 2222) exists in Exec only. `run-lifecycle.spec.ts` passed 1/1 (54.3s): start, watch, cancel, Cancelled, Run again to a new run, cancel. The DB confirms run `12E02D76` Cancelled and run `0CA5397C` Cancelled with RerunOfRunId=`12E02D76`, both with cancellation requests. Afterwards: all processes stopped, 61xx free, overlay reverted, tree clean. Recorded exception: pre-existing helpers in two Studio test files this branch touched (`runAndTriggers.test.tsx`, `runView.test.ts`) remain undocumented. Studio edits were deliberately kept minimal because the owner's session edits Studio; this is a follow-up, not a gate.",
+      "assignedAgent": "Medusa",
       "deliverables": [
         "Sidebar Execution group with a Runs entry",
         "Run table showing workflow name, version, project, trigger, and status, with GUIDs secondary",
@@ -1594,7 +1610,9 @@
         "**Move, don't rewrite:** reuse `VersionHistoryPanel`, `PromotionPanel`, `GraphDiffView`, `ReadOnlyGraphView`, and the Triggers panel content.",
         "**Studio toolbar reduced to:** Connect, Layout, Test run, \"Promote…\", Save, More. - \"Promote…\" opens the workflow's release page on the Promotions tab. - Test run starts the run and links to it in Runs. - View config moves into More. - A small Versions menu in Studio keeps \"restore a recent version of my draft\".",
         "**Studio cleanup:** remove the Studio drawers that moved, along with the state for them in `WorkflowStudioPage.tsx`.",
-        "**Deep links** both ways: from Studio to release page to Runs, and from the release page back to Studio for the draft."
+        "**Deep links** both ways: from Studio to release page to Runs, and from the release page back to Studio for the draft.",
+        "**Test helper docs:** add doc comments to the undocumented helpers in `studio/components/Runs/runAndTriggers.test.tsx` and `runView.test.ts`. This was carried over from `build-execution-console`.",
+        "**Status docs:** update the Console and Workflow Registry sections of `docs/platform-status.md`, and add an entry to `docs/implementation-log.md`."
       ],
       "definitionOfDone": [
         "**Overview endpoint tests** run against a real database and cover tenant isolation, one test per environment column, and paging.",

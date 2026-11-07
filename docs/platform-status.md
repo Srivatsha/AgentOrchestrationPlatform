@@ -2,7 +2,7 @@
 
 The current state of `master`, written so an agent or engineer doesn't have to rediscover it.
 
-- **Last updated:** 2026-11-07, at `master` `4e160c6`.
+- **Last updated:** 2026-11-07, at `master` `8ab63b8`.
 - **Target design:** `planning/component-technical-specification.md`.
 - **History:** `docs/implementation-log.md`.
 - **Review verdicts:** `.claude/build-status.md`.
@@ -16,7 +16,7 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 | Authoring (Workflow Studio) | Working: canvas, versions, AI-assisted edits, simulation, triggers, comments, templates, promotion |
 | Running a workflow | Working end to end for the HTTP, decision, transform, wait, fork/join, for-each, sub-workflow and approval nodes |
 | Human approvals | Working through authenticated APIs since `3dd613c`. The Console inbox UI still needs `build-approval-inbox-ui` |
-| Cancel and run again | Backend APIs work. The Console UI is in progress (`build-execution-console`) |
+| Cancel and run again | Working, in the Console's Execution > Runs and in Studio's run panel (since `8ab63b8`) |
 | Run status in lists and metrics | Accurate since `4e160c6`. The Runner records status as it happens |
 | Sign-in | A dev token issuer only (`DevAuthController`). Real OIDC needs `build-identity-provider` and `build-console-sign-in` |
 | Authorization | Database personas in the Gateway. The Registry has no permission checks yet (`build-permission-enforcement`) |
@@ -113,7 +113,19 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 - **LLM Gateway:** writes `observability.CostLedger`.
 
 ### Console (frontend/console)
-- **Routes:** `/dashboard`, `/runs`, `/runs/:runId`, `/approvals`, `/projects`, `/projects/:projectId`, `/queues`, `/assets`, `/personas`, `/workflow-studio`, `/login`, `/forbidden`.
+- **Navigation:** one definition, `NAV_GROUPS` in `frontend/console/src/components/navConfig.tsx`.
+  - Overview: Dashboard (`/dashboard`)
+  - Build: Workflow Studio (`/workflow-studio`); Library planned (`build-library-console`)
+  - Release: planned, Environments (`build-release-console` adds one group entry)
+  - Execution: Runs (`/runs`, `/runs/:runId`), Approvals (`/approvals`), Queues (`/queues`)
+  - Configure: Projects (`/projects`, `/projects/:projectId?tab=workflows|assets|queues|runs`), Assets (`/assets`), Personas (`/personas`)
+- **Execution, since `8ab63b8`:**
+  - **Run list:** workflow name, version, project, trigger and status, with GUIDs shown as secondary. Server-side filters (status, workflow, project with an explicit "All projects", dates) are held in the URL, with "Load more" paging through `nextCursor`. A Start run dialog starts the promoted version with a JSON input.
+  - **Run detail:** built on the shared timeline. It shows node steps, the failure reason, approval and timer waits, input and output, and a link to the run it repeats. Back keeps the list's filters and tab.
+  - **Actions:** Cancel, with confirmation, appears only on runs that haven't ended. "Cancellation requested" is shown as a fact. Run again appears only on ended runs and says it uses the currently promoted version.
+  - **Live refresh:** stops at a final state and pauses while the tab is hidden.
+  - **Shared client:** Studio's run panel uses the same client (`studio/api/runsClient.ts`: `IWorkflowRunControlClient` and `IRunTimelineReadClient`) and has Cancel.
+  - **Browser test:** `e2e/run-lifecycle.spec.ts` covers start, watch, cancel and run again. It runs only with `E2E_REAL_STACK=1` and `E2E_WORKFLOW_NAME` set, and the preview needs `VITE_GATEWAY_URL` at start-up.
 - **Workflow Studio:**
   - canvas, palette, properties, validation and simulation;
   - AI chat;
@@ -122,9 +134,10 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - comments and activity;
   - templates, import and delete.
 - **Limits:**
-  - run pages and the inbox still carry dev-only text (`dev-approver`, "returns 503");
-  - the nav is flat (regrouping is in `build-execution-console`);
-  - Studio is crowded (`build-release-console` moves versions, promotions, live config and triggers out).
+  - the approval inbox still carries dev-only text (`dev-approver`, a 503 note), which `build-approval-inbox-ui` fixes;
+  - the paused-on-approval view has component tests only;
+  - Studio is crowded (`build-release-console` moves versions, promotions, live config and triggers out);
+  - only one dev user is seeded, so a separate-approver promotion can't be exercised locally.
 
 ## Known test state (2026-11-07)
 - **Full backend suite:** 1,131 of 1,134 passed on the run-status-sync branch.

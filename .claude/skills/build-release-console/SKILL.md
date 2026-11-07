@@ -57,6 +57,8 @@ Workflow Studio is too crowded. Split it by build-time versus run-time:
   - A small Versions menu in Studio keeps "restore a recent version of my draft".
 - [ ] **Studio cleanup:** remove the Studio drawers that moved, along with the state for them in `WorkflowStudioPage.tsx`.
 - [ ] **Deep links** both ways: from Studio to release page to Runs, and from the release page back to Studio for the draft.
+- [ ] **Test helper docs:** add doc comments to the undocumented helpers in `studio/components/Runs/runAndTriggers.test.tsx` and `runView.test.ts`. This was carried over from `build-execution-console`.
+- [ ] **Status docs:** update the Console and Workflow Registry sections of `docs/platform-status.md`, and add an entry to `docs/implementation-log.md`.
 
 ## Definition of done
 - [ ] **Overview endpoint tests** run against a real database and cover tenant isolation, one test per environment column, and paging.
