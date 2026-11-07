@@ -114,6 +114,15 @@ describe('StudioToolbar', () => {
     expect((screen.getByTestId('test-run-button') as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('disables Save version while the draft is loading and says why', () => {
+    const { rerender } = render(<StudioToolbar {...props({ draftLoading: true })} />);
+    const save = screen.getByTestId('publish-button') as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(save.title).toMatch(/Loading the draft/);
+    rerender(<StudioToolbar {...props({ draftLoading: false })} />);
+    expect((screen.getByTestId('publish-button') as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('blocks Save version while a conflict is unresolved and says why', () => {
     render(<StudioToolbar {...props({ conflictActive: true })} />);
     const save = screen.getByTestId('publish-button') as HTMLButtonElement;

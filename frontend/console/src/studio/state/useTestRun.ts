@@ -10,8 +10,8 @@ import type { TestRunUiState } from '../components/Toolbar/StudioToolbar';
 export interface UseTestRunResult {
   /** idle, starting, or failed with the message the toolbar shows. */
   readonly state: TestRunUiState;
-  /** Starts the test run for the open workflow (a no-op when no workflow is open). */
-  readonly start: () => Promise<void>;
+  /** Starts the test run for the open workflow with the given input JSON (default an empty object); a no-op when no workflow is open. */
+  readonly start: (inputJson?: string) => Promise<void>;
   /** Clears a previous failure (used when the open workflow changes). */
   readonly reset: () => void;
 }
@@ -32,15 +32,15 @@ export function describeTestRunFailure(err: unknown): string {
 }
 
 /**
- * Test run: starts a run of the workflow's PROMOTED version (never the draft on the canvas) with an
- * empty input and lands on it in Runs, where the live timeline, cancel and run-again live.
+ * Test run: starts a run of the workflow's PROMOTED version (never the draft on the canvas) with the
+ * given input JSON (an empty object by default) and lands on it in Runs, where the live timeline, cancel and run-again live.
  * @param workflowId The open workflow's id (blank when none is open).
  * @param runsClient The shared runs client.
  * @returns The action's state and its start/reset functions.
  * @remarks
  * Steps on start:
  * 1. Require an open workflow.
- * 2. Start the run through the client.
+ * 2. Start the run through the client with the given input.
  * 3. On success navigate to /runs/:runId, remembering this Studio URL as the Back target.
  * 4. On failure keep the user in Studio and expose why (see {@link describeTestRunFailure}).
  */
@@ -48,12 +48,12 @@ export function useTestRun(workflowId: string, runsClient: IWorkflowRunControlCl
   const navigate = useNavigate();
   const [state, setState] = useState<TestRunUiState>({ kind: 'idle' });
 
-  const start = useCallback(async (): Promise<void> => {
+  const start = useCallback(async (inputJson: string = '{}'): Promise<void> => {
     const id = workflowId.trim();
     if (!id) return;
     setState({ kind: 'starting' });
     try {
-      const { runId } = await runsClient.startRun(id, '{}');
+      const { runId } = await runsClient.startRun(id, inputJson);
       setState({ kind: 'idle' });
       navigate(`/runs/${encodeURIComponent(runId)}`, { state: { from: `/workflow-studio?workflowId=${encodeURIComponent(id)}` } });
     } catch (err) {

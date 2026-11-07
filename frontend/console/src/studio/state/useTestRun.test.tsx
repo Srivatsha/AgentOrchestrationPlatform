@@ -31,6 +31,13 @@ describe('useTestRun', () => {
     expect(result.current.run.state.kind).toBe('idle');
   });
 
+  it('sends the given input JSON to the run', async () => {
+    const startRun = vi.fn().mockResolvedValue({ runId: 'run-2' });
+    const { result } = setup('wf-1', clientWith(startRun));
+    await act(() => result.current.run.start('{"orderId":42}'));
+    expect(startRun).toHaveBeenCalledWith('wf-1', '{"orderId":42}');
+  });
+
   it('does nothing without an open workflow', async () => {
     const startRun = vi.fn();
     const { result } = setup('  ', clientWith(startRun));

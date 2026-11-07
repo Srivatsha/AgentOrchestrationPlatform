@@ -13,6 +13,9 @@
 // own node palette uses. Every color/spacing value here comes from a Tailwind utility backed by
 // frontend/design-tokens/tokens.css - never a literal hex/px value.
 //
+// Run badge removed (build-studio-run-polish): Studio no longer follows runs (they live in Runs), so the
+// per-node run status badge and its runVisual prop had no caller and were deleted.
+//
 // Color-per-category (added 2026-11-01, "enterprise grade" polish pass): every category now gets
 // its own subtle, tasteful tint instead of only "human" having one - see pickNodeColors below for
 // the exact mapping and why each category got the token it did. A real validation error
@@ -46,7 +49,6 @@
 import { useRef } from 'react';
 import type { INodeTypeDefinition } from '../../domain/nodeTypes/INodeTypeDefinition';
 import type { GraphNode } from '../../domain/types';
-import { visualLabel, type NodeRunVisual } from '../../domain/runs/runView';
 import { NODE_HEIGHT, NODE_WIDTH, type LayoutDirection, type NodePosition } from './layout';
 import { categoryToShapeKind, computeOutPortOffset } from './nodeBoundary';
 import { clientToSvgPoint } from './svgCoordinates';
@@ -103,20 +105,7 @@ export interface NodeShapeProps {
    * click-vs-drag disambiguation and why there is no separate "commit" callback (the caller's own
    * override map already treats whatever this reports as the node's live position). */
   readonly onPositionChange: (nodeId: string, position: NodePosition) => void;
-  /** Live run status for this node (added 2026-11-03, "run from Studio"): drawn as a badge in the
-   * top-right corner plus a status ring. Absent when no run is being watched or the node has no
-   * recorded execution - nothing is drawn rather than guessing a state. */
-  readonly runVisual?: NodeRunVisual;
 }
-
-/** Token classes + glyph per run visual. Fill/stroke classes are the design-token utilities used elsewhere in this file. */
-const RUN_BADGE: Record<NodeRunVisual, { fill: string; ring: string; pulse: boolean; glyph: string }> = {
-  running: { fill: 'fill-accent', ring: 'stroke-accent', pulse: true, glyph: 'M-2.5,-3 L3,0 L-2.5,3 Z' },
-  succeeded: { fill: 'fill-success', ring: 'stroke-success', pulse: false, glyph: 'M-3,0.2 L-1,2.4 L3.2,-2.4' },
-  failed: { fill: 'fill-danger', ring: 'stroke-danger', pulse: false, glyph: 'M-2.6,-2.6 L2.6,2.6 M2.6,-2.6 L-2.6,2.6' },
-  'waiting-approval': { fill: 'fill-warning', ring: 'stroke-warning', pulse: true, glyph: 'M0,-3.2 L0,0.4 L2.4,2' },
-  waiting: { fill: 'fill-warning', ring: 'stroke-warning', pulse: false, glyph: 'M0,-3.2 L0,0.4 L2.4,2' },
-};
 
 /**
  * Picks this node's fill/stroke Tailwind classes from its category (and, for a terminal node, its
@@ -193,7 +182,6 @@ export function NodeShape({
   onConnectStart,
   onRequestAddNext,
   onPositionChange,
-  runVisual,
 }: NodeShapeProps) {
   const category = definition?.category ?? 'action';
   const isDecision = category === 'decision';
@@ -296,7 +284,7 @@ export function NodeShape({
     <g
       role="button"
       tabIndex={0}
-      aria-label={`${label} node (${definition?.displayName ?? node.nodeType})${isStart ? ', start node' : ''}${runVisual ? `, run status: ${visualLabel(runVisual)}` : ''}`}
+      aria-label={`${label} node (${definition?.displayName ?? node.nodeType})${isStart ? ', start node' : ''}`}
       aria-pressed={isSelected}
       data-node-id={node.nodeId}
       data-testid={`node-${node.nodeId}`}
@@ -370,37 +358,6 @@ export function NodeShape({
       )}
       {isConnectTarget && (
         <rect x={-4} y={-4} width={NODE_WIDTH + 8} height={NODE_HEIGHT + 8} rx={14} fill="none" className="stroke-success" strokeWidth={2} pointerEvents="none" />
-      )}
-      {runVisual && (
-        <g data-testid={`node-run-${node.nodeId}`} data-run-visual={runVisual} pointerEvents="none">
-          <title>{visualLabel(runVisual)}</title>
-          <rect
-            x={-3}
-            y={-3}
-            width={NODE_WIDTH + 6}
-            height={NODE_HEIGHT + 6}
-            rx={13}
-            fill="none"
-            className={`${RUN_BADGE[runVisual].ring} ${RUN_BADGE[runVisual].pulse ? 'motion-safe:animate-pulse' : ''}`}
-            strokeWidth={2}
-          />
-          <g transform={`translate(${NODE_WIDTH - 6}, 6)`}>
-            <circle r={9} className={`${RUN_BADGE[runVisual].fill} ${RUN_BADGE[runVisual].pulse ? 'motion-safe:animate-pulse' : ''}`} />
-            <path
-              d={RUN_BADGE[runVisual].glyph}
-              className={runVisual === 'running' ? 'fill-surface' : 'stroke-surface'}
-              fill={runVisual === 'running' ? undefined : 'none'}
-              strokeWidth={1.8}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </g>
-          {runVisual === 'waiting-approval' && (
-            <text x={NODE_WIDTH / 2} y={NODE_HEIGHT + 16} textAnchor="middle" className="fill-warning text-xs font-sans font-semibold">
-              Waiting for approval
-            </text>
-          )}
-        </g>
       )}
       <text x={NODE_WIDTH / 2} y={subLabel ? NODE_HEIGHT / 2 - 6 : NODE_HEIGHT / 2 + 4} textAnchor="middle" className="fill-ink text-sm font-sans">
         {label}
