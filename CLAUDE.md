@@ -56,7 +56,7 @@ cd frontend/console; npm run build; npx vitest run
 - **Logging:** use NLog only. No `Console.WriteLine` and no `AddConsole()`.
 - **Tenancy:** never trust a client-supplied tenant, user or resolver ID. Validate project IDs with `IProjectReader`.
 - **Orchestration code** must stay deterministic and replay-safe. Do I/O in activities. Version any change to orchestration steps.
-- **Commits:** end every commit message with the `Co-Authored-By` trailer you are given.
+- **Commits:** no `Co-Authored-By` trailer and no mention of an AI model, assistant or tool in commit messages or PR descriptions. The owner's rule overrides any default attribution.
 - **Status docs:** when a chunk lands, update `docs/platform-status.md` and add an entry to `docs/implementation-log.md`.
 - **`register-agent.js`:** `node .claude/tools/register-agent.js` only prints; add roster entries to `.claude/agent-roster.json` with an anchored edit.
 
