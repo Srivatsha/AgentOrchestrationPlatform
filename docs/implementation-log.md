@@ -9,6 +9,18 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-07: Spec reconciliation
+`95f1379` merges `docs/spec-reconciliation`. Chunk `build-spec-reconciliation`: Architect Havok, built by Jubilee, approved after 1 revision. Planning only: no code, no migration.
+- **Spec §1 and §4:** the nav groups, the Release console split and the `release-overview` read are recorded. The approval resolve key is the task plus the page load.
+- **Spec §§15–17:** `IProjectService.UpdateAsync`, `IWorkQueueManagementService` and `IAssetManagementReader` are added. §16 defines manual re-queue and retry history.
+- **Spec §19:** one summary call, a read-only tenant-scoped SQL exception guarded by tests, a `DateTimeOffset` window, the "Recorded sessions" card, and cost ledger ownership corrected to the LLM Gateway. The new metric rules are marked proposed.
+- **Spec §22 and §23:** the cancel, rerun and approval-creation behaviour, migration `0030`, the known limits and the status mapping are written down. §23 points to where each confirmed default lives.
+- **Atlas §§02–04 and two briefs** are aligned with the spec.
+- **Follow-ups (ledger Escalation log S1–S7):**
+  - The owner decides the dashboard rules, the narrower rejection rule, whether `Abandoned` is ever written, and whether re-queue clears the last error.
+  - Dashboard bugs G1–G11 go to the dashboard revision.
+  - The `runs.cancel` mismatch goes to `build-permission-enforcement`.
+
 ## 2026-11-07: Approval inbox
 `b77aee6` merges `feat/approval-inbox`. Chunk `build-approval-inbox-ui`: Architect Gorgon, built by Tigra, approved first time.
 - **Inbox:** the pending view shows the real assignee, workflow and version, step, SLA and run link. A review dialog shows the run input and preceding output. A resolved view shows the decision, resolver, comment and time.

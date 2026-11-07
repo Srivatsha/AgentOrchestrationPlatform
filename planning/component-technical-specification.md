@@ -214,7 +214,13 @@ export interface IApprovalClient {
    * Steps:
    * 1. Validate a decision comment is present when decision === "rejected".
    * 2. POST /api/v1/approvals/{taskId}/resolve with an idempotency key
-   *    derived from taskId so a double-click can't resolve twice.
+   *    derived from taskId plus a per-page-load scope, so a double-click
+   *    in the same tab can't resolve twice. Amended 2026-11-07: the key
+   *    is `resolve-{taskId}-{pageLoadScope}`, not the task ID alone. A
+   *    task-only key would let a second tab or a second person replay the
+   *    first answer instead of getting the 409. The key stops a repeat in
+   *    one tab; the server's conditional update stays the authority, and
+   *    a second session gets 409 "already handled".
    * 3. On 409 (already resolved), surface "already handled" rather than
    *    a generic error — this is an expected race, not a failure.
    */
@@ -250,30 +256,69 @@ no new pattern, just more of the same one.
 
 - **Dashboard (landing page)** — replaces the bare run list as the default route. Run/approval/queue
   summary cards plus an agent-activity panel, all backed by `IDashboardClient` (§19). Read-only; no
-  new write path.
-- **Projects** — list/create/archive projects; a project switcher in `AppShell` scopes every other
-  module's queries (runs, queues, assets) to the selected project, mirroring how `TenantContext`
-  already scopes everything to a tenant. "All projects" remains a valid, explicit selection — scoping
-  is additive, never a hidden default that hides data.
-- **Queues** — list queues, inspect item status/retry history, manually add or re-queue an item. The
-  queue-detail view's item table is the one new place in this app doing high-frequency polling
-  (processing items move fast) — must use the same optimistic/reconciled pattern as approval
-  resolution, not a naive full re-fetch on an interval.
+  new write path. Amended 2026-11-07: `IDashboardClient` has two methods, `getSummary(windowDays)`
+  (one call for every card, as ratified in §19) and `getProjectMetrics(projectId)`. The session card is
+  labelled "Recorded sessions", not "Agent sessions", until a real activity source exists (§19).
+- **Projects** — list/create/edit/archive projects. Amended 2026-11-07 (owner decision, §23 defaults):
+  the **Project-tab model** replaces the earlier "app-wide switcher that scopes every module". A
+  project's own page, `/projects/:projectId?tab=workflows|assets|queues|runs`, shows that project's
+  workflows, assets, queues and runs, each fetched with an explicit server-side project parameter.
+  The standalone lists (`/runs`, `/queues`, `/assets`) are tenant-wide and offer an explicit
+  "All projects" choice next to a project filter. "All projects" is always a valid, selectable
+  value, never a hidden default that hides data. The selected project is held in the **URL** (the
+  route parameter or a query parameter), never in `localStorage` or a second client store, so a link
+  or a reload reproduces the same view. Archive asks for confirmation.
+- **Queues** — list queues, inspect item status and retry state, manually add an item, and re-queue a
+  `Failed` or `Abandoned` item (§16). Amended 2026-11-07: "retry history" means the item's current
+  retry count plus its last error message, as stored on `queues.QueueItems`; there is no per-attempt
+  history table for now. The queue-detail view's item table is the one new place in this app doing
+  high-frequency polling (processing items move fast) — must use the same optimistic/reconciled
+  pattern as approval resolution, not a naive full re-fetch on an interval.
 - **Assets** — list/create/edit typed assets (Text/Integer/Bool/Json); Credential-type assets show
   only their name and scope, **never** a value or a reveal control — the Console has no code path
-  that can see a secret, by construction, matching the Credential Broker's own boundary.
+  that can see a secret, by construction, matching the Credential Broker's own boundary. Delete asks
+  for confirmation (amended 2026-11-07).
 - **Personas (RBAC)** — list personas (roles) and their granted permissions; assign/revoke a persona
   for a user. Every mutating action here re-checks `personas.manage` server-side per §18's own
   checklist — this is the one module where a client-side mistake has the highest blast radius, so the
   server-side-authority rule (already stated above for publish/approve/promote) applies hardest here.
 
 **Checklist additions**
-- [ ] Project switcher state lives in the same place `TenantContext` already lives (URL or session,
-      not a second ad hoc store) and every new module's client reads it the same way
+- [ ] Amended 2026-11-07: the selected project is held in the URL (route or query parameter), never
+      in `localStorage` or a second ad hoc store, and every module that shows a project filter offers
+      an explicit "All projects" choice
 - [ ] No module queries across tenants or across projects implicitly — an "all projects" view is an
       explicit server-side query parameter, not a client-side merge of per-project calls
 - [ ] Persona assignment UI never locally computes "can this user do X" for anything beyond hiding a
       button — every mutating call re-validates server-side and surfaces a 403 as a real error state
+- [ ] Asset delete and project archive ask for confirmation before the call (amended 2026-11-07)
+
+### Navigation and the Release console (amended 2026-11-07)
+
+The left navigation is defined once, as `NAV_GROUPS` in `frontend/console/src/components/navConfig.tsx`;
+no other file lists routes for the menu. The groups, in order:
+
+| Group | Entries | Routes |
+|---|---|---|
+| Overview | Dashboard | `/dashboard` |
+| Build | Workflow Studio (Library planned, §21) | `/workflow-studio` |
+| Release | Environments | `/release/environments`, `/release/workflows/:workflowId?tab=` (live, versions, promotions or triggers) |
+| Execution | Runs, Approvals, Queues | `/runs`, `/runs/:runId`, `/approvals`, `/queues` |
+| Configure | Projects, Assets, Personas | `/projects`, `/projects/:projectId?tab=...`, `/assets`, `/personas` |
+
+An entry may carry a `roles` list (Approvals shows only for Approver and Admin). That hides a link; it
+is UX only, and the server still decides.
+
+**Release console.** Workflow Studio keeps editing; per-environment live configuration, version history
+and restore, promotion and rollback, and triggers live in Release > Environments. Studio's toolbar
+keeps Undo, Redo, Connect, Layout, Test run, Promote…, Save version and a More menu. Test run starts the
+promoted version and opens the run in Runs; Promote… opens the workflow's release page. Each moved panel
+has exactly one copy (`src/release/components`). The Environments list reads one Registry endpoint (§4,
+`release-overview`) through a read-only client kept apart from the write clients (ISP). Whether the
+Promote action is offered is decided in one injectable seam from the current session (`useCanPromote`);
+it hides a button only, and the server's maker-checker and separate-approver rules still refuse. "Newer
+draft" on that list means the latest draft is not what is live there; it is not a pending promotion
+request, because none is stored until `build-promotion-review`.
 
 ---
 
@@ -473,6 +518,33 @@ public interface IPromotionService
     Task RollbackAsync(WorkflowId workflowId, EnvironmentName environment, UserId approver);
 }
 
+/// <summary>
+/// Tenant-wide, read-only view of what is live in each environment, for the Console's Release >
+/// Environments list. Added 2026-11-07 (amended; `build-release-console`). Kept apart from the
+/// per-workflow version reads (ISP): the list needs one paged cross-workflow read and nothing else,
+/// and it never changes promotion state or rules.
+/// </summary>
+public interface IReleaseOverviewReader
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Read one page of the caller's tenant's workflows, ordered by name then id, optionally
+    ///    narrowed to one project. Soft-deleted workflows are excluded. Page size defaults to 25
+    ///    and is clamped to 1..100.
+    /// 2. Read the environment codes from `ref.EnvironmentCodes` and return them in the response,
+    ///    in promotion order (Dev, Staging, Prod, then any others alphabetically, because the table
+    ///    has no sort column yet).
+    /// 3. For each workflow return its latest draft (if the newest version is still a draft) and, per
+    ///    environment, the live version, when it was promoted and by whom, plus a derived
+    ///    `DraftAheadOfLive` flag (the latest draft is newer than what is live, or nothing is live).
+    /// 4. Return an opaque `NextCursor`; a cursor this reader did not issue is a 400.
+    /// Exposed as `GET /api/v1/workflows/release-overview?projectId=&amp;pageSize=&amp;cursor=`. Tenant
+    /// scoping is the EF tenant filter, so another tenant's data is simply absent. No persona check
+    /// yet (`build-permission-enforcement`), and no new table or migration.
+    /// </remarks>
+    Task<ReleaseOverviewPage> GetPageAsync(Guid? projectId, int? pageSize, string? cursor);
+}
+
 /// <summary>One pluggable trigger kind (cron, webhook, file-arrival, queue-message).</summary>
 public interface ITrigger
 {
@@ -489,6 +561,9 @@ public interface ITrigger
 - [ ] Promoted versions are immutable rows — a "fix" is a new version, never an in-place update
 - [ ] Rollback is a first-class operation, not "re-promote an old version by hand"
 - [ ] Trigger evaluation is idempotent — a cron trigger firing twice due to a scheduler restart must not double-start a run
+- [ ] Amended 2026-11-07: `DraftAheadOfLive` is derived, never stored, and the Release console does not
+      present it as a pending promotion request. A persisted request arrives with `build-promotion-review`;
+      no table or status is invented before then
 
 **Security**
 - [ ] Maker-checker enforced server-side, not just hidden in the UI
@@ -1271,7 +1346,8 @@ apply, not a second tenancy boundary — tenant isolation (§12) is unaffected a
   handled values everywhere a `ProjectId?` is accepted — never a special-cased null check scattered
   per caller.
 - **ISP** — read (`IProjectReader`, used by every other service's scoping query) is separate from
-  write (`IProjectService`, used only by the Console's project-management module).
+  write (`IProjectService`, used only by the Console's project-management module; it now has three
+  methods, create, archive and update, amended 2026-11-07).
 - **DIP** — every other service depends on `IProjectReader` to validate a `ProjectId` belongs to the
   caller's tenant before accepting it as a scope filter; none of them re-implements that check.
 
@@ -1313,6 +1389,22 @@ public interface IProjectService
     /// default "active projects" list. Requires projects.manage, checked through
     /// IPermissionChecker, same as CreateAsync.</remarks>
     Task ArchiveAsync(Guid projectId);
+
+    /// <remarks>Amended 2026-11-07 (ratifies code added 2026-11-01, the Edit Project gap): renames a
+    /// project and/or replaces its description in place; before this there was no update path at
+    /// any layer, so a typo meant archiving and re-creating. Requires projects.manage through
+    /// IPermissionChecker, the same gate as CreateAsync and ArchiveAsync.
+    ///
+    /// Steps:
+    /// 1. Reject the caller unless they hold projects.manage in their own ambient tenant
+    ///    (ProjectAuthorizationException), before looking the project up.
+    /// 2. Resolve projectId within the ambient tenant only; a missing project and another
+    ///    tenant's project are indistinguishable (ProjectNotFoundException).
+    /// 3. Reject a blank name; update name and description in place.
+    /// 4. A name already used by a different project in the tenant is refused
+    ///    (ProjectNameAlreadyExistsException), backed by the real UQ_Projects_Tenant_Name
+    ///    constraint, exactly as CreateAsync relies on it.</remarks>
+    Task UpdateAsync(Guid projectId, string name, string? description);
 }
 
 /// <summary>Project membership, scoped by persona (see §18) rather than a project-local role.</summary>
@@ -1392,6 +1484,16 @@ queue itself has no graph, no nodes, and no DTF orchestration behind it.
 - **DIP** — the claim/complete path depends on `IQueueClaimStrategy` and the conditional-update
   persistence abstraction, never a hardcoded `ORDER BY`/`UPDATE` inline in the service.
 
+**Retry history (amended 2026-11-07, owner decision).** "Retry history" means the item's current
+`RetryCount` plus its last `ExceptionMessage`, as `queues.QueueItems` already stores them. There is no
+per-attempt history table for now; the Console must not imply one. A per-attempt table would be a new
+chunk proposal, not something to add inside the re-queue work. Note for readers of
+`ref.QueueItemStatusCodes`: `Abandoned` is a defined code, but today the stale-claim sweep writes only
+`New` (retries left) or `Failed` (ceiling reached), so no item is ever stored as `Abandoned`. Owner decision 2026-11-07:
+the stale-claim sweep must write `Abandoned` for an item whose claim went stale (its worker stopped
+heartbeating or crashed), so a crashed worker is distinguishable from a real processing failure.
+`build-queue-operations` delivers this. Until then only `Failed` items qualify for re-queue.
+
 ### Core contracts
 
 ```csharp
@@ -1449,6 +1551,56 @@ public interface IQueueConsumer
     Task FailAsync(Guid itemId, Guid consumerId, string exceptionMessage);
 }
 
+/// <summary>
+/// Queue lifecycle management and listing for the Console's Queues module. Amended 2026-11-07
+/// (ratifies code added 2026-10-29): §16 originally had no way to create a queue or to list queues
+/// and items for a management UI. Additive; it does not change IQueueWriter or IQueueConsumer.
+/// </summary>
+public interface IWorkQueueManagementService
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Reject the caller unless they hold queues.manage in their own ambient tenant.
+    /// 2. If projectId is given, validate it through IProjectReader (§15); a missing project and
+    ///    another tenant's project get the same 404.
+    /// 3. Insert a queues.WorkQueues row for the ambient tenant. A duplicate name in the tenant is
+    ///    a 409 (insert-first, catching the unique-index violation on UQ_WorkQueues_Tenant_Name).
+    /// 4. Return the new queue's id.
+    /// </remarks>
+    Task<Guid> CreateQueueAsync(string name, int maxRetries, Guid? projectId);
+
+    /// <remarks>Lists the tenant's queues, each with a live per-status item count. Read-only and not
+    /// gated by queues.manage ("reads are open, writes are gated", as for Projects). With projectId
+    /// the list is that project's queues only; with null it is every queue in the tenant, an explicit
+    /// "All projects" query and never a client-side merge.</remarks>
+    Task<IReadOnlyList<WorkQueueSummary>> ListQueuesAsync(Guid? projectId = null);
+
+    /// <remarks>Lists one queue's items, newest first, paged. The queue must belong to the ambient
+    /// tenant or QueueNotFoundException is thrown, so a wrong-tenant queue and a missing one are
+    /// indistinguishable. Each item carries its current RetryCount and ExceptionMessage, which is all
+    /// the "retry history" there is (see below).</remarks>
+    Task<IReadOnlyList<QueueItemSummary>> ListItemsAsync(Guid queueId, int page, int pageSize);
+
+    /// <remarks>
+    /// Amended 2026-11-07 (owner decision, §23 defaults). Not yet in code; delivered by
+    /// `build-queue-operations`. Manual re-queue: puts one stuck item back in the queue.
+    ///
+    /// Steps:
+    /// 1. Reject the caller unless they hold queues.manage in their own ambient tenant, before any
+    ///    lookup.
+    /// 2. In one conditional UPDATE that joins queues.WorkQueues and requires its TenantId to equal
+    ///    the caller's (the same through-the-parent tenant check as ClaimNextAsync), move the item
+    ///    from Failed or Abandoned to New. Any other status is refused (a conflict, 409) and nothing
+    ///    changes. An unknown item and another tenant's item are both not found, indistinguishably.
+    /// 3. In that same statement reset RetryCount to 0 and clear ProcessedByConsumerId, StartedAt and
+    ///    EndedAt, so the item is claimable again by ClaimNextAsync under the normal ceiling. Keep
+    ///    ExceptionMessage (owner decision 2026-11-07), so the last failure stays visible until the next
+    ///    attempt replaces it.
+    /// 4. Never re-queues Successful, InProgress or New items.
+    /// </remarks>
+    Task RequeueItemAsync(Guid itemId);
+}
+
 /// <summary>Background sweep recovering items stuck InProgress past a stale threshold.</summary>
 public interface IQueueMaintenanceService
 {
@@ -1481,6 +1633,8 @@ public interface IQueueMaintenanceService
       the caller's — this is the one write path in this chunk that bypasses the Multi-Tenancy
       library's EF query filters by necessity, so the tenant check must be written into the SQL
       itself, not assumed from a filter that doesn't apply here
+- [ ] Amended 2026-11-07: `IWorkQueueManagementService.CreateQueueAsync` and `RequeueItemAsync` require
+      `queues.manage` the same way, and a `ProjectId` on create is validated through `IProjectReader`
 - [ ] `IQueueWriter`/`IQueueConsumer` mutations require `queues.manage`, checked through
       `IPermissionChecker` (§18) — code against that interface's signature now; do not block
       starting on that sibling chunk's own completion
@@ -1569,6 +1723,24 @@ public interface IAssetReader
     /// runId's workflow version is the Broker's own IPolicyEvaluator's
     /// call to make, at request time, not this service's.</remarks>
     Task<CredentialLease> GetCredentialAsync(string name, Guid? projectId, Guid runId);
+}
+
+/// <summary>
+/// Asset listing for the Console's Assets module. Amended 2026-11-07 (ratifies code added
+/// 2026-10-29): IAssetReader is a lookup-by-name port for workflow nodes, not a listing port, so
+/// §17 never specified how a management UI lists assets. Additive; IAssetReader and IAssetWriter are
+/// unchanged. Read-only and not gated by assets.manage ("reads are open, writes are gated"). It
+/// never returns a credential value: a Credential row carries only its name and its
+/// (TargetType, ScopeName) pointer.
+/// </summary>
+public interface IAssetManagementReader
+{
+    /// <remarks>Lists the tenant's assets, newest-updated first. With projectId the list is that
+    /// project's own rows only (the Project page's Assets tab); with null it is unfiltered, tenant
+    /// defaults plus every project-level override, an explicit "All projects" query. Row identity is
+    /// (name, projectId), so a caller acting on a row (delete) must use the row's own projectId, not
+    /// the page's.</remarks>
+    Task<IReadOnlyList<AssetSummary>> ListAssetsAsync(Guid? projectId = null);
 }
 
 /// <summary>Asset management — Console's assets module only.</summary>
@@ -1749,8 +1921,9 @@ public interface IPersonaAssignmentService
 
 ### Responsibility
 A read-only rollup surface for the Console's new landing page (§1 addendum): run status counts,
-approval SLA health, queue throughput, cost/token spend, and agent session activity, each scoped
-to the current tenant and optional project. This is **not a new service with its own tables** — it
+approval SLA health, queue throughput, cost/token spend, and recorded agent sessions, each scoped
+to the current tenant, and the run family additionally to an optional project (amended 2026-11-07;
+see Core contracts). This is **not a new service with its own tables** — it
 is a set of new controllers hosted in the already-`Approved` Web API Gateway (§3), reading across
 `execution.RunHistory`, `hitl.ApprovalTasks`, `queues.QueueItems`, `observability.CostLedger`, and
 Agent Runtime's session table. Adding read-only controllers to an already-approved component is the
@@ -1758,64 +1931,113 @@ same kind of additive change already made once for the connector-catalog endpoin
 does not reopen that chunk's verdict.
 
 ### SOLID application
-- **SRP** — one query method per metric family (`GetRunSummaryAsync`, `GetApprovalSlaSummaryAsync`,
-  `GetQueueThroughputAsync`, `GetCostSummaryAsync`, `GetAgentActivitySummaryAsync`) rather than one
-  "get everything" god-method — the Dashboard UI calls only the cards it actually renders.
-- **OCP** — a new metric card is added as a new method on `IPlatformMetricsService`; existing
-  methods and their callers are untouched.
-- **LSP** — every method accepts the same `(TenantId, ProjectId?, TimeWindow)` shape and returns an
-  empty/zeroed result for a window with no data — never an exception for "nothing happened in this
-  window," which is an entirely ordinary outcome, not an error.
-- **ISP** — N/A beyond the per-metric-family split above; there is no broader capability to
-  over-expose here since every method is read-only by construction.
-- **DIP** — `IPlatformMetricsService`'s implementation depends on each owning schema's existing
-  read abstractions (`IWorkflowRunReader`-style interfaces already defined per component) rather
-  than issuing raw cross-schema SQL itself, so it never becomes a second, divergent way to read
-  data another service already owns reading.
+- **SRP** — **Amended 2026-11-07 (owner decision, §23 defaults):** the dashboard is read through **one
+  summary call**, `GetDashboardSummaryAsync`, which returns every card's data at once; the Dashboard
+  page always renders every card on first paint, so a per-family call would only add round trips. The
+  single-responsibility split moves inside the implementation: each metric family (runs, approvals,
+  queues, cost, recorded sessions) keeps **its own private query method**, so one family's change never
+  edits another's. This replaces the original five public methods (`GetRunSummaryAsync` and the
+  rest).
+- **OCP** — a new metric card is a new field on `DashboardSummary` plus a new private query; existing
+  families and their callers are untouched.
+- **LSP** — **Amended 2026-11-07:** every public method takes the caller's `TenantId` and returns an
+  empty/zeroed result when nothing matches, never an exception — "nothing happened in this window" is
+  an entirely ordinary outcome, not an error. The earlier text said every method also took
+  `ProjectId?` and a `TimeWindow`; that contradicted the contract, which gave `ProjectId` to one
+  method only, and `TimeWindow` was never defined anywhere. The ratified shapes are in Core contracts.
+- **ISP** — N/A beyond the split above; there is no broader capability to over-expose here since every
+  method is read-only by construction.
+- **DIP** — **Amended 2026-11-07 (owner decision, §23 defaults), recorded exception:** no per-component
+  read abstraction exists for cross-schema aggregates (for example `IWorkflowRunReader` has only a
+  single get and a paged list, and there is no aggregate reader for queues, cost or sessions), so
+  `IPlatformMetricsService`'s implementation may issue **read-only, tenant-scoped SQL** across
+  `execution`, `hitl`, `queues`, `observability` and `security` itself. The exception is guarded by
+  tests (see the checklist), not by a comment. Adding a per-component aggregate reader later is
+  allowed and would remove the exception; it is not required now.
 
 ### Core contracts
 
 ```csharp
 /// <summary>Read-only cross-schema rollups for the Console's dashboard. Never writes anything.</summary>
+/// <remarks>
+/// Amended 2026-11-07 (owner decision, §23 defaults; ratifies the shipped shape). The five per-family
+/// public methods this section first specified are replaced by one summary call and one project call.
+/// The window is a plain `DateTimeOffset windowStart` (the window is `windowStart` up to now);
+/// the Gateway computes it from a `windowDays` query value clamped to 1..90, default 7. There is no
+/// `TimeWindow` type.
+/// </remarks>
 public interface IPlatformMetricsService
 {
     /// <remarks>
     /// Steps:
-    /// 1. Resolve the effective RunHistory scope: TenantId always,
-    ///    WorkflowDefinitions.ProjectId additionally when ProjectId is
-    ///    supplied (joining through the tenant-filtered parent, per
-    ///    §12's known-limitation pattern — never a direct ProjectId
-    ///    column assumption on a child table that doesn't have one).
-    /// 2. Count rows per RunStatus within the window; compute success
-    ///    rate as Completed / (Completed + Failed), excluding
-    ///    still-Running/Queued rows from the denominator.
+    /// 1. Scope every query to tenantId. RunHistory, CostLedger and SessionRecordingIndex carry the
+    ///    tenant themselves or resolve it through RunHistory; ApprovalTasks and QueueItems resolve it
+    ///    through their real owning parent (RunHistory, WorkQueues), never a direct TenantId column
+    ///    assumption on a child table that has none (§12's known-limitation pattern).
+    /// 2. When projectId is supplied, additionally scope the run family through
+    ///    WorkflowDefinitions.ProjectId, after validating the project through IProjectReader for the
+    ///    caller's tenant (a missing and a foreign project id get the same 404). [Confirmed by the owner 2026-11-07] Only the run family is
+    ///    project-scoped; approvals, queues, cost and sessions stay tenant-wide, and the Console says
+    ///    so on those cards. This resolves the earlier contradiction: ProjectId belongs to this one
+    ///    contract, not to every method.
+    /// 3. [Confirmed by the owner 2026-11-07] Runs. In-flight statuses (Queued, Running, Paused) are CURRENT counts at the moment of the
+    ///    call, whatever the window; "Running" includes Dispatched and Retrying. Completed, Failed and
+    ///    Cancelled are counted by EndedAt inside the window. Success rate is
+    ///    Completed / (Completed + Failed) over those terminal rows, null when the denominator is zero.
+    /// 4. Approvals. Pending and breached-SLA counts (SlaDeadline passed while still Pending) are
+    ///    current. Median resolution time (ResolvedAt - CreatedAt, a true median, not an average) is
+    ///    over tasks resolved inside the window, null when none.
+    /// 5. [Confirmed by the owner 2026-11-07] Queues. New and InProgress item counts are current. Successful and Failed are counted by
+    ///    EndedAt inside the window. Average processing time over items completed in the window is
+    ///    part of this family's contract.
+    /// 6. Cost. Sums observability.CostLedger rows inside the window. Token sums are 64-bit; a
+    ///    32-bit SUM overflows and would fail the whole dashboard.
+    /// 7. Recorded sessions. Counts security.SessionRecordingIndex rows: sessions with no EndedAt, and
+    ///    sessions started inside the window. There is no per-status breakdown, because the table has
+    ///    no status column. Only sessions with recording on are indexed, so this is "recorded
+    ///    sessions", not total agent activity.
+    /// 8. A family with no rows returns zeroes, never null or an exception.
+    /// 9. RunHistory.Status is the status the Runner records as it happens (§22 durable run status),
+    ///    so the counts reflect live runs without anyone opening them.
     /// </remarks>
-    Task<RunSummary> GetRunSummaryAsync(Guid tenantId, Guid? projectId, TimeWindow window);
+    Task<DashboardSummary> GetDashboardSummaryAsync(Guid tenantId, Guid? projectId, DateTimeOffset windowStart);
 
-    /// <remarks>Pending count, breached-SLA count (SlaDeadline passed
-    /// while still Pending), and median resolution time
-    /// (ResolvedAt - CreatedAt) over resolved tasks in the window.</remarks>
-    Task<ApprovalSlaSummary> GetApprovalSlaSummaryAsync(Guid tenantId, TimeWindow window);
-
-    Task<QueueThroughputSummary> GetQueueThroughputAsync(Guid tenantId, Guid? queueId, TimeWindow window);
-
-    /// <remarks>Rolls up observability.CostLedger — this method adds no
-    /// new cost-tracking logic of its own, it only aggregates what the
-    /// Observability library (§13) already records.</remarks>
-    Task<CostSummary> GetCostSummaryAsync(Guid tenantId, TimeWindow window);
-
-    Task<AgentActivitySummary> GetAgentActivitySummaryAsync(Guid tenantId, TimeWindow window);
+    /// <remarks>
+    /// Ratified 2026-11-07 (added in code 2026-10-30 for the Projects page's overall-metrics header).
+    /// All-time rather than windowed: workflow count, run-status counts (the same RunSummary shape),
+    /// asset count and queue-item status counts (the same QueueThroughputSummary shape) for one project.
+    /// Every query is scoped by tenantId as well as projectId, never by projectId alone, and projectId
+    /// is validated through IProjectReader first (404 for a missing or foreign id). It carries no
+    /// approvals, cost or sessions; it is not a replacement for the project-scoped summary above.
+    /// </remarks>
+    Task<ProjectMetricsSummary> GetProjectMetricsAsync(Guid tenantId, Guid projectId);
 }
+
+/// <summary>Every dashboard card's data for one tenant in one call: Runs (RunSummary), Approvals
+/// (ApprovalSlaSummary), Queues (QueueThroughputSummary), Cost (CostSummary), and the recorded-sessions
+/// card (AgentActivitySummary: active count and count started in the window).</summary>
+public sealed record DashboardSummary(RunSummary Runs, ApprovalSlaSummary Approvals,
+    QueueThroughputSummary Queues, CostSummary Cost, AgentActivitySummary AgentActivity);
 ```
+
+**Cost ledger ownership (amended 2026-11-07).** `observability.CostLedger` is written by the **LLM
+Gateway** (§9) as it records each model call; the Observability library (§13) does not write it. The
+dashboard only aggregates what the LLM Gateway has recorded and adds no cost-tracking logic of its own.
+
+**Session card wording (owner decision, §23 defaults).** The card is labelled **"Recorded sessions"**
+until a real agent-activity source exists, because it counts recorded sessions only. The response field
+keeps its name, and the Console must not call the number "agent activity".
 
 ### Checklist
 
 **Design & build**
 - [ ] Every method is read-only — a code-review/grep check confirms zero `INSERT`/`UPDATE`/`DELETE`
       anywhere in this controller set, matching its "aggregator, not an owner" responsibility
-- [ ] Cross-schema joins go through each owning component's existing tenant-filtered read path
-      (`IWorkflowRunReader` and equivalents), never a raw `DbContext` reaching directly into another
-      schema's tables
+- [ ] Amended 2026-11-07: the allowed read-only SQL (see DIP) is guarded by tests: a test that fails on
+      any `INSERT`/`UPDATE`/`DELETE`/`MERGE` in the metrics service, and a two-tenant test proving each
+      family counts only the caller's tenant, so the exception cannot quietly become a leak
+- [ ] Amended 2026-11-07: tenant-scoped SQL that crosses schemas resolves tenant through the owning
+      parent row (RunHistory, WorkQueues), as in §12, never a direct column on a child that has none
 - [ ] Each summary method tolerates a window with zero matching rows and returns a
       zeroed/empty result rather than null or an exception
 
@@ -1825,10 +2047,10 @@ public interface IPlatformMetricsService
       for the caller's own tenant — the same cross-tenant-probe protection as §15's own checklist
 
 **Testing**
-- [ ] Each summary method tested with a seeded window containing a representative mix (some
-      Completed, some Failed, some still Running) and asserted against hand-computed expected values,
-      not just "it returns 200"
-- [ ] `GetRunSummaryAsync` with a `ProjectId` filter tested against two projects' runs in the same
+- [ ] Each metric family tested with a seeded window containing a representative mix (some
+      Completed, some Failed, some still Running, one Queued, one Paused, one old Running run outside
+      the window) and asserted against hand-computed expected values, not just "it returns 200"
+- [ ] The run family with a `ProjectId` filter tested against two projects' runs in the same
       tenant, confirming cross-project leakage is zero
 
 ---
@@ -2198,11 +2420,21 @@ has tenant resolution but no authentication, so real requests to it cannot resol
 public interface IWorkflowRunCanceller
 {
     /// <remarks>
+    /// Amended 2026-11-07 (matches the shipped code, `build-run-operations`): cancel is a **stored
+    /// request plus the RunCancelRequested event**, and a run that is still Queued has no
+    /// orchestration instance to signal, so it is cancelled directly.
+    ///
     /// Steps:
-    /// 1. Confirm the run belongs to the caller's tenant; otherwise report not found.
-    /// 2. Refuse a terminal run with RunAlreadyTerminalException.
-    /// 3. Record the request in execution.RunCancellationRequests. A repeat request is a no-op.
-    /// 4. Raise the "RunCancelRequested" DTF event through the task hub.
+    /// 1. Confirm the run belongs to the caller's tenant; otherwise report not found, identical for
+    ///    another tenant's run. (Reading it also reconciles its status.)
+    /// 2. Refuse a terminal run with RunAlreadyTerminalException (409).
+    /// 3. Record the request in execution.RunCancellationRequests. A repeat request records nothing new.
+    /// 4. A run still Queued (no orchestration instance yet) is cancelled directly, by the same
+    ///    conditional update the starter uses to claim it (Queued to Dispatched), so exactly one of the
+    ///    two wins.
+    /// 5. Otherwise raise the "RunCancelRequested" DTF event through the task hub. If the instance is
+    ///    not there yet (the starter has claimed the run but not finished creating it), the starter's
+    ///    own post-dispatch check delivers the signal, so a cancel is never lost.
     /// </remarks>
     Task RequestCancelAsync(RunId runId, TenantId tenantId, UserId requestedBy, string? reason, CancellationToken cancellationToken);
 }
@@ -2210,7 +2442,13 @@ public interface IWorkflowRunCanceller
 public interface IWorkflowRunRerunner
 {
     /// <remarks>Reads the source run's input from execution.RunInputs and starts a new run of the
-    /// workflow's currently promoted version, recording RerunOfRunId. Never edits the source run.</remarks>
+    /// workflow's **currently promoted version** (not the version the source run used), recording
+    /// RerunOfRunId. Never edits the source run. Amended 2026-11-07, refusals, all 409: the workflow has
+    /// no promoted version (WorkflowNotPromotedException); the workflow has since been soft-deleted
+    /// (RunRerunWorkflowDeletedException), because a deleted workflow is gone as far as running goes
+    /// while its old run rows stay as history; or the source run kept no input
+    /// (RunRerunSourceUnavailableException). Over the run quota is 429. An unknown or other-tenant
+    /// source run is 404.</remarks>
     Task<RunId> RerunAsync(RunId sourceRunId, TenantId tenantId, CancellationToken cancellationToken);
 }
 ```
@@ -2242,16 +2480,52 @@ INSERT INTO ref.ApprovalStatusCodes (StatusCode, Description)
 VALUES ('Cancelled', 'Closed because its run was cancelled');
 ```
 
+Amended 2026-11-07: these shipped as migration `0030`
+(`0030_RunOperations_CancellationAndRerun.sql`, plus `0030_RunOperations_SecurityGrants.sql` for the
+`app_role` grants). It also seeds the `runs.cancel` permission; how that permission is granted to
+personas is owned by the permission work (§20), not here.
+
 The Approvals service gains `CancelForRunAsync(RunId)`, which closes the run's pending tasks as
 `Cancelled` and stops their SLA notifications. Resolving a closed task returns the same 409.
+
+Amended 2026-11-07: **approval task creation is idempotent.** If the same run and node already has a
+`Pending` task, creating it again returns that task instead of a second one, because the Runner's
+activity can be delivered twice (a lock expiry, a replay). A concurrent resolve of one task has exactly
+one winner; the loser gets the 409 "already handled".
 
 ### Decisions
 - **Cooperative cancel:** the Gateway raises a DTF event through the shared task hub, needing no new
   network path into the execution plane. The orchestration checks it before each node and races it
   against approval and timer waits. An in-flight activity finishes, then a DTF cleanup activity
-  revokes credentials, closes sessions, and closes pending approval tasks, and the run ends `Cancelled`.
+  closes pending approval tasks, and the run ends `Cancelled`. (Amended 2026-11-07: cleanup does not itself
+  revoke credentials or close sessions; those are closed per activity, see the next bullet.)
 - **Why not terminate:** `TerminateInstanceAsync` skips cleanup, and the dispatcher currently maps
   `Terminated` to `Failed`. It remains an operator last resort, not a Console action in this chunk.
+- **What cleanup does and does not do (amended 2026-11-07):** the cleanup activity a cancelled
+  top-level run schedules closes that run's pending approval tasks, and nothing else. It does not
+  sweep credential leases or runtime sessions: every node executor opens its session inside its own
+  activity and closes it (which revokes the lease) in a `finally` before the activity returns, and the
+  cancel check runs only between activities, so no session of a cancelled run is open when cleanup
+  starts. There is no run-level lease or session registry, and none was added. It is idempotent.
+- **Child runs (amended 2026-11-07):** cancel reaches sub-workflow children and fork/for-each
+  branches because the orchestration forwards `RunCancelRequested` to them. A run started **before**
+  commit `3dd613c` cannot cancel its sub-workflows: that is a known limit, and the forwarding is not retrofitted onto
+  instances already in flight.
+- **Statuses are observable (amended 2026-11-07):** the engine's states map to run statuses as
+  follows. `Queued`: the run row exists but no orchestration instance does. `Dispatched`: the
+  instance is in the task hub and no worker has started it, which is the engine's own Pending state.
+  `Running`: a worker has started it. `Paused`: running and suspended on an open approval task.
+  `Retrying`: running and in a retry backoff. `Cancelled`: the engine reports Completed, but the run's
+  own output says it ended by cancellation or by an approval rejection (a cooperative end is an engine
+  "Completed", so the output is the only place the difference lives). The Runner writes these as they
+  happen, behind a terminal guard in SQL, so a finished status is never overwritten.
+- **Rejection ends the run `Cancelled` (owner decision, §23 defaults, confirmed 2026-11-07):**
+  atlas §03 and `ref.RunStatusCodes` say so. Implemented in `RunEndClassifier`: a run whose approval
+  was rejected and whose path ends at a terminal node with a Failed outcome ends `Cancelled`, reason
+  `ApprovalRejected`. A graph whose author routes the rejection onward to a Succeeded terminal (for
+  example "notify and finish") stays `Completed`, as the author chose that ending. The owner
+  confirmed this narrower rule on 2026-11-07. Any other failure
+  stays as it was.
 - **Pending cancellation:** shown as a "Cancellation requested" fact on a `Running` or `Paused` run,
   since the Console must not add a ninth run status.
 - **Approval authentication:** the Approvals API validates the same bearer tokens as the Gateway. The
@@ -2343,8 +2617,8 @@ records default decisions; contracts stay in the sections named below.
 | §21 Library section and Studio picker | `build-library-console` |
 
 ### Default decisions
-The owner confirmed all of these on 2026-11-07. `build-spec-reconciliation` writes them into the
-affected sections.
+The owner confirmed all of these on 2026-11-07. Amended 2026-11-07 (`build-spec-reconciliation`):
+each is now written into the section that owns it, as listed after the bullets.
 - **Dashboard reads:** tenant-scoped, read-only SQL is allowed in the metrics service, guarded by tests.
 - **Dashboard shape:** one summary call stays, and each metric family keeps its own private query.
 - **Session card:** renamed "Recorded sessions" until a real activity source exists.
@@ -2354,6 +2628,13 @@ affected sections.
 - **Manual re-queue:** Failed or Abandoned items only, requires `queues.manage`, and resets retries.
 - **Destructive actions:** asset delete and project archive both ask for confirmation.
 - **Rejected approvals:** the run ends `Cancelled`, as atlas §03 and `ref.RunStatusCodes` specify.
+
+Where each default now lives (added 2026-11-07):
+- Dashboard reads, dashboard shape and session card: §19 (SRP, DIP, Core contracts, session card wording).
+- Project scoping and selected project in the URL: §1 addendum (Projects) and its checklist.
+- Retry history and manual re-queue: §16 (`IWorkQueueManagementService.RequeueItemAsync`, "Retry history").
+- Destructive actions: §1 addendum (Assets, Projects) and its checklist.
+- Rejected approvals: §22 Decisions ("Rejection ends the run `Cancelled`") and atlas §§02 and 03.
 
 ### Decisions only the owner can make
 `build-connector-expansion`, `build-knowledge-store`, and `build-deployment-target` stay

@@ -1725,13 +1725,13 @@
 <script type="application/json" id="dashboard-data">
 {
   "meta": {
-    "snapshotAt": "2026-11-07T20:26:08.516Z",
-    "rosterLastUpdated": "2026-11-07T13:43:51.379Z",
+    "snapshotAt": "2026-11-07T20:53:53.233Z",
+    "rosterLastUpdated": "2026-11-07T20:51:24.203Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
       ".claude/skills/master-build-orchestrator/SKILL.md",
-      "all 53 chunk .claude/skills/build-*/SKILL.md files"
+      "all 54 chunk .claude/skills/build-*/SKILL.md files"
     ]
   },
   "agentTypes": [
@@ -2344,6 +2344,62 @@
       "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-11-07T16:55:00.000Z"
+    },
+    {
+      "name": "Havok",
+      "type": "architect",
+      "chunk": "build-spec-reconciliation",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-07T20:27:06.679Z"
+    },
+    {
+      "name": "Jubilee",
+      "type": "team-member",
+      "chunk": "build-spec-reconciliation",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-07T20:40:00.000Z"
+    },
+    {
+      "name": "Sersi",
+      "type": "architect",
+      "chunk": "build-permission-enforcement",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-07T20:29:46.980Z"
+    },
+    {
+      "name": "Hercules",
+      "type": "middleware-api-agent",
+      "chunk": "build-permission-enforcement",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-07T20:29:47.060Z"
+    },
+    {
+      "name": "Namor",
+      "type": "architect",
+      "chunk": "build-studio-run-polish",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-07T20:41:13.966Z"
+    },
+    {
+      "name": "Squirrel Girl",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-studio-run-polish",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-07T20:41:13.966Z"
+    },
+    {
+      "name": "Moondragon",
+      "type": "middleware-api-agent",
+      "chunk": "build-permission-enforcement",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-07T20:51:23.689Z"
     }
   ],
   "chunks": [
@@ -3015,18 +3071,20 @@
       "notes": "Added 2026-10-02 — net-new scope (component spec §19); integration seam, do not start before all four Tier 4 chunks are Approved. **Retroactive review, Architect Cable with observability reviewer Domino, 2026-11-03** (code shipped in c21c4ac and 0699be8 without passing the gate; nobody was dispatched and nothing was fixed). **Pre-Start: Blocked (retroactive check, dispatched nobody).** All seven dependencies show Post-Completion Approved and there is no scope collision, but the brief is stale: (a) the \"existing read abstractions\" it requires do not exist for these rollups (IWorkflowRunReader has only single-get and paged list, and there is no aggregate reader for queues, cost, or sessions); (b) CostLedger is written by the LLM Gateway, not Observability; (c) §19 uses a TimeWindow type that no planning doc or source file defines, its LSP text says every method takes ProjectId while its contract gives ProjectId to one method only, and SessionRecordingIndex has no status column for \"counts by status\". Owner decision needed on spec §19 and this brief. **Post-Completion: Needs Revision, cycle 1.** Gaps, all in src/AgentPlatform.WebApiGateway.*: G1 no tests at all for IPlatformMetricsService, EfPlatformMetricsService, or DashboardController (DoD items 1 and 2, architect.md 6a). G2 DashboardController.cs:17 uses bare [Authorize]; §19 requires runs.view and RunsController read endpoints already use CanReadRun, so the \"reads are open\" comment at lines 3-5 is wrong for run data. G3 EfPlatformMetricsService.cs:152 windows every status on StartedAt: Queued is always 0 (NULL StartedAt; live tenant with 1 Queued run returned Queued 0) and older Running or Paused runs vanish (live tenant: 52 Running, 7 reported at 7 days). G4 same file:180-183 labels AVG as median and applies no window; GetApprovalSlaSummaryAsync (:174) does not receive windowStart. G5 same file:208 windows New and InProgress on CreatedAt, hiding old backlog, and counts Successful and Failed by creation rather than EndedAt; average processing time deliverable is missing. G6 no ProjectId on GetDashboardSummaryAsync or the controller (DoD item 2); GetProjectMetricsAsync does not replace it (all-time, no approvals, cost, or sessions). G7 ProjectsController.cs:123-127 never validates projectId through IProjectReader (Do-not 3); a foreign or unknown id returns 200 with zeros. G8 all five rollups are raw cross-schema SQL, which fails DoD item 5 and §19 DIP; needs a real read port or a recorded spec exception, not a code comment. G9 undocumented: nine private methods and four local Count functions in EfPlatformMetricsService.cs (:76, 85, 105, 114, 123, 142, 147, 165, 174, 202, 221, 226, 250); IPlatformMetricsService.cs:14-23 has no summary or params; DashboardSummary.cs:14-19, 26, 30-33 describe behavior the code does not have. G10 agent activity reads only recorded sessions (RecordingRequired true; AgentRunner call sites pass false), so the card does not measure agent activity; relabel or change source. G11 tokens at :231-232 use SUM over INT, which overflows past about 2.1 billion and returns 500 for the whole dashboard; cast to BIGINT. G12 five-method to one-method consolidation is acceptable in substance but unratified: §19 and the brief must be amended, or the code split. **Design question for owner:** RunHistory.Status is updated only by the single-run GetAsync reconcile path as far as this review found, so status counts and success rate may reflect only runs someone opened; not confirmed against live durable state. **Passed:** zero-row results (executed real service), read-only grep, no new tables, tenant scoping by reading, project reference graph, NLog and no console logging. Not run: seeded hand-computed tests (none exist), gateway integration suite, HTTP-level calls. **Plan 2026-11-05:** revision waits on `build-spec-reconciliation`, `build-run-status-sync`, and `build-tenant-guards`; on hold at the owner's request until then.",
       "assignedAgent": "Cable",
       "deliverables": [
-        "`GetRunSummaryAsync` — per-status counts and a success rate (`Completed / (Completed + Failed)`, excluding still-`Running`/`Queued` rows from the denominator) over a `(TenantId, ProjectId?, TimeWindow)` scope",
-        "`GetApprovalSlaSummaryAsync` — pending count, breached-SLA count, median resolution time over resolved tasks in the window",
-        "`GetQueueThroughputAsync` — items processed/failed/pending and average processing time, optionally scoped to one queue",
-        "`GetCostSummaryAsync` — a rollup of `observability.CostLedger`; this method adds no new cost-tracking logic, only aggregates what Observability already records",
-        "`GetAgentActivitySummaryAsync` — active/total session counts by status over the window"
+        "[PROPOSED, awaiting owner confirmation (ledger Escalation log, 2026-11-07)] Runs — in-flight statuses (Queued, Running, Paused) are current counts; Completed, Failed and Cancelled count by `EndedAt` in the window; success rate `Completed / (Completed + Failed)`; the only project-scoped family",
+        "Approvals — pending and breached counts current; a true median resolution time over tasks resolved in the window",
+        "[PROPOSED, awaiting owner confirmation (ledger Escalation log, 2026-11-07)] Queues — New and InProgress current; Successful and Failed by `EndedAt` in the window; average processing time",
+        "Cost — a rollup of `observability.CostLedger`, adding no cost-tracking logic; 64-bit token sums",
+        "Recorded sessions — active and started-in-window counts from `security.SessionRecordingIndex` (no per-status breakdown, the table has no status column); labelled \"Recorded sessions\"",
+        "`GetProjectMetricsAsync(tenantId, projectId)` — the all-time project rollup, project validated through `IProjectReader` first"
       ],
       "definitionOfDone": [
         "Every method tested with a seeded window containing a representative mix (some Completed, some Failed, some still Running) asserted against hand-computed expected values, not just \"it returns 200\"",
-        "`GetRunSummaryAsync` with a `ProjectId` filter tested against two projects' runs in the same tenant, confirming cross-project leakage is zero",
+        "The run family with a `ProjectId` filter tested against two projects' runs in the same tenant, confirming cross-project leakage is zero",
         "A window with zero matching rows returns a zeroed/empty result from every method, never null or an exception",
         "Grep/code-review confirms zero `INSERT`/`UPDATE`/`DELETE` anywhere in this controller set",
-        "Every cross-schema read goes through the owning component's existing read interface (e.g. `IWorkflowRunReader`-equivalents) — grep for any direct `DbContext` usage reaching into a schema this chunk doesn't own, and treat a hit as a blocking finding"
+        "Amended 2026-11-07: cross-schema reads are read-only, tenant-scoped SQL inside the metrics service (the §19 exception). A test fails on any `INSERT`/`UPDATE`/`DELETE`/`MERGE` there, and a two-tenant test proves each family counts only the caller's tenant; tenant resolves through the owning parent row (RunHistory, WorkQueues), never a direct column on a child that has none",
+        "Every dashboard read requires `runs.view` and a `ProjectId` is validated through `IProjectReader`, as §19's Security checklist says"
       ],
       "doNot": [
         "Do not add a table of its own — this chunk is a pure aggregator; if a metric genuinely needs persisted state (a precomputed rollup table, say), that's a new chunk proposal against the planning docs, not something to add here unreviewed",
@@ -3048,14 +3106,15 @@
       "assignedAgent": "Bishop",
       "deliverables": [
         "`IProjectClient`, `IQueueClient`, `IAssetClient`, `IPersonaClient`, `IDashboardClient` — five narrow interfaces, each with a real HTTP implementation and a fake/mock for component tests, same pattern as Tier 3's existing clients",
-        "Project switcher state lives wherever `TenantContext` already lives (URL or session) — not a second, parallel ad hoc store",
-        "\"All projects\" is an explicit, selectable scope everywhere a project filter appears — never a silently-applied default that hides cross-project data without the user choosing it",
+        "Amended 2026-11-07: the selected project lives in the URL (route or query parameter) — not in `localStorage` and not in a second, parallel ad hoc store",
+        "\"All projects\" is an explicit, selectable scope everywhere a project filter appears — never a silently-applied default that hides cross-project data without the user choosing it. The Projects page must not silently select the first project",
+        "Amended 2026-11-07: asset delete and project archive ask for confirmation, and a 403 on either is shown as an error",
         "Credential-type assets render with zero code path capable of displaying or logging a value — verified by the Architect reading the component, not asserted by the specialist alone",
         "Every mutating Personas-module call (assign/revoke) surfaces a real 403 as an error state when the server rejects it — no module here ever locally computes \"can this user do X\" for anything beyond hiding a button"
       ],
       "definitionOfDone": [
         "Component tests mock the five new client interfaces, never the network layer directly (same convention as Tier 3)",
-        "An E2E or integration test proves the project switcher actually re-scopes at least one other module's query (e.g. switching projects changes the Queues list shown)",
+        "Amended 2026-11-07: an E2E or integration test proves project scoping works through the URL: a project's Queues tab shows only that project's queues, the standalone `/queues` list with \"All projects\" shows every queue, and choosing a project filter changes the list and the URL",
         "A real test confirms no DOM node, network payload, or console log anywhere in the Assets module ever contains a credential value — grep the rendered output and the client code, don't just read the component and assume",
         "Personas module: a real test simulates a server-side 403 on an assign/revoke call and confirms the UI surfaces it as an error, not a silent no-op or a false success",
         "Full rebuild (`npm run build`) and full test suite re-run clean alongside Tier 3's existing tests — this chunk must not regress anything `build-console-ui` already shipped"
@@ -3272,11 +3331,11 @@
       "dependsOn": "`build-run-operations`, `build-identity-access-service`, `build-web-api-gateway`, `build-workflow-registry`",
       "blocks": "`build-identity-provider`, `build-admin-users`, `build-audit-viewer`, `build-tenant-settings`, `build-promotion-review`, `build-agent-catalog`",
       "precondition": null,
-      "preStart": "Not started",
-      "postCompletion": "Not started",
+      "preStart": "Approved",
+      "postCompletion": "In Progress",
       "revisionCycles": 0,
-      "notes": "Added 2026-11-05 (gap closure, component spec §23). **Highest-priority security fix.** Registry routes have no permission check, and Gateway policies read a JWT role. Does not need Keycloak.",
-      "assignedAgent": null,
+      "notes": "Added 2026-11-05 (gap closure, component spec §23). **Highest-priority security fix.** Registry routes have no permission check, and Gateway policies read a JWT role. Does not need Keycloak.<br/>Architect Sersi, pre-start (2026-11-07, master `781fd6e`): all four dependencies show Post-Completion: Approved (`build-run-operations`, `build-identity-access-service`, `build-web-api-gateway`, `build-workflow-registry`). Brief checked against spec §18, §20 (Decisions: `workflows.view/author/promote` grants, `CanReadConnectorCatalog` to `workflows.view`, `CanCancelRun` to `runs.cancel`; `session/me` `permissionCodes`; Registry author/creator from the caller) and §22: no drift. `runs.cancel` already exists (0030, Admin/Project Owner/Author); the `workflows.*` codes need a new migration (next free number after 0030 at finish). Redaction has no spec rule yet; per the brief, Architect adds a separate `### Redaction` subsection under §22 on the branch before dispatch, built on the shared `IRedactionFilter` (Observability). Known stale spec text left for `build-spec-reconciliation`: §22 Decisions \"Authorization for now\" (Operator/Admin for `CanCancelRun`). Scope collision: no chunk is Pre-Start Approved and unfinished; `build-platform-dashboard` (Needs Revision, not in flight) also owns `DashboardController` — this chunk only changes its authorization to `runs.view`. `build-spec-reconciliation` runs in parallel on planning docs only and does not touch the §22 Redaction subsection. **Split (10 deliverables, over §23's ~8):** run as three sequential specialist sessions on one branch `feat/permission-enforcement` (worktree `C:\\wt\\perm`, database `AgentPlatformPerm`): **A** backend enforcement (seeds, `IPermissionChecker` policy handler for the five Gateway policies, every Registry route, dashboard/metrics `runs.view`, release overview `workflows.view`, `PlatformRoles`/`Operator` removal with identity-only dev tokens, caller-only author/creator, `runs.cancel` reconcile, `session/me` `permissionCodes`) by `middleware-api-agent` Hercules; **B** Gateway redaction of run input/output (run detail, timeline, approval task detail) by `middleware-api-agent` Namor; **C** Console guards/nav and `useCanPromote` from `permissionCodes` by `ui-ux-ax-agent` Squirrel Girl. Post-completion reviewers: `security-agent`, `qa-test-engineer-agent`. Verdict: Pre-Start Approved. Phase A dispatched.",
+      "assignedAgent": "Moondragon",
       "deliverables": [
         "`workflows.view`, `workflows.author`, `workflows.promote`, and `runs.cancel` seeded per §§20 and 22",
         "A policy handler backed by `IPermissionChecker` for `CanStartRun`, `CanReadRun`, `CanCancelRun`, `CanResolveApproval`, and `CanReadConnectorCatalog`",
@@ -3284,7 +3343,10 @@
         "Dashboard and project metrics routes require `runs.view`",
         "`PlatformRoles` and `Operator` removed; dev tokens carry identity only",
         "`GET /api/v1/session/me` returns `permissionCodes`, and Console guards and nav use them",
-        "Registry takes author and creator only from the validated caller"
+        "Registry takes author and creator only from the validated caller",
+        "The Registry release overview (`GET /api/v1/workflows/release-overview`) requires `workflows.view`, and the Console's `useCanPromote` reads `workflows.promote` from `permissionCodes` instead of \"any role except Viewer\" (added 2026-11-07)",
+        "Redaction of run input and output in Gateway responses (run detail, timeline, approval task detail), so §22's \"pass through existing redaction\" claim becomes true; define the redaction rule in the spec first (added 2026-11-07, flagged by run operations and the approval inbox)",
+        "Reconcile the `runs.cancel` grant (Admin, Project Owner, Author) with the old cancel policy (Operator, Admin), which goes away with `Operator`"
       ],
       "definitionOfDone": [
         "A real-implementation test proves a Viewer is refused on save-draft, promote, rollback, delete, and trigger changes",
@@ -3375,13 +3437,14 @@
       "dependsOn": "`build-data-model-migrations`",
       "blocks": "`build-console-module-fixes`, `build-queue-operations`, `build-project-scoping`, and the `build-platform-dashboard` revision",
       "precondition": null,
-      "preStart": "Not started",
-      "postCompletion": "Not started",
-      "revisionCycles": 0,
-      "notes": "Added 2026-11-05 (gap closure, component spec §23). Planning only. Writes §23 defaults into the specs once the owner confirms them; clears the Pre-Start mismatches on both revision rows.",
-      "assignedAgent": null,
+      "preStart": "Approved",
+      "postCompletion": "Approved",
+      "revisionCycles": 1,
+      "notes": "Added 2026-11-05 (gap closure, component spec §23). Planning only. Writes §23 defaults into the specs once the owner confirms them; clears the Pre-Start mismatches on both revision rows. **Pre-Start: Approved, Architect Havok, 2026-11-07.** Dependency `build-data-model-migrations` is Post-Completion Approved. The §23 defaults were confirmed by the owner on 2026-11-07 (§23 text and CLAUDE.md agree), so the brief's \"once the owner confirms\" condition is met. Brief checked against spec §§1, 4, 15–17, 19, 22, 23, the atlas, `docs/platform-status.md` and the Cable and Bishop rows: every deliverable names a real mismatch, and none is stale. Scope collision: `build-permission-enforcement` runs in parallel on the same spec file. It owns §20 permission seeding and policy text, the `runs.cancel` grant reconciliation (§22 \"Authorization for now\") and a possible new §22 \"Redaction\" subsection; this chunk must not create or edit those and only records conflicts. No code, database or services. Branch `docs/spec-reconciliation`, worktree `C:\\wt\\spec`. Routed to `team-member` per the routing table; specialist assigned: Jubilee. Dispatched. **Post-Completion: Needs Revision, cycle 1 (Architect Havok, 2026-11-07).** Branch `docs/spec-reconciliation` at `973d9fe`, 7 commits, no AI trailer, no code, no pushes. Verified against code: approval key `resolve-{taskId}-{ATTEMPT_SCOPE}` (HttpApprovalClient.ts:141); `IReleaseOverviewReader.GetPageAsync`, `IProjectService.UpdateAsync`, `IWorkQueueManagementService` and `IAssetManagementReader` signatures match source; `IDashboardClient` getSummary/getProjectMetrics; migration 0030 file names; rerun exception names; `RunEndClassifier` rule; `NAV_GROUPS`. No edit to §20, the §22 \"Authorization for now\" bullet, the §22 checklist or any Redaction subsection. Gaps: R1 §22 \"Cooperative cancel\" bullet still says cleanup \"revokes credentials, closes sessions, and closes pending approval tasks\", contradicting the new \"What cleanup does and does not do\" bullet; amend it. R2 §19 Steps 3 and 5 (in-flight statuses as current counts, terminal statuses windowed by EndedAt) and the run-family-only ProjectId scope go beyond the confirmed §23 defaults; mark them in §19 and the dashboard brief as awaiting owner confirmation (Escalation log), per the brief's Do-not. Re-dispatched Jubilee with R1-R2 only. **Post-Completion: Approved (Architect Havok, 2026-11-07).** Revision commit `b07520f`: R1 fixed (§22 Cooperative cancel now says cleanup closes approval tasks only; credentials and sessions are closed per activity); R2 fixed (§19 Steps 2, 3 and 5 and the dashboard brief Runs/Queues bullets labelled PROPOSED, awaiting owner confirmation). Re-checked no edit to §20, the Authorization-for-now bullet, the §22 checklist or Redaction. Every Cable and Bishop Pre-Start mismatch is now resolved in the spec or recorded as open (Escalation log S1–S7); no remaining conflict found between the amended spec and either brief. Branch `docs/spec-reconciliation` (8 commits, head `b07520f`), not pushed or merged; the owner approves the merge.",
+      "assignedAgent": "Jubilee",
       "deliverables": [
-        "Confirm §23's defaults with the owner, and record any changes",
+        "Write the §23 defaults, which the owner confirmed on 2026-11-07, into the sections they affect",
+        "Record decisions made since the plan (added 2026-11-07): - §1: the Console nav groups. - §1: the approval resolve idempotency key is the task plus the page load, not the task ID alone. - §22: cancel is a stored request plus the `RunCancelRequested` event; rerun uses the currently promoted version and returns 409 for a deleted workflow; approval task creation is idempotent; migration `0030`; the cleanup and old-run child limits. - §§1 and 4: the Release console split and the release-overview read. - Atlas §§02–04: the cancel path, `Dispatched` as the engine's Pending state, and rejection ending `Cancelled`.",
         "§19: ratify one summary call, allowed read-only SQL, `GetProjectMetricsAsync`, the window type, and session card wording; fix the `ProjectId` contradiction and cost ledger ownership",
         "§1 and the console modules brief: Project-tab scoping and URL-held selection",
         "§16: manual re-queue contract and the meaning of retry history",
@@ -3543,6 +3606,38 @@
       "doNot": [
         "Do not weaken a test to make it pass; report the defect instead",
         "Do not change product behavior here"
+      ]
+    },
+    {
+      "id": "build-studio-run-polish",
+      "tier": "8",
+      "description": "Tier 8 — restores the Studio test-run conveniences lost when the run panel moved to Release, and tidies what that move left behind.",
+      "dependsOn": "`build-release-console`, `build-execution-console`",
+      "blocks": "nothing currently planned",
+      "precondition": null,
+      "preStart": "Approved",
+      "postCompletion": "In Progress",
+      "revisionCycles": 0,
+      "notes": "Added 2026-11-07 (owner approved): restores the Studio test-run JSON input, unsaved-edits warning and nothing-promoted shortcut lost when the run panel moved to Release, plus small tidy-ups. Queued after build-spec-reconciliation, so only two chunks run at a time. **Pre-start review (Architect Namor, 2026-11-07, master `781fd6e`): Approved with conditions.** Dependencies `build-release-console` and `build-execution-console` both show Post-Completion: Approved. Brief matches `docs/platform-status.md` Console \"Limits\" and spec §§1, 23; no drift. The Studio promotion-overview read (`studio/api/versionsClient`) already gives the Dev live version, so the unsaved-edits and nothing-promoted branches need no new endpoint. Scope collision check: the only other in-flight chunk is `build-permission-enforcement` (its Console part: `useCanPromote`, session/`permissionCodes`, route guards, nav). Conditions: stay in `frontend/console/src/studio/**`, `src/hooks/useRunTimeline.ts` and new files; do not import or change `useCanPromote` (Promote… just navigates to the release page, which gates itself); no backend changes. Specialist: Squirrel Girl (`ui-ux-ax-agent`), branch `feat/studio-run-polish`, worktree `C:\\wt\\polish`, DB `AgentPlatformPolish`, ports 65xx.",
+      "assignedAgent": "Squirrel Girl",
+      "deliverables": [
+        "**Test run input:** Test run opens a small dialog with a JSON input, validated before sending, which remembers the last input per workflow for the session. Plain Enter runs with the last input.",
+        "**Unsaved-edits warning:** when the canvas has edits that are not in the version promoted to Dev, Test run says so and offers \"Promote…\" or \"Run the promoted version anyway\".",
+        "**Nothing promoted:** when nothing is promoted to Dev, Test run offers to open the release page on the Promotions tab instead of showing an error.",
+        "**Save version while loading:** Save version is disabled while the draft is loading.",
+        "**Unused code:** remove the unused `GraphCanvas` `runVisuals` prop and the `NodeShape` run badge, or wire them to the latest run if that takes little code. Record which in the report.",
+        "**Stale header:** fix the stale header in `frontend/console/src/hooks/useRunTimeline.ts`.",
+        "**Status docs:** update the Console section of `docs/platform-status.md` and add an entry to `docs/implementation-log.md`."
+      ],
+      "definitionOfDone": [
+        "Component tests cover invalid JSON, the unsaved-edits branch, the nothing-promoted branch, and Save version disabled while loading.",
+        "A browser test edits the canvas, sees the warning, runs with a custom JSON input, and lands on the run in Runs showing that input.",
+        "`npm run build` and the full Console test suite pass."
+      ],
+      "doNot": [
+        "Do not bring the run panel back into Studio. Runs stay in Execution.",
+        "Do not run the canvas draft. Test run always runs the promoted version.",
+        "Do not edit `src/release/**` beyond linking to it."
       ]
     },
     {

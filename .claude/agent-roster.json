@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-07T13:43:51.379Z",
+  "lastUpdated": "2026-11-07T20:51:24.203Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -190,8 +190,8 @@
     {
       "id": "build-permission-enforcement",
       "tier": "7",
-      "status": "Not started",
-      "assignedAgent": null
+      "status": "In Progress",
+      "assignedAgent": "Moondragon"
     },
     {
       "id": "build-console-sign-in",
@@ -202,8 +202,8 @@
     {
       "id": "build-spec-reconciliation",
       "tier": "8",
-      "status": "Not started",
-      "assignedAgent": null
+      "status": "Completed",
+      "assignedAgent": "Jubilee"
     },
     {
       "id": "build-console-module-fixes",
@@ -234,6 +234,12 @@
       "tier": "8",
       "status": "Not started",
       "assignedAgent": null
+    },
+    {
+      "id": "build-studio-run-polish",
+      "tier": "8",
+      "status": "In Progress",
+      "assignedAgent": "Squirrel Girl"
     },
     {
       "id": "build-admin-users",
@@ -908,6 +914,65 @@
       "status": "Completed",
       "startedAt": "2026-11-07T16:55:00.000Z",
       "completedAt": "2026-11-07T20:22:19.000Z"
+    },
+    {
+      "name": "Havok",
+      "type": "architect",
+      "chunk": "build-spec-reconciliation",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-07T20:27:06.679Z",
+      "completedAt": "2026-11-07T21:05:00.000Z"
+    },
+    {
+      "name": "Jubilee",
+      "type": "team-member",
+      "chunk": "build-spec-reconciliation",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-07T20:40:00.000Z",
+      "completedAt": "2026-11-07T21:05:00.000Z"
+    },
+    {
+      "name": "Sersi",
+      "type": "architect",
+      "chunk": "build-permission-enforcement",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-07T20:29:46.980Z"
+    },
+    {
+      "name": "Hercules",
+      "type": "middleware-api-agent",
+      "chunk": "build-permission-enforcement",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-07T20:29:47.060Z",
+      "completedAt": "2026-11-07T20:51:11.920Z"
+    },
+    {
+      "name": "Namor",
+      "type": "architect",
+      "chunk": "build-studio-run-polish",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-07T20:41:13.966Z"
+    },
+    {
+      "name": "Squirrel Girl",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-studio-run-polish",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-07T20:41:13.966Z"
+    },
+    {
+      "name": "Moondragon",
+      "type": "middleware-api-agent",
+      "chunk": "build-permission-enforcement",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-07T20:51:23.689Z"
     }
   ]
 }
