@@ -10,6 +10,13 @@
 // "scope catalog" lookup, per this chunk's own Do-not list: no such catalog exists to validate
 // against, and an unauthorized pointer is meant to Deny fail-closed only when GetCredentialAsync
 // is actually called for a real run, not at write time.
+//
+// Tenant guards (2026-11-06, build-tenant-guards): after the permission check, every write that
+// carries a non-null ProjectId requires it to resolve in the caller's own tenant through
+// IProjectValidator (local port, bridged to the real IProjectReader). A missing and a foreign id
+// both throw AssetProjectNotFoundException with an identical message. A null ProjectId is a
+// tenant-level asset and stays valid. Permission first, then project, so an unauthorized caller
+// learns nothing about project ids.
 
 namespace AgentPlatform.AssetsService.Application.Services;
 
@@ -31,6 +38,7 @@ public sealed class AssetWriterService : IAssetWriter
 
     private readonly IAssetStore _store;
     private readonly IPermissionChecker _permissionChecker;
+    private readonly IProjectValidator _projectValidator;
     private readonly ITenantContextAccessor _tenantContext;
     private readonly ICallerContextAccessor _callerContext;
     private readonly TimeProvider _timeProvider;
@@ -39,6 +47,7 @@ public sealed class AssetWriterService : IAssetWriter
     /// <summary>Creates the service.</summary>
     /// <param name="store">Persistence port for <c>assets.Assets</c>.</param>
     /// <param name="permissionChecker">The platform's authorization seam (see IPermissionChecker.cs's header).</param>
+    /// <param name="projectValidator">Local port that confirms a ProjectId belongs to the caller's tenant.</param>
     /// <param name="tenantContext">Ambient tenant accessor - the permission check's target tenant.</param>
     /// <param name="callerContext">Ambient caller accessor - the permission check's subject.</param>
     /// <param name="timeProvider">Source of the current time, injectable for deterministic tests.</param>
@@ -46,6 +55,7 @@ public sealed class AssetWriterService : IAssetWriter
     public AssetWriterService(
         IAssetStore store,
         IPermissionChecker permissionChecker,
+        IProjectValidator projectValidator,
         ITenantContextAccessor tenantContext,
         ICallerContextAccessor callerContext,
         TimeProvider timeProvider,
@@ -53,6 +63,7 @@ public sealed class AssetWriterService : IAssetWriter
     {
         _store = store;
         _permissionChecker = permissionChecker;
+        _projectValidator = projectValidator;
         _tenantContext = tenantContext;
         _callerContext = callerContext;
         _timeProvider = timeProvider;
@@ -63,6 +74,7 @@ public sealed class AssetWriterService : IAssetWriter
     public async Task UpsertTextAsync(string name, Guid? projectId, string value)
     {
         await EnsureCallerCanManageAsync().ConfigureAwait(false);
+        await EnsureProjectValidAsync(projectId).ConfigureAwait(false);
         await _store.UpsertTextAsync(projectId, name, value, _timeProvider.GetUtcNow()).ConfigureAwait(false);
         _logger.LogInformation("Text asset {AssetName} upserted (project {ProjectId}).", name, projectId);
     }
@@ -71,6 +83,7 @@ public sealed class AssetWriterService : IAssetWriter
     public async Task UpsertIntegerAsync(string name, Guid? projectId, long value)
     {
         await EnsureCallerCanManageAsync().ConfigureAwait(false);
+        await EnsureProjectValidAsync(projectId).ConfigureAwait(false);
         await _store.UpsertIntegerAsync(projectId, name, value, _timeProvider.GetUtcNow()).ConfigureAwait(false);
         _logger.LogInformation("Integer asset {AssetName} upserted (project {ProjectId}).", name, projectId);
     }
@@ -79,6 +92,7 @@ public sealed class AssetWriterService : IAssetWriter
     public async Task UpsertBoolAsync(string name, Guid? projectId, bool value)
     {
         await EnsureCallerCanManageAsync().ConfigureAwait(false);
+        await EnsureProjectValidAsync(projectId).ConfigureAwait(false);
         await _store.UpsertBoolAsync(projectId, name, value, _timeProvider.GetUtcNow()).ConfigureAwait(false);
         _logger.LogInformation("Bool asset {AssetName} upserted (project {ProjectId}).", name, projectId);
     }
@@ -87,6 +101,7 @@ public sealed class AssetWriterService : IAssetWriter
     public async Task UpsertJsonAsync(string name, Guid? projectId, JsonDocument value)
     {
         await EnsureCallerCanManageAsync().ConfigureAwait(false);
+        await EnsureProjectValidAsync(projectId).ConfigureAwait(false);
         var rawJson = value.RootElement.GetRawText();
         await _store.UpsertJsonAsync(projectId, name, rawJson, _timeProvider.GetUtcNow()).ConfigureAwait(false);
         _logger.LogInformation("Json asset {AssetName} upserted (project {ProjectId}).", name, projectId);
@@ -96,6 +111,7 @@ public sealed class AssetWriterService : IAssetWriter
     /// <remarks>
     /// Steps:
     /// 1. Reject the caller server-side unless they hold assets.manage in their own ambient tenant.
+    /// 1b. Require a non-null ProjectId to resolve in the caller's own tenant.
     /// 2. Validate only the pointer's SHAPE (both parts non-blank) via the same CredentialScope
     ///    constructor GetCredentialAsync itself uses - never a catalog lookup; see this file's
     ///    header.
@@ -105,6 +121,7 @@ public sealed class AssetWriterService : IAssetWriter
     public async Task UpsertCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName)
     {
         await EnsureCallerCanManageAsync().ConfigureAwait(false);
+        await EnsureProjectValidAsync(projectId).ConfigureAwait(false);
 
         var scope = new CredentialScope(targetType, scopeName);
         await _store.UpsertCredentialPointerAsync(projectId, name, scope.TargetType, scope.ScopeName, _timeProvider.GetUtcNow()).ConfigureAwait(false);
@@ -115,8 +132,29 @@ public sealed class AssetWriterService : IAssetWriter
     public async Task DeleteAsync(string name, Guid? projectId)
     {
         await EnsureCallerCanManageAsync().ConfigureAwait(false);
+        await EnsureProjectValidAsync(projectId).ConfigureAwait(false);
         await _store.DeleteAsync(projectId, name).ConfigureAwait(false);
         _logger.LogInformation("Asset {AssetName} deleted (project {ProjectId}).", name, projectId);
+    }
+
+    /// <summary>
+    /// Throws <see cref="AssetProjectNotFoundException"/> when a non-null project id does not
+    /// resolve in the caller's own tenant.
+    /// </summary>
+    /// <param name="projectId">The write's project scope; null means tenant level and is always valid.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Return immediately for a null ProjectId (tenant-level asset).
+    /// 2. Ask IProjectValidator whether the id resolves in the ambient tenant; a missing id and
+    ///    another tenant's id are indistinguishable there.
+    /// 3. Throw the same fixed-message exception for any miss; archived projects are valid.
+    /// </remarks>
+    private async Task EnsureProjectValidAsync(Guid? projectId)
+    {
+        if (projectId.HasValue && !await _projectValidator.ProjectExistsAsync(projectId.Value).ConfigureAwait(false))
+        {
+            throw new AssetProjectNotFoundException();
+        }
     }
 
     /// <summary>

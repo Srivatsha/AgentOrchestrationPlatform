@@ -69,6 +69,10 @@ public sealed class AssetsController : ControllerBase
         {
             return Problem(statusCode: StatusCodes.Status403Forbidden, title: ex.Message);
         }
+        catch (AssetProjectNotFoundException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
+        }
     }
 
     /// <summary>Deletes an asset by name and optional project scope. Requires <c>assets.manage</c>.</summary>
@@ -83,6 +87,10 @@ public sealed class AssetsController : ControllerBase
         catch (AssetAuthorizationException ex)
         {
             return Problem(statusCode: StatusCodes.Status403Forbidden, title: ex.Message);
+        }
+        catch (AssetProjectNotFoundException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
         }
     }
 }

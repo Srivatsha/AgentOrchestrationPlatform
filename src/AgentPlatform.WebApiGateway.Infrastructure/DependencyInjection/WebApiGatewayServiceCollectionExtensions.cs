@@ -211,6 +211,9 @@ public static class WebApiGatewayServiceCollectionExtensions
         services.AddScoped<AgentPlatform.ProjectsService.Application.Interfaces.IPermissionChecker, ProjectsPermissionCheckerAdapter>();
         services.AddScoped<AgentPlatform.QueuesService.Application.Interfaces.IPermissionChecker, QueuesPermissionCheckerAdapter>();
         services.AddScoped<AgentPlatform.AssetsService.Application.Interfaces.IPermissionChecker, AssetsPermissionCheckerAdapter>();
+        // Project-validation ports (build-tenant-guards): bridge each service's local port to the real IProjectReader.
+        services.AddScoped<AgentPlatform.QueuesService.Application.Interfaces.IProjectValidator, QueuesProjectValidatorAdapter>();
+        services.AddScoped<AgentPlatform.AssetsService.Application.Interfaces.IProjectValidator, AssetsProjectValidatorAdapter>();
 
         services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.IPlatformMetricsService>(
             _ => new EfPlatformMetricsService(connectionString));
