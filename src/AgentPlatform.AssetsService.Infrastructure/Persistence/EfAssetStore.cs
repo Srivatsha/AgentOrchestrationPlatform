@@ -1,6 +1,6 @@
 // File: EfAssetStore.cs
 // The concrete IAssetStore. Every query below runs through AssetsDbContext.Assets - the
-// ambient-tenant-filtered DbSet - never .IgnoreQueryFilters(), so a (projectId, name) pair never
+// ambient-tenant-filtered DbSet - never IgnoreQueryFilters(), so a (projectId, name) pair never
 // resolves to a different tenant's row; this mirrors build-projects-service's EfProjectReader.cs
 // precedent for the identical "zero special-case code" cross-tenant guarantee.
 //

@@ -8,7 +8,7 @@
 // IHasTenant and carries a real TenantId column, so ProjectsDbContext's OnModelCreating attaches
 // the Multi-Tenancy library's real global query filter directly to the `Projects` DbSet (see that
 // file's header). Every query below runs through that filtered DbSet - never
-// .IgnoreQueryFilters() - so a projectId belonging to a different tenant is excluded by the SAME
+// IgnoreQueryFilters() - so a projectId belonging to a different tenant is excluded by the SAME
 // WHERE clause that excludes a projectId that does not exist anywhere at all. FindAsync therefore
 // does not need an explicit "if wrong tenant, also return null" branch: there is structurally
 // nothing left behind that filter to distinguish the two cases on, which is a stronger guarantee

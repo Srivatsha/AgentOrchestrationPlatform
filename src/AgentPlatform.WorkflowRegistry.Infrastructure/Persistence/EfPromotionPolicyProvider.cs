@@ -71,6 +71,7 @@ public sealed class EfPromotionPolicyProvider : IPromotionPolicyProvider
     {
         var tenantIdValue = new TenantId(tenantId);
         var policy = await _db.TenantPromotionPolicies
+            // TENANT-ISOLATION-OVERRIDE: looks up the caller-supplied tenant, not the ambient one; see step 1 above.
             .IgnoreQueryFilters()
             .SingleOrDefaultAsync(p => p.TenantId == tenantIdValue, cancellationToken)
             .ConfigureAwait(false);

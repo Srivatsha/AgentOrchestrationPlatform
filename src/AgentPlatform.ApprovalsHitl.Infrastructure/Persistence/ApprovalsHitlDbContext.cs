@@ -24,7 +24,7 @@
 // build-workflow-registry's own Trigger Scheduler Worker already established for
 // EfTriggerDefinitionRepository reading registry.Triggers) - it must resolve each breached task's
 // OWN tenant across every tenant, by design, to route escalation correctly. Its one read of
-// RunHistory (EfApprovalTaskStore.GetOwningTenantIdAsync) therefore calls .IgnoreQueryFilters()
+// RunHistory (EfApprovalTaskStore.GetOwningTenantIdAsync) therefore calls IgnoreQueryFilters()
 // explicitly, marked per the grep-checked "// TENANT-ISOLATION-OVERRIDE:" convention
 // build-multitenancy-library's own IgnoreQueryFiltersConventionTests already established and
 // enforces repository-wide.
@@ -83,7 +83,7 @@ public sealed class ApprovalsHitlDbContext : DbContext, IHasTenantContextAccesso
     /// <param name="tenantContextAccessor">The ambient tenant accessor. The Worker host registers
     /// the same concrete type but never resolves a tenant into it - see this file's header for why
     /// that is safe as long as every RunHistory read from that host uses
-    /// <c>.IgnoreQueryFilters()</c>.</param>
+    /// <c>IgnoreQueryFilters()</c>.</param>
     public ApprovalsHitlDbContext(DbContextOptions<ApprovalsHitlDbContext> options, ITenantContextAccessor tenantContextAccessor)
         : base(options)
     {

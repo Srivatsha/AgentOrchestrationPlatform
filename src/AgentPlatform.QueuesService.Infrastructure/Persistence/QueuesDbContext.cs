@@ -65,7 +65,7 @@ public sealed class QueuesDbContext : DbContext, IHasTenantContextAccessor
     /// <param name="tenantContextAccessor">The ambient tenant accessor. A host running the
     /// maintenance sweep registers the same concrete type but never resolves a tenant into it - see
     /// this file's header for why that is safe as long as that sweep's own query uses
-    /// <c>.IgnoreQueryFilters()</c>.</param>
+    /// <c>IgnoreQueryFilters()</c>.</param>
     public QueuesDbContext(DbContextOptions<QueuesDbContext> options, ITenantContextAccessor tenantContextAccessor)
         : base(options)
     {

@@ -10,7 +10,7 @@
 // This is the ONE entity type in this component that implements IHasTenant, and therefore the
 // only one ApplyTenantFilters ever attaches a filter to (see ApprovalsHitlDbContext.cs). The SLA
 // monitor sweep (a system-level job with no ambient tenant) reads this same DbSet with an explicit,
-// marker-commented .IgnoreQueryFilters() call - see EfApprovalTaskStore.GetOwningTenantIdAsync.
+// marker-commented IgnoreQueryFilters() call - see EfApprovalTaskStore.GetOwningTenantIdAsync.
 
 using AgentPlatform.MultiTenancy.Domain.Interfaces;
 using AgentPlatform.MultiTenancy.Domain.ValueObjects;

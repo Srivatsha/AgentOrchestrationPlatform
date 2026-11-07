@@ -11,7 +11,7 @@
 // platform-wide. The one query here that touches the ambient-tenant-filtered WorkQueueRecord (via a
 // correlated scalar subquery resolving MaxRetries - see EfQueueConsumer.cs's own header for why this
 // is a subquery, not a navigation-property reference: the navigation shape empirically failed to
-// translate inside ExecuteUpdateAsync's SetProperty) therefore calls .IgnoreQueryFilters()
+// translate inside ExecuteUpdateAsync's SetProperty) therefore calls IgnoreQueryFilters()
 // explicitly - without it, evaluating that subquery against `_db.WorkQueues` would invoke
 // ITenantContextAccessor.Current, which throws TenantContextNotSetException for a host that never
 // resolves an ambient tenant (see AgentPlatform.MultiTenancy.Infrastructure.Middleware.
@@ -68,13 +68,18 @@ public sealed class EfQueueMaintenanceService : IQueueMaintenanceService
 
         // TENANT-ISOLATION-OVERRIDE: system-level sweep across every tenant - see this file's header.
         await _db.QueueItems
+            // TENANT-ISOLATION-OVERRIDE: as above; this sweep runs with no ambient tenant.
             .IgnoreQueryFilters()
             .Where(i => i.StatusId == InProgressStatusId && i.StartedAt != null && i.StartedAt < cutoff)
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(i => i.RetryCount, i => i.RetryCount + 1)
+                // TENANT-ISOLATION-OVERRIDE: reads the item's own queue's MaxRetries in the same cross-tenant sweep; see this file's header.
                 .SetProperty(i => i.StatusId, i => (i.RetryCount + 1 < _db.WorkQueues.IgnoreQueryFilters().Where(q => q.QueueId == i.QueueId).Select(q => q.MaxRetries).First()) ? NewStatusId : FailedStatusId)
+                // TENANT-ISOLATION-OVERRIDE: reads the item's own queue's MaxRetries in the same cross-tenant sweep; see this file's header.
                 .SetProperty(i => i.ProcessedByConsumerId, i => (i.RetryCount + 1 < _db.WorkQueues.IgnoreQueryFilters().Where(q => q.QueueId == i.QueueId).Select(q => q.MaxRetries).First()) ? (Guid?)null : i.ProcessedByConsumerId)
+                // TENANT-ISOLATION-OVERRIDE: reads the item's own queue's MaxRetries in the same cross-tenant sweep; see this file's header.
                 .SetProperty(i => i.StartedAt, i => (i.RetryCount + 1 < _db.WorkQueues.IgnoreQueryFilters().Where(q => q.QueueId == i.QueueId).Select(q => q.MaxRetries).First()) ? (DateTime?)null : i.StartedAt)
+                // TENANT-ISOLATION-OVERRIDE: reads the item's own queue's MaxRetries in the same cross-tenant sweep; see this file's header.
                 .SetProperty(i => i.EndedAt, i => (i.RetryCount + 1 < _db.WorkQueues.IgnoreQueryFilters().Where(q => q.QueueId == i.QueueId).Select(q => q.MaxRetries).First()) ? (DateTime?)null : now)
                 .SetProperty(i => i.ExceptionMessage, abandonedReason))
             .ConfigureAwait(false);

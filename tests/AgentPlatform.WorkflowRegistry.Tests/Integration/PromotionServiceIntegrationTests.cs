@@ -172,7 +172,7 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
         await using var context = TestSupport.BuildContext();
         var tenant = TestSupport.DevTenantId;
         await using var transaction = await context.Database.BeginTransactionAsync();
-        context.TenantPromotionPolicies.RemoveRange(context.TenantPromotionPolicies.IgnoreQueryFilters().Where(p => p.TenantId == new TenantId(tenant)));
+        context.TenantPromotionPolicies.RemoveRange(context.TenantPromotionPolicies.Where(p => p.TenantId == new TenantId(tenant)));
         await context.SaveChangesAsync();
         context.TenantPromotionPolicies.Add(new TenantPromotionPolicyRecord { TenantId = new TenantId(tenant), RequireMakerChecker = false, UpdatedAt = DateTime.UtcNow });
         await context.SaveChangesAsync();

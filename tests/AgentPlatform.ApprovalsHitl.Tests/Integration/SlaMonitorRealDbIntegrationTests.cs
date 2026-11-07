@@ -1,7 +1,7 @@
 // File: SlaMonitorRealDbIntegrationTests.cs
 // Real-database proof of two things the fake-clock unit tests (Services/SlaMonitorSweepServiceTests.cs)
 // cannot prove on their own, since they use fakes throughout: (1) EfApprovalTaskStore.
-// GetOwningTenantIdAsync's marker-commented .IgnoreQueryFilters() override genuinely is what lets
+// GetOwningTenantIdAsync's marker-commented IgnoreQueryFilters() override genuinely is what lets
 // the SLA sweep - which runs with NO ambient tenant, exactly like the real Worker host - read
 // execution.RunHistory.TenantId at all, proven both by showing it succeeds from a tenant-free
 // context AND by showing the SAME read throws TenantContextNotSetException without that override;
@@ -74,7 +74,7 @@ public sealed class SlaMonitorRealDbIntegrationTests : IClassFixture<SlaMonitorR
 
     /// <summary>
     /// PROVES THE OVERRIDE IS LOAD-BEARING, NOT INCIDENTAL: reading RunHistory.TenantId directly
-    /// (no .IgnoreQueryFilters()) from a context with no ambient tenant throws
+    /// (no IgnoreQueryFilters()) from a context with no ambient tenant throws
     /// TenantContextNotSetException - exactly the failure EfApprovalTaskStore.
     /// GetOwningTenantIdAsync's marker-commented override exists to avoid for the real Worker.
     ///
@@ -86,7 +86,7 @@ public sealed class SlaMonitorRealDbIntegrationTests : IClassFixture<SlaMonitorR
     /// .InnerException, never as the exception LINQ callers actually see. This is an EF Core
     /// implementation detail of query COMPILATION, not something this component's own code (which
     /// never calls this unfiltered form in production - see GetOwningTenantIdAsync's real
-    /// .IgnoreQueryFilters() call) needs to work around; this test asserts on the real, wrapped
+    /// IgnoreQueryFilters() call) needs to work around; this test asserts on the real, wrapped
     /// shape rather than a wrong expectation.
     /// </summary>
     [Fact]
@@ -101,7 +101,7 @@ public sealed class SlaMonitorRealDbIntegrationTests : IClassFixture<SlaMonitorR
         Assert.IsType<TenantContextNotSetException>(wrapper.InnerException);
     }
 
-    /// <summary>The real GetOwningTenantIdAsync, WITH its .IgnoreQueryFilters() override, succeeds from a tenant-free context - the exact shape the real Worker host uses.</summary>
+    /// <summary>The real GetOwningTenantIdAsync, WITH its IgnoreQueryFilters() override, succeeds from a tenant-free context - the exact shape the real Worker host uses.</summary>
     [Fact]
     public async Task GetOwningTenantIdAsync_FromTenantFreeContext_Succeeds()
     {

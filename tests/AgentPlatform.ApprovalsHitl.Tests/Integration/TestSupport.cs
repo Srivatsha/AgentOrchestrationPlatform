@@ -52,7 +52,7 @@ public static class TestSupport
     /// Builds an <see cref="ApprovalsHitlDbContext"/> with NO ambient tenant resolved at all -
     /// simulating the real Worker host's SLA-sweep path exactly (see
     /// ApprovalsHitlDbContext.cs's and EfApprovalTaskStore.cs's headers): reading
-    /// <c>.RunHistory</c> without <c>.IgnoreQueryFilters()</c> from a context built this way would
+    /// <c>.RunHistory</c> without <c>IgnoreQueryFilters()</c> from a context built this way would
     /// throw <see cref="TenantContextNotSetException"/>, which is precisely what proves the
     /// production sweep code path's marker-commented override is load-bearing, not incidental.
     /// </summary>

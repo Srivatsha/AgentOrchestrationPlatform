@@ -177,7 +177,7 @@ public sealed class EfApprovalTaskStore : IApprovalTaskStore
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
-    /// 1. Read execution.RunHistory.TenantId for the given RunId with .IgnoreQueryFilters() -
+    /// 1. Read execution.RunHistory.TenantId for the given RunId with IgnoreQueryFilters() -
     ///    this method is called from both the request-scoped path (where the ambient tenant is
     ///    already known to match, since the caller already resolved the task through the filtered
     ///    DbSet) and the SLA sweep (which has no ambient tenant at all) - see this class's own
@@ -191,6 +191,7 @@ public sealed class EfApprovalTaskStore : IApprovalTaskStore
     public async Task<Guid> GetOwningTenantIdAsync(RunId runId)
     {
         var tenantId = await _db.RunHistory
+            // TENANT-ISOLATION-OVERRIDE: resolves a run's own tenant for the SLA sweep, which has no ambient tenant; see this method's comment.
             .IgnoreQueryFilters()
             .Where(rh => rh.RunId == runId.Value)
             .Select(rh => rh.TenantId)
