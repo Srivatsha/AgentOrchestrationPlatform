@@ -16,6 +16,7 @@
     <ProjectReference Include="..\..\src\AgentPlatform.WebApiGateway.Application\AgentPlatform.WebApiGateway.Application.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.WebApiGateway.Infrastructure\AgentPlatform.WebApiGateway.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.WebApiGateway.Api\AgentPlatform.WebApiGateway.Api.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.WebApiGateway.RunStatusRepair\AgentPlatform.WebApiGateway.RunStatusRepair.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Domain\AgentPlatform.MultiTenancy.Domain.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
