@@ -46,6 +46,16 @@ const TABS: ReadonlyArray<{ key: TabKey; label: string }> = [
   { key: 'runs', label: 'Runs' },
 ];
 
+/**
+ * The Projects page: project list/selection, project header actions and the per-project tabs
+ * (Workflows, Assets, Queues, Runs).
+ * @remarks
+ * Steps:
+ * 1. Load projects and the selected project's metrics.
+ * 2. Select the route's project, else default to the first active one.
+ * 3. Keep the active tab in the URL so Back from a run returns to the right tab.
+ * 4. Offer create, edit and archive through the handlers below.
+ */
 export function ProjectsPage() {
   const { projectId: routeProjectId } = useParams<{ projectId?: string }>();
   const navigate = useNavigate();
@@ -89,6 +99,15 @@ export function ProjectsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [routeProjectId, active.length]);
 
+  /**
+   * Creates a project from the create form and opens it.
+   * @remarks
+   * Steps:
+   * 1. Clear the previous error and mark submitting.
+   * 2. Call `createProject` with the trimmed name and description (null when blank).
+   * 3. On success close and reset the form, refresh the list, select the new project, reset to the Workflows tab and navigate to it.
+   * 4. On failure show the API's message (or a generic one); always clear submitting.
+   */
   async function handleCreate() {
     setFormError(null);
     setSubmitting(true);
@@ -117,6 +136,15 @@ export function ProjectsPage() {
     setShowEdit(true);
   }
 
+  /**
+   * Saves the Edit dialog's name/description for the selected project.
+   * @remarks
+   * Steps:
+   * 1. Do nothing when no project is selected; clear the previous error and mark submitting.
+   * 2. Call `updateProject` with trimmed values (description null when blank).
+   * 3. On success close the dialog and refresh the list.
+   * 4. On failure show a duplicate-name message for 409, else the API message or a generic one; always clear submitting.
+   */
   async function handleEditSave() {
     if (!selectedProject) return;
     setEditFormError(null);
@@ -136,6 +164,16 @@ export function ProjectsPage() {
     }
   }
 
+  /**
+   * Archives a project.
+   * @param projectId The project to archive.
+   * @remarks
+   * Steps:
+   * 1. Mark archiving.
+   * 2. Call `archiveProject`.
+   * 3. If it was the selected project, clear the selection; refresh the list.
+   * 4. Always clear archiving (errors propagate to the caller).
+   */
   async function handleArchive(projectId: string) {
     setArchiving(true);
     try {

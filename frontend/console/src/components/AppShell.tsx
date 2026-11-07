@@ -20,6 +20,15 @@ import { IconChevronsLeft, IconSignOut } from './icons';
 
 const SIDEBAR_COLLAPSED_KEY = 'console.sidebarCollapsed';
 
+/**
+ * Reads whether the viewer left the sidebar collapsed last time.
+ * @returns `true` only when the stored flag is exactly `'1'`; `false` when absent or storage is blocked.
+ * @remarks
+ * Steps:
+ * 1. Read `SIDEBAR_COLLAPSED_KEY` from `localStorage`.
+ * 2. Treat only `'1'` as collapsed.
+ * 3. If storage throws (private mode / blocked), fall back to expanded rather than failing the shell.
+ */
 function readPersistedCollapsed(): boolean {
   try {
     return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1';
@@ -105,6 +114,14 @@ export function AppShell() {
     };
   }, [session?.userId]);
 
+  /**
+   * Flips the sidebar between collapsed and expanded and remembers the choice.
+   * @remarks
+   * Steps:
+   * 1. Compute the opposite of the current state inside the state updater.
+   * 2. Persist it to `localStorage` as `'1'` / `'0'`; a storage failure is ignored (preference is best-effort).
+   * 3. Return the new state so the layout re-renders.
+   */
   function toggleCollapsed() {
     setCollapsed((prev) => {
       const next = !prev;

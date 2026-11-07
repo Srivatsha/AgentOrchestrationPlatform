@@ -24,6 +24,7 @@ const SESSION = {
   expiresAtUtc: new Date('2099-01-01T00:00:00Z'),
 };
 
+/** Renders the shell inside a router and auth provider, as the app does. */
 function renderShell() {
   return render(
     <AuthContextTestHarness session={SESSION}>

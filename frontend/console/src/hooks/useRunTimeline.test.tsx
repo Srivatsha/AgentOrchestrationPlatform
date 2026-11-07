@@ -35,6 +35,7 @@ function clientReturning(replies: Array<RunTimelineDto | ApiError>): IRunTimelin
 
 /** Renders the hook inside a ClientProvider carrying the fake client. */
 function render(client: IRunTimelineReadClient, runId: string | null = 'r1') {
+  /** Test wrapper that injects the fake timeline client. */
   const wrapper = ({ children }: { children: ReactNode }) => <ClientProvider clients={{ runTimelineClient: client }}>{children}</ClientProvider>;
   return renderHook(() => useRunTimeline(runId), { wrapper });
 }
