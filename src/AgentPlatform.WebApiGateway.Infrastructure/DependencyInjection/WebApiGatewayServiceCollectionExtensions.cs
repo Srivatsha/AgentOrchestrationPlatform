@@ -175,7 +175,14 @@ public static class WebApiGatewayServiceCollectionExtensions
         services.AddSingleton<RunReconcileThrottle>();
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<IWorkflowRunDispatcher, DurableTaskWorkflowRunDispatcher>();
-        services.AddScoped<IWorkflowRunReader, DtfReconcilingWorkflowRunReader>();
+        // Run data leaves the Gateway only through the redacting reader (spec section 22, "Redaction"):
+        // the shared Observability filter, reached through the Gateway's own adapter, wrapped around the
+        // reconciling reader. Rerun reads stored input from the repository, never through this reader.
+        services.AddScoped<IRunTextRedactionFilter, ObservabilityRunTextRedactionFilterAdapter>();
+        services.AddScoped<IRunPayloadRedactor, RunPayloadRedactor>();
+        services.AddScoped<DtfReconcilingWorkflowRunReader>();
+        services.AddScoped<IWorkflowRunReader>(sp => new RedactingWorkflowRunReader(
+            sp.GetRequiredService<DtfReconcilingWorkflowRunReader>(), sp.GetRequiredService<IRunPayloadRedactor>()));
 
         // Live run view (GET /api/v1/runs/{id}/timeline): DTF history for per-node status, the
         // hitl approval row for "waiting on a person", composed by RunTimelineService.

@@ -221,7 +221,7 @@ public sealed class RunOperationsServiceTests
         var hidden = View(Guid.NewGuid());
         var approvals = new FakeApprovalTaskService { PendingIds = new[] { visible.TaskId } };
         var reader = new FakeApprovalTaskListReader { Items = new[] { visible, hidden } };
-        var inbox = new ApprovalInbox(approvals, reader, new FakeRunTraceSource());
+        var inbox = new ApprovalInbox(approvals, reader, new FakeRunTraceSource(), new PassThroughRunPayloadRedactor());
 
         var listed = await inbox.ListAsync(tenant, ApprovalListState.Pending, 50);
 
@@ -234,7 +234,7 @@ public sealed class RunOperationsServiceTests
     public async Task Inbox_List_NothingVisible_DoesNotQueryTheReader()
     {
         var reader = new FakeApprovalTaskListReader { Items = new[] { View(Guid.NewGuid()) } };
-        var inbox = new ApprovalInbox(new FakeApprovalTaskService(), reader, new FakeRunTraceSource());
+        var inbox = new ApprovalInbox(new FakeApprovalTaskService(), reader, new FakeRunTraceSource(), new PassThroughRunPayloadRedactor());
 
         Assert.Empty(await inbox.ListAsync(new TenantId(Guid.NewGuid()), ApprovalListState.Pending, 50));
         Assert.Null(reader.LastTenantId);
@@ -245,7 +245,7 @@ public sealed class RunOperationsServiceTests
     public async Task Inbox_Get_TaskNotVisibleToCaller_IsNotFound()
     {
         var task = View(Guid.NewGuid());
-        var inbox = new ApprovalInbox(new FakeApprovalTaskService(), new FakeApprovalTaskListReader { Items = new[] { task } }, new FakeRunTraceSource());
+        var inbox = new ApprovalInbox(new FakeApprovalTaskService(), new FakeApprovalTaskListReader { Items = new[] { task } }, new FakeRunTraceSource(), new PassThroughRunPayloadRedactor());
 
         await Assert.ThrowsAsync<ApprovalTaskNotFoundException>(() => inbox.GetAsync(new TenantId(Guid.NewGuid()), task.TaskId));
     }
@@ -257,7 +257,7 @@ public sealed class RunOperationsServiceTests
         var task = View(Guid.NewGuid());
         var approvals = new FakeApprovalTaskService { PendingIds = new[] { task.TaskId } };
         var reader = new FakeApprovalTaskListReader { Items = new[] { task }, RunInput = new string('a', ApprovalInbox.MaxDisplayLength + 50) };
-        var inbox = new ApprovalInbox(approvals, reader, new FakeRunTraceSource());
+        var inbox = new ApprovalInbox(approvals, reader, new FakeRunTraceSource(), new PassThroughRunPayloadRedactor());
 
         var detail = await inbox.GetAsync(new TenantId(Guid.NewGuid()), task.TaskId);
 

@@ -415,3 +415,10 @@ public sealed class FakeRunOperations : IWorkflowRunCanceller, IWorkflowRunRerun
         return RerunException is not null ? Task.FromException<RunId>(RerunException) : Task.FromResult(RerunResult);
     }
 }
+
+/// <summary>A redactor that returns its input unchanged, for tests that are not about redaction.</summary>
+public sealed class PassThroughRunPayloadRedactor : IRunPayloadRedactor
+{
+    /// <inheritdoc />
+    public string? Redact(string? payload) => payload;
+}
