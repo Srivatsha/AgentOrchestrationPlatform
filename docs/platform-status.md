@@ -2,7 +2,7 @@
 
 The current state of `master`, written so an agent or engineer doesn't have to rediscover it.
 
-- **Last updated:** 2026-11-07, at `master` `b77aee6`.
+- **Last updated:** 2026-11-07, at `master` `63b398a`.
 - **Target design:** `planning/component-technical-specification.md`.
 - **History:** `docs/implementation-log.md`.
 - **Review verdicts:** `.claude/build-status.md`.
@@ -147,12 +147,12 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - **Gitignore:** `.gitignore` ignores `[Rr]elease/` build folders, with a negation for `src/release`. Check that new files there are tracked.
 - **Workflow Studio:**
   - **Toolbar:** Undo, Redo, Connect, Layout, Test run, Promote…, Save version and More. More holds View config, "Restore a recent version…", templates, comments, activity and the sample loader.
-  - **Test run** starts the promoted version with `{}` input and opens the run in Runs. **Promote…** opens the release page.
+  - **Test run** (since `a3958b3`) opens a dialog that reads which version is promoted to Dev. If nothing is promoted, it offers the release page's Promotions tab. If the canvas differs from the promoted version, it warns and offers "Promote…" or "Run the promoted version anyway". The JSON input is checked before sending and remembered per workflow for the browser tab's session; Enter on Run reuses it, and the run opens in Runs. Test run never runs the canvas draft.
+  - **Promote…** opens `/release/workflows/:id?tab=promotions`. **Save version** is disabled while the draft loads.
   - Canvas, palette, properties, validation, simulation, AI chat, comments, templates, import and delete.
 - **Limits:**
-  - dropped with the run panel and not yet restored: a JSON input for Test run, the "unsaved edits are not in the promoted version" warning, and the "nothing promoted, promote it?" shortcut;
-  - Save version is enabled while the draft is still loading;
-  - `GraphCanvas`'s `runVisuals` and `NodeShape`'s run badge are unused;
+  - the Test run unsaved-edits check compares graph JSON, so edits that only move nodes are not flagged; Test run always targets Dev;
+  - one Console unit test fails intermittently under load (seen twice, not yet identified);
   - only one dev user is seeded, so a separate-approver promotion can't be exercised locally.
 
 ## Known test state (2026-11-07)
