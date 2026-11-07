@@ -174,7 +174,7 @@ public sealed class InProcessDtfHost : IAsyncDisposable
             WorkflowOrchestration.OrchestrationName,
             WorkflowOrchestration.OrchestrationVersion,
             runId.ToString(),
-            new WorkflowRunInput(workflowVersionId, inputPayloadJson)).ConfigureAwait(false);
+            new WorkflowRunInput(workflowVersionId, inputPayloadJson, RunStatusAware: true)).ConfigureAwait(false);
 
         var state = await _client.WaitForOrchestrationAsync(instance, timeout, CancellationToken.None).ConfigureAwait(false)
             ?? throw new TimeoutException($"Run {runId} did not reach a terminal state within {timeout}.");
