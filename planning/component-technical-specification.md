@@ -214,7 +214,13 @@ export interface IApprovalClient {
    * Steps:
    * 1. Validate a decision comment is present when decision === "rejected".
    * 2. POST /api/v1/approvals/{taskId}/resolve with an idempotency key
-   *    derived from taskId so a double-click can't resolve twice.
+   *    derived from taskId plus a per-page-load scope, so a double-click
+   *    in the same tab can't resolve twice. Amended 2026-11-07: the key
+   *    is `resolve-{taskId}-{pageLoadScope}`, not the task ID alone. A
+   *    task-only key would let a second tab or a second person replay the
+   *    first answer instead of getting the 409. The key stops a repeat in
+   *    one tab; the server's conditional update stays the authority, and
+   *    a second session gets 409 "already handled".
    * 3. On 409 (already resolved), surface "already handled" rather than
    *    a generic error — this is an expected race, not a failure.
    */
@@ -250,30 +256,69 @@ no new pattern, just more of the same one.
 
 - **Dashboard (landing page)** — replaces the bare run list as the default route. Run/approval/queue
   summary cards plus an agent-activity panel, all backed by `IDashboardClient` (§19). Read-only; no
-  new write path.
-- **Projects** — list/create/archive projects; a project switcher in `AppShell` scopes every other
-  module's queries (runs, queues, assets) to the selected project, mirroring how `TenantContext`
-  already scopes everything to a tenant. "All projects" remains a valid, explicit selection — scoping
-  is additive, never a hidden default that hides data.
-- **Queues** — list queues, inspect item status/retry history, manually add or re-queue an item. The
-  queue-detail view's item table is the one new place in this app doing high-frequency polling
-  (processing items move fast) — must use the same optimistic/reconciled pattern as approval
-  resolution, not a naive full re-fetch on an interval.
+  new write path. Amended 2026-11-07: `IDashboardClient` has two methods, `getSummary(windowDays)`
+  (one call for every card, as ratified in §19) and `getProjectMetrics(projectId)`. The session card is
+  labelled "Recorded sessions", not "Agent sessions", until a real activity source exists (§19).
+- **Projects** — list/create/edit/archive projects. Amended 2026-11-07 (owner decision, §23 defaults):
+  the **Project-tab model** replaces the earlier "app-wide switcher that scopes every module". A
+  project's own page, `/projects/:projectId?tab=workflows|assets|queues|runs`, shows that project's
+  workflows, assets, queues and runs, each fetched with an explicit server-side project parameter.
+  The standalone lists (`/runs`, `/queues`, `/assets`) are tenant-wide and offer an explicit
+  "All projects" choice next to a project filter. "All projects" is always a valid, selectable
+  value, never a hidden default that hides data. The selected project is held in the **URL** (the
+  route parameter or a query parameter), never in `localStorage` or a second client store, so a link
+  or a reload reproduces the same view. Archive asks for confirmation.
+- **Queues** — list queues, inspect item status and retry state, manually add an item, and re-queue a
+  `Failed` or `Abandoned` item (§16). Amended 2026-11-07: "retry history" means the item's current
+  retry count plus its last error message, as stored on `queues.QueueItems`; there is no per-attempt
+  history table for now. The queue-detail view's item table is the one new place in this app doing
+  high-frequency polling (processing items move fast) — must use the same optimistic/reconciled
+  pattern as approval resolution, not a naive full re-fetch on an interval.
 - **Assets** — list/create/edit typed assets (Text/Integer/Bool/Json); Credential-type assets show
   only their name and scope, **never** a value or a reveal control — the Console has no code path
-  that can see a secret, by construction, matching the Credential Broker's own boundary.
+  that can see a secret, by construction, matching the Credential Broker's own boundary. Delete asks
+  for confirmation (amended 2026-11-07).
 - **Personas (RBAC)** — list personas (roles) and their granted permissions; assign/revoke a persona
   for a user. Every mutating action here re-checks `personas.manage` server-side per §18's own
   checklist — this is the one module where a client-side mistake has the highest blast radius, so the
   server-side-authority rule (already stated above for publish/approve/promote) applies hardest here.
 
 **Checklist additions**
-- [ ] Project switcher state lives in the same place `TenantContext` already lives (URL or session,
-      not a second ad hoc store) and every new module's client reads it the same way
+- [ ] Amended 2026-11-07: the selected project is held in the URL (route or query parameter), never
+      in `localStorage` or a second ad hoc store, and every module that shows a project filter offers
+      an explicit "All projects" choice
 - [ ] No module queries across tenants or across projects implicitly — an "all projects" view is an
       explicit server-side query parameter, not a client-side merge of per-project calls
 - [ ] Persona assignment UI never locally computes "can this user do X" for anything beyond hiding a
       button — every mutating call re-validates server-side and surfaces a 403 as a real error state
+- [ ] Asset delete and project archive ask for confirmation before the call (amended 2026-11-07)
+
+### Navigation and the Release console (amended 2026-11-07)
+
+The left navigation is defined once, as `NAV_GROUPS` in `frontend/console/src/components/navConfig.tsx`;
+no other file lists routes for the menu. The groups, in order:
+
+| Group | Entries | Routes |
+|---|---|---|
+| Overview | Dashboard | `/dashboard` |
+| Build | Workflow Studio (Library planned, §21) | `/workflow-studio` |
+| Release | Environments | `/release/environments`, `/release/workflows/:workflowId?tab=` (live, versions, promotions or triggers) |
+| Execution | Runs, Approvals, Queues | `/runs`, `/runs/:runId`, `/approvals`, `/queues` |
+| Configure | Projects, Assets, Personas | `/projects`, `/projects/:projectId?tab=...`, `/assets`, `/personas` |
+
+An entry may carry a `roles` list (Approvals shows only for Approver and Admin). That hides a link; it
+is UX only, and the server still decides.
+
+**Release console.** Workflow Studio keeps editing; per-environment live configuration, version history
+and restore, promotion and rollback, and triggers live in Release > Environments. Studio's toolbar
+keeps Undo, Redo, Connect, Layout, Test run, Promote…, Save version and a More menu. Test run starts the
+promoted version and opens the run in Runs; Promote… opens the workflow's release page. Each moved panel
+has exactly one copy (`src/release/components`). The Environments list reads one Registry endpoint (§4,
+`release-overview`) through a read-only client kept apart from the write clients (ISP). Whether the
+Promote action is offered is decided in one injectable seam from the current session (`useCanPromote`);
+it hides a button only, and the server's maker-checker and separate-approver rules still refuse. "Newer
+draft" on that list means the latest draft is not what is live there; it is not a pending promotion
+request, because none is stored until `build-promotion-review`.
 
 ---
 
@@ -473,6 +518,33 @@ public interface IPromotionService
     Task RollbackAsync(WorkflowId workflowId, EnvironmentName environment, UserId approver);
 }
 
+/// <summary>
+/// Tenant-wide, read-only view of what is live in each environment, for the Console's Release >
+/// Environments list. Added 2026-11-07 (amended; `build-release-console`). Kept apart from the
+/// per-workflow version reads (ISP): the list needs one paged cross-workflow read and nothing else,
+/// and it never changes promotion state or rules.
+/// </summary>
+public interface IReleaseOverviewReader
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Read one page of the caller's tenant's workflows, ordered by name then id, optionally
+    ///    narrowed to one project. Soft-deleted workflows are excluded. Page size defaults to 25
+    ///    and is clamped to 1..100.
+    /// 2. Read the environment codes from `ref.EnvironmentCodes` and return them in the response,
+    ///    in promotion order (Dev, Staging, Prod, then any others alphabetically, because the table
+    ///    has no sort column yet).
+    /// 3. For each workflow return its latest draft (if the newest version is still a draft) and, per
+    ///    environment, the live version, when it was promoted and by whom, plus a derived
+    ///    `DraftAheadOfLive` flag (the latest draft is newer than what is live, or nothing is live).
+    /// 4. Return an opaque `NextCursor`; a cursor this reader did not issue is a 400.
+    /// Exposed as `GET /api/v1/workflows/release-overview?projectId=&amp;pageSize=&amp;cursor=`. Tenant
+    /// scoping is the EF tenant filter, so another tenant's data is simply absent. No persona check
+    /// yet (`build-permission-enforcement`), and no new table or migration.
+    /// </remarks>
+    Task<ReleaseOverviewPage> GetPageAsync(Guid? projectId, int? pageSize, string? cursor);
+}
+
 /// <summary>One pluggable trigger kind (cron, webhook, file-arrival, queue-message).</summary>
 public interface ITrigger
 {
@@ -489,6 +561,9 @@ public interface ITrigger
 - [ ] Promoted versions are immutable rows — a "fix" is a new version, never an in-place update
 - [ ] Rollback is a first-class operation, not "re-promote an old version by hand"
 - [ ] Trigger evaluation is idempotent — a cron trigger firing twice due to a scheduler restart must not double-start a run
+- [ ] Amended 2026-11-07: `DraftAheadOfLive` is derived, never stored, and the Release console does not
+      present it as a pending promotion request. A persisted request arrives with `build-promotion-review`;
+      no table or status is invented before then
 
 **Security**
 - [ ] Maker-checker enforced server-side, not just hidden in the UI
