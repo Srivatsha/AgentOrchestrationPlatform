@@ -2417,11 +2417,21 @@ has tenant resolution but no authentication, so real requests to it cannot resol
 public interface IWorkflowRunCanceller
 {
     /// <remarks>
+    /// Amended 2026-11-07 (matches the shipped code, `build-run-operations`): cancel is a **stored
+    /// request plus the RunCancelRequested event**, and a run that is still Queued has no
+    /// orchestration instance to signal, so it is cancelled directly.
+    ///
     /// Steps:
-    /// 1. Confirm the run belongs to the caller's tenant; otherwise report not found.
-    /// 2. Refuse a terminal run with RunAlreadyTerminalException.
-    /// 3. Record the request in execution.RunCancellationRequests. A repeat request is a no-op.
-    /// 4. Raise the "RunCancelRequested" DTF event through the task hub.
+    /// 1. Confirm the run belongs to the caller's tenant; otherwise report not found, identical for
+    ///    another tenant's run. (Reading it also reconciles its status.)
+    /// 2. Refuse a terminal run with RunAlreadyTerminalException (409).
+    /// 3. Record the request in execution.RunCancellationRequests. A repeat request records nothing new.
+    /// 4. A run still Queued (no orchestration instance yet) is cancelled directly, by the same
+    ///    conditional update the starter uses to claim it (Queued to Dispatched), so exactly one of the
+    ///    two wins.
+    /// 5. Otherwise raise the "RunCancelRequested" DTF event through the task hub. If the instance is
+    ///    not there yet (the starter has claimed the run but not finished creating it), the starter's
+    ///    own post-dispatch check delivers the signal, so a cancel is never lost.
     /// </remarks>
     Task RequestCancelAsync(RunId runId, TenantId tenantId, UserId requestedBy, string? reason, CancellationToken cancellationToken);
 }
@@ -2429,7 +2439,13 @@ public interface IWorkflowRunCanceller
 public interface IWorkflowRunRerunner
 {
     /// <remarks>Reads the source run's input from execution.RunInputs and starts a new run of the
-    /// workflow's currently promoted version, recording RerunOfRunId. Never edits the source run.</remarks>
+    /// workflow's **currently promoted version** (not the version the source run used), recording
+    /// RerunOfRunId. Never edits the source run. Amended 2026-11-07, refusals, all 409: the workflow has
+    /// no promoted version (WorkflowNotPromotedException); the workflow has since been soft-deleted
+    /// (RunRerunWorkflowDeletedException), because a deleted workflow is gone as far as running goes
+    /// while its old run rows stay as history; or the source run kept no input
+    /// (RunRerunSourceUnavailableException). Over the run quota is 429. An unknown or other-tenant
+    /// source run is 404.</remarks>
     Task<RunId> RerunAsync(RunId sourceRunId, TenantId tenantId, CancellationToken cancellationToken);
 }
 ```
@@ -2461,8 +2477,18 @@ INSERT INTO ref.ApprovalStatusCodes (StatusCode, Description)
 VALUES ('Cancelled', 'Closed because its run was cancelled');
 ```
 
+Amended 2026-11-07: these shipped as migration `0030`
+(`0030_RunOperations_CancellationAndRerun.sql`, plus `0030_RunOperations_SecurityGrants.sql` for the
+`app_role` grants). It also seeds the `runs.cancel` permission; how that permission is granted to
+personas is owned by the permission work (§20), not here.
+
 The Approvals service gains `CancelForRunAsync(RunId)`, which closes the run's pending tasks as
 `Cancelled` and stops their SLA notifications. Resolving a closed task returns the same 409.
+
+Amended 2026-11-07: **approval task creation is idempotent.** If the same run and node already has a
+`Pending` task, creating it again returns that task instead of a second one, because the Runner's
+activity can be delivered twice (a lock expiry, a replay). A concurrent resolve of one task has exactly
+one winner; the loser gets the 409 "already handled".
 
 ### Decisions
 - **Cooperative cancel:** the Gateway raises a DTF event through the shared task hub, needing no new
@@ -2471,6 +2497,30 @@ The Approvals service gains `CancelForRunAsync(RunId)`, which closes the run's p
   revokes credentials, closes sessions, and closes pending approval tasks, and the run ends `Cancelled`.
 - **Why not terminate:** `TerminateInstanceAsync` skips cleanup, and the dispatcher currently maps
   `Terminated` to `Failed`. It remains an operator last resort, not a Console action in this chunk.
+- **What cleanup does and does not do (amended 2026-11-07):** the cleanup activity a cancelled
+  top-level run schedules closes that run's pending approval tasks, and nothing else. It does not
+  sweep credential leases or runtime sessions: every node executor opens its session inside its own
+  activity and closes it (which revokes the lease) in a `finally` before the activity returns, and the
+  cancel check runs only between activities, so no session of a cancelled run is open when cleanup
+  starts. There is no run-level lease or session registry, and none was added. It is idempotent.
+- **Child runs (amended 2026-11-07):** cancel reaches sub-workflow children and fork/for-each
+  branches because the orchestration forwards `RunCancelRequested` to them. A run started **before**
+  commit `3dd613c` cannot cancel its sub-workflows: that is a known limit, and the forwarding is not retrofitted onto
+  instances already in flight.
+- **Statuses are observable (amended 2026-11-07):** the engine's states map to run statuses as
+  follows. `Queued`: the run row exists but no orchestration instance does. `Dispatched`: the
+  instance is in the task hub and no worker has started it, which is the engine's own Pending state.
+  `Running`: a worker has started it. `Paused`: running and suspended on an open approval task.
+  `Retrying`: running and in a retry backoff. `Cancelled`: the engine reports Completed, but the run's
+  own output says it ended by cancellation or by an approval rejection (a cooperative end is an engine
+  "Completed", so the output is the only place the difference lives). The Runner writes these as they
+  happen, behind a terminal guard in SQL, so a finished status is never overwritten.
+- **Rejection ends the run `Cancelled` (owner decision, §23 defaults, confirmed 2026-11-07):**
+  atlas §03 and `ref.RunStatusCodes` say so. Implemented in `RunEndClassifier`: a run whose approval
+  was rejected and whose path ends at a terminal node with a Failed outcome ends `Cancelled`, reason
+  `ApprovalRejected`. A graph whose author routes the rejection onward to a Succeeded terminal (for
+  example "notify and finish") stays `Completed`, as the author chose that ending. Any other failure
+  stays as it was.
 - **Pending cancellation:** shown as a "Cancellation requested" fact on a `Running` or `Paused` run,
   since the Console must not add a ninth run status.
 - **Approval authentication:** the Approvals API validates the same bearer tokens as the Gateway. The
