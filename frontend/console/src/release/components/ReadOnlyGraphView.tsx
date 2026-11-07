@@ -4,7 +4,7 @@
 // expose its add/connect/drag affordances on a version that must stay immutable, and keeping this a
 // plain list means a historic version can be inspected without any chance of editing it.
 
-import type { WorkflowGraph } from '../../domain/types';
+import type { WorkflowGraph } from '../../studio/domain/types';
 
 /** Props for {@link ReadOnlyGraphView}. */
 export interface ReadOnlyGraphViewProps {

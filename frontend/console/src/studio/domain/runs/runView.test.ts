@@ -23,6 +23,11 @@ import {
   type RunTimelineDto,
 } from './runView';
 
+/**
+ * Builds one per-node timeline step, a succeeded `toolkit.http` visit of node `a` unless overridden.
+ * @param over Fields to override.
+ * @returns A complete step DTO.
+ */
 const step = (over: Partial<RunNodeStepDto>): RunNodeStepDto => ({
   nodeId: 'a',
   nodeType: 'toolkit.http',
@@ -36,6 +41,11 @@ const step = (over: Partial<RunNodeStepDto>): RunNodeStepDto => ({
   ...over,
 });
 
+/**
+ * Builds a non-terminal, running timeline carrying the given steps, with history available.
+ * @param nodes The per-node steps the timeline reports.
+ * @returns A complete timeline DTO.
+ */
 const timeline = (nodes: RunNodeStepDto[]): RunTimelineDto => ({
   runId: 'r',
   status: 'Running',

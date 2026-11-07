@@ -1,19 +1,16 @@
 /**
  * File: versionPanels.test.tsx
- * Component tests for the Versions / Promote / conflict UI and the reworked toolbar, using fake
- * clients (the HTTP layer is covered by versionLifecycleClients.test.ts). They prove the behaviours
- * the feature promises: compare shows a structured diff, restore needs confirmation and loads the
- * NEW version, a maker-checker refusal is shown verbatim (not hidden or retried), promote/rollback
- * need a second click, the conflict banner offers both explicit choices, and the toolbar says
- * "Save version" with the sample loader tucked into More.
+ * Component tests for the version history and promotion panels (moved with them from Studio to the
+ * release console), using fake clients (the HTTP layer is covered by versionLifecycleClients.test.ts).
+ * They prove: compare shows a structured diff, restore needs confirmation and loads the NEW version,
+ * a maker-checker refusal is shown verbatim (not hidden or retried), and promote/rollback need a
+ * second click. The conflict banner and toolbar tests stayed in Studio (StudioToolbar.test.tsx).
  */
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { IPromotionClient, PromotionResult } from '../../api/promotionClient';
-import type { EnvironmentName, IVersionsClient, PromotionCheck, PromotionOverview, VersionDetail, VersionSummary } from '../../api/versionsClient';
-import type { WorkflowGraph } from '../../domain/types';
-import { StudioToolbar, type StudioToolbarProps } from '../Toolbar/StudioToolbar';
-import { ConflictBanner } from './ConflictBanner';
+import type { IPromotionClient, PromotionResult } from '../../studio/api/promotionClient';
+import type { EnvironmentName, IVersionsClient, PromotionCheck, PromotionOverview, VersionDetail, VersionSummary } from '../../studio/api/versionsClient';
+import type { WorkflowGraph } from '../../studio/domain/types';
 import { PromotionPanel } from './PromotionPanel';
 import { VersionHistoryPanel } from './VersionHistoryPanel';
 
@@ -27,6 +24,12 @@ const graphB: WorkflowGraph = {
   edges: [{ edgeId: 'e1', fromNodeId: 'a', toNodeId: 'b', conditionType: 'Always' }],
 };
 
+/**
+ * Builds a version summary: a Draft by `Dev User` (user-1) unless overridden.
+ * @param n The version number (also used for the id, `v-<n>`).
+ * @param over Fields to override.
+ * @returns A complete version summary.
+ */
 const v = (n: number, over: Partial<VersionSummary> = {}): VersionSummary => ({
   versionId: `v-${n}`,
   versionNumber: n,
@@ -39,6 +42,14 @@ const v = (n: number, over: Partial<VersionSummary> = {}): VersionSummary => ({
   ...over,
 });
 
+/**
+ * Builds a fake versions client: lists `versions`, returns graphs A/B by id, restores to a new v3, and
+ * serves the given (or a default Dev/Staging/Prod) promotion overview and check.
+ * @param versions The versions to list.
+ * @param overview Optional promotion overview override.
+ * @param check Optional promotion check (defaults to no issues and no credentials).
+ * @returns The fake client, with `restoreVersion` exposed as a spy.
+ */
 function fakeVersions(versions: VersionSummary[], overview?: PromotionOverview, check: PromotionCheck = { issues: [], credentialScopes: [] }): IVersionsClient & { restoreVersion: ReturnType<typeof vi.fn> } {
   const graphs: Record<string, WorkflowGraph> = { 'v-1': graphA, 'v-2': graphB };
   return {
@@ -113,6 +124,14 @@ describe('VersionHistoryPanel', () => {
 describe('PromotionPanel', () => {
   const versions = [v(2, { isHead: true }), v(1)];
 
+  /**
+   * Renders the panel with fakes and returns the promotion client so a test can assert on its calls.
+   * @param promotion Overrides for the fake promotion client.
+   * @param currentUserId The signed-in user id (default `user-9`, not the author).
+   * @param overview Optional promotion overview override.
+   * @param check Optional promotion check override.
+   * @returns The fake promotion client.
+   */
   function setup(promotion: Partial<IPromotionClient>, currentUserId = 'user-9', overview?: PromotionOverview, check?: PromotionCheck) {
     const promotionClient: IPromotionClient = {
       promote: vi.fn(async (): Promise<PromotionResult> => ({ kind: 'done' })),
@@ -201,82 +220,5 @@ describe('PromotionPanel', () => {
     setup({});
     fireEvent.change(await screen.findByLabelText('Version to promote'), { target: { value: 'v-1' } });
     expect((screen.getByText('Promote v1 to Prod') as HTMLButtonElement).disabled).toBe(true);
-  });
-});
-
-describe('ConflictBanner', () => {
-  it('offers both explicit choices and reports a failed resolution', () => {
-    const onReload = vi.fn();
-    const onSaveMine = vi.fn();
-    render(<ConflictBanner message="Newer version v4 exists." busy={false} resolveError="Try again." onReloadLatest={onReload} onSaveMine={onSaveMine} />);
-    expect(screen.getByRole('alert').textContent).toContain('Autosave is paused');
-    expect(screen.getByText('Try again.')).toBeTruthy();
-    fireEvent.click(screen.getByText('Reload latest (discard my changes)'));
-    fireEvent.click(screen.getByText('Save mine as a new version anyway'));
-    expect(onReload).toHaveBeenCalledTimes(1);
-    expect(onSaveMine).toHaveBeenCalledTimes(1);
-  });
-
-  it('disables both choices while one is in flight', () => {
-    render(<ConflictBanner message="m" busy resolveError={null} onReloadLatest={() => {}} onSaveMine={() => {}} />);
-    expect((screen.getByText('Reload latest (discard my changes)') as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByText('Save mine as a new version anyway') as HTMLButtonElement).disabled).toBe(true);
-  });
-});
-
-describe('StudioToolbar', () => {
-  const props = (over: Partial<StudioToolbarProps> = {}): StudioToolbarProps => ({
-    canUndo: false,
-    canRedo: false,
-    onUndo: () => {},
-    onRedo: () => {},
-    connectMode: false,
-    onToggleConnectMode: () => {},
-    blockingIssueCount: 0,
-    onSaveVersion: () => {},
-    publishState: { kind: 'idle' },
-    onLoadSample: () => {},
-    layoutDirection: 'horizontal',
-    onToggleLayoutDirection: () => {},
-    configDrawerOpen: false,
-    onToggleConfigDrawer: () => {},
-    autosaveStatus: { kind: 'idle' },
-    versionsDrawerTab: null,
-    onToggleVersionsDrawer: () => {},
-    conflictActive: false,
-    ...over,
-  });
-
-  it('calls the save action "Save version", never "Publish", and is one non-wrapping row', () => {
-    render(<StudioToolbar {...props()} />);
-    expect(screen.getByText('Save version')).toBeTruthy();
-    expect(screen.queryByText('Publish')).toBeNull();
-    expect(screen.getByRole('toolbar').className).toContain('flex-nowrap');
-  });
-
-  it('keeps the sample loader out of the bar and inside the labelled More menu', () => {
-    const onLoadSample = vi.fn();
-    render(<StudioToolbar {...props({ onLoadSample })} />);
-    expect(screen.queryByText(/atlas/i)).toBeNull();
-    fireEvent.click(screen.getByTestId('more-button'));
-    expect(screen.getByText('Sample / dev actions')).toBeTruthy();
-    fireEvent.click(screen.getByRole('menuitem'));
-    expect(onLoadSample).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('menu')).toBeNull();
-  });
-
-  it('has Versions and Promote entry points', () => {
-    const onToggle = vi.fn();
-    render(<StudioToolbar {...props({ onToggleVersionsDrawer: onToggle })} />);
-    fireEvent.click(screen.getByTestId('versions-button'));
-    fireEvent.click(screen.getByTestId('promote-button'));
-    expect(onToggle.mock.calls).toEqual([['versions'], ['promote']]);
-  });
-
-  it('blocks Save version while a conflict is unresolved and says why', () => {
-    render(<StudioToolbar {...props({ conflictActive: true })} />);
-    const save = screen.getByTestId('publish-button') as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
-    expect(save.title).toMatch(/Resolve the conflict/);
   });
 });

@@ -1,5 +1,5 @@
 // File: TriggersPanel.tsx
-// The bottom drawer behind the toolbar's "Triggers" button: list a workflow's triggers, add a
+// The Triggers tab of the workflow release page (moved here from Studio's bottom drawer): list a workflow's triggers, add a
 // schedule or a webhook, and turn each on or off. Both kinds start the version PROMOTED to the
 // served environment with an empty input - never the draft - which the panel says up front.
 //
@@ -9,16 +9,17 @@
 // and on unmount. It is never written to storage, the URL, or a log.
 
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError } from '../../../api/errors';
-import type { ITriggersClient, TriggerDto } from '../../api/triggersClient';
-import { RUN_ENVIRONMENT } from '../../domain/runs/runView';
-import { SCHEDULE_PRESETS, cronShapeError, describeCron, relativeTime, webhookCurl, webhookUrl } from '../../domain/runs/triggerFormat';
+import { ApiError } from '../../api/errors';
+import type { ITriggersClient, TriggerDto } from '../../studio/api/triggersClient';
+import { RUN_ENVIRONMENT } from '../../studio/domain/runs/runView';
+import { SCHEDULE_PRESETS, cronShapeError, describeCron, relativeTime, webhookCurl, webhookUrl } from '../../studio/domain/runs/triggerFormat';
 
 /** Props for {@link TriggersPanel}. */
 export interface TriggersPanelProps {
   readonly workflowId: string;
   readonly client: ITriggersClient;
-  readonly onClose: () => void;
+  /** Shows a Close link when given (a drawer host); the release page's tab passes none. */
+  readonly onClose?: () => void;
 }
 
 /** A just-created webhook whose secret is on screen. */
@@ -123,16 +124,18 @@ export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProp
   }
 
   return (
-    <section className="max-h-[50%] overflow-y-auto border-t border-line bg-surface-2 p-3" aria-label="Triggers" data-testid="triggers-panel">
+    <section className="rounded-md border border-line bg-surface-2 p-3" aria-label="Triggers" data-testid="triggers-panel">
       <div className="mb-3 flex items-center gap-2">
         <h2 className="text-sm font-semibold text-ink">Triggers</h2>
         <span className="text-xs text-ink-muted">
           Each firing runs the version promoted to {RUN_ENVIRONMENT} with an empty input. A webhook&apos;s request body is not passed to the run.
         </span>
         <div className="flex-1" />
-        <button type="button" onClick={onClose} aria-label="Close triggers panel" className="text-xs text-ink-soft underline">
-          Close
-        </button>
+        {onClose && (
+          <button type="button" onClick={onClose} aria-label="Close triggers panel" className="text-xs text-ink-soft underline">
+            Close
+          </button>
+        )}
       </div>
 
       {!workflowId ? (

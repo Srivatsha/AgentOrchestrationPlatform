@@ -2,10 +2,10 @@
  * File: navConfig.tsx
  * The left nav's ONE definition: an ordered list of groups, each an ordered list of links. The
  * shell renders whatever is here, so adding a group is adding an entry to `NAV_GROUPS` and nothing
- * else (the next chunk, `build-release-console`, inserts a "Release" group with Environments between
- * "Build" and "Execution" by adding one object here; AppShell needs no change).
+ * else (`build-release-console` added the "Release" group with Environments between "Build" and
+ * "Execution" by adding one object here; AppShell needed no change).
  *
- * Grouping is the owner's decision of 2026-11-07: Overview / Build / Execution / Configure. Project
+ * Grouping is the owner's decision of 2026-11-07: Overview / Build / Release / Execution / Configure. Project
  * tabs (Workflows, Assets, Queues, Runs) still exist inside a project; the standalone Runs, Queues
  * and Assets pages are the cross-project views and carry an explicit "All projects" filter.
  */
@@ -17,6 +17,7 @@ import {
   IconPersonas,
   IconProjects,
   IconQueues,
+  IconRelease,
   IconRuns,
   IconStudio,
 } from './icons';
@@ -51,6 +52,11 @@ export const NAV_GROUPS: readonly NavGroupDef[] = [
     key: 'build',
     label: 'Build',
     items: [{ to: '/workflow-studio', label: 'Workflow Studio', icon: (size) => <IconStudio size={size} /> }],
+  },
+  {
+    key: 'release',
+    label: 'Release',
+    items: [{ to: '/release/environments', label: 'Environments', icon: (size) => <IconRelease size={size} /> }],
   },
   {
     key: 'execution',

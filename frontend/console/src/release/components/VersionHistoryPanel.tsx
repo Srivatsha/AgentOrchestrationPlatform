@@ -5,10 +5,10 @@
 // it into the editor) and Promote (hands off to the promotion tab with that version selected).
 
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError } from '../../../api/errors';
-import type { IVersionsClient, VersionDetail, VersionSummary } from '../../api/versionsClient';
-import type { WorkflowGraph } from '../../domain/types';
-import { diffGraphs, type GraphDiff } from '../../domain/versions/graphDiff';
+import { ApiError } from '../../api/errors';
+import type { IVersionsClient, VersionDetail, VersionSummary } from '../../studio/api/versionsClient';
+import type { WorkflowGraph } from '../../studio/domain/types';
+import { diffGraphs, type GraphDiff } from '../../studio/domain/versions/graphDiff';
 import { GraphDiffView } from './GraphDiffView';
 import { ReadOnlyGraphView } from './ReadOnlyGraphView';
 import { authorLabel, formatWhen } from './versionFormat';

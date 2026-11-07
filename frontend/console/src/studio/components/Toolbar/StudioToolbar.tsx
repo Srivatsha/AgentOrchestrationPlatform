@@ -1,16 +1,17 @@
 // File: StudioToolbar.tsx
-// Undo/redo, connect-mode toggle, layout direction, the config-JSON drawer toggle, the Versions and
-// Promote entry points, the Save version action, and a "More" overflow menu for dev/sample actions.
-// "Save version" is disabled until IGraphValidator returns zero blocking issues, per
-// component-technical-specification.md §2's Design & build checklist.
+// Studio is for editing the draft, so the bar is: Undo/Redo, Connect, Layout, Test run, "Promote...",
+// Save version and a More menu. Lifecycle work moved to the release console (Release > Environments):
+// "Promote..." opens that workflow's release page on its Promotions tab, and Test run starts a run of
+// the promoted version and lands on it in Runs. View config, Comments, Activity, Templates, restoring a
+// recent draft version and the sample loader live in More. "Save version" is disabled until
+// IGraphValidator returns zero blocking issues, per component-technical-specification.md §2.
 //
 // Reworked 2026-11-01: the old "Publish" button never published anything - it saved a draft
 // version - so it is now honestly called "Save version" (publishing to an environment is the
-// separate Promote flow). The sample-graph loader moved into the More menu, and the bar is a
-// single non-wrapping line (it used to wrap to 2-3 lines).
+// separate Promote flow). Reworked again for build-release-console (the versions, promote, run and
+// triggers drawers moved out); the bar is still a single non-wrapping line.
 
 import { useEffect, useRef, useState } from 'react';
-import { IconCode } from '../../../components/icons';
 import type { LayoutDirection } from '../Canvas/layout';
 
 /** State of the explicit "Save version" action (the type name is kept from when it was called Publish). */
@@ -18,6 +19,12 @@ export type PublishUiState =
   | { readonly kind: 'idle' }
   | { readonly kind: 'publishing' }
   | { readonly kind: 'succeeded'; readonly workflowVersionId: string }
+  | { readonly kind: 'failed'; readonly message: string };
+
+/** State of the Test run action. */
+export type TestRunUiState =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'starting' }
   | { readonly kind: 'failed'; readonly message: string };
 
 /**
@@ -58,37 +65,38 @@ export interface StudioToolbarProps {
    * persisted on the graph document (see layout.ts's LayoutDirection). */
   readonly layoutDirection: LayoutDirection;
   readonly onToggleLayoutDirection: () => void;
-  /** Toggles WorkflowConfigDrawer, showing the current graph's real JSON wire shape. */
+  /** Toggles WorkflowConfigDrawer, showing the current graph's real JSON wire shape (More menu). */
   readonly configDrawerOpen: boolean;
   readonly onToggleConfigDrawer: () => void;
   /** The background autosave loop's own status. */
   readonly autosaveStatus: AutosaveStatus;
-  /** Which tab of the versions drawer is open ('versions' / 'promote'), or null when closed. */
-  readonly versionsDrawerTab: 'versions' | 'promote' | null;
-  /** Opens (or, if already on that tab, closes) the versions drawer on the given tab. */
-  readonly onToggleVersionsDrawer: (tab: 'versions' | 'promote') => void;
   /** True while a save conflict is unresolved; saving is blocked until the author chooses. */
   readonly conflictActive: boolean;
+  /** Whether a workflow is open; Test run and Promote... need one. */
+  readonly hasWorkflow: boolean;
+  /** Starts a run of the promoted version and lands on it in Runs. */
+  readonly onTestRun: () => void;
+  /** State of the Test run action: idle, starting, or why it failed. */
+  readonly testRunState: TestRunUiState;
+  /** Opens this workflow's release page on its Promotions tab. */
+  readonly onPromote: () => void;
+  /** Opens the small "restore a recent version of my draft" dialog (More menu). */
+  readonly onOpenRecentVersions?: () => void;
   /** Opens the starter-template gallery (More menu). Optional so older call sites keep compiling. */
   readonly onOpenTemplates?: () => void;
   /** Which tab of the comments/activity drawer is open, or null when closed. */
   readonly collaborationTab?: 'comments' | 'activity' | null;
-  /** Opens (or, if already on that tab, closes) the comments/activity drawer. */
+  /** Opens (or, if already on that tab, closes) the comments/activity drawer (More menu). */
   readonly onToggleCollaboration?: (tab: 'comments' | 'activity') => void;
-  /** Number of open comment threads, shown on the Comments button. */
+  /** Number of open comment threads, shown on the Comments menu item. */
   readonly openCommentThreads?: number;
-  /** Run feature ("run from Studio"): toggles the run drawer. Absent hides the button. */
-  readonly onToggleRunPanel?: () => void;
-  readonly runPanelOpen?: boolean;
-  /** True while a run is being watched, so the Run button can show it. */
-  readonly runActive?: boolean;
-  /** Toggles the triggers drawer (schedules + webhooks). Absent hides the button. */
-  readonly onToggleTriggers?: () => void;
-  readonly triggersOpen?: boolean;
 }
 
 /** Shared class for the bar's secondary buttons: compact, never wraps its own label. */
 const SECONDARY_BUTTON = 'text-sm px-2 py-1 rounded-sm border bg-surface whitespace-nowrap flex-shrink-0';
+
+/** Shared class for every More-menu item. */
+const MENU_ITEM = 'block w-full rounded-sm px-2 py-1.5 text-left text-sm text-ink hover:bg-surface-2';
 
 /**
  * Renders the toolbar.
@@ -96,11 +104,13 @@ const SECONDARY_BUTTON = 'text-sm px-2 py-1 rounded-sm border bg-surface whitesp
  * Steps:
  * 1. Undo/Redo, disabled per the graph store's own canUndo/canRedo.
  * 2. Connect-nodes and layout-direction toggles, reflected via aria-pressed.
- * 3. View config, Versions and Promote toggles (the last two open the versions drawer).
- * 4. Status text, then Save version: disabled while blocking issues remain, a save is in flight, or
- *    a conflict is unresolved - its title always says why.
- * 5. A More menu holding the sample loader, positioned with `fixed` so the bar itself can stay a
- *    single non-wrapping, non-clipping row.
+ * 3. Test run (starts a run and navigates to it) and "Promote..." (navigates to the release page);
+ *    both need an open workflow.
+ * 4. Status text (including why a Test run failed), then Save version: disabled while blocking
+ *    issues remain, a save is in flight, or a conflict is unresolved - its title always says why.
+ * 5. A More menu holding View config, Restore a recent version, Templates, Comments, Activity and the
+ *    sample loader, positioned with `fixed` so the bar itself can stay a single non-wrapping,
+ *    non-clipping row.
  */
 export function StudioToolbar({
   canUndo,
@@ -118,18 +128,16 @@ export function StudioToolbar({
   autosaveStatus,
   layoutDirection,
   onToggleLayoutDirection,
-  versionsDrawerTab,
-  onToggleVersionsDrawer,
   conflictActive,
+  hasWorkflow,
+  onTestRun,
+  testRunState,
+  onPromote,
+  onOpenRecentVersions,
   onOpenTemplates,
   collaborationTab = null,
   onToggleCollaboration,
   openCommentThreads = 0,
-  onToggleRunPanel,
-  runPanelOpen = false,
-  runActive = false,
-  onToggleTriggers,
-  triggersOpen = false,
 }: StudioToolbarProps) {
   const saveDisabled = blockingIssueCount > 0 || publishState.kind === 'publishing' || conflictActive;
   const saveTitle = conflictActive
@@ -172,6 +180,15 @@ export function StudioToolbar({
     setMoreOpen((v) => !v);
   }
 
+  /** Wraps a menu item's action so choosing it closes the menu first. */
+  function pick(action: () => void): () => void {
+    return () => {
+      setMoreOpen(false);
+      action();
+    };
+  }
+
+  /** Class list for a two-state toolbar button (Connect, layout direction): the shared secondary look, with the accent border and text while the mode is on. Pair with aria-pressed. */
   const toggleClass = (active: boolean) => `${SECONDARY_BUTTON} ${active ? 'border-accent text-accent' : 'border-border text-ink'}`;
 
   return (
@@ -205,71 +222,24 @@ export function StudioToolbar({
 
       <button
         type="button"
-        onClick={onToggleConfigDrawer}
-        aria-pressed={configDrawerOpen}
-        title="Show the current graph's real JSON configuration"
-        className={`${toggleClass(configDrawerOpen)} flex items-center gap-1.5`}
+        onClick={onTestRun}
+        disabled={!hasWorkflow || testRunState.kind === 'starting'}
+        title={hasWorkflow ? 'Start a run of the version promoted to Dev (not this draft) and open it in Runs' : 'Open a workflow first'}
+        className={`${SECONDARY_BUTTON} border-border text-ink disabled:opacity-50`}
+        data-testid="test-run-button"
       >
-        <IconCode size={14} />
-        Config
-      </button>
-
-      <button
-        type="button"
-        onClick={() => onToggleVersionsDrawer('versions')}
-        aria-pressed={versionsDrawerTab === 'versions'}
-        title="Version history: view, compare and restore saved versions"
-        className={toggleClass(versionsDrawerTab === 'versions')}
-        data-testid="versions-button"
-      >
-        Versions
+        {testRunState.kind === 'starting' ? 'Starting…' : 'Test run'}
       </button>
       <button
         type="button"
-        onClick={() => onToggleVersionsDrawer('promote')}
-        aria-pressed={versionsDrawerTab === 'promote'}
-        title="Promote a version to Dev, Staging or Prod, or roll back"
-        className={toggleClass(versionsDrawerTab === 'promote')}
+        onClick={onPromote}
+        disabled={!hasWorkflow}
+        title={hasWorkflow ? "Open this workflow's release page to promote a version, roll back, or see what is live" : 'Open a workflow first'}
+        className={`${SECONDARY_BUTTON} border-border text-ink disabled:opacity-50`}
         data-testid="promote-button"
       >
-        Promote
+        Promote…
       </button>
-      {onToggleRunPanel && (
-        <button
-          type="button"
-          onClick={onToggleRunPanel}
-          aria-pressed={runPanelOpen}
-          title="Run the version promoted to Dev and watch it live"
-          className={toggleClass(runPanelOpen || runActive)}
-          data-testid="run-button"
-        >
-          {runActive ? 'Run ●' : 'Run'}
-        </button>
-      )}
-      {onToggleTriggers && (
-        <button
-          type="button"
-          onClick={onToggleTriggers}
-          aria-pressed={triggersOpen}
-          title="Schedules and webhooks that start this workflow"
-          className={toggleClass(triggersOpen)}
-          data-testid="triggers-button"
-        >
-          Triggers
-        </button>
-      )}
-      {onToggleCollaboration && (
-        <button
-          type="button"
-          onClick={() => onToggleCollaboration('comments')}
-          aria-pressed={collaborationTab === 'comments'}
-          title="Comments on this workflow and its nodes"
-          className={toggleClass(collaborationTab === 'comments')}
-          data-testid="comments-button"
-        >
-          Comments{openCommentThreads > 0 ? ` (${openCommentThreads})` : ''}
-        </button>
-      )}
 
       <div className="flex-1 min-w-0" />
 
@@ -297,6 +267,10 @@ export function StudioToolbar({
       <span role="status" className="text-xs text-ink-soft truncate max-w-[12rem] flex-shrink min-w-0" title={publishState.kind === 'failed' ? publishState.message : undefined}>
         {publishState.kind === 'succeeded' && 'Version saved.'}
         {publishState.kind === 'failed' && `Save failed: ${publishState.message}`}
+      </span>
+
+      <span role="status" className="text-xs text-danger truncate max-w-[16rem] flex-shrink min-w-0" title={testRunState.kind === 'failed' ? testRunState.message : undefined} data-testid="test-run-error">
+        {testRunState.kind === 'failed' && `Test run failed: ${testRunState.message}`}
       </span>
 
       <button
@@ -329,46 +303,37 @@ export function StudioToolbar({
           style={{ top: menuPos.top, right: menuPos.right }}
           className="fixed z-50 w-64 rounded-md border border-line bg-surface-raised p-1 shadow-lg"
         >
+          <button type="button" role="menuitem" onClick={pick(onToggleConfigDrawer)} className={MENU_ITEM} data-testid="config-menuitem">
+            {configDrawerOpen ? 'Hide config' : 'View config'}
+            <span className="block text-xs text-ink-muted">The current graph&apos;s real JSON configuration.</span>
+          </button>
+          {onOpenRecentVersions && (
+            <button type="button" role="menuitem" onClick={pick(onOpenRecentVersions)} className={MENU_ITEM} data-testid="versions-menuitem">
+              Restore a recent version…
+              <span className="block text-xs text-ink-muted">Bring back an earlier save of this draft. Full history is on the release page.</span>
+            </button>
+          )}
           {onOpenTemplates && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setMoreOpen(false);
-                onOpenTemplates();
-              }}
-              className="block w-full rounded-sm px-2 py-1.5 text-left text-sm text-ink hover:bg-surface-2"
-              data-testid="templates-menuitem"
-            >
+            <button type="button" role="menuitem" onClick={pick(onOpenTemplates)} className={MENU_ITEM} data-testid="templates-menuitem">
               Templates…
               <span className="block text-xs text-ink-muted">Start from a ready-made workflow.</span>
             </button>
           )}
           {onToggleCollaboration && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setMoreOpen(false);
-                onToggleCollaboration('activity');
-              }}
-              className="block w-full rounded-sm px-2 py-1.5 text-left text-sm text-ink hover:bg-surface-2"
-              data-testid="activity-menuitem"
-            >
+            <button type="button" role="menuitem" onClick={pick(() => onToggleCollaboration('comments'))} className={MENU_ITEM} data-testid="comments-menuitem">
+              {collaborationTab === 'comments' ? 'Hide comments' : 'Comments'}
+              {openCommentThreads > 0 ? ` (${openCommentThreads})` : ''}
+              <span className="block text-xs text-ink-muted">Comments on this workflow and its nodes.</span>
+            </button>
+          )}
+          {onToggleCollaboration && (
+            <button type="button" role="menuitem" onClick={pick(() => onToggleCollaboration('activity'))} className={MENU_ITEM} data-testid="activity-menuitem">
               Activity log
               <span className="block text-xs text-ink-muted">Who saved, promoted or rolled back this workflow.</span>
             </button>
           )}
           <p className="px-2 py-1 text-[11px] uppercase tracking-wide text-ink-muted">Sample / dev actions</p>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setMoreOpen(false);
-              onLoadSample();
-            }}
-            className="block w-full rounded-sm px-2 py-1.5 text-left text-sm text-ink hover:bg-surface-2"
-          >
+          <button type="button" role="menuitem" onClick={pick(onLoadSample)} className={MENU_ITEM}>
             Load atlas §02 sample graph
             <span className="block text-xs text-ink-muted">Replaces the canvas with a demo workflow, and autosave saves it. You can undo this.</span>
           </button>

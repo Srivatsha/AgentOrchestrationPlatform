@@ -3,7 +3,7 @@
 // nodes added / removed / changed (with exactly which properties changed), edges added / removed /
 // changed, and a start-node change. Presentation only - all comparison logic is in the pure diff.
 
-import type { EdgeDiff, GraphDiff, NodeDiff, NodeFieldChange } from '../../domain/versions/graphDiff';
+import type { EdgeDiff, GraphDiff, NodeDiff, NodeFieldChange } from '../../studio/domain/versions/graphDiff';
 
 /** Props for {@link GraphDiffView}. */
 export interface GraphDiffViewProps {

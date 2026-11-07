@@ -37,6 +37,7 @@ public static class WorkflowDefinitionEndpoints
         app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/draft", GetLatestDraftGraphAsync);
         app.MapGet("/api/v1/workflows/{workflowId:guid}/promoted", GetPromotedGraphAsync);
         app.MapWorkflowVersionEndpoints();
+        app.MapReleaseOverviewEndpoints();
 
         return app;
     }

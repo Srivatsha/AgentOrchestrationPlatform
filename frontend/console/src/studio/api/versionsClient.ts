@@ -11,8 +11,8 @@ import { fromGraphDocumentJson, type GraphDocumentHttpResponseJson } from '../do
 import type { WorkflowGraph } from '../domain/types';
 import { WORKFLOW_REGISTRY_BASE_URL } from './config';
 
-/** The three environments the Registry promotes into, in promotion order. */
-export type EnvironmentName = 'Dev' | 'Staging' | 'Prod';
+/** An environment code as the Registry reports it (from its configured environment list, e.g. Dev, Staging, Prod). Not a closed union: the server owns the list. */
+export type EnvironmentName = string;
 
 /** One row of version history, matching `WorkflowVersionSummaryHttpDto`. */
 export interface VersionSummary {

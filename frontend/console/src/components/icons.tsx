@@ -10,6 +10,13 @@ import type { SVGProps } from 'react';
 
 type IconProps = SVGProps<SVGSVGElement> & { size?: number };
 
+/**
+ * Builds the shared SVG attributes every icon spreads onto its `<svg>`: a square `size` (default 18)
+ * on a 24-unit viewBox, no fill, and a 1.75 round-capped `currentColor` stroke so the icon takes its
+ * text color from context in both themes. Any other prop (className, aria-*) overrides or passes through.
+ * @param props The icon props: an optional `size` in pixels plus any SVG attribute.
+ * @returns The attribute object to spread on `<svg>`.
+ */
 function base(props: IconProps) {
   const { size = 18, ...rest } = props;
   return {
@@ -25,6 +32,7 @@ function base(props: IconProps) {
   };
 }
 
+/** Dashboard: four tiles of mixed size, the overview/landing page. */
 export function IconDashboard(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -36,6 +44,7 @@ export function IconDashboard(props: IconProps) {
   );
 }
 
+/** Runs: a play triangle in a circle, a workflow run being executed. */
 export function IconRuns(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -45,6 +54,18 @@ export function IconRuns(props: IconProps) {
   );
 }
 
+/** Release / environments: a box with an upward arrow (what is deployed). */
+export function IconRelease(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5" />
+      <path d="M12 16V3" />
+      <path d="m7.5 7.5 4.5-4.5 4.5 4.5" />
+    </svg>
+  );
+}
+
+/** Approvals: a clipboard with a tick, a human decision waiting on a person. */
 export function IconApprovals(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -54,6 +75,7 @@ export function IconApprovals(props: IconProps) {
   );
 }
 
+/** Projects: a folder, the container a workflow lives in. */
 export function IconProjects(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -62,6 +84,7 @@ export function IconProjects(props: IconProps) {
   );
 }
 
+/** Queues: three stacked horizontal bars, work waiting in line. */
 export function IconQueues(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -72,6 +95,7 @@ export function IconQueues(props: IconProps) {
   );
 }
 
+/** Assets: a database cylinder, stored data and files. */
 export function IconAssets(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -82,6 +106,7 @@ export function IconAssets(props: IconProps) {
   );
 }
 
+/** Personas: two people, the identities agents act as. */
 export function IconPersonas(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -93,6 +118,7 @@ export function IconPersonas(props: IconProps) {
   );
 }
 
+/** Chevron pointing down: an expanded disclosure or open menu. */
 export function IconChevronDown(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -101,6 +127,7 @@ export function IconChevronDown(props: IconProps) {
   );
 }
 
+/** Chevron pointing right: a collapsed disclosure or "go to". */
 export function IconChevronRight(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -109,6 +136,7 @@ export function IconChevronRight(props: IconProps) {
   );
 }
 
+/** Double chevron pointing left: collapse the side navigation. */
 export function IconChevronsLeft(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -118,6 +146,7 @@ export function IconChevronsLeft(props: IconProps) {
   );
 }
 
+/** Plus sign: create or add. */
 export function IconPlus(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -126,6 +155,7 @@ export function IconPlus(props: IconProps) {
   );
 }
 
+/** Trash can: delete. */
 export function IconTrash(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -134,6 +164,7 @@ export function IconTrash(props: IconProps) {
   );
 }
 
+/** Archive box: move out of the active list without deleting. */
 export function IconArchive(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -144,6 +175,7 @@ export function IconArchive(props: IconProps) {
   );
 }
 
+/** Cross: close or dismiss. */
 export function IconX(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -152,6 +184,7 @@ export function IconX(props: IconProps) {
   );
 }
 
+/** Padlock: a locked or permission-restricted item. */
 export function IconLock(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -161,6 +194,7 @@ export function IconLock(props: IconProps) {
   );
 }
 
+/** Pulse line: activity or run history. */
 export function IconActivity(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -169,6 +203,7 @@ export function IconActivity(props: IconProps) {
   );
 }
 
+/** Clock face: time, a deadline or a schedule. */
 export function IconClock(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -178,6 +213,7 @@ export function IconClock(props: IconProps) {
   );
 }
 
+/** Radiating dot: cost or usage meter. */
 export function IconSparkCost(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -187,6 +223,7 @@ export function IconSparkCost(props: IconProps) {
   );
 }
 
+/** Door with an outward arrow: sign out. */
 export function IconSignOut(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -196,6 +233,7 @@ export function IconSignOut(props: IconProps) {
   );
 }
 
+/** Inbox tray: tasks assigned to the signed-in person. */
 export function IconInbox(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -205,6 +243,7 @@ export function IconInbox(props: IconProps) {
   );
 }
 
+/** Studio: three linked nodes, the workflow graph editor. */
 export function IconStudio(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -216,6 +255,7 @@ export function IconStudio(props: IconProps) {
   );
 }
 
+/** Two sparkles: AI-assisted or generated content. */
 export function IconSparkles(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -225,6 +265,7 @@ export function IconSparkles(props: IconProps) {
   );
 }
 
+/** Two overlapping sheets: copy to the clipboard. */
 export function IconCopy(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -234,6 +275,7 @@ export function IconCopy(props: IconProps) {
   );
 }
 
+/** Tick mark: done, selected or succeeded. */
 export function IconCheck(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -253,6 +295,7 @@ export function IconEdit(props: IconProps) {
   );
 }
 
+/** Angle brackets: code or a raw JSON view. */
 export function IconCode(props: IconProps) {
   return (
     <svg {...base(props)}>
