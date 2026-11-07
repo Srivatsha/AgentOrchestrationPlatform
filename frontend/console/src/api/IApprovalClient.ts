@@ -1,10 +1,11 @@
 /**
  * File: IApprovalClient.ts
- * The fixed contract from component-technical-specification.md §1, verbatim. Split out from
+ * The contract from component-technical-specification.md §1 (`listPendingTasks` and `resolve`,
+ * unchanged), extended additively with the resolved history and one task's decision context (§22/§23). Split out from
  * `IWorkflowRunReadClient` (ISP) because a run-detail-only view has no business importing
  * approval-resolution capability.
  */
-import type { ApprovalDecision, ApprovalTask } from './types';
+import type { ApprovalDecision, ApprovalTask, ApprovalTaskDetail } from './types';
 
 /** Contract for resolving Human-in-the-Loop tasks raised by a paused run. */
 export interface IApprovalClient {
@@ -31,4 +32,19 @@ export interface IApprovalClient {
    *    not a failure.
    */
   resolve(taskId: string, decision: ApprovalDecision, comment?: string): Promise<void>;
+
+  /**
+   * Lists tasks already closed, newest first: decided, or closed because their run was cancelled.
+   * @param limit Most rows to return (the Gateway allows 1 to 200; default 50).
+   * @returns The closed tasks, each with decision, resolver, comment and time.
+   */
+  listResolvedTasks(limit?: number): Promise<ApprovalTask[]>;
+
+  /**
+   * Reads one task with the context a decision needs.
+   * @param taskId The task to read.
+   * @returns The task, the run's input, the preceding node's output and whether either was shortened.
+   * @throws ApiError of kind `not-found` when the task does not exist for the caller.
+   */
+  getTask(taskId: string): Promise<ApprovalTaskDetail>;
 }

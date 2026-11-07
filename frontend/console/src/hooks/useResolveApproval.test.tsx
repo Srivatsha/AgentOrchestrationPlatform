@@ -6,24 +6,17 @@
  * through real browser tabs.
  */
 import { describe, expect, it } from 'vitest';
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { ClientProvider } from '../clients/ClientProvider';
 import { useApprovalTasks } from './useApprovalTasks';
 import { useResolveApproval } from './useResolveApproval';
 import { FakeApprovalClient, FakeWorkflowRunReadClient } from '../test/fakeClients';
 import { ApiError } from '../api/errors';
+import { makeApprovalTask } from '../test/approvalFixtures';
 import type { ApprovalTask } from '../api/types';
 import type { ReactNode } from 'react';
 
-const task: ApprovalTask = {
-  taskId: 'task-1',
-  runId: 'run-1',
-  assignee: 'dev-approver',
-  reason: 'Approve mainframe write-back',
-  createdAt: new Date(),
-  slaDueAt: null,
-  status: 'Pending',
-};
+const task: ApprovalTask = makeApprovalTask({ taskId: 'task-1' });
 
 /**
  * Builds a `renderHook` wrapper that provides the given `approvalClient` (and a fresh, empty
@@ -52,7 +45,7 @@ describe('useResolveApproval', () => {
 
     const { result } = renderHook(
       () => {
-        const { tasks, setTasks } = useApprovalTasks('dev-approver');
+        const { tasks, setTasks } = useApprovalTasks('signed-in-user');
         const resolution = useResolveApproval(setTasks);
         return { tasks, ...resolution };
       },
@@ -83,7 +76,7 @@ describe('useResolveApproval', () => {
 
     const { result } = renderHook(
       () => {
-        const { tasks, setTasks } = useApprovalTasks('dev-approver');
+        const { tasks, setTasks } = useApprovalTasks('signed-in-user');
         const resolution = useResolveApproval(setTasks);
         return { tasks, ...resolution };
       },
@@ -95,5 +88,30 @@ describe('useResolveApproval', () => {
     });
 
     expect(result.current.outcomes['task-1'].status).toBe('failed');
+  });
+
+  it.each([
+    [403, 'forbidden', 'forbidden', /not allowed/i],
+    [404, 'not-found', 'not-found', /no longer exists/i],
+  ] as const)('maps a %i to its own clear state and rolls the row back to Pending', async (status, kind, outcome, text) => {
+    const approvalClient = new FakeApprovalClient([task], () => {
+      throw new ApiError('server words', status, kind);
+    });
+    const { result } = renderHook(
+      () => {
+        const { tasks, setTasks } = useApprovalTasks('signed-in-user');
+        return { tasks, ...useResolveApproval(setTasks) };
+      },
+      { wrapper: wrapperFor(approvalClient) },
+    );
+    await waitFor(() => expect(result.current.tasks).toHaveLength(1));
+
+    await act(async () => {
+      await result.current.resolve('task-1', 'approved');
+    });
+
+    expect(result.current.outcomes['task-1'].status).toBe(outcome);
+    expect(result.current.outcomes['task-1'].message).toMatch(text);
+    expect(result.current.tasks[0].status).toBe('Pending');
   });
 });

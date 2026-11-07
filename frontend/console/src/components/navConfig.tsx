@@ -20,6 +20,7 @@ import {
   IconRuns,
   IconStudio,
 } from './icons';
+import type { Session } from '../auth/AuthContext';
 
 /** One link in the left nav. */
 export interface NavItemDef {
@@ -29,6 +30,8 @@ export interface NavItemDef {
   readonly label: string;
   /** Renders the 18px icon. A function so this file stays data, not pre-built elements. */
   readonly icon: (size: number) => ReactNode;
+  /** When set, only these roles see the link (UX only; the server still decides). Omitted means everyone. */
+  readonly roles?: readonly Session['role'][];
 }
 
 /** A labelled group of links. */
@@ -57,7 +60,7 @@ export const NAV_GROUPS: readonly NavGroupDef[] = [
     label: 'Execution',
     items: [
       { to: '/runs', label: 'Runs', icon: (size) => <IconRuns size={size} /> },
-      { to: '/approvals', label: 'Approvals', icon: (size) => <IconApprovals size={size} /> },
+      { to: '/approvals', label: 'Approvals', icon: (size) => <IconApprovals size={size} />, roles: ['Approver', 'Admin'] },
       { to: '/queues', label: 'Queues', icon: (size) => <IconQueues size={size} /> },
     ],
   },

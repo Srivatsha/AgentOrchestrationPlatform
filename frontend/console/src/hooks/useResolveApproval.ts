@@ -15,7 +15,7 @@ import type { Dispatch, SetStateAction } from 'react';
 /** Per-task outcome state, so a list of many tasks can show one row as "already handled" while
  * another is mid-flight, without a single app-wide error wiping every row's state. */
 export interface ResolveOutcome {
-  status: 'pending' | 'in-flight' | 'resolved' | 'already-handled' | 'failed';
+  status: 'pending' | 'in-flight' | 'resolved' | 'already-handled' | 'forbidden' | 'not-found' | 'failed';
   message?: string;
 }
 
@@ -58,7 +58,22 @@ export function useResolveApproval(setTasks: Dispatch<SetStateAction<ApprovalTas
 
         // A genuine failure: roll the optimistic update back to Pending so the UI doesn't lie
         // about a resolution that never actually happened.
+        // 403 and 404 get their own states with plain wording; anything else shows the server's message.
         setTasks((prev) => prev.map((t) => (t.taskId === taskId ? { ...t, status: 'Pending' } : t)));
+        if (apiError.kind === 'forbidden') {
+          setOutcomes((prev) => ({
+            ...prev,
+            [taskId]: { status: 'forbidden', message: 'You are not allowed to decide this approval. It is assigned to someone else.' },
+          }));
+          return;
+        }
+        if (apiError.kind === 'not-found') {
+          setOutcomes((prev) => ({
+            ...prev,
+            [taskId]: { status: 'not-found', message: 'This approval no longer exists. Refresh the list.' },
+          }));
+          return;
+        }
         setOutcomes((prev) => ({ ...prev, [taskId]: { status: 'failed', message: apiError.message } }));
       }
     },

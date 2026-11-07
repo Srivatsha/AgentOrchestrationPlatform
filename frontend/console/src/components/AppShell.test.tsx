@@ -20,7 +20,8 @@ import { ClientProvider } from '../clients/ClientProvider';
 const SESSION = {
   userId: '11111111-1111-1111-1111-111111111111',
   tenantId: '22222222-2222-2222-2222-222222222222',
-  role: 'Operator' as const,
+  // Admin sees every nav link; who sees Approvals is covered in navVisibility.test.ts.
+  role: 'Admin' as const,
   expiresAtUtc: new Date('2099-01-01T00:00:00Z'),
 };
 

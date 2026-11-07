@@ -1,29 +1,84 @@
 /**
  * File: HttpApprovalClient.ts
- * The real `IApprovalClient` implementation. `resolve` always calls the real, existing
- * `POST /api/v1/approvals/{taskId}/resolve` route -- it is never mocked, even in mock mode --
- * because this chunk's instructions are explicit that a failed real call must surface as an
- * error state, never silently fall back to mock data. Today that route is DI-wired to
- * `UnavailableApprovalTaskService` in the gateway, so every real call genuinely 503s; that is
- * the honest, correct behavior for this client to exhibit, not a bug in this file. `listPendingTasks`
- * calls the real contract's assumed URL and IS covered by the mock layer, since the gateway has
- * no list-pending-approvals endpoint at all yet (see `.claude/build-status.md`'s
- * `build-console-ui` row and its 2026-10-01 Escalation log entry).
+ * The real `IApprovalClient`, calling the Gateway's `ApprovalsController`:
+ * `GET /api/v1/approvals?state=pending|resolved&limit=`, `GET /api/v1/approvals/{taskId}` and
+ * `POST /api/v1/approvals/{taskId}/resolve`. It reads the Gateway's real `ApprovalTaskHttpResponse`
+ * (node name, real assignee, workflow name and version, resolver, decision, comment) and maps it to
+ * the Console's `ApprovalTask`. A failed call is thrown as an `ApiError` and never replaced with
+ * mock data. Access (role Approver or Admin) is decided by the server; this client only reports it.
  */
 import { apiFetch } from './httpClient';
 import { ApiError } from './errors';
-import type { ApprovalDecision, ApprovalTask } from './types';
+import type { ApprovalDecision, ApprovalTask, ApprovalTaskDetail, ApprovalTaskStatus } from './types';
 import type { IApprovalClient } from './IApprovalClient';
 
-/** Wire shape for one item in the (not-yet-real) pending-approvals list response. */
-interface ApprovalTaskHttpResponse {
+/** Wire shape of one task: the Gateway's `ApprovalTaskHttpResponse`. */
+export interface ApprovalTaskHttpResponse {
   taskId: string;
   runId: string;
+  nodeId: string;
+  nodeName: string;
+  assigneeKind: string;
   assignee: string;
-  reason: string;
+  status: string;
   createdAt: string;
-  slaDueAt: string | null;
-  status: 'Pending' | 'Resolved';
+  slaDueAt: string;
+  slaBreached: boolean;
+  workflowId: string | null;
+  workflowName: string | null;
+  workflowVersionNumber: number | null;
+  resolvedBy: string | null;
+  resolvedByName: string | null;
+  decision: string | null;
+  comment: string | null;
+  resolvedAt: string | null;
+}
+
+/** Wire shape of `GET /api/v1/approvals/{taskId}`: the Gateway's `ApprovalTaskDetailHttpResponse`. */
+interface ApprovalTaskDetailHttpResponse {
+  task: ApprovalTaskHttpResponse;
+  runInputJson: string | null;
+  precedingOutputJson: string | null;
+  truncated: boolean;
+}
+
+/**
+ * One idempotency scope per page load. The key must collide for a double-click in this tab, but not
+ * for another person's (or another tab's) attempt on the same task: if it did, the Gateway would
+ * replay this tab's cached 204 to the second resolver instead of telling them "already handled".
+ */
+const ATTEMPT_SCOPE: string = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+
+/**
+ * Maps one wire task to the Console model.
+ * @param t The Gateway's task row.
+ * @returns The task with real `Date`s and narrowed kind and status.
+ * @remarks
+ * Steps:
+ * 1. Parse the ISO strings into `Date`s (`resolvedAt` stays null while the task is open).
+ * 2. Narrow `assigneeKind` to "user" or "role" and pass `status` through for the badge registry.
+ */
+export function mapApprovalTask(t: ApprovalTaskHttpResponse): ApprovalTask {
+  return {
+    taskId: t.taskId,
+    runId: t.runId,
+    nodeId: t.nodeId,
+    nodeName: t.nodeName,
+    assigneeKind: t.assigneeKind === 'user' ? 'user' : 'role',
+    assignee: t.assignee,
+    status: t.status as ApprovalTaskStatus,
+    createdAt: new Date(t.createdAt),
+    slaDueAt: new Date(t.slaDueAt),
+    slaBreached: t.slaBreached,
+    workflowId: t.workflowId,
+    workflowName: t.workflowName,
+    workflowVersionNumber: t.workflowVersionNumber,
+    resolvedBy: t.resolvedBy,
+    resolvedByName: t.resolvedByName,
+    decision: t.decision,
+    comment: t.comment,
+    resolvedAt: t.resolvedAt ? new Date(t.resolvedAt) : null,
+  };
 }
 
 /** HTTP-backed `IApprovalClient`, calling the real gateway (proxied in dev). */
@@ -32,24 +87,44 @@ export class HttpApprovalClient implements IApprovalClient {
    * @inheritdoc
    * @remarks
    * Steps:
-   * 1. Call the real `GET /api/v1/approvals?assignee={assignee}` (ApprovalsController.ListPending,
-   *    corrected 2026-10-30 -- no longer MSW-mocked). The server does not yet filter on
-   *    `assignee` itself (see that controller's own doc comment); every pending task in the
-   *    tenant comes back.
-   * 2. Parse ISO date strings into `Date` objects for `createdAt`/`slaDueAt`.
+   * 1. Call `GET /api/v1/approvals?state=pending`. The Gateway decides which tasks the caller may
+   *    see and ignores any assignee filter, so `assignee` is deliberately not sent.
+   * 2. Map each row with `mapApprovalTask`.
    */
   async listPendingTasks(assignee: string): Promise<ApprovalTask[]> {
-    const params = new URLSearchParams({ assignee });
-    const tasks = await apiFetch<ApprovalTaskHttpResponse[]>(`/api/v1/approvals?${params.toString()}`);
-    return tasks.map((t) => ({
-      taskId: t.taskId,
-      runId: t.runId,
-      assignee: t.assignee,
-      reason: t.reason,
-      createdAt: new Date(t.createdAt),
-      slaDueAt: t.slaDueAt ? new Date(t.slaDueAt) : null,
-      status: t.status,
-    }));
+    void assignee; // The server scopes the list to the caller; the parameter exists for spec section 1's signature.
+    const rows = await apiFetch<ApprovalTaskHttpResponse[]>('/api/v1/approvals?state=pending');
+    return rows.map(mapApprovalTask);
+  }
+
+  /**
+   * @inheritdoc
+   * @remarks
+   * Steps:
+   * 1. Call `GET /api/v1/approvals?state=resolved&limit=N` (decided, or closed with a cancelled run).
+   * 2. Map each row with `mapApprovalTask`.
+   */
+  async listResolvedTasks(limit = 50): Promise<ApprovalTask[]> {
+    const params = new URLSearchParams({ state: 'resolved', limit: String(limit) });
+    const rows = await apiFetch<ApprovalTaskHttpResponse[]>(`/api/v1/approvals?${params.toString()}`);
+    return rows.map(mapApprovalTask);
+  }
+
+  /**
+   * @inheritdoc
+   * @remarks
+   * Steps:
+   * 1. Call `GET /api/v1/approvals/{taskId}` (a 404 becomes an `ApiError` of kind `not-found`).
+   * 2. Map the task and pass the run input, preceding output and `truncated` through unchanged.
+   */
+  async getTask(taskId: string): Promise<ApprovalTaskDetail> {
+    const d = await apiFetch<ApprovalTaskDetailHttpResponse>(`/api/v1/approvals/${encodeURIComponent(taskId)}`);
+    return {
+      task: mapApprovalTask(d.task),
+      runInputJson: d.runInputJson,
+      precedingOutputJson: d.precedingOutputJson,
+      truncated: d.truncated,
+    };
   }
 
   /** @inheritdoc */
@@ -61,10 +136,9 @@ export class HttpApprovalClient implements IApprovalClient {
     await apiFetch<void>(`/api/v1/approvals/${encodeURIComponent(taskId)}/resolve`, {
       method: 'POST',
       body: { decision, comment: comment ?? null },
-      // Derived from taskId alone (not taskId+decision): a double-click resolving the SAME task
-      // twice, even with different in-flight decisions, must collide on the same idempotency key
-      // so the second request is recognized as a retry of "resolve this task," not a new action.
-      idempotencyKey: `resolve-${taskId}`,
+      // Scoped to the task and this page load (see ATTEMPT_SCOPE): a double-click here collides and
+      // is treated as one action, while a second person's attempt reaches the server and gets 409.
+      idempotencyKey: `resolve-${taskId}-${ATTEMPT_SCOPE}`,
     });
   }
 }

@@ -1,33 +1,31 @@
 /**
  * File: ApprovalTaskList.tsx
- * The task inbox's dense table, with the SLA deadline always visible in its own column (never
- * buried behind a click) per this chunk's AX requirement for paused/waiting work. Opens
- * `ApprovalResolveDialog` for the row being acted on; the table itself owns no resolve logic.
+ * The inbox's dense table of pending approvals: the step waiting, its workflow and version, a link to
+ * the run, the real assignee, and the SLA deadline in its own column (never behind a click). "Review"
+ * opens `ApprovalResolveDialog` for one row; the table owns no resolve logic.
  */
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { ApprovalStatusBadge } from './StatusBadge';
 import { ApprovalResolveDialog } from './ApprovalResolveDialog';
+import { assigneeLabel, formatDueIn, workflowLabel } from './approvalFormat';
 import type { ApprovalDecision, ApprovalTask } from '../api/types';
 import type { ResolveOutcome } from '../hooks/useResolveApproval';
 
-/** Minutes remaining until a deadline; negative means overdue. */
-function minutesUntil(date: Date): number {
-  return Math.round((date.getTime() - Date.now()) / 60_000);
-}
-
-/** Renders an SLA cell, calling out overdue tasks in the danger color rather than leaving them
- * looking identical to a comfortably-on-time one. */
-function SlaCell({ slaDueAt }: { slaDueAt: Date | null }) {
-  if (!slaDueAt) {
-    return <span className="text-ink-muted">{'—'}</span>;
-  }
-  const minutes = minutesUntil(slaDueAt);
-  const overdue = minutes < 0;
-  const abs = Math.abs(minutes);
-  const label = overdue
-    ? `overdue by ${Math.floor(abs / 60)}h ${abs % 60}m`
-    : `due in ${Math.floor(abs / 60)}h ${abs % 60}m`;
-  return <span className={overdue ? 'text-danger font-medium' : 'text-ink-soft'}>{label}</span>;
+/**
+ * Renders an SLA cell, calling out overdue tasks in the danger colour rather than leaving them
+ * looking identical to a comfortably on-time one.
+ * @param slaDueAt The deadline.
+ * @param breached The Gateway's own breach flag; either it or the clock marks the task overdue.
+ */
+function SlaCell({ slaDueAt, breached }: { slaDueAt: Date; breached: boolean }) {
+  const due = formatDueIn(slaDueAt);
+  const overdue = breached || due.overdue;
+  return (
+    <span className={overdue ? 'text-danger font-medium' : 'text-ink-soft'} title={slaDueAt.toLocaleString()}>
+      {overdue && !due.overdue ? 'overdue' : due.text}
+    </span>
+  );
 }
 
 /** Props for the task list. */
@@ -35,15 +33,35 @@ export interface ApprovalTaskListProps {
   tasks: ApprovalTask[];
   outcomes: Record<string, ResolveOutcome>;
   onResolve(taskId: string, decision: ApprovalDecision, comment?: string): void;
+  /** Called when the dialog closes after a decision was recorded (or found already recorded), so the page can reload. */
+  onDecided?(): void;
 }
 
-/** Renders the pending-approvals table with per-row resolve actions. */
-export function ApprovalTaskList({ tasks, outcomes, onResolve }: ApprovalTaskListProps) {
+/**
+ * Renders the pending-approvals table with a Review action per row.
+ * @param props The tasks, their per-task outcomes, and the resolve and decided callbacks.
+ * @returns The table (or the empty state) plus the open decision dialog, if any.
+ * @remarks
+ * Steps:
+ * 1. Show "No pending approvals." when the list is empty.
+ * 2. One row per task; the Review button is disabled once the task is no longer pending.
+ * 3. On dialog close, tell the page when the task was decided so it can reload the list.
+ */
+export function ApprovalTaskList({ tasks, outcomes, onResolve, onDecided }: ApprovalTaskListProps) {
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const openTask = tasks.find((t) => t.taskId === openTaskId) ?? null;
 
   if (tasks.length === 0) {
     return <p className="text-ink-soft text-sm p-4">No pending approvals.</p>;
+  }
+
+  /** Closes the dialog, reloading the list first when the open task was decided or already handled. */
+  function closeDialog() {
+    const status = openTaskId ? outcomes[openTaskId]?.status : undefined;
+    setOpenTaskId(null);
+    if (status === 'resolved' || status === 'already-handled') {
+      onDecided?.();
+    }
   }
 
   return (
@@ -52,8 +70,10 @@ export function ApprovalTaskList({ tasks, outcomes, onResolve }: ApprovalTaskLis
         <caption className="sr-only">Pending approval tasks</caption>
         <thead>
           <tr>
-            <th scope="col">Reason</th>
+            <th scope="col">Step</th>
+            <th scope="col">Workflow</th>
             <th scope="col">Run</th>
+            <th scope="col">Assignee</th>
             <th scope="col">Status</th>
             <th scope="col">SLA</th>
             <th scope="col">
@@ -63,24 +83,30 @@ export function ApprovalTaskList({ tasks, outcomes, onResolve }: ApprovalTaskLis
         </thead>
         <tbody>
           {tasks.map((task) => (
-            <tr key={task.taskId}>
-              <td className="text-ink">{task.reason}</td>
-              <td className="font-mono text-xs text-ink-soft">{task.runId}</td>
+            <tr key={task.taskId} data-testid={`approval-row-${task.taskId}`}>
+              <td className="text-ink">{task.nodeName}</td>
+              <td className="text-ink-soft">{workflowLabel(task)}</td>
+              <td>
+                <Link to={`/runs/${task.runId}`} className="font-mono text-xs text-accent hover:underline" aria-label={`Open run ${task.runId}`}>
+                  {task.runId.slice(0, 8)}
+                </Link>
+              </td>
+              <td className="text-ink-soft">{assigneeLabel(task)}</td>
               <td>
                 <ApprovalStatusBadge status={task.status} />
               </td>
               <td>
-                <SlaCell slaDueAt={task.slaDueAt} />
+                <SlaCell slaDueAt={task.slaDueAt} breached={task.slaBreached} />
               </td>
               <td>
                 <button
                   type="button"
-                  aria-label={`Resolve approval: ${task.reason}`}
+                  aria-label={`Review approval: ${task.nodeName}`}
                   className="rounded-sm border border-accent px-2 py-1 text-xs font-medium text-accent hover:bg-accent-tint disabled:opacity-50"
-                  disabled={task.status === 'Resolved'}
+                  disabled={task.status !== 'Pending'}
                   onClick={() => setOpenTaskId(task.taskId)}
                 >
-                  Resolve
+                  Review
                 </button>
               </td>
             </tr>
@@ -93,7 +119,7 @@ export function ApprovalTaskList({ tasks, outcomes, onResolve }: ApprovalTaskLis
           task={openTask}
           outcome={outcomes[openTask.taskId]}
           onResolve={onResolve}
-          onClose={() => setOpenTaskId(null)}
+          onClose={closeDialog}
         />
       )}
     </>
