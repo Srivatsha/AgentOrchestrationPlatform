@@ -135,10 +135,55 @@ name - and the script reports that it cannot probe them; look for
 - A sub-workflow (`workflow.call`) must be in the caller's project and may only
   hold decision, terminal, transform, wait, fork/join and for-each nodes, because
   sub-workflows have no run identity of their own yet.
-- A human can be shown a pending approval in Studio, but resolving it
-  through the Gateway is still the placeholder `UnavailableApprovalTaskService`
-  (see that file's header), so an `approval.human` run waits until its SLA
-  logic or a direct Approvals API call resolves it.
+- Since `3dd613c` (2026-11-06), an `approval.human` node creates a real task
+  in the Approvals API with a service token, and a person resolves it through
+  the Gateway (`POST /api/v1/approvals/{taskId}/resolve`). A rejection ends the
+  run `Cancelled`. The Console inbox page still shows dev-only text until
+  `build-approval-inbox-ui` lands.
+- Creating an approval task takes 5–10 seconds when no mail server is
+  reachable, close to the Runner's 15-second timeout. A cold-started Approvals
+  API can push it over and fail the run.
+- Runs can be cancelled (`POST /api/v1/runs/{runId}/cancel`) and run again
+  (`POST /api/v1/runs/{runId}/rerun`). Both need migration `0030`.
+
+## Applying migrations after pulling `master`
+
+New migrations land with merges. After pulling, apply them before restarting
+the services, or new features fail at their first query:
+
+```powershell
+dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed
+```
+
+The command is safe to re-run. It reports "No new scripts need to be executed" when the database is up to date.
+The latest migration is listed in `docs/platform-status.md`.
+
+## Building while the services are running
+
+The running services lock their DLLs. So `dotnet build` in the main folder
+fails with many `MSB3027 ... The file is locked by: "AgentPlatform.<Service>"`
+errors. These are not compile errors. Either re-run
+`scripts\dev-services-up.ps1`, which stops the services, builds and restarts them, or build a
+separate worktree to check compilation.
+
+## Repairing stale run statuses
+
+Runs that finished before `4e160c6` may still show `Running` until someone opens them.
+The repair tool fixes them. It previews by default:
+
+```powershell
+dotnet run --project src/AgentPlatform.WebApiGateway.RunStatusRepair -- --connection-string "Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;"
+# to write, after checking the preview:
+#   ... --apply --confirm-database AgentPlatformDev --allow-shared-database
+```
+
+## Isolated databases for build chunks and agents
+
+Build agents never use `AgentPlatformDev` or the default ports. Each chunk creates its own
+database, such as `AgentPlatformSync`, by running the migration tool with its connection string pointed there. It then
+runs tests through an uncommitted find-and-replace of `AgentPlatformDev` in
+connection strings, done in a throwaway copy of the worktree. Use ports in the 61xx
+range for any services it starts. The full recipe is in the repo root `CLAUDE.md`.
 
 ### Test isolation from the dev worker
 

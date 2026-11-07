@@ -1,0 +1,82 @@
+# Implementation log
+
+A running record of what landed on `master`, newest first. It covers what was achieved, not how it was reviewed.
+- Add an entry whenever a chunk or a notable change lands.
+- Review detail lives in `.claude/build-status.md`.
+- The current state lives in `docs/platform-status.md`.
+
+**Entry format:** date, commit, chunk or source, then what changed for users or developers, and any follow-ups.
+
+---
+
+## 2026-11-07: Run status recorded as it happens
+`4e160c6` merges `feat/run-status-sync`. Chunk `build-run-status-sync`: Architect Echo, built by Sunspot, approved after 1 revision.
+- **Problem confirmed:** runs nobody opened stayed `Running` after the engine finished them. Opening a run saved the time of the read as the finish time.
+- **Fix:** the Runner now writes Running, Paused, Retrying and final statuses as they happen. A terminal guard in SQL stops a finished status being overwritten.
+- **List refresh removed:** run lists no longer refresh status as they load, and the 50-row cap went with it.
+- **Repair tool:** `WebApiGateway.RunStatusRepair` fixes old stale rows. It is a dry run by default.
+- **Tests:** 1,131 of 1,134 backend tests passed. No migration.
+- **Follow-ups:**
+  - Decide whether a run ending on a Failed terminal node should be `Failed` instead of `Completed` with Succeeded=false.
+  - Decide whether to run the repair on `AgentPlatformDev`.
+
+## 2026-11-06: Tenant-isolation bypasses marked
+`966d7f5`, from the owner's session. Every tenant-isolation bypass is now marked, and the Multi-Tenancy convention test is fixed.
+
+## 2026-11-06: Approvals end to end, cancel, run again
+`3dd613c` merges `feat/run-operations`. Chunk `build-run-operations`: Architect Longshot, built by Forge, approved after 1 revision.
+- **Approvals now work:** before this, the Runner's call to create an approval task got 401, so no task was created and the run failed with a misleading decision-node error.
+- **Authentication:** the Approvals API requires it, the Runner uses a service token, and service tokens can't resolve tasks.
+- **Gateway:** the real approvals client replaces the 503 placeholder, with an inbox filtered to what the caller may resolve.
+- **Cancel:** cooperative, from every non-terminal state, including child sub-workflows. A rejected approval ends `Cancelled`.
+- **Run again:** linked to the source run, using the currently promoted version.
+- **Run list:** filters and enriched rows.
+- **Migration:** `0030_RunOperations_*` adds `execution.RunCancellationRequests`, `RunHistory.RerunOfRunId`, the `Cancelled` approval status and the `runs.cancel` permission.
+- **Follow-ups:**
+  - Confirm that rejection ends `Cancelled`.
+  - The `runs.cancel` grant (Admin, Project Owner, Author) differs from the current policy (Operator, Admin).
+  - §22 promises a redaction that doesn't exist.
+  - Approval email blocks task creation.
+
+## 2026-11-06: Project IDs validated on writes
+`5d34093` merges `fix/tenant-guards`. Chunk `build-tenant-guards`: Architect Warpath, built by Thunderbird, approved after 1 revision.
+- **Project checks:** queue create, all six asset writes and project metrics refuse a missing or foreign project ID with the same 404.
+- **Duplicate queue names:** return 409 instead of 500.
+- **Follow-ups:**
+  - Workflow create and chat-session create still don't validate the project ID.
+  - The database has no composite (TenantId, ProjectId) foreign key.
+  - Rows written before this fix have not been audited.
+
+## 2026-11-05: Promotion rules per environment; credential scopes
+`398dfcd` and `43e10f4`, from the owner's session.
+- **Promotion rules:** whether an environment needs a separate approver comes from `ref.EnvironmentCodes.RequiresSeparateApprover` (migration `0028`).
+- **Promotion gate:** a server-side gate with `promotion-check`.
+- **Credential scopes:** `registry.AllowedCredentialScopes` (migration `0029`).
+- **Fixes:** autosave data loss and retries.
+
+## 2026-11-04 to 2026-11-05: Workflow Studio wave 2
+`eb95367`, `6d22088` and `7f55dc9`, from the owner's session.
+- Real runs from Studio, data mapping between nodes, triggers (cron and webhook), and collaboration (comments and activity).
+- Delete workflows from the UI, and named dev-stack windows.
+- Rollback tenancy, HTTP nodes and sub-workflow limits.
+
+## 2026-11-02: Runner control flow; Studio wave 1; Registry versions
+`85e39fb`, `2ef49e8` and `d960b2a`.
+- **Runner:** wait, fork/join, for-each, sub-workflow, retry/timeout and webhook nodes.
+- **Studio:** canvas power-editing, versions, AI preview and the node library.
+- **Registry:** version history, restore, promotion status and optimistic concurrency.
+- **Also:** Studio node layouts are saved (`studio.WorkflowLayouts`), and chat-session access is enforced.
+
+## 2026-11-01: Studio usability
+Autosave as a draft, edit project and workflow, zoom and vertical layout, real tenant and user names, CORS fix, and AI edit validation.
+
+## Before 2026-11-01: Foundation, tiers 0–4
+All approved in the ledger.
+- **Tier 0:** walking skeleton.
+- **Tier 1:** data model and migrations, multi-tenancy, observability, devops.
+- **Tier 2:** Workflow Registry, Credential Broker, LLM Gateway, Agent Toolkit, Approvals, Agent Harness, Agent Runtime, Web API Gateway; Agent Runner executor (tier 2.5).
+- **Tier 3:** Console UI and Workflow Studio.
+- **Tier 4:** Projects, Queues, Assets, Identity and Access.
+- **Shipped without passing review, now Needs Revision:**
+  - the platform dashboard metrics (`c21c4ac`, `0699be8`);
+  - the Console orchestrator modules (`724ae97`, `c21c4ac`).

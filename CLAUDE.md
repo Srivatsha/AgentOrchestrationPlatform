@@ -1,0 +1,73 @@
+# AgentOrchestrationPlatform
+
+A .NET 8 platform for building, promoting and running agentic workflows. It has two halves:
+- **Authoring:** Workflow Studio, inside the React Console.
+- **Execution:** a Durable Task Framework (DTF) orchestration on SQL Server that calls the Agent Harness, Toolkit, Runtime, LLM Gateway and Credential Broker, and pauses for human approvals.
+
+Every agent and session reads this file first. Keep it short and true; the details live in the documents linked below.
+
+## Read next
+- `docs/platform-status.md`: what is implemented today, per component, with its endpoints, tables and known limits.
+- `docs/implementation-log.md`: a running log of what landed and when, newest first.
+- `docs/local-development.md`: how to start the database, services and Console, and apply migrations.
+- `.claude/build-status.md`: the build ledger, with every chunk's review verdicts.
+- `.claude/skills/master-build-orchestrator/SKILL.md`: the build plan and process.
+- `planning/`: the target design. `component-technical-specification.md` (§§1–23) and `data-model-specification.md` describe what should exist; `docs/platform-status.md` describes what does.
+
+## Layout
+- `src/AgentPlatform.<Component>.{Domain,Application,Infrastructure,Api|Worker}`: Clean Architecture per component.
+  - Domain references nothing.
+  - Application references only Domain.
+  - Only `Program.cs` imports Infrastructure.
+- `src/AgentPlatform.DataModel.Migrations/Scripts/Schema/NNNN_*.sql`: DbUp migrations, applied in number order.
+- `tests/AgentPlatform.<Component>.Tests`: xUnit. Many integration tests need the real SQL Server.
+- `frontend/console`: React, Vite and Tailwind. Studio lives at `src/studio`, and tests run with vitest.
+- `scripts/dev-up.ps1` sets up the infrastructure and migrations. `scripts/dev-services-up.ps1` starts all seven services and the Console.
+
+## Build and test
+```powershell
+dotnet build AgentOrchestrationPlatform.sln
+dotnet test tests/AgentPlatform.<Component>.Tests
+cd frontend/console; npm run build; npx vitest run
+```
+- **Locked files:** when the dev services are running, `dotnet build` in the main folder fails with MSB3027 "file is locked" errors. These are not compile errors. Stop the services, or build in a separate worktree.
+- **Expected test failures** on `master` as of 2026-11-07: 2 IdentityAccess `PersonaSeedDataIntegrationTests` fail on any database other than `AgentPlatformDev`, because they hard-code seed role IDs.
+
+## Shared resources: do not touch from a build chunk
+- **Database:** `.\SRI` / `AgentPlatformDev` (Windows auth), used by the owner's running services.
+- **Ports:**
+  - Gateway 5000
+  - Registry 5130
+  - Approvals 5299
+  - Credential Broker 8443
+  - Console 5173–5180
+- **`master`:** the owner's other session commits to it directly.
+
+## Isolation recipe for build chunks
+1. Create a worktree at a short path, such as `git worktree add C:\wt\<short> -b <branch> master`. Long paths fail with "Filename too long".
+2. Create your own database (`AgentPlatform<Chunk>`) by running `dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed` with the connection string pointed at it.
+3. Point tests at that database with an uncommitted overlay. Many tests hard-code `AgentPlatformDev`. In a throwaway copy of the worktree, replace `Database=AgentPlatformDev` and `Initial Catalog=AgentPlatformDev` with your database name across `src` and `tests` (`*.cs` and `*.json`), then run the tests there. Never commit the replacement.
+4. Use non-default ports, such as 61xx.
+5. Never push and never merge to `master`; the owner approves merges.
+
+## Rules that bite
+- **Migrations:** take the next free number at the time you finish, not when you start. The last one is `0030`.
+- **Documentation:** every file gets a header comment, and every method gets a doc comment, with a "Steps:" walkthrough when it has logic. Architects reject chunks that miss this.
+- **Logging:** use NLog only. No `Console.WriteLine` and no `AddConsole()`.
+- **Tenancy:** never trust a client-supplied tenant, user or resolver ID. Validate project IDs with `IProjectReader`.
+- **Orchestration code** must stay deterministic and replay-safe. Do I/O in activities. Version any change to orchestration steps.
+- **Commits:** end every commit message with the `Co-Authored-By` trailer you are given.
+- **Status docs:** when a chunk lands, update `docs/platform-status.md` and add an entry to `docs/implementation-log.md`.
+- **`register-agent.js`:** `node .claude/tools/register-agent.js` only prints; add roster entries to `.claude/agent-roster.json` with an anchored edit.
+
+## Owner decisions in force
+- **Identity:** Keycloak first, behind a provider-neutral OIDC seam (spec §20). Database personas are the only authorization authority.
+- **Agents:** reusable, versioned objects that workflows pin by version (spec §21).
+- **Run outcomes:** a rejected approval ends the run `Cancelled`. This is the §23 default and still awaits the owner's confirmation.
+- **Console nav:**
+  - Overview: Dashboard
+  - Build: Workflow Studio, then Library later
+  - Release: Environments
+  - Execution: Runs, Approvals, Queues
+  - Configure: Projects, Assets, Personas
+- **Product name:** the workflow builder is "Workflow Studio". Agent authoring will live in the Library.
