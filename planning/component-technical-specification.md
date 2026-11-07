@@ -1346,7 +1346,8 @@ apply, not a second tenancy boundary — tenant isolation (§12) is unaffected a
   handled values everywhere a `ProjectId?` is accepted — never a special-cased null check scattered
   per caller.
 - **ISP** — read (`IProjectReader`, used by every other service's scoping query) is separate from
-  write (`IProjectService`, used only by the Console's project-management module).
+  write (`IProjectService`, used only by the Console's project-management module; it now has three
+  methods, create, archive and update, amended 2026-11-07).
 - **DIP** — every other service depends on `IProjectReader` to validate a `ProjectId` belongs to the
   caller's tenant before accepting it as a scope filter; none of them re-implements that check.
 
@@ -1388,6 +1389,22 @@ public interface IProjectService
     /// default "active projects" list. Requires projects.manage, checked through
     /// IPermissionChecker, same as CreateAsync.</remarks>
     Task ArchiveAsync(Guid projectId);
+
+    /// <remarks>Amended 2026-11-07 (ratifies code added 2026-11-01, the Edit Project gap): renames a
+    /// project and/or replaces its description in place; before this there was no update path at
+    /// any layer, so a typo meant archiving and re-creating. Requires projects.manage through
+    /// IPermissionChecker, the same gate as CreateAsync and ArchiveAsync.
+    ///
+    /// Steps:
+    /// 1. Reject the caller unless they hold projects.manage in their own ambient tenant
+    ///    (ProjectAuthorizationException), before looking the project up.
+    /// 2. Resolve projectId within the ambient tenant only; a missing project and another
+    ///    tenant's project are indistinguishable (ProjectNotFoundException).
+    /// 3. Reject a blank name; update name and description in place.
+    /// 4. A name already used by a different project in the tenant is refused
+    ///    (ProjectNameAlreadyExistsException), backed by the real UQ_Projects_Tenant_Name
+    ///    constraint, exactly as CreateAsync relies on it.</remarks>
+    Task UpdateAsync(Guid projectId, string name, string? description);
 }
 
 /// <summary>Project membership, scoped by persona (see §18) rather than a project-local role.</summary>
@@ -1467,6 +1484,15 @@ queue itself has no graph, no nodes, and no DTF orchestration behind it.
 - **DIP** — the claim/complete path depends on `IQueueClaimStrategy` and the conditional-update
   persistence abstraction, never a hardcoded `ORDER BY`/`UPDATE` inline in the service.
 
+**Retry history (amended 2026-11-07, owner decision).** "Retry history" means the item's current
+`RetryCount` plus its last `ExceptionMessage`, as `queues.QueueItems` already stores them. There is no
+per-attempt history table for now; the Console must not imply one. A per-attempt table would be a new
+chunk proposal, not something to add inside the re-queue work. Note for readers of
+`ref.QueueItemStatusCodes`: `Abandoned` is a defined code, but today the stale-claim sweep writes only
+`New` (retries left) or `Failed` (ceiling reached), so no item is ever stored as `Abandoned`. The
+re-queue rule above still names both, as the owner confirmed it; in practice only `Failed` items
+qualify until something writes `Abandoned`.
+
 ### Core contracts
 
 ```csharp
@@ -1524,6 +1550,54 @@ public interface IQueueConsumer
     Task FailAsync(Guid itemId, Guid consumerId, string exceptionMessage);
 }
 
+/// <summary>
+/// Queue lifecycle management and listing for the Console's Queues module. Amended 2026-11-07
+/// (ratifies code added 2026-10-29): §16 originally had no way to create a queue or to list queues
+/// and items for a management UI. Additive; it does not change IQueueWriter or IQueueConsumer.
+/// </summary>
+public interface IWorkQueueManagementService
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Reject the caller unless they hold queues.manage in their own ambient tenant.
+    /// 2. If projectId is given, validate it through IProjectReader (§15); a missing project and
+    ///    another tenant's project get the same 404.
+    /// 3. Insert a queues.WorkQueues row for the ambient tenant. A duplicate name in the tenant is
+    ///    a 409 (insert-first, catching the unique-index violation on UQ_WorkQueues_Tenant_Name).
+    /// 4. Return the new queue's id.
+    /// </remarks>
+    Task<Guid> CreateQueueAsync(string name, int maxRetries, Guid? projectId);
+
+    /// <remarks>Lists the tenant's queues, each with a live per-status item count. Read-only and not
+    /// gated by queues.manage ("reads are open, writes are gated", as for Projects). With projectId
+    /// the list is that project's queues only; with null it is every queue in the tenant, an explicit
+    /// "All projects" query and never a client-side merge.</remarks>
+    Task<IReadOnlyList<WorkQueueSummary>> ListQueuesAsync(Guid? projectId = null);
+
+    /// <remarks>Lists one queue's items, newest first, paged. The queue must belong to the ambient
+    /// tenant or QueueNotFoundException is thrown, so a wrong-tenant queue and a missing one are
+    /// indistinguishable. Each item carries its current RetryCount and ExceptionMessage, which is all
+    /// the "retry history" there is (see below).</remarks>
+    Task<IReadOnlyList<QueueItemSummary>> ListItemsAsync(Guid queueId, int page, int pageSize);
+
+    /// <remarks>
+    /// Amended 2026-11-07 (owner decision, §23 defaults). Not yet in code; delivered by
+    /// `build-queue-operations`. Manual re-queue: puts one stuck item back in the queue.
+    ///
+    /// Steps:
+    /// 1. Reject the caller unless they hold queues.manage in their own ambient tenant, before any
+    ///    lookup.
+    /// 2. In one conditional UPDATE that joins queues.WorkQueues and requires its TenantId to equal
+    ///    the caller's (the same through-the-parent tenant check as ClaimNextAsync), move the item
+    ///    from Failed or Abandoned to New. Any other status is refused (a conflict, 409) and nothing
+    ///    changes. An unknown item and another tenant's item are both not found, indistinguishably.
+    /// 3. In that same statement reset RetryCount to 0 and clear ProcessedByConsumerId, StartedAt and
+    ///    EndedAt, so the item is claimable again by ClaimNextAsync under the normal ceiling.
+    /// 4. Never re-queues Successful, InProgress or New items.
+    /// </remarks>
+    Task RequeueItemAsync(Guid itemId);
+}
+
 /// <summary>Background sweep recovering items stuck InProgress past a stale threshold.</summary>
 public interface IQueueMaintenanceService
 {
@@ -1556,6 +1630,8 @@ public interface IQueueMaintenanceService
       the caller's — this is the one write path in this chunk that bypasses the Multi-Tenancy
       library's EF query filters by necessity, so the tenant check must be written into the SQL
       itself, not assumed from a filter that doesn't apply here
+- [ ] Amended 2026-11-07: `IWorkQueueManagementService.CreateQueueAsync` and `RequeueItemAsync` require
+      `queues.manage` the same way, and a `ProjectId` on create is validated through `IProjectReader`
 - [ ] `IQueueWriter`/`IQueueConsumer` mutations require `queues.manage`, checked through
       `IPermissionChecker` (§18) — code against that interface's signature now; do not block
       starting on that sibling chunk's own completion
@@ -1644,6 +1720,24 @@ public interface IAssetReader
     /// runId's workflow version is the Broker's own IPolicyEvaluator's
     /// call to make, at request time, not this service's.</remarks>
     Task<CredentialLease> GetCredentialAsync(string name, Guid? projectId, Guid runId);
+}
+
+/// <summary>
+/// Asset listing for the Console's Assets module. Amended 2026-11-07 (ratifies code added
+/// 2026-10-29): IAssetReader is a lookup-by-name port for workflow nodes, not a listing port, so
+/// §17 never specified how a management UI lists assets. Additive; IAssetReader and IAssetWriter are
+/// unchanged. Read-only and not gated by assets.manage ("reads are open, writes are gated"). It
+/// never returns a credential value: a Credential row carries only its name and its
+/// (TargetType, ScopeName) pointer.
+/// </summary>
+public interface IAssetManagementReader
+{
+    /// <remarks>Lists the tenant's assets, newest-updated first. With projectId the list is that
+    /// project's own rows only (the Project page's Assets tab); with null it is unfiltered, tenant
+    /// defaults plus every project-level override, an explicit "All projects" query. Row identity is
+    /// (name, projectId), so a caller acting on a row (delete) must use the row's own projectId, not
+    /// the page's.</remarks>
+    Task<IReadOnlyList<AssetSummary>> ListAssetsAsync(Guid? projectId = null);
 }
 
 /// <summary>Asset management — Console's assets module only.</summary>
