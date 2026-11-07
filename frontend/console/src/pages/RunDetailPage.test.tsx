@@ -12,6 +12,10 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { RunDetailPage } from './RunDetailPage';
 import { ClientProvider } from '../clients/ClientProvider';
 import { ApiError } from '../api/errors';
+import { AuthContextTestHarness } from '../auth/testHarness';
+import { FakeApprovalClient } from '../test/fakeClients';
+import { makeApprovalDetail, makeApprovalTask } from '../test/approvalFixtures';
+import type { IApprovalClient } from '../api/IApprovalClient';
 import type { IWorkflowRunReadClient } from '../api/IWorkflowRunReadClient';
 import type { RunDetail } from '../api/types';
 import type { IRunTimelineReadClient, IWorkflowRunControlClient } from '../studio/api/runsClient';
@@ -25,10 +29,13 @@ interface Setup {
   timeline?: RunTimelineDto | ApiError;
   control?: Partial<IWorkflowRunControlClient>;
   initialEntry?: string | { pathname: string; state: unknown };
+  /** Signed-in role; omitted renders without a session (the banner then uses the timeline's rule). */
+  role?: 'Operator' | 'Viewer' | 'Approver' | 'Admin';
+  approvalClient?: IApprovalClient;
 }
 
 /** Renders the page at /runs/:runId with faked clients; returns the fakes for assertions. */
-function renderPage({ detail = makeRun(), timeline = makeTimeline(), control = {}, initialEntry = '/runs/r1' }: Setup = {}) {
+function renderPage({ detail = makeRun(), timeline = makeTimeline(), control = {}, initialEntry = '/runs/r1', role, approvalClient }: Setup = {}) {
   const read: IWorkflowRunReadClient = {
     listRuns: vi.fn(),
     getRunDetail: vi.fn(async () => {
@@ -48,15 +55,20 @@ function renderPage({ detail = makeRun(), timeline = makeTimeline(), control = {
     rerun: vi.fn(async () => ({ runId: 'r2' })),
     ...control,
   };
+  const session = role ? { userId: 'u-1', tenantId: 't-1', role, expiresAtUtc: new Date('2099-01-01T00:00:00Z') } : null;
   render(
-    <ClientProvider clients={{ workflowRunReadClient: read, runTimelineClient: timelineClient, runControlClient: runControl }}>
-      <MemoryRouter initialEntries={[initialEntry as string]}>
-        <Routes>
-          <Route path="/runs" element={<p>Runs list</p>} />
-          <Route path="/runs/:runId" element={<RunDetailPage />} />
-        </Routes>
-      </MemoryRouter>
-    </ClientProvider>,
+    <AuthContextTestHarness session={session}>
+      <ClientProvider
+        clients={{ workflowRunReadClient: read, runTimelineClient: timelineClient, runControlClient: runControl, ...(approvalClient ? { approvalClient } : {}) }}
+      >
+        <MemoryRouter initialEntries={[initialEntry as string]}>
+          <Routes>
+            <Route path="/runs" element={<p>Runs list</p>} />
+            <Route path="/runs/:runId" element={<RunDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </ClientProvider>
+    </AuthContextTestHarness>,
   );
   return { read, timelineClient, runControl };
 }
@@ -111,19 +123,51 @@ describe('RunDetailPage timeline', () => {
     expect(await screen.findByTestId('run-step-fetch')).toHaveTextContent('Succeeded');
   });
 
-  it('shows who a paused run waits on, at which step, with the SLA deadline', async () => {
+  it('shows who a paused run waits on, at which step, with the SLA deadline, from the timeline when the viewer cannot read the task', async () => {
     renderPage({
       detail: makeRun({ status: 'Paused' }),
       timeline: makeTimeline({
         status: 'Paused',
         approval: { approvalTaskId: 't1', nodeId: 'Gate', assigneeRule: 'role:Approver', createdAt: new Date().toISOString(), slaDeadline: new Date(Date.now() + 2 * 3_600_000).toISOString(), slaBreached: false },
       }),
+      role: 'Viewer',
     });
     const banner = await screen.findByTestId('run-waiting-approval');
-    expect(banner).toHaveTextContent('role:Approver');
+    expect(banner).toHaveTextContent('role Approver');
     expect(banner).toHaveTextContent('Gate');
     expect(banner).toHaveTextContent(/SLA due in/);
+    expect(screen.queryByText(/Open the approvals inbox/)).toBeNull();
     expect(screen.queryByText(/stuck/i)).toBeNull();
+  });
+
+  it('never shows a raw user id as the assignee when the task cannot be read', async () => {
+    renderPage({
+      detail: makeRun({ status: 'Paused' }),
+      timeline: makeTimeline({
+        status: 'Paused',
+        approval: { approvalTaskId: 't1', nodeId: 'Gate', assigneeRule: 'user:6f1c3a52-0000-0000-0000-000000000001', createdAt: new Date().toISOString(), slaDeadline: new Date(Date.now() + 3_600_000).toISOString(), slaBreached: false },
+      }),
+    });
+    const banner = await screen.findByTestId('run-waiting-approval');
+    expect(banner).not.toHaveTextContent('6f1c3a52');
+  });
+
+  it('shows the real assignee and step name, and the inbox link, to a viewer who may read the task', async () => {
+    const task = makeApprovalTask({ taskId: 't1', assigneeKind: 'user', assignee: 'Jordan Lee', nodeName: 'Manager sign-off' });
+    renderPage({
+      detail: makeRun({ status: 'Paused' }),
+      timeline: makeTimeline({
+        status: 'Paused',
+        approval: { approvalTaskId: 't1', nodeId: 'Gate', assigneeRule: 'user:6f1c3a52-0000-0000-0000-000000000001', createdAt: new Date().toISOString(), slaDeadline: new Date(Date.now() + 3_600_000).toISOString(), slaBreached: false },
+      }),
+      role: 'Approver',
+      approvalClient: new FakeApprovalClient([task], undefined, { details: { t1: makeApprovalDetail(task) } }),
+    });
+    const banner = await screen.findByTestId('run-waiting-approval');
+    await waitFor(() => expect(banner).toHaveTextContent('Jordan Lee'));
+    expect(banner).toHaveTextContent('Manager sign-off');
+    expect(banner).not.toHaveTextContent('6f1c3a52');
+    expect(screen.getByRole('link', { name: 'Open the approvals inbox' })).toHaveAttribute('href', '/approvals');
   });
 
   it('shows the failure reason of a failed run', async () => {

@@ -8,12 +8,15 @@
  * Actions appear only where the run-state machine allows them: Cancel on a run that has not ended and
  * has no cancel already requested; Run again once it has ended. A requested cancel shows as the fact
  * "Cancellation requested" next to the real status, never as a status of its own. A paused run is
- * unambiguous: who it waits on, at which step, and the SLA deadline, taken from the timeline itself.
+ * unambiguous: who it waits on (the real assignee when the viewer may read the task, else the timeline's
+ * rule), at which step, and the SLA deadline.
  */
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { RunStatusBadge } from '../components/StatusBadge';
 import { RunNodeSteps } from '../components/RunNodeSteps';
+import { HitlWaitingBanner } from '../components/HitlWaitingBanner';
+import { assigneeFromRule, assigneeLabel } from '../components/approvalFormat';
 import { Dialog } from '../components/Dialog';
 import { useClients } from '../clients/ClientProvider';
 import { ApiError } from '../api/errors';
@@ -21,12 +24,14 @@ import { parseRunStatus } from '../api/mapping';
 import type { RunStatus } from '../api/types';
 import { useRunDetail } from '../hooks/useRunDetail';
 import { useRunTimeline } from '../hooks/useRunTimeline';
+import { useWaitingApproval } from '../hooks/useWaitingApproval';
+import { AuthContext } from '../auth/AuthContext';
+import { canUseApprovals } from '../auth/approvalAccess';
 import {
   RUN_ENVIRONMENT,
   canCancelRun,
   canRerunRun,
   formatDuration,
-  slaText,
 } from '../studio/domain/runs/runView';
 
 /** The most characters the Gateway accepts for a cancel reason. */
@@ -62,6 +67,8 @@ export function RunDetailPage() {
   const { runControlClient } = useClients();
   const { run, isLoading, error, refresh: refreshSummary } = useRunDetail(runId);
   const { timeline, error: timelineError, warning, paused, refresh: refreshTimeline } = useRunTimeline(runId);
+  const role = useContext(AuthContext)?.session?.role;
+  const waitingTask = useWaitingApproval(timeline?.approval?.approvalTaskId);
   const [dialog, setDialog] = useState<'cancel' | 'rerun' | null>(null);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -122,7 +129,6 @@ export function RunDetailPage() {
   const cancellationRequested = timeline?.cancellationRequested ?? run.cancellationRequested;
   const startedAt = timeline?.startedAt ?? run.startedAt?.toISOString() ?? null;
   const completedAt = timeline?.completedAt ?? run.completedAt?.toISOString() ?? null;
-  const sla = timeline?.approval ? slaText(timeline.approval.slaDeadline, nowMs) : null;
   const steps = timeline?.nodes ?? [];
   const durationMs = startedAt ? (completedAt ? Date.parse(completedAt) : nowMs) - Date.parse(startedAt) : null;
   const title = run.workflowName ?? (run.workflowDeleted ? 'Deleted workflow' : 'Run');
@@ -211,22 +217,14 @@ export function RunDetailPage() {
         </p>
       )}
 
-      {timeline?.approval && sla && (
-        <div className="flex items-start gap-3 rounded-md border border-warning bg-warning-tint px-4 py-3" role="status" data-testid="run-waiting-approval">
-          <span aria-hidden="true" className="mt-1 h-2.5 w-2.5 flex-none rounded-full bg-warning motion-safe:animate-pulse" />
-          <div className="flex flex-col gap-0.5">
-            <p className="text-sm font-medium text-ink">
-              Paused. Waiting on <span className="font-semibold">{timeline.approval.assigneeRule}</span> to approve at step{' '}
-              <span className="font-semibold">{timeline.approval.nodeId}</span>.
-            </p>
-            <p className={`text-xs font-medium ${sla.overdue ? 'text-danger' : 'text-warning'}`}>
-              SLA {sla.text} ({when(timeline.approval.slaDeadline)})
-            </p>
-            <Link to="/approvals" className="text-xs text-accent underline">
-              Open the approvals inbox
-            </Link>
-          </div>
-        </div>
+      {timeline?.approval && (
+        <HitlWaitingBanner
+          assignee={waitingTask ? assigneeLabel(waitingTask) : assigneeFromRule(timeline.approval.assigneeRule)}
+          stepName={waitingTask?.nodeName ?? timeline.approval.nodeId}
+          slaDeadline={new Date(timeline.approval.slaDeadline)}
+          showInboxLink={canUseApprovals(role)}
+          nowMs={nowMs}
+        />
       )}
       {status === 'Paused' && timeline && !timeline.approval && !timeline.isTerminal && (
         <p className="rounded-md border border-warning bg-warning-tint px-4 py-3 text-sm text-ink" role="status">

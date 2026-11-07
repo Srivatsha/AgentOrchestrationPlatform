@@ -40,6 +40,7 @@ export const RUN_STATUS_BADGES: Record<RunStatus, StatusBadgeEntry> = {
 export const APPROVAL_STATUS_BADGES: Record<ApprovalTaskStatus, StatusBadgeEntry> = {
   Pending: { tone: 'warning', label: 'Pending' },
   Resolved: { tone: 'success', label: 'Resolved' },
+  Cancelled: { tone: 'neutral', label: 'Cancelled' },
 };
 
 /** Tailwind class pairs (bg/text) for each tone, sourced entirely from token-backed theme keys. */

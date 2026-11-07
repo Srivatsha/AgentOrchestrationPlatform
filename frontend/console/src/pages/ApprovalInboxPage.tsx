@@ -1,31 +1,58 @@
 /**
  * File: ApprovalInboxPage.tsx
- * Corrected 2026-10-30: `listPendingTasks` now calls the real `GET /api/v1/approvals`
- * (ApprovalsController.ListPending, backed by a real cross-schema read over hitl.ApprovalTasks) --
- * no longer MSW-mocked. `resolve` still calls the real `POST /api/v1/approvals/{taskId}/resolve`,
- * which remains wired to `UnavailableApprovalTaskService` and genuinely returns 503 today -- that
- * is the one piece of this page still a known, disclosed gap (the real build-approvals-hitl
- * resolve-path wiring, deferred separately). That 503 surfaces here as an honest error on the task
- * row, never as a faked success.
+ * The approval inbox: what is waiting on a person, and what was decided. Two views held in the URL
+ * (`?view=pending` default, `?view=resolved`) so a refresh or a shared link lands on the same one.
+ * Pending shows the step, workflow and version, run link, real assignee and SLA, and a Review dialog
+ * with the run's input and the preceding output. Resolved shows decision, resolver, comment and time.
+ * Every failure is shown honestly and by kind (no permission, already handled, gone, other); whether a
+ * person may decide is the server's call, the page never guesses it.
  */
+import { useSearchParams } from 'react-router-dom';
 import { ApprovalTaskList } from '../components/ApprovalTaskList';
+import { ApprovalResolvedList } from '../components/ApprovalResolvedList';
 import { useApprovalTasks } from '../hooks/useApprovalTasks';
+import { useResolvedApprovals } from '../hooks/useResolvedApprovals';
 import { useResolveApproval } from '../hooks/useResolveApproval';
 import { useAuth } from '../auth/AuthContext';
+import type { ApiError } from '../api/errors';
+
+/** The two views the inbox offers. */
+type InboxView = 'pending' | 'resolved';
 
 /**
- * Renders the approval inbox page: the pending-task list plus per-task resolve controls and
- * their outcomes.
- * @returns The page element. Guarantees the caller a self-contained view -- task fetching lives
- * in `useApprovalTasks`, and resolve/outcome state lives in `useResolveApproval`, so the router
- * never needs to thread approval state through.
+ * Words a failed list load.
+ * @param error The failure.
+ * @returns A plain message; 403 says the role cannot use approvals rather than showing a raw code.
+ */
+function listErrorText(error: ApiError): string {
+  return error.kind === 'forbidden' ? 'You do not have permission to view approvals.' : error.message;
+}
+
+/**
+ * Renders the approval inbox page.
+ * @returns The page element with explicit loading, empty, error and permission-denied states.
+ * @remarks
+ * Steps:
+ * 1. Read the active view from `?view=`; anything other than "resolved" means pending.
+ * 2. Load only the active view's list (pending on mount, resolved when its tab is opened).
+ * 3. After a decision is recorded or found already recorded, reload the pending list.
  */
 export function ApprovalInboxPage() {
   const { session } = useAuth();
-  // See RunDetailPage's own header for why this is fixed to "dev-approver" rather than the
-  // signed-in user id in this dev/mock environment.
-  const { tasks, isLoading, error, refresh, setTasks } = useApprovalTasks(session ? 'dev-approver' : null);
-  const { resolve, outcomes } = useResolveApproval(setTasks);
+  const [params, setParams] = useSearchParams();
+  const view: InboxView = params.get('view') === 'resolved' ? 'resolved' : 'pending';
+
+  // The Gateway scopes the pending list to the caller; the id is only the spec's call shape.
+  const pending = useApprovalTasks(session && view === 'pending' ? session.userId : null);
+  const resolved = useResolvedApprovals(Boolean(session) && view === 'resolved');
+  const { resolve, outcomes } = useResolveApproval(pending.setTasks);
+
+  const active = view === 'pending' ? pending : resolved;
+
+  /** Switches view by rewriting `?view=`, replacing the history entry so Back leaves the inbox. */
+  function selectView(next: InboxView) {
+    setParams(next === 'pending' ? {} : { view: next }, { replace: true });
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -33,27 +60,43 @@ export function ApprovalInboxPage() {
         <h1 className="text-xl font-display font-semibold text-ink">Approval inbox</h1>
         <button
           type="button"
-          onClick={refresh}
+          onClick={active.refresh}
           className="rounded-sm border border-border px-3 py-1.5 text-sm text-ink-soft hover:bg-surface-2"
         >
           Refresh
         </button>
       </div>
 
-      <p className="text-xs text-ink-muted" role="note">
-        This list is real, live data. Resolving a task currently returns 503 -- the approvals backing service isn't
-        wired up yet -- and that error is shown below, never silently hidden.
-      </p>
+      <div role="tablist" aria-label="Approval views" className="flex gap-1 border-b border-line">
+        {(['pending', 'resolved'] as const).map((v) => (
+          <button
+            key={v}
+            type="button"
+            role="tab"
+            aria-selected={view === v}
+            className={`-mb-px border-b-2 px-3 py-1.5 text-sm font-medium ${
+              view === v ? 'border-accent text-accent' : 'border-transparent text-ink-soft hover:text-ink'
+            }`}
+            onClick={() => selectView(v)}
+          >
+            {v === 'pending' ? 'Pending' : 'Resolved'}
+          </button>
+        ))}
+      </div>
 
-      {isLoading && <p className="text-ink-soft text-sm">Loading approvals…</p>}
-      {error && (
+      {active.isLoading && <p className="text-ink-soft text-sm">Loading approvals…</p>}
+      {active.error && (
         <p className="text-danger text-sm" role="alert">
-          {error.message}
+          {listErrorText(active.error)}
         </p>
       )}
-      {!isLoading && !error && (
+      {!active.isLoading && !active.error && (
         <div className="rounded-md border border-line bg-surface overflow-hidden">
-          <ApprovalTaskList tasks={tasks} outcomes={outcomes} onResolve={resolve} />
+          {view === 'pending' ? (
+            <ApprovalTaskList tasks={pending.tasks} outcomes={outcomes} onResolve={resolve} onDecided={pending.refresh} />
+          ) : (
+            <ApprovalResolvedList tasks={resolved.tasks} />
+          )}
         </div>
       )}
     </div>

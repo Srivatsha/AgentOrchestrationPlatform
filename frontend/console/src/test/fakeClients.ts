@@ -11,7 +11,7 @@
  */
 import type { IApprovalClient } from '../api/IApprovalClient';
 import type { IWorkflowRunReadClient } from '../api/IWorkflowRunReadClient';
-import type { ApprovalDecision, ApprovalTask, RunDetail, RunSummaryPage } from '../api/types';
+import type { ApprovalDecision, ApprovalTask, ApprovalTaskDetail, RunDetail, RunSummaryPage } from '../api/types';
 
 /** A configurable fake `IWorkflowRunReadClient` for tests. */
 export class FakeWorkflowRunReadClient implements IWorkflowRunReadClient {
@@ -50,12 +50,22 @@ export class FakeWorkflowRunReadClient implements IWorkflowRunReadClient {
   }
 }
 
+/** Optional scripted behaviour for `FakeApprovalClient`: closed tasks, per-task details, and failures. */
+export interface FakeApprovalOptions {
+  resolved?: ApprovalTask[];
+  details?: Record<string, ApprovalTaskDetail>;
+  pendingError?: Error;
+  resolvedError?: Error;
+  detailError?: Error;
+}
+
 /** A configurable fake `IApprovalClient` for tests, recording every `resolve` call it receives
  * and letting a test script a canned response sequence (used to simulate the 409 race). */
 export class FakeApprovalClient implements IApprovalClient {
   public readonly resolveCalls: { taskId: string; decision: ApprovalDecision; comment?: string }[] = [];
   private readonly tasks: ApprovalTask[];
   private readonly resolveBehavior: (taskId: string, callIndex: number) => void | Promise<never>;
+  private readonly options: FakeApprovalOptions;
 
   /**
    * @param tasks The fixed list `listPendingTasks` always returns -- defaults to empty so a test
@@ -70,14 +80,37 @@ export class FakeApprovalClient implements IApprovalClient {
   constructor(
     tasks: ApprovalTask[] = [],
     resolveBehavior: (taskId: string, callIndex: number) => void | Promise<never> = () => {},
+    options: FakeApprovalOptions = {},
   ) {
     this.tasks = tasks;
     this.resolveBehavior = resolveBehavior;
+    this.options = options;
   }
 
-  /** @returns The fixed `tasks` passed to the constructor. */
+  /** @returns The fixed `tasks` passed to the constructor, or throws `options.pendingError` when set. */
   async listPendingTasks(): Promise<ApprovalTask[]> {
+    if (this.options.pendingError) throw this.options.pendingError;
     return this.tasks;
+  }
+
+  /** @returns `options.resolved` (default empty), or throws `options.resolvedError` when set. */
+  async listResolvedTasks(): Promise<ApprovalTask[]> {
+    if (this.options.resolvedError) throw this.options.resolvedError;
+    return this.options.resolved ?? [];
+  }
+
+  /**
+   * @param taskId The task to read.
+   * @returns The configured detail for that id, or a detail built around the pending task with that id.
+   * @throws `options.detailError` when set; an Error when the id is unknown.
+   */
+  async getTask(taskId: string): Promise<ApprovalTaskDetail> {
+    if (this.options.detailError) throw this.options.detailError;
+    const configured = this.options.details?.[taskId];
+    if (configured) return configured;
+    const task = this.tasks.find((t) => t.taskId === taskId);
+    if (!task) throw new Error(`No fake task ${taskId}`);
+    return { task, runInputJson: null, precedingOutputJson: null, truncated: false };
   }
 
   /**

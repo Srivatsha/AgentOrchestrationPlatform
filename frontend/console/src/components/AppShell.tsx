@@ -16,6 +16,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useTenantId } from '../auth/TenantContext';
 import { ProjectDropdown } from './ProjectDropdown';
 import { NAV_GROUPS } from './navConfig';
+import { visibleNavGroups } from './navVisibility';
 import { IconChevronsLeft, IconSignOut } from './icons';
 
 const SIDEBAR_COLLAPSED_KEY = 'console.sidebarCollapsed';
@@ -173,7 +174,7 @@ export function AppShell() {
 
           <nav aria-label="Primary" className="flex flex-1 min-h-0 flex-col gap-1 overflow-y-auto px-2 py-2">
             {/* The groups come from navConfig.tsx: one definition, so a new group is a data change. */}
-            {NAV_GROUPS.map((group) => (
+            {visibleNavGroups(NAV_GROUPS, session?.role).map((group) => (
               <NavGroup key={group.key} label={group.label} collapsed={collapsed}>
                 {group.items.map((item) => (
                   <NavItem key={item.to} to={item.to} label={item.label} icon={item.icon(18)} collapsed={collapsed} />

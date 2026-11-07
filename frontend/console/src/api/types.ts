@@ -23,8 +23,8 @@ export type RunStatus =
   | 'Failed'
   | 'Cancelled';
 
-/** The two states a `hitl.ApprovalTasks` row can be in, mirroring `ref.ApprovalStatusCodes`. */
-export type ApprovalTaskStatus = 'Pending' | 'Resolved';
+/** The states an approval task can be in: open, decided, or closed together with its cancelled run. */
+export type ApprovalTaskStatus = 'Pending' | 'Resolved' | 'Cancelled';
 
 /** The decision a resolver records against a pending approval task. */
 export type ApprovalDecision = 'approved' | 'rejected';
@@ -107,18 +107,48 @@ export interface RunSummaryPage {
 export type RunDetail = RunSummary;
 
 /**
- * A pending (or just-resolved) human-in-the-loop approval task, as surfaced in the task inbox.
- * `slaDueAt` is what lets the UI show "waiting on Jordan, due in 3h" instead of a bare spinner.
+ * A human-in-the-loop approval task as the inbox shows it, mapped from the Gateway's
+ * `ApprovalTaskHttpResponse`. `slaDueAt` is what lets the UI show "waiting on Jordan, due in 3h"
+ * instead of a bare spinner; the `resolved*`/`decision`/`comment` fields are set only once the task
+ * is closed.
  */
 export interface ApprovalTask {
   taskId: string;
   runId: string;
+  /** The approval node's id in the workflow graph. */
+  nodeId: string;
+  /** The node's display name, or its id when the graph gives it none. */
+  nodeName: string;
+  /** Whether `assignee` is a role name or one person. */
+  assigneeKind: 'role' | 'user';
+  /** The real assignee: the role name, or the user's display name. */
   assignee: string;
-  /** Why the run is paused on this task -- e.g. the node's display name. */
-  reason: string;
-  createdAt: Date;
-  slaDueAt: Date | null;
   status: ApprovalTaskStatus;
+  createdAt: Date;
+  slaDueAt: Date;
+  /** True when the task is still pending past its SLA deadline. */
+  slaBreached: boolean;
+  workflowId: string | null;
+  workflowName: string | null;
+  workflowVersionNumber: number | null;
+  resolvedBy: string | null;
+  resolvedByName: string | null;
+  /** "Approved" or "Rejected" once decided; null while pending or when closed by cancellation. */
+  decision: string | null;
+  comment: string | null;
+  resolvedAt: Date | null;
+}
+
+/**
+ * One task plus what a person needs to decide: the run's input and what the node before the approval
+ * produced, exactly as the Gateway returns them (shortened to its display limit). Never an asset value.
+ */
+export interface ApprovalTaskDetail {
+  task: ApprovalTask;
+  runInputJson: string | null;
+  precedingOutputJson: string | null;
+  /** True when either value was shortened by the Gateway. */
+  truncated: boolean;
 }
 
 /** Request body for `POST /api/v1/dev-auth/token`, matching `DevTokenHttpRequest` exactly. */
