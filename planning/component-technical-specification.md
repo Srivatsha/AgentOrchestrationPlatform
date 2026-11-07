@@ -2315,7 +2315,7 @@ records default decisions; contracts stay in the sections named below.
 | §21 Library section and Studio picker | `build-library-console` |
 
 ### Default decisions
-Each default stands unless the owner changes it; `build-spec-reconciliation` writes them into the
+The owner confirmed all of these on 2026-11-07. `build-spec-reconciliation` writes them into the
 affected sections.
 - **Dashboard reads:** tenant-scoped, read-only SQL is allowed in the metrics service, guarded by tests.
 - **Dashboard shape:** one summary call stays, and each metric family keeps its own private query.
