@@ -87,6 +87,7 @@ using AgentPlatform.AgentRunner.Application.Interfaces;
 using AgentPlatform.AgentRunner.Application.Mapping;
 using AgentPlatform.AgentRunner.Application.Models;
 using DurableTask.Core;
+using DurableTask.Core.Exceptions;
 using Microsoft.Extensions.Logging;
 
 namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
@@ -212,26 +213,59 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
     ///    activities and the orchestration-level nodes (wait, fork/join, for-each, sub-workflow)
     ///    inline. The top-level walk has no stop nodes, so it only ends when the walk completes.
     /// 5. Report the last node executed and its outcome as the run's final output.
+    /// 6. For a top-level run that is RunStatusAware, schedule RecordRunEndActivity last, with the
+    ///    final status (and Failed, then rethrow, if the run faulted). The orchestrator does no I/O
+    ///    itself; the activity writes execution.RunHistory.
     ///
     /// REPLAY COMPATIBILITY: a graph with none of the new node types and no retry/timeout policy
     /// produces exactly the same sequence of DTF commands as before this refactor (LoadGraph, then
     /// one NodeExecutionActivity per node, in the same order), so an in-flight run started on the
     /// previous build replays cleanly; for that reason the orchestration version stays "1.0". The
-    /// new primitives are only ever issued on encountering a new node type.
+    /// new primitives are only ever issued on encountering a new node type. The final-status
+    /// command (step 6) is issued only when the run's input says RunStatusAware, so a run in flight
+    /// from before it existed keeps its old command sequence.
     /// </remarks>
     public override async Task<WorkflowRunOutput> RunTask(OrchestrationContext context, WorkflowRunInput input)
     {
         var instanceId = context.OrchestrationInstance.InstanceId;
         var cancelSignal = RegisterCancelSignal(instanceId);
+        var recordsEnd = input.RunStatusAware && input.Depth == 0;
         try
         {
-            return await RunCoreAsync(context, input, instanceId, cancelSignal).ConfigureAwait(true);
+            var output = await RunCoreAsync(context, input, instanceId, cancelSignal).ConfigureAwait(true);
+            if (recordsEnd)
+            {
+                await RecordEndAsync(context, instanceId, FinalStatusOf(output), output).ConfigureAwait(true);
+            }
+
+            return output;
+        }
+        catch (Exception ex) when (recordsEnd && ex is not (NonDeterministicOrchestrationException or OrchestrationFrameworkException))
+        {
+            // A fault: the engine will mark this instance Failed, so record the same for the run's row.
+            // Not for a framework or non-determinism error, where scheduling another command is not safe.
+            await RecordEndAsync(context, instanceId, RecordedRunStatus.Failed, output: null).ConfigureAwait(true);
+            throw;
         }
         finally
         {
             UnregisterCancelSignal(instanceId, cancelSignal);
         }
     }
+
+    /// <summary>
+    /// The final status a run's output stands for. It mirrors what the Gateway reads from the engine
+    /// (<c>DurableTaskWorkflowRunDispatcher.MapStatus</c>): a Cancelled output is Cancelled, any other
+    /// normal end is Completed (the output's Succeeded flag carries the success or failure of the path).
+    /// </summary>
+    /// <param name="output">The run's output.</param>
+    /// <returns>Cancelled or Completed.</returns>
+    internal static RecordedRunStatus FinalStatusOf(WorkflowRunOutput output) =>
+        output.Cancelled ? RecordedRunStatus.Cancelled : RecordedRunStatus.Completed;
+
+    /// <summary>Schedules the activity that writes the run's final status.</summary>
+    private static Task<bool> RecordEndAsync(OrchestrationContext context, string instanceId, RecordedRunStatus status, WorkflowRunOutput? output) =>
+        context.ScheduleTask<bool>(typeof(RecordRunEndActivity), new RunEndRecord(instanceId, status, output));
 
     /// <summary>The body of <see cref="RunTask"/>; split out only so the cancel signal can be registered and released around it.</summary>
     private async Task<WorkflowRunOutput> RunCoreAsync(OrchestrationContext context, WorkflowRunInput input, string instanceId, Task cancelSignal)

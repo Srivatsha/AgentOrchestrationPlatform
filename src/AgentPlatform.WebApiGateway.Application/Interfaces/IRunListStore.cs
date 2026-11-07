@@ -32,14 +32,6 @@ public interface IRunListStore
     /// <returns>The page.</returns>
     Task<IReadOnlyList<RunListRow>> ListAsync(TenantId tenantId, RunListFilter filter, int pageSize, int offset, CancellationToken cancellationToken = default);
 
-    /// <summary>Lists the ids of runs in the filter's scope whose stored status is not final.</summary>
-    /// <param name="tenantId">The caller's tenant.</param>
-    /// <param name="filter">The scope (the status filter is ignored: the point is to find stale rows).</param>
-    /// <param name="max">The most ids to return, newest first. This bounds the reconcile cost of one list call.</param>
-    /// <param name="cancellationToken">Cancellation.</param>
-    /// <returns>Up to <paramref name="max"/> non-final run ids.</returns>
-    Task<IReadOnlyList<RunId>> ListNonTerminalRunIdsAsync(TenantId tenantId, RunListFilter filter, int max, CancellationToken cancellationToken = default);
-
     /// <summary>Reads one run's details (including its input), tenant-scoped.</summary>
     /// <param name="runId">The run.</param>
     /// <param name="tenantId">The caller's tenant.</param>

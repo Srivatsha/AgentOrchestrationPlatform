@@ -72,28 +72,6 @@ public sealed class SqlRunListStore : IRunListStore
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<RunId>> ListNonTerminalRunIdsAsync(TenantId tenantId, RunListFilter filter, int max, CancellationToken cancellationToken = default)
-    {
-        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = connection.CreateCommand();
-
-        var sql = new StringBuilder("SELECT TOP (@Max) r.RunId").Append(FromAndJoins);
-        AppendWhere(sql, command, tenantId, filter, includeStatus: false);
-        sql.Append(NonFinalPredicate).Append(" ORDER BY COALESCE(r.StartedAt, '9999-12-31') DESC, r.RunId DESC;");
-        command.CommandText = sql.ToString();
-        command.Parameters.AddWithValue("@Max", Math.Clamp(max, 1, 500));
-
-        var ids = new List<RunId>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            ids.Add(new RunId(reader.GetGuid(0)));
-        }
-
-        return ids;
-    }
-
-    /// <inheritdoc />
     public async Task<RunDetails?> GetDetailsAsync(RunId runId, TenantId tenantId, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);

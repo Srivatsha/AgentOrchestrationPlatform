@@ -90,6 +90,7 @@ public sealed class InProcessDtfHost : IAsyncDisposable
             Options.Create(new AgentRunnerOptions { ServedEnvironment = "Dev" }),
             NullLogger<RegistrySubWorkflowVersionResolver>.Instance);
 
+        var recorder = new SqlRunStatusRecorder(SqlTestSupport.ConnectionString);
         var worker = new TaskHubWorker(service);
         worker.AddTaskOrchestrations(new ObjectCreator<TaskOrchestration>[]
         {
@@ -97,8 +98,9 @@ public sealed class InProcessDtfHost : IAsyncDisposable
         });
         var activities = new List<TaskActivity>
         {
-            new LoadGraphActivity(graphSource, new SqlRunStartRecorder(SqlTestSupport.ConnectionString), NullLogger<LoadGraphActivity>.Instance),
-            new NodeExecutionActivity(registry, NullLogger<NodeExecutionActivity>.Instance),
+            new LoadGraphActivity(graphSource, recorder, NullLogger<LoadGraphActivity>.Instance),
+            new NodeExecutionActivity(registry, recorder, NullLogger<NodeExecutionActivity>.Instance),
+            new RecordRunEndActivity(recorder, NullLogger<RecordRunEndActivity>.Instance),
             new ResolveSubWorkflowActivity(resolver, NullLogger<ResolveSubWorkflowActivity>.Instance),
             new ResolveAssetsActivity(
                 assetSource ?? new SqlAssetValueSource(SqlTestSupport.ConnectionString, NullLogger<SqlAssetValueSource>.Instance),
@@ -120,12 +122,12 @@ public sealed class InProcessDtfHost : IAsyncDisposable
     /// <param name="workflowVersionId">The seeded version to run.</param>
     /// <param name="inputPayloadJson">The run input.</param>
     /// <param name="cancellationAware">True (the default) is what the Gateway sends today; false models a run started before this build.</param>
-    public Task<OrchestrationInstance> StartAsync(Guid runId, Guid workflowVersionId, string inputPayloadJson, bool cancellationAware = true) =>
+    public Task<OrchestrationInstance> StartAsync(Guid runId, Guid workflowVersionId, string inputPayloadJson, bool cancellationAware = true, bool runStatusAware = true) =>
         _client.CreateOrchestrationInstanceAsync(
             WorkflowOrchestration.OrchestrationName,
             WorkflowOrchestration.OrchestrationVersion,
             runId.ToString(),
-            new WorkflowRunInput(workflowVersionId, inputPayloadJson, CancellationAware: cancellationAware));
+            new WorkflowRunInput(workflowVersionId, inputPayloadJson, CancellationAware: cancellationAware, RunStatusAware: runStatusAware));
 
     /// <summary>Raises the cancel event the Gateway raises (same name, same payload shape: none).</summary>
     /// <param name="runId">The run / DTF instance id.</param>

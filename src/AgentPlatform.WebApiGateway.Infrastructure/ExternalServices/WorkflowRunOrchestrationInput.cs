@@ -21,4 +21,7 @@ namespace AgentPlatform.WebApiGateway.Infrastructure.ExternalServices;
 /// the cancel-propagation features that change its recorded history (an explicit sub-workflow instance id), which
 /// a run started before cancellation existed must not use or it would no longer replay. Absent in older inputs,
 /// where it deserializes as false.</param>
-public sealed record WorkflowRunOrchestrationInput(Guid WorkflowVersionId, string InputPayloadJson, bool CancellationAware = true);
+/// <param name="RunStatusAware">Always true for a run this build starts. It tells the Runner to record this run's final
+/// status itself, which appends one command to its history; a run started before the Runner could do that must not get
+/// the command or it would no longer replay. Absent in older inputs, where it deserializes as false.</param>
+public sealed record WorkflowRunOrchestrationInput(Guid WorkflowVersionId, string InputPayloadJson, bool CancellationAware = true, bool RunStatusAware = true);

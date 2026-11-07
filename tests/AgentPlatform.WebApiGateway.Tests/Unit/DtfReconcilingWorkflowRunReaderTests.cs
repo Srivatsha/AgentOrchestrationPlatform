@@ -1,6 +1,8 @@
 // File: DtfReconcilingWorkflowRunReaderTests.cs
 // Unit tests for DtfReconcilingWorkflowRunReader against fakes for both ports it composes.
 
+using AgentPlatform.WebApiGateway.Application.Dtos;
+using AgentPlatform.WebApiGateway.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Application.Services;
 using AgentPlatform.WebApiGateway.Domain.Entities;
 using AgentPlatform.WebApiGateway.Domain.Enums;
@@ -82,6 +84,48 @@ public sealed class DtfReconcilingWorkflowRunReaderTests
         var summary = await reader.GetAsync(run.RunId, tenantId);
 
         Assert.Equal(RunStatus.Queued, summary.Status);
+        Assert.Empty(repository.Updated);
+    }
+
+    /// <summary>Verifies an unfinished observed status is returned to the caller but never persisted: the Runner owns those writes.</summary>
+    [Theory]
+    [InlineData(RunStatus.Running)]
+    [InlineData(RunStatus.Paused)]
+    [InlineData(RunStatus.Retrying)]
+    [InlineData(RunStatus.Dispatched)]
+    public async Task GetAsync_UnfinishedObservedStatus_IsReturned_ButNotPersisted(RunStatus observed)
+    {
+        var repository = new FakeWorkflowRunRepository();
+        var dispatcher = new FakeWorkflowRunDispatcher { StatusToReturn = (observed, null) };
+        var reader = new DtfReconcilingWorkflowRunReader(repository, dispatcher, new FakeRunListStore(), NullLogger<DtfReconcilingWorkflowRunReader>.Instance);
+
+        var tenantId = new TenantId(Guid.NewGuid());
+        var run = new WorkflowRun(RunId.New(), tenantId, new WorkflowVersionId(Guid.NewGuid()), triggerId: null);
+        await repository.InsertAsync(run, "{}");
+
+        var summary = await reader.GetAsync(run.RunId, tenantId);
+
+        Assert.Equal(observed, summary.Status);
+        Assert.Empty(repository.Updated);
+    }
+
+    /// <summary>Verifies a list makes no engine read: statuses are the stored ones.</summary>
+    [Fact]
+    public async Task ListAsync_ReturnsStoredStatuses_WithoutReadingTheEngine()
+    {
+        var repository = new FakeWorkflowRunRepository();
+        var dispatcher = new FakeWorkflowRunDispatcher { StatusToReturn = (RunStatus.Completed, "{}") };
+        var rowId = Guid.NewGuid();
+        var store = new FakeRunListStore
+        {
+            Rows = new[] { new RunListRow(new RunId(rowId), RunStatus.Paused, new WorkflowVersionId(Guid.NewGuid()), DateTime.UtcNow, null, new RunDetails(null, null, null, null, null, "Manual", null, false, null)) }
+        };
+        var reader = new DtfReconcilingWorkflowRunReader(repository, dispatcher, store, NullLogger<DtfReconcilingWorkflowRunReader>.Instance);
+
+        var page = await reader.ListAsync(new TenantId(Guid.NewGuid()), new RunListFilter(), 50, 0);
+
+        Assert.Equal(RunStatus.Paused, Assert.Single(page).Status);
+        Assert.Equal(0, dispatcher.StatusReadCount);
         Assert.Empty(repository.Updated);
     }
 }

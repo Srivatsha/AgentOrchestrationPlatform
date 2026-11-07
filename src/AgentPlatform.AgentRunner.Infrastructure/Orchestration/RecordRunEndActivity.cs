@@ -1,0 +1,72 @@
+// File: RecordRunEndActivity.cs
+// The DTF activity a top-level run schedules as its very last command, to write its final status
+// into execution.RunHistory. The write is an activity rather than orchestrator code because it is
+// real I/O, which §7 forbids in the orchestrator body; the recorded activity result, not the
+// write, is what replay sees.
+//
+// REPLAY SAFETY: the command is appended after every command a run already issued, and only for a
+// run whose input says RunStatusAware (WorkflowRunInput), which the Gateway sets on runs it starts
+// from this build on. A run in flight when this deployed carries no such flag, issues exactly the
+// commands it always did, and so replays without a NonDeterministicOrchestrationException; its
+// final status is still caught by the Gateway's read path and by the repair tool.
+
+namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
+
+using System.Text.Json;
+
+using AgentPlatform.AgentRunner.Application.Interfaces;
+using AgentPlatform.AgentRunner.Application.Models;
+
+using DurableTask.Core;
+
+using Microsoft.Extensions.Logging;
+
+/// <summary>Input to <see cref="RecordRunEndActivity"/>.</summary>
+/// <param name="InstanceId">The orchestration instance id, which is the RunId of a top-level run.</param>
+/// <param name="Status">The final status to record: Completed, Failed or Cancelled.</param>
+/// <param name="Output">The run's output, or <see langword="null"/> when the run faulted before producing one.</param>
+public sealed record RunEndRecord(string InstanceId, RecordedRunStatus Status, WorkflowRunOutput? Output);
+
+/// <summary>Writes a finished run's final status through <see cref="IRunStatusRecorder"/>.</summary>
+public sealed class RecordRunEndActivity : AsyncTaskActivity<RunEndRecord, bool>
+{
+    private readonly IRunStatusRecorder _recorder;
+    private readonly ILogger<RecordRunEndActivity> _logger;
+
+    /// <summary>Creates the activity.</summary>
+    /// <param name="recorder">The status writer.</param>
+    /// <param name="logger">Logger for diagnostics.</param>
+    public RecordRunEndActivity(IRunStatusRecorder recorder, ILogger<RecordRunEndActivity> logger)
+    {
+        _recorder = recorder;
+        _logger = logger;
+    }
+
+    /// <summary>Records the final status.</summary>
+    /// <param name="context">The DTF task context.</param>
+    /// <param name="record">What to record.</param>
+    /// <returns>Whether a row changed (false when it was already final or has no row).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Serialize the output (if any) to the JSON stored in execution.RunOutputs.
+    /// 2. Ask the recorder to write the status; its SQL guard refuses to touch a row that is already final.
+    /// 3. A failed write is logged and swallowed: throwing would fail the activity, and an activity
+    ///    failure inside the orchestration would turn a good run into a failed one. The row is then
+    ///    left for the Gateway's read-time reconcile or the repair tool.
+    /// </remarks>
+    protected override async Task<bool> ExecuteAsync(TaskContext context, RunEndRecord record)
+    {
+        try
+        {
+            var outputJson = record.Output is null ? null : JsonSerializer.Serialize(record.Output);
+            var changed = await _recorder.RecordAsync(record.InstanceId, record.Status, outputJson, CancellationToken.None).ConfigureAwait(false);
+            _logger.LogInformation("Recorded final status {Status} for run {InstanceId} (row changed: {Changed}).", record.Status, record.InstanceId, changed);
+            return changed;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Could not record final status {Status} for run {InstanceId}; it will be reconciled on read or by the repair tool.", record.Status, record.InstanceId);
+            return false;
+        }
+    }
+}

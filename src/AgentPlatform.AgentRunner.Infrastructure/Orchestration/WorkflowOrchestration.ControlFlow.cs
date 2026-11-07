@@ -513,7 +513,7 @@ public sealed partial class WorkflowOrchestration
                 }
             }
 
-            result = await RunSingleAttemptAsync(run.Context, nodeContext, policy).ConfigureAwait(true);
+            result = await RunSingleAttemptAsync(run.Context, nodeContext with { Attempt = attempt, MaxAttempts = policy.MaxAttempts }, policy).ConfigureAwait(true);
 
             if (result.Status == NodeExecutionStatus.Succeeded || result.ErrorCategory == NodeErrorCategory.Validation)
             {

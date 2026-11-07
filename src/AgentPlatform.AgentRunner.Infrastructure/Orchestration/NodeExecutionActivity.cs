@@ -13,6 +13,7 @@
 
 using AgentPlatform.AgentRunner.Application.Interfaces;
 using AgentPlatform.AgentRunner.Application.Models;
+using AgentPlatform.AgentRunner.Domain.Enums;
 using DurableTask.Core;
 using Microsoft.Extensions.Logging;
 
@@ -22,14 +23,17 @@ namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 public sealed class NodeExecutionActivity : AsyncTaskActivity<NodeContext, NodeResult>
 {
     private readonly INodeExecutorRegistry _executorRegistry;
+    private readonly IRunStatusRecorder _statusRecorder;
     private readonly ILogger<NodeExecutionActivity> _logger;
 
     /// <summary>Creates the activity with the registry it resolves the concrete executor from.</summary>
     /// <param name="executorRegistry">Resolves the <see cref="INodeExecutor"/> for a given node type.</param>
+    /// <param name="statusRecorder">Records the Paused, Running and Retrying statuses this activity observes.</param>
     /// <param name="logger">Structured logger for this activity's invocations.</param>
-    public NodeExecutionActivity(INodeExecutorRegistry executorRegistry, ILogger<NodeExecutionActivity> logger)
+    public NodeExecutionActivity(INodeExecutorRegistry executorRegistry, IRunStatusRecorder statusRecorder, ILogger<NodeExecutionActivity> logger)
     {
         _executorRegistry = executorRegistry;
+        _statusRecorder = statusRecorder;
         _logger = logger;
     }
 
@@ -45,8 +49,12 @@ public sealed class NodeExecutionActivity : AsyncTaskActivity<NodeContext, NodeR
     ///    data-driven, no switch over known node types here.
     /// 2. Invoke the resolved executor's ExecuteAsync, which performs the node's actual side
     ///    effects (a real Toolkit call, a real Harness turn, a real Approvals HTTP call, ...).
-    /// 3. Return its result as-is; this activity adds no logic of its own beyond dispatch and
-    ///    logging, so the orchestrator sees exactly what the executor produced.
+    /// 3. Record the run's status where this activity can see the transition, which adds no
+    ///    orchestration command (so in-flight runs replay unchanged): a run coming back from an
+    ///    approval wait or a retry back-off is Running again before the node executes; a node that
+    ///    returned AwaitingExternalEvent has put the run in Paused; a node attempt that failed with
+    ///    attempts left (and is not a Validation failure, which is never retried) puts it in Retrying.
+    /// 4. Return the executor's result as-is; the orchestrator sees exactly what the executor produced.
     /// </remarks>
     protected override async Task<NodeResult> ExecuteAsync(TaskContext context, NodeContext request)
     {
@@ -54,10 +62,39 @@ public sealed class NodeExecutionActivity : AsyncTaskActivity<NodeContext, NodeR
             "Executing node {NodeId} of type {NodeType} (visit #{VisitCount}) for run {RunId}.",
             request.NodeId, request.NodeType, request.NodeVisitCount, request.RunId);
 
+        if (request.ExternalEventPayloadJson is not null || request.Attempt > 1)
+        {
+            await RecordAsync(request.RunId, RecordedRunStatus.Running).ConfigureAwait(false);
+        }
+
         var executor = _executorRegistry.Resolve(request.NodeType);
         var result = await executor.ExecuteAsync(request, CancellationToken.None).ConfigureAwait(false);
 
+        if (result.Status == NodeExecutionStatus.AwaitingExternalEvent)
+        {
+            await RecordAsync(request.RunId, RecordedRunStatus.Paused).ConfigureAwait(false);
+        }
+        else if (result.Status != NodeExecutionStatus.Succeeded
+            && result.ErrorCategory != NodeErrorCategory.Validation
+            && request.Attempt < request.MaxAttempts)
+        {
+            await RecordAsync(request.RunId, RecordedRunStatus.Retrying).ConfigureAwait(false);
+        }
+
         _logger.LogInformation("Node {NodeId} finished with status {Status}.", request.NodeId, result.Status);
         return result;
+    }
+
+    /// <summary>Records a status, logging and swallowing a failure: a status write must never fail the node.</summary>
+    private async Task RecordAsync(Guid runId, RecordedRunStatus status)
+    {
+        try
+        {
+            await _statusRecorder.RecordAsync(runId.ToString(), status, null, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not record status {Status} for run {RunId}; the list may show a stale status until the next write.", status, runId);
+        }
     }
 }

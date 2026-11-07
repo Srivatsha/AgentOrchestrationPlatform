@@ -205,7 +205,9 @@ public sealed class DataFlowDtfTests : IClassFixture<DataFlowHostFixture>
             await queue.ExecuteNonQueryAsync();
         }
 
-        await _fx.Host.RunAsync(runId, ver, "{}", RunTimeout);
+        // A run from before final statuses were recorded (RunStatusAware false) isolates the first step.
+        await _fx.Host.StartAsync(runId, ver, "{}", runStatusAware: false);
+        await _fx.Host.WaitAsync(runId, RunTimeout);
 
         await using var read = connection.CreateCommand();
         read.CommandText = "SELECT Status FROM execution.RunHistory WHERE RunId = @R;";
