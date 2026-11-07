@@ -15,18 +15,20 @@ import { getSessionProfile } from '../api/sessionClient';
 import { useAuth } from '../auth/AuthContext';
 import { useTenantId } from '../auth/TenantContext';
 import { ProjectDropdown } from './ProjectDropdown';
-import {
-  IconApprovals,
-  IconChevronsLeft,
-  IconDashboard,
-  IconPersonas,
-  IconProjects,
-  IconSignOut,
-  IconStudio,
-} from './icons';
+import { NAV_GROUPS } from './navConfig';
+import { IconChevronsLeft, IconSignOut } from './icons';
 
 const SIDEBAR_COLLAPSED_KEY = 'console.sidebarCollapsed';
 
+/**
+ * Reads whether the viewer left the sidebar collapsed last time.
+ * @returns `true` only when the stored flag is exactly `'1'`; `false` when absent or storage is blocked.
+ * @remarks
+ * Steps:
+ * 1. Read `SIDEBAR_COLLAPSED_KEY` from `localStorage`.
+ * 2. Treat only `'1'` as collapsed.
+ * 3. If storage throws (private mode / blocked), fall back to expanded rather than failing the shell.
+ */
 function readPersistedCollapsed(): boolean {
   try {
     return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1';
@@ -112,6 +114,14 @@ export function AppShell() {
     };
   }, [session?.userId]);
 
+  /**
+   * Flips the sidebar between collapsed and expanded and remembers the choice.
+   * @remarks
+   * Steps:
+   * 1. Compute the opposite of the current state inside the state updater.
+   * 2. Persist it to `localStorage` as `'1'` / `'0'`; a storage failure is ignored (preference is best-effort).
+   * 3. Return the new state so the layout re-renders.
+   */
   function toggleCollapsed() {
     setCollapsed((prev) => {
       const next = !prev;
@@ -162,37 +172,14 @@ export function AppShell() {
           </div>
 
           <nav aria-label="Primary" className="flex flex-1 min-h-0 flex-col gap-1 overflow-y-auto px-2 py-2">
-            <NavGroup label="Overview" collapsed={collapsed}>
-              <NavItem to="/dashboard" label="Dashboard" icon={<IconDashboard size={18} />} collapsed={collapsed} />
-            </NavGroup>
-
-            {/*
-              Regrouped 2026-10-30 (flat project scoping): Assets/Queues/Runs are no longer their
-              own top-level nav items -- per the user's own request, each now lives as a horizontal
-              tab inside its owning Project (see ProjectsPage.tsx), so "Build"/"Automation"
-              would otherwise collapse to zero or one item each. What remains is flatter: Design
-              (author a workflow visually), Projects (the one place to reach a project's own
-              Workflows/Assets/Queues/Runs tabs), Maintain (HITL Approvals, deliberately still
-              cross-project - see ProjectContext.tsx's own header), Admin (platform-level setup).
-              The standalone /assets, /queues, /runs routes still exist and still work unfiltered
-              (AssetsPage/QueuesPage/RunListPage's own `projectId` prop defaults to null) - only
-              their sidebar entries moved, nothing was deleted.
-            */}
-            <NavGroup label="Design" collapsed={collapsed}>
-              <NavItem to="/workflow-studio" label="Workflow Studio" icon={<IconStudio size={18} />} collapsed={collapsed} />
-            </NavGroup>
-
-            <NavGroup label="Projects" collapsed={collapsed}>
-              <NavItem to="/projects" label="Projects" icon={<IconProjects size={18} />} collapsed={collapsed} />
-            </NavGroup>
-
-            <NavGroup label="Maintain" collapsed={collapsed}>
-              <NavItem to="/approvals" label="Approvals" icon={<IconApprovals size={18} />} collapsed={collapsed} />
-            </NavGroup>
-
-            <NavGroup label="Admin" collapsed={collapsed}>
-              <NavItem to="/personas" label="Personas" icon={<IconPersonas size={18} />} collapsed={collapsed} />
-            </NavGroup>
+            {/* The groups come from navConfig.tsx: one definition, so a new group is a data change. */}
+            {NAV_GROUPS.map((group) => (
+              <NavGroup key={group.key} label={group.label} collapsed={collapsed}>
+                {group.items.map((item) => (
+                  <NavItem key={item.to} to={item.to} label={item.label} icon={item.icon(18)} collapsed={collapsed} />
+                ))}
+              </NavGroup>
+            ))}
           </nav>
 
           <button

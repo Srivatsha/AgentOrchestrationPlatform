@@ -1,10 +1,10 @@
 /**
  * File: mapping.test.ts
  * Proves the wire-DTO -> view-model mapping, including the "unknown status is an error, not a
- * blank badge" guarantee `parseRunStatus` makes.
+ * blank badge" guarantee `parseRunStatus` makes, and the run-summary fields the Execution console shows.
  */
 import { describe, expect, it } from 'vitest';
-import { buildTimelineFromSummary, parseRunStatus, toRunSummary } from './mapping';
+import { parseRunStatus, toRunSummary } from './mapping';
 import { ApiError } from './errors';
 
 describe('parseRunStatus', () => {
@@ -33,30 +33,28 @@ describe('toRunSummary', () => {
   });
 });
 
-describe('buildTimelineFromSummary', () => {
-  it('ends in a "current" phase entry for a non-terminal run', () => {
-    const timeline = buildTimelineFromSummary({
+describe('toRunSummary - Execution fields', () => {
+  it('carries workflow name, version number, project, trigger and the cancellation fact', () => {
+    const summary = toRunSummary({
       runId: 'r1',
-      status: 'Paused',
+      status: 'Running',
       workflowVersionId: 'v1',
-      startedAt: new Date(),
+      startedAt: '2026-01-01T00:00:00Z',
       completedAt: null,
       outputPayloadJson: null,
+      workflowName: 'Claims intake',
+      workflowVersionNumber: 4,
+      projectName: 'Claims',
+      trigger: 'Manual',
+      cancellationRequested: true,
+      cancellationRequestedAt: '2026-01-01T00:01:00Z',
     });
-    expect(timeline.at(-1)?.phase).toBe('current');
-    expect(timeline.at(-1)?.label).toMatch(/awaiting approval/i);
+    expect(summary).toMatchObject({ workflowName: 'Claims intake', workflowVersionNumber: 4, projectName: 'Claims', trigger: 'Manual', cancellationRequested: true });
+    expect(summary.cancellationRequestedAt).toBeInstanceOf(Date);
   });
 
-  it('ends in a completed terminal entry for a finished run', () => {
-    const timeline = buildTimelineFromSummary({
-      runId: 'r1',
-      status: 'Completed',
-      workflowVersionId: 'v1',
-      startedAt: new Date(),
-      completedAt: new Date(),
-      outputPayloadJson: '{}',
-    });
-    expect(timeline.at(-1)?.phase).toBe('complete');
-    expect(timeline.at(-1)?.status).toBe('Completed');
+  it('defaults every optional field when the server omits it', () => {
+    const summary = toRunSummary({ runId: 'r1', status: 'Queued', workflowVersionId: 'v1', startedAt: null, completedAt: null, outputPayloadJson: null });
+    expect(summary).toMatchObject({ workflowName: null, workflowVersionNumber: null, trigger: null, cancellationRequested: false, workflowDeleted: false });
   });
 });

@@ -15,7 +15,7 @@ import { ApiError } from './errors';
 const client = new HttpWorkflowRunReadClient();
 
 describe('HttpWorkflowRunReadClient (real client, mocked network)', () => {
-  it('getRunDetail maps a real-shaped 200 response into a RunDetail with a synthesized timeline', async () => {
+  it('getRunDetail maps a real-shaped 200 response into a RunDetail', async () => {
     mockServer.use(
       http.get('/api/v1/runs/:runId', ({ params }) =>
         HttpResponse.json({
@@ -31,7 +31,7 @@ describe('HttpWorkflowRunReadClient (real client, mocked network)', () => {
 
     const detail = await client.getRunDetail('run-9');
     expect(detail.status).toBe('Completed');
-    expect(detail.timeline.at(-1)?.phase).toBe('complete');
+    expect(detail.completedAt).toBeInstanceOf(Date);
     expect(detail.outputPayloadJson).toBe('{"ok":true}');
   });
 
@@ -70,5 +70,21 @@ describe('HttpWorkflowRunReadClient (real client, mocked network)', () => {
     const page = await client.listRuns(null, 10);
     expect(page.nextCursor).toBe('cursor-2');
     expect(page.items[0].startedAt).toBeInstanceOf(Date);
+  });
+
+  it('listRuns sends every filter and the cursor to the server, and omits the ones not set', async () => {
+    let seen: URL | null = null;
+    mockServer.use(
+      http.get('/api/v1/runs', ({ request }) => {
+        seen = new URL(request.url);
+        return HttpResponse.json({ items: [], nextCursor: null });
+      }),
+    );
+
+    await client.listRuns('c1', 25, { projectId: 'p1', status: 'Failed', workflowId: 'w1', from: '2026-01-01', to: '2026-01-31' });
+    expect(Object.fromEntries(seen!.searchParams)).toEqual({ cursor: 'c1', pageSize: '25', projectId: 'p1', status: 'Failed', workflowId: 'w1', from: '2026-01-01', to: '2026-01-31' });
+
+    await client.listRuns(null, 25, { projectId: null, status: null });
+    expect(Object.fromEntries(seen!.searchParams)).toEqual({ pageSize: '25' });
   });
 });

@@ -19,9 +19,11 @@
  * same Dialog shape as "New project" (below), pre-filled with the selected project's current
  * name/description, calling the new `IProjectClient.updateProject` - there was previously no way
  * at all to fix a typo in a project's name without archiving and re-creating it.
+ *
+ * The active tab is held in the URL (`?tab=`), so Back from a run opened in the Runs tab returns there.
  */
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useProjects } from '../hooks/useProjects';
 import { useProjectMetrics } from '../hooks/useProjectMetrics';
 import { useClients } from '../clients/ClientProvider';
@@ -44,6 +46,16 @@ const TABS: ReadonlyArray<{ key: TabKey; label: string }> = [
   { key: 'runs', label: 'Runs' },
 ];
 
+/**
+ * The Projects page: project list/selection, project header actions and the per-project tabs
+ * (Workflows, Assets, Queues, Runs).
+ * @remarks
+ * Steps:
+ * 1. Load projects and the selected project's metrics.
+ * 2. Select the route's project, else default to the first active one.
+ * 3. Keep the active tab in the URL so Back from a run returns to the right tab.
+ * 4. Offer create, edit and archive through the handlers below.
+ */
 export function ProjectsPage() {
   const { projectId: routeProjectId } = useParams<{ projectId?: string }>();
   const navigate = useNavigate();
@@ -58,7 +70,13 @@ export function ProjectsPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [archiving, setArchiving] = useState(false);
-  const [activeTab, setActiveTab] = useState<TabKey>('workflows');
+  // The active tab is held in the URL (`?tab=runs`), not component state, so Back from a run
+  // returns to this project's Runs tab (with its filters) rather than resetting to Workflows.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const activeTab: TabKey = TABS.some((t) => t.key === tabParam) ? (tabParam as TabKey) : 'workflows';
+  /** Switches tab by rewriting the URL, dropping the previous tab's own parameters (e.g. run filters). */
+  const setActiveTab = (tab: TabKey, replace = false) => setSearchParams(tab === 'workflows' ? {} : { tab }, { replace });
 
   const [showEdit, setShowEdit] = useState(false);
   const [editName, setEditName] = useState('');
@@ -81,6 +99,15 @@ export function ProjectsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [routeProjectId, active.length]);
 
+  /**
+   * Creates a project from the create form and opens it.
+   * @remarks
+   * Steps:
+   * 1. Clear the previous error and mark submitting.
+   * 2. Call `createProject` with the trimmed name and description (null when blank).
+   * 3. On success close and reset the form, refresh the list, select the new project, reset to the Workflows tab and navigate to it.
+   * 4. On failure show the API's message (or a generic one); always clear submitting.
+   */
   async function handleCreate() {
     setFormError(null);
     setSubmitting(true);
@@ -91,7 +118,7 @@ export function ProjectsPage() {
       setDescription('');
       refresh();
       setSelectedProjectId(projectId);
-      setActiveTab('workflows');
+      setActiveTab('workflows', true);
       navigate(`/projects/${projectId}`, { replace: true });
     } catch (e) {
       setFormError(e instanceof ApiError ? e.message : 'Failed to create project.');
@@ -109,6 +136,15 @@ export function ProjectsPage() {
     setShowEdit(true);
   }
 
+  /**
+   * Saves the Edit dialog's name/description for the selected project.
+   * @remarks
+   * Steps:
+   * 1. Do nothing when no project is selected; clear the previous error and mark submitting.
+   * 2. Call `updateProject` with trimmed values (description null when blank).
+   * 3. On success close the dialog and refresh the list.
+   * 4. On failure show a duplicate-name message for 409, else the API message or a generic one; always clear submitting.
+   */
   async function handleEditSave() {
     if (!selectedProject) return;
     setEditFormError(null);
@@ -128,6 +164,16 @@ export function ProjectsPage() {
     }
   }
 
+  /**
+   * Archives a project.
+   * @param projectId The project to archive.
+   * @remarks
+   * Steps:
+   * 1. Mark archiving.
+   * 2. Call `archiveProject`.
+   * 3. If it was the selected project, clear the selection; refresh the list.
+   * 4. Always clear archiving (errors propagate to the caller).
+   */
   async function handleArchive(projectId: string) {
     setArchiving(true);
     try {

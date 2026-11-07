@@ -1,65 +1,114 @@
 /**
  * File: useWorkflowRuns.ts
- * One hook, one concern (SRP): fetches a page of run summaries. Does not own auth-token refresh
- * or approval-resolution logic -- those are `useAuth`/`useResolveApproval`'s jobs.
+ * One hook, one concern (SRP): fetches pages of run summaries for one filter. Filtering and paging
+ * are both server-side: a changed filter starts again from the first page, and "load more" asks the
+ * server for the next page by its `nextCursor`. Nothing is merged across projects on the client.
+ * Does not own auth-token refresh or approval-resolution logic -- those are `useAuth`/`useResolveApproval`'s jobs.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useClients } from '../clients/ClientProvider';
 import { ApiError } from '../api/errors';
-import type { RunSummary } from '../api/types';
+import type { RunListFilter, RunSummary } from '../api/types';
 
 /** The state `useWorkflowRuns` exposes to a run-list view. */
 export interface UseWorkflowRunsResult {
   runs: RunSummary[];
+  /** True while the first page of the current filter is loading. */
   isLoading: boolean;
+  /** True while a following page is loading. */
+  isLoadingMore: boolean;
   error: ApiError | null;
+  /** Whether the server has another page after the ones loaded. */
+  hasMore: boolean;
+  /** Appends the next page (no-op when there is none or one is already loading). */
+  loadMore(): void;
+  /** Reloads from the first page with the same filter. */
   refresh(): void;
 }
 
+/** Turns anything thrown into the `ApiError` a view renders. */
+function toApiError(err: unknown, fallback: string): ApiError {
+  return err instanceof ApiError ? err : new ApiError(fallback, null, 'unknown');
+}
+
 /**
- * Loads the first page of runs for the current tenant (tenant scoping happens server-side; this
- * hook never attaches a tenant id itself).
+ * Loads run summaries page by page for `filter`.
  * @param pageSize How many runs to request per page.
- * @param projectId Added 2026-10-30 (flat project scoping): when given, narrows the list to runs
- * of workflows belonging to this project.
- * @returns The current page's runs, loading/error state, and a manual refresh trigger.
+ * @param filter Server-side filters; a new filter value (compared by content) restarts from page one.
+ * @param enabled When false nothing is requested (e.g. the filter is invalid) and the list is empty.
+ * @returns The runs loaded so far, loading/error state, and `loadMore`/`refresh` triggers.
+ * @remarks
+ * Steps:
+ * 1. On mount, a filter change, or `refresh`, request page one (no cursor) and replace the list.
+ * 2. `loadMore` requests the page after `nextCursor` with the SAME filter and appends it.
+ * 3. A reply that arrives after the filter changed is discarded.
  */
-export function useWorkflowRuns(pageSize = 50, projectId?: string | null): UseWorkflowRunsResult {
+export function useWorkflowRuns(pageSize = 50, filter: RunListFilter = {}, enabled = true): UseWorkflowRunsResult {
   const { workflowRunReadClient } = useClients();
   const [runs, setRuns] = useState<RunSummary[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
+  // Compare the filter by content so a fresh-but-equal object does not refetch.
+  const filterKey = JSON.stringify([filter.projectId ?? null, filter.status ?? null, filter.workflowId ?? null, filter.from ?? null, filter.to ?? null]);
+  const filterRef = useRef(filter);
+  filterRef.current = filter;
+  const generationRef = useRef(0);
 
   useEffect(() => {
-    let cancelled = false;
+    const generation = ++generationRef.current;
+    if (!enabled) {
+      setRuns([]);
+      setNextCursor(null);
+      setError(null);
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
+    setIsLoadingMore(false);
     setError(null);
 
     workflowRunReadClient
-      .listRuns(null, pageSize, projectId)
+      .listRuns(null, pageSize, filterRef.current)
       .then((page) => {
-        if (!cancelled) {
-          setRuns(page.items);
-        }
+        if (generation !== generationRef.current) return;
+        setRuns(page.items);
+        setNextCursor(page.nextCursor);
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
-          setError(err instanceof ApiError ? err : new ApiError('Failed to load runs.', null, 'unknown'));
-        }
+        if (generation !== generationRef.current) return;
+        setRuns([]);
+        setNextCursor(null);
+        setError(toApiError(err, 'Failed to load runs.'));
       })
       .finally(() => {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
+        if (generation === generationRef.current) setIsLoading(false);
       });
+  }, [workflowRunReadClient, pageSize, filterKey, refreshToken, enabled]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [workflowRunReadClient, pageSize, projectId, refreshToken]);
+  const loadMore = useCallback(() => {
+    if (!nextCursor || isLoadingMore || isLoading) return;
+    const generation = generationRef.current;
+    setIsLoadingMore(true);
+    workflowRunReadClient
+      .listRuns(nextCursor, pageSize, filterRef.current)
+      .then((page) => {
+        if (generation !== generationRef.current) return;
+        setRuns((prev) => [...prev, ...page.items]);
+        setNextCursor(page.nextCursor);
+      })
+      .catch((err: unknown) => {
+        if (generation !== generationRef.current) return;
+        setError(toApiError(err, 'Failed to load more runs.'));
+      })
+      .finally(() => {
+        if (generation === generationRef.current) setIsLoadingMore(false);
+      });
+  }, [workflowRunReadClient, pageSize, nextCursor, isLoadingMore, isLoading]);
 
   const refresh = useCallback(() => setRefreshToken((t) => t + 1), []);
 
-  return { runs, isLoading, error, refresh };
+  return { runs, isLoading, isLoadingMore, error, hasMore: nextCursor !== null, loadMore, refresh };
 }

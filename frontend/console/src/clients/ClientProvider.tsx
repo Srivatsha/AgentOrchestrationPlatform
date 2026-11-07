@@ -15,6 +15,9 @@ import { HttpProjectClient } from '../api/HttpProjectClient';
 import { HttpQueueClient } from '../api/HttpQueueClient';
 import { HttpAssetClient } from '../api/HttpAssetClient';
 import { HttpPersonaClient } from '../api/HttpPersonaClient';
+import { HttpRunsClient, type IRunTimelineReadClient, type IWorkflowRunControlClient } from '../studio/api/runsClient';
+import { HttpWorkflowDefinitionClient, type IWorkflowDefinitionClient } from '../studio/api/workflowDefinitionClient';
+import { HttpVersionsClient, type IVersionsClient } from '../studio/api/versionsClient';
 import type { IApprovalClient } from '../api/IApprovalClient';
 import type { IWorkflowRunReadClient } from '../api/IWorkflowRunReadClient';
 import type { IDashboardClient } from '../api/IDashboardClient';
@@ -32,12 +35,22 @@ export interface Clients {
   queueClient: IQueueClient;
   assetClient: IAssetClient;
   personaClient: IPersonaClient;
+  /** Write operations on runs (start, cancel, run again). Only the views that act on runs read this one (ISP). */
+  runControlClient: IWorkflowRunControlClient;
+  /** A run's per-node timeline: Studio's shared timeline read. */
+  runTimelineClient: IRunTimelineReadClient;
+  /** Workflow definitions, for the run filters and the Start-a-run picker (Studio's client). */
+  workflowDefinitionClient: IWorkflowDefinitionClient;
+  /** Which version is promoted, for the Start-a-run dialog (Studio's client). */
+  versionsClient: IVersionsClient;
 }
 
 const ClientContext = createContext<Clients | null>(null);
 
 /** Builds the default, real-HTTP-backed client set. */
 function defaultClients(): Clients {
+  // One HttpRunsClient serves both run interfaces: Studio's client is the only runs client.
+  const runsClient = new HttpRunsClient();
   return {
     workflowRunReadClient: new HttpWorkflowRunReadClient(),
     approvalClient: new HttpApprovalClient(),
@@ -46,6 +59,10 @@ function defaultClients(): Clients {
     queueClient: new HttpQueueClient(),
     assetClient: new HttpAssetClient(),
     personaClient: new HttpPersonaClient(),
+    runControlClient: runsClient,
+    runTimelineClient: runsClient,
+    workflowDefinitionClient: new HttpWorkflowDefinitionClient(),
+    versionsClient: new HttpVersionsClient(),
   };
 }
 

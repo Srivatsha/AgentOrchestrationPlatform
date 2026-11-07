@@ -30,9 +30,11 @@ export type ApprovalTaskStatus = 'Pending' | 'Resolved';
 export type ApprovalDecision = 'approved' | 'rejected';
 
 /**
- * Wire shape for `GET /api/v1/runs/{runId}`, matching the real gateway's
- * `RunSummaryHttpResponse` record field-for-field (see
- * `src/AgentPlatform.WebApiGateway.Api/Contracts/RunContracts.cs`).
+ * Wire shape for `GET /api/v1/runs/{runId}` and one item of `GET /api/v1/runs`, matching the real
+ * gateway's `RunSummaryHttpResponse` record field-for-field (see
+ * `src/AgentPlatform.WebApiGateway.Api/Contracts/RunContracts.cs`). Every field after
+ * `outputPayloadJson` is optional on the wire (a run whose workflow was removed, or an older
+ * gateway, may omit it), so the mapper supplies a null/false default.
  */
 export interface RunSummaryHttpResponse {
   runId: string;
@@ -41,6 +43,17 @@ export interface RunSummaryHttpResponse {
   startedAt: string | null;
   completedAt: string | null;
   outputPayloadJson: string | null;
+  workflowId?: string | null;
+  workflowName?: string | null;
+  workflowVersionNumber?: number | null;
+  projectId?: string | null;
+  projectName?: string | null;
+  trigger?: string | null;
+  rerunOfRunId?: string | null;
+  cancellationRequested?: boolean;
+  cancellationRequestedAt?: string | null;
+  inputPayloadJson?: string | null;
+  workflowDeleted?: boolean;
 }
 
 /** The UI's run summary view model: wire strings parsed into `Date`s and a typed status. */
@@ -51,6 +64,33 @@ export interface RunSummary {
   startedAt: Date | null;
   completedAt: Date | null;
   outputPayloadJson: string | null;
+  workflowId: string | null;
+  workflowName: string | null;
+  workflowVersionNumber: number | null;
+  projectId: string | null;
+  projectName: string | null;
+  /** How the run began (e.g. "Manual", "Schedule"), as the Gateway recorded it. */
+  trigger: string | null;
+  /** The run this one re-ran, when it was started with "Run again". */
+  rerunOfRunId: string | null;
+  /** A cancel was asked for and the run has not ended yet. A fact about the run, never a status. */
+  cancellationRequested: boolean;
+  cancellationRequestedAt: Date | null;
+  inputPayloadJson: string | null;
+  workflowDeleted: boolean;
+}
+
+/**
+ * Server-side filters for the run list. Every field is optional; an absent field means "no
+ * filter" (so no `projectId` is the explicit "All projects"). `from`/`to` are `YYYY-MM-DD` or ISO
+ * instants, passed through to the Gateway untouched.
+ */
+export interface RunListFilter {
+  projectId?: string | null;
+  status?: RunStatus | null;
+  workflowId?: string | null;
+  from?: string | null;
+  to?: string | null;
 }
 
 /** A cursor-paged page of run summaries, as returned by `listRuns`. */
@@ -60,26 +100,11 @@ export interface RunSummaryPage {
 }
 
 /**
- * One entry in a run's execution timeline. Today this is synthesized from the fields
- * `RunSummaryHttpResponse` actually carries (started/current-status/completed) because the real
- * gateway does not yet expose per-node DTF history -- see `getRunDetail`'s own doc comment.
- * Once `build-agent-runner-executor` exposes that history, this shape is where each real
- * node-execution event will slot in without changing any component that renders it.
+ * Full detail for one run. The per-node timeline is NOT part of this: it comes from
+ * Studio's shared `RunTimelineDto` (`GET /api/v1/runs/{id}/timeline`), so Console has one
+ * timeline model, not two.
  */
-export interface RunTimelineEntry {
-  id: string;
-  label: string;
-  timestamp: Date | null;
-  status: RunStatus;
-  /** Whether this point in the timeline has definitely happened, is happening now, or is a
-   * projected future step the UI has not confirmed yet. */
-  phase: 'complete' | 'current' | 'pending';
-}
-
-/** Full detail for one run: the summary plus its (currently summary-derived) timeline. */
-export interface RunDetail extends RunSummary {
-  timeline: RunTimelineEntry[];
-}
+export type RunDetail = RunSummary;
 
 /**
  * A pending (or just-resolved) human-in-the-loop approval task, as surfaced in the task inbox.

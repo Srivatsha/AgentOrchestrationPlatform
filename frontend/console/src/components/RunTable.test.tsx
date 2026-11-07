@@ -1,35 +1,69 @@
 /**
  * File: RunTable.test.tsx
- * Proves the run table renders a scannable row per run, each one a real keyboard-reachable link
- * to the run's detail route -- not a `div onClick`.
+ * Proves the run table leads with what a person recognises (workflow name, version, project,
+ * trigger, status) and keeps the GUID secondary, that each row is a real keyboard-reachable link to
+ * the run's detail route (carrying where Back should return to), and that a requested cancel shows as
+ * a fact next to the real status, never as a status of its own.
  */
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { RunTable } from './RunTable';
-import type { RunSummary } from '../api/types';
-
-const sampleRuns: RunSummary[] = [
-  {
-    runId: '0f420654-ddab-4ae9-b7af-233099a94048',
-    status: 'Running',
-    workflowVersionId: 'wf-1',
-    startedAt: new Date('2026-01-01T00:00:00Z'),
-    completedAt: null,
-    outputPayloadJson: null,
-  },
-];
+import { makeRun } from '../test/runFixtures';
 
 describe('RunTable', () => {
-  it('renders one row per run with a link to its detail page', () => {
+  it('renders workflow name, version, project, trigger and status, with the run id secondary', () => {
+    const run = makeRun();
     render(
       <MemoryRouter>
-        <RunTable runs={sampleRuns} />
+        <RunTable runs={[run]} />
       </MemoryRouter>,
     );
-    const link = screen.getByRole('link', { name: sampleRuns[0].runId });
-    expect(link).toHaveAttribute('href', `/runs/${sampleRuns[0].runId}`);
+    const link = screen.getByRole('link', { name: 'Claims intake' });
+    expect(link).toHaveAttribute('href', `/runs/${run.runId}`);
+    expect(screen.getByText('v3')).toBeInTheDocument();
+    expect(screen.getByText('Claims')).toBeInTheDocument();
+    expect(screen.getByText('Manual')).toBeInTheDocument();
     expect(screen.getByText('Running')).toBeInTheDocument();
+    // The GUID is present but is not the link text.
+    expect(screen.getByText(run.runId)).toBeInTheDocument();
+  });
+
+  it('hides the Project column when the list is already scoped to one project', () => {
+    render(
+      <MemoryRouter>
+        <RunTable runs={[makeRun()]} hideProject />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole('columnheader', { name: 'Project' })).toBeNull();
+  });
+
+  it('shows "Cancellation requested" as a fact on a live run and never a "Cancelling" status', () => {
+    render(
+      <MemoryRouter>
+        <RunTable runs={[makeRun({ cancellationRequested: true })]} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('Cancellation requested')).toBeInTheDocument();
+    expect(screen.queryByText(/cancelling/i)).toBeNull();
+  });
+
+  it('does not show the cancellation fact once the run is final', () => {
+    render(
+      <MemoryRouter>
+        <RunTable runs={[makeRun({ status: 'Cancelled', cancellationRequested: true, completedAt: new Date() })]} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByText('Cancellation requested')).toBeNull();
+  });
+
+  it('names a run whose workflow was deleted instead of leaving a blank', () => {
+    render(
+      <MemoryRouter>
+        <RunTable runs={[makeRun({ workflowName: null, workflowDeleted: true })]} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: 'Deleted workflow' })).toBeInTheDocument();
   });
 
   it('renders an empty state when there are no runs', () => {

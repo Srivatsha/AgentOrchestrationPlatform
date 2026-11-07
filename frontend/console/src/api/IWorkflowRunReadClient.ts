@@ -6,7 +6,7 @@
  * one interface per file, so a component that only needs read access never pulls in publish/
  * promote types it has no business importing (ISP).
  */
-import type { RunDetail, RunSummaryPage } from './types';
+import type { RunDetail, RunListFilter, RunSummaryPage } from './types';
 
 /**
  * Narrow read-only contract for workflow run data. Consumed by dashboard and history views.
@@ -19,8 +19,9 @@ export interface IWorkflowRunReadClient {
    * @param cursor Opaque pagination cursor from a previous page's `nextCursor`, or `null` for
    * the first page.
    * @param pageSize How many runs to return in this page.
-   * @param projectId Added 2026-10-30 (flat project scoping): when given, narrows the list to
-   * runs of workflows belonging to this project; when omitted/null, unfiltered.
+   * @param filter Server-side filters (project, status, workflow, from/to dates). Replaced the
+   * bare `projectId` argument (flat project scoping, 2026-10-30) when the Execution console added
+   * the other filters; an absent field means no filter, so no `projectId` is "All projects".
    * @returns The requested page of run summaries.
    * @remarks
    * Steps:
@@ -32,11 +33,11 @@ export interface IWorkflowRunReadClient {
    *    validated against the closed `RunStatus` union).
    * 5. Return the page; throw `ApiError` on a non-2xx response.
    */
-  listRuns(cursor: string | null, pageSize: number, projectId?: string | null): Promise<RunSummaryPage>;
+  listRuns(cursor: string | null, pageSize: number, filter?: RunListFilter): Promise<RunSummaryPage>;
 
   /**
-   * Fetches full detail -- including the (currently summary-derived) execution timeline -- for
-   * one run.
+   * Fetches one run's summary (workflow, version, project, trigger, input, output, cancellation
+   * fact). The per-node timeline is read through the shared timeline client, not here.
    * @param runId The run to fetch.
    * @returns The run's detail view model.
    */
