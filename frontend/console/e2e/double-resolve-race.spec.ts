@@ -1,115 +1,61 @@
 /**
  * File: double-resolve-race.spec.ts
- * This chunk's one required E2E scenario: two browser tabs racing to resolve the same approval
- * task. Every network call this test depends on is intercepted at the Playwright level (service
- * workers are blocked for this test's contexts so MSW cannot also claim a route), not because
- * this chunk doesn't trust its own `HttpApprovalClient`, but because the real gateway's
- * `POST /api/v1/approvals/{taskId}/resolve` is wired to `UnavailableApprovalTaskService` today
- * and always returns 503 (a known, logged gap -- see `.claude/build-status.md`'s
- * `build-console-ui` row and its 2026-10-01 Escalation log entry) -- it can
- * never itself produce the 409 this race depends on. This test fakes exactly that one server
- * behavior (first resolve -> 204, second resolve for the same task -> 409) and then proves the
- * REAL app code -- `HttpApprovalClient`, `useResolveApproval`, `ApprovalResolveDialog` -- reacts
- * to it correctly end to end in two real, independent browser tabs.
+ * The approval inbox's race test against the REAL stack (no mocked network): a real run pauses on a
+ * real approval task, and two independent browser sessions (the dev Admin and a second user holding
+ * the Approver role) open the same task, then both submit. Exactly one decision is recorded; the other
+ * session is told "already resolved by someone else" (never a generic failure), and the Resolved view
+ * lists the task exactly once with the winner's decision.
+ *
+ * Needs the real stack and the approval workflow described in `approvalStack.ts`; otherwise skipped
+ * (never faked).
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect } from '@playwright/test';
+import { APPROVER_USER_ID, SKIP_REASON, STACK_READY, pendingRowFor, signIn, startPausedRun } from './approvalStack';
 
-const TASK_ID = 'race-task-1';
+test.skip(!STACK_READY, SKIP_REASON);
 
-/** A minimal, unsigned-but-well-formed JWT the client's `decodeJwtPayload` can read. Never
- * verified client-side (see `src/auth/jwt.ts`'s own header) -- only its claims shape matters. */
-function fakeJwt(role: string): string {
-  const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
-  const payload = Buffer.from(
-    JSON.stringify({
-      sub: 'e2e-approver',
-      tenant_id: '11111111-1111-1111-1111-111111111111',
-      role,
-      exp: Math.floor(Date.now() / 1000) + 3600,
-    }),
-  ).toString('base64url');
-  return `${header}.${payload}.`;
-}
+test('two sessions racing to resolve the same real approval: exactly one wins, the other sees "already handled"', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const a = await signIn(browser, 'Admin');
+  const runId = await startPausedRun(a.page);
+  const b = await signIn(browser, 'Approver', APPROVER_USER_ID);
 
-/** Wires one page's network to a shared, module-level resolution state so two independent pages
- * can race against the SAME fake backend. */
-async function mockBackendFor(page: Page, resolvedTaskIds: Set<string>) {
-  await page.route('**/api/v1/dev-auth/token', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ accessToken: fakeJwt('Approver'), expiresAtUtc: new Date(Date.now() + 3600_000).toISOString() }),
-    });
-  });
+  // Both sessions open the SAME pending task before either decides: the actual race.
+  const rowA = await pendingRowFor(a.page, runId);
+  const rowB = await pendingRowFor(b.page, runId);
+  await rowA.getByRole('button', { name: /^Review approval/ }).click();
+  await rowB.getByRole('button', { name: /^Review approval/ }).click();
+  const dialogA = a.page.getByRole('dialog');
+  const dialogB = b.page.getByRole('dialog');
+  await expect(dialogA).toBeVisible();
+  await expect(dialogB).toBeVisible();
 
-  await page.route(/\/api\/v1\/approvals(\?.*)?$/, async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify([
-        {
-          taskId: TASK_ID,
-          runId: 'run-race-1',
-          assignee: 'e2e-approver',
-          reason: 'Race-condition fixture task',
-          createdAt: new Date().toISOString(),
-          slaDueAt: new Date(Date.now() + 3600_000).toISOString(),
-          status: 'Pending',
-        },
-      ]),
-    });
-  });
+  // Fire both submits together.
+  await Promise.all([
+    dialogA.getByRole('button', { name: 'Submit decision' }).click(),
+    dialogB.getByRole('button', { name: 'Submit decision' }).click(),
+  ]);
 
-  await page.route(/\/api\/v1\/approvals\/[^/]+\/resolve$/, async (route) => {
-    if (resolvedTaskIds.has(TASK_ID)) {
-      await route.fulfill({
-        status: 409,
-        contentType: 'application/json',
-        body: JSON.stringify({ title: 'Approval task has already been resolved.' }),
-      });
-      return;
-    }
-    resolvedTaskIds.add(TASK_ID);
-    await route.fulfill({ status: 204, body: '' });
-  });
-}
+  const recorded = (d: typeof dialogA) => d.getByText('Decision recorded.');
+  const handled = (d: typeof dialogA) => d.getByText('This task was already resolved by someone else.');
+  // Wait until each session shows an outcome, then require exactly one of each.
+  await expect(recorded(dialogA).or(handled(dialogA))).toBeVisible({ timeout: 30_000 });
+  await expect(recorded(dialogB).or(handled(dialogB))).toBeVisible({ timeout: 30_000 });
+  const winners = (await recorded(dialogA).count()) + (await recorded(dialogB).count());
+  const losers = (await handled(dialogA).count()) + (await handled(dialogB).count());
+  expect(winners).toBe(1);
+  expect(losers).toBe(1);
+  // Never a generic failure on either side.
+  await expect(a.page.getByText(/^Failed to resolve/i)).toHaveCount(0);
+  await expect(b.page.getByText(/^Failed to resolve/i)).toHaveCount(0);
 
-test('two tabs racing to resolve the same approval task: the second is told "already handled", never a generic error', async ({
-  browser,
-}) => {
-  const resolvedTaskIds = new Set<string>();
+  // The history lists the task exactly once, decided by one person.
+  await a.page.getByRole('button', { name: 'Close' }).click();
+  await a.page.getByRole('tab', { name: 'Resolved' }).click();
+  const resolvedRows = a.page.locator('tr', { has: a.page.locator(`a[aria-label="Open run ${runId}"]`) });
+  await expect(resolvedRows).toHaveCount(1, { timeout: 30_000 });
+  await expect(resolvedRows.first()).toContainText('Approved');
 
-  const contextA = await browser.newContext({ serviceWorkers: 'block' });
-  const contextB = await browser.newContext({ serviceWorkers: 'block' });
-  const pageA = await contextA.newPage();
-  const pageB = await contextB.newPage();
-
-  await mockBackendFor(pageA, resolvedTaskIds);
-  await mockBackendFor(pageB, resolvedTaskIds);
-
-  for (const page of [pageA, pageB]) {
-    await page.goto('/login');
-    await page.selectOption('#role', 'Approver');
-    await page.click('button[type=submit]');
-    await page.waitForURL('**/runs');
-    await page.click('nav a[href="/approvals"]');
-    await page.waitForSelector('text=Race-condition fixture task');
-  }
-
-  // Both tabs open the resolve dialog for the SAME task before either submits -- this is the
-  // actual race: both users looked at a still-pending task at the same time.
-  await pageA.click('button[aria-label^="Resolve approval"]');
-  await pageB.click('button[aria-label^="Resolve approval"]');
-
-  await pageA.click('button:has-text("Submit decision")');
-  await expect(pageA.getByText('Decision recorded.')).toBeVisible();
-
-  await pageB.click('button:has-text("Submit decision")');
-  await expect(pageB.getByText('This task was already resolved by someone else.')).toBeVisible();
-
-  // The second tab must never show a generic failure for this expected race.
-  await expect(pageB.getByText(/^Failed to resolve/i)).toHaveCount(0);
-
-  await contextA.close();
-  await contextB.close();
+  await a.context.close();
+  await b.context.close();
 });
