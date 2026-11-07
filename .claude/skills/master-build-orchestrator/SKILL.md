@@ -13,6 +13,7 @@ You are coordinating the build of the platform described in `planning/*`. Your j
 - `planning/platform-flow-atlas.html` — architecture, sample workflow, run-state machine, persona flow
 - `planning/component-technical-specification.md` — interfaces, SOLID rationale, per-component checklist (§1–§14 original scope; §§15–19 added 2026-10-02 for the orchestrator-console expansion — see Tier 4/4.5/5 below)
 - `planning/data-model-specification.md` / `.html` — normalized schema, ER diagrams, data dictionary
+- `CLAUDE.md`, `docs/platform-status.md`, `docs/implementation-log.md`, `docs/local-development.md` — what is actually implemented, how to run it, and the isolation recipe. Read these before exploring code (added 2026-11-07)
 
 ## Why tiers, not one big parallel fan-out
 
@@ -44,6 +45,38 @@ Fourteen components built fully in parallel with no shared foundation guarantees
 | 4 | `build-identity-access-service` | Tier 1 (`multitenancy-library` owns `tenancy.Roles`, which this extends) | other Tier 4 |
 | 4.5 | `build-platform-dashboard` | all of Tier 4, plus `build-web-api-gateway`, `build-observability-library`, `build-agent-runtime` (Tier 1/2, already `Approved`) | none — reads across every Tier 4 schema, same integration-seam reasoning as Tier 2.5 |
 | 5 | `build-console-orchestrator-modules` | Tier 4, `build-platform-dashboard`, `build-console-ui` (Tier 3, already `Approved` — this chunk extends the same app) | none |
+| 5.5 | `build-run-operations` | `build-web-api-gateway`, `build-approvals-hitl`, `build-agent-runner-executor`, `build-console-ui` | none — touches the Gateway, Approvals, and Runner together |
+| 6 | `build-run-status-sync` | `build-run-operations` | see the chunk |
+| 6 | `build-execution-console` | `build-run-operations`, `build-run-status-sync`, `build-console-ui` | see the chunk |
+| 6 | `build-approval-inbox-ui` | `build-run-operations`, `build-console-ui` | see the chunk |
+| 6.5 | `build-release-console` | `build-execution-console`, `build-workflow-registry`, `build-agent-studio-ui`, `build-console-ui` | see the chunk |
+| 7 | `build-identity-provider` | `build-permission-enforcement`, `build-multitenancy-library`, `build-identity-access-service`, `build-devops-infrastructure` | none — changes how every authenticated request resolves |
+| 7 | `build-permission-enforcement` | `build-run-operations`, `build-identity-access-service`, `build-web-api-gateway`, `build-workflow-registry` | see the chunk |
+| 7 | `build-console-sign-in` | `build-identity-provider`, `build-console-ui` | see the chunk |
+| 8 | `build-spec-reconciliation` | `build-data-model-migrations` | see the chunk |
+| 8 | `build-console-module-fixes` | `build-spec-reconciliation`, `build-console-ui` | see the chunk |
+| 8 | `build-tenant-guards` | `build-projects-service`, `build-queues-service`, `build-assets-service` | see the chunk |
+| 8 | `build-queue-operations` | `build-spec-reconciliation`, `build-console-module-fixes`, `build-queues-service` | see the chunk |
+| 8 | `build-project-scoping` | `build-spec-reconciliation`, `build-console-module-fixes`, `build-execution-console` | see the chunk |
+| 8 | `build-console-module-tests` | `build-console-module-fixes`, `build-queue-operations`, `build-project-scoping` | see the chunk |
+| 9 | `build-admin-users` | `build-permission-enforcement`, `build-identity-access-service`, `build-projects-service` | see the chunk |
+| 9 | `build-audit-viewer` | `build-permission-enforcement`, `build-credential-broker`, `build-agent-runtime` | see the chunk |
+| 9 | `build-tenant-settings` | `build-permission-enforcement`, `build-llm-gateway`, `build-workflow-registry` | see the chunk |
+| 9 | `build-approval-routing` | `build-approval-inbox-ui` | see the chunk |
+| 9 | `build-promotion-review` | `build-permission-enforcement`, `build-workflow-registry` | see the chunk |
+| 10 | `build-agent-catalog` | `build-permission-enforcement`, `build-workflow-registry`, `build-agent-toolkit` | see the chunk |
+| 10 | `build-agent-invoke` | `build-agent-catalog`, `build-agent-harness`, `build-llm-gateway`, `build-agent-toolkit`, `build-credential-broker`, `build-agent-runner-executor` | see the chunk |
+| 10 | `build-library-console` | `build-agent-catalog`, `build-agent-invoke`, `build-console-ui`, `build-agent-studio-ui` | see the chunk |
+| 11 | `build-operations-console` | `build-run-status-sync`, `build-execution-console`, `build-permission-enforcement`, `build-observability-library` | see the chunk |
+| 11 | `build-reporting` | `build-platform-dashboard`, `build-run-status-sync`, `build-permission-enforcement` | see the chunk |
+| 11 | `build-workflow-insights` | `build-execution-console`, `build-agent-studio-ui` | see the chunk |
+| 11 | `build-queue-consumer` | `build-queue-operations`, `build-agent-runner-executor`, `build-workflow-registry` | see the chunk |
+| 11 | `build-notifications` | `build-approval-inbox-ui`, `build-execution-console` | see the chunk |
+| 12 | `build-connector-expansion` | `build-agent-toolkit`, `build-agent-runtime`, `build-credential-broker` | needs an owner decision first |
+| 12 | `build-knowledge-store` | `build-agent-invoke` | needs an owner decision first |
+| 12 | `build-deployment-target` | `build-devops-infrastructure` | needs an owner decision first |
+
+**Added 2026-11-05.** Tiers 5.5 to 12 are the gap closure program; see `component-technical-specification.md` §23 and the order in `.claude/build-status.md`.
 
 **Added 2026-10-02.** Net-new scope (orchestrator-console parity: Projects, Queues, Assets,
 Personas/RBAC, a landing Dashboard — see `component-technical-specification.md` §§15–19), not a
@@ -61,6 +94,11 @@ correction to anything already built. No Tier 0–3 chunk's verdict is reopened 
 On spawning: add a `chunks[].assignedAgent` pointer and an `agents[]` entry (`name`, `type`, `chunk`, `presence: "Online"`, `status: "In Progress"`, `startedAt`). On that agent reporting back: set `presence: "Offline"` (it is no longer actively working, whatever the outcome) and update `status` (`Completed`, `Needs Revision`, `Blocked`, `Escalated`) and the corresponding `chunks[].status`, and bump `lastUpdated`. **Agents are never deleted from `agents[]`** — a named hero stays on the roster, `Offline`, once done; this is what lets the dashboard show a full team roster with presence, not just whoever's active right now. If the same name is later reassigned to a new task, flip it back to `Online` and update its `chunk`/`status`/`startedAt` in place rather than creating a duplicate entry.
 
 `build-agent-dashboard` (a utility chunk, not part of Tier 0-3) renders this roster and the ledger together — see its own `SKILL.md` for what it displays.
+
+**There is no untracked work in this repo — this applies to every dispatch, not just the formal Manager→Architect→specialist chain.** A real gap surfaced in practice: `build-console-orchestrator-modules` got real, sustained work (a top-level session fanning directly out into ad-hoc feature subagents — "Wave1: canvas interaction features" and similar) with **zero** `agent-roster.json` entry and no ledger row update, because that work never went through step 4 of either the Manager's or the Architect's dispatch procedure. The dashboard's live-activity feed (`.claude/session-activity.jsonl`, via the `Stop` hook) still recorded every one of those sessions' real tool calls — it watches every transcript in the project regardless of how the session was spawned — but with no name ever assigned, it could only label them `Session <id>`, and `build-status.md` kept reading "Not started" for a chunk that was, in reality, actively being built. That's a process gap, not a dashboard one, and it applies to **any** agent spawned to do real work here, by any session, through any path — not just the two roles this doc already names:
+- Before spawning ANY subagent that will touch this project's files (fix a bug, add a feature, run a migration, write a test, anything) — whether it's dispatched through the formal chunk pre-start/post-completion ritual above, or ad-hoc for a reason this doc didn't anticipate — first make sure the chunk it's working on (or the closest existing chunk, or a new row you add for genuinely new scope) has a current `build-status.md` row and an `agent-roster.json` entry, name it per the scheme above, and instruct it, as its first action, to run `node .claude/tools/register-agent.js --name "<Name>" --chunk <chunk-id> --role <type>` (see that file's own header comment and `.claude/agents/architect.md` for the exact convention) — exactly like an Architect dispatching a specialist does.
+- An ad-hoc fan-out that spawns several small feature-level subagents for the *same* chunk in the *same* work session (the "Wave1: ..." pattern) doesn't need a distinct hero name per feature slice — register **one** name for that chunk's specialist and have every subagent working under it register as that same name, the same way a single specialist's own internal tool calls are all one session's activity.
+- If you're picking up unfinished or discovered-mid-stream work on a chunk that was never formally dispatched (exactly what happened here), register it retroactively the moment you notice — don't wait for a clean dispatch boundary. A late registration is still correct; a silent one is the actual failure mode.
 
 ## Specialist routing
 
@@ -91,6 +129,36 @@ The Architect doesn't spawn the generic `team-member` for every chunk — it rou
 | `build-identity-access-service` | `data-engineer-agent` | `security-agent` (authorization-correctness is the entire point of this chunk) |
 | `build-platform-dashboard` | `middleware-api-agent` | `observability-monitoring-agent` (rolls up `CostLedger`/telemetry) |
 | `build-console-orchestrator-modules` | `ui-ux-ax-agent` | — |
+| `build-run-operations` | `middleware-api-agent` | `security-agent` (Approvals authentication, credential cleanup), `qa-test-engineer-agent` (cancel races, replay, double-resolve) |
+| `build-identity-provider` | `middleware-api-agent` | `security-agent`, `qa-test-engineer-agent` (provider-switch and fail-closed tests) |
+| `build-agent-catalog` | `middleware-api-agent` | `security-agent` |
+| `build-run-status-sync` | `middleware-api-agent` | `data-engineer-agent`, `qa-test-engineer-agent` (replay) |
+| `build-execution-console` | `ui-ux-ax-agent` | — |
+| `build-approval-inbox-ui` | `ui-ux-ax-agent` | — |
+| `build-release-console` | `ui-ux-ax-agent` | `middleware-api-agent` builds the Registry overview endpoint |
+| `build-permission-enforcement` | `middleware-api-agent` | `security-agent`, `qa-test-engineer-agent` |
+| `build-console-sign-in` | `ui-ux-ax-agent` | `security-agent` |
+| `build-spec-reconciliation` | `team-member` | — |
+| `build-console-module-fixes` | `ui-ux-ax-agent` | — |
+| `build-tenant-guards` | `middleware-api-agent` | `security-agent` |
+| `build-queue-operations` | `ui-ux-ax-agent` | `qa-test-engineer-agent` (re-queue races) |
+| `build-project-scoping` | `ui-ux-ax-agent` | — |
+| `build-console-module-tests` | `ui-ux-ax-agent` | `qa-test-engineer-agent` |
+| `build-admin-users` | `ui-ux-ax-agent` | `security-agent` |
+| `build-audit-viewer` | `middleware-api-agent` | `security-agent` |
+| `build-tenant-settings` | `middleware-api-agent` | `security-agent` |
+| `build-approval-routing` | `data-engineer-agent` | `qa-test-engineer-agent` |
+| `build-promotion-review` | `data-engineer-agent` | `security-agent` |
+| `build-agent-invoke` | `middleware-api-agent` | `security-agent`, `qa-test-engineer-agent` |
+| `build-library-console` | `ui-ux-ax-agent` | — |
+| `build-operations-console` | `observability-monitoring-agent` | `security-agent` (network isolation) |
+| `build-reporting` | `middleware-api-agent` | `observability-monitoring-agent` |
+| `build-workflow-insights` | `ui-ux-ax-agent` | — |
+| `build-queue-consumer` | `middleware-api-agent` | `qa-test-engineer-agent` |
+| `build-notifications` | `ui-ux-ax-agent` | — |
+| `build-connector-expansion` | `middleware-api-agent` | `security-agent` |
+| `build-knowledge-store` | `data-engineer-agent` | `security-agent` |
+| `build-deployment-target` | `devops-agent` | `security-agent` |
 
 A mandatory reviewer's sign-off is required before the Architect can mark a chunk `Post-Completion: Approved` — a blocking finding from a reviewer is handled exactly like an Architect-found gap: a `Needs Revision` cycle back to the primary specialist, counted against the same 3-cycle cap.
 
@@ -103,6 +171,8 @@ Dispatch is executed by three roles defined in `.claude/agents/`, not ad hoc: **
 3. Tier 2 chunks that depend on another Tier 2 chunk's *interface* (not its implementation) should code against the interface signatures already fixed in `component-technical-specification.md` — that's precisely why those interfaces were specified in full. Do not block on another Tier 2 chunk finishing to start one that only needs its contract.
 4. `build-agent-runner-executor` is the exception: it's the seam where the graph interpreter actually calls Harness, Toolkit, and Runtime for real. Don't start it until those three show `Post-Completion: Approved` in the ledger, and expect it to surface integration bugs the interface-level work couldn't catch.
 5. `build-platform-dashboard` (Tier 4.5) is the second such seam: it's the first thing in the platform reading across Projects/Queues/Assets/RBAC plus the pre-existing Runs/Approvals/CostLedger data in one place. Don't start it until all four Tier 4 chunks are `Approved` — unlike Tier 2's interface-only parallelism, a read-aggregator genuinely needs the real schemas to query against, not just their contracts.
+
+6. **Status docs (added 2026-11-07):** every chunk, before its post-completion review, updates its component section in `docs/platform-status.md` and adds a dated entry to `docs/implementation-log.md`. The Architect checks this (`architect.md` step 6b). Whoever merges to `master` makes sure the merge commit is reflected there.
 
 ## Definition of overall done
 

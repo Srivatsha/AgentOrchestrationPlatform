@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-03T02:44:35.619Z",
+  "lastUpdated": "2026-11-07T13:43:51.379Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -130,20 +130,200 @@
     {
       "id": "build-platform-dashboard",
       "tier": "4.5",
-      "status": "Not started",
-      "assignedAgent": null
+      "status": "Needs Revision",
+      "assignedAgent": "Cable"
     },
     {
       "id": "build-console-orchestrator-modules",
       "tier": "5",
-      "status": "Not started",
-      "assignedAgent": null
+      "status": "Needs Revision",
+      "assignedAgent": "Bishop"
     },
     {
       "id": "build-studio-feature-pass",
       "tier": "3",
       "status": "In Progress",
       "assignedAgent": "Valkyrie"
+    },
+    {
+      "id": "build-run-operations",
+      "tier": "5.5",
+      "status": "In Progress",
+      "assignedAgent": "Longshot"
+    },
+    {
+      "id": "build-identity-provider",
+      "tier": "7",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-agent-catalog",
+      "tier": "10",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-run-status-sync",
+      "tier": "6",
+      "status": "Approved",
+      "assignedAgent": "Sunspot"
+    },
+    {
+      "id": "build-execution-console",
+      "tier": "6",
+      "status": "In Progress",
+      "assignedAgent": "Medusa"
+    },
+    {
+      "id": "build-approval-inbox-ui",
+      "tier": "6",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-release-console",
+      "tier": "6.5",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-permission-enforcement",
+      "tier": "7",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-console-sign-in",
+      "tier": "7",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-spec-reconciliation",
+      "tier": "8",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-console-module-fixes",
+      "tier": "8",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-tenant-guards",
+      "tier": "8",
+      "status": "Approved",
+      "assignedAgent": "Thunderbird"
+    },
+    {
+      "id": "build-queue-operations",
+      "tier": "8",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-project-scoping",
+      "tier": "8",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-console-module-tests",
+      "tier": "8",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-admin-users",
+      "tier": "9",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-audit-viewer",
+      "tier": "9",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-tenant-settings",
+      "tier": "9",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-approval-routing",
+      "tier": "9",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-promotion-review",
+      "tier": "9",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-agent-invoke",
+      "tier": "10",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-library-console",
+      "tier": "10",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-operations-console",
+      "tier": "11",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-reporting",
+      "tier": "11",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-workflow-insights",
+      "tier": "11",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-queue-consumer",
+      "tier": "11",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-notifications",
+      "tier": "11",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-connector-expansion",
+      "tier": "12",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-knowledge-store",
+      "tier": "12",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-deployment-target",
+      "tier": "12",
+      "status": "Not started",
+      "assignedAgent": null
     }
   ],
   "agents": [
@@ -151,48 +331,48 @@
       "name": "Gambit",
       "type": "architect",
       "chunk": "build-queues-service",
-      "status": "In Progress - pre-start re-review APPROVED after Nightcrawler's Blocked; all four spec/brief corrections re-verified (filtered unique index proven empirically on the live instance); specialist dispatched",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-10-02T16:58:13.353Z"
     },
     {
       "name": "Psylocke",
       "type": "data-engineer-agent",
       "chunk": "build-queues-service",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-10-02T16:58:13.353Z"
     },
     {
       "name": "Jean Grey",
       "type": "middleware-api-agent",
       "chunk": "build-assets-service",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-10-02T16:54:44.039Z"
     },
     {
       "name": "Mockingbird",
       "type": "architect",
       "chunk": "build-assets-service",
-      "status": "In Progress - pre-start re-review #2 APPROVED (all four of Moon Knight's blocking findings verified fixed in spec §17 / data model §4.1 / SKILL.md); specialist Jean Grey dispatched. Registered first as Silver Surfer at 16:47:04.136Z and renamed: three Architects independently claimed that one name within 20s (queues 16:46:51, this chunk 16:47:04, identity 16:47:11) and the identity-access sibling had already written the roster entry under it, so I renamed rather than leave two Online agents sharing a name - same resolution Nightcrawler/Gambit applied to the earlier collision.",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-10-02T16:47:04.136Z"
     },
     {
       "name": "Silver Surfer",
       "type": "architect",
       "chunk": "build-identity-access-service",
-      "status": "In Progress - pre-start re-review APPROVED (2026-10-02 spec correction verified live against the real AgentPlatformDev database; supersedes Cyclops Blocked); specialist Colossus dispatched",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-10-02T16:47:11.794Z"
     },
     {
       "name": "Colossus",
       "type": "data-engineer-agent",
       "chunk": "build-identity-access-service",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-10-02T16:47:11.794Z"
     },
     {
@@ -495,8 +675,8 @@
       "name": "Hulk",
       "type": "data-engineer-agent",
       "chunk": "build-projects-service",
-      "status": "Needs Revision (post-completion review #1, Architect Luke Cage) - re-dispatched for revision cycle 1 with 6 listed items (two architect.md 6a untested-real-implementation gaps, two documentation-convention gaps, one tenant-scoping fix on the ProjectMembers MERGE from security-agent Blade, one inaccurate csproj rationale). Presence deliberately left Online rather than flipped Offline: the same specialist was re-spawned in the same turn and is actively working the revision list.",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-10-02T16:35:00.174Z"
     },
     {
@@ -538,6 +718,140 @@
       "status": "In Progress - wave 1 (4 parallel specialists: canvas, lifecycle, AI assistant, node library) implemented; orchestrator verification in progress; wave 2 (runs/triggers, data mapping, comments/templates) next",
       "presence": "Online",
       "startedAt": "2026-11-01T22:00:00Z"
+    },
+    {
+      "name": "Cable",
+      "type": "architect",
+      "chunk": "build-platform-dashboard",
+      "presence": "Offline",
+      "status": "Needs Revision",
+      "startedAt": "2026-11-04T03:49:30.544Z"
+    },
+    {
+      "name": "Domino",
+      "type": "observability-monitoring-agent",
+      "chunk": "build-platform-dashboard",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-04T03:50:00.000Z"
+    },
+    {
+      "name": "Bishop",
+      "type": "architect",
+      "chunk": "build-console-orchestrator-modules",
+      "presence": "Offline",
+      "status": "Needs Revision",
+      "startedAt": "2026-11-04T04:06:25.389Z"
+    },
+    {
+      "name": "Longshot",
+      "type": "architect",
+      "chunk": "build-run-operations",
+      "presence": "Offline",
+      "status": "Completed - Post-Completion Approved",
+      "startedAt": "2026-11-04T18:31:20.058Z"
+    },
+    {
+      "name": "Forge",
+      "type": "middleware-api-agent",
+      "chunk": "build-run-operations",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-04T18:36:15.659Z"
+    },
+    {
+      "name": "Dazzler",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-run-operations",
+      "presence": "Offline",
+      "status": "Not dispatched here - Console slice moved to build-execution-console",
+      "startedAt": "2026-11-04T18:36:15.659Z"
+    },
+    {
+      "name": "Dagger",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-run-operations",
+      "presence": "Offline",
+      "status": "Completed - QA re-review APPROVED",
+      "startedAt": "2026-11-06T22:01:54.936Z"
+    },
+    {
+      "name": "Cloak",
+      "type": "security-agent",
+      "chunk": "build-run-operations",
+      "presence": "Offline",
+      "status": "Completed - security sign-off APPROVED (non-blocking N1-N11)",
+      "startedAt": "2026-11-06T22:01:54.818Z"
+    },
+    {
+      "name": "Warpath",
+      "type": "architect",
+      "chunk": "build-tenant-guards",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-05T16:06:06.488Z",
+      "completedAt": "2026-11-06T17:16:59.103Z"
+    },
+    {
+      "name": "Thunderbird",
+      "type": "middleware-api-agent",
+      "chunk": "build-tenant-guards",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-06T01:56:59.515Z",
+      "completedAt": "2026-11-06T17:16:59.102Z"
+    },
+    {
+      "name": "Echo",
+      "type": "architect",
+      "chunk": "build-run-status-sync",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-07T03:44:17.727Z",
+      "completedAt": "2026-11-07T05:23:32.383Z"
+    },
+    {
+      "name": "Sunspot",
+      "type": "middleware-api-agent",
+      "chunk": "build-run-status-sync",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-07T03:44:17.891Z",
+      "completedAt": "2026-11-07T05:23:32.283Z"
+    },
+    {
+      "name": "Magik",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-run-status-sync",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-07T04:27:56.377Z",
+      "completedAt": "2026-11-07T05:23:32.168Z"
+    },
+    {
+      "name": "Polaris",
+      "type": "data-engineer-agent",
+      "chunk": "build-run-status-sync",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-07T04:31:17.398Z",
+      "completedAt": "2026-11-07T04:32:49.457Z"
+    },
+    {
+      "name": "Black Bolt",
+      "type": "architect",
+      "chunk": "build-execution-console",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-07T05:36:54.701Z"
+    },
+    {
+      "name": "Medusa",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-execution-console",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-07T05:36:54.701Z"
     }
   ]
 }

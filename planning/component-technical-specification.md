@@ -143,6 +143,10 @@ Every component's own `nlog.config` (or code-based `LoggingConfiguration`) lives
 17. [Assets Service](#17-assets-service)
 18. [Identity & Access Service (Personas / RBAC)](#18-identity--access-service-personas--rbac)
 19. [Platform Dashboard (Metrics Aggregation)](#19-platform-dashboard-metrics-aggregation)
+20. [Identity Provider Integration](#20-identity-provider-integration)
+21. [Agent Catalog (Agents, Tools, Library)](#21-agent-catalog-agents-tools-library)
+22. [Run Operations (Approvals, Cancel, Execution)](#22-run-operations-approvals-cancel-execution)
+23. [Gap Closure Program](#23-gap-closure-program)
 
 **Added 2026-10-02**, after Tier 3's Console shipped and was judged too narrow against the
 orchestrator-console vision (run list/detail + approval inbox only — no projects, queues,
@@ -150,6 +154,12 @@ assets, personas, or a landing dashboard). §§15–19 are net-new scope, not a 
 anything already `Approved`; nothing in §§1–14 changes as a result, and no already-`Approved`
 chunk is reopened. §1 (Console) gets a short addendum at its end describing the new UI
 modules these back, rather than a rewrite of its already-built, already-approved contracts.
+
+**Added 2026-11-03**, from a product gap review. §20 closes the open identity-provider decision
+named in §3, §21 makes Agents reusable objects, and §22 closes the core run loop in the Console.
+All three are net-new scope and reopen no verdict, though they deliberately change shipped Gateway,
+Registry, Approvals, Runner, Studio, and Console code through their own chunks. Build order is §22,
+then §20, then §21.
 
 ---
 
@@ -1820,3 +1830,503 @@ public interface IPlatformMetricsService
       not just "it returns 200"
 - [ ] `GetRunSummaryAsync` with a `ProjectId` filter tested against two projects' runs in the same
       tenant, confirming cross-project leakage is zero
+
+---
+
+## 20. Identity Provider Integration
+
+### Responsibility
+Authenticates people and services through a standard OIDC provider, resolves each validated token
+to one platform user and tenant, and leaves every authorization decision to `IPermissionChecker`
+(§18). **Decision (2026-11-03): Keycloak is the first provider; provider-specific behavior stays
+behind this section's seams so it can be replaced by Entra ID, Okta, or another OIDC provider.**
+
+OAuth2 and JWT are not the provider choice: OIDC on OAuth2 handles sign-in (Authorization Code with
+PKCE for the Console, client credentials for services), and JWT is the access-token format.
+
+This section corrects a shipped conflict with §18's rule that a claim is "never the authority": the
+Gateway's four named policies currently read a JWT `role` claim, including an `Operator` role that
+is not a persona, and the Registry has no role or permission check. Both move to `IPermissionChecker`.
+
+### SOLID application
+- **SRP** — token validation, identity mapping, caller resolution, service tokens, and directory
+  administration are separate contracts.
+- **OCP** — a new provider is added through configuration, mapping rows, and at most one new
+  `IIdentityDirectory` adapter, without changing controllers or policies.
+- **LSP** — every provider must yield the same `ExternalIdentity` shape, and any `IIdentityDirectory`
+  must honor the same contract.
+- **ISP** — request-path code depends only on `ICallerIdentityResolver`; only user-administration
+  code sees `IIdentityDirectory`.
+- **DIP** — Application code depends on these interfaces, and only the adapter and deployment files
+  know Keycloak exists.
+
+### Core contracts
+
+```csharp
+/// <summary>Provider-neutral facts taken from one validated token.</summary>
+public sealed record ExternalIdentity(
+    string Issuer,
+    string Subject,
+    string? Email,
+    bool EmailVerified,
+    string? DisplayName,
+    string? ExternalTenantValue);
+
+/// <summary>Reads configured claim names, so no other code knows what a provider calls a claim.</summary>
+public interface IExternalIdentityMapper
+{
+    ExternalIdentity Map(ClaimsPrincipal principal);
+}
+
+/// <summary>The platform identity a request acts as.</summary>
+public sealed record ResolvedCaller(Guid UserId, Guid TenantId);
+
+public interface ICallerIdentityResolver
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Look up (Issuer, Subject) in tenancy.UserIdentities.
+    /// 2. If absent, link only through a pending, unexpired tenancy.TenantInvitations row whose
+    ///    email matches a verified token email; otherwise refuse.
+    /// 3. Map (Issuer, ExternalTenantValue) through tenancy.TenantIdentityMappings. An unmapped
+    ///    value is refused. With no value, use the user's only tenant membership; if there are
+    ///    several, refuse.
+    /// 4. Confirm tenancy.TenantUsers membership.
+    /// 5. Return the caller; never returns a partial identity.
+    /// </remarks>
+    Task<ResolvedCaller?> ResolveAsync(ExternalIdentity identity, CancellationToken cancellationToken);
+}
+
+/// <summary>Obtains a client-credentials token for a platform service.</summary>
+public interface IServiceTokenProvider
+{
+    Task<string> GetAccessTokenAsync(string audience, CancellationToken cancellationToken);
+}
+
+/// <summary>Provider administration needed by the Console. Keycloak's Admin API lives only behind this.</summary>
+public interface IIdentityDirectory
+{
+    Task SendInvitationAsync(string email, string? displayName, CancellationToken cancellationToken);
+    Task DisableUserAsync(string issuer, string subject, CancellationToken cancellationToken);
+}
+```
+
+```typescript
+/** The Console's only sign-in contract. The implementation uses a generic OIDC library. */
+export interface IAuthClient {
+  signIn(returnTo?: string): Promise<void>;
+  signOut(): Promise<void>;
+  restoreSession(): Promise<boolean>;
+  getAccessToken(): Promise<string | null>;
+}
+```
+
+`GET /api/v1/session/me` additionally returns the caller's `permissionCodes`, which drive route
+guards and navigation in the Console. These remain UX only; the server re-checks every call.
+
+### Schema additions (`tenancy`)
+
+```sql
+-- More than one row per user is deliberate: it lets old and new providers overlap during a switch.
+CREATE TABLE tenancy.UserIdentities (
+    Issuer    NVARCHAR(256)    NOT NULL,
+    Subject   NVARCHAR(256)    NOT NULL,
+    UserId    UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    LinkedAt  DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT PK_UserIdentities PRIMARY KEY (Issuer, Subject)
+);
+
+CREATE TABLE tenancy.TenantIdentityMappings (
+    Issuer               NVARCHAR(256)    NOT NULL,
+    ExternalTenantValue  NVARCHAR(256)    NOT NULL,
+    TenantId             UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
+    CONSTRAINT PK_TenantIdentityMappings PRIMARY KEY (Issuer, ExternalTenantValue)
+);
+
+CREATE TABLE tenancy.TenantInvitations (
+    InvitationId   UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    TenantId       UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
+    Email          NVARCHAR(256)    NOT NULL,
+    PersonaRoleId  UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Roles(RoleId),
+    InvitedBy      UNIQUEIDENTIFIER NULL REFERENCES tenancy.Users(UserId), -- NULL only for first-Admin bootstrap
+    ExpiresAt      DATETIME2        NOT NULL,
+    AcceptedAt     DATETIME2        NULL,
+    INDEX IX_TenantInvitations_Email (Email, AcceptedAt)
+);
+```
+
+`tenancy.Users.IdentityProviderSubject` is specified but unused by C# code today. Backfill it into
+`UserIdentities`, stop reading it, and remove it in a later migration once no environment needs it.
+
+### Decisions
+- **Service callers:** a shared client-credentials token cannot carry a per-tenant claim. A fired
+  trigger sends its workflow's tenant as an acting-tenant value, accepted **only** from an
+  allow-listed service client. The Gateway confirms the workflow belongs to that tenant, and audit
+  records name the service client. User tokens can never use this path.
+- **Provisioning:** a valid token grants nothing without an accepted invitation or an existing
+  membership. The first Admin of a tenant is created through an operator-run bootstrap command.
+- **Revocation:** personas are checked per request, so revoking one applies immediately. Disabling a
+  user in the provider stops new sign-ins, and access tokens stay short-lived (15 minutes or less).
+- **New permission codes:** `workflows.view` (Admin, Project Owner, Author, Approver, Viewer),
+  `workflows.author` (Admin, Project Owner, Author), `workflows.promote` (Admin, Project Owner,
+  Approver). `CanReadConnectorCatalog` becomes `workflows.view`, and `CanCancelRun` (§22) becomes
+  `runs.cancel`.
+- **Other service callers:** the Runner's approval-task token (§22) moves to `IServiceTokenProvider`
+  under the same acting-tenant rule, confirmed against the run's tenant.
+
+### Checklist
+
+**Design & build**
+- [ ] Gateway, Registry, and Approvals API share one authentication setup driven only by configuration
+- [ ] No controller reads `sub`, `role`, or a tenant claim; each per-service caller accessor is
+      populated from `ResolvedCaller`
+- [ ] Dev token issuer, symmetric signing key, and `PlatformRoles` are removed
+- [ ] Registry ignores any client-supplied author or creator value and uses `ResolvedCaller`
+
+**Security**
+- [ ] Discovery metadata and signing keys are validated over HTTPS outside local development, along
+      with issuer, audience, lifetime, and an allow-listed asymmetric algorithm
+- [ ] Unlinked users, unverified emails, unmapped tenants, and non-members all fail closed
+- [ ] Every sign-in denial is logged with a correlation ID and without token contents
+- [ ] Console keeps access tokens in memory or an HttpOnly cookie, never `localStorage`
+
+**Testing**
+- [ ] The identity integration suite passes against a second OIDC issuer with only configuration and
+      mapping rows changed
+- [ ] Real `ICallerIdentityResolver` and `IPermissionChecker` implementations are exercised against
+      real tables, not only fakes (architect.md 6a)
+- [ ] E2E sign-in, refresh, and sign-out run against the real local Keycloak
+
+---
+
+## 21. Agent Catalog (Agents, Tools, Library)
+
+### Responsibility
+Owns reusable Agent and Tool definitions and their immutable versions. **Decision (2026-11-03):
+Agents are first-class objects, not prompts embedded in a node.** A workflow references an agent
+through an `agent.invoke` node pinned to one exact version. Today a `harness.turn` node carries only
+a prompt and retry policy, and `HarnessActionNodeExecutor` always sends an empty `ToolSchemas` list.
+
+This component owns definitions only. The Harness still runs the reasoning loop (§8), the Toolkit
+still performs tool calls (§10), the LLM Gateway still routes models (§9), and the Credential Broker
+still issues credentials (§11).
+
+### SOLID application
+- **SRP** — catalog definition, publishing, execution, and credential issuance stay in separate
+  components.
+- **OCP** — `agent.invoke` registers through Studio's node type registry and the Runner's executor
+  registry, with no new switch.
+- **LSP** — `harness.turn` keeps working exactly as before; existing workflows are not migrated.
+- **ISP** — the Runner depends only on read contracts; authoring code depends on write contracts.
+- **DIP** — the Runner, Gateway, and Registry depend on catalog interfaces, not its `DbContext`.
+
+### Core contracts
+
+```csharp
+public interface IAgentCatalogReader
+{
+    /// <remarks>Returns null for a missing or other-tenant version. A published version's content
+    /// never changes, so the Runner can read it safely inside a DTF activity.</remarks>
+    Task<AgentVersionDefinition?> GetVersionAsync(Guid tenantId, Guid agentVersionId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<AgentSummary>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken cancellationToken);
+}
+
+public interface IAgentCatalogWriter
+{
+    Task<Guid> CreateAgentAsync(CreateAgentRequest request, CancellationToken cancellationToken);
+    Task<Guid> SaveDraftVersionAsync(Guid agentId, AgentDraft draft, CancellationToken cancellationToken);
+
+    /// <remarks>
+    /// Steps:
+    /// 1. Require agents.publish for the validated caller.
+    /// 2. Validate limits, the model alias, and that every tool version is Published in this tenant.
+    /// 3. If any tool writes or needs a credential scope, refuse when the caller authored the draft.
+    /// 4. Set Published; the row's content is immutable from here.
+    /// </remarks>
+    Task PublishVersionAsync(Guid agentVersionId, CancellationToken cancellationToken);
+    Task ArchiveAgentAsync(Guid agentId, CancellationToken cancellationToken);
+}
+
+public interface IToolCatalogReader
+{
+    Task<IReadOnlyList<ToolVersionDefinition>> GetVersionsAsync(Guid tenantId, IReadOnlyCollection<Guid> toolVersionIds, CancellationToken cancellationToken);
+    Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken cancellationToken);
+}
+
+public interface IToolCatalogWriter
+{
+    Task<Guid> CreateToolAsync(CreateToolRequest request, CancellationToken cancellationToken);
+    Task<Guid> SaveDraftVersionAsync(Guid toolId, ToolDraft draft, CancellationToken cancellationToken);
+    Task PublishVersionAsync(Guid toolVersionId, CancellationToken cancellationToken);
+}
+```
+
+### Schema (`agents`)
+
+```sql
+CREATE TABLE agents.Agents (
+    AgentId      UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    TenantId     UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
+    ProjectId    UNIQUEIDENTIFIER NULL REFERENCES projects.Projects(ProjectId), -- NULL = tenant-wide
+    Name         NVARCHAR(200)    NOT NULL,
+    Description  NVARCHAR(1000)   NULL,
+    OwnerUserId  UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    CreatedAt    DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
+    ArchivedAt   DATETIME2        NULL,
+    INDEX IX_Agents_Tenant_Project (TenantId, ProjectId)
+);
+
+CREATE TABLE agents.AgentVersions (
+    AgentVersionId      UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    AgentId             UNIQUEIDENTIFIER NOT NULL REFERENCES agents.Agents(AgentId),
+    VersionNumber       INT              NOT NULL,
+    Status              NVARCHAR(20)     NOT NULL CHECK (Status IN ('Draft', 'Published')),
+    SystemInstructions  NVARCHAR(MAX)    NOT NULL,
+    ModelAlias          NVARCHAR(100)    NULL, -- NULL = the tenant's default route
+    MaxIterations       INT              NOT NULL,
+    MaxContextTokens    INT              NOT NULL,
+    AuthoredBy          UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    PublishedBy         UNIQUEIDENTIFIER NULL REFERENCES tenancy.Users(UserId),
+    CreatedAt           DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
+    PublishedAt         DATETIME2        NULL,
+    CONSTRAINT UQ_AgentVersions_Number UNIQUE (AgentId, VersionNumber)
+);
+
+CREATE TABLE agents.Tools (
+    ToolId       UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    TenantId     UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
+    ProjectId    UNIQUEIDENTIFIER NULL REFERENCES projects.Projects(ProjectId),
+    Name         NVARCHAR(100)    NOT NULL, -- the name the model sees
+    Description  NVARCHAR(1000)   NOT NULL,
+    CreatedAt    DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
+    ArchivedAt   DATETIME2        NULL,
+    CONSTRAINT UQ_Tools_Tenant_Name UNIQUE (TenantId, Name)
+);
+
+CREATE TABLE agents.ToolVersions (
+    ToolVersionId         UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    ToolId                UNIQUEIDENTIFIER NOT NULL REFERENCES agents.Tools(ToolId),
+    VersionNumber         INT              NOT NULL,
+    Status                NVARCHAR(20)     NOT NULL CHECK (Status IN ('Draft', 'Published')),
+    ConnectorType         NVARCHAR(100)    NOT NULL, -- validated against connectors.ConnectorRegistry
+    OperationConfigJson   NVARCHAR(MAX)    NOT NULL,
+    InputSchemaJson       NVARCHAR(MAX)    NOT NULL,
+    SideEffect            NVARCHAR(20)     NOT NULL CHECK (SideEffect IN ('ReadOnly', 'Write')),
+    CredentialTargetType  NVARCHAR(50)     NULL, -- a pointer only, never a secret
+    CredentialScopeName   NVARCHAR(100)    NULL,
+    AuthoredBy            UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    CreatedAt             DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
+    PublishedAt           DATETIME2        NULL,
+    CONSTRAINT UQ_ToolVersions_Number UNIQUE (ToolId, VersionNumber)
+);
+
+CREATE TABLE agents.AgentVersionTools (
+    AgentVersionId  UNIQUEIDENTIFIER NOT NULL REFERENCES agents.AgentVersions(AgentVersionId),
+    ToolVersionId   UNIQUEIDENTIFIER NOT NULL REFERENCES agents.ToolVersions(ToolVersionId),
+    CONSTRAINT PK_AgentVersionTools PRIMARY KEY (AgentVersionId, ToolVersionId)
+);
+```
+
+### Decisions
+- **Pinning:** `agent.invoke` stores `AgentId` and `AgentVersionId`. There is no "latest" at run
+  time, so editing an agent never changes a promoted workflow and DTF replay stays deterministic.
+- **Maker-checker:** an agent version with any `Write` tool or credential scope cannot be published
+  by its author. Read-only, no-credential versions may be self-published.
+- **Promotion gate:** a workflow version can only be promoted if every pinned version is `Published`
+  and every tool credential scope is declared in `registry.CredentialScopeDeclarations`, so the
+  Credential Broker's existing per-run check still decides access.
+- **Models:** the alias is a logical name such as `standard` or `high-accuracy`, resolved by LLM
+  Gateway routing. Provider keys and real model IDs never appear in an agent definition.
+- **Permissions:** `agents.view` (all personas), `agents.manage` (Admin, Project Owner, Author),
+  `agents.publish` (Admin, Project Owner, Approver), `tools.manage` (Admin, Project Owner, Author).
+- **Deferred:** knowledge and retrieval until a runtime exists; approval of individual tool calls.
+  Use a workflow `approval.human` node before a sensitive agent step until then.
+
+### Console: Library
+A top-level **Library** section with Agents, Tools, Connectors, and Node types tabs, all through
+narrow injected client interfaces (`IAgentCatalogClient`, `IToolCatalogClient`). Connectors and Node
+types are read-only and come from the existing catalog and registry. Every item shows its owner,
+version, status, and where it is used. Tabs ship only for capabilities that really run.
+
+### Checklist
+
+**Design & build**
+- [ ] Published versions are immutable at both the service and database-grant level
+- [ ] `agent.invoke` loads its definition through a DTF activity, never from the orchestrator body
+- [ ] A tool version's `ConnectorType` must exist in `connectors.ConnectorRegistry`
+- [ ] `harness.turn` behavior and its replay tests are unchanged
+
+**Security**
+- [ ] Every requested tool call is checked against the pinned allow-list before dispatch
+- [ ] Model output cannot select a connector, credential scope, or operation outside the tool version
+- [ ] Tool results are passed as data, not as system instructions, and stay on the existing redaction path
+- [ ] All reads and writes are tenant-scoped, and cross-tenant probes return the same 404 as a missing record
+
+**Testing**
+- [ ] Golden-path, replay, immutability, allow-list, limits, maker-checker, and promotion-gate tests
+      all use real implementations where the behavior is claimed (architect.md 6a)
+- [ ] Studio golden-file validation covers a missing agent reference and an unpublished pin
+- [ ] Library component tests mock client interfaces and cover loading, empty, error, and 403 states
+
+---
+
+## 22. Run Operations (Approvals, Cancel, Execution)
+
+### Responsibility
+Closes the core run loop in the Console. This section owns no new domain: it connects the Gateway,
+Approvals service, Runner, and Console so a run can be started, watched, approved or rejected,
+cancelled, and run again. The run timeline (`GET /api/v1/runs/{runId}/timeline`, derived from DTF
+history) comes from `build-studio-feature-pass` wave 2 and is reused here.
+
+It corrects two shipped defects: the Gateway's `IApprovalTaskService` is
+`UnavailableApprovalTaskService`, which always returns 503, and `AgentPlatform.ApprovalsHitl.Api`
+has tenant resolution but no authentication, so real requests to it cannot resolve a tenant.
+
+### SOLID application
+- **SRP** — the Approvals service owns task state, the Runner owns cancellation and cleanup, the
+  Gateway only translates HTTP, and the Console only renders state.
+- **OCP** — cancellation is added as a new orchestration event without changing node executors.
+- **LSP** — the real Gateway `IApprovalTaskService` honors the same contract, including
+  `TaskAlreadyResolvedException`, that the placeholder's callers already handle.
+- **ISP** — `IWorkflowRunControlClient` is separate from `IWorkflowRunReadClient`, so read-only
+  views still cannot import write capability.
+- **DIP** — the Gateway depends on `IWorkflowRunCanceller`; only Infrastructure knows it raises a DTF event.
+
+### Core contracts
+
+```csharp
+public interface IWorkflowRunCanceller
+{
+    /// <remarks>
+    /// Steps:
+    /// 1. Confirm the run belongs to the caller's tenant; otherwise report not found.
+    /// 2. Refuse a terminal run with RunAlreadyTerminalException.
+    /// 3. Record the request in execution.RunCancellationRequests. A repeat request is a no-op.
+    /// 4. Raise the "RunCancelRequested" DTF event through the task hub.
+    /// </remarks>
+    Task RequestCancelAsync(RunId runId, TenantId tenantId, UserId requestedBy, string? reason, CancellationToken cancellationToken);
+}
+
+public interface IWorkflowRunRerunner
+{
+    /// <remarks>Reads the source run's input from execution.RunInputs and starts a new run of the
+    /// workflow's currently promoted version, recording RerunOfRunId. Never edits the source run.</remarks>
+    Task<RunId> RerunAsync(RunId sourceRunId, TenantId tenantId, CancellationToken cancellationToken);
+}
+```
+
+```typescript
+/** Write operations on a run, kept apart from IWorkflowRunReadClient. */
+export interface IWorkflowRunControlClient {
+  startRun(workflowId: string, inputPayloadJson: string): Promise<{ runId: string }>;
+  cancelRun(runId: string, reason?: string): Promise<void>;
+  rerun(runId: string): Promise<{ runId: string }>;
+}
+```
+
+### Schema additions
+
+```sql
+CREATE TABLE execution.RunCancellationRequests (
+    RunId        UNIQUEIDENTIFIER PRIMARY KEY REFERENCES execution.RunHistory(RunId),
+    RequestedBy  UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    RequestedAt  DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
+    Reason       NVARCHAR(500)    NULL
+);
+
+ALTER TABLE execution.RunHistory
+    ADD RerunOfRunId UNIQUEIDENTIFIER NULL REFERENCES execution.RunHistory(RunId);
+
+-- A task closed by its run being cancelled is neither approved nor rejected.
+INSERT INTO ref.ApprovalStatusCodes (StatusCode, Description)
+VALUES ('Cancelled', 'Closed because its run was cancelled');
+```
+
+The Approvals service gains `CancelForRunAsync(RunId)`, which closes the run's pending tasks as
+`Cancelled` and stops their SLA notifications. Resolving a closed task returns the same 409.
+
+### Decisions
+- **Cooperative cancel:** the Gateway raises a DTF event through the shared task hub, needing no new
+  network path into the execution plane. The orchestration checks it before each node and races it
+  against approval and timer waits. An in-flight activity finishes, then a DTF cleanup activity
+  revokes credentials, closes sessions, and closes pending approval tasks, and the run ends `Cancelled`.
+- **Why not terminate:** `TerminateInstanceAsync` skips cleanup, and the dispatcher currently maps
+  `Terminated` to `Failed`. It remains an operator last resort, not a Console action in this chunk.
+- **Pending cancellation:** shown as a "Cancellation requested" fact on a `Running` or `Paused` run,
+  since the Console must not add a ninth run status.
+- **Approval authentication:** the Approvals API validates the same bearer tokens as the Gateway. The
+  Gateway forwards the caller's token, and the Runner uses a short-lived service token for the run's
+  tenant. `build-identity-provider` later moves all of these to its shared setup.
+- **Approval visibility:** the inbox lists tasks whose rule matches the caller, plus all tasks for
+  `Admin`, matching `ApprovalsHitlOptions.OverrideRoleName`.
+- **Authorization for now:** `CanCancelRun` follows the existing named-policy pattern, with Operator
+  and Admin allowed, and rerun uses `CanStartRun`. `runs.cancel` is seeded for Admin, Project Owner,
+  and Author so `build-identity-provider` can move it to `IPermissionChecker` with the other policies.
+
+### Checklist
+
+**Design & build**
+- [ ] `UnavailableApprovalTaskService` and its exception are removed
+- [ ] Cancellation changes keep existing in-flight orchestrations replayable
+- [ ] Console reuses Studio's runs client and timeline view model instead of adding a second one
+- [ ] Run list filters and pagination are server-side, with no client-side merge across projects
+
+**Security**
+- [ ] The Approvals API rejects unauthenticated calls, and takes the resolver only from the validated caller
+- [ ] Cross-tenant run and task IDs return the same 404 as a missing record on every new route
+- [ ] Run input and output appear only to callers allowed to read the run, and pass through existing redaction
+
+**Testing**
+- [ ] The atlas §02 approve and reject paths run against real services with no test-only auth handler
+- [ ] Cancel is exercised from every non-terminal state against the real orchestration, including
+      replay after a restart mid-cancellation (architect.md 6a)
+- [ ] The two-session double-resolve race is tested end to end
+
+---
+
+## 23. Gap Closure Program
+
+### Responsibility
+Splits every remaining product gap into chunks small enough to finish in one specialist session.
+Added 2026-11-05 after two large chunks stopped on usage limits. This section allocates scope and
+records default decisions; contracts stay in the sections named below.
+
+### Chunk rules
+- **Size:** at most about eight deliverables, one primary specialist, and one review.
+- **Isolation:** each chunk works on its own branch from current `master`, in a short-path worktree,
+  and never merges itself. Chunks changing shared services run one at a time.
+- **Progress:** commit working increments, so a stopped session can resume without losing work.
+- **Evidence:** a chunk is not done until its behavior is exercised through real implementations.
+- **Migrations:** take the next free number when the branch is finished, not when it starts, because
+  `master` keeps moving.
+
+### Allocation of earlier sections
+| Scope | Chunk |
+|---|---|
+| §22 Approvals API auth, Gateway approvals, cancel, rerun, run list API | `build-run-operations` |
+| §22 durable run status for lists and metrics | `build-run-status-sync` |
+| §22 Execution section | `build-execution-console` |
+| §22 inbox context and resolved view | `build-approval-inbox-ui` |
+| §18 and §20 permission checks on existing identity | `build-permission-enforcement` |
+| §20 Keycloak, identity mapping, service tokens, invitations | `build-identity-provider` |
+| §20 Console sign-in and dev issuer removal | `build-console-sign-in` |
+| §21 catalog schema, services, and API | `build-agent-catalog` |
+| §21 `agent.invoke`, tools at run time, model alias | `build-agent-invoke` |
+| §21 Library section and Studio picker | `build-library-console` |
+
+### Default decisions
+Each default stands unless the owner changes it; `build-spec-reconciliation` writes them into the
+affected sections.
+- **Dashboard reads:** tenant-scoped, read-only SQL is allowed in the metrics service, guarded by tests.
+- **Dashboard shape:** one summary call stays, and each metric family keeps its own private query.
+- **Session card:** renamed "Recorded sessions" until a real activity source exists.
+- **Project scoping:** the Project-tab model stays. Standalone lists add an explicit "All projects" filter.
+- **Selected project:** held in the URL, not `localStorage`.
+- **Retry history:** current retry count plus last error, with no per-attempt table for now.
+- **Manual re-queue:** Failed or Abandoned items only, requires `queues.manage`, and resets retries.
+- **Destructive actions:** asset delete and project archive both ask for confirmation.
+- **Rejected approvals:** the run ends `Cancelled`, as atlas §03 and `ref.RunStatusCodes` specify.
+
+### Decisions only the owner can make
+`build-connector-expansion`, `build-knowledge-store`, and `build-deployment-target` stay
+unscheduled until the owner names target systems, a knowledge source, and a hosting platform.
