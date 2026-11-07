@@ -1,10 +1,10 @@
 /**
  * File: useRunDetail.ts
- * One hook, one concern: fetches full detail (including the synthesized timeline) for a single
- * run. Separate from `useWorkflowRuns` so a detail page doesn't pull in list-pagination state it
- * doesn't need.
+ * One hook, one concern: fetches one run's summary (workflow, version, project, trigger, input,
+ * output) by id. The per-node timeline is NOT here: `useRunTimeline` follows it, on Studio's shared
+ * timeline model. Separate from `useWorkflowRuns` so a detail page doesn't pull in list state.
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useClients } from '../clients/ClientProvider';
 import { ApiError } from '../api/errors';
 import type { RunDetail } from '../api/types';
@@ -14,6 +14,8 @@ export interface UseRunDetailResult {
   run: RunDetail | null;
   isLoading: boolean;
   error: ApiError | null;
+  /** Reads the summary again (e.g. once the run ends, so its output appears). */
+  refresh(): void;
 }
 
 /**
@@ -27,6 +29,8 @@ export function useRunDetail(runId: string | null | undefined): UseRunDetailResu
   const [run, setRun] = useState<RunDetail | null>(null);
   const [isLoading, setIsLoading] = useState(Boolean(runId));
   const [error, setError] = useState<ApiError | null>(null);
+  const [refreshToken, setRefreshToken] = useState(0);
+  const refresh = useCallback(() => setRefreshToken((t) => t + 1), []);
 
   useEffect(() => {
     if (!runId) {
@@ -36,7 +40,8 @@ export function useRunDetail(runId: string | null | undefined): UseRunDetailResu
     }
 
     let cancelled = false;
-    setIsLoading(true);
+    // A refresh keeps the summary on screen while it re-reads; only a new run shows the loading state.
+    if (refreshToken === 0) setIsLoading(true);
     setError(null);
 
     workflowRunReadClient
@@ -60,7 +65,7 @@ export function useRunDetail(runId: string | null | undefined): UseRunDetailResu
     return () => {
       cancelled = true;
     };
-  }, [workflowRunReadClient, runId]);
+  }, [workflowRunReadClient, runId, refreshToken]);
 
-  return { run, isLoading, error };
+  return { run, isLoading, error, refresh };
 }

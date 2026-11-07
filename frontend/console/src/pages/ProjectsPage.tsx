@@ -19,9 +19,11 @@
  * same Dialog shape as "New project" (below), pre-filled with the selected project's current
  * name/description, calling the new `IProjectClient.updateProject` - there was previously no way
  * at all to fix a typo in a project's name without archiving and re-creating it.
+ *
+ * The active tab is held in the URL (`?tab=`), so Back from a run opened in the Runs tab returns there.
  */
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useProjects } from '../hooks/useProjects';
 import { useProjectMetrics } from '../hooks/useProjectMetrics';
 import { useClients } from '../clients/ClientProvider';
@@ -58,7 +60,13 @@ export function ProjectsPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [archiving, setArchiving] = useState(false);
-  const [activeTab, setActiveTab] = useState<TabKey>('workflows');
+  // The active tab is held in the URL (`?tab=runs`), not component state, so Back from a run
+  // returns to this project's Runs tab (with its filters) rather than resetting to Workflows.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const activeTab: TabKey = TABS.some((t) => t.key === tabParam) ? (tabParam as TabKey) : 'workflows';
+  /** Switches tab by rewriting the URL, dropping the previous tab's own parameters (e.g. run filters). */
+  const setActiveTab = (tab: TabKey, replace = false) => setSearchParams(tab === 'workflows' ? {} : { tab }, { replace });
 
   const [showEdit, setShowEdit] = useState(false);
   const [editName, setEditName] = useState('');
@@ -91,7 +99,7 @@ export function ProjectsPage() {
       setDescription('');
       refresh();
       setSelectedProjectId(projectId);
-      setActiveTab('workflows');
+      setActiveTab('workflows', true);
       navigate(`/projects/${projectId}`, { replace: true });
     } catch (e) {
       setFormError(e instanceof ApiError ? e.message : 'Failed to create project.');

@@ -85,4 +85,14 @@ describe('AppShell', () => {
     await waitFor(() => expect(screen.getByText(SESSION.userId)).toBeInTheDocument());
     expect(screen.getByText(SESSION.tenantId)).toBeInTheDocument();
   });
+
+  it('renders the grouped nav from the one nav definition, in the owner-decided order', () => {
+    renderShell();
+    const nav = screen.getByRole('navigation', { name: 'Primary' });
+    const groups = Array.from(nav.querySelectorAll('div.uppercase')).map((el) => el.textContent);
+    expect(groups).toEqual(['Overview', 'Build', 'Execution', 'Configure']);
+    const links = Array.from(nav.querySelectorAll('a')).map((el) => el.textContent);
+    expect(links).toEqual(['Dashboard', 'Workflow Studio', 'Runs', 'Approvals', 'Queues', 'Projects', 'Assets', 'Personas']);
+    expect(screen.getByRole('link', { name: 'Runs' })).toHaveAttribute('href', '/runs');
+  });
 });

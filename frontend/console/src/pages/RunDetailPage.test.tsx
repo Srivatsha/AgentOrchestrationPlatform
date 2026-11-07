@@ -1,90 +1,247 @@
 /**
  * File: RunDetailPage.test.tsx
- * Proves the AX requirement this chunk's brief calls out explicitly: a Paused run renders the
- * unambiguous "waiting on a specific person for a specific reason, with the SLA deadline shown"
- * banner -- not a bare status badge. Exercised here with fake clients because no `Paused` run
- * exists in the real seeded data today (verified directly: `execution.RunHistory` for the dev
- * tenant currently holds only `Completed`/`Running` rows), so this is the one place that
- * behavior can be proven at all; see `.claude/build-status.md`'s `build-console-ui` row and its
- * 2026-10-01 Escalation log entry for that caveat in full.
+ * Component tests for the Execution console's run detail page. Client INTERFACES are faked (never
+ * the network). Covers: loading, not-found, 403 and error states; the paused-on-a-person state
+ * (who, which step, SLA); failure reason; the "Cancellation requested" fact; Cancel and Run again
+ * shown only where the state machine allows them; the Run again copy that states it uses the
+ * currently promoted version before confirming; Back returning to where the person came from.
  */
-import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { RunDetailPage } from './RunDetailPage';
 import { ClientProvider } from '../clients/ClientProvider';
-import { AuthContextTestHarness } from '../auth/testHarness';
-import { FakeApprovalClient, FakeWorkflowRunReadClient } from '../test/fakeClients';
+import { ApiError } from '../api/errors';
+import type { IWorkflowRunReadClient } from '../api/IWorkflowRunReadClient';
 import type { RunDetail } from '../api/types';
+import type { IRunTimelineReadClient, IWorkflowRunControlClient } from '../studio/api/runsClient';
+import type { RunTimelineDto } from '../studio/domain/runs/runView';
+import { makeRun, makeTimeline } from '../test/runFixtures';
 
-const pausedRun: RunDetail = {
-  runId: 'run-paused-1',
-  status: 'Paused',
-  workflowVersionId: 'wf-1',
-  startedAt: new Date(),
-  completedAt: null,
-  outputPayloadJson: null,
-  timeline: [
-    { id: 'started', label: 'Run started', timestamp: new Date(), status: 'Running', phase: 'complete' },
-    { id: 'current', label: 'Paused - awaiting approval', timestamp: null, status: 'Paused', phase: 'current' },
-  ],
-};
+const RUN_ID = '0f420654-ddab-4ae9-b7af-233099a94048';
 
-/**
- * Renders `RunDetailPage` at `/runs/{runId}` with the given fake clients wired through
- * `ClientProvider`, inside an authenticated `AuthContextTestHarness` and a `MemoryRouter` routed
- * to the real `/runs/:runId` route -- so `useParams` resolves exactly as it would in the app.
- * @param runId The run id to navigate to; becomes the `:runId` route param `RunDetailPage` reads.
- * @param workflowRunReadClient The fake run-read client backing `useRunDetail`.
- * @param approvalClient The fake approval client backing the page's `useApprovalTasks` lookup.
- * @returns The Testing Library render result.
- */
-function renderAt(runId: string, workflowRunReadClient: FakeWorkflowRunReadClient, approvalClient: FakeApprovalClient) {
-  return render(
-    <AuthContextTestHarness session={{ userId: 'u1', tenantId: 't1', role: 'Approver', expiresAtUtc: new Date() }}>
-      <ClientProvider clients={{ workflowRunReadClient, approvalClient }}>
-        <MemoryRouter initialEntries={[`/runs/${runId}`]}>
-          <Routes>
-            <Route path="/runs/:runId" element={<RunDetailPage />} />
-          </Routes>
-        </MemoryRouter>
-      </ClientProvider>
-    </AuthContextTestHarness>,
-  );
+interface Setup {
+  detail?: RunDetail | ApiError;
+  timeline?: RunTimelineDto | ApiError;
+  control?: Partial<IWorkflowRunControlClient>;
+  initialEntry?: string | { pathname: string; state: unknown };
 }
 
-describe('RunDetailPage - paused HITL state', () => {
-  it('renders the HitlWaitingBanner with assignee, reason, and SLA for a paused run with a matching task', async () => {
-    const client = new FakeWorkflowRunReadClient(undefined, pausedRun);
-    const approvalClient = new FakeApprovalClient([
-      {
-        taskId: 'task-1',
-        runId: 'run-paused-1',
-        assignee: 'jordan.lee',
-        reason: 'Approve mainframe write-back for claim #48213',
-        createdAt: new Date(),
-        slaDueAt: new Date(Date.now() + 2 * 3_600_000),
-        status: 'Pending',
-      },
-    ]);
+/** Renders the page at /runs/:runId with faked clients; returns the fakes for assertions. */
+function renderPage({ detail = makeRun(), timeline = makeTimeline(), control = {}, initialEntry = '/runs/r1' }: Setup = {}) {
+  const read: IWorkflowRunReadClient = {
+    listRuns: vi.fn(),
+    getRunDetail: vi.fn(async () => {
+      if (detail instanceof ApiError) throw detail;
+      return detail;
+    }),
+  };
+  const timelineClient: IRunTimelineReadClient = {
+    getTimeline: vi.fn(async () => {
+      if (timeline instanceof ApiError) throw timeline;
+      return timeline;
+    }),
+  };
+  const runControl: IWorkflowRunControlClient = {
+    startRun: vi.fn(),
+    cancelRun: vi.fn(async () => {}),
+    rerun: vi.fn(async () => ({ runId: 'r2' })),
+    ...control,
+  };
+  render(
+    <ClientProvider clients={{ workflowRunReadClient: read, runTimelineClient: timelineClient, runControlClient: runControl }}>
+      <MemoryRouter initialEntries={[initialEntry as string]}>
+        <Routes>
+          <Route path="/runs" element={<p>Runs list</p>} />
+          <Route path="/runs/:runId" element={<RunDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    </ClientProvider>,
+  );
+  return { read, timelineClient, runControl };
+}
 
-    renderAt('run-paused-1', client, approvalClient);
-
-    expect(await screen.findByText(/waiting on/i)).toBeInTheDocument();
-    expect(screen.getByText('jordan.lee')).toBeInTheDocument();
-    expect(screen.getByText(/Approve mainframe write-back/)).toBeInTheDocument();
-    expect(screen.getByText(/SLA due in/i)).toBeInTheDocument();
-    // Never ambiguous: a paused run must never read as merely "stuck" -- there is no plain
-    // unexplained "Paused" badge rendered without this banner right alongside it.
-    expect(screen.queryByText(/stuck/i)).not.toBeInTheDocument();
+describe('RunDetailPage states', () => {
+  it('shows a loading state first', () => {
+    renderPage();
+    expect(screen.getByText('Loading run…')).toBeInTheDocument();
   });
 
-  it('falls back to a generic paused notice when no matching task is found', async () => {
-    const client = new FakeWorkflowRunReadClient(undefined, { ...pausedRun, runId: 'run-paused-2' });
-    const approvalClient = new FakeApprovalClient([]);
+  it('shows workflow, version, project, trigger and the input', async () => {
+    renderPage();
+    expect(await screen.findByRole('heading', { name: /Claims intake/ })).toBeInTheDocument();
+    expect(screen.getByText('Claims')).toBeInTheDocument();
+    expect(screen.getByText('Manual')).toBeInTheDocument();
+    expect(await screen.findByTestId('run-input')).toHaveTextContent('"claim":48213');
+  });
 
-    renderAt('run-paused-2', client, approvalClient);
+  it('says the run was not found on a 404', async () => {
+    renderPage({ detail: new ApiError('nope', 404, 'not-found') });
+    expect(await screen.findByRole('alert')).toHaveTextContent(/not found/i);
+  });
 
-    expect(await screen.findByText(/paused awaiting human approval/i)).toBeInTheDocument();
+  it('says the person may not view the run on a 403', async () => {
+    renderPage({ detail: new ApiError('Forbidden', 403, 'forbidden') });
+    expect(await screen.findByRole('alert')).toHaveTextContent(/do not have permission to view this run/i);
+  });
+
+  it('shows the server message for any other error', async () => {
+    renderPage({ detail: new ApiError('Something broke', 500, 'unknown') });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Something broke');
+  });
+
+  it('explains a timeline the person may not read', async () => {
+    renderPage({ timeline: new ApiError('Forbidden', 403, 'forbidden') });
+    expect(await screen.findByText(/permission to view this run.s timeline/i)).toBeInTheDocument();
+  });
+
+  it('explains a queued run the Runner has not picked up', async () => {
+    renderPage({ timeline: makeTimeline({ status: 'Queued', historyAvailable: false }) });
+    expect(await screen.findByTestId('run-no-history')).toBeInTheDocument();
+  });
+});
+
+describe('RunDetailPage timeline', () => {
+  it('shows node steps from the shared timeline', async () => {
+    renderPage({
+      timeline: makeTimeline({
+        nodes: [{ nodeId: 'fetch', nodeType: 'toolkit.http', visit: 1, state: 'Succeeded', startedAt: new Date(Date.now() - 3000).toISOString(), completedAt: new Date().toISOString(), summary: 'HTTP 200', errorCategory: null, errorMessage: null }],
+      }),
+    });
+    expect(await screen.findByTestId('run-step-fetch')).toHaveTextContent('Succeeded');
+  });
+
+  it('shows who a paused run waits on, at which step, with the SLA deadline', async () => {
+    renderPage({
+      detail: makeRun({ status: 'Paused' }),
+      timeline: makeTimeline({
+        status: 'Paused',
+        approval: { approvalTaskId: 't1', nodeId: 'Gate', assigneeRule: 'role:Approver', createdAt: new Date().toISOString(), slaDeadline: new Date(Date.now() + 2 * 3_600_000).toISOString(), slaBreached: false },
+      }),
+    });
+    const banner = await screen.findByTestId('run-waiting-approval');
+    expect(banner).toHaveTextContent('role:Approver');
+    expect(banner).toHaveTextContent('Gate');
+    expect(banner).toHaveTextContent(/SLA due in/);
+    expect(screen.queryByText(/stuck/i)).toBeNull();
+  });
+
+  it('shows the failure reason of a failed run', async () => {
+    renderPage({
+      detail: makeRun({ status: 'Failed', completedAt: new Date() }),
+      timeline: makeTimeline({ status: 'Failed', isTerminal: true, outcome: 'Failed', outcomeSummary: 'HTTP 503 from upstream', completedAt: new Date().toISOString() }),
+    });
+    expect(await screen.findByTestId('run-failure-reason')).toHaveTextContent(/This run failed\. HTTP 503 from upstream/);
+  });
+
+  it('shows the output once the run is final', async () => {
+    renderPage({
+      detail: makeRun({ status: 'Completed', completedAt: new Date(), outputPayloadJson: '{"ok":true}' }),
+      timeline: makeTimeline({ status: 'Completed', isTerminal: true, outcome: 'Succeeded', completedAt: new Date().toISOString() }),
+    });
+    expect(await screen.findByTestId('run-output')).toHaveTextContent('"ok":true');
+  });
+});
+
+describe('RunDetailPage Cancel', () => {
+  it('offers Cancel on a live run, confirms, then asks the Gateway with the reason', async () => {
+    const { runControl } = renderPage();
+    fireEvent.click(await screen.findByTestId('run-cancel'));
+    fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: 'wrong input' } });
+    fireEvent.click(screen.getByTestId('confirm-cancel'));
+    await waitFor(() => expect(runControl.cancelRun).toHaveBeenCalledWith(RUN_ID, 'wrong input'));
+  });
+
+  it('shows "Cancellation requested" as a fact, keeps the real status, and hides Cancel', async () => {
+    renderPage({ timeline: makeTimeline({ cancellationRequested: true }) });
+    expect(await screen.findByTestId('cancellation-requested')).toHaveTextContent('Cancellation requested');
+    expect(screen.getByText('Running')).toBeInTheDocument();
+    expect(screen.queryByTestId('run-cancel')).toBeNull();
+    expect(screen.queryByText(/cancelling/i)).toBeNull();
+  });
+
+  it('does not offer Cancel on a run that has ended', async () => {
+    renderPage({
+      detail: makeRun({ status: 'Completed', completedAt: new Date() }),
+      timeline: makeTimeline({ status: 'Completed', isTerminal: true, outcome: 'Succeeded' }),
+    });
+    await screen.findByRole('heading', { name: /Claims intake/ });
+    expect(screen.queryByTestId('run-cancel')).toBeNull();
+  });
+
+  it('says so plainly when the person may not cancel (403)', async () => {
+    renderPage({
+      control: {
+        cancelRun: vi.fn(async () => {
+          throw new ApiError('Forbidden', 403, 'forbidden');
+        }),
+      },
+    });
+    fireEvent.click(await screen.findByTestId('run-cancel'));
+    fireEvent.click(screen.getByTestId('confirm-cancel'));
+    expect(await screen.findByTestId('action-error')).toHaveTextContent(/do not have permission to cancel/i);
+  });
+});
+
+describe('RunDetailPage Run again', () => {
+  const finished = {
+    detail: makeRun({ status: 'Failed', completedAt: new Date() }),
+    timeline: makeTimeline({ status: 'Failed', isTerminal: true, outcome: 'Failed', outcomeSummary: 'boom' }),
+  };
+
+  it('is not offered while the run is live', async () => {
+    renderPage();
+    await screen.findByRole('heading', { name: /Claims intake/ });
+    expect(screen.queryByTestId('run-again')).toBeNull();
+  });
+
+  it('states it uses the currently promoted version, and which version this run used, before confirming', async () => {
+    const { runControl } = renderPage(finished);
+    fireEvent.click(await screen.findByTestId('run-again'));
+    const copy = screen.getByTestId('rerun-copy');
+    expect(copy).toHaveTextContent(/currently promoted to Dev/);
+    expect(copy).toHaveTextContent(/this run used v3/);
+    // Nothing has been started yet: confirmation comes first.
+    expect(runControl.rerun).not.toHaveBeenCalled();
+  });
+
+  it('starts the new run only on confirm', async () => {
+    const { runControl } = renderPage(finished);
+    fireEvent.click(await screen.findByTestId('run-again'));
+    fireEvent.click(screen.getByTestId('confirm-rerun'));
+    await waitFor(() => expect(runControl.rerun).toHaveBeenCalledWith(RUN_ID));
+  });
+
+  it('shows the Gateway reason when nothing is promoted (409)', async () => {
+    renderPage({
+      ...finished,
+      control: {
+        rerun: vi.fn(async () => {
+          throw new ApiError('Nothing is promoted to Dev.', 409, 'already-resolved');
+        }),
+      },
+    });
+    fireEvent.click(await screen.findByTestId('run-again'));
+    fireEvent.click(screen.getByTestId('confirm-rerun'));
+    expect(await screen.findByTestId('action-error')).toHaveTextContent('Nothing is promoted to Dev.');
+  });
+
+  it('is not offered when the workflow was deleted', async () => {
+    renderPage({ ...finished, detail: makeRun({ status: 'Failed', completedAt: new Date(), workflowDeleted: true, workflowName: null }) });
+    await screen.findByRole('heading', { name: /Deleted workflow/ });
+    expect(screen.queryByTestId('run-again')).toBeNull();
+  });
+});
+
+describe('RunDetailPage Back', () => {
+  it('returns to the list the person came from, with its project tab and filters', async () => {
+    renderPage({ initialEntry: { pathname: '/runs/r1', state: { from: '/projects/p-1?tab=runs&status=Failed' } } });
+    const back = await screen.findByRole('link', { name: 'Back to runs' });
+    expect(back).toHaveAttribute('href', '/projects/p-1?tab=runs&status=Failed');
+  });
+
+  it('falls back to the Runs list when opened directly', async () => {
+    renderPage();
+    expect(await screen.findByRole('link', { name: 'Back to runs' })).toHaveAttribute('href', '/runs');
   });
 });
