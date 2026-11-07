@@ -2,7 +2,7 @@
 // The Api's composition root - the only file in this project allowed to reference Infrastructure's
 // namespace directly, per the Project structure convention. Wires NLog, real JWT bearer
 // authentication against this component's own dev-only token issuer (see Auth/JwtOptions.cs's
-// file header for the full placeholder-pending-a-real-IdP account), claims-based policy
+// file header for the full placeholder-pending-a-real-IdP account), permission-based policy
 // authorization, the real Multi-Tenancy tenant-resolution pipeline, this component's own services
 // (via AddWebApiGatewayCore), health checks against real dependencies, named-origin CORS for the
 // Console/Studio browser SPAs, and OpenAPI. No business logic belongs here.
@@ -16,6 +16,7 @@ using AgentPlatform.WebApiGateway.Api.Validation;
 using AgentPlatform.WebApiGateway.Infrastructure.DependencyInjection;
 using FluentValidation;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using NLog.Web;
@@ -45,10 +46,10 @@ builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
-        // Keep claim types exactly as issued ("sub", "tenant_id", "role") rather than ASP.NET
+        // Keep claim types exactly as issued ("sub", "tenant_id") rather than ASP.NET
         // Core's legacy inbound-claim-type remapping to XML-namespace URIs - this is what lets
         // AgentPlatform.MultiTenancy's ClaimBasedTenantResolutionStrategy read "tenant_id"
-        // literally, and this Api's own controllers read "sub"/"role" literally.
+        // literally, and this Api's own controllers read "sub" literally.
         options.MapInboundClaims = false;
         options.TokenValidationParameters = new TokenValidationParameters
         {
@@ -106,12 +107,13 @@ builder.Services
 
 // --- Authorization: named policies only, per component-technical-specification.md §3's Security
 // checklist - no role checks inlined in controller bodies.
+builder.Services.AddScoped<IAuthorizationHandler, PermissionAuthorizationHandler>();
 builder.Services.AddAuthorizationBuilder()
-    .AddPolicy(AuthorizationPolicyNames.CanStartRun, p => p.RequireClaim("role", PlatformRoles.Operator, PlatformRoles.Admin))
-    .AddPolicy(AuthorizationPolicyNames.CanReadRun, p => p.RequireClaim("role", PlatformRoles.Operator, PlatformRoles.Viewer, PlatformRoles.Approver, PlatformRoles.Admin))
-    .AddPolicy(AuthorizationPolicyNames.CanCancelRun, p => p.RequireClaim("role", PlatformRoles.Operator, PlatformRoles.Admin))
-    .AddPolicy(AuthorizationPolicyNames.CanResolveApproval, p => p.RequireClaim("role", PlatformRoles.Approver, PlatformRoles.Admin))
-    .AddPolicy(AuthorizationPolicyNames.CanReadConnectorCatalog, p => p.RequireClaim("role", PlatformRoles.Operator, PlatformRoles.Viewer, PlatformRoles.Approver, PlatformRoles.Admin));
+    .AddPolicy(AuthorizationPolicyNames.CanStartRun, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.RunsStart)))
+    .AddPolicy(AuthorizationPolicyNames.CanReadRun, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.RunsView)))
+    .AddPolicy(AuthorizationPolicyNames.CanCancelRun, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.RunsCancel)))
+    .AddPolicy(AuthorizationPolicyNames.CanResolveApproval, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.ApprovalsResolve)))
+    .AddPolicy(AuthorizationPolicyNames.CanReadConnectorCatalog, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.WorkflowsView)));
 
 // --- CORS: Console and Studio are both browser SPAs served from a different origin than this
 // Api (Vite dev servers on their own localhost ports; a real deployment would serve them from a
@@ -210,7 +212,7 @@ app.UseAuthentication();
 
 // Tenant resolution runs after authentication (it reads validated claims) and before
 // authorization, so a request that cannot be attributed to a tenant is rejected (401) before any
-// role-based policy or controller action runs. Excluded from dev-auth (issuing a token happens
+// permission policy or controller action runs. Excluded from dev-auth (issuing a token happens
 // before a caller has one), health checks, and Swagger - none of these touch tenant-scoped data.
 app.UseWhen(
     context => !context.Request.Path.StartsWithSegments("/api/v1/dev-auth")

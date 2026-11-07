@@ -21,4 +21,14 @@ public interface ISessionProfileReader
     /// <returns>The resolved names (either of which may be <c>null</c> if that row is missing),
     /// or a fully <c>null</c> <see cref="SessionProfile"/> if neither row was found.</returns>
     Task<SessionProfile?> GetSessionProfileAsync(Guid tenantId, Guid userId, CancellationToken ct);
+
+    /// <summary>
+    /// Lists every permission code the caller holds through their database personas in this tenant.
+    /// Drives the Console's route guards and navigation (UX only; the server re-checks every call).
+    /// </summary>
+    /// <param name="tenantId">The caller's own ambient tenant id.</param>
+    /// <param name="userId">The caller's own id, from the validated "sub" claim.</param>
+    /// <param name="ct">Propagates cancellation.</param>
+    /// <returns>The distinct codes, ordered; empty when the user holds no persona in the tenant.</returns>
+    Task<IReadOnlyList<string>> GetPermissionCodesAsync(Guid tenantId, Guid userId, CancellationToken ct);
 }

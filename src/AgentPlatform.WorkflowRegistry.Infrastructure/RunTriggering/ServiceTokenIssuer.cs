@@ -53,7 +53,7 @@ public sealed class ServiceTokenIssuer
         _timeProvider = timeProvider;
     }
 
-    /// <summary>Issues a token acting as a trigger inside one tenant, with the Operator role (start + read runs).</summary>
+    /// <summary>Issues an identity-only token acting as a trigger inside one tenant. The Gateway admits it for run start only, after confirming the subject is an enabled trigger of that tenant.</summary>
     /// <param name="triggerId">Becomes <c>sub</c>, so the Gateway's logs attribute the run to the trigger.</param>
     /// <param name="tenantId">Becomes <c>tenant_id</c>: the workflow's owning tenant.</param>
     /// <returns>The compact JWT.</returns>
@@ -72,7 +72,6 @@ public sealed class ServiceTokenIssuer
         {
             ["sub"] = triggerId.ToString(),
             ["tenant_id"] = tenantId.ToString(),
-            ["role"] = "Operator",
             ["jti"] = Guid.NewGuid().ToString(),
             ["iss"] = _options.Issuer,
             ["aud"] = _options.Audience,

@@ -28,14 +28,14 @@ public static class WorkflowDefinitionEndpoints
     /// <returns>The same <paramref name="app"/>, for chaining.</returns>
     public static IEndpointRouteBuilder MapWorkflowDefinitionEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/v1/workflows", CreateAsync);
-        app.MapGet("/api/v1/workflows", ListAsync);
-        app.MapGet("/api/v1/workflows/{workflowId:guid}", GetAsync);
-        app.MapPut("/api/v1/workflows/{workflowId:guid}", UpdateAsync);
-        app.MapDelete("/api/v1/workflows/{workflowId:guid}", DeleteAsync);
-        app.MapPost("/api/v1/workflows/{workflowId:guid}/versions/draft", SaveDraftAsync);
-        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/draft", GetLatestDraftGraphAsync);
-        app.MapGet("/api/v1/workflows/{workflowId:guid}/promoted", GetPromotedGraphAsync);
+        app.MapPost("/api/v1/workflows", CreateAsync).RequirePermission(RegistryPermissions.Author);
+        app.MapGet("/api/v1/workflows", ListAsync).RequirePermission(RegistryPermissions.View);
+        app.MapGet("/api/v1/workflows/{workflowId:guid}", GetAsync).RequirePermission(RegistryPermissions.View);
+        app.MapPut("/api/v1/workflows/{workflowId:guid}", UpdateAsync).RequirePermission(RegistryPermissions.Author);
+        app.MapDelete("/api/v1/workflows/{workflowId:guid}", DeleteAsync).RequirePermission(RegistryPermissions.Author);
+        app.MapPost("/api/v1/workflows/{workflowId:guid}/versions/draft", SaveDraftAsync).RequirePermission(RegistryPermissions.Author);
+        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/draft", GetLatestDraftGraphAsync).RequirePermission(RegistryPermissions.View);
+        app.MapGet("/api/v1/workflows/{workflowId:guid}/promoted", GetPromotedGraphAsync).RequirePermission(RegistryPermissions.View);
         app.MapWorkflowVersionEndpoints();
         app.MapReleaseOverviewEndpoints();
 

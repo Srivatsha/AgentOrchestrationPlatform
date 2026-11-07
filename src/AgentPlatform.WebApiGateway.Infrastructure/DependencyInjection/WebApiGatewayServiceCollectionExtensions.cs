@@ -229,7 +229,12 @@ public static class WebApiGatewayServiceCollectionExtensions
         // names. Same cross-schema-read-over-the-shared-connection-string shape as
         // EfApprovalTaskListReader/EfPlatformMetricsService immediately above.
         services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.ISessionProfileReader>(
-            _ => new EfSessionProfileReader(connectionString));
+            sp => new EfSessionProfileReader(connectionString, sp.GetRequiredService<AgentPlatform.IdentityAccess.Application.Interfaces.IPersonaDefinitionReader>()));
+
+        // Interim trigger-caller check for run start (see ITriggerCallerVerifier.cs); removed when
+        // build-identity-provider adds allow-listed service clients.
+        services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.ITriggerCallerVerifier>(
+            _ => new EfTriggerCallerVerifier(connectionString));
 
         // Added 2026-10-30 (Workflow Studio AI chat): the real LLM Gateway pipeline, wired into
         // this host for the first time (previously only AgentRunner.Infrastructure called

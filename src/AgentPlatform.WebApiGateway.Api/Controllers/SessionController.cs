@@ -52,7 +52,9 @@ public sealed class SessionController : ControllerBase
 
         var profile = await _profileReader.GetSessionProfileAsync(tenantId, userId, ct).ConfigureAwait(false);
 
-        return Ok(new SessionProfileHttpResponse(profile?.TenantName, profile?.UserDisplayName));
+        var permissionCodes = await _profileReader.GetPermissionCodesAsync(tenantId, userId, ct).ConfigureAwait(false);
+
+        return Ok(new SessionProfileHttpResponse(profile?.TenantName, profile?.UserDisplayName, permissionCodes));
     }
 
     /// <summary>Resolves the calling tenant from the ambient, claims-populated Multi-Tenancy accessor - the same pattern ApprovalsController/WorkflowStudioChatSessionsController already establish.</summary>

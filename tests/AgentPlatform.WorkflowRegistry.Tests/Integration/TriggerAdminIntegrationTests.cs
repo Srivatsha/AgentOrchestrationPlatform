@@ -184,7 +184,7 @@ public sealed class TriggerAdminIntegrationTests : IAsyncLifetime
         var jwt = new JwtSecurityTokenHandler().ReadJwtToken(request.AuthParameter);
         Assert.Equal(TestSupport.DevTenantId.ToString(), jwt.Claims.Single(c => c.Type == "tenant_id").Value);
         Assert.Equal(enabled.Trigger.TriggerId.ToString(), jwt.Claims.Single(c => c.Type == "sub").Value);
-        Assert.Equal("Operator", jwt.Claims.Single(c => c.Type == "role").Value);
+        Assert.DoesNotContain(jwt.Claims, c => c.Type == "role");
 
         using var body = JsonDocument.Parse(request.Body);
         Assert.Equal(_workflowId.ToString(), body.RootElement.GetProperty("workflowId").GetString());

@@ -17,6 +17,8 @@
     <ProjectReference Include="..\AgentPlatform.WorkflowRegistry.Application\AgentPlatform.WorkflowRegistry.Application.csproj" />
     <ProjectReference Include="..\AgentPlatform.WorkflowRegistry.Infrastructure\AgentPlatform.WorkflowRegistry.Infrastructure.csproj" />
     <ProjectReference Include="..\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
+    <!-- Permission checks (build-permission-enforcement): the Registry asks the platform's single IPermissionChecker. -->
+    <ProjectReference Include="..\AgentPlatform.IdentityAccess.Infrastructure\AgentPlatform.IdentityAccess.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

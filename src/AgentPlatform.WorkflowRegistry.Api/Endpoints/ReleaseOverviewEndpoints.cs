@@ -1,10 +1,10 @@
 // File: ReleaseOverviewEndpoints.cs
 // The read-only tenant-wide release overview behind the Console's Release > Environments list. Runs
 // behind TenantResolutionMiddleware like every Registry route, so the reader sees only the caller's
-// tenant; no tenant id is ever taken from the request. Persona checks are added later by
-// build-permission-enforcement. Registered from MapWorkflowDefinitionEndpoints. The literal segment
+// tenant; no tenant id is ever taken from the request. Requires workflows.view (RequirePermission). Registered from MapWorkflowDefinitionEndpoints. The literal segment
 // "release-overview" cannot collide with /workflows/{workflowId:guid} because that route is guid-constrained.
 
+using AgentPlatform.WorkflowRegistry.Api.Auth;
 using AgentPlatform.WorkflowRegistry.Api.Contracts;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
 using AgentPlatform.WorkflowRegistry.Application.Models;
@@ -19,7 +19,7 @@ public static class ReleaseOverviewEndpoints
     /// <returns>The same builder, for chaining.</returns>
     public static IEndpointRouteBuilder MapReleaseOverviewEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/v1/workflows/release-overview", GetAsync);
+        app.MapGet("/api/v1/workflows/release-overview", GetAsync).RequirePermission(RegistryPermissions.View);
         return app;
     }
 

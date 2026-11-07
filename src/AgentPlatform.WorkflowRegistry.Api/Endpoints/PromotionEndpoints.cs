@@ -28,8 +28,8 @@ public static class PromotionEndpoints
     /// <returns>The same <paramref name="app"/>, for chaining.</returns>
     public static IEndpointRouteBuilder MapPromotionEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/v1/workflows/versions/{versionId:guid}/promote", PromoteAsync);
-        app.MapPost("/api/v1/workflows/{workflowId:guid}/rollback", RollbackAsync);
+        app.MapPost("/api/v1/workflows/versions/{versionId:guid}/promote", PromoteAsync).RequirePermission(RegistryPermissions.Promote);
+        app.MapPost("/api/v1/workflows/{workflowId:guid}/rollback", RollbackAsync).RequirePermission(RegistryPermissions.Promote);
 
         return app;
     }

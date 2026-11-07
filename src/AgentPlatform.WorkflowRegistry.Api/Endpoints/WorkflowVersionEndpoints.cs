@@ -23,12 +23,12 @@ public static class WorkflowVersionEndpoints
     /// <returns>The same builder, for chaining.</returns>
     public static IEndpointRouteBuilder MapWorkflowVersionEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions", ListAsync);
-        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/head", GetHeadAsync);
-        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/{versionId:guid}", GetAsync);
-        app.MapPost("/api/v1/workflows/{workflowId:guid}/versions/{versionId:guid}/restore", RestoreAsync);
-        app.MapGet("/api/v1/workflows/{workflowId:guid}/promotions", GetPromotionOverviewAsync);
-        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/{versionId:guid}/promotion-check", GetPromotionCheckAsync);
+        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions", ListAsync).RequirePermission(RegistryPermissions.View);
+        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/head", GetHeadAsync).RequirePermission(RegistryPermissions.View);
+        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/{versionId:guid}", GetAsync).RequirePermission(RegistryPermissions.View);
+        app.MapPost("/api/v1/workflows/{workflowId:guid}/versions/{versionId:guid}/restore", RestoreAsync).RequirePermission(RegistryPermissions.Author);
+        app.MapGet("/api/v1/workflows/{workflowId:guid}/promotions", GetPromotionOverviewAsync).RequirePermission(RegistryPermissions.View);
+        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/{versionId:guid}/promotion-check", GetPromotionCheckAsync).RequirePermission(RegistryPermissions.View);
         return app;
     }
 
