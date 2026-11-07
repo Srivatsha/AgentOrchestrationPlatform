@@ -47,6 +47,18 @@ export interface RunTimelineDto {
   approval: RunApprovalWaitDto | null;
   waitingUntilUtc: string | null;
   historyAvailable: boolean;
+  // Run context the Gateway adds so a run reads without a second call. All optional on the wire.
+  workflowId?: string | null;
+  workflowName?: string | null;
+  workflowVersionNumber?: number | null;
+  projectId?: string | null;
+  projectName?: string | null;
+  trigger?: string | null;
+  rerunOfRunId?: string | null;
+  /** A cancel was requested and the run has not ended yet. A fact, never a status. */
+  cancellationRequested?: boolean;
+  cancellationRequestedAt?: string | null;
+  inputPayloadJson?: string | null;
 }
 
 /** How a node is drawn while a run is being watched. */
@@ -193,4 +205,25 @@ export function resolveRunTarget(overview: PromotionOverview | null): RunTarget 
     };
   }
   return { canRun: true, versionNumber: env.versionNumber };
+}
+
+/** The run lifecycle's final states (atlas section 03): nothing more happens after these. */
+const FINAL_STATUSES: readonly string[] = ['Completed', 'Failed', 'Cancelled'];
+
+/** True when `status` is a final run state: polling stops and Cancel no longer applies. */
+export function isFinalStatus(status: string): boolean {
+  return FINAL_STATUSES.includes(status);
+}
+
+/**
+ * Cancel is offered only on a run that has not ended and has no cancel already on the way (asking
+ * twice is pointless; the Gateway would treat it as a no-op).
+ */
+export function canCancelRun(status: string, cancellationRequested: boolean): boolean {
+  return !isFinalStatus(status) && !cancellationRequested;
+}
+
+/** Run again is offered only once the run has ended; it starts a NEW run and never edits this one. */
+export function canRerunRun(status: string): boolean {
+  return isFinalStatus(status);
 }

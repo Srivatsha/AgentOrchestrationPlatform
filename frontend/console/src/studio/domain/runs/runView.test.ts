@@ -7,7 +7,10 @@
 import { describe, expect, it } from 'vitest';
 import type { PromotionOverview } from '../../api/versionsClient';
 import {
+  canCancelRun,
+  canRerunRun,
   formatDuration,
+  isFinalStatus,
   latestStepByNode,
   nextPollDelayMs,
   nodeVisuals,
@@ -140,5 +143,26 @@ describe('resolveRunTarget', () => {
 
   it('refuses when the overview is unknown', () => {
     expect(resolveRunTarget(null).canRun).toBe(false);
+  });
+});
+
+describe('run actions follow the state machine', () => {
+  it('treats Completed, Failed and Cancelled as final and nothing else', () => {
+    for (const s of ['Completed', 'Failed', 'Cancelled']) expect(isFinalStatus(s)).toBe(true);
+    for (const s of ['Queued', 'Dispatched', 'Running', 'Paused', 'Retrying']) expect(isFinalStatus(s)).toBe(false);
+  });
+
+  it('offers Cancel on every live status, but not once final or once a cancel is already requested', () => {
+    for (const s of ['Queued', 'Dispatched', 'Running', 'Paused', 'Retrying']) expect(canCancelRun(s, false)).toBe(true);
+    expect(canCancelRun('Running', true)).toBe(false);
+    expect(canCancelRun('Completed', false)).toBe(false);
+    expect(canCancelRun('Cancelled', false)).toBe(false);
+  });
+
+  it('offers Run again only after the run has ended', () => {
+    expect(canRerunRun('Failed')).toBe(true);
+    expect(canRerunRun('Cancelled')).toBe(true);
+    expect(canRerunRun('Running')).toBe(false);
+    expect(canRerunRun('Paused')).toBe(false);
   });
 });

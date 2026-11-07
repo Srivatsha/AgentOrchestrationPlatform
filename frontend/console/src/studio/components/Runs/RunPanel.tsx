@@ -14,6 +14,7 @@ import { Link } from 'react-router-dom';
 import type { IVersionsClient, PromotionOverview } from '../../api/versionsClient';
 import {
   RUN_ENVIRONMENT,
+  canCancelRun,
   formatDuration,
   latestStepByNode,
   parseRunInput,
@@ -231,7 +232,23 @@ export function RunPanel(props: RunPanelProps) {
                 {timeline?.isTerminal && timeline.startedAt && timeline.completedAt && (
                   <span className="text-xs text-ink-muted">took {formatDuration(Date.parse(timeline.completedAt) - Date.parse(timeline.startedAt))}</span>
                 )}
+                {timeline?.cancellationRequested && !timeline.isTerminal && (
+                  <span className="rounded-sm bg-warning-tint px-1.5 py-0.5 text-xs text-warning" role="status" data-testid="run-cancellation-requested">
+                    Cancellation requested
+                  </span>
+                )}
                 <div className="flex-1" />
+                {timeline && canCancelRun(timeline.status, timeline.cancellationRequested ?? false) && (
+                  <button
+                    type="button"
+                    onClick={() => void controls.cancel()}
+                    disabled={session.cancelling}
+                    className="rounded-sm border border-danger px-2 py-0.5 text-xs text-danger disabled:opacity-50"
+                    data-testid="run-cancel"
+                  >
+                    {session.cancelling ? 'Requesting…' : 'Cancel run'}
+                  </button>
+                )}
                 <Link to={`/runs/${session.runId}`} className="text-xs text-accent underline">
                   Open run details
                 </Link>
@@ -271,6 +288,12 @@ export function RunPanel(props: RunPanelProps) {
               {timeline?.waitingUntilUtc && !timeline.isTerminal && (
                 <p className="mb-2 text-xs text-ink-soft" role="status">
                   Waiting on a timer until {new Date(timeline.waitingUntilUtc).toLocaleTimeString()}.
+                </p>
+              )}
+
+              {session.cancelError && (
+                <p className="mb-2 text-xs text-danger" role="alert" data-testid="run-cancel-error">
+                  {session.cancelError}
                 </p>
               )}
 

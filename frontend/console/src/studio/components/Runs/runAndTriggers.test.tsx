@@ -47,9 +47,9 @@ const baseTimeline = (over: Partial<RunTimelineDto>): RunTimelineDto => ({
   ...over,
 });
 
-const idleSession = { phase: 'idle', runId: null, timeline: null, startError: null, pollWarning: null } as const;
+const idleSession = { phase: 'idle', runId: null, timeline: null, startError: null, pollWarning: null, cancelling: false, cancelError: null } as const;
 
-function renderPanel(opts: { devVersion: number | null; session?: Parameters<typeof RunPanel>[0]['session']; start?: (json: string) => Promise<void>; unsaved?: boolean; onOpenPromote?: () => void }) {
+function renderPanel(opts: { devVersion: number | null; session?: Parameters<typeof RunPanel>[0]['session']; start?: (json: string) => Promise<void>; unsaved?: boolean; onOpenPromote?: () => void; cancel?: () => Promise<void> }) {
   const start = opts.start ?? vi.fn(async () => {});
   render(
     <MemoryRouter>
@@ -57,7 +57,7 @@ function renderPanel(opts: { devVersion: number | null; session?: Parameters<typ
         workflowId="wf-1"
         versionsClient={versionsClientFor(opts.devVersion)}
         session={opts.session ?? idleSession}
-        controls={{ start, clear: vi.fn() }}
+        controls={{ start, cancel: opts.cancel ?? vi.fn(async () => {}), clear: vi.fn() }}
         hasUnsavedChanges={opts.unsaved ?? false}
         refreshKey={null}
         onOpenPromote={opts.onOpenPromote ?? (() => {})}
@@ -110,7 +110,7 @@ describe('RunPanel launcher', () => {
 });
 
 describe('RunPanel live view', () => {
-  const watching = (timeline: RunTimelineDto) => ({ phase: timeline.isTerminal ? 'finished' : 'watching', runId: 'run-1', timeline, startError: null, pollWarning: null }) as const;
+  const watching = (timeline: RunTimelineDto) => ({ phase: timeline.isTerminal ? 'finished' : 'watching', runId: 'run-1', timeline, startError: null, pollWarning: null, cancelling: false, cancelError: null }) as const;
 
   it('shows a failed run with its reason and the failing node', async () => {
     renderPanel({
@@ -188,6 +188,8 @@ describe('useRunSession', () => {
     return {
       startRun: vi.fn(async () => ({ runId: 'run-1' })),
       getTimeline: vi.fn(async () => timelines[Math.min(i++, timelines.length - 1)]),
+      cancelRun: vi.fn(async () => {}),
+      rerun: vi.fn(async () => ({ runId: 'run-2' })),
     };
   }
 
@@ -237,6 +239,83 @@ describe('useRunSession', () => {
     });
     expect(result.current[0].startError).toMatch(/promoted/);
     expect(client.getTimeline).not.toHaveBeenCalled();
+  });
+});
+
+describe('useRunSession cancel', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('asks the Gateway to cancel, re-reads the run at once, and keeps following until it is final', async () => {
+    const timelines = [baseTimeline({}), baseTimeline({ cancellationRequested: true }), baseTimeline({ isTerminal: true, status: 'Cancelled', outcome: 'Cancelled' })];
+    let i = 0;
+    const client = {
+      startRun: vi.fn(async () => ({ runId: 'run-1' })),
+      getTimeline: vi.fn(async () => timelines[Math.min(i++, timelines.length - 1)]),
+      cancelRun: vi.fn(async () => {}),
+      rerun: vi.fn(async () => ({ runId: 'run-2' })),
+    } satisfies IRunsClient;
+    const { result } = renderHook(() => useRunSession(client, 'wf'));
+    await act(async () => {
+      await result.current[1].start('{}');
+    });
+    await act(async () => {
+      await result.current[1].cancel();
+    });
+    expect(client.cancelRun).toHaveBeenCalledWith('run-1');
+    expect(result.current[0].timeline?.cancellationRequested).toBe(true);
+    expect(result.current[0].phase).toBe('watching');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+    expect(result.current[0].phase).toBe('finished');
+  });
+
+  it('shows why a cancel was refused', async () => {
+    const client = {
+      startRun: vi.fn(async () => ({ runId: 'run-1' })),
+      getTimeline: vi.fn(async () => baseTimeline({})),
+      cancelRun: vi.fn(async () => {
+        throw new Error('Run already finished.');
+      }),
+      rerun: vi.fn(),
+    } satisfies IRunsClient;
+    const { result } = renderHook(() => useRunSession(client, 'wf'));
+    await act(async () => {
+      await result.current[1].start('{}');
+    });
+    await act(async () => {
+      await result.current[1].cancel();
+    });
+    expect(result.current[0].cancelError).toBe('Run already finished.');
+  });
+});
+
+describe('RunPanel cancel', () => {
+  const live = (over: Partial<RunTimelineDto>) => ({ phase: 'watching', runId: 'run-1', timeline: baseTimeline(over), startError: null, pollWarning: null, cancelling: false, cancelError: null }) as const;
+
+  it('offers Cancel on a running run, and calls it', async () => {
+    const cancel = vi.fn(async () => {});
+    renderPanel({ devVersion: 1, session: live({}), cancel });
+    fireEvent.click(await screen.findByTestId('run-cancel'));
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it('shows "Cancellation requested" as a fact and no second Cancel button', async () => {
+    renderPanel({ devVersion: 1, session: live({ cancellationRequested: true }) });
+    expect((await screen.findByTestId('run-cancellation-requested')).textContent).toBe('Cancellation requested');
+    expect(screen.queryByTestId('run-cancel')).toBeNull();
+    expect(screen.queryByText(/cancelling/i)).toBeNull();
+  });
+
+  it('does not offer Cancel once the run is final', async () => {
+    renderPanel({ devVersion: 1, session: { ...live({ isTerminal: true, status: 'Completed', outcome: 'Succeeded' }), phase: 'finished' } });
+    await screen.findByTestId('run-live');
+    expect(screen.queryByTestId('run-cancel')).toBeNull();
   });
 });
 

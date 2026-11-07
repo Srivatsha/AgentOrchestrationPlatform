@@ -21,14 +21,24 @@ export interface RunSessionState {
   readonly startError: string | null;
   /** A transient or final problem reading the run's progress, or null. */
   readonly pollWarning: string | null;
+  /** True while a cancel request is on its way to the Gateway. */
+  readonly cancelling: boolean;
+  /** Why the last cancel request was refused (already ended, not permitted, ...), or null. */
+  readonly cancelError: string | null;
 }
 
-const IDLE: RunSessionState = { phase: 'idle', runId: null, timeline: null, startError: null, pollWarning: null };
+const IDLE: RunSessionState = { phase: 'idle', runId: null, timeline: null, startError: null, pollWarning: null, cancelling: false, cancelError: null };
 
 /** Controls returned alongside the state. */
 export interface RunSessionControls {
   /** Starts a run of the workflow's promoted version with this (already validated) JSON input. */
   readonly start: (inputPayloadJson: string) => Promise<void>;
+  /**
+   * Asks for the watched run to be cancelled, then re-reads it straight away so "Cancellation
+   * requested" shows without waiting for the next poll. Cancellation is cooperative: the run keeps
+   * going until its current step ends, so the session keeps polling until the run is final.
+   */
+  readonly cancel: () => Promise<void>;
   /** Forgets the current run and clears the canvas overlay. */
   readonly clear: () => void;
 }
@@ -40,6 +50,8 @@ export function useRunSession(client: IRunsClient, workflowId: string): readonly
   const generationRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const timerRef = useRef<number | null>(null);
+  // The run being watched and when it began (poll pacing), for cancel to resume the poll chain.
+  const watchedRef = useRef<{ runId: string; startedAtMs: number } | null>(null);
 
   const stopPolling = useCallback(() => {
     generationRef.current += 1;
@@ -96,7 +108,8 @@ export function useRunSession(client: IRunsClient, workflowId: string): readonly
         const { runId } = await client.startRun(workflowId, inputPayloadJson);
         if (generation !== generationRef.current) return;
         setState({ ...IDLE, phase: 'watching', runId });
-        poll(runId, generation, Date.now(), 0);
+        watchedRef.current = { runId, startedAtMs: Date.now() };
+        poll(runId, generation, watchedRef.current.startedAtMs, 0);
       } catch (err) {
         if (generation !== generationRef.current) return;
         setState({ ...IDLE, startError: err instanceof Error ? err.message : 'Could not start the run.' });
@@ -105,8 +118,26 @@ export function useRunSession(client: IRunsClient, workflowId: string): readonly
     [client, workflowId, poll, stopPolling],
   );
 
+  const cancel = useCallback(async () => {
+    const watched = watchedRef.current;
+    if (!watched) return;
+    setState((s) => ({ ...s, cancelling: true, cancelError: null }));
+    try {
+      await client.cancelRun(watched.runId);
+      setState((s) => ({ ...s, cancelling: false }));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not cancel the run.';
+      setState((s) => ({ ...s, cancelling: false, cancelError: message }));
+    }
+    // Success or a 409 (it just ended): either way, read the run now and keep following it.
+    if (watchedRef.current?.runId !== watched.runId) return;
+    stopPolling();
+    poll(watched.runId, generationRef.current, watched.startedAtMs, 0);
+  }, [client, poll, stopPolling]);
+
   const clear = useCallback(() => {
     stopPolling();
+    watchedRef.current = null;
     setState(IDLE);
   }, [stopPolling]);
 
@@ -118,8 +149,9 @@ export function useRunSession(client: IRunsClient, workflowId: string): readonly
   }, [workflowId, stopPolling]);
 
   useEffect(() => {
+    watchedRef.current = null;
     setState(IDLE);
   }, [workflowId]);
 
-  return [state, { start, clear }] as const;
+  return [state, { start, cancel, clear }] as const;
 }
