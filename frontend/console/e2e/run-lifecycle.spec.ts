@@ -3,7 +3,7 @@
  * The Execution console's browser test against REAL services (no mocked network): sign in with the
  * Gateway's dev token issuer, start a run of a promoted workflow from the Runs page, watch it appear
  * as Running on the live timeline, cancel it, and see "Cancellation requested" and then the final
- * Cancelled status.
+ * Cancelled status, then Run again (a new run id whose detail loads) and cancel that one too.
  *
  * It needs the real stack up (Gateway, Agent Runner worker, Workflow Registry, SQL Server) and one
  * promoted workflow whose first step is a long durable wait (so there is time to cancel). Set
@@ -54,6 +54,21 @@ test('start a real run, watch it on the timeline, cancel it, and see it end Canc
   await expect(page.getByText('Cancelled', { exact: true }).first()).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('run-cancel')).toHaveCount(0);
   await expect(page.getByTestId('run-again')).toBeVisible();
+
+  // Run again: confirm, and the browser lands on a NEW run whose detail page loads.
+  const cancelledRunId = page.url().match(/\/runs\/([0-9a-f-]{36})/)![1];
+  await page.getByTestId('run-again').click();
+  await page.getByTestId('confirm-rerun').click();
+  await expect.poll(() => page.url().match(/\/runs\/([0-9a-f-]{36})/)?.[1], { timeout: 30_000 }).not.toBe(cancelledRunId);
+  const newRunId = page.url().match(/\/runs\/([0-9a-f-]{36})/)![1];
+  expect(newRunId).not.toBe(cancelledRunId);
+  await expect(page.getByRole('heading', { name: new RegExp(WORKFLOW_NAME) })).toBeVisible();
+  // Queued, Dispatched or Running are all fine: the new run exists and is live, so Cancel is offered.
+  await expect(page.getByTestId('run-cancel')).toBeVisible({ timeout: 45_000 });
+  // Cancel the new run too so it does not linger (the wait step would otherwise run on).
+  await page.getByTestId('run-cancel').click();
+  await page.getByTestId('confirm-cancel').click();
+  await expect(page.getByText('Cancelled', { exact: true }).first()).toBeVisible({ timeout: 60_000 });
 
   // Back returns to the Runs list, where the run is listed as Cancelled.
   await page.getByRole('link', { name: 'Back to runs' }).click();
