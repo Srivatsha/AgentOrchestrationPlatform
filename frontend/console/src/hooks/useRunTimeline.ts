@@ -9,8 +9,10 @@
  * - a failed read after the first success is tolerated (shown as a warning) up to a few attempts,
  *   while a 401/403/404 stops at once, because retrying will not change the answer.
  *
- * Studio's own `useRunSession` follows a run it just started; this hook is the same idea for a run
- * opened by id, without any start/cancel capability (ISP).
+ * This is the only run follower in the Console: Studio no longer follows runs itself (its Test run
+ * starts a run and navigates to /runs/:runId, where this hook drives the live timeline), so the hook
+ * opens a run by id and has no start/cancel capability (ISP). Start, cancel and re-run live in
+ * `IWorkflowRunControlClient` (studio/api/runsClient).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useClients } from '../clients/ClientProvider';
