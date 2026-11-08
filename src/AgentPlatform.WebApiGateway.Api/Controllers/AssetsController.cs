@@ -4,6 +4,8 @@
 // header for why this returns Application DTOs directly. Upsert dispatches to the one typed
 // IAssetWriter method matching the request's AssetTypeName - never a generic "write whatever
 // value is present" path, so a caller can't smuggle a value into the wrong column.
+// 2026-11-07 (build-console-module-fixes G11/G14): CreateOnly in the body selects the no-overwrite
+// IAssetCreator; invalid input maps to 400, a taken name to 409.
 
 using System.Text.Json;
 using AgentPlatform.AssetsService.Application.Interfaces;
@@ -21,12 +23,14 @@ public sealed class AssetsController : ControllerBase
 {
     private readonly IAssetManagementReader _reader;
     private readonly IAssetWriter _writer;
+    private readonly IAssetCreator _creator;
 
     /// <summary>Creates the controller.</summary>
-    public AssetsController(IAssetManagementReader reader, IAssetWriter writer)
+    public AssetsController(IAssetManagementReader reader, IAssetWriter writer, IAssetCreator creator)
     {
         _reader = reader;
         _writer = writer;
+        _creator = creator;
     }
 
     /// <summary>Lists assets visible to the ambient tenant, optionally narrowed to one project via
@@ -36,28 +40,71 @@ public sealed class AssetsController : ControllerBase
     public async Task<IActionResult> List([FromQuery] Guid? projectId) => Ok(await _reader.ListAssetsAsync(projectId).ConfigureAwait(false));
 
     /// <summary>Creates or updates one asset. Requires <c>assets.manage</c>; dispatches to the one
-    /// typed IAssetWriter method matching <see cref="UpsertAssetRequest.AssetTypeName"/>.</summary>
+    /// typed writer method matching <see cref="UpsertAssetRequest.AssetTypeName"/>.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Pick the writer: <c>CreateOnly == true</c> uses the create-only IAssetCreator (a taken name
+    ///    is a 409, never an overwrite); anything else is an edit and uses IAssetWriter's upsert.
+    /// 2. Validate the typed value: a missing Integer, an unparsable or missing Json, and a blank name
+    ///    or credential field are a 400, never a silent 0, "{}", or unhandled exception.
+    /// 3. Map Domain exceptions: authorization 403, unknown project 404, name taken 409, bad input 400.
+    /// </remarks>
     [HttpPut]
     public async Task<IActionResult> Upsert([FromBody] UpsertAssetRequest request)
     {
+        var create = request.CreateOnly == true;
         try
         {
             switch (request.AssetTypeName)
             {
                 case "Text":
-                    await _writer.UpsertTextAsync(request.Name, request.ProjectId, request.TextValue ?? string.Empty).ConfigureAwait(false);
+                    await (create
+                        ? _creator.CreateTextAsync(request.Name, request.ProjectId, request.TextValue ?? string.Empty)
+                        : _writer.UpsertTextAsync(request.Name, request.ProjectId, request.TextValue ?? string.Empty)).ConfigureAwait(false);
                     break;
                 case "Integer":
-                    await _writer.UpsertIntegerAsync(request.Name, request.ProjectId, request.IntegerValue ?? 0).ConfigureAwait(false);
+                    if (request.IntegerValue is null)
+                    {
+                        return Problem(statusCode: StatusCodes.Status400BadRequest, title: "An Integer asset needs a whole-number value.");
+                    }
+
+                    await (create
+                        ? _creator.CreateIntegerAsync(request.Name, request.ProjectId, request.IntegerValue.Value)
+                        : _writer.UpsertIntegerAsync(request.Name, request.ProjectId, request.IntegerValue.Value)).ConfigureAwait(false);
                     break;
                 case "Bool":
-                    await _writer.UpsertBoolAsync(request.Name, request.ProjectId, request.BoolValue ?? false).ConfigureAwait(false);
+                    if (request.BoolValue is null)
+                    {
+                        return Problem(statusCode: StatusCodes.Status400BadRequest, title: "A Bool asset needs a true or false value.");
+                    }
+
+                    await (create
+                        ? _creator.CreateBoolAsync(request.Name, request.ProjectId, request.BoolValue.Value)
+                        : _writer.UpsertBoolAsync(request.Name, request.ProjectId, request.BoolValue.Value)).ConfigureAwait(false);
                     break;
                 case "Json":
-                    await _writer.UpsertJsonAsync(request.Name, request.ProjectId, JsonDocument.Parse(request.JsonValue ?? "{}")).ConfigureAwait(false);
+                    JsonDocument document;
+                    try
+                    {
+                        document = JsonDocument.Parse(request.JsonValue ?? string.Empty);
+                    }
+                    catch (JsonException)
+                    {
+                        return Problem(statusCode: StatusCodes.Status400BadRequest, title: "A Json asset needs a valid JSON value.");
+                    }
+
+                    using (document)
+                    {
+                        await (create
+                            ? _creator.CreateJsonAsync(request.Name, request.ProjectId, document)
+                            : _writer.UpsertJsonAsync(request.Name, request.ProjectId, document)).ConfigureAwait(false);
+                    }
+
                     break;
                 case "Credential":
-                    await _writer.UpsertCredentialPointerAsync(request.Name, request.ProjectId, request.CredentialTargetType ?? string.Empty, request.CredentialScopeName ?? string.Empty).ConfigureAwait(false);
+                    await (create
+                        ? _creator.CreateCredentialPointerAsync(request.Name, request.ProjectId, request.CredentialTargetType ?? string.Empty, request.CredentialScopeName ?? string.Empty)
+                        : _writer.UpsertCredentialPointerAsync(request.Name, request.ProjectId, request.CredentialTargetType ?? string.Empty, request.CredentialScopeName ?? string.Empty)).ConfigureAwait(false);
                     break;
                 default:
                     return Problem(statusCode: StatusCodes.Status400BadRequest, title: $"Unrecognized assetTypeName '{request.AssetTypeName}'.");
@@ -72,6 +119,14 @@ public sealed class AssetsController : ControllerBase
         catch (AssetProjectNotFoundException ex)
         {
             return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
+        }
+        catch (AssetAlreadyExistsException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
+        }
+        catch (AssetInvalidInputException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: ex.Message);
         }
     }
 
@@ -97,7 +152,8 @@ public sealed class AssetsController : ControllerBase
 
 /// <summary>Wire request for <see cref="AssetsController.Upsert"/>. Exactly one of the typed value
 /// fields is meaningful, selected by <see cref="AssetTypeName"/> - never inferred from which field
-/// happens to be non-null.</summary>
+/// happens to be non-null. <see cref="CreateOnly"/> (added 2026-11-07, G11) true means "create, and
+/// refuse with 409 if the name is taken at that scope"; null or false is an edit (upsert).</summary>
 public sealed record UpsertAssetRequest(
     string Name,
     Guid? ProjectId,
@@ -107,4 +163,5 @@ public sealed record UpsertAssetRequest(
     bool? BoolValue,
     string? JsonValue,
     string? CredentialTargetType,
-    string? CredentialScopeName);
+    string? CredentialScopeName,
+    bool? CreateOnly = null);

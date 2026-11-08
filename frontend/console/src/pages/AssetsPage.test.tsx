@@ -1,0 +1,203 @@
+/**
+ * File: AssetsPage.test.tsx
+ * Added 2026-11-07 (build-console-module-fixes, G11-G14). Component tests for the Assets page with the
+ * `IAssetClient` interface faked (never the network): delete uses the ROW's own projectId and rows of
+ * the same name in different scopes stay distinct (G12); delete asks first and a failed delete is an
+ * alert (G13); Bool sends what it shows, Integer/Json/credential fields are validated before anything
+ * is sent, and a server 400 message is shown (G14); create is create-only and a 409 is reported, Edit
+ * upserts the row's own scope with name and type fixed (G11); credential rows and the credential edit
+ * form expose no value and no reveal control.
+ */
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { AssetsPage } from './AssetsPage';
+import { ClientProvider } from '../clients/ClientProvider';
+import { ApiError } from '../api/errors';
+import type { AssetSummary, IAssetClient } from '../api/IAssetClient';
+
+const PROJECT = 'proj-1';
+
+/** Builds a row with sensible defaults. */
+function row(over: Partial<AssetSummary>): AssetSummary {
+  return {
+    name: 'greeting',
+    projectId: null,
+    assetTypeName: 'Text',
+    valuePreview: 'hello',
+    credentialTargetType: null,
+    credentialScopeName: null,
+    updatedAt: '2026-11-07T00:00:00Z',
+    ...over,
+  };
+}
+
+/** Renders the page over a fake client; returns the client's spies. */
+function renderPage(rows: AssetSummary[], over: Partial<IAssetClient> = {}, projectId: string | null = null) {
+  const client = {
+    listAssets: vi.fn(async () => rows),
+    upsertValue: vi.fn(async () => undefined),
+    upsertCredentialPointer: vi.fn(async () => undefined),
+    deleteAsset: vi.fn(async () => undefined),
+    ...over,
+  } as unknown as IAssetClient & Record<string, ReturnType<typeof vi.fn>>;
+  render(
+    <ClientProvider clients={{ assetClient: client }}>
+      <AssetsPage projectId={projectId} />
+    </ClientProvider>,
+  );
+  return client;
+}
+
+/** Fills the New asset form's name, type and value. */
+function fillNew(name: string, type: string, value?: string) {
+  fireEvent.click(screen.getByRole('button', { name: /new asset/i }));
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: name } });
+  fireEvent.change(screen.getByLabelText('Type'), { target: { value: type } });
+  if (value !== undefined) fireEvent.change(screen.getByLabelText('Value'), { target: { value } });
+}
+
+describe('AssetsPage delete (G12, G13)', () => {
+  it('deletes a project row with that row projectId, not the page scope, after confirmation', async () => {
+    const client = renderPage([row({ projectId: PROJECT }), row({ projectId: null })]);
+    await screen.findAllByText('greeting');
+    // Two rows with the same name are both present (unique keys per scope).
+    expect(screen.getAllByText('greeting')).toHaveLength(2);
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Delete greeting' })[0]);
+    expect(client.deleteAsset).not.toHaveBeenCalled(); // confirmation first
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(/project asset/i)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(client.deleteAsset).toHaveBeenCalledWith('greeting', PROJECT));
+    expect(client.deleteAsset).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancelling the confirmation deletes nothing', async () => {
+    const client = renderPage([row({})]);
+    await screen.findByText('greeting');
+    fireEvent.click(screen.getByRole('button', { name: 'Delete greeting' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(client.deleteAsset).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('shows a failed delete as an alert', async () => {
+    renderPage([row({})], { deleteAsset: vi.fn(async () => { throw new ApiError('Forbidden by policy.', 403, 'forbidden'); }) });
+    await screen.findByText('greeting');
+    fireEvent.click(screen.getByRole('button', { name: 'Delete greeting' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Could not delete "greeting"');
+    expect(alert).toHaveTextContent('Forbidden by policy.');
+  });
+});
+
+describe('AssetsPage create (G11, G14)', () => {
+  it('Bool shows true and sends true without touching the control', async () => {
+    const client = renderPage([]);
+    await screen.findByText('No assets yet.');
+    fillNew('flag', 'Bool');
+    expect(screen.getByLabelText('Value')).toHaveValue('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Create asset' }));
+    await waitFor(() => expect(client.upsertValue).toHaveBeenCalledWith('flag', null, 'Bool', 'true', true));
+  });
+
+  it('sends create-only, scoped to the page project', async () => {
+    const client = renderPage([], {}, PROJECT);
+    await screen.findByText('No assets yet.');
+    fillNew('motd', 'Text', 'hi');
+    fireEvent.click(screen.getByRole('button', { name: 'Create asset' }));
+    await waitFor(() => expect(client.upsertValue).toHaveBeenCalledWith('motd', PROJECT, 'Text', 'hi', true));
+  });
+
+  it('reports a 409 as name-taken instead of overwriting', async () => {
+    renderPage([], { upsertValue: vi.fn(async () => { throw new ApiError('exists', 409, 'unknown'); }) });
+    await screen.findByText('No assets yet.');
+    fillNew('motd', 'Text', 'hi');
+    fireEvent.click(screen.getByRole('button', { name: 'Create asset' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('already exists');
+  });
+
+  it.each([['abc'], ['1.5'], ['']])('rejects Integer "%s" at the form and sends nothing', async (bad) => {
+    const client = renderPage([]);
+    await screen.findByText('No assets yet.');
+    fillNew('count', 'Integer', bad);
+    fireEvent.click(screen.getByRole('button', { name: 'Create asset' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('whole-number');
+    expect(client.upsertValue).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid Json at the form and sends nothing', async () => {
+    const client = renderPage([]);
+    await screen.findByText('No assets yet.');
+    fillNew('cfg', 'Json', '{nope');
+    fireEvent.click(screen.getByRole('button', { name: 'Create asset' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('valid JSON');
+    expect(client.upsertValue).not.toHaveBeenCalled();
+  });
+
+  it('rejects blank credential fields at the form and sends nothing', async () => {
+    const client = renderPage([]);
+    await screen.findByText('No assets yet.');
+    fillNew('cred', 'Credential');
+    fireEvent.click(screen.getByRole('button', { name: 'Create asset' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('target type');
+    expect(client.upsertCredentialPointer).not.toHaveBeenCalled();
+  });
+
+  it('shows the server 400 message when the server still refuses', async () => {
+    renderPage([], { upsertValue: vi.fn(async () => { throw new ApiError('A Json asset needs a valid JSON value.', 400, 'validation'); }) });
+    await screen.findByText('No assets yet.');
+    fillNew('cfg', 'Json', '{}');
+    fireEvent.click(screen.getByRole('button', { name: 'Create asset' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('A Json asset needs a valid JSON value.');
+  });
+});
+
+describe('AssetsPage edit (G11)', () => {
+  it('edits a row with name and type fixed, as an upsert against the row own scope', async () => {
+    const client = renderPage([row({ projectId: PROJECT, assetTypeName: 'Integer', valuePreview: '7', name: 'limit' })]);
+    await screen.findByText('limit');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit limit' }));
+    expect(screen.getByLabelText('Name')).toBeDisabled();
+    expect(screen.getByLabelText('Type')).toBeDisabled();
+    expect(screen.getByLabelText('Value')).toHaveValue('7');
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: '9' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(client.upsertValue).toHaveBeenCalledWith('limit', PROJECT, 'Integer', '9', false));
+  });
+
+  it('prefills a Bool row from the server casing', async () => {
+    renderPage([row({ assetTypeName: 'Bool', valuePreview: 'False', name: 'flag' })]);
+    await screen.findByText('flag');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit flag' }));
+    expect(screen.getByLabelText('Value')).toHaveValue('false');
+  });
+});
+
+describe('AssetsPage credentials never expose a value', () => {
+  const cred = row({ name: 'sf', assetTypeName: 'Credential', valuePreview: null, credentialTargetType: 'Salesforce', credentialScopeName: 'read-only' });
+
+  it('the credential row shows the pointer only and no reveal control', async () => {
+    renderPage([cred]);
+    await screen.findByText('sf');
+    expect(screen.getByText(/Salesforce\/read-only \(never shown\)/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /reveal|show|copy/i })).not.toBeInTheDocument();
+  });
+
+  it('the credential edit form holds only target and scope, no value field, no reveal control', async () => {
+    const client = renderPage([cred]);
+    await screen.findByText('sf');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit sf' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByLabelText('Credential target type')).toHaveValue('Salesforce');
+    expect(within(dialog).getByLabelText('Credential scope name')).toHaveValue('read-only');
+    expect(within(dialog).queryByLabelText('Value')).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: /reveal|show|copy/i })).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(/secret|password|token/i)).not.toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText('Credential scope name'), { target: { value: 'write' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(client.upsertCredentialPointer).toHaveBeenCalledWith('sf', null, 'Salesforce', 'write', false));
+  });
+});

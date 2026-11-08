@@ -9,11 +9,17 @@ namespace AgentPlatform.AssetsService.Tests.Fakes;
 using AgentPlatform.AssetsService.Application.Interfaces;
 using AgentPlatform.AssetsService.Domain.Entities;
 
+/// <summary>In-memory <see cref="IAssetStore"/> double that returns canned rows and counts writes and deletes.</summary>
 public sealed class FakeAssetStore : IAssetStore
 {
+    /// <summary>How many Upsert* calls have been made.</summary>
     public int UpsertCallCount { get; private set; }
 
+    /// <summary>How many DeleteAsync calls have been made.</summary>
     public int DeleteCallCount { get; private set; }
+
+    /// <summary>The createOnly flag of the most recent write (G11), so a test can prove Create* sends true and Upsert* sends false.</summary>
+    public bool? LastCreateOnly { get; private set; }
 
     /// <summary>Used when <see cref="Rows"/> is empty - the simple, single-result case.</summary>
     public Asset? NextFindResult { get; set; }
@@ -22,6 +28,7 @@ public sealed class FakeAssetStore : IAssetStore
     /// tenant-level rows in the same lookup sequence (the override test).</summary>
     public Dictionary<(Guid? ProjectId, string Name), Asset> Rows { get; } = new();
 
+    /// <summary>Looks up by (projectId, name) in <see cref="Rows"/> when it has entries, otherwise returns <see cref="NextFindResult"/>.</summary>
     public Task<Asset?> FindAsync(Guid? projectId, string name)
     {
         if (Rows.Count > 0)
@@ -32,36 +39,47 @@ public sealed class FakeAssetStore : IAssetStore
         return Task.FromResult(NextFindResult);
     }
 
-    public Task UpsertTextAsync(Guid? projectId, string name, string value, DateTimeOffset now)
+    /// <summary>Counts the call and remembers the createOnly flag without storing anything.</summary>
+    public Task UpsertTextAsync(Guid? projectId, string name, string value, DateTimeOffset now, bool createOnly = false)
     {
         UpsertCallCount++;
+        LastCreateOnly = createOnly;
         return Task.CompletedTask;
     }
 
-    public Task UpsertIntegerAsync(Guid? projectId, string name, long value, DateTimeOffset now)
+    /// <summary>Counts the call and remembers the createOnly flag without storing anything.</summary>
+    public Task UpsertIntegerAsync(Guid? projectId, string name, long value, DateTimeOffset now, bool createOnly = false)
     {
         UpsertCallCount++;
+        LastCreateOnly = createOnly;
         return Task.CompletedTask;
     }
 
-    public Task UpsertBoolAsync(Guid? projectId, string name, bool value, DateTimeOffset now)
+    /// <summary>Counts the call and remembers the createOnly flag without storing anything.</summary>
+    public Task UpsertBoolAsync(Guid? projectId, string name, bool value, DateTimeOffset now, bool createOnly = false)
     {
         UpsertCallCount++;
+        LastCreateOnly = createOnly;
         return Task.CompletedTask;
     }
 
-    public Task UpsertJsonAsync(Guid? projectId, string name, string jsonValue, DateTimeOffset now)
+    /// <summary>Counts the call and remembers the createOnly flag without storing anything.</summary>
+    public Task UpsertJsonAsync(Guid? projectId, string name, string jsonValue, DateTimeOffset now, bool createOnly = false)
     {
         UpsertCallCount++;
+        LastCreateOnly = createOnly;
         return Task.CompletedTask;
     }
 
-    public Task UpsertCredentialPointerAsync(Guid? projectId, string name, string targetType, string scopeName, DateTimeOffset now)
+    /// <summary>Counts the call and remembers the createOnly flag without storing anything.</summary>
+    public Task UpsertCredentialPointerAsync(Guid? projectId, string name, string targetType, string scopeName, DateTimeOffset now, bool createOnly = false)
     {
         UpsertCallCount++;
+        LastCreateOnly = createOnly;
         return Task.CompletedTask;
     }
 
+    /// <summary>Counts the delete without removing anything.</summary>
     public Task DeleteAsync(Guid? projectId, string name)
     {
         DeleteCallCount++;

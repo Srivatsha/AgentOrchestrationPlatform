@@ -13,6 +13,9 @@
 // UQ_Assets_Tenant_Project_Name violation on the losing INSERT and retrying it as an UPDATE against
 // the row the winner just created - never silently dropping the losing caller's write.
 //
+// CREATE-ONLY (2026-11-07, G11): a createOnly write skips the find and INSERTs; the unique constraint
+// decides atomically and a violation surfaces as AssetAlreadyExistsException (never an overwrite).
+//
 // WRITING ONLY THE RELEVANT COLUMN, PER TYPE. Every Upsert* method below sets exactly the one value
 // column (or the two credential columns together) matching its own AssetType and explicitly nulls
 // every other value column - the same "exactly one slot populated" invariant Domain's Asset
@@ -28,6 +31,7 @@ using Microsoft.EntityFrameworkCore;
 using AgentPlatform.AssetsService.Application.Interfaces;
 using AgentPlatform.AssetsService.Domain.Entities;
 using AgentPlatform.AssetsService.Domain.Enums;
+using AgentPlatform.AssetsService.Domain.Exceptions;
 using AgentPlatform.AssetsService.Infrastructure.Persistence.Records;
 using AgentPlatform.MultiTenancy.Domain.ValueObjects;
 
@@ -68,24 +72,24 @@ public sealed class EfAssetStore : IAssetStore
     }
 
     /// <inheritdoc />
-    public Task UpsertTextAsync(Guid? projectId, string name, string value, DateTimeOffset now) =>
-        UpsertAsync(projectId, name, AssetType.Text, textValue: value, integerValue: null, boolValue: null, jsonValue: null, credentialTargetType: null, credentialScopeName: null, now);
+    public Task UpsertTextAsync(Guid? projectId, string name, string value, DateTimeOffset now, bool createOnly = false) =>
+        UpsertAsync(projectId, name, AssetType.Text, textValue: value, integerValue: null, boolValue: null, jsonValue: null, credentialTargetType: null, credentialScopeName: null, now, createOnly);
 
     /// <inheritdoc />
-    public Task UpsertIntegerAsync(Guid? projectId, string name, long value, DateTimeOffset now) =>
-        UpsertAsync(projectId, name, AssetType.Integer, textValue: null, integerValue: value, boolValue: null, jsonValue: null, credentialTargetType: null, credentialScopeName: null, now);
+    public Task UpsertIntegerAsync(Guid? projectId, string name, long value, DateTimeOffset now, bool createOnly = false) =>
+        UpsertAsync(projectId, name, AssetType.Integer, textValue: null, integerValue: value, boolValue: null, jsonValue: null, credentialTargetType: null, credentialScopeName: null, now, createOnly);
 
     /// <inheritdoc />
-    public Task UpsertBoolAsync(Guid? projectId, string name, bool value, DateTimeOffset now) =>
-        UpsertAsync(projectId, name, AssetType.Bool, textValue: null, integerValue: null, boolValue: value, jsonValue: null, credentialTargetType: null, credentialScopeName: null, now);
+    public Task UpsertBoolAsync(Guid? projectId, string name, bool value, DateTimeOffset now, bool createOnly = false) =>
+        UpsertAsync(projectId, name, AssetType.Bool, textValue: null, integerValue: null, boolValue: value, jsonValue: null, credentialTargetType: null, credentialScopeName: null, now, createOnly);
 
     /// <inheritdoc />
-    public Task UpsertJsonAsync(Guid? projectId, string name, string jsonValue, DateTimeOffset now) =>
-        UpsertAsync(projectId, name, AssetType.Json, textValue: null, integerValue: null, boolValue: null, jsonValue: jsonValue, credentialTargetType: null, credentialScopeName: null, now);
+    public Task UpsertJsonAsync(Guid? projectId, string name, string jsonValue, DateTimeOffset now, bool createOnly = false) =>
+        UpsertAsync(projectId, name, AssetType.Json, textValue: null, integerValue: null, boolValue: null, jsonValue: jsonValue, credentialTargetType: null, credentialScopeName: null, now, createOnly);
 
     /// <inheritdoc />
-    public Task UpsertCredentialPointerAsync(Guid? projectId, string name, string targetType, string scopeName, DateTimeOffset now) =>
-        UpsertAsync(projectId, name, AssetType.Credential, textValue: null, integerValue: null, boolValue: null, jsonValue: null, credentialTargetType: targetType, credentialScopeName: scopeName, now);
+    public Task UpsertCredentialPointerAsync(Guid? projectId, string name, string targetType, string scopeName, DateTimeOffset now, bool createOnly = false) =>
+        UpsertAsync(projectId, name, AssetType.Credential, textValue: null, integerValue: null, boolValue: null, jsonValue: null, credentialTargetType: targetType, credentialScopeName: scopeName, now, createOnly);
 
     /// <inheritdoc />
     /// <remarks>Idempotent: deleting a row that does not exist at this scope is a benign no-op, never an error.</remarks>
@@ -111,9 +115,11 @@ public sealed class EfAssetStore : IAssetStore
         string? jsonValue,
         string? credentialTargetType,
         string? credentialScopeName,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        bool createOnly)
     {
-        var existing = await _db.Assets
+        // Create-only: no read-then-write. A plain INSERT; the unique constraint is the arbiter.
+        var existing = createOnly ? null : await _db.Assets
             .SingleOrDefaultAsync(a => a.ProjectId == projectId && a.Name == name)
             .ConfigureAwait(false);
 
@@ -147,6 +153,11 @@ public sealed class EfAssetStore : IAssetStore
             // detach the failed insert and retry once as an update against the row the winner just
             // committed, so this caller's write is never silently dropped.
             _db.Entry(record).State = EntityState.Detached;
+
+            if (createOnly)
+            {
+                throw new AssetAlreadyExistsException(name, projectId);
+            }
 
             var winner = await _db.Assets
                 .SingleAsync(a => a.ProjectId == projectId && a.Name == name)

@@ -20,6 +20,9 @@
  * name/description, calling the new `IProjectClient.updateProject` - there was previously no way
  * at all to fix a typo in a project's name without archiving and re-creating it.
  *
+ * 2026-11-07 (build-console-module-fixes, G13): Archive project asks for confirmation first, and a failed
+ * archive shows an alert instead of an unhandled rejection.
+ *
  * The active tab is held in the URL (`?tab=`), so Back from a run opened in the Runs tab returns there.
  */
 import { useEffect, useState } from 'react';
@@ -29,6 +32,7 @@ import { useProjectMetrics } from '../hooks/useProjectMetrics';
 import { useClients } from '../clients/ClientProvider';
 import { useSelectedProject } from '../projects/ProjectContext';
 import { Dialog } from '../components/Dialog';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { StatTile } from '../components/StatTile';
 import { IconActivity, IconArchive, IconAssets, IconEdit, IconPlus, IconProjects, IconQueues, IconStudio } from '../components/icons';
 import { ApiError } from '../api/errors';
@@ -70,6 +74,8 @@ export function ProjectsPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [archiving, setArchiving] = useState(false);
+  const [confirmArchive, setConfirmArchive] = useState(false);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
   // The active tab is held in the URL (`?tab=runs`), not component state, so Back from a run
   // returns to this project's Runs tab (with its filters) rather than resetting to Workflows.
   const [searchParams, setSearchParams] = useSearchParams();
@@ -165,25 +171,30 @@ export function ProjectsPage() {
   }
 
   /**
-   * Archives a project.
+   * Archives a project (called after the user confirms).
    * @param projectId The project to archive.
    * @remarks
    * Steps:
-   * 1. Mark archiving.
+   * 1. Clear the previous error and mark archiving.
    * 2. Call `archiveProject`.
    * 3. If it was the selected project, clear the selection; refresh the list.
-   * 4. Always clear archiving (errors propagate to the caller).
+   * 4. On failure show an alert with the reason (G13) instead of an unhandled rejection.
+   * 5. Always clear archiving and close the confirmation.
    */
   async function handleArchive(projectId: string) {
     setArchiving(true);
+    setArchiveError(null);
     try {
       await projectClient.archiveProject(projectId);
       if (selectedProjectId === projectId) {
         setSelectedProjectId(null);
       }
       refresh();
+    } catch (e) {
+      setArchiveError(`Could not archive the project: ${e instanceof ApiError ? e.message : 'the request failed.'}`);
     } finally {
       setArchiving(false);
+      setConfirmArchive(false);
     }
   }
 
@@ -232,12 +243,18 @@ export function ProjectsPage() {
                 <IconEdit size={14} />
                 Edit
               </button>
-              <button type="button" onClick={() => handleArchive(selectedProject.projectId)} disabled={archiving} className="btn-danger-text">
+              <button type="button" onClick={() => setConfirmArchive(true)} disabled={archiving} className="btn-danger-text">
                 <IconArchive size={14} />
                 {archiving ? 'Archiving…' : 'Archive project'}
               </button>
             </div>
           </div>
+
+          {archiveError && (
+            <p className="text-sm text-danger" role="alert">
+              {archiveError}
+            </p>
+          )}
 
           {metricsLoading && <p className="text-sm text-ink-soft">Loading metrics…</p>}
           {metrics && (
@@ -286,6 +303,19 @@ export function ProjectsPage() {
           {activeTab === 'queues' && <QueuesPage projectId={selectedProject.projectId} />}
           {activeTab === 'runs' && <RunListPage projectId={selectedProject.projectId} />}
         </>
+      )}
+
+      {confirmArchive && selectedProject && (
+        <ConfirmDialog
+          title="Archive project"
+          confirmLabel="Archive"
+          busy={archiving}
+          onConfirm={() => handleArchive(selectedProject.projectId)}
+          onCancel={() => setConfirmArchive(false)}
+        >
+          Archive <strong className="text-ink">{selectedProject.name}</strong>? It leaves the project list and can no longer be selected. Its workflows,
+          assets and queues are not deleted.
+        </ConfirmDialog>
       )}
 
       {showCreate && (

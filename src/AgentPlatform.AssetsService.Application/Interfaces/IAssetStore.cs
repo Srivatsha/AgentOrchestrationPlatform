@@ -20,6 +20,10 @@ namespace AgentPlatform.AssetsService.Application.Interfaces;
 using AgentPlatform.AssetsService.Domain.Entities;
 
 /// <summary>Persistence for <c>assets.Assets</c>, scoped to the ambient ("current request") tenant.</summary>
+/// <remarks>Added 2026-11-07 (build-console-module-fixes, G11): every Upsert* takes a trailing
+/// <c>createOnly</c> flag. When true the write is a plain INSERT that must not replace an existing
+/// row; a row already at (tenant, project, name) throws <c>AssetAlreadyExistsException</c>, decided
+/// atomically by the UQ_Assets_Tenant_Project_Name unique constraint, never by a prior read.</remarks>
 public interface IAssetStore
 {
     /// <summary>
@@ -31,20 +35,20 @@ public interface IAssetStore
     Task<Asset?> FindAsync(Guid? projectId, string name);
 
     /// <summary>Inserts or updates a <c>Text</c>-typed row at the given scope.</summary>
-    Task UpsertTextAsync(Guid? projectId, string name, string value, DateTimeOffset now);
+    Task UpsertTextAsync(Guid? projectId, string name, string value, DateTimeOffset now, bool createOnly = false);
 
     /// <summary>Inserts or updates an <c>Integer</c>-typed row at the given scope.</summary>
-    Task UpsertIntegerAsync(Guid? projectId, string name, long value, DateTimeOffset now);
+    Task UpsertIntegerAsync(Guid? projectId, string name, long value, DateTimeOffset now, bool createOnly = false);
 
     /// <summary>Inserts or updates a <c>Bool</c>-typed row at the given scope.</summary>
-    Task UpsertBoolAsync(Guid? projectId, string name, bool value, DateTimeOffset now);
+    Task UpsertBoolAsync(Guid? projectId, string name, bool value, DateTimeOffset now, bool createOnly = false);
 
     /// <summary>Inserts or updates a <c>Json</c>-typed row at the given scope. <paramref name="jsonValue"/> is already-serialized raw JSON text.</summary>
-    Task UpsertJsonAsync(Guid? projectId, string name, string jsonValue, DateTimeOffset now);
+    Task UpsertJsonAsync(Guid? projectId, string name, string jsonValue, DateTimeOffset now, bool createOnly = false);
 
     /// <summary>Inserts or updates a <c>Credential</c>-typed row at the given scope - the
     /// (TargetType, ScopeName) pair only, never a secret value.</summary>
-    Task UpsertCredentialPointerAsync(Guid? projectId, string name, string targetType, string scopeName, DateTimeOffset now);
+    Task UpsertCredentialPointerAsync(Guid? projectId, string name, string targetType, string scopeName, DateTimeOffset now, bool createOnly = false);
 
     /// <summary>Deletes the row at the given scope, if any. Idempotent: deleting a nonexistent row is a benign no-op.</summary>
     Task DeleteAsync(Guid? projectId, string name);
