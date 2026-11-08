@@ -53,6 +53,7 @@ Fourteen components built fully in parallel with no shared foundation guarantees
 | 8 | `build-studio-run-polish` | `build-release-console`, `build-execution-console` | see the chunk |
 | 8 | `build-console-design-system` | `build-console-module-fixes`, `build-release-console`, `build-studio-run-polish`, `build-queue-operations`, `build-platform-dashboard` | see the chunk |
 | 8 | `build-console-permission-gating` | `build-console-design-system`, `build-permission-enforcement` | see the chunk |
+| 8 | `build-user-docs` | `build-console-design-system`, `build-console-permission-gating` | see the chunk |
 | 10 | `build-agent-catalog-hardening` | `build-agent-catalog` | see the chunk |
 | 8.5 | `build-run-visualizer` | `build-console-design-system`, `build-execution-console`, `build-release-console`, `build-permission-enforcement` | see the chunk |
 | 7 | `build-identity-provider` | `build-permission-enforcement`, `build-multitenancy-library`, `build-identity-access-service`, `build-devops-infrastructure` | none — changes how every authenticated request resolves |
@@ -143,6 +144,7 @@ The Architect doesn't spawn the generic `team-member` for every chunk — it rou
 | `build-studio-run-polish` | `ui-ux-ax-agent` | — |
 | `build-console-design-system` | `ui-ux-ax-agent` | — |
 | `build-console-permission-gating` | `ui-ux-ax-agent` | — |
+| `build-user-docs` | `ui-ux-ax-agent` | — |
 | `build-agent-catalog-hardening` | `middleware-api-agent` | `security-agent` |
 | `build-run-visualizer` | `ui-ux-ax-agent` | `middleware-api-agent` only if a graph read route is needed |
 | `build-release-console` | `ui-ux-ax-agent` | `middleware-api-agent` builds the Registry overview endpoint |
