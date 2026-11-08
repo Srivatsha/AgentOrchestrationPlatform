@@ -9,9 +9,9 @@
 namespace AgentPlatform.QueuesService.Domain.Enums;
 
 /// <summary>A queue item's lifecycle state, per component-technical-specification.md §16's
-/// <c>IQueueConsumer</c> remarks: New -&gt; InProgress -&gt; (Successful | Failed), with Abandoned a
-/// transient marker the stale-claim sweep uses on its way back to New, never a terminal state of
-/// its own.</summary>
+/// <c>IQueueConsumer</c> remarks: New -&gt; InProgress -&gt; (Successful | Failed | Abandoned), where
+/// Abandoned is the stale-claim sweep's persisted outcome; Failed and Abandoned items return to New
+/// only through a manual re-queue.</summary>
 public enum QueueItemStatus : byte
 {
     /// <summary>Awaiting a consumer; eligible for <c>ClaimNextAsync</c>. Every new item starts here
@@ -27,11 +27,11 @@ public enum QueueItemStatus : byte
     /// <summary><c>FailAsync</c> was called and <c>MaxRetries</c> is exhausted. Terminal.</summary>
     Failed = 4,
 
-    /// <summary>Requeued to New by the stale-claim sweep (<c>IQueueMaintenanceService</c>) or by
-    /// <c>FailAsync</c> when retries remain - a momentary marker recorded in
-    /// <c>ExceptionMessage</c>/history, never a status a row is actually persisted in: both paths
-    /// immediately set the real resulting status to <see cref="New"/> (retries remain) or
-    /// <see cref="Failed"/> (retries exhausted) within the same atomic statement.</summary>
+    /// <summary>Written by the stale-claim sweep (<c>IQueueMaintenanceService</c>) for an item whose
+    /// claim went stale (a crashed worker), distinguishing it from a genuine <see cref="Failed"/>.
+    /// A persisted status that is not retried automatically: it waits for a manual re-queue
+    /// (<c>IWorkQueueManagementService.RequeueItemAsync</c>). The dead worker's claim is kept, so a
+    /// late Complete/Fail is refused.</summary>
     Abandoned = 5,
 }
 

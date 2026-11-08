@@ -4,6 +4,7 @@
 // themselves. See ProjectsController.cs's header for why this returns Application DTOs directly.
 
 using AgentPlatform.QueuesService.Application.Interfaces;
+using AgentPlatform.QueuesService.Domain.Enums;
 using AgentPlatform.QueuesService.Domain.Exceptions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -56,17 +57,62 @@ public sealed class QueuesController : ControllerBase
         }
     }
 
-    /// <summary>Lists one queue's items, newest first.</summary>
+    /// <summary>Lists one queue's items, newest first, as a page: <c>{ items, totalCount, page, pageSize }</c>.
+    /// Optional <c>?status=</c> (New, InProgress, Successful, Failed, Abandoned, case-insensitive)
+    /// narrows both the items and the count; an unknown status is 400. Each item carries retryCount,
+    /// exceptionMessage, startedAt and endedAt.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Parse the optional status name; an unrecognised or numeric value is rejected with 400.
+    /// 2. Clamp the page size to 1..200 and ask the service for the page plus the total count.
+    /// 3. A missing or foreign queue is 404.
+    /// </remarks>
     [HttpGet("{queueId:guid}/items")]
-    public async Task<IActionResult> ListItems(Guid queueId, [FromQuery] int page = 0, [FromQuery] int pageSize = 50)
+    public async Task<IActionResult> ListItems(Guid queueId, [FromQuery] int page = 0, [FromQuery] int pageSize = 50, [FromQuery] string? status = null)
     {
+        QueueItemStatus? statusFilter = null;
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            if (int.TryParse(status, out _) || !Enum.TryParse<QueueItemStatus>(status, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+            {
+                return Problem(statusCode: StatusCodes.Status400BadRequest, title: $"Unknown status '{status}'. Use New, InProgress, Successful, Failed or Abandoned.");
+            }
+
+            statusFilter = parsed;
+        }
+
         try
         {
-            return Ok(await _management.ListItemsAsync(queueId, page, Math.Clamp(pageSize, 1, 200)).ConfigureAwait(false));
+            return Ok(await _management.ListItemsPageAsync(queueId, page, Math.Clamp(pageSize, 1, 200), statusFilter).ConfigureAwait(false));
         }
         catch (QueueNotFoundException ex)
         {
             return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
+        }
+    }
+
+    /// <summary>Re-queues a Failed or Abandoned item back to New with its retry count reset. Requires
+    /// <c>queues.manage</c> (403 before any lookup). 204 on success; 404 for an unknown, foreign or
+    /// wrong-queue item (indistinguishable); 409 when the item is not Failed or Abandoned.</summary>
+    [HttpPost("{queueId:guid}/items/{itemId:guid}/requeue")]
+    public async Task<IActionResult> RequeueItem(Guid queueId, Guid itemId)
+    {
+        try
+        {
+            await _management.RequeueItemAsync(itemId, queueId).ConfigureAwait(false);
+            return NoContent();
+        }
+        catch (QueueAuthorizationException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status403Forbidden, title: ex.Message);
+        }
+        catch (QueueItemNotFoundException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
+        }
+        catch (QueueItemNotRequeueableException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
         }
     }
 
