@@ -47,4 +47,8 @@
     <None Include="Unit\Fixtures/run-history-real-sample.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+  </ItemGroup>
+
 </Project>

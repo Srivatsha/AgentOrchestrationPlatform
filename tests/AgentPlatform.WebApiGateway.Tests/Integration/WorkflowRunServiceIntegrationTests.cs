@@ -1,6 +1,6 @@
 // File: WorkflowRunServiceIntegrationTests.cs
 // Real-infrastructure integration tests for IWorkflowRunService: real SQL Server
-// (.\SRI/AgentPlatformDev), the real, already-Approved Workflow Registry (IWorkflowDefinitionStore/
+// (.\SRI/the test database), the real, already-Approved Workflow Registry (IWorkflowDefinitionStore/
 // IPromotionService, never reimplemented), and a real Durable Task Framework task hub
 // ("AgentPlatformGatewayTests" - see TestSupport.BuildServiceProvider). No fakes, no mocks - this
 // is what the unit tests in Unit/WorkflowRunServiceTests.cs cannot prove on their own.

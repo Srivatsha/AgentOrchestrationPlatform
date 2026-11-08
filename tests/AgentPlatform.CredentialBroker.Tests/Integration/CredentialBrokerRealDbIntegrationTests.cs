@@ -3,7 +3,7 @@
 // part of this chunk regardless": deny-by-default, policy evaluation against real
 // execution.RunHistory/registry.CredentialScopeDeclarations/tenancy.TenantQuotas, and
 // audit-before-response against the real, insert-only security.CredentialAuditLog table on the
-// real local SQL Server instance (.\SRI, database AgentPlatformDev) - no mocks, no fakes,
+// real local SQL Server instance (.\SRI, database the test database) - no mocks, no fakes,
 // anywhere in this file except the ISecretBackend (InMemorySecretBackend - a real, functional
 // implementation in its own right; see that class's header for exactly what standing in for
 // Vault here does and does not prove).
@@ -60,7 +60,7 @@ using Xunit;
 public sealed class CredentialBrokerIntegrationFixture : IAsyncLifetime
 {
     /// <summary>Connection string to the real, shared local SQL Server database - not configuration-driven, matching every other real-schema test in this solution (e.g. TenantQuotaServiceRealSchemaTests).</summary>
-    public const string ConnectionString = @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;";
+    public static readonly string ConnectionString = TestDatabase.ConnectionString();
 
     // The pre-existing dev user seeded by build-data-model-migrations' own DevSeed fixture
     // (0001_DevTenantAndUser.sql) - reused here as WorkflowDefinitions.CreatedBy /
@@ -203,7 +203,7 @@ public sealed class CredentialBrokerIntegrationFixture : IAsyncLifetime
 
 /// <summary>
 /// End-to-end tests of <see cref="IPolicyEvaluator"/>/<see cref="ICredentialBroker"/> against
-/// the real, shared <c>.\SRI</c>/<c>AgentPlatformDev</c> database - see this file's header for
+/// the real, shared <c>.\SRI</c>/<c>the test database</c> database - see this file's header for
 /// what is and is not mocked, and <see cref="CredentialBrokerIntegrationFixture"/> for the
 /// shared seed data every test method below reads.
 /// </summary>

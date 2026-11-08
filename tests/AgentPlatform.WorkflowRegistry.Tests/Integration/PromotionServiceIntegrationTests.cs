@@ -1,6 +1,6 @@
 // File: PromotionServiceIntegrationTests.cs
 // Real-database integration tests for EfPromotionService against the actual
-// .\SRI/AgentPlatformDev registry.* tables. Covers this chunk's Definition of Done directly:
+// .\SRI/the test database registry.* tables. Covers this chunk's Definition of Done directly:
 // maker-checker enforcement (both directions - rejected same-user, accepted different-user),
 // rollback as a first-class operation (not "re-promote an old version by hand"), and the
 // immutability guard living in WorkflowRegistryDbContext.SaveChangesAsync (this service never

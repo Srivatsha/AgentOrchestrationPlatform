@@ -4,8 +4,8 @@
 // small test implementations: the caller accessor, the tenant accessor, a permission checker holding a
 // fixed code set per test user (the HTTP-level tests in the Gateway suite use the real database
 // personas), and a project validator that asks the real projects.Projects table.
-// The connection string names AgentPlatformDev like every test in this repository; runs use the
-// uncommitted database-name overlay (see CLAUDE.md, "Isolation recipe").
+// The connection string comes from TestDatabase (the AGENTPLATFORM_TEST_DATABASE variable, see CLAUDE.md,
+// "Isolation recipe"), like every integration test in this repository.
 
 using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.AgentCatalog.Application.Models;
@@ -22,8 +22,8 @@ namespace AgentPlatform.AgentCatalog.Tests.Integration;
 /// <summary>Database access, seeding and service wiring for the catalog integration tests.</summary>
 internal static class CatalogTestSupport
 {
-    /// <summary>The local SQL Server database every integration test in this repository uses.</summary>
-    public const string ConnectionString = @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;";
+    /// <summary>The local SQL Server database every integration test in this repository uses (see TestDatabase).</summary>
+    public static readonly string ConnectionString = TestDatabase.ConnectionString();
 
     /// <summary>A connector type seeded by the dev seed script.</summary>
     public const string Connector = "HttpApi";
@@ -32,10 +32,13 @@ internal static class CatalogTestSupport
     public static readonly string[] AuthorCodes = { "agents.view", "agents.manage", "tools.manage" };
 
     /// <summary>The permission codes of the Approver persona.</summary>
-    public static readonly string[] ApproverCodes = { "agents.view", "agents.publish" };
+    public static readonly string[] ApproverCodes = { "agents.view", "agents.publish", "tools.publish" };
 
     /// <summary>The permission codes of the Admin persona.</summary>
-    public static readonly string[] AdminCodes = { "agents.view", "agents.manage", "agents.publish", "tools.manage" };
+    public static readonly string[] AdminCodes = { "agents.view", "agents.manage", "agents.publish", "tools.manage", "tools.publish" };
+
+    /// <summary>The row version a publish sends when the caller cannot see the version (a foreign or missing id): well formed, never current.</summary>
+    public const string UnknownRowVersion = "0000000000000000";
 
     /// <summary>Runs a non-query statement.</summary>
     public static async Task ExecAsync(string sql, params (string Name, object? Value)[] parameters)
@@ -185,12 +188,38 @@ internal static class CatalogTestSupport
             new ToolCatalogReader(toolStore));
     }
 
-    /// <summary>Creates a tool, saves a draft and publishes it, returning the published tool version id.</summary>
-    public static async Task<Guid> PublishedToolVersionAsync(Actor actor, string name, ToolDraft? draft = null)
+    /// <summary>Publishes an agent version the way the Console does: with the row version the reviewer just read.</summary>
+    /// <param name="actor">The publisher.</param>
+    /// <param name="agentVersionId">The agent version to publish.</param>
+    /// <param name="expectedRowVersion">An explicit token to send; null reads the current one (or sends <see cref="UnknownRowVersion"/> when the actor cannot see the version).</param>
+    public static async Task PublishAgentAsync(Actor actor, Guid agentVersionId, string? expectedRowVersion = null)
     {
+        expectedRowVersion ??= (await actor.AgentReader.GetVersionAsync(actor.TenantId, agentVersionId, default))?.RowVersion ?? UnknownRowVersion;
+        await actor.Agents.PublishVersionAsync(agentVersionId, expectedRowVersion, default);
+    }
+
+    /// <summary>Publishes a tool version with the row version the reviewer just read.</summary>
+    /// <param name="actor">The publisher.</param>
+    /// <param name="toolVersionId">The tool version to publish.</param>
+    /// <param name="expectedRowVersion">An explicit token to send; null reads the current one (or sends <see cref="UnknownRowVersion"/> when the actor cannot see the version).</param>
+    public static async Task PublishToolAsync(Actor actor, Guid toolVersionId, string? expectedRowVersion = null)
+    {
+        expectedRowVersion ??= (await actor.ToolReader.GetVersionsAsync(actor.TenantId, new[] { toolVersionId }, default)).FirstOrDefault()?.RowVersion ?? UnknownRowVersion;
+        await actor.Tools.PublishVersionAsync(toolVersionId, expectedRowVersion, default);
+    }
+
+    /// <summary>Creates a tool, saves a draft as <paramref name="actor"/> and publishes it, returning the published tool version id.</summary>
+    /// <param name="actor">The tool's author.</param>
+    /// <param name="name">The tool name.</param>
+    /// <param name="draft">The draft content, or a read-only tool when null.</param>
+    /// <param name="publisher">Who publishes; when null a fresh Approver (a different person from the author) does.</param>
+    public static async Task<Guid> PublishedToolVersionAsync(Actor actor, string name, ToolDraft? draft = null, Actor? publisher = null)
+    {
+        draft ??= ToolDraft();
         var toolId = await actor.Tools.CreateToolAsync(new CreateToolRequest(null, name, "A test tool."), default);
-        var versionId = await actor.Tools.SaveDraftVersionAsync(toolId, draft ?? ToolDraft(), default);
-        await actor.Tools.PublishVersionAsync(versionId, default);
+        var versionId = await actor.Tools.SaveDraftVersionAsync(toolId, draft, default);
+        publisher ??= ActAs(actor.TenantId, await CreateUserAsync(), ApproverCodes);
+        await PublishToolAsync(publisher, versionId);
         return versionId;
     }
 

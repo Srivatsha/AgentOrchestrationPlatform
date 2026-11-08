@@ -49,6 +49,10 @@ public sealed class EfPlatformMetricsServiceTests : IClassFixture<EfPlatformMetr
         /// <inheritdoc />
         protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
         {
+            // The host reads its connection strings eagerly in Program, before test-supplied configuration is
+            // applied, and its Development appsettings name the shared development database; environment
+            // variables are added after that file, so this is what points the host at the test database.
+            TestDatabase.ExportToHostEnvironment("Gateway", "WorkflowRegistry", "Tenancy", "AssetsDatabase", "AgentToolkitDatabase", "AgentRuntimeDatabase");
             builder.ConfigureAppConfiguration((_, config) =>
             {
                 config.AddInMemoryCollection(new Dictionary<string, string?>

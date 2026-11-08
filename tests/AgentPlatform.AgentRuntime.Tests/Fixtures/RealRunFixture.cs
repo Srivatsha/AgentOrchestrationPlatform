@@ -1,7 +1,7 @@
 // File: RealRunFixture.cs
 // Test-only helper that inserts a REAL, FK-valid execution.RunHistory row (plus the
 // registry.WorkflowDefinitions/WorkflowVersions/CredentialScopeDeclarations chain it requires)
-// directly via ADO.NET against the real .\SRI/AgentPlatformDev database - the same pattern
+// directly via ADO.NET against the real .\SRI/the test database database - the same pattern
 // build-credential-broker's and build-workflow-registry's own integration tests already
 // established (inserting real fixture rows directly rather than going through another
 // component's own write path, since this chunk does not own any of those tables). This is what
@@ -30,7 +30,7 @@ public sealed class RealRunFixture : IAsyncDisposable
     /// raised well above the 15s default because this instance is shared, concurrently, by
     /// every other Tier 2 chunk's own integration test run during this build wave.
     /// </summary>
-    public const string ConnectionString = @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;Connect Timeout=60;";
+    public static readonly string ConnectionString = TestDatabase.ConnectionString("Connect Timeout=60;");
 
     private readonly Guid _workflowId = Guid.NewGuid();
     private readonly Guid _workflowVersionId = Guid.NewGuid();

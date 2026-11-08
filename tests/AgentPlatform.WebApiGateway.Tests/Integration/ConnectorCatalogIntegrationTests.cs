@@ -1,6 +1,6 @@
 // File: ConnectorCatalogIntegrationTests.cs
 // Real, end-to-end HTTP tests for GET /api/v1/connector-catalog via WebApplicationFactory<Program>
-// against the real local SQL Server instance (.\SRI/AgentPlatformDev) - per build-agent-studio-ui's
+// against the real local SQL Server instance (.\SRI/the test database) - per build-agent-studio-ui's
 // dispatch brief, Architect decision (3): this endpoint must be covered by a real-DB integration
 // test proving the real seeded rows come back, never a fake. The rows asserted here
 // (HttpApi/BrowserAutomation/Mainframe3270/Slack and their capabilities) are exactly

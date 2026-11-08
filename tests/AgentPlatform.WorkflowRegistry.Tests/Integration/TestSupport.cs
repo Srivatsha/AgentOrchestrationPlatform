@@ -1,6 +1,6 @@
 // File: TestSupport.cs
 // Shared helpers for the Integration/ test suite - every test in this folder runs against the
-// real local SQL Server instance at .\SRI, database AgentPlatformDev (the same database every
+// real local SQL Server instance at .\SRI, database the test database (the same database every
 // other Tier 1/2 chunk's own real-infrastructure tests use), never a mock or an EnsureCreated
 // throwaway schema, because this component maps onto tables build-data-model-migrations already
 // created for real via DbUp - an EF-generated throwaway schema would not be the same DDL these
@@ -26,7 +26,7 @@ public static class TestSupport
 {
     /// <summary>The real local SQL Server instance/database every Tier 1/2 chunk's own tests
     /// already run against.</summary>
-    public const string ConnectionString = @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;";
+    public static readonly string ConnectionString = TestDatabase.ConnectionString();
 
     /// <summary>The dev tenant seeded by build-data-model-migrations' --seed fixtures.</summary>
     public static readonly Guid DevTenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");

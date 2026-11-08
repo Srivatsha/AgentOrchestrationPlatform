@@ -11,7 +11,7 @@ namespace AgentPlatform.WebApiGateway.Tests.Unit;
 public sealed class RepairCommandLineTests
 {
     private const string Sync = "Server=.\\SRI;Database=AgentPlatformSync;Trusted_Connection=True;TrustServerCertificate=True;";
-    // Built from the constant, not written out, so a local database-override of "Database=AgentPlatformDev" cannot rewrite it.
+    // Built from the tool's own constant: this test is about the tool's shared-database guard, not about the test database in use.
     private static readonly string Dev = "Server=.\\SRI;Database=" + RepairCommandLine.SharedDevDatabase + ";Trusted_Connection=True;TrustServerCertificate=True;";
 
     /// <summary>With only a connection string the tool is a dry run.</summary>
@@ -60,10 +60,10 @@ public sealed class RepairCommandLineTests
     [Fact]
     public void SharedDevDatabase_NeedsAnExtraFlagToBeWritten()
     {
-        Assert.False(RepairCommandLine.TryParse(new[] { "--connection-string", Dev, "--apply", "--confirm-database", "AgentPlatformDev" }, out _, out var error));
+        Assert.False(RepairCommandLine.TryParse(new[] { "--connection-string", Dev, "--apply", "--confirm-database", RepairCommandLine.SharedDevDatabase }, out _, out var error));
         Assert.Contains("--allow-shared-database", error);
         Assert.True(RepairCommandLine.TryParse(new[] { "--connection-string", Dev }, out _, out _));
-        Assert.True(RepairCommandLine.TryParse(new[] { "--connection-string", Dev, "--apply", "--confirm-database", "AgentPlatformDev", "--allow-shared-database" }, out _, out _));
+        Assert.True(RepairCommandLine.TryParse(new[] { "--connection-string", Dev, "--apply", "--confirm-database", RepairCommandLine.SharedDevDatabase, "--allow-shared-database" }, out _, out _));
     }
 
     /// <summary>An unknown flag is refused, not ignored.</summary>

@@ -55,7 +55,7 @@ public sealed class AgentCatalogServiceIntegrationTests
         var agentId = await NewAgentAsync(author);
         var versionId = await author.Agents.SaveDraftVersionAsync(agentId, AgentDraft(toolVersion) with { ModelAlias = "HIGH-accuracy" }, default);
 
-        await admin.Agents.PublishVersionAsync(versionId, default);
+        await PublishAgentAsync(admin, versionId);
 
         var version = await author.AgentReader.GetVersionAsync(tenantId, versionId, default);
         Assert.NotNull(version);
@@ -77,7 +77,7 @@ public sealed class AgentCatalogServiceIntegrationTests
         var agentId = await NewAgentAsync(admin);
         var versionId = await admin.Agents.SaveDraftVersionAsync(agentId, AgentDraft(toolVersion), default);
 
-        await admin.Agents.PublishVersionAsync(versionId, default);
+        await PublishAgentAsync(admin, versionId);
 
         Assert.Equal(DefinitionStatus.Published, (await admin.AgentReader.GetVersionAsync(tenantId, versionId, default))!.Status);
     }
@@ -89,7 +89,7 @@ public sealed class AgentCatalogServiceIntegrationTests
         var (tenantId, admin, _, _) = await NewTenantAsync();
         var agentId = await NewAgentAsync(admin);
         var v1 = await admin.Agents.SaveDraftVersionAsync(agentId, AgentDraft(), default);
-        await admin.Agents.PublishVersionAsync(v1, default);
+        await PublishAgentAsync(admin, v1);
         var before = await admin.AgentReader.GetVersionAsync(tenantId, v1, default);
 
         var v2 = await admin.Agents.SaveDraftVersionAsync(agentId, AgentDraft() with { SystemInstructions = "Changed." }, default);
@@ -123,9 +123,9 @@ public sealed class AgentCatalogServiceIntegrationTests
     {
         var (_, admin, _, _) = await NewTenantAsync();
         var v1 = await admin.Agents.SaveDraftVersionAsync(await NewAgentAsync(admin), AgentDraft(), default);
-        await admin.Agents.PublishVersionAsync(v1, default);
+        await PublishAgentAsync(admin, v1);
 
-        await Assert.ThrowsAsync<AgentCatalogConflictException>(() => admin.Agents.PublishVersionAsync(v1, default));
+        await Assert.ThrowsAsync<AgentCatalogConflictException>(() => PublishAgentAsync(admin, v1));
     }
 
     /// <summary>Maker-checker: the author of a draft with a Write tool is refused; a different publisher succeeds.</summary>
@@ -138,10 +138,10 @@ public sealed class AgentCatalogServiceIntegrationTests
         var versionId = await author.Agents.SaveDraftVersionAsync(agentId, AgentDraft(writeTool), default);
         var authorAsPublisher = ActAs(tenantId, author.UserId, AdminCodes);
 
-        await Assert.ThrowsAsync<AgentCatalogMakerCheckerException>(() => authorAsPublisher.Agents.PublishVersionAsync(versionId, default));
+        await Assert.ThrowsAsync<AgentCatalogMakerCheckerException>(() => PublishAgentAsync(authorAsPublisher, versionId));
         Assert.Equal(DefinitionStatus.Draft, (await admin.AgentReader.GetVersionAsync(tenantId, versionId, default))!.Status);
 
-        await approver.Agents.PublishVersionAsync(versionId, default);
+        await PublishAgentAsync(approver, versionId);
         Assert.Equal(DefinitionStatus.Published, (await admin.AgentReader.GetVersionAsync(tenantId, versionId, default))!.Status);
     }
 
@@ -154,7 +154,7 @@ public sealed class AgentCatalogServiceIntegrationTests
         var versionId = await author.Agents.SaveDraftVersionAsync(await NewAgentAsync(author), AgentDraft(scoped), default);
         var authorAsPublisher = ActAs(tenantId, author.UserId, AdminCodes);
 
-        await Assert.ThrowsAsync<AgentCatalogMakerCheckerException>(() => authorAsPublisher.Agents.PublishVersionAsync(versionId, default));
+        await Assert.ThrowsAsync<AgentCatalogMakerCheckerException>(() => PublishAgentAsync(authorAsPublisher, versionId));
     }
 
     /// <summary>The draft's author is the LAST saver: a checker who edits the draft becomes its author and can no longer publish it.</summary>
@@ -171,8 +171,8 @@ public sealed class AgentCatalogServiceIntegrationTests
 
         var draft = (await admin.AgentReader.GetVersionAsync(tenantId, versionId, default))!;
         Assert.Equal(approver.UserId, draft.AuthoredBy);
-        await Assert.ThrowsAsync<AgentCatalogMakerCheckerException>(() => checker.Agents.PublishVersionAsync(versionId, default));
-        await admin.Agents.PublishVersionAsync(versionId, default);
+        await Assert.ThrowsAsync<AgentCatalogMakerCheckerException>(() => PublishAgentAsync(checker, versionId));
+        await PublishAgentAsync(admin, versionId);
     }
 
     /// <summary>Publishing needs every pinned tool version Published first.</summary>
@@ -184,7 +184,7 @@ public sealed class AgentCatalogServiceIntegrationTests
         var draftTool = await author.Tools.SaveDraftVersionAsync(toolId, ToolDraft(), default);
         var versionId = await author.Agents.SaveDraftVersionAsync(await NewAgentAsync(author), AgentDraft(draftTool), default);
 
-        await Assert.ThrowsAsync<AgentCatalogValidationException>(() => admin.Agents.PublishVersionAsync(versionId, default));
+        await Assert.ThrowsAsync<AgentCatalogValidationException>(() => PublishAgentAsync(admin, versionId));
     }
 
     /// <summary>Publishing is re-validated against the CURRENT limits and aliases, not only those at save time.</summary>
@@ -195,7 +195,7 @@ public sealed class AgentCatalogServiceIntegrationTests
         var versionId = await admin.Agents.SaveDraftVersionAsync(await NewAgentAsync(admin), AgentDraft() with { MaxIterations = 30 }, default);
         var tightened = ActAs(tenantId, admin.UserId, AdminCodes, new AgentCatalogLimits { MaxIterationsLimit = 5 });
 
-        await Assert.ThrowsAsync<AgentCatalogValidationException>(() => tightened.Agents.PublishVersionAsync(versionId, default));
+        await Assert.ThrowsAsync<AgentCatalogValidationException>(() => PublishAgentAsync(tightened, versionId));
     }
 
     /// <summary>Permissions are re-checked by the service: manage, publish and tools.manage are each required.</summary>
@@ -212,7 +212,7 @@ public sealed class AgentCatalogServiceIntegrationTests
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => viewer.Agents.CreateAgentAsync(new CreateAgentRequest(null, "B", null), default));
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => viewer.Agents.SaveDraftVersionAsync(agentId, AgentDraft(), default));
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => viewer.Agents.ArchiveAgentAsync(agentId, default));
-        await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => manager.Agents.PublishVersionAsync(versionId, default));
+        await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => PublishAgentAsync(manager, versionId));
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => viewer.Tools.CreateToolAsync(new CreateToolRequest(null, UniqueToolName(), "d"), default));
         var publisherOnly = ActAs(tenantId, userId, new[] { "agents.publish" });
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => publisherOnly.Tools.CreateToolAsync(new CreateToolRequest(null, UniqueToolName(), "d"), default));
@@ -236,8 +236,8 @@ public sealed class AgentCatalogServiceIntegrationTests
 
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => adminB.Agents.SaveDraftVersionAsync(agentA, AgentDraft(), default));
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => adminB.Agents.SaveDraftVersionAsync(Guid.NewGuid(), AgentDraft(), default));
-        await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => adminB.Agents.PublishVersionAsync(versionA, default));
-        await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => adminB.Agents.PublishVersionAsync(Guid.NewGuid(), default));
+        await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => PublishAgentAsync(adminB, versionA));
+        await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => PublishAgentAsync(adminB, Guid.NewGuid()));
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => adminB.Agents.ArchiveAgentAsync(agentA, default));
 
         var ownAgent = await NewAgentAsync(adminB);
@@ -252,7 +252,7 @@ public sealed class AgentCatalogServiceIntegrationTests
         var (tenantId, admin, _, _) = await NewTenantAsync();
         var agentId = await NewAgentAsync(admin);
         var versionId = await admin.Agents.SaveDraftVersionAsync(agentId, AgentDraft(), default);
-        await admin.Agents.PublishVersionAsync(versionId, default);
+        await PublishAgentAsync(admin, versionId);
         Assert.Contains(await admin.AgentReader.ListAsync(tenantId, null, default), a => a.AgentId == agentId);
 
         await admin.Agents.ArchiveAgentAsync(agentId, default);
@@ -279,7 +279,7 @@ public sealed class AgentCatalogServiceIntegrationTests
 
         var toolInA = await admin.Tools.CreateToolAsync(new CreateToolRequest(projectA, UniqueToolName(), "d"), default);
         var toolVersion = await admin.Tools.SaveDraftVersionAsync(toolInA, ToolDraft(), default);
-        await admin.Tools.PublishVersionAsync(toolVersion, default);
+        await PublishToolAsync(admin, toolVersion);
         var agentInA = await NewAgentAsync(admin, projectA);
         var agentInB = await NewAgentAsync(admin, projectB);
         var tenantWide = await NewAgentAsync(admin);
@@ -304,7 +304,7 @@ public sealed class AgentCatalogServiceIntegrationTests
         var firstWave = await Task.WhenAll(Enumerable.Range(0, 10).Select(i =>
             admin.Agents.SaveDraftVersionAsync(agentId, AgentDraft() with { SystemInstructions = $"save {i}" }, default)));
         Assert.Single(firstWave.Distinct());
-        await admin.Agents.PublishVersionAsync(firstWave[0], default);
+        await PublishAgentAsync(admin, firstWave[0]);
 
         var secondWave = await Task.WhenAll(Enumerable.Range(0, 10).Select(i =>
             admin.Agents.SaveDraftVersionAsync(agentId, AgentDraft() with { SystemInstructions = $"edit {i}" }, default)));
@@ -327,7 +327,7 @@ public sealed class AgentCatalogServiceIntegrationTests
             {
                 try
                 {
-                    await (i % 2 == 0 ? admin : approver).Agents.PublishVersionAsync(versionId, default);
+                    await PublishAgentAsync(i % 2 == 0 ? admin : approver, versionId);
                     return "ok";
                 }
                 catch (AgentCatalogConflictException)
@@ -387,7 +387,8 @@ public sealed class AgentCatalogServiceIntegrationTests
         var (tenantId, admin, _, _) = await NewTenantAsync();
         var toolId = await admin.Tools.CreateToolAsync(new CreateToolRequest(null, UniqueToolName(), "d"), default);
         var v1 = await admin.Tools.SaveDraftVersionAsync(toolId, ToolDraft(write: true, scope: "crm-write"), default);
-        await admin.Tools.PublishVersionAsync(v1, default);
+        var checker = ActAs(tenantId, await CreateUserAsync(), ApproverCodes);
+        await PublishToolAsync(checker, v1);
         var v2 = await admin.Tools.SaveDraftVersionAsync(toolId, ToolDraft(config: "{\"url\":\"https://changed.test\"}"), default);
 
         Assert.NotEqual(v1, v2);
@@ -398,23 +399,10 @@ public sealed class AgentCatalogServiceIntegrationTests
         Assert.Equal("HttpApi", first.CredentialTargetType);
         Assert.Equal("crm-write", first.CredentialScopeName);
         Assert.Equal(ToolSideEffect.Write, first.SideEffect);
-        Assert.Equal(admin.UserId, first.PublishedBy);
+        Assert.Equal(checker.UserId, first.PublishedBy);
         Assert.Equal(2, versions.Single(v => v.ToolVersionId == v2).VersionNumber);
         Assert.Equal(0, await ScalarAsync(
             "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = 'agents' AND (COLUMN_NAME LIKE '%Secret%' OR COLUMN_NAME LIKE '%Password%' OR COLUMN_NAME LIKE '%ApiKey%');"));
-    }
-
-    /// <summary>Tool publishing needs only tools.manage (no maker-checker for tools, per section 21), and republishing is a conflict.</summary>
-    [Fact]
-    public async Task ToolPublish_NoMakerChecker_AuthorMaySelfPublish_ButNotTwice()
-    {
-        var (_, _, author, _) = await NewTenantAsync();
-        var toolId = await author.Tools.CreateToolAsync(new CreateToolRequest(null, UniqueToolName(), "d"), default);
-        var v1 = await author.Tools.SaveDraftVersionAsync(toolId, ToolDraft(write: true, scope: "s"), default);
-
-        await author.Tools.PublishVersionAsync(v1, default);
-
-        await Assert.ThrowsAsync<AgentCatalogConflictException>(() => author.Tools.PublishVersionAsync(v1, default));
     }
 
     /// <summary>The ambient-caller accessor fails closed when the host has not populated it.</summary>

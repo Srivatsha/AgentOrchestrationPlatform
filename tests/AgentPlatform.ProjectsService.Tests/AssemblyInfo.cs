@@ -1,7 +1,7 @@
 // File: AssemblyInfo.cs
 // Serializes this assembly's own test classes (xUnit runs distinct test classes in parallel by
 // default) - necessary given every Integration/ test class opens multiple real connections to the
-// shared .\SRI/AgentPlatformDev instance, and this chunk is being built concurrently with three
+// shared .\SRI/the test database instance, and this chunk is being built concurrently with three
 // sibling Tier 4 chunks' own test suites against the same shared database (same, already-diagnosed
 // class of SqlException-under-concurrent-load flake build-approvals-hitl's own AssemblyInfo.cs
 // documents). This does not, and cannot, control the OTHER processes' load - only this assembly's

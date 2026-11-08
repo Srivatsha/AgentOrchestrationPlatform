@@ -8,7 +8,11 @@
 //   * cross-tenant probes return the SAME 404 as a missing record, for every read and write route;
 //   * invalid input is 400, a duplicate tool name is 409, and a secret in a tool's config is refused
 //     with 400 without echoing the value and without persisting anything;
-//   * responses for tools carry only a credential pointer, never a secret.
+//   * responses for tools carry only a credential pointer, never a secret;
+//   * publish what was reviewed (build-agent-catalog-hardening): GET of a version returns its ETag and
+//     a rowVersion field; both publish routes need it as If-Match (missing 428, malformed 400, stale
+//     409 with the draft left unpublished); an Admin who authored a writing tool cannot publish it
+//     (409) and a different Approver can (204); the Author persona cannot publish a tool (403).
 
 using System.Net;
 using System.Net.Http.Json;
@@ -35,17 +39,52 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
     private static async Task<JsonElement> JsonAsync(HttpResponseMessage response) =>
         await response.Content.ReadFromJsonAsync<JsonElement>();
 
+    /// <summary>Reads a version's ETag over HTTP, then publishes it with that token as If-Match, the way the Console does.</summary>
+    /// <param name="client">The publisher's authenticated client.</param>
+    /// <param name="kind">"agents" or "tools".</param>
+    /// <param name="versionId">The version to publish.</param>
+    /// <returns>The publish response.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. GET the version and take its ETag header (the same value is the rowVersion body field).
+    /// 2. POST the publish with If-Match set to that ETag.
+    /// </remarks>
+    private static async Task<HttpResponseMessage> PublishAsync(HttpClient client, string kind, Guid versionId)
+    {
+        var read = await client.GetAsync($"/api/v1/{kind}/versions/{versionId}");
+        var etag = read.Headers.ETag?.Tag ?? "\"0000000000000000\"";
+        return await PublishWithAsync(client, kind, versionId, etag);
+    }
+
+    /// <summary>Publishes a version with an explicit If-Match value.</summary>
+    /// <param name="client">The publisher's authenticated client.</param>
+    /// <param name="kind">"agents" or "tools".</param>
+    /// <param name="versionId">The version to publish.</param>
+    /// <param name="ifMatch">The raw If-Match header value, or null to send none.</param>
+    /// <returns>The publish response.</returns>
+    private static async Task<HttpResponseMessage> PublishWithAsync(HttpClient client, string kind, Guid versionId, string? ifMatch)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/{kind}/versions/{versionId}/publish");
+        if (ifMatch is not null)
+        {
+            request.Headers.TryAddWithoutValidation("If-Match", ifMatch);
+        }
+
+        return await client.SendAsync(request);
+    }
+
     /// <summary>Creates a tool and a draft version over HTTP, optionally publishing it.</summary>
-    /// <param name="client">An authenticated client.</param>
+    /// <param name="client">An authenticated client (the author).</param>
     /// <param name="write">True for a Write tool, false for ReadOnly.</param>
     /// <param name="scope">Credential scope name, or null for none.</param>
     /// <param name="publish">True to publish the version.</param>
+    /// <param name="publisher">Who publishes; defaults to <paramref name="client"/>, which only an Admin may do and only for a read-only tool with no credential scope.</param>
     /// <returns>The tool version id.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. POST the tool; 2. PUT its draft; 3. when asked, POST the publish and expect 204.
+    /// 1. POST the tool; 2. PUT its draft; 3. when asked, publish with the version's ETag and expect 204.
     /// </remarks>
-    private static async Task<Guid> CreateToolVersionAsync(HttpClient client, bool write, string? scope, bool publish)
+    private static async Task<Guid> CreateToolVersionAsync(HttpClient client, bool write, string? scope, bool publish, HttpClient? publisher = null)
     {
         var tool = await client.PostAsJsonAsync("/api/v1/tools", new { name = UniqueName(), description = "d" });
         Assert.Equal(HttpStatusCode.Created, tool.StatusCode);
@@ -63,7 +102,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
         var versionId = (await JsonAsync(draft)).GetProperty("toolVersionId").GetGuid();
         if (publish)
         {
-            Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"/api/v1/tools/versions/{versionId}/publish", null)).StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, (await PublishAsync(publisher ?? client, "tools", versionId)).StatusCode);
         }
 
         return versionId;
@@ -99,7 +138,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
         var toolVersion = await CreateToolVersionAsync(admin, write: false, scope: null, publish: true);
         var (agentId, v1) = await CreateAgentDraftAsync(admin, toolVersion);
 
-        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/agents/versions/{v1}/publish", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await PublishAsync(admin, "agents", v1)).StatusCode);
 
         var published = await JsonAsync(await admin.GetAsync($"/api/v1/agents/versions/{v1}"));
         Assert.Equal(1, published.GetProperty("versionNumber").GetInt32());
@@ -131,10 +170,10 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
         using var author = await tenant.ClientAsync(_factory, "Author");
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var approver = await tenant.ClientAsync(_factory, "Approver");
-        var writeTool = await CreateToolVersionAsync(author, write: true, scope: "crm-write", publish: true);
+        var writeTool = await CreateToolVersionAsync(author, write: true, scope: "crm-write", publish: true, publisher: approver);
         var (_, version) = await CreateAgentDraftAsync(author, writeTool);
 
-        Assert.Equal(HttpStatusCode.Forbidden, (await author.PostAsync($"/api/v1/agents/versions/{version}/publish", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PublishAsync(author, "agents", version)).StatusCode);
 
         // The Admin edits the draft, so the Admin becomes its author and is refused as publisher too.
         var agentId = (await JsonAsync(await author.GetAsync($"/api/v1/agents/versions/{version}"))).GetProperty("agentId").GetGuid();
@@ -142,11 +181,11 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
         {
             systemInstructions = "Admin edit.", modelAlias = "standard", maxIterations = 5, maxContextTokens = 4000, toolVersionIds = new[] { writeTool },
         })).StatusCode);
-        var refused = await admin.PostAsync($"/api/v1/agents/versions/{version}/publish", null);
+        var refused = await PublishAsync(admin, "agents", version);
         Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
         Assert.Equal("Draft", (await JsonAsync(await admin.GetAsync($"/api/v1/agents/versions/{version}"))).GetProperty("status").GetString());
 
-        Assert.Equal(HttpStatusCode.NoContent, (await approver.PostAsync($"/api/v1/agents/versions/{version}/publish", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await PublishAsync(approver, "agents", version)).StatusCode);
         Assert.Equal(1, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.AgentVersions WHERE AgentVersionId = @V AND Status = 'Published' AND PublishedBy <> AuthoredBy;", ("@V", version)));
     }
 
@@ -159,7 +198,95 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
         var tool = await CreateToolVersionAsync(admin, write: false, scope: null, publish: true);
         var (_, version) = await CreateAgentDraftAsync(admin, tool);
 
-        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/agents/versions/{version}/publish", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await PublishAsync(admin, "agents", version)).StatusCode);
+    }
+
+    /// <summary>GET of an agent version and of a tool version returns its ETag and the same value as a rowVersion field.</summary>
+    [Fact]
+    public async Task GetVersion_ReturnsAnETag_MatchingTheRowVersionField()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+        var toolVersion = await CreateToolVersionAsync(admin, write: false, scope: null, publish: false);
+        var (_, agentVersion) = await CreateAgentDraftAsync(admin, toolVersion);
+
+        foreach (var (kind, id) in new[] { ("agents", agentVersion), ("tools", toolVersion) })
+        {
+            var response = await admin.GetAsync($"/api/v1/{kind}/versions/{id}");
+            var body = await JsonAsync(response);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var token = body.GetProperty("rowVersion").GetString();
+            Assert.Matches("^[0-9A-F]{16}$", token);
+            Assert.Equal("\"" + token + "\"", response.Headers.ETag!.Tag);
+            Assert.False(response.Headers.ETag.IsWeak);
+        }
+    }
+
+    /// <summary>Both publish routes: no If-Match is 428, a malformed one is 400, a stale one is 409; the drafts stay unpublished each time.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. An Author saves a tool draft and an agent draft; an Approver reads their ETags (the review).
+    /// 2. Publishes with no header, with "*", with a weak validator and with a short value are refused (428, 400, 400, 400).
+    /// 3. The Author saves each draft again, so the reviewed ETags are stale; publishing with them is 409.
+    /// 4. Every version is still a Draft, then publishing with the current ETags succeeds (204).
+    /// </remarks>
+    [Fact]
+    public async Task Publish_IfMatch_Missing428_Malformed400_Stale409_DraftLeftUnpublished_ThenCurrentSucceeds()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var author = await tenant.ClientAsync(_factory, "Author");
+        using var approver = await tenant.ClientAsync(_factory, "Approver");
+        var toolVersion = await CreateToolVersionAsync(author, write: false, scope: null, publish: false);
+        var (agentId, agentVersion) = await CreateAgentDraftAsync(author);
+        var toolId = (await JsonAsync(await approver.GetAsync($"/api/v1/tools/versions/{toolVersion}"))).GetProperty("toolId").GetGuid();
+        var reviewedTool = (await approver.GetAsync($"/api/v1/tools/versions/{toolVersion}")).Headers.ETag!.Tag;
+        var reviewedAgent = (await approver.GetAsync($"/api/v1/agents/versions/{agentVersion}")).Headers.ETag!.Tag;
+
+        foreach (var (kind, id) in new[] { ("tools", toolVersion), ("agents", agentVersion) })
+        {
+            Assert.Equal((HttpStatusCode)428, (await PublishWithAsync(approver, kind, id, null)).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await PublishWithAsync(approver, kind, id, "*")).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await PublishWithAsync(approver, kind, id, "W/\"0000000000000001\"")).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await PublishWithAsync(approver, kind, id, "\"123\"")).StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await author.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", new
+        {
+            connectorType = "HttpApi", operationConfigJson = "{\"url\":\"https://after-review.test\"}", inputSchemaJson = "{\"type\":\"object\"}", sideEffect = "ReadOnly",
+        })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await author.PutAsJsonAsync($"/api/v1/agents/{agentId}/draft", new
+        {
+            systemInstructions = "Changed after review.", modelAlias = "standard", maxIterations = 5, maxContextTokens = 4000, toolVersionIds = Array.Empty<Guid>(),
+        })).StatusCode);
+
+        Assert.Equal(HttpStatusCode.Conflict, (await PublishWithAsync(approver, "tools", toolVersion, reviewedTool)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await PublishWithAsync(approver, "agents", agentVersion, reviewedAgent)).StatusCode);
+
+        Assert.Equal("Draft", (await JsonAsync(await approver.GetAsync($"/api/v1/tools/versions/{toolVersion}"))).GetProperty("status").GetString());
+        Assert.Equal("Draft", (await JsonAsync(await approver.GetAsync($"/api/v1/agents/versions/{agentVersion}"))).GetProperty("status").GetString());
+
+        Assert.Equal(HttpStatusCode.NoContent, (await PublishAsync(approver, "tools", toolVersion)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await PublishAsync(approver, "agents", agentVersion)).StatusCode);
+    }
+
+    /// <summary>Tool maker-checker over HTTP: an Admin who authored a writing tool is refused (409) even with the right ETag; an Approver publishes (204); the Author persona has no tools.publish (403).</summary>
+    [Fact]
+    public async Task ToolMakerChecker_AdminAuthorRefused_ApproverPublishes_AuthorPersonaForbidden()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+        using var author = await tenant.ClientAsync(_factory, "Author");
+        using var approver = await tenant.ClientAsync(_factory, "Approver");
+        var version = await CreateToolVersionAsync(admin, write: true, scope: null, publish: false);
+
+        Assert.Equal(HttpStatusCode.Conflict, (await PublishAsync(admin, "tools", version)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PublishAsync(author, "tools", version)).StatusCode);
+        Assert.Equal("Draft", (await JsonAsync(await admin.GetAsync($"/api/v1/tools/versions/{version}"))).GetProperty("status").GetString());
+
+        Assert.Equal(HttpStatusCode.NoContent, (await PublishAsync(approver, "tools", version)).StatusCode);
+        var published = await JsonAsync(await admin.GetAsync($"/api/v1/tools/versions/{version}"));
+        Assert.Equal("Published", published.GetProperty("status").GetString());
+        Assert.False(string.IsNullOrEmpty(published.GetProperty("toolName").GetString()));
     }
 
     /// <summary>Another tenant's records answer exactly like missing ones on every route that takes an id.</summary>
@@ -188,11 +315,12 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
             (a, v, t) => strangerAdmin.GetAsync($"/api/v1/agents/versions/{v}"),
             (a, v, t) => strangerAdmin.GetAsync($"/api/v1/tools/{t}"),
             (a, v, t) => strangerAdmin.PutAsJsonAsync($"/api/v1/agents/{a}/draft", new { systemInstructions = "x", maxIterations = 1, maxContextTokens = 1 }),
-            (a, v, t) => strangerAdmin.PostAsync($"/api/v1/agents/versions/{v}/publish", null),
+            (a, v, t) => PublishWithAsync(strangerAdmin, "agents", v, "\"0000000000000001\""),
             (a, v, t) => strangerAdmin.PostAsync($"/api/v1/agents/{a}/archive", null),
             (a, v, t) => strangerAdmin.PutAsJsonAsync($"/api/v1/tools/{t}/draft", new { connectorType = "HttpApi", operationConfigJson = "{}", inputSchemaJson = "{}", sideEffect = "ReadOnly" }),
             // A real foreign TOOL VERSION id (not the tool id); the missing probe passes a random id in the same slot.
-            (a, v, t) => strangerAdmin.PostAsync($"/api/v1/tools/versions/{(t == missing ? missing : toolVersion)}/publish", null),
+            (a, v, t) => PublishWithAsync(strangerAdmin, "tools", t == missing ? missing : toolVersion, "\"0000000000000001\""),
+            (a, v, t) => strangerAdmin.GetAsync($"/api/v1/tools/versions/{(t == missing ? missing : toolVersion)}"),
             (a, v, t) => strangerAdmin.GetAsync($"/api/v1/agents?projectId={a}"),
         };
 
@@ -281,7 +409,8 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
         Assert.DoesNotContain("sk-live-424242", text);
         Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.ToolVersions WHERE ToolId = @T", ("@T", toolId)));
 
-        var version = await CreateToolVersionAsync(admin, write: true, scope: "crm-write", publish: true);
+        using var checker = await tenant.ClientAsync(_factory, "Approver");
+        var version = await CreateToolVersionAsync(admin, write: true, scope: "crm-write", publish: true, publisher: checker);
         var detailText = await admin.GetStringAsync("/api/v1/tools");
         Assert.DoesNotContain("secret", detailText, StringComparison.OrdinalIgnoreCase);
         var tools = await JsonAsync(await admin.GetAsync("/api/v1/tools"));
@@ -328,7 +457,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
         var tenant = await PersonaTenant.CreateAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var (agentId, version) = await CreateAgentDraftAsync(admin);
-        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/agents/versions/{version}/publish", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await PublishAsync(admin, "agents", version)).StatusCode);
 
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/agents/{agentId}/archive", null)).StatusCode);
 

@@ -18,7 +18,7 @@ using Microsoft.Data.SqlClient;
 public static class SqlTestSupport
 {
     /// <summary>The real local SQL Server instance/database every Tier 1/2 chunk's own tests already run against.</summary>
-    public const string ConnectionString = @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;";
+    public static readonly string ConnectionString = TestDatabase.ConnectionString();
 
     /// <summary>The pre-existing dev user seeded by build-data-model-migrations' --seed fixtures - reused as WorkflowDefinitions.CreatedBy/WorkflowVersions.AuthorId.</summary>
     public static readonly Guid DevUserId = Guid.Parse("22222222-2222-2222-2222-222222222222");

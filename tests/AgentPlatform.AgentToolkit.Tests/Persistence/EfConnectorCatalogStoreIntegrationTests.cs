@@ -1,11 +1,11 @@
 // File: EfConnectorCatalogStoreIntegrationTests.cs
-// Real-database tests against the live .\SRI/AgentPlatformDev instance - the same shared
+// Real-database tests against the live .\SRI/the test database instance - the same shared
 // database every other Tier 1/2 chunk in this solution verifies against. Deliberately proves the
 // pre-start review's key finding for real: build-data-model-migrations already seeded a fixed-GUID
 // "HttpApi" row for other Tier 2 chunks' FK needs, so UpsertAsync must update that row in place
 // (preserving its ConnectorId) rather than violate the UNIQUE(ConnectorType) constraint with a
 // blind insert. Any throwaway connector type this suite creates for its "brand new row" case is
-// deleted again in a finally block, since AgentPlatformDev is shared, live infrastructure other
+// deleted again in a finally block, since the test database is shared, live infrastructure other
 // concurrently-running Tier 2 chunks may also be reading.
 
 using AgentPlatform.AgentToolkit.Domain.Entities;
@@ -19,7 +19,7 @@ namespace AgentPlatform.AgentToolkit.Tests.Persistence;
 /// <summary>Real-database tests of the connector catalog persistence layer against the live shared SQL Server instance.</summary>
 public sealed class EfConnectorCatalogStoreIntegrationTests
 {
-    private const string ConnectionString = @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;";
+    private static readonly string ConnectionString = TestDatabase.ConnectionString();
 
     /// <summary>Builds a fresh <see cref="AgentToolkitDbContext"/> against the real shared database.</summary>
     /// <returns>A new context instance — never reused across assertions, so each read reflects what was actually committed.</returns>

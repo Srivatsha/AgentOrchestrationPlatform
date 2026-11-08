@@ -2,7 +2,7 @@
 // Real-database proof of EfAssigneeResolutionService against the actual tenancy.Users/
 // tenancy.TenantUserRoles/tenancy.Roles schema (data-model-specification.md) - including the real,
 // pre-seeded Roles rows (Admin/Approver/Author/Viewer) build-data-model-migrations' own --seed
-// fixtures already applied, confirmed live on .\SRI/AgentPlatformDev before this suite runs.
+// fixtures already applied, confirmed live on .\SRI/the test database before this suite runs.
 //
 // Seeding uses a shared IClassFixture, not per-class IAsyncLifetime - see
 // ApprovalTaskStoreIntegrationTests.cs's header for why (xUnit's one-instance-per-[Fact] behavior
