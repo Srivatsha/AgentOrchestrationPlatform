@@ -89,6 +89,56 @@ public sealed class RunPayloadRedactorTests
         Assert.Equal("plain", doc.RootElement.GetProperty("keep").GetString());
     }
 
+    /// <summary>Names that merely contain a stem, or end with token, are sensitive (section 22 stem rule).</summary>
+    [Theory]
+    [InlineData("dbPassword")]
+    [InlineData("smtp_password")]
+    [InlineData("passwordConfirm")]
+    [InlineData("x-api-key")]
+    [InlineData("apiToken")]
+    [InlineData("authToken")]
+    [InlineData("sessionToken")]
+    [InlineData("secretKey")]
+    [InlineData("awsSecretAccessKey")]
+    public void SensitiveKey_StemRule_Matches(string key)
+    {
+        var result = Real().Redact("{\"" + key + "\":\"" + SecretValue + "\",\"keep\":\"plain\"}")!;
+
+        using var doc = JsonDocument.Parse(result);
+        Assert.Equal("[REDACTED]", doc.RootElement.GetProperty(key).GetString());
+        Assert.Equal("plain", doc.RootElement.GetProperty("keep").GetString());
+    }
+
+    /// <summary>Counters that only start with or contain "token" are not sensitive and keep their numbers.</summary>
+    [Theory]
+    [InlineData("tokenCount")]
+    [InlineData("maxTokens")]
+    [InlineData("inputTokens")]
+    public void SensitiveKey_TokenCounters_AreNotMatched(string key)
+    {
+        Assert.False(RunPayloadRedactor.IsSensitiveKey(key));
+        var result = Real().Redact("{\"" + key + "\":512}")!;
+
+        using var doc = JsonDocument.Parse(result);
+        Assert.Equal(JsonValueKind.Number, doc.RootElement.GetProperty(key).ValueKind);
+        Assert.Equal(512, doc.RootElement.GetProperty(key).GetInt32());
+    }
+
+    /// <summary>A number the shared filter would change (a card number) becomes the redacted string; ordinary numbers stay numbers.</summary>
+    [Fact]
+    public void Numbers_PassThroughTheFilter()
+    {
+        var result = Real().Redact("{\"card\":4111111111111111,\"n\":42,\"f\":1.50,\"e\":-2.5e3}")!;
+
+        using var doc = JsonDocument.Parse(result);
+        Assert.Equal(JsonValueKind.String, doc.RootElement.GetProperty("card").ValueKind);
+        Assert.DoesNotContain("4111111111111111", result);
+        Assert.Equal(JsonValueKind.Number, doc.RootElement.GetProperty("n").ValueKind);
+        Assert.Equal(42, doc.RootElement.GetProperty("n").GetInt32());
+        Assert.Contains("\"f\":1.50", result);
+        Assert.Equal(-2500m, doc.RootElement.GetProperty("e").GetDecimal());
+    }
+
     /// <summary>Keys nested in objects and arrays at any depth are redacted, and the output is valid JSON with the same shape.</summary>
     [Fact]
     public void SensitiveKey_AtAnyDepth_AndInsideArrays()

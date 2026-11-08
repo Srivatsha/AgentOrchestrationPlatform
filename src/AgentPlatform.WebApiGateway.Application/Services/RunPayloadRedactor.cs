@@ -21,12 +21,14 @@ public sealed class RunPayloadRedactor : IRunPayloadRedactor
     /// <summary>Deepest nesting the walk accepts; deeper valid JSON is refused (fail closed) rather than leaked.</summary>
     private const int MaxDepth = 512;
 
-    /// <summary>Sensitive property names after normalisation (lower case, no '-' or '_').</summary>
-    private static readonly HashSet<string> SensitiveKeys = new(StringComparer.Ordinal)
+    /// <summary>Stems a normalised property name (lower case, no '-' or '_') must CONTAIN to be sensitive.</summary>
+    private static readonly string[] SensitiveStems =
     {
-        "password", "passwd", "secret", "clientsecret", "token", "accesstoken", "refreshtoken",
-        "apikey", "authorization", "credential", "privatekey", "connectionstring",
+        "password", "passwd", "secret", "apikey", "authorization", "credential", "privatekey", "connectionstring",
     };
+
+    /// <summary>The suffix a normalised property name must END WITH to be sensitive (so tokenCount and maxTokens are not).</summary>
+    private const string SensitiveSuffix = "token";
 
     private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -47,7 +49,9 @@ public sealed class RunPayloadRedactor : IRunPayloadRedactor
     /// Steps:
     /// 1. Null or empty returns unchanged.
     /// 2. Parse as JSON. If it parses, rewrite it: a property whose normalised name is sensitive gets
-    ///    "[REDACTED]", every other string value goes through the filter, everything else is copied.
+    ///    "[REDACTED]", every other string value goes through the filter, the raw text of every number
+    ///    goes through the filter too (a number the filter changes becomes that redacted string),
+    ///    everything else is copied.
     /// 3. If it does not parse and is not valid JSON, pass the whole text through the filter. Valid
     ///    JSON that is merely too deep for the walk is refused, because plain-text filtering would not
     ///    catch quoted keys.
@@ -131,16 +135,41 @@ public sealed class RunPayloadRedactor : IRunPayloadRedactor
             case JsonValueKind.String:
                 writer.WriteStringValue(_filter.Redact(element.GetString() ?? string.Empty));
                 break;
+            case JsonValueKind.Number:
+                var raw = element.GetRawText();
+                var filtered = _filter.Redact(raw);
+                if (string.Equals(filtered, raw, StringComparison.Ordinal))
+                {
+                    element.WriteTo(writer);
+                }
+                else
+                {
+                    writer.WriteStringValue(filtered);
+                }
+
+                break;
             default:
                 element.WriteTo(writer);
                 break;
         }
     }
 
-    /// <summary>True when the property name, lower-cased and without '-' or '_', is on the sensitive list.</summary>
+    /// <summary>
+    /// True when the property name, lower-cased and without '-' or '_', contains a sensitive stem or ends with "token".
+    /// </summary>
     /// <param name="name">The property name.</param>
-    private static bool IsSensitiveKey(string name) =>
-        SensitiveKeys.Contains(name.Replace("-", string.Empty).Replace("_", string.Empty).ToLowerInvariant());
+    /// <remarks>
+    /// Steps:
+    /// 1. Normalise: lower case, remove '-' and '_'.
+    /// 2. Sensitive when it contains any stem (password, passwd, secret, apikey, authorization, credential, privatekey, connectionstring).
+    /// 3. Sensitive when it ends with "token"; "tokenCount" and "maxTokens" do not.
+    /// </remarks>
+    internal static bool IsSensitiveKey(string name)
+    {
+        var normalised = name.Replace("-", string.Empty).Replace("_", string.Empty).ToLowerInvariant();
+        return normalised.EndsWith(SensitiveSuffix, StringComparison.Ordinal)
+            || SensitiveStems.Any(stem => normalised.Contains(stem, StringComparison.Ordinal));
+    }
 
     /// <summary>Checks syntax only, with no nesting limit, so over-deep but valid JSON can be told from plain text.</summary>
     /// <param name="text">The text to check.</param>
