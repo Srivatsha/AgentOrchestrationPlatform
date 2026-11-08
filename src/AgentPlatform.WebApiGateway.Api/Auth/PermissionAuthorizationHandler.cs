@@ -4,10 +4,13 @@
 // claim, the tenant from the ambient Multi-Tenancy accessor, and the answer from IPermissionChecker
 // (request-scoped cache only, so a persona change applies on the next request).
 //
-// One narrow, documented exception for run start only: a trigger-fired run presents the trigger id
-// as its subject (the Registry Worker has no persona). That caller is admitted when the database
-// confirms the subject is an enabled trigger of the token's tenant (ITriggerCallerVerifier). This is
-// interim until build-identity-provider introduces allow-listed service clients (spec section 20).
+// One narrow, documented exception for run start only (the CanStartRun policy, whose requirement sets
+// AllowTriggerCaller; rerun and every other policy do not): a trigger-fired run presents the trigger id
+// as its subject (the Registry Worker has no persona). At policy level that caller is admitted when the
+// database confirms the subject is an enabled trigger of the token's tenant (ITriggerCallerVerifier).
+// The policy cannot see the body, so RunsController.StartRun then runs StartWorkflowRequirement, which
+// confines the trigger caller to its own trigger's workflow. Interim until build-identity-provider
+// introduces allow-listed service clients (spec section 20).
 
 using System.Security.Claims;
 using AgentPlatform.IdentityAccess.Application.Interfaces;
@@ -49,7 +52,8 @@ public sealed class PermissionAuthorizationHandler : AuthorizationHandler<Permis
     /// 1. Read the caller's user id from the validated sub claim; no valid id means no success.
     /// 2. Read the ambient tenant; none means no success.
     /// 3. Ask IPermissionChecker for the required code; succeed when granted.
-    /// 4. For runs.start only, fall back to the enabled-trigger check for the same tenant.
+    /// 4. Only when the requirement allows a trigger caller (CanStartRun), fall back to the
+    ///    enabled-trigger check for the same tenant (any workflow; the workflow is confirmed later).
     /// 5. Otherwise log the denial (code, user, tenant, never token contents) and leave the
     ///    requirement unmet, so the framework answers 403 (or 401 when unauthenticated).
     /// </remarks>
@@ -77,8 +81,8 @@ public sealed class PermissionAuthorizationHandler : AuthorizationHandler<Permis
             return;
         }
 
-        if (requirement.PermissionCode == PermissionCodes.RunsStart
-            && await _triggers.IsEnabledTriggerAsync(tenantId, userId, CancellationToken.None).ConfigureAwait(false))
+        if (requirement.AllowTriggerCaller
+            && await _triggers.IsEnabledTriggerAsync(tenantId, userId, null, CancellationToken.None).ConfigureAwait(false))
         {
             context.Succeed(requirement);
             return;

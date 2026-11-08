@@ -29,4 +29,13 @@ public static class AuthorizationPolicyNames
     /// different resource (Studio's node palette, not a run), so narrowing either never couples to the other.
     /// </summary>
     public const string CanReadConnectorCatalog = "CanReadConnectorCatalog";
+
+    /// <summary>Re-running a run: the <c>runs.start</c> permission, with NO trigger-caller fallback (a trigger may only start its own workflow).</summary>
+    public const string CanRerunRun = "CanRerunRun";
+
+    /// <summary>Reading Workflow Studio data (layouts, chat sessions, comments, audit feed, member directory): <c>workflows.view</c>.</summary>
+    public const string CanViewWorkflow = "CanViewWorkflow";
+
+    /// <summary>Changing Workflow Studio data (chat turns, chat session writes, layouts): <c>workflows.author</c>.</summary>
+    public const string CanAuthorWorkflow = "CanAuthorWorkflow";
 }

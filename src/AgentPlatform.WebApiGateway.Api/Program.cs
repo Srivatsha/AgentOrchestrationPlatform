@@ -108,8 +108,12 @@ builder.Services
 // --- Authorization: named policies only, per component-technical-specification.md §3's Security
 // checklist - no role checks inlined in controller bodies.
 builder.Services.AddScoped<IAuthorizationHandler, PermissionAuthorizationHandler>();
+builder.Services.AddScoped<IAuthorizationHandler, StartWorkflowAuthorizationHandler>();
 builder.Services.AddAuthorizationBuilder()
-    .AddPolicy(AuthorizationPolicyNames.CanStartRun, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.RunsStart)))
+    .AddPolicy(AuthorizationPolicyNames.CanStartRun, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.RunsStart, allowTriggerCaller: true)))
+    .AddPolicy(AuthorizationPolicyNames.CanRerunRun, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.RunsStart)))
+    .AddPolicy(AuthorizationPolicyNames.CanViewWorkflow, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.WorkflowsView)))
+    .AddPolicy(AuthorizationPolicyNames.CanAuthorWorkflow, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.WorkflowsAuthor)))
     .AddPolicy(AuthorizationPolicyNames.CanReadRun, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.RunsView)))
     .AddPolicy(AuthorizationPolicyNames.CanCancelRun, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.RunsCancel)))
     .AddPolicy(AuthorizationPolicyNames.CanResolveApproval, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.ApprovalsResolve)))

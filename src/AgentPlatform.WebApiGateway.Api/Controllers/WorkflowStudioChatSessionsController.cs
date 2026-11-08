@@ -1,4 +1,5 @@
 // File: WorkflowStudioChatSessionsController.cs
+// Permissions: creating, sharing and unsharing a session need workflows.author; listing and reading need workflows.view.
 // HTTP entry point for persisted Workflow Studio chat sessions - backs the user's own explicit
 // request: "store all conversations/sessions, per user, per project, to resume and make edits
 // later, can be shared to different team members." A bounded, additive feature on top of the
@@ -6,6 +7,7 @@
 // session CRUD/sharing, never the LLM-calling logic itself (see that controller's own Chat action
 // for how SessionId wires the two together).
 
+using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Api.Contracts;
 using AgentPlatform.WebApiGateway.Application.Interfaces;
@@ -39,6 +41,7 @@ public sealed class WorkflowStudioChatSessionsController : ControllerBase
     /// <param name="ct">Propagates cancellation.</param>
     /// <returns>201 with the new session's id.</returns>
     [HttpPost("")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanAuthorWorkflow)]
     public async Task<IActionResult> Create([FromBody] CreateChatSessionHttpRequest request, CancellationToken ct)
     {
         var sessionId = await _store.CreateSessionAsync(
@@ -52,6 +55,7 @@ public sealed class WorkflowStudioChatSessionsController : ControllerBase
     /// <param name="workflowId">If supplied, restricts the list to sessions scoped to this workflow only.</param>
     /// <param name="ct">Propagates cancellation.</param>
     [HttpGet("")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public async Task<IActionResult> List([FromQuery] Guid? projectId, [FromQuery] Guid? workflowId, CancellationToken ct)
     {
         var sessions = await _store.ListSessionsAsync(ResolveTenantId(), ResolveUserId(), projectId, ct, workflowId).ConfigureAwait(false);
@@ -63,6 +67,7 @@ public sealed class WorkflowStudioChatSessionsController : ControllerBase
     /// <param name="ct">Propagates cancellation.</param>
     /// <returns>200 with the session detail, or 404 if it does not exist for this tenant or the caller may not see it - see <see cref="IChatSessionStore.GetSessionAsync"/>'s own doc comment for why those two cases are indistinguishable on purpose.</returns>
     [HttpGet("{sessionId:guid}")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public async Task<IActionResult> Get(Guid sessionId, CancellationToken ct)
     {
         var detail = await _store.GetSessionAsync(sessionId, ResolveTenantId(), ResolveUserId(), ct).ConfigureAwait(false);
@@ -77,6 +82,7 @@ public sealed class WorkflowStudioChatSessionsController : ControllerBase
     /// <param name="ct">Propagates cancellation.</param>
     /// <returns>204 on success, 404 if the session does not exist for this tenant, 403 if the caller is not the session's owner.</returns>
     [HttpPost("{sessionId:guid}/share")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanAuthorWorkflow)]
     public async Task<IActionResult> Share(Guid sessionId, [FromBody] ShareChatSessionHttpRequest request, CancellationToken ct)
     {
         try
@@ -100,6 +106,7 @@ public sealed class WorkflowStudioChatSessionsController : ControllerBase
     /// <param name="ct">Propagates cancellation.</param>
     /// <returns>204 on success, 404 if the session does not exist for this tenant, 403 if the caller is not the session's owner.</returns>
     [HttpDelete("{sessionId:guid}/share/{userId:guid}")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanAuthorWorkflow)]
     public async Task<IActionResult> RevokeShare(Guid sessionId, Guid userId, CancellationToken ct)
     {
         try

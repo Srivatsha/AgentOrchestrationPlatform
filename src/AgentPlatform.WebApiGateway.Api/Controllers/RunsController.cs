@@ -36,6 +36,8 @@ public sealed class RunsController : ControllerBase
     private readonly IWorkflowRunCanceller _canceller;
     /// <summary>Added 2026-11-04 (section 22): starts a new run from an earlier one.</summary>
     private readonly IWorkflowRunRerunner _rerunner;
+    /// <summary>Resource-based check that confines a trigger caller to its own workflow on run start.</summary>
+    private readonly IAuthorizationService _authorization;
 
     /// <summary>Creates the controller over the application-layer run service and its request validator.</summary>
     /// <param name="runService">Holds the actual orchestration-triggering logic; this controller never bypasses it.</param>
@@ -44,14 +46,17 @@ public sealed class RunsController : ControllerBase
     /// <param name="timelineService">Builds the per-node timeline served by <see cref="GetTimeline"/>.</param>
     /// <param name="canceller">Requests cooperative cancellation (section 22).</param>
     /// <param name="rerunner">Starts a run again from an earlier one (section 22).</param>
+    /// <param name="authorization">Evaluates <see cref="StartWorkflowRequirement"/> against the requested workflow.</param>
     public RunsController(
         IWorkflowRunService runService,
         IValidator<StartRunHttpRequest> startRunValidator,
         IWorkflowRunReader runReader,
         IRunTimelineService timelineService,
         IWorkflowRunCanceller canceller,
-        IWorkflowRunRerunner rerunner)
+        IWorkflowRunRerunner rerunner,
+        IAuthorizationService authorization)
     {
+        _authorization = authorization;
         _runService = runService;
         _startRunValidator = startRunValidator;
         _runReader = runReader;
@@ -72,6 +77,8 @@ public sealed class RunsController : ControllerBase
     ///    ITenantContextAccessor.Current (populated by TenantResolutionMiddleware from the
     ///    validated tenant_id claim) - NEVER from the request body, per OWASP A01 and this
     ///    chunk's own Definition of Done.
+    /// 1b. Evaluate StartWorkflowRequirement for the requested workflow: a persona with runs.start
+    ///    passes; a trigger caller passes only for its own trigger's workflow; anything else is 403.
     /// 2. Map the wire-level StartRunHttpRequest into Application's StartRunRequest and call
     ///    IWorkflowRunService.StartRunAsync.
     /// 3. Map WorkflowNotPromotedException to 404, RunQuotaExceededException to 429 - never a
@@ -97,6 +104,14 @@ public sealed class RunsController : ControllerBase
 
         var tenantId = ResolveTenantId();
         WorkflowId.TryParse(request.WorkflowId, out var workflowId);
+
+        var startCheck = await _authorization
+            .AuthorizeAsync(User, Guid.Parse(request.WorkflowId), new StartWorkflowRequirement())
+            .ConfigureAwait(false);
+        if (!startCheck.Succeeded)
+        {
+            return Forbid();
+        }
 
         try
         {
@@ -220,7 +235,7 @@ public sealed class RunsController : ControllerBase
     /// <param name="cancellationToken">Signaled if the caller gives up waiting.</param>
     /// <returns>202 with the new run's id; 404 for a missing or other-tenant run; 409 when the workflow has no promoted version or the run kept no input; 429 over quota.</returns>
     [HttpPost("{runId}/rerun")]
-    [Authorize(Policy = AuthorizationPolicyNames.CanStartRun)]
+    [Authorize(Policy = AuthorizationPolicyNames.CanRerunRun)]
     [ServiceFilter(typeof(IdempotencyKeyActionFilter))]
     public async Task<IActionResult> Rerun(string runId, CancellationToken cancellationToken)
     {

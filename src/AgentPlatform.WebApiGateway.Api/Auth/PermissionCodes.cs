@@ -22,4 +22,6 @@ public static class PermissionCodes
 
     /// <summary>Read workflows, including the connector catalog that feeds Studio's palette.</summary>
     public const string WorkflowsView = "workflows.view";
+    /// <summary>Author workflows in Studio (edit, layouts, chat).</summary>
+    public const string WorkflowsAuthor = "workflows.author";
 }
