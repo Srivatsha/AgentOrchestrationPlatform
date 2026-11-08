@@ -1,7 +1,7 @@
 /**
  * File: useWaitingApproval.ts
  * Reads the real approval task a paused run waits on, so the run page can name the real assignee and
- * step instead of a raw rule. Only users holding `approvals.resolve` ask (UX only, the server decides); for
+ * step instead of a raw rule. Only users holding the approval-resolve permission ask (UX only, the server decides); for
  * anyone else, or when the read fails, it returns null and the caller falls back to the timeline's rule.
  */
 import { useEffect, useState } from 'react';
@@ -15,7 +15,7 @@ import type { ApprovalTask } from '../api/types';
  * @returns The task, or null when there is none, the user cannot read it, or the read failed.
  * @remarks
  * Steps:
- * 1. Do nothing without a task id or without the `approvals.resolve` permission.
+ * 1. Do nothing without a task id or without the approval-resolve permission.
  * 2. Call `getTask` once per task id; a failure leaves null (the page keeps its fallback wording).
  */
 export function useWaitingApproval(approvalTaskId: string | undefined): ApprovalTask | null {

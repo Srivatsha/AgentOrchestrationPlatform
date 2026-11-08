@@ -6,6 +6,7 @@
  * shown only where the state machine allows them; the Run again copy that states it uses the
  * currently promoted version before confirming; Back returning to where the person came from.
  */
+import { PERMISSIONS } from '../auth/permissions';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -30,13 +31,13 @@ interface Setup {
   timeline?: RunTimelineDto | ApiError;
   control?: Partial<IWorkflowRunControlClient>;
   initialEntry?: string | { pathname: string; state: unknown };
-  /** Permission codes held; defaults to runs.view, runs.start and runs.cancel (no approvals.resolve). */
+  /** Permission codes held; defaults to the run-view permission, the run-start permission and the run-cancel permission (no the approval-resolve permission). */
   permissions?: readonly string[] | PermissionState;
   approvalClient?: IApprovalClient;
 }
 
 /** Renders the page at /runs/:runId with faked clients; returns the fakes for assertions. */
-function renderPage({ detail = makeRun(), timeline = makeTimeline(), control = {}, initialEntry = '/runs/r1', permissions = ['runs.view', 'runs.start', 'runs.cancel'], approvalClient }: Setup = {}) {
+function renderPage({ detail = makeRun(), timeline = makeTimeline(), control = {}, initialEntry = '/runs/r1', permissions = [PERMISSIONS.runsView, PERMISSIONS.runsStart, PERMISSIONS.runsCancel], approvalClient }: Setup = {}) {
   const read: IWorkflowRunReadClient = {
     listRuns: vi.fn(),
     getRunDetail: vi.fn(async () => {
@@ -131,7 +132,7 @@ describe('RunDetailPage timeline', () => {
         status: 'Paused',
         approval: { approvalTaskId: 't1', nodeId: 'Gate', assigneeRule: 'role:Approver', createdAt: new Date().toISOString(), slaDeadline: new Date(Date.now() + 2 * 3_600_000).toISOString(), slaBreached: false },
       }),
-      permissions: ['runs.view'],
+      permissions: [PERMISSIONS.runsView],
     });
     const banner = await screen.findByTestId('run-waiting-approval');
     expect(banner).toHaveTextContent('role Approver');
@@ -161,7 +162,7 @@ describe('RunDetailPage timeline', () => {
         status: 'Paused',
         approval: { approvalTaskId: 't1', nodeId: 'Gate', assigneeRule: 'user:6f1c3a52-0000-0000-0000-000000000001', createdAt: new Date().toISOString(), slaDeadline: new Date(Date.now() + 3_600_000).toISOString(), slaBreached: false },
       }),
-      permissions: ['runs.view', 'approvals.resolve'],
+      permissions: [PERMISSIONS.runsView, PERMISSIONS.approvalsResolve],
       approvalClient: new FakeApprovalClient([task], undefined, { details: { t1: makeApprovalDetail(task) } }),
     });
     const banner = await screen.findByTestId('run-waiting-approval');
@@ -221,7 +222,7 @@ describe('RunDetailPage Cancel', () => {
   });
 
   it.each([
-    ['without runs.cancel', ['runs.view', 'runs.start']],
+    ['without the run-cancel permission', [PERMISSIONS.runsView, PERMISSIONS.runsStart]],
     ['while permissions load', { status: 'loading' } as PermissionState],
     ['after a failed permission lookup', { status: 'failed' } as PermissionState],
   ])('hides Cancel on a live run %s', async (_name, permissions) => {
@@ -251,7 +252,7 @@ describe('RunDetailPage Run again', () => {
   };
 
   it.each([
-    ['without runs.start', ['runs.view', 'runs.cancel']],
+    ['without the run-start permission', [PERMISSIONS.runsView, PERMISSIONS.runsCancel]],
     ['while permissions load', { status: 'loading' } as PermissionState],
     ['after a failed permission lookup', { status: 'failed' } as PermissionState],
   ])('is not offered on a finished run %s', async (_name, permissions) => {

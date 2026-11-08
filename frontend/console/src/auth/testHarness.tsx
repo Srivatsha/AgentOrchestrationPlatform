@@ -5,7 +5,22 @@
  * signed-in session as a precondition rather than as the thing under test.
  */
 import type { ReactNode } from 'react';
+import { ACTION_PERMISSIONS, type ConsoleAction } from './permissionMatrix';
+import { PERMISSIONS } from './permissions';
 import { AuthContext, type PermissionState, type Session, type SessionNames } from './AuthContext';
+
+/**
+ * The permission codes that allow the given Console actions, looked up in the matrix, so a test names
+ * actions and never a code string.
+ * @param actions The actions the signed-in test user may perform.
+ * @returns The codes to pass as `permissions` to `AuthContextTestHarness`.
+ */
+export function codesFor(...actions: ConsoleAction[]): string[] {
+  return actions.map((a) => ACTION_PERMISSIONS[a]);
+}
+
+/** Every permission code the UI knows, for tests that need an all-powerful user. */
+export const ALL_CODES: readonly string[] = Object.values(PERMISSIONS);
 
 /**
  * Provides a fixed, pre-built session to its subtree for tests.

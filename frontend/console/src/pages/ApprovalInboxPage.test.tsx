@@ -7,6 +7,7 @@
  * and the already-handled, 403 and 404 outcomes of a resolve; the resolved view's decision, resolver,
  * comment and time; the Submit button style per decision and the exact `?view=` URL writes of the tabs.
  */
+import { PERMISSIONS } from '../auth/permissions';
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -26,7 +27,7 @@ const SESSION = {
 };
 
 /** Renders the inbox at the given URL with the given client. */
-function renderInbox(client: IApprovalClient, entry = '/approvals', permissions: readonly string[] = ['approvals.resolve']) {
+function renderInbox(client: IApprovalClient, entry = '/approvals', permissions: readonly string[] = [PERMISSIONS.approvalsResolve]) {
   return render(
     <AuthContextTestHarness session={SESSION} permissions={permissions}>
       <ClientProvider clients={{ approvalClient: client }}>
@@ -259,7 +260,7 @@ describe('ApprovalInboxPage view URL', () => {
   /** Renders the inbox at an entry URL with the location probe beside it. */
   function renderWithProbe(entry: string) {
     return render(
-      <AuthContextTestHarness session={SESSION} permissions={['approvals.resolve']}>
+      <AuthContextTestHarness session={SESSION} permissions={[PERMISSIONS.approvalsResolve]}>
         <ClientProvider clients={{ approvalClient: fakeWith([makeApprovalTask()]) }}>
           <MemoryRouter initialEntries={[entry]}>
             <ApprovalInboxPage />
@@ -281,13 +282,13 @@ describe('ApprovalInboxPage view URL', () => {
 });
 
 describe('ApprovalInboxPage resolve permission', () => {
-  it('lets a holder of approvals.resolve open a task to review', async () => {
+  it('lets a holder of the approval-resolve permission open a task to review', async () => {
     renderInbox(fakeWith([makeApprovalTask()]));
     expect(await screen.findByRole('button', { name: 'Review approval: Manager sign-off' })).toBeEnabled();
   });
 
-  it('disables Review without approvals.resolve, so no resolve dialog can open', async () => {
-    renderInbox(fakeWith([makeApprovalTask()]), '/approvals', ['runs.view']);
+  it('disables Review without the approval-resolve permission, so no resolve dialog can open', async () => {
+    renderInbox(fakeWith([makeApprovalTask()]), '/approvals', [PERMISSIONS.runsView]);
     const review = await screen.findByRole('button', { name: 'Review approval: Manager sign-off' });
     expect(review).toBeDisabled();
     fireEvent.click(review);

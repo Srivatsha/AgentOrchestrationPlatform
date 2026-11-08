@@ -4,24 +4,28 @@
  * `IPersonaClient` faked: the page header and actions render, and the revoke dialog's submit is the
  * solid danger button while the assign dialog's submit stays primary.
  */
+import { PERMISSIONS } from '../auth/permissions';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { PersonasPage } from './PersonasPage';
 import { ClientProvider } from '../clients/ClientProvider';
 import type { IPersonaClient } from '../api/IPersonaClient';
+import { ALL_CODES, AuthContextTestHarness, codesFor } from '../auth/testHarness';
 
 /** Renders the page over a fake client with one persona. */
-function renderPage() {
+function renderPage(codes: readonly string[] = ALL_CODES) {
   const personaClient = {
-    listPersonas: vi.fn(async () => [{ roleId: 'r1', name: 'Admin', permissionCodes: ['runs.view'] }]),
+    listPersonas: vi.fn(async () => [{ roleId: 'r1', name: 'Admin', permissionCodes: [PERMISSIONS.runsView] }]),
     listAssigned: vi.fn(),
     assign: vi.fn(),
     revoke: vi.fn(),
   } as unknown as IPersonaClient;
   render(
-    <ClientProvider clients={{ personaClient }}>
-      <PersonasPage />
-    </ClientProvider>,
+    <AuthContextTestHarness session={null} permissions={codes}>
+      <ClientProvider clients={{ personaClient }}>
+        <PersonasPage />
+      </ClientProvider>
+    </AuthContextTestHarness>,
   );
 }
 
@@ -40,5 +44,24 @@ describe('PersonasPage', () => {
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     fireEvent.click(screen.getByRole('button', { name: 'Assign persona' }));
     expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Grant persona' })).toHaveClass('btn-primary');
+  });
+});
+
+describe('PersonasPage permission gating', () => {
+  it('shows Assign and Revoke to a user holding the permission', async () => {
+    renderPage(codesFor('persona.assign', 'persona.revoke'));
+    await screen.findByText('Admin');
+    expect(screen.getByRole('button', { name: 'Assign persona' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Revoke persona' })).toBeInTheDocument();
+    expect(screen.queryByText(/do not allow assigning or revoking/)).not.toBeInTheDocument();
+  });
+
+  it('hides both actions and the toolbar and shows a read-only note when none is allowed', async () => {
+    renderPage([]);
+    await screen.findByText('Admin');
+    expect(screen.queryByRole('button', { name: 'Assign persona' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Revoke persona' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('toolbar', { name: 'Persona actions' })).not.toBeInTheDocument();
+    expect(screen.getByText(/do not allow assigning or revoking/)).toBeInTheDocument();
   });
 });

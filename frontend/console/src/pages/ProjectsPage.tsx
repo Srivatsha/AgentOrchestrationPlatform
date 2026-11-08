@@ -1,7 +1,7 @@
 /**
  * File: ProjectsPage.tsx
  * The Projects module: list/create/archive, against the real build-projects-service (Tier 4)
- * endpoints. Create/Archive are server-authoritative -- a caller lacking `projects.manage` gets a
+ * endpoints. Create/Archive are server-authoritative -- a caller lacking the project-management permission gets a
  * real 403 from the server, surfaced here as an error state, never silently hidden client-side.
  *
  * Redesigned 2026-10-30, twice, per the user's own feedback:
@@ -26,6 +26,8 @@
  * The active tab is held in the URL (`?tab=`), so Back from a run opened in the Runs tab returns there.
  *
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar, EmptyState and the shared Tabs (still `?tab=`, same URL rules); the archive confirm uses the danger tone.
+ *
+ * Updated 2026-11-08 (build-console-permission-gating): New project, Edit and Archive project each show only when the permission matrix allows `project.create` / `project.edit` / `project.archive`; with none allowed, a read-only note shows.
  */
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -33,12 +35,13 @@ import { useProjects } from '../hooks/useProjects';
 import { useProjectMetrics } from '../hooks/useProjectMetrics';
 import { useClients } from '../clients/ClientProvider';
 import { useSelectedProject } from '../projects/ProjectContext';
-import { Button, EmptyState, PageHeader, Tabs, Toolbar } from '../components/ui';
+import { Button, EmptyState, PageHeader, ReadOnlyNote, Tabs, Toolbar } from '../components/ui';
 import { Dialog } from '../components/Dialog';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { StatTile } from '../components/StatTile';
 import { IconActivity, IconArchive, IconAssets, IconEdit, IconPlus, IconProjects, IconQueues, IconStudio } from '../components/icons';
 import { ApiError } from '../api/errors';
+import { useCanDo, useIsReadOnly } from '../auth/permissionMatrix';
 import { AssetsPage } from './AssetsPage';
 import { QueuesPage } from './QueuesPage';
 import { RunListPage } from './RunListPage';
@@ -77,6 +80,10 @@ export function ProjectsPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [archiving, setArchiving] = useState(false);
+  const canCreate = useCanDo('project.create');
+  const canEdit = useCanDo('project.edit');
+  const canArchive = useCanDo('project.archive');
+  const readOnly = useIsReadOnly(['project.create', 'project.edit', 'project.archive']);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
   // The active tab is held in the URL (`?tab=runs`), not component state, so Back from a run
@@ -210,14 +217,18 @@ export function ProjectsPage() {
         subtitle="Group workflows, queues, and assets under a project."
         className="mb-0"
         actions={
-          <Toolbar label="Project actions">
-            <Button variant="primary" onClick={() => setShowCreate(true)}>
-              <IconPlus size={16} />
-              New project
-            </Button>
-          </Toolbar>
+          canCreate ? (
+            <Toolbar label="Project actions">
+              <Button variant="primary" onClick={() => setShowCreate(true)}>
+                <IconPlus size={16} />
+                New project
+              </Button>
+            </Toolbar>
+          ) : undefined
         }
       />
+
+      {readOnly && <ReadOnlyNote>You can view projects, but your personas do not allow creating, editing or archiving them.</ReadOnlyNote>}
 
       {isLoading && <p className="text-sm text-ink-soft">Loading projects…</p>}
       {error && (
@@ -241,16 +252,22 @@ export function ProjectsPage() {
               <h2 className="font-display text-lg font-semibold text-ink">{selectedProject.name}</h2>
               {selectedProject.description && <p className="text-sm text-ink-soft">{selectedProject.description}</p>}
             </div>
-            <Toolbar label="Selected project actions">
-              <Button size="sm" onClick={openEdit}>
-                <IconEdit size={14} />
-                Edit
-              </Button>
-              <Button variant="danger-text" onClick={() => setConfirmArchive(true)} disabled={archiving}>
-                <IconArchive size={14} />
-                {archiving ? 'Archiving…' : 'Archive project'}
-              </Button>
-            </Toolbar>
+            {(canEdit || canArchive) && (
+              <Toolbar label="Selected project actions">
+                {canEdit && (
+                  <Button size="sm" onClick={openEdit}>
+                    <IconEdit size={14} />
+                    Edit
+                  </Button>
+                )}
+                {canArchive && (
+                  <Button variant="danger-text" onClick={() => setConfirmArchive(true)} disabled={archiving}>
+                    <IconArchive size={14} />
+                    {archiving ? 'Archiving…' : 'Archive project'}
+                  </Button>
+                )}
+              </Toolbar>
+            )}
           </div>
 
           {archiveError && (

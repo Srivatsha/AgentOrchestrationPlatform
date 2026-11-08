@@ -12,7 +12,7 @@ import { apiFetch } from './httpClient';
 export interface SessionProfileResponse {
   tenantName: string | null;
   userDisplayName: string | null;
-  /** Permission codes the caller holds through database personas (for example `runs.start`). */
+  /** Permission codes the caller holds through database personas (for example the run-start permission). */
   permissionCodes: string[];
 }
 

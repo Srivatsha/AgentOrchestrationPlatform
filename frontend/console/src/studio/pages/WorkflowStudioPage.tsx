@@ -37,7 +37,7 @@
 // loads its last-saved draft graph via the new GET .../versions/draft endpoint
 // (workflowDefinitionClient.ts's own header explains why this previously did not exist at all -
 // SaveDraftAsync was write-only).
-// Updated 2026-11-08 (build-console-design-system): canvas actions and zoom are shared Toolbars; the AI chat pane is shown only to people with workflows.author.
+// Updated 2026-11-08 (build-console-design-system): canvas actions and zoom are shared Toolbars; the AI chat pane is shown only to people with the workflow-author permission.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -83,7 +83,7 @@ import { TestRunDialog } from '../components/TestRun/TestRunDialog';
 import { RecentVersionsDialog } from '../components/Versions/RecentVersionsDialog';
 import { HttpWorkflowStudioChatClient } from '../api/workflowStudioChatClient';
 import { useAuth } from '../../auth/AuthContext';
-import { PERMISSIONS, useHasPermission } from '../../auth/permissions';
+import { useCanDo } from '../../auth/permissionMatrix';
 import { HttpRunsClient } from '../api/runsClient';
 import { useTestRun } from '../state/useTestRun';
 import { overlayVisibility, useElementHeight } from '../state/useElementHeight';
@@ -150,9 +150,9 @@ const runsClient = new HttpRunsClient();
 /** The full Workflow Studio screen: left resources pane, center canvas, right AI chat. */
 export function WorkflowStudioPage() {
   const { session } = useAuth();
-  // Saving needs workflows.author and Test run needs runs.start (UX only; the servers re-check every call).
-  const canAuthor = useHasPermission(PERMISSIONS.workflowsAuthor);
-  const canStartRun = useHasPermission(PERMISSIONS.runsStart);
+  // Saving needs the workflow-author permission and Test run needs the run-start permission (UX only; the servers re-check every call).
+  const canAuthor = useCanDo('workflow.author');
+  const canStartRun = useCanDo('run.start');
   const { selectedProjectId } = useSelectedProject();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();

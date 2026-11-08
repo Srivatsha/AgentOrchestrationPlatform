@@ -5,6 +5,7 @@
  * re-queue only on Failed/Abandoned with 403 and 409 surfaced; add item; status filter and paging by
  * totalCount; polling merges by item without resetting page or filter; polling pauses on a hidden tab.
  */
+import { PERMISSIONS } from '../auth/permissions';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueueItemsPanel } from './QueueItemsPanel';
@@ -39,8 +40,8 @@ function pageOf(items: QueueItemSummary[], totalCount = items.length, page = 0):
 /** The fake client: every method is a vitest spy. */
 type FakeClient = IQueueClient & { [K in keyof IQueueClient]: IQueueClient[K] & Mock };
 
-/** Renders the panel over a fake client, as a user holding `permissions` (default: queues.manage); returns the client's spies. */
-function renderPanel(over: Partial<IQueueClient> = {}, onChanged = vi.fn(), permissions: readonly string[] = ['queues.manage']) {
+/** Renders the panel over a fake client, as a user holding `permissions` (default: the queue permission); returns the client's spies. */
+function renderPanel(over: Partial<IQueueClient> = {}, onChanged = vi.fn(), permissions: readonly string[] = [PERMISSIONS.queuesManage]) {
   const client = {
     listQueues: vi.fn(async () => []),
     createQueue: vi.fn(),
@@ -133,7 +134,7 @@ describe('QueueItemsPanel re-queue', () => {
       requeueItem: vi.fn(async () => { throw new ApiError('Forbidden', 403, 'forbidden'); }),
     });
     fireEvent.click(await screen.findByRole('button', { name: 'Re-queue r-failed' }));
-    expect((await screen.findByRole('alert')).textContent).toMatch(/permission \(queues\.manage\)/);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/do not have permission/);
   });
 
   it('surfaces a 409 and refreshes', async () => {
@@ -179,7 +180,7 @@ describe('QueueItemsPanel add item', () => {
     fireEvent.click(screen.getByRole('button', { name: /add item/i }));
     const dialog = screen.getByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add item' }));
-    expect((await within(dialog).findByRole('alert')).textContent).toMatch(/permission \(queues\.manage\)/);
+    expect((await within(dialog).findByRole('alert')).textContent).toMatch(/do not have permission/);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 });
@@ -343,14 +344,14 @@ describe('QueueItemsPanel polling', () => {
 describe('QueueItemsPanel permission gating', () => {
   const failed = item({ itemId: 'i-f', reference: 'r-failed', statusName: 'Failed' });
 
-  it('shows Add item and Re-queue to a user with queues.manage', async () => {
-    renderPanel({ listItems: vi.fn(async () => pageOf([failed])) }, vi.fn(), ['queues.manage']);
+  it('shows Add item and Re-queue to a user with the queue permission', async () => {
+    renderPanel({ listItems: vi.fn(async () => pageOf([failed])) }, vi.fn(), [PERMISSIONS.queuesManage]);
     expect(await screen.findByRole('button', { name: 'Re-queue r-failed' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /add item/i })).toBeInTheDocument();
   });
 
-  it('hides Add item and Re-queue without queues.manage but still lists the items', async () => {
-    renderPanel({ listItems: vi.fn(async () => pageOf([failed])) }, vi.fn(), ['runs.view']);
+  it('hides Add item and Re-queue without the queue permission but still lists the items', async () => {
+    renderPanel({ listItems: vi.fn(async () => pageOf([failed])) }, vi.fn(), [PERMISSIONS.runsView]);
     expect(await screen.findByText('r-failed')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /re-queue/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /add item/i })).toBeNull();

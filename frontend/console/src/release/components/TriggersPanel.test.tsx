@@ -5,6 +5,7 @@
  * dropped on dismiss, schedules are validated before any call, triggers enable/disable, and a server
  * refusal is shown. The client is a fake; the HTTP layer is covered by the Registry suites.
  */
+import { PERMISSIONS } from '../../auth/permissions';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ITriggersClient, TriggerDto } from '../../studio/api/triggersClient';
@@ -12,7 +13,7 @@ import { TriggersPanel } from './TriggersPanel';
 import { AuthContextTestHarness } from '../../auth/testHarness';
 
 /** Renders the panel for a user holding the given permission codes. */
-function renderPanel(client: ITriggersClient, perms: string[] = ['workflows.author']) {
+function renderPanel(client: ITriggersClient, perms: string[] = [PERMISSIONS.workflowsAuthor]) {
   return render(<AuthContextTestHarness session={null} permissions={perms}><TriggersPanel workflowId="wf" client={client} onClose={() => {}} /></AuthContextTestHarness>);
 }
 
@@ -100,8 +101,8 @@ describe('TriggersPanel', () => {
     expect((await screen.findByTestId('triggers-error')).textContent).toMatch(/not a valid/);
   });
 
-  it('is read-only without workflows.author: lists triggers but offers no add or toggle', async () => {
-    renderPanel(fakeTriggers([cron]), ['workflows.view']);
+  it('is read-only without the workflow-author permission: lists triggers but offers no add or toggle', async () => {
+    renderPanel(fakeTriggers([cron]), [PERMISSIONS.workflowsView]);
     await screen.findByTestId('trigger-t-cron');
     expect(screen.getByTestId('triggers-read-only')).toBeTruthy();
     expect(screen.queryByTestId('add-webhook')).toBeNull();

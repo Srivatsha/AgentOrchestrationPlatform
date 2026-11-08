@@ -94,10 +94,27 @@ jobs:
         with:
           node-version: "20"
 
+      # The Console reads these four at build time (src/components/chrome/appInfo.ts) for the header
+      # environment badge and the footer. Real values come from the build, never from source:
+      # environment and docs URL from repository variables (the environment falls back to "CI"),
+      # version from the tag when building one, else the short commit, and the run number as the build.
       - name: Install, lint, test, build each frontend package
         if: steps.detect.outputs.found == 'true'
+        env:
+          VITE_ENVIRONMENT_NAME: ${{ vars.CONSOLE_ENVIRONMENT_NAME || 'CI' }}
+          VITE_APP_BUILD: ${{ github.run_number }}
+          VITE_DOCS_URL: ${{ vars.CONSOLE_DOCS_URL }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           set -e
+          if [ "$REF_TYPE" = "tag" ]; then
+            VITE_APP_VERSION="$REF_NAME"
+          else
+            VITE_APP_VERSION="${COMMIT_SHA:0:7}"
+          fi
+          export VITE_APP_VERSION
           for pkg in $(find . -name package.json -not -path "*/node_modules/*"); do
             dir=$(dirname "$pkg")
             echo "::group::$dir"
