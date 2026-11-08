@@ -1,0 +1,54 @@
+---
+name: build-run-visualizer
+description: Tier 8.5 — the run detail page shows the run's workflow graph with live node status beside the existing timeline, plus a step-by-step details drawer.
+---
+
+# Build: Run Visualizer
+
+## Tier & dependencies
+- Tier: 8.5
+- Depends on: `build-console-design-system`, `build-execution-console`, `build-release-console`, `build-permission-enforcement`
+- Blocks: nothing currently planned
+
+## Source of truth
+- Owner request, 2026-11-07, recorded below
+- `planning/component-technical-specification.md` §§1, 7 and 22
+- `planning/platform-flow-atlas.html` §03, the run-state machine
+
+## Owner request (2026-11-07)
+- Run detail shows the visual workflow in one pane and the existing timeline in the right pane.
+- A button opens step-by-step logs.
+- "Logs" means step details: input, output, attempts and errors, timing, approval decisions, and model, tokens and cost for agent steps.
+- Service log lines are out of scope. They need log collection first, and belong with the Operations console.
+
+## Current state (2026-11-07)
+- **Run detail:** `RunDetailPage` renders the timeline from `GET /api/v1/runs/{id}/timeline`. That response carries node steps, statuses, errors, input and output, and every run records its pinned version.
+- **Graph component:** `ReadOnlyGraphView` (`src/release/components`) renders a version's graph read-only.
+- **Status badges:** Studio's run-status node badges were removed in `build-studio-run-polish` as unused.
+- **Redaction and permissions:** Gateway run data is redacted (`build-permission-enforcement`). Graph reads need `workflows.view`.
+
+## Deliverables
+- [ ] **Split layout:** the run detail page has the graph on the left and the existing timeline on the right. It uses the design-system `PageHeader`, `Toolbar` and tokens. The divider can be resized and the timeline can be collapsed, and the panes stack on narrow screens.
+- [ ] **Graph of the pinned version:** load the graph of the exact version the run executed, never the live or latest one. Add a Gateway read (`GET /api/v1/runs/{id}/graph`) only if no existing route can serve it under `runs.view` plus `workflows.view`, with tenant checks.
+- [ ] **Status overlay on `ReadOnlyGraphView`:** done, running, failed, waiting (approval or timer), retrying, cancelled and not reached, plus highlighted edges that were taken. Every state has a legend entry, and none relies on colour alone: each gets an icon or pattern too.
+- [ ] **Live updates:** the overlay refreshes with the page's existing polling, which stops at a final state.
+- [ ] **Linked selection:** clicking a node highlights and scrolls to its timeline entry, and clicking an entry highlights the node. The selection is held in the URL (`?step=`).
+- [ ] **Sub-workflows:** a `workflow.call` node links to its child run.
+- [ ] **Step details drawer:** opened by a "Step details" toolbar button or by selecting a node. It moves step by step with Previous and Next and keyboard arrows. For each step it shows:
+  - input and output, as the Gateway returns them, redacted;
+  - attempts and retries with their errors, and timing;
+  - for approvals: assignee, decision, resolver and comment;
+  - for agent steps: model, tokens and cost, where recorded.
+- [ ] **Status docs:** update the Console section of `docs/platform-status.md`, and add an entry to `docs/implementation-log.md`.
+
+## Definition of done
+- [ ] **Component tests:** the overlay maps every run status and node outcome; linked selection works both ways; the drawer's Previous and Next and keyboard work; and loading, empty, error and 403 states are covered (including 403 on `workflows.view` only).
+- [ ] **Version test:** a run started on v1 still shows v1's graph after v2 is promoted.
+- [ ] **Browser test:** start a real run with an approval, watch the node change from running to waiting to done, and open step details for each step. Use an isolated database.
+- [ ] **Builds and tests pass:** `npm run build` and the full Console suite, run from `frontend/console`, plus any Gateway tests if a route was added.
+
+## Do not
+- Do not render the canvas draft or the latest version for a run.
+- Do not show unredacted payloads, or add a "show raw" control.
+- Do not read `execution.NodeExecutionLog` or service log files.
+- Do not fork `ReadOnlyGraphView`. Extend it with an optional overlay prop.

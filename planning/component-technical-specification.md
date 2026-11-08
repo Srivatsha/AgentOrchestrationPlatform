@@ -2004,14 +2004,16 @@ public interface IPlatformMetricsService
     ///    contract, not to every method.
     /// 3. [Confirmed by the owner 2026-11-07] Runs. In-flight statuses (Queued, Running, Paused) are CURRENT counts at the moment of the
     ///    call, whatever the window; "Running" includes Dispatched and Retrying. Completed, Failed and
-    ///    Cancelled are counted by EndedAt inside the window. Success rate is
+    ///    Cancelled are counted by RunHistory.CompletedAt inside the window. Success rate is
     ///    Completed / (Completed + Failed) over those terminal rows, null when the denominator is zero.
     /// 4. Approvals. Pending and breached-SLA counts (SlaDeadline passed while still Pending) are
     ///    current. Median resolution time (ResolvedAt - CreatedAt, a true median, not an average) is
-    ///    over tasks resolved inside the window, null when none.
-    /// 5. [Confirmed by the owner 2026-11-07] Queues. New and InProgress item counts are current. Successful and Failed are counted by
-    ///    EndedAt inside the window. Average processing time over items completed in the window is
-    ///    part of this family's contract.
+    ///    over tasks resolved inside the window, null when none. Only tasks a person resolved count;
+    ///    tasks closed because their run was cancelled are excluded (owner decision 2026-11-07).
+    /// 5. [Confirmed by the owner 2026-11-07] Queues. New, InProgress and Abandoned item counts are
+    ///    current (abandonedCount). Successful and Failed are counted by QueueItems.EndedAt inside the
+    ///    window. averageProcessingSeconds covers items completed in the window. Both abandonedCount
+    ///    and averageProcessingSeconds were ratified by the owner on 2026-11-07.
     /// 6. Cost. Sums observability.CostLedger rows inside the window. Token sums are 64-bit; a
     ///    32-bit SUM overflows and would fail the whole dashboard.
     /// 7. Recorded sessions. Counts security.SessionRecordingIndex rows: sessions with no EndedAt, and

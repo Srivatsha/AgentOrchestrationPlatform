@@ -2,7 +2,7 @@
 
 The current state of `master`, written so an agent or engineer doesn't have to rediscover it.
 
-- **Last updated:** 2026-11-07, at `master` `2f15809`.
+- **Last updated:** 2026-11-07, at `master` `13a24e0`.
 - **Target design:** `planning/component-technical-specification.md`.
 - **History:** `docs/implementation-log.md`.
 - **Review verdicts:** `.claude/build-status.md`.
@@ -119,10 +119,19 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - Keys containing password, secret, apikey, authorization, credential, privatekey or connectionstring, or ending in `token`, become `[REDACTED]`.
   - Redaction runs before the 8,000-character cut and fails closed.
   - Stored data and rerun input are unchanged, and nobody sees unredacted payloads through the Gateway.
+- **Dashboard (since `13a24e0`):** `GET /api/v1/dashboard/summary?windowDays=1..90&projectId=` needs `runs.view` (spec §19).
+  - **Project filter:** `projectId` is optional, validated through `IProjectReader` (404 for an unknown or foreign project), and scopes run counts only. The other cards are tenant-wide and labelled "All projects".
+  - **Runs:** Queued, Running (including Dispatched and Retrying) and Paused are current counts. Completed, Failed and Cancelled are counted by `RunHistory.CompletedAt` in the window.
+  - **Approvals:** pending and breached counts are current. The median is a true median over tasks a person resolved in the window.
+  - **Queues:** New, InProgress and Abandoned are current. Successful and Failed are counted by `EndedAt`, plus `averageProcessingSeconds`.
+  - **Cost:** 64-bit token sums from `observability.CostLedger`.
+  - **"Recorded sessions":** from `security.SessionRecordingIndex`.
+  - **SQL guard:** the service runs read-only, tenant-scoped SQL, guarded by a no-writes test and a two-tenant test.
 - **Interim trigger caller:** a trigger may start only its own workflow, never a soft-deleted one, and never rerun, read or cancel. `build-identity-provider` removes it.
 - **Limits:**
-  - `DashboardController` has the metric bugs listed in the ledger (`build-platform-dashboard`, Needs Revision);
   - the shared redaction filter misses `Bearer <token>` with a space;
+  - Gateway integration tests hard-code `AgentPlatformDev` in `TestSupport.cs`, so running them without an overlay writes test tenants into the shared database;
+  - dashboard queries have no per-family timing log and no cancellation;
   - `EfChatSessionStore.CreateSessionAsync` does not validate the project ID.
 
 ### Projects, Queues, Assets, Identity and Access
@@ -177,7 +186,7 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - Canvas, palette, properties, validation, simulation, AI chat, comments, templates, import and delete.
 - **Limits:**
   - the Test run unsaved-edits check compares graph JSON, so edits that only move nodes are not flagged; Test run always targets Dev;
-  - one Console unit test fails intermittently under load (seen twice, not yet identified);
+  - the full Console suite is flaky under load: 7–17 different files fail in full runs and pass alone (`build-console-module-tests` fixes this);
   - only one dev user is seeded, so a separate-approver promotion can't be exercised locally;
   - the Studio chat panel isn't hidden without `workflows.author`; the server's 403 shows instead;
   - the confirm button in delete dialogs uses the normal style, not a danger style.

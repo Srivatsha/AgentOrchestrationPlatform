@@ -1725,13 +1725,13 @@
 <script type="application/json" id="dashboard-data">
 {
   "meta": {
-    "snapshotAt": "2026-11-08T03:53:44.891Z",
+    "snapshotAt": "2026-11-08T04:40:34.376Z",
     "rosterLastUpdated": "2026-11-08T03:49:22.031Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
       ".claude/skills/master-build-orchestrator/SKILL.md",
-      "all 54 chunk .claude/skills/build-*/SKILL.md files"
+      "all 56 chunk .claude/skills/build-*/SKILL.md files"
     ]
   },
   "agentTypes": [
@@ -2440,6 +2440,62 @@
       "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-11-08T02:49:13.650Z"
+    },
+    {
+      "name": "Adam Warlock",
+      "type": "architect",
+      "chunk": "build-queue-operations",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-08T03:55:29.685Z"
+    },
+    {
+      "name": "Wiccan",
+      "type": "data-engineer-agent",
+      "chunk": "build-queue-operations",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-08T03:57:37.341Z"
+    },
+    {
+      "name": "Hellcat",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-queue-operations",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-08T04:27:49.223Z"
+    },
+    {
+      "name": "Wong",
+      "type": "architect",
+      "chunk": "build-platform-dashboard",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-08T03:58:03.174Z"
+    },
+    {
+      "name": "Hellcat",
+      "type": "middleware-api-agent",
+      "chunk": "build-platform-dashboard",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-08T03:58:03.257Z"
+    },
+    {
+      "name": "Rogue",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-platform-dashboard",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-08T04:11:03.264Z"
+    },
+    {
+      "name": "Banshee",
+      "type": "observability-monitoring-agent",
+      "chunk": "build-platform-dashboard",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-08T04:24:54.749Z"
     }
   ],
   "chunks": [
@@ -3105,15 +3161,15 @@
       "dependsOn": "`build-projects-service`, `build-queues-service`, `build-assets-service`, `build-identity-access-service` (all Tier 4), `build-web-api-gateway`, `build-observability-library`, `build-agent-runtime` (Tier 1/2, already `Approved`)",
       "blocks": "`build-console-orchestrator-modules`",
       "precondition": null,
-      "preStart": "Blocked",
-      "postCompletion": "Needs Revision",
+      "preStart": "Approved",
+      "postCompletion": "Approved",
       "revisionCycles": 1,
-      "notes": "Added 2026-10-02 — net-new scope (component spec §19); integration seam, do not start before all four Tier 4 chunks are Approved. **Retroactive review, Architect Cable with observability reviewer Domino, 2026-11-03** (code shipped in c21c4ac and 0699be8 without passing the gate; nobody was dispatched and nothing was fixed). **Pre-Start: Blocked (retroactive check, dispatched nobody).** All seven dependencies show Post-Completion Approved and there is no scope collision, but the brief is stale: (a) the \"existing read abstractions\" it requires do not exist for these rollups (IWorkflowRunReader has only single-get and paged list, and there is no aggregate reader for queues, cost, or sessions); (b) CostLedger is written by the LLM Gateway, not Observability; (c) §19 uses a TimeWindow type that no planning doc or source file defines, its LSP text says every method takes ProjectId while its contract gives ProjectId to one method only, and SessionRecordingIndex has no status column for \"counts by status\". Owner decision needed on spec §19 and this brief. **Post-Completion: Needs Revision, cycle 1.** Gaps, all in src/AgentPlatform.WebApiGateway.*: G1 no tests at all for IPlatformMetricsService, EfPlatformMetricsService, or DashboardController (DoD items 1 and 2, architect.md 6a). G2 DashboardController.cs:17 uses bare [Authorize]; §19 requires runs.view and RunsController read endpoints already use CanReadRun, so the \"reads are open\" comment at lines 3-5 is wrong for run data. G3 EfPlatformMetricsService.cs:152 windows every status on StartedAt: Queued is always 0 (NULL StartedAt; live tenant with 1 Queued run returned Queued 0) and older Running or Paused runs vanish (live tenant: 52 Running, 7 reported at 7 days). G4 same file:180-183 labels AVG as median and applies no window; GetApprovalSlaSummaryAsync (:174) does not receive windowStart. G5 same file:208 windows New and InProgress on CreatedAt, hiding old backlog, and counts Successful and Failed by creation rather than EndedAt; average processing time deliverable is missing. G6 no ProjectId on GetDashboardSummaryAsync or the controller (DoD item 2); GetProjectMetricsAsync does not replace it (all-time, no approvals, cost, or sessions). G7 ProjectsController.cs:123-127 never validates projectId through IProjectReader (Do-not 3); a foreign or unknown id returns 200 with zeros. G8 all five rollups are raw cross-schema SQL, which fails DoD item 5 and §19 DIP; needs a real read port or a recorded spec exception, not a code comment. G9 undocumented: nine private methods and four local Count functions in EfPlatformMetricsService.cs (:76, 85, 105, 114, 123, 142, 147, 165, 174, 202, 221, 226, 250); IPlatformMetricsService.cs:14-23 has no summary or params; DashboardSummary.cs:14-19, 26, 30-33 describe behavior the code does not have. G10 agent activity reads only recorded sessions (RecordingRequired true; AgentRunner call sites pass false), so the card does not measure agent activity; relabel or change source. G11 tokens at :231-232 use SUM over INT, which overflows past about 2.1 billion and returns 500 for the whole dashboard; cast to BIGINT. G12 five-method to one-method consolidation is acceptable in substance but unratified: §19 and the brief must be amended, or the code split. **Design question for owner:** RunHistory.Status is updated only by the single-run GetAsync reconcile path as far as this review found, so status counts and success rate may reflect only runs someone opened; not confirmed against live durable state. **Passed:** zero-row results (executed real service), read-only grep, no new tables, tenant scoping by reading, project reference graph, NLog and no console logging. Not run: seeded hand-computed tests (none exist), gateway integration suite, HTTP-level calls. **Plan 2026-11-05:** revision waits on `build-spec-reconciliation`, `build-run-status-sync`, and `build-tenant-guards`; on hold at the owner's request until then.",
-      "assignedAgent": "Cable",
+      "notes": "Added 2026-10-02 — net-new scope (component spec §19); integration seam, do not start before all four Tier 4 chunks are Approved. **Retroactive review, Architect Cable with observability reviewer Domino, 2026-11-03** (code shipped in c21c4ac and 0699be8 without passing the gate; nobody was dispatched and nothing was fixed). **Pre-Start: Blocked (retroactive check, dispatched nobody).** All seven dependencies show Post-Completion Approved and there is no scope collision, but the brief is stale: (a) the \"existing read abstractions\" it requires do not exist for these rollups (IWorkflowRunReader has only single-get and paged list, and there is no aggregate reader for queues, cost, or sessions); (b) CostLedger is written by the LLM Gateway, not Observability; (c) §19 uses a TimeWindow type that no planning doc or source file defines, its LSP text says every method takes ProjectId while its contract gives ProjectId to one method only, and SessionRecordingIndex has no status column for \"counts by status\". Owner decision needed on spec §19 and this brief. **Post-Completion: Needs Revision, cycle 1.** Gaps, all in src/AgentPlatform.WebApiGateway.*: G1 no tests at all for IPlatformMetricsService, EfPlatformMetricsService, or DashboardController (DoD items 1 and 2, architect.md 6a). G2 DashboardController.cs:17 uses bare [Authorize]; §19 requires runs.view and RunsController read endpoints already use CanReadRun, so the \"reads are open\" comment at lines 3-5 is wrong for run data. G3 EfPlatformMetricsService.cs:152 windows every status on StartedAt: Queued is always 0 (NULL StartedAt; live tenant with 1 Queued run returned Queued 0) and older Running or Paused runs vanish (live tenant: 52 Running, 7 reported at 7 days). G4 same file:180-183 labels AVG as median and applies no window; GetApprovalSlaSummaryAsync (:174) does not receive windowStart. G5 same file:208 windows New and InProgress on CreatedAt, hiding old backlog, and counts Successful and Failed by creation rather than EndedAt; average processing time deliverable is missing. G6 no ProjectId on GetDashboardSummaryAsync or the controller (DoD item 2); GetProjectMetricsAsync does not replace it (all-time, no approvals, cost, or sessions). G7 ProjectsController.cs:123-127 never validates projectId through IProjectReader (Do-not 3); a foreign or unknown id returns 200 with zeros. G8 all five rollups are raw cross-schema SQL, which fails DoD item 5 and §19 DIP; needs a real read port or a recorded spec exception, not a code comment. G9 undocumented: nine private methods and four local Count functions in EfPlatformMetricsService.cs (:76, 85, 105, 114, 123, 142, 147, 165, 174, 202, 221, 226, 250); IPlatformMetricsService.cs:14-23 has no summary or params; DashboardSummary.cs:14-19, 26, 30-33 describe behavior the code does not have. G10 agent activity reads only recorded sessions (RecordingRequired true; AgentRunner call sites pass false), so the card does not measure agent activity; relabel or change source. G11 tokens at :231-232 use SUM over INT, which overflows past about 2.1 billion and returns 500 for the whole dashboard; cast to BIGINT. G12 five-method to one-method consolidation is acceptable in substance but unratified: §19 and the brief must be amended, or the code split. **Design question for owner:** RunHistory.Status is updated only by the single-run GetAsync reconcile path as far as this review found, so status counts and success rate may reflect only runs someone opened; not confirmed against live durable state. **Passed:** zero-row results (executed real service), read-only grep, no new tables, tenant scoping by reading, project reference graph, NLog and no console logging. Not run: seeded hand-computed tests (none exist), gateway integration suite, HTTP-level calls. **Plan 2026-11-05:** revision waits on `build-spec-reconciliation`, `build-run-status-sync`, and `build-tenant-guards`; on hold at the owner's request until then. **Revision pre-start (Architect Wong, 2026-11-07): Approved with conditions.** Re-run against the amended §19. Dependencies re-read in this ledger: all seven original deps plus `build-spec-reconciliation`, `build-run-status-sync`, `build-tenant-guards` and `build-permission-enforcement` show Post-Completion Approved. Cable's pre-start blockers (a)-(c) are resolved by the §19 amendment (recorded DIP exception for read-only tenant-scoped SQL, cost ledger owned by the LLM Gateway, `DateTimeOffset windowStart`, one-call shape ratified, which also closes G12; \"Recorded sessions\" wording); §19 Steps 2, 3 and 5 are labelled confirmed by the owner 2026-11-07. Verified closed in code on master 4bf3ca3: G2 (`DashboardController.GetSummary` carries `[Authorize(Policy = CanReadRun)]`, which `Program.cs:117` maps to `runs.view`), and G7 (`ProjectsController.GetMetrics` is `CanReadRun` and 404s via `IProjectReader.FindAsync` before reading). Conditions: (1) §19 says \"EndedAt\" for runs, but `execution.RunHistory` has `CompletedAt` (set on final statuses by `SqlRunStatusRecorder`); the build uses `CompletedAt` as §19's EndedAt, a naming slip in the spec, not a behaviour change. (2) The brief still carries \"[PROPOSED, awaiting owner confirmation]\" on the Runs and Queues deliverables, which is stale against §19's \"Confirmed\" labels; §19 governs. (3) Queue status 5 `Abandoned` becomes real under parallel `build-queue-operations` (it waits for manual re-queue); the queue family reports it as a current count, an additive field under §19's OCP rule, and never as New/InProgress/Failed. No scope collision: `build-queue-operations` (in flight, C:\\wt\\queue) owns the Queues service, `QueuesController` and Console Queues pages; this revision touches only `IPlatformMetricsService`, `DashboardSummary`, `EfPlatformMetricsService`, `DashboardController`, its tests and the Console Dashboard page/client. Isolation: branch `fix/platform-dashboard`, worktree C:\\wt\\dash, database `AgentPlatformDash` (created with the migrations tool), ports 68xx. Dispatching `middleware-api-agent` (Hellcat) for G1, G3-G6, G8-G11. **Revision cycle 2 post-completion (Architect Wong, observability reviewer Banshee, 2026-11-07): Approved.** Branch `fix/platform-dashboard` (worktree C:\\wt\\dash), commits 4c0c9d4, e525620 (backend and tests, `middleware-api-agent` Hellcat) and 68df693 (Console, `ui-ux-ax-agent` Rogue), on master 4bf3ca3; not merged. Verified personally: G1 closed by `tests/AgentPlatform.WebApiGateway.Tests/Integration/EfPlatformMetricsServiceTests.cs`, 10 tests against the REAL `EfPlatformMetricsService` on SQL, asserting hand-written constants (run mix including a Queued with NULL StartedAt, a Paused, an old Running and a terminal row before the window; median 25 where the average is 40; queue average 40 s; tokens 4,000,000,007; window-boundary row), project scoping with zero leakage, a foreign project id, a two-tenant guard, zero rows, a no-writes source guard (regex INSERT/UPDATE/DELETE/MERGE), and HTTP 403 without `runs.view` and identical 404s for unknown and foreign projects. G3 runs: Queued/Running(+Dispatched, Retrying)/Paused current, terminals by `CompletedAt` in window (RunHistory has no EndedAt; every Cancelled writer sets CompletedAt). G4 true median via PERCENTILE_CONT over milliseconds, windowed on ResolvedAt, Status 'Resolved' only. G5 New/InProgress current, Successful/Failed by EndedAt in window, `AverageProcessingSeconds` added, `AbandonedCount` added as its own current count (status 5, written by `build-queue-operations`' sweep). G6 `GetDashboardSummaryAsync(Guid tenantId, Guid? projectId, DateTimeOffset windowStart)` matches §19 exactly; the controller validates projectId through `IProjectReader` (same 404 as project metrics), runs family only. G8 recorded §19 DIP exception, guarded by tests. G9 every touched file and method documented, with Steps. G10 Console card is \"Recorded sessions\", non-run cards say \"All projects\" when a project is selected. G11 BIGINT token sums read with GetInt64. G2 and G7 were already closed by `build-permission-enforcement` and `build-tenant-guards` (re-verified). Greps: no Console.Write or AddConsole in changed files; no project-reference change. Tests run by me: WebApiGateway 417/417 in an uncommitted overlay copy against database AgentPlatformDash (test host PID 32252 held sessions only on AgentPlatformDash; AgentPlatformDev holders were pre-existing PIDs); Console `npx vitest run --root .` full suite 645/652 under load, with the 7 failures in unrelated files (RunTable, ApprovalInbox, ProjectsPage archive, ChatPanel, DeleteWorkflow, ValidationPanel, RecentVersions); all 7 files pass 48/48 when run alone, and Rogue's earlier full run failed a different set of 17, so this is load flakiness, not this change; dashboard tests 10/10. Banshee signed off with no blocking findings. Advisories (follow-ups, not blocking): `TestSupport.cs:36` hard-codes AgentPlatformDev, so these tests need the overlay; no per-family query timing log; no CancellationToken or CommandTimeout on the dashboard queries; `StatTile.tsx` header still says \"agent activity\"; `totalSessionCountInWindow`/`AgentActivitySummary` names kept per §19; the brief's \"[PROPOSED]\" markers and §19's \"EndedAt\" for runs are stale wording for the owner to tidy.",
+      "assignedAgent": "Hellcat",
       "deliverables": [
-        "[PROPOSED, awaiting owner confirmation (ledger Escalation log, 2026-11-07)] Runs — in-flight statuses (Queued, Running, Paused) are current counts; Completed, Failed and Cancelled count by `EndedAt` in the window; success rate `Completed / (Completed + Failed)`; the only project-scoped family",
+        "[Confirmed by the owner 2026-11-07] Runs — in-flight statuses (Queued, Running, Paused) are current counts; Completed, Failed and Cancelled count by `EndedAt` in the window; success rate `Completed / (Completed + Failed)`; the only project-scoped family",
         "Approvals — pending and breached counts current; a true median resolution time over tasks resolved in the window",
-        "[PROPOSED, awaiting owner confirmation (ledger Escalation log, 2026-11-07)] Queues — New and InProgress current; Successful and Failed by `EndedAt` in the window; average processing time",
+        "[Confirmed by the owner 2026-11-07] Queues — New and InProgress current; Successful and Failed by `EndedAt` in the window; average processing time",
         "Cost — a rollup of `observability.CostLedger`, adding no cost-tracking logic; 64-bit token sums",
         "Recorded sessions — active and started-in-window counts from `security.SessionRecordingIndex` (no per-status breakdown, the table has no status column); labelled \"Recorded sessions\"",
         "`GetProjectMetricsAsync(tenantId, projectId)` — the all-time project rollup, project validated through `IProjectReader` first"
@@ -3565,11 +3621,11 @@
       "dependsOn": "`build-spec-reconciliation`, `build-console-module-fixes`, `build-queues-service`",
       "blocks": "`build-queue-consumer`, `build-console-module-tests`",
       "precondition": null,
-      "preStart": "Not started",
-      "postCompletion": "Not started",
+      "preStart": "Approved",
+      "postCompletion": "In progress",
       "revisionCycles": 0,
-      "notes": "Added 2026-11-05 (gap closure, component spec §23). Bishop G7–G10: add item, re-queue, failure reasons, pagination, polling.",
-      "assignedAgent": null,
+      "notes": "Added 2026-11-05 (gap closure, component spec §23). Bishop G7–G10: add item, re-queue, failure reasons, pagination, polling.<br/>**Pre-Start: Approved with conditions, Architect Adam Warlock, 2026-11-07, judged at master `4bf3ca3`** (branch `feat/queue-operations`, worktree `C:\\wt\\queue`, database `AgentPlatformQueue`, ports 67xx). Dependencies verified in this ledger: `build-spec-reconciliation`, `build-console-module-fixes`, `build-queues-service` all Post-Completion Approved. Brief checked against spec §16 (`RequeueItemAsync` Steps 1–4, Retry history, owner decisions of 2026-11-07: Failed or Abandoned only, `queues.manage`, reset retries, keep `ExceptionMessage`, sweep writes `Abandoned`) and §23 defaults: no drift. Scope collision: the in-flight `build-platform-dashboard` revision owns `EfPlatformMetricsService`, `DashboardController` and the Console Dashboard; this chunk stays in the Queues service, `QueuesController`, Console Queues pages, clients, hooks and new files. The dashboard's queue counts read only StatusId 1–4, so once the sweep writes `Abandoned` (5) those items drop out of its counts; reported to the Manager, not fixed here. Conditions: (1) the sweep writes `Abandoned` for every stale InProgress item (RetryCount + 1, EndedAt set, claim kept so a late Complete/Fail from the dead worker is refused); an Abandoned item is not auto-retried, it waits for manual re-queue (interpretation of the owner decision, flagged for owner confirmation); §16 `IQueueMaintenanceService` remark and the `ref.QueueItemStatusCodes` description of `Abandoned` (\"transient marker\") must be updated, the latter by a new migration numbered after 0031 at finish; (2) re-queue is one conditional UPDATE through the tenant-filtered parent, 403 before lookup, 409 for wrong state, 404 for unknown and foreign items alike; (3) the status filter is an additive optional parameter on `ListItemsAsync`, with a total count for paging; (4) the new route passes `GatewayRouteEnumerationTests`; (5) a concurrency test races re-queue against claims and parallel re-queues. Split dispatch: `data-engineer-agent` for the backend first, then `ui-ux-ax-agent` (routing-table primary) for the Console.",
+      "assignedAgent": "Hellcat",
       "deliverables": [
         "Add item dialog using the existing `addItem` client",
         "Re-queue API and action for Failed or Abandoned items, requiring `queues.manage`. Re-queue keeps the last `ExceptionMessage` until the next attempt replaces it (owner decision 2026-11-07)",
@@ -3622,7 +3678,7 @@
       "id": "build-console-module-tests",
       "tier": "8",
       "description": "Tier 8 — adds the tests and documentation the Console modules brief requires, then requests the chunk's re-review.",
-      "dependsOn": "`build-console-module-fixes`, `build-queue-operations`, `build-project-scoping`",
+      "dependsOn": "`build-console-module-fixes`, `build-queue-operations`, `build-project-scoping`, `build-console-design-system`",
       "blocks": "approval of `build-console-orchestrator-modules`",
       "precondition": null,
       "preStart": "Not started",
@@ -3631,6 +3687,7 @@
       "notes": "Added 2026-11-05 (gap closure, component spec §23). Bishop G1–G3, G18, G19, then requests re-review of `build-console-orchestrator-modules`.",
       "assignedAgent": null,
       "deliverables": [
+        "Make the full Console suite reliable under load (added 2026-11-07): 7–17 different test files fail in full runs and pass alone. Find the shared cause (timers, unawaited state, jsdom setup, test timeouts), fix it, and prove three consecutive full runs pass",
         "Fakes for the five client interfaces in `test/fakeClients.ts`",
         "Component tests for the Dashboard, Projects, Queues, Assets, and Personas pages",
         "Credential safety test over rendered output, payloads, and console logs",
@@ -3679,6 +3736,81 @@
         "Do not bring the run panel back into Studio. Runs stay in Execution.",
         "Do not run the canvas draft. Test run always runs the promoted version.",
         "Do not edit `src/release/**` beyond linking to it."
+      ]
+    },
+    {
+      "id": "build-console-design-system",
+      "tier": "8",
+      "description": "Tier 8 — one global look for the Console: shared button, toolbar, tab and page-header styles in a few files, danger styling for destructive actions, and an application header and footer.",
+      "dependsOn": "`build-console-module-fixes`, `build-release-console`, `build-studio-run-polish`, `build-queue-operations`, `build-platform-dashboard` (revision)",
+      "blocks": "`build-console-module-tests`, which should test the final markup",
+      "precondition": null,
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "Added 2026-11-07 (owner request): one global Console look. Shared button, toolbar, tab and page-header styles in a few files; danger style for delete, cancel, archive and reject; application header and footer; a dev style-guide page. Touches every Console page, so it runs after queue operations and the dashboard revision, with no other Console chunk in flight. Blocks build-console-module-tests.",
+      "assignedAgent": null,
+      "deliverables": [
+        "**Tokens first:** extend `tokens.css` with any missing semantic tokens before using them: surface levels, focus ring, elevation, radius scale, and the header and footer heights. Document each token in the README.",
+        "**Buttons:** one set of classes covering: - `btn-primary`, `btn-secondary`, `btn-ghost`, `btn-danger` (solid, for confirming a destructive action) and `btn-danger-text` (inline); - small and icon-only sizes; - a visible focus ring and disabled state.",
+        "**Destructive actions use the danger style:** every confirm for delete, archive, cancel run, reject and roll back. `ConfirmDialog` takes a `tone=\"danger\"` prop, and destructive callers pass it.",
+        "**Shared components** in `frontend/console/src/components/ui/`, one place each, built only on those classes and tokens: - `PageHeader`: title, subtitle, breadcrumbs, right-side actions; - `Toolbar` and `ToolbarGroup`; - `Tabs`: accessible tablist, keyboard arrows, optional URL-held value; - `Button`; - `EmptyState`; - `Alert`.",
+        "**Adopt everywhere:** every page uses `PageHeader`, `Toolbar` and `Tabs`, with no hand-built tab lists or ad-hoc toolbars left: - Dashboard, Runs, run detail, Approvals, Queues, Assets, Personas, Projects and its tabs, Release Environments and the workflow release page; - the Studio toolbar.",
+        "**Application header:** - product name and mark, linked to the Dashboard; - the current tenant; - an environment badge, Dev, from configuration; - the signed-in user's display name with a menu (profile placeholder, sign out); - a help link.",
+        "**Application footer:** product name and version or build (from build-time env), environment, an \"all systems\" status placeholder that `build-operations-console` will wire later, and a docs link.",
+        "**Layout:** header, left nav, content and footer in `AppShell`, responsive. Studio keeps its full-height canvas, with the footer outside the canvas area.",
+        "**Style guide page:** a dev-only route, `/dev/ui`, showing every component and token in light and dark themes, so changes can be reviewed in one place.",
+        "**Status docs:** update the Console section of `docs/platform-status.md`, and add an entry to `docs/implementation-log.md`."
+      ],
+      "definitionOfDone": [
+        "**No raw colours:** grep finds no raw hex colours or Tailwind palette colours (`bg-red-…`, `text-gray-…` and so on) in `frontend/console/src` outside `tokens.css` and the Tailwind config.",
+        "**No hand-built tabs or toolbars:** grep finds no hand-built `role=\"tablist\"` or `role=\"toolbar\"` outside `components/ui/`.",
+        "**Danger tone tested:** a test asserts each destructive confirm uses the danger tone.",
+        "**Component tests:** for `Tabs` (keyboard, URL value), `Toolbar`, `PageHeader`, `ConfirmDialog` tone, header and footer.",
+        "**One-file change proven:** changing one token (for example the accent colour) changes buttons, tabs and the header with no other edit. The Architect demonstrates this on the style guide page.",
+        "**Accessibility:** visible focus, AA contrast for text and buttons in both themes, and a keyboard-only pass of nav, tabs and toolbar.",
+        "**Builds and tests pass:** `npm run build` and the full Console test suite, run from `frontend/console`, plus the existing browser specs adjusted only for markup."
+      ],
+      "doNot": [
+        "Do not add a UI component library or a second CSS system. Use Tailwind with the existing tokens.",
+        "Do not change behaviour, routes or permissions. This chunk is presentation only.",
+        "Do not hard-code environment names or the version. Read them from configuration or build env.",
+        "Do not edit backend code."
+      ]
+    },
+    {
+      "id": "build-run-visualizer",
+      "tier": "8.5",
+      "description": "Tier 8.5 — the run detail page shows the run's workflow graph with live node status beside the existing timeline, plus a step-by-step details drawer.",
+      "dependsOn": "`build-console-design-system`, `build-execution-console`, `build-release-console`, `build-permission-enforcement`",
+      "blocks": "nothing currently planned",
+      "precondition": null,
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "Added 2026-11-07 (owner request): run detail shows the run's pinned-version graph with live node status beside the existing timeline, linked selection, and a step-details drawer (input, output, attempts, errors, approvals, model and cost). Service log lines are out of scope. Runs after build-console-design-system.",
+      "assignedAgent": null,
+      "deliverables": [
+        "**Split layout:** the run detail page has the graph on the left and the existing timeline on the right. It uses the design-system `PageHeader`, `Toolbar` and tokens. The divider can be resized and the timeline can be collapsed, and the panes stack on narrow screens.",
+        "**Graph of the pinned version:** load the graph of the exact version the run executed, never the live or latest one. Add a Gateway read (`GET /api/v1/runs/{id}/graph`) only if no existing route can serve it under `runs.view` plus `workflows.view`, with tenant checks.",
+        "**Status overlay on `ReadOnlyGraphView`:** done, running, failed, waiting (approval or timer), retrying, cancelled and not reached, plus highlighted edges that were taken. Every state has a legend entry, and none relies on colour alone: each gets an icon or pattern too.",
+        "**Live updates:** the overlay refreshes with the page's existing polling, which stops at a final state.",
+        "**Linked selection:** clicking a node highlights and scrolls to its timeline entry, and clicking an entry highlights the node. The selection is held in the URL (`?step=`).",
+        "**Sub-workflows:** a `workflow.call` node links to its child run.",
+        "**Step details drawer:** opened by a \"Step details\" toolbar button or by selecting a node. It moves step by step with Previous and Next and keyboard arrows. For each step it shows: - input and output, as the Gateway returns them, redacted; - attempts and retries with their errors, and timing; - for approvals: assignee, decision, resolver and comment; - for agent steps: model, tokens and cost, where recorded.",
+        "**Status docs:** update the Console section of `docs/platform-status.md`, and add an entry to `docs/implementation-log.md`."
+      ],
+      "definitionOfDone": [
+        "**Component tests:** the overlay maps every run status and node outcome; linked selection works both ways; the drawer's Previous and Next and keyboard work; and loading, empty, error and 403 states are covered (including 403 on `workflows.view` only).",
+        "**Version test:** a run started on v1 still shows v1's graph after v2 is promoted.",
+        "**Browser test:** start a real run with an approval, watch the node change from running to waiting to done, and open step details for each step. Use an isolated database.",
+        "**Builds and tests pass:** `npm run build` and the full Console suite, run from `frontend/console`, plus any Gateway tests if a route was added."
+      ],
+      "doNot": [
+        "Do not render the canvas draft or the latest version for a run.",
+        "Do not show unredacted payloads, or add a \"show raw\" control.",
+        "Do not read `execution.NodeExecutionLog` or service log files.",
+        "Do not fork `ReadOnlyGraphView`. Extend it with an optional overlay prop."
       ]
     },
     {
