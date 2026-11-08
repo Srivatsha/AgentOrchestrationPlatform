@@ -1,0 +1,274 @@
+/**
+ * File: QueueItemsPanel.test.tsx
+ * Added 2026-11-08 (build-queue-operations). Component tests for the queue item list with `IQueueClient`
+ * faked (never the network): loading, empty, error and 403 states; per-item error/time/retry columns;
+ * re-queue only on Failed/Abandoned with 403 and 409 surfaced; add item; status filter and paging by
+ * totalCount; polling merges by item without resetting page or filter; polling pauses on a hidden tab.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueueItemsPanel } from './QueueItemsPanel';
+import { ClientProvider } from '../clients/ClientProvider';
+import { ApiError } from '../api/errors';
+import { QUEUE_ITEMS_POLL_MS } from '../hooks/useQueueItems';
+import type { IQueueClient, QueueItemSummary, QueueItemsPage } from '../api/IQueueClient';
+
+/** Builds an item with sensible defaults. */
+function item(over: Partial<QueueItemSummary>): QueueItemSummary {
+  return {
+    itemId: 'i1',
+    queueId: 'q1',
+    statusName: 'New',
+    priority: 0,
+    reference: 'ref-1',
+    retryCount: 0,
+    createdAt: '2026-11-07T00:00:00Z',
+    startedAt: null,
+    endedAt: null,
+    exceptionMessage: null,
+    ...over,
+  };
+}
+
+/** Wraps rows in the paged envelope. */
+function pageOf(items: QueueItemSummary[], totalCount = items.length, page = 0): QueueItemsPage {
+  return { items, totalCount, page, pageSize: 25 };
+}
+
+/** The fake client: every method is a vitest spy. */
+type FakeClient = IQueueClient & { [K in keyof IQueueClient]: IQueueClient[K] & Mock };
+
+/** Renders the panel over a fake client; returns the client's spies. */
+function renderPanel(over: Partial<IQueueClient> = {}, onChanged = vi.fn()) {
+  const client = {
+    listQueues: vi.fn(async () => []),
+    createQueue: vi.fn(),
+    listItems: vi.fn(async () => pageOf([])),
+    requeueItem: vi.fn(async () => undefined),
+    addItem: vi.fn(async () => ({ itemId: 'new' })),
+    ...over,
+  } as unknown as FakeClient;
+  render(
+    <ClientProvider clients={{ queueClient: client }}>
+      <QueueItemsPanel queueId="q1" onChanged={onChanged} />
+    </ClientProvider>,
+  );
+  return { client, onChanged };
+}
+
+/** Sets `document.hidden` and fires the event the browser would. */
+function setHidden(hidden: boolean) {
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+
+afterEach(() => setHidden(false));
+
+describe('QueueItemsPanel states', () => {
+  it('shows loading, then the empty state', async () => {
+    renderPanel();
+    expect(screen.getByText('Loading items…')).toBeInTheDocument();
+    expect(await screen.findByText('No items in this queue yet.')).toBeInTheDocument();
+  });
+
+  it('shows an error alert when the load fails', async () => {
+    renderPanel({ listItems: vi.fn(async () => { throw new ApiError('Boom', 500, 'unknown'); }) });
+    expect((await screen.findByRole('alert')).textContent).toBe('Boom');
+  });
+
+  it('shows a permission message on 403', async () => {
+    renderPanel({ listItems: vi.fn(async () => { throw new ApiError('Forbidden', 403, 'forbidden'); }) });
+    expect((await screen.findByRole('alert')).textContent).toMatch(/do not have permission/i);
+  });
+
+  it('shows last error, start, end and retry count per item', async () => {
+    renderPanel({
+      listItems: vi.fn(async () =>
+        pageOf([item({ statusName: 'Failed', retryCount: 3, exceptionMessage: 'Timeout calling ERP', startedAt: '2026-11-07T01:00:00Z', endedAt: '2026-11-07T01:05:00Z' })]),
+      ),
+    });
+    expect(await screen.findByText('Timeout calling ERP')).toBeInTheDocument();
+    const row = screen.getByText('Timeout calling ERP').closest('tr')!;
+    expect(within(row).getByText('3')).toBeInTheDocument();
+    expect(within(row).queryAllByText('—')).toHaveLength(0);
+    expect(screen.getByRole('columnheader', { name: 'Started' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Ended' })).toBeInTheDocument();
+  });
+});
+
+describe('QueueItemsPanel re-queue', () => {
+  const rows = [
+    item({ itemId: 'a', reference: 'r-new', statusName: 'New' }),
+    item({ itemId: 'b', reference: 'r-prog', statusName: 'InProgress' }),
+    item({ itemId: 'c', reference: 'r-ok', statusName: 'Successful' }),
+    item({ itemId: 'd', reference: 'r-failed', statusName: 'Failed' }),
+    item({ itemId: 'e', reference: 'r-aband', statusName: 'Abandoned' }),
+  ];
+
+  it('offers re-queue only for Failed and Abandoned items', async () => {
+    renderPanel({ listItems: vi.fn(async () => pageOf(rows)) });
+    await screen.findByText('r-failed');
+    expect(screen.getAllByRole('button', { name: /^Re-queue/ }).map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Re-queue r-failed',
+      'Re-queue r-aband',
+    ]);
+  });
+
+  it('re-queues, refreshes the list and tells the parent', async () => {
+    const { client, onChanged } = renderPanel({ listItems: vi.fn(async () => pageOf(rows)) });
+    await screen.findByText('r-failed');
+    const calls = client.listItems.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Re-queue r-failed' }));
+    await waitFor(() => expect(client.requeueItem).toHaveBeenCalledWith('q1', 'd'));
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    await waitFor(() => expect(client.listItems.mock.calls.length).toBeGreaterThan(calls));
+  });
+
+  it('surfaces a 403', async () => {
+    renderPanel({
+      listItems: vi.fn(async () => pageOf(rows)),
+      requeueItem: vi.fn(async () => { throw new ApiError('Forbidden', 403, 'forbidden'); }),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-queue r-failed' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/permission \(queues\.manage\)/);
+  });
+
+  it('surfaces a 409 and refreshes', async () => {
+    const { client } = renderPanel({
+      listItems: vi.fn(async () => pageOf(rows)),
+      requeueItem: vi.fn(async () => { throw new ApiError('Conflict', 409, 'already-resolved'); }),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-queue r-aband' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/no longer Failed or Abandoned/);
+    await waitFor(() => expect(client.listItems.mock.calls.length).toBeGreaterThan(1));
+  });
+});
+
+describe('QueueItemsPanel add item', () => {
+  it('adds an item with content, reference and priority, then refreshes', async () => {
+    const { client, onChanged } = renderPanel();
+    await screen.findByText('No items in this queue yet.');
+    fireEvent.click(screen.getByRole('button', { name: /add item/i }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Content (JSON)'), { target: { value: '{"a":1}' } });
+    fireEvent.change(within(dialog).getByLabelText(/Reference/), { target: { value: ' inv-9 ' } });
+    fireEvent.change(within(dialog).getByLabelText('Priority'), { target: { value: '5' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add item' }));
+    await waitFor(() => expect(client.addItem).toHaveBeenCalledWith('q1', '{"a":1}', 'inv-9', 5));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(onChanged).toHaveBeenCalled();
+  });
+
+  it('rejects non-JSON content without calling the client', async () => {
+    const { client } = renderPanel();
+    await screen.findByText('No items in this queue yet.');
+    fireEvent.click(screen.getByRole('button', { name: /add item/i }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Content (JSON)'), { target: { value: '{nope' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add item' }));
+    expect(within(dialog).getByRole('alert').textContent).toMatch(/valid JSON/);
+    expect(client.addItem).not.toHaveBeenCalled();
+  });
+
+  it('keeps the dialog open and shows a 403', async () => {
+    renderPanel({ addItem: vi.fn(async () => { throw new ApiError('Forbidden', 403, 'forbidden'); }) });
+    await screen.findByText('No items in this queue yet.');
+    fireEvent.click(screen.getByRole('button', { name: /add item/i }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add item' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toMatch(/permission \(queues\.manage\)/);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+});
+
+describe('QueueItemsPanel filter and paging', () => {
+  it('pages by totalCount and sends the page index', async () => {
+    const listItems = vi.fn(async (_q: string, page: number) => pageOf([item({ itemId: `p${page}`, reference: `page-${page}` })], 60, page));
+    renderPanel({ listItems });
+    await screen.findByText('page-0');
+    expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByText('page-1');
+    expect(listItems).toHaveBeenLastCalledWith('q1', 1, 25, null);
+    expect(screen.getByText('Page 2 of 3')).toBeInTheDocument();
+  });
+
+  it('filters by status, returns to page one, and shows a filtered empty state', async () => {
+    const listItems = vi.fn(async (_q: string, page: number, _s: number, status?: string | null) =>
+      status ? pageOf([], 0, 0) : pageOf([item({ itemId: `p${page}`, reference: `page-${page}` })], 60, page),
+    );
+    renderPanel({ listItems });
+    await screen.findByText('page-0');
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByText('page-1');
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'Failed' } });
+    await screen.findByText('No Failed items in this queue.');
+    expect(listItems).toHaveBeenLastCalledWith('q1', 0, 25, 'Failed');
+  });
+});
+
+describe('QueueItemsPanel polling', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  /** Advances the poll clock and lets resolved promises settle. */
+  async function tick() {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(QUEUE_ITEMS_POLL_MS + 10);
+    });
+  }
+
+  it('merges by item and keeps the user on their page and filter', async () => {
+    let status = 'New';
+    const listItems = vi.fn(async (_q: string, page: number, _s: number, filter?: string | null) =>
+      pageOf([item({ itemId: 'x', reference: `page-${page}`, statusName: filter === 'Failed' ? 'Failed' : (status as 'New') })], 60, page),
+    );
+    renderPanel({ listItems });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByText('page-0')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'Failed' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByText('page-1')).toBeInTheDocument();
+
+    const before = listItems.mock.calls.length;
+    status = 'Failed';
+    await tick();
+    expect(listItems.mock.calls.length).toBeGreaterThan(before);
+    expect(listItems).toHaveBeenLastCalledWith('q1', 1, 25, 'Failed');
+    expect(screen.getByText('Page 2 of 3')).toBeInTheDocument();
+    expect(screen.getByLabelText('Status')).toHaveValue('Failed');
+  });
+
+  it('applies a changed item in place and keeps rows when a poll fails', async () => {
+    let n = 0;
+    const listItems = vi.fn(async () => {
+      n += 1;
+      if (n === 3) throw new ApiError('blip', 500, 'unknown');
+      return pageOf([item({ itemId: 'x', reference: 'r', statusName: n === 1 ? 'InProgress' : 'Failed', exceptionMessage: n === 1 ? null : 'bad' })]);
+    });
+    renderPanel({ listItems });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(within(screen.getByRole('table')).getByText('InProgress')).toBeInTheDocument();
+    await tick();
+    expect(within(screen.getByRole('table')).getByText('Failed')).toBeInTheDocument();
+    await tick(); // the failing poll
+    expect(screen.getByText('bad')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('does not poll while the tab is hidden and catches up when it is visible again', async () => {
+    const { client } = renderPanel({ listItems: vi.fn(async () => pageOf([item({})])) });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    setHidden(true);
+    const before = client.listItems.mock.calls.length;
+    await tick();
+    await tick();
+    expect(client.listItems.mock.calls.length).toBe(before);
+    await act(async () => { setHidden(false); });
+    expect(client.listItems.mock.calls.length).toBe(before + 1);
+  });
+});

@@ -7,6 +7,9 @@
  * Added 2026-10-30 (flat project scoping): takes an optional `projectId` prop, same precedent as
  * AssetsPage.tsx - the standalone `/queues` route renders this unfiltered; a Project's own Queues
  * tab renders it scoped to that project, for both listing and new-queue creation.
+ *
+ * Updated 2026-11-08 (build-queue-operations): shows the abandoned count and refreshes the counts after an
+ * item is added or re-queued in the expanded panel.
  */
 import { useState } from 'react';
 import { useQueues } from '../hooks/useQueues';
@@ -90,9 +93,10 @@ export function QueuesPage({ projectId = null }: { projectId?: string | null } =
                     <span className="text-warning">{q.inProgressCount} in progress</span>
                     <span className="text-success">{q.successfulCount} done</span>
                     {q.failedCount > 0 && <span className="text-danger">{q.failedCount} failed</span>}
+                    {q.abandonedCount > 0 && <span className="text-ink-muted">{q.abandonedCount} abandoned</span>}
                   </div>
                 </button>
-                {isOpen && <QueueItemsPanel queueId={q.queueId} />}
+                {isOpen && <QueueItemsPanel queueId={q.queueId} onChanged={refresh} />}
               </div>
             );
           })}

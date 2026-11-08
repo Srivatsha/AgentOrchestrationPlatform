@@ -1,9 +1,10 @@
 /**
  * File: HttpQueueClient.ts
  * The real `IQueueClient` implementation, against the real Gateway routes in `QueuesController.cs`.
+ * Updated 2026-11-08 (build-queue-operations): paged `listItems` envelope with status filter, `requeueItem`.
  */
 import { apiFetch } from './httpClient';
-import type { IQueueClient, QueueItemSummary, WorkQueueSummary } from './IQueueClient';
+import type { IQueueClient, QueueItemStatus, QueueItemsPage, WorkQueueSummary } from './IQueueClient';
 
 /** HTTP-backed `IQueueClient`. */
 export class HttpQueueClient implements IQueueClient {
@@ -19,9 +20,18 @@ export class HttpQueueClient implements IQueueClient {
   }
 
   /** @inheritdoc */
-  listItems(queueId: string, page: number, pageSize: number): Promise<QueueItemSummary[]> {
-    return apiFetch<QueueItemSummary[]>(
-      `/api/v1/queues/${encodeURIComponent(queueId)}/items?page=${page}&pageSize=${pageSize}`,
+  listItems(queueId: string, page: number, pageSize: number, status?: QueueItemStatus | null): Promise<QueueItemsPage> {
+    const filter = status ? `&status=${encodeURIComponent(status)}` : '';
+    return apiFetch<QueueItemsPage>(
+      `/api/v1/queues/${encodeURIComponent(queueId)}/items?page=${page}&pageSize=${pageSize}${filter}`,
+    );
+  }
+
+  /** @inheritdoc */
+  requeueItem(queueId: string, itemId: string): Promise<void> {
+    return apiFetch<void>(
+      `/api/v1/queues/${encodeURIComponent(queueId)}/items/${encodeURIComponent(itemId)}/requeue`,
+      { method: 'POST' },
     );
   }
 
