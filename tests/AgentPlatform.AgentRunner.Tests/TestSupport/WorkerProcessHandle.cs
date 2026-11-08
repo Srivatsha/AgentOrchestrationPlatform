@@ -123,6 +123,11 @@ public sealed class WorkerProcessHandle : IAsyncDisposable
             UseShellExecute = false,
         };
         startInfo.Environment["DOTNET_ENVIRONMENT"] = "Development";
+        // appsettings.Development.json names the shared development database for both connection strings; the environment
+        // variables (read after the appsettings files) point the Worker at this run's test database, where the test's
+        // own DTF schema lives.
+        startInfo.Environment["ConnectionStrings__AgentRunner"] = TestDatabase.ConnectionString("Connect Timeout=60;");
+        startInfo.Environment["ConnectionStrings__Tenancy"] = TestDatabase.ConnectionString("Connect Timeout=60;");
 
         var instanceNumber = Interlocked.Increment(ref _instanceNumber);
 
