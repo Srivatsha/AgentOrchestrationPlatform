@@ -22,7 +22,8 @@ using AgentPlatform.QueuesService.Tests.Fakes;
 
 using Xunit;
 
-/// <summary>Queue operations backend tests - see this file's header.</summary>
+/// <summary>Queue operations backend tests - see this file's header. In the QueueSweep collection because it runs the system-wide stale-claim sweep.</summary>
+[Collection(TestSupport.QueueSweepCollection)]
 public sealed class QueueOperationsIntegrationTests
 {
     private sealed record ItemRow(byte StatusId, int RetryCount, Guid? ConsumerId, DateTime? StartedAt, DateTime? EndedAt, string? ExceptionMessage);
@@ -30,6 +31,7 @@ public sealed class QueueOperationsIntegrationTests
     /// <summary>Project validator double; these tests never create queues with a project.</summary>
     private sealed class NoProjects : IProjectValidator
     {
+        /// <summary>Always reports the project as missing.</summary>
         public Task<bool> ProjectExistsAsync(Guid projectId) => Task.FromResult(false);
     }
 
@@ -232,7 +234,7 @@ public sealed class QueueOperationsIntegrationTests
         Assert.Equal((byte)1, (await ReadAsync(connection, itemId)).StatusId);
     }
 
-    /// <summary>Re-queues race against worker claims: one re-queue wins, the item is claimed at most once, and never ends half-reset.</summary>
+    /// <summary>Re-queues race against worker claims: one re-queue wins, the item is claimed exactly once (claimers poll until the winning re-queue makes it claimable), and never ends half-reset.</summary>
     [Fact]
     public async Task RequeueItemAsync_RacingClaims_ItemClaimedAtMostOnce_AndStateIsConsistent()
     {
@@ -249,6 +251,7 @@ public sealed class QueueOperationsIntegrationTests
             var barrier = new Barrier(Requeuers + Claimers);
             var wins = new ConcurrentBag<bool>();
             var claims = new ConcurrentBag<QueueItem>();
+            var done = false;
 
             var requeueTasks = Enumerable.Range(0, Requeuers).Select(_ => Task.Run(async () =>
             {
@@ -273,30 +276,32 @@ public sealed class QueueOperationsIntegrationTests
                 await using var db = TestSupport.BuildContext(tenantId);
                 var consumer = new EfQueueConsumer(db, new FakePermissionChecker { GrantAll = true }, TestSupport.MakeTenantAccessor(tenantId), new FixedCallerContextAccessor(userId), TimeProvider.System);
                 barrier.SignalAndWait();
-                var claimed = await consumer.ClaimNextAsync(queueId, Guid.NewGuid(), tenantId);
-                if (claimed is not null)
+                var deadline = DateTime.UtcNow.AddSeconds(10);
+                while (!Volatile.Read(ref done) && DateTime.UtcNow < deadline)
                 {
-                    claims.Add(claimed);
+                    var claimed = await consumer.ClaimNextAsync(queueId, Guid.NewGuid(), tenantId);
+                    if (claimed is not null)
+                    {
+                        claims.Add(claimed);
+                        Volatile.Write(ref done, true);
+                        return;
+                    }
+
+                    await Task.Delay(1);
                 }
             }));
 
             await Task.WhenAll(requeueTasks.Concat(claimTasks));
 
             Assert.Equal(1, wins.Count(w => w));
-            Assert.True(claims.Count <= 1, $"item claimed {claims.Count} times");
+            // The item starts Abandoned, so a claim can only succeed after the winning re-queue made it New.
+            // Claimers poll until that happens, so exactly one claim per trial proves real contention.
+            Assert.True(claims.Count == 1, $"item claimed {claims.Count} times, expected exactly 1");
 
             var row = await ReadAsync(connection, itemId);
-            if (claims.Count == 1)
-            {
-                Assert.Equal((byte)2, row.StatusId);
-                Assert.Equal(claims.Single().ProcessedByConsumerId, row.ConsumerId);
-                Assert.Equal(0, row.RetryCount);
-            }
-            else
-            {
-                Assert.Equal((byte)1, row.StatusId);
-                Assert.Null(row.ConsumerId);
-            }
+            Assert.Equal((byte)2, row.StatusId);
+            Assert.Equal(claims.Single().ProcessedByConsumerId, row.ConsumerId);
+            Assert.Equal(0, row.RetryCount);
         }
     }
 
@@ -335,7 +340,7 @@ public sealed class QueueOperationsIntegrationTests
         // An Abandoned item is not auto-retried: a second sweep and a claim both leave it alone.
         await using (var sweepDb = TestSupport.BuildContext(tenantId: null))
         {
-            await new EfQueueMaintenanceService(sweepDb, new ManualTimeProvider(now.AddHours(5))).RequeueAbandonedItemsAsync(TimeSpan.FromMinutes(30));
+            await new EfQueueMaintenanceService(sweepDb, new ManualTimeProvider(now)).RequeueAbandonedItemsAsync(TimeSpan.FromMinutes(30));
         }
 
         Assert.Null(await consumer.ClaimNextAsync(queueId, Guid.NewGuid(), tenantId));

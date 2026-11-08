@@ -19,8 +19,11 @@ using AgentPlatform.QueuesService.Tests.Fakes;
 
 using Xunit;
 
+/// <summary>Fake-clock sweep tests; in the QueueSweep collection so no other class's sweep can touch these fake-dated rows.</summary>
+[Collection(TestSupport.QueueSweepCollection)]
 public sealed class QueueMaintenanceFakeClockIntegrationTests
 {
+    /// <summary>A claim older than the threshold is abandoned; a younger one is left alone.</summary>
     [Fact]
     public async Task RequeueAbandonedItemsAsync_ItemAgedPastThreshold_IsAbandoned_ItemAgedLessIsNot()
     {
@@ -57,6 +60,7 @@ public sealed class QueueMaintenanceFakeClockIntegrationTests
         Assert.Equal(freshConsumerId, freshProcessedBy);
     }
 
+    /// <summary>A stale item already at max retries is still Abandoned, not Failed.</summary>
     [Fact]
     public async Task RequeueAbandonedItemsAsync_StaleItemAtMaxRetries_IsStillAbandoned_NotFailed()
     {
