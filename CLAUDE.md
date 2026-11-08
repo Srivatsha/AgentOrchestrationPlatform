@@ -31,7 +31,7 @@ dotnet test tests/AgentPlatform.<Component>.Tests
 cd frontend/console; npm run build; npx vitest run
 ```
 - **Locked files:** when the dev services are running, `dotnet build` in the main folder fails with MSB3027 "file is locked" errors. These are not compile errors. Stop the services, or build in a separate worktree.
-- **Expected test failures** on `master` as of 2026-11-07: 2 IdentityAccess `PersonaSeedDataIntegrationTests` fail on any database other than `AgentPlatformDev`, because they hard-code seed role IDs.
+- **Expected test failures:** none. The persona seed tests look up role IDs by name, so the whole suite passes on any migrated and seeded database (set `AGENTPLATFORM_TEST_DATABASE`, see the isolation recipe). Load can make a few timing-based tests flaky; re-run those alone before treating them as failures.
 
 ## Shared resources: do not touch from a build chunk
 - **Database:** `.\SRI` / `AgentPlatformDev` (Windows auth), used by the owner's running services.
@@ -46,12 +46,12 @@ cd frontend/console; npm run build; npx vitest run
 ## Isolation recipe for build chunks
 1. Create a worktree at a short path, such as `git worktree add C:\wt\<short> -b <branch> master`. Long paths fail with "Filename too long".
 2. Create your own database (`AgentPlatform<Chunk>`) by running `dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed` with the connection string pointed at it.
-3. Point tests at that database with an uncommitted overlay. Many tests hard-code `AgentPlatformDev`. In a throwaway copy of the worktree, replace `Database=AgentPlatformDev` and `Initial Catalog=AgentPlatformDev` with your database name across `src` and `tests` (`*.cs` and `*.json`), then run the tests there. Never commit the replacement.
+3. Point tests at that database with one environment variable, no overlay: `$env:AGENTPLATFORM_TEST_DATABASE = 'AgentPlatform<Chunk>'` (PowerShell) or `export AGENTPLATFORM_TEST_DATABASE=AgentPlatform<Chunk>` (bash), then `dotnet test` from your own worktree. Every test project reads it through `tests/Shared/TestDatabase.cs` (letters, digits and underscores only), and web-host test factories point the host connection strings at it. It falls back to `AgentPlatformDev` only when unset, so never run tests in a build chunk without it. New test projects must link that file instead of writing a database name. To prove nothing leaks, sample `SELECT DISTINCT DB_NAME(dbid), hostprocess, program_name FROM sys.sysprocesses WHERE dbid = DB_ID('AgentPlatformDev')` during a long run: only the owner's service processes may appear.
 4. Use non-default ports, such as 61xx.
 5. Never push and never merge to `master`; the owner approves merges.
 
 ## Rules that bite
-- **Migrations:** take the next free number at the time you finish, not when you start. The last one is `0030`.
+- **Migrations:** take the next free number at the time you finish, not when you start. The last one is `0034`.
 - **Documentation:** every file gets a header comment, and every method gets a doc comment, with a "Steps:" walkthrough when it has logic. Architects reject chunks that miss this.
 - **Logging:** use NLog only. No `Console.WriteLine` and no `AddConsole()`.
 - **Tenancy:** never trust a client-supplied tenant, user or resolver ID. Validate project IDs with `IProjectReader`.
