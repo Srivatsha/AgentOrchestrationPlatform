@@ -7,7 +7,7 @@ description: Tier 8.5 — the run detail page shows the run's workflow graph wit
 
 ## Tier & dependencies
 - Tier: 8.5
-- Depends on: `build-console-design-system`, `build-execution-console`, `build-release-console`, `build-permission-enforcement`
+- Depends on: `build-console-design-system`, `build-execution-console`, `build-release-console`, `build-permission-enforcement`, `build-code-viewer`
 - Blocks: nothing currently planned
 
 ## Source of truth
