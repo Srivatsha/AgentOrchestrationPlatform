@@ -9,6 +9,15 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-07: Studio run polish
+`a3958b3` merges `feat/studio-run-polish`, and `63b398a` updates the Release console browser test for the new dialog. Chunk `build-studio-run-polish`: Architect Namor, built by Squirrel Girl, approved first time.
+- **Test run dialog:** a JSON input that is checked before sending, remembered per workflow for the session, and run with Enter.
+- **Checks:** a warning when the canvas has edits not in the version promoted to Dev, offering Promote… or "run the promoted version anyway". When nothing is promoted, it offers the release page instead of an error.
+- **Tidy-ups:** Save version is disabled while the draft loads. The unused `runVisuals` prop and run badge are removed, and the stale `useRunTimeline.ts` header is fixed.
+- **Tests:** 581 Console unit tests (one run had a single failure that did not reproduce), the build, and a real-stack browser test on an isolated database.
+- **Housekeeping:** the finished chunk test databases (`AgentPlatformExec`, `Rel`, `Inbox`, `Sync`, `Polish`) were dropped at the owner's request.
+- **Follow-up:** identify the intermittently failing Console unit test (`build-console-module-tests`).
+
 ## 2026-11-07: Spec reconciliation
 `95f1379` merges `docs/spec-reconciliation`. Chunk `build-spec-reconciliation`: Architect Havok, built by Jubilee, approved after 1 revision. Planning only: no code, no migration.
 - **Spec §1 and §4:** the nav groups, the Release console split and the `release-overview` read are recorded. The approval resolve key is the task plus the page load.

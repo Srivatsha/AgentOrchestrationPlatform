@@ -80,6 +80,7 @@ test('Studio -> Promote... -> promote to Dev -> Environments shows it -> Test ru
   await row.getByRole('link', { name: 'Open in Studio' }).click();
   await expect(page.getByTestId('test-run-button')).toBeEnabled({ timeout: 30_000 });
   await page.getByTestId('test-run-button').click();
+  await page.getByTestId('test-run-confirm').click();
   await page.waitForURL(/\/runs\/[0-9a-f-]{36}/, { timeout: 30_000 });
   await expect(page.getByRole('heading', { name: new RegExp(WORKFLOW_NAME) })).toBeVisible();
 

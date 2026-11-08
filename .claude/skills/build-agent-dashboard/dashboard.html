@@ -1725,8 +1725,8 @@
 <script type="application/json" id="dashboard-data">
 {
   "meta": {
-    "snapshotAt": "2026-11-07T20:53:53.233Z",
-    "rosterLastUpdated": "2026-11-07T20:51:24.203Z",
+    "snapshotAt": "2026-11-07T21:11:19.329Z",
+    "rosterLastUpdated": "2026-11-07T21:07:51.354Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
@@ -2381,25 +2381,33 @@
       "name": "Namor",
       "type": "architect",
       "chunk": "build-studio-run-polish",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-07T20:41:13.966Z"
     },
     {
       "name": "Squirrel Girl",
       "type": "ui-ux-ax-agent",
       "chunk": "build-studio-run-polish",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-07T20:41:13.966Z"
     },
     {
       "name": "Moondragon",
       "type": "middleware-api-agent",
       "chunk": "build-permission-enforcement",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-07T20:51:23.689Z"
+    },
+    {
+      "name": "Firestar",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-permission-enforcement",
       "status": "In Progress",
       "presence": "Online",
-      "startedAt": "2026-11-07T20:51:23.689Z"
+      "startedAt": "2026-11-07T21:07:51.240Z"
     }
   ],
   "chunks": [
@@ -3335,7 +3343,7 @@
       "postCompletion": "In Progress",
       "revisionCycles": 0,
       "notes": "Added 2026-11-05 (gap closure, component spec §23). **Highest-priority security fix.** Registry routes have no permission check, and Gateway policies read a JWT role. Does not need Keycloak.<br/>Architect Sersi, pre-start (2026-11-07, master `781fd6e`): all four dependencies show Post-Completion: Approved (`build-run-operations`, `build-identity-access-service`, `build-web-api-gateway`, `build-workflow-registry`). Brief checked against spec §18, §20 (Decisions: `workflows.view/author/promote` grants, `CanReadConnectorCatalog` to `workflows.view`, `CanCancelRun` to `runs.cancel`; `session/me` `permissionCodes`; Registry author/creator from the caller) and §22: no drift. `runs.cancel` already exists (0030, Admin/Project Owner/Author); the `workflows.*` codes need a new migration (next free number after 0030 at finish). Redaction has no spec rule yet; per the brief, Architect adds a separate `### Redaction` subsection under §22 on the branch before dispatch, built on the shared `IRedactionFilter` (Observability). Known stale spec text left for `build-spec-reconciliation`: §22 Decisions \"Authorization for now\" (Operator/Admin for `CanCancelRun`). Scope collision: no chunk is Pre-Start Approved and unfinished; `build-platform-dashboard` (Needs Revision, not in flight) also owns `DashboardController` — this chunk only changes its authorization to `runs.view`. `build-spec-reconciliation` runs in parallel on planning docs only and does not touch the §22 Redaction subsection. **Split (10 deliverables, over §23's ~8):** run as three sequential specialist sessions on one branch `feat/permission-enforcement` (worktree `C:\\wt\\perm`, database `AgentPlatformPerm`): **A** backend enforcement (seeds, `IPermissionChecker` policy handler for the five Gateway policies, every Registry route, dashboard/metrics `runs.view`, release overview `workflows.view`, `PlatformRoles`/`Operator` removal with identity-only dev tokens, caller-only author/creator, `runs.cancel` reconcile, `session/me` `permissionCodes`) by `middleware-api-agent` Hercules; **B** Gateway redaction of run input/output (run detail, timeline, approval task detail) by `middleware-api-agent` Namor; **C** Console guards/nav and `useCanPromote` from `permissionCodes` by `ui-ux-ax-agent` Squirrel Girl. Post-completion reviewers: `security-agent`, `qa-test-engineer-agent`. Verdict: Pre-Start Approved. Phase A dispatched.",
-      "assignedAgent": "Moondragon",
+      "assignedAgent": "Firestar",
       "deliverables": [
         "`workflows.view`, `workflows.author`, `workflows.promote`, and `runs.cancel` seeded per §§20 and 22",
         "A policy handler backed by `IPermissionChecker` for `CanStartRun`, `CanReadRun`, `CanCancelRun`, `CanResolveApproval`, and `CanReadConnectorCatalog`",
@@ -3532,7 +3540,8 @@
       "assignedAgent": null,
       "deliverables": [
         "Add item dialog using the existing `addItem` client",
-        "Re-queue API and action for Failed or Abandoned items, requiring `queues.manage`",
+        "Re-queue API and action for Failed or Abandoned items, requiring `queues.manage`. Re-queue keeps the last `ExceptionMessage` until the next attempt replaces it (owner decision 2026-11-07)",
+        "The stale-claim sweep writes `Abandoned` for an item whose claim went stale, instead of only `New` or `Failed`, so a crashed worker is distinguishable from a real failure (owner decision 2026-11-07, spec §16)",
         "Show the last error, start and end times, and retry count for each item",
         "Pagination and a status filter",
         "Polling reconciled by item, not a naive full re-fetch, pausing while the tab is hidden"
@@ -3616,9 +3625,9 @@
       "blocks": "nothing currently planned",
       "precondition": null,
       "preStart": "Approved",
-      "postCompletion": "In Progress",
+      "postCompletion": "Approved",
       "revisionCycles": 0,
-      "notes": "Added 2026-11-07 (owner approved): restores the Studio test-run JSON input, unsaved-edits warning and nothing-promoted shortcut lost when the run panel moved to Release, plus small tidy-ups. Queued after build-spec-reconciliation, so only two chunks run at a time. **Pre-start review (Architect Namor, 2026-11-07, master `781fd6e`): Approved with conditions.** Dependencies `build-release-console` and `build-execution-console` both show Post-Completion: Approved. Brief matches `docs/platform-status.md` Console \"Limits\" and spec §§1, 23; no drift. The Studio promotion-overview read (`studio/api/versionsClient`) already gives the Dev live version, so the unsaved-edits and nothing-promoted branches need no new endpoint. Scope collision check: the only other in-flight chunk is `build-permission-enforcement` (its Console part: `useCanPromote`, session/`permissionCodes`, route guards, nav). Conditions: stay in `frontend/console/src/studio/**`, `src/hooks/useRunTimeline.ts` and new files; do not import or change `useCanPromote` (Promote… just navigates to the release page, which gates itself); no backend changes. Specialist: Squirrel Girl (`ui-ux-ax-agent`), branch `feat/studio-run-polish`, worktree `C:\\wt\\polish`, DB `AgentPlatformPolish`, ports 65xx.",
+      "notes": "Added 2026-11-07 (owner approved): restores the Studio test-run JSON input, unsaved-edits warning and nothing-promoted shortcut lost when the run panel moved to Release, plus small tidy-ups. Queued after build-spec-reconciliation, so only two chunks run at a time. **Pre-start review (Architect Namor, 2026-11-07, master `781fd6e`): Approved with conditions.** Dependencies `build-release-console` and `build-execution-console` both show Post-Completion: Approved. Brief matches `docs/platform-status.md` Console \"Limits\" and spec §§1, 23; no drift. The Studio promotion-overview read (`studio/api/versionsClient`) already gives the Dev live version, so the unsaved-edits and nothing-promoted branches need no new endpoint. Scope collision check: the only other in-flight chunk is `build-permission-enforcement` (its Console part: `useCanPromote`, session/`permissionCodes`, route guards, nav). Conditions: stay in `frontend/console/src/studio/**`, `src/hooks/useRunTimeline.ts` and new files; do not import or change `useCanPromote` (Promote… just navigates to the release page, which gates itself); no backend changes. Specialist: Squirrel Girl (`ui-ux-ax-agent`), branch `feat/studio-run-polish`, worktree `C:\\wt\\polish`, DB `AgentPlatformPolish`, ports 65xx. **Post-completion review (Architect Namor, 2026-11-07, branch `feat/studio-run-polish` at `f460ca0`, commits `62de08b`, `f460ca0`; not merged): Approved with one merge condition.** Verified directly: 14 files changed, all inside `frontend/console/src/studio/**`, `src/hooks/useRunTimeline.ts` and the new `e2e/studio-test-run.spec.ts`; no `src/release/**`, `useCanPromote`, session, guard, nav or backend changes. `TestRunDialog` reads the Dev live version via the promotion overview: nothing promoted offers the Promotions tab; a canvas graph that differs from the promoted graph warns and offers Promote… / \"Run the promoted version anyway\"; JSON is validated before sending and remembered per workflow in sessionStorage; Run gets focus so Enter runs. `useTestRun.start(inputJson)` still calls `startRun(workflowId, …)`, so only the promoted version runs and the draft is never sent. Save version is disabled while `draftLoading`, and `handlePublish` returns early. `runVisuals` and the `NodeShape` run badge were removed, not wired. The `useRunTimeline.ts` header is fixed. Headers and doc comments are present. `npm run build` passes (only the existing chunk-size warning). `npx vitest run` was run four times: 581/581 passed on three runs, and one run had 1 failure (580/581) that did not reproduce, so it is a flaky test that could not be identified. Component tests cover invalid JSON, unsaved edits, nothing promoted and Save-while-loading. The browser test passed per the specialist (isolated `AgentPlatformPolish`, ports 6500/6501/6510, sysprocesses check clean); the Architect did not re-run it. Ports 65xx confirmed free. **Merge condition:** `e2e/release-console.spec.ts` line 82 clicks `test-run-button` and then expects `/runs/:id`; it now needs a click on `test-run-confirm`. That file is outside this chunk's allowed set, so it is left for the owner. Status-doc blocks were handed to the Manager and not edited on the branch.",
       "assignedAgent": "Squirrel Girl",
       "deliverables": [
         "**Test run input:** Test run opens a small dialog with a JSON input, validated before sending, which remembers the last input per workflow for the session. Plain Enter runs with the last input.",

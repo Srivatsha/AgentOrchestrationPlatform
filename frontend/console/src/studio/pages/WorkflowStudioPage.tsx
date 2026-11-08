@@ -1,7 +1,8 @@
 // File: WorkflowStudioPage.tsx
 // Updated for build-release-console: Studio is for EDITING the draft. The Versions / Promote / Run /
 // Triggers drawers moved out. "Promote..." navigates to the workflow's release page (Promotions tab),
-// "Test run" starts a run of the promoted version and navigates to it in Runs, and a small "Restore a
+// "Test run" opens a dialog (JSON input, unsaved-edits and nothing-promoted checks), then starts a run of
+// the promoted version and navigates to it in Runs, and a small "Restore a
 // recent version" dialog (More menu) keeps the one editing-time version need. View config and
 // Comments moved into More.
 //
@@ -76,6 +77,7 @@ import { ApiError } from '../../api/errors';
 import { HttpWorkflowPublishClient } from '../api/publishClient';
 import { HttpVersionsClient, type VersionDetail } from '../api/versionsClient';
 import { ConflictBanner } from '../components/Versions/ConflictBanner';
+import { TestRunDialog } from '../components/TestRun/TestRunDialog';
 import { RecentVersionsDialog } from '../components/Versions/RecentVersionsDialog';
 import { HttpWorkflowStudioChatClient } from '../api/workflowStudioChatClient';
 import { useAuth } from '../../auth/AuthContext';
@@ -219,7 +221,9 @@ export function WorkflowStudioPage() {
   // Studio's small "restore a recent version of my draft" dialog (More menu). The full history,
   // compare and promote live on the workflow's release page.
   const [recentVersionsOpen, setRecentVersionsOpen] = useState(false);
-  // Test run: starts a run of the promoted version, then navigates to it in Runs.
+  // Test run: the toolbar button opens TestRunDialog (input + promoted-version checks); confirming it
+  // starts a run of the promoted version, then navigates to it in Runs.
+  const [testRunDialogOpen, setTestRunDialogOpen] = useState(false);
   const { state: testRunState, start: handleTestRun, reset: resetTestRun } = useTestRun(workflowId, runsClient);
   // Floating canvas chrome (minimap, tools strip) is dropped when a drawer leaves the canvas short.
   const canvasViewportRef = useRef<HTMLDivElement>(null);
@@ -320,6 +324,7 @@ export function WorkflowStudioPage() {
     setConflict(null);
     setConflictResolveError(null);
     setRecentVersionsOpen(false);
+    setTestRunDialogOpen(false);
     resetTestRun();
 
     if (!id) {
@@ -493,6 +498,7 @@ export function WorkflowStudioPage() {
       setPublishState({ kind: 'failed', message: 'Your personas do not allow saving workflows.' });
       return;
     }
+    if (draftLoading) return;
     if (!workflowId.trim()) {
       setPublishState({ kind: 'failed', message: 'Open a workflow first - pick one from the left panel or a Project\'s Workflows tab.' });
       return;
@@ -665,7 +671,11 @@ export function WorkflowStudioPage() {
           publishState={publishState}
           autosaveStatus={autosaveStatus}
           hasWorkflow={workflowId.trim() !== ''}
-          onTestRun={() => void handleTestRun()}
+          draftLoading={draftLoading}
+          onTestRun={() => {
+            resetTestRun();
+            setTestRunDialogOpen(true);
+          }}
           testRunState={testRunState}
           onPromote={handlePromote}
           onOpenRecentVersions={() => setRecentVersionsOpen(true)}
@@ -835,6 +845,22 @@ export function WorkflowStudioPage() {
 
         {templatesOpen && <TemplateGalleryDialog canvasHasContent={!isEmptyGraph(store.graph)} onApply={handleApplyTemplate} onClose={handleCloseTemplates} />}
 
+        {testRunDialogOpen && (
+          <TestRunDialog
+            workflowId={workflowId.trim()}
+            canvasGraph={store.graph}
+            versionsClient={versionsClient}
+            onRun={(inputJson) => {
+              setTestRunDialogOpen(false);
+              void handleTestRun(inputJson);
+            }}
+            onPromote={() => {
+              setTestRunDialogOpen(false);
+              handlePromote();
+            }}
+            onClose={() => setTestRunDialogOpen(false)}
+          />
+        )}
         {recentVersionsOpen && (
           <RecentVersionsDialog
             workflowId={workflowId.trim()}

@@ -3,7 +3,8 @@
 // Save version and a More menu. Lifecycle work moved to the release console (Release > Environments):
 // "Promote..." opens that workflow's release page on its Promotions tab, and Test run starts a run of
 // the promoted version and lands on it in Runs. View config, Comments, Activity, Templates, restoring a
-// recent draft version and the sample loader live in More. "Save version" is disabled until
+// recent draft version and the sample loader live in More. Test run opens a small dialog (TestRunDialog)
+// with the JSON input and the unsaved-edits / nothing-promoted checks. "Save version" is disabled until
 // IGraphValidator returns zero blocking issues, per component-technical-specification.md §2.
 //
 // Reworked 2026-11-01: the old "Publish" button never published anything - it saved a draft
@@ -76,6 +77,8 @@ export interface StudioToolbarProps {
   readonly autosaveStatus: AutosaveStatus;
   /** True while a save conflict is unresolved; saving is blocked until the author chooses. */
   readonly conflictActive: boolean;
+  /** True while the open workflow's draft is still loading. Save version is disabled until it has loaded, so an empty canvas is never saved over the real draft. */
+  readonly draftLoading?: boolean;
   /** Whether a workflow is open; Test run and Promote... need one. */
   readonly hasWorkflow: boolean;
   /** Starts a run of the promoted version and lands on it in Runs. */
@@ -108,10 +111,10 @@ const MENU_ITEM = 'block w-full rounded-sm px-2 py-1.5 text-left text-sm text-in
  * Steps:
  * 1. Undo/Redo, disabled per the graph store's own canUndo/canRedo.
  * 2. Connect-nodes and layout-direction toggles, reflected via aria-pressed.
- * 3. Test run (starts a run and navigates to it) and "Promote..." (navigates to the release page);
+ * 3. Test run (opens the input dialog, then starts a run and navigates to it) and "Promote..." (navigates to the release page);
  *    both need an open workflow.
  * 4. Status text (including why a Test run failed), then Save version: disabled while blocking
- *    issues remain, a save is in flight, or a conflict is unresolved - its title always says why.
+ *    issues remain, the draft is loading, a save is in flight, or a conflict is unresolved - its title always says why.
  * 5. A More menu holding View config, Restore a recent version, Templates, Comments, Activity and the
  *    sample loader, positioned with `fixed` so the bar itself can stay a single non-wrapping,
  *    non-clipping row.
@@ -135,6 +138,7 @@ export function StudioToolbar({
   layoutDirection,
   onToggleLayoutDirection,
   conflictActive,
+  draftLoading = false,
   hasWorkflow,
   onTestRun,
   testRunState,
@@ -145,9 +149,11 @@ export function StudioToolbar({
   onToggleCollaboration,
   openCommentThreads = 0,
 }: StudioToolbarProps) {
-  const saveDisabled = !canAuthor || blockingIssueCount > 0 || publishState.kind === 'publishing' || conflictActive;
+  const saveDisabled = !canAuthor || draftLoading || blockingIssueCount > 0 || publishState.kind === 'publishing' || conflictActive;
   const saveTitle = !canAuthor
     ? 'Your personas do not allow saving workflows (workflows.author).'
+    : draftLoading
+    ? 'Loading the draft. Save version is available once it has loaded.'
     : conflictActive
     ? 'A newer version exists. Resolve the conflict above first.'
     : blockingIssueCount > 0
@@ -232,7 +238,7 @@ export function StudioToolbar({
         type="button"
         onClick={onTestRun}
         disabled={!hasWorkflow || !canStartRun || testRunState.kind === 'starting'}
-        title={!canStartRun ? 'Your personas do not allow starting runs (runs.start).' : hasWorkflow ? 'Start a run of the version promoted to Dev (not this draft) and open it in Runs' : 'Open a workflow first'}
+        title={!canStartRun ? 'Your personas do not allow starting runs (runs.start).' : hasWorkflow ? 'Choose an input and run the version promoted to Dev (not this draft), then open it in Runs' : 'Open a workflow first'}
         className={`${SECONDARY_BUTTON} border-border text-ink disabled:opacity-50`}
         data-testid="test-run-button"
       >
