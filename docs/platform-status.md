@@ -2,7 +2,7 @@
 
 The current state of `master`, written so an agent or engineer doesn't have to rediscover it.
 
-- **Last updated:** 2026-11-07, at `master` `13a24e0`.
+- **Last updated:** 2026-11-07, at `master` `510cc84`.
 - **Target design:** `planning/component-technical-specification.md`.
 - **History:** `docs/implementation-log.md`.
 - **Review verdicts:** `.claude/build-status.md`.
@@ -27,7 +27,7 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 
 ## Database
 - **Shared dev database:** `.\SRI` / `AgentPlatformDev`, using Windows auth and `TrustServerCertificate=True`. It is set in each host's `appsettings.Development.json` under `ConnectionStrings`; for example, the Gateway's keys are `Gateway` and `WorkflowRegistry`. The base `appsettings.json` files deliberately have no connection string.
-- **Migrations:** DbUp scripts in `src/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0031`. Apply them with `dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
+- **Migrations:** DbUp scripts in `src/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0032`. Apply them with `dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
 - **Schemas:**
   - `ref`: codes, including run status, approval status and environments
   - `tenancy`: tenants, users, roles, permissions and role-permission mappings
@@ -136,7 +136,18 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 
 ### Projects, Queues, Assets, Identity and Access
 - **Status:** built (tier 4) with services and Gateway controllers.
-- **Open revision items** (`build-console-orchestrator-modules`, Needs Revision): Console bugs in Assets (delete scope, bool and integer writes), no queue add-item or re-queue UI, no project-switcher scoping, and missing tests. These are split into `build-console-module-fixes`, `build-queue-operations`, `build-project-scoping` and `build-console-module-tests`.
+- **Open revision items** (`build-console-orchestrator-modules`, Needs Revision): no project-switcher scoping and missing tests (the Assets bugs and the queue gaps are fixed). These are split into `build-console-module-fixes`, `build-queue-operations`, `build-project-scoping` and `build-console-module-tests`.
+
+### Queues (since `510cc84`)
+- **Re-queue:** `POST /api/v1/queues/{queueId}/items/{itemId}/requeue` moves a Failed or Abandoned item back to New. It needs `queues.manage`, resets retries, clears the claim and times, and keeps the last error. Responses: 204, 403, 404 (unknown, foreign or other-queue item), 409 (wrong state).
+- **Items:** `GET /api/v1/queues/{queueId}/items?page=&pageSize=&status=` returns `{ items, totalCount, page, pageSize }`, with `retryCount`, `exceptionMessage`, `startedAt` and `endedAt` per item. Queue summaries include `abandonedCount`.
+- **Stale claims:** a crashed worker's item is retried automatically while retries remain (back to New, "worker stopped" as the last error). Once retries run out it becomes `Abandoned`, keeping the dead worker's claim so a late reply is refused, and waits for a manual re-queue.
+- **Console:** add-item dialog, re-queue on Failed and Abandoned rows, a status filter, paging, and 5-second polling that merges by item and pauses on a hidden tab.
+- **Limits:**
+  - retry history is the current count plus the last error;
+  - buttons show to users without `queues.manage`, who get the server's 403;
+  - queue counts refresh only after an action;
+  - nothing consumes queue items yet (`build-queue-consumer`).
 
 ### Credential Broker, LLM Gateway, Harness, Toolkit, Runtime, Observability, Multi-tenancy
 - **Status:** built and approved in tiers 1–2.

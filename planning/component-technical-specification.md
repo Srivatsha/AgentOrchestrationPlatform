@@ -1488,11 +1488,12 @@ queue itself has no graph, no nodes, and no DTF orchestration behind it.
 `RetryCount` plus its last `ExceptionMessage`, as `queues.QueueItems` already stores them. There is no
 per-attempt history table for now; the Console must not imply one. A per-attempt table would be a new
 chunk proposal, not something to add inside the re-queue work. Note for readers of
-`ref.QueueItemStatusCodes`: `Abandoned` is a defined code, but today the stale-claim sweep writes only
-`New` (retries left) or `Failed` (ceiling reached), so no item is ever stored as `Abandoned`. Owner decision 2026-11-07:
-the stale-claim sweep must write `Abandoned` for an item whose claim went stale (its worker stopped
-heartbeating or crashed), so a crashed worker is distinguishable from a real processing failure.
-`build-queue-operations` delivers this. Until then only `Failed` items qualify for re-queue.
+`ref.QueueItemStatusCodes`: the stale-claim sweep retries an item whose claim went stale (its worker
+stopped or crashed) while it has retries left: back to `New`, claim cleared, "worker stopped" as the
+last error. Once retries run out it writes `Abandoned` instead of `Failed`, so a crashed worker is
+distinguishable from a real processing failure (owner decisions 2026-11-07 and 2026-11-08, "option
+B"; delivered by `build-queue-operations`, migration 0032). `Failed` and `Abandoned` items qualify
+for manual re-queue.
 
 ### Core contracts
 
@@ -1582,8 +1583,9 @@ public interface IWorkQueueManagementService
     Task<IReadOnlyList<QueueItemSummary>> ListItemsAsync(Guid queueId, int page, int pageSize);
 
     /// <remarks>
-    /// Amended 2026-11-07 (owner decision, §23 defaults). Not yet in code; delivered by
-    /// `build-queue-operations`. Manual re-queue: puts one stuck item back in the queue.
+    /// Amended 2026-11-07 (owner decision, §23 defaults); delivered by `build-queue-operations`.
+    /// Manual re-queue: puts one stuck item back in the queue. A given queueId must match the item's
+    /// queue, or the item is not found.
     ///
     /// Steps:
     /// 1. Reject the caller unless they hold queues.manage in their own ambient tenant, before any
@@ -1607,8 +1609,12 @@ public interface IQueueMaintenanceService
     /// <remarks>Mirrors the SLA monitor pattern from Approvals/HITL: driven
     /// by an injected clock abstraction so it is testable without real
     /// elapsed time. An item InProgress longer than the threshold is
-    /// treated as an abandoned consumer (crashed/killed) and requeued
-    /// exactly like an explicit FailAsync.</remarks>
+    /// treated as an abandoned consumer (crashed/killed): RetryCount + 1. With
+    /// retries left it goes back to New, claim and times cleared, "worker
+    /// stopped" as the last error. With retries used up it is written Abandoned
+    /// (EndedAt = now), keeping ProcessedByConsumerId/StartedAt so a late
+    /// Complete/Fail from the dead worker is refused, and waits for a manual
+    /// RequeueItemAsync. (Owner decision 2026-11-08, option B.)</remarks>
     Task RequeueAbandonedItemsAsync(TimeSpan staleThreshold);
 }
 ```
