@@ -16,6 +16,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { LayoutDirection } from '../Canvas/layout';
 import { Button, Toolbar, ToolbarGroup } from '../../../components/ui';
+import { ACTION_PERMISSIONS } from '../../../auth/permissionMatrix';
 
 /** State of the explicit "Save version" action (the type name is kept from when it was called Publish). */
 export type PublishUiState =
@@ -61,9 +62,9 @@ export interface StudioToolbarProps {
   readonly blockingIssueCount: number;
   /** Saves the current graph as a new draft version. */
   readonly onSaveVersion: () => void;
-  /** Whether the user holds workflows.author; without it Save version is disabled (UX only). */
+  /** Whether the user holds the workflow-author permission; without it Save version is disabled (UX only). */
   readonly canAuthor: boolean;
-  /** Whether the user holds runs.start; without it Test run is disabled (UX only). */
+  /** Whether the user holds the run-start permission; without it Test run is disabled (UX only). */
   readonly canStartRun: boolean;
   readonly publishState: PublishUiState;
   /** Dev/sample action, shown only inside the More menu. */
@@ -153,7 +154,7 @@ export function StudioToolbar({
 }: StudioToolbarProps) {
   const saveDisabled = !canAuthor || draftLoading || blockingIssueCount > 0 || publishState.kind === 'publishing' || conflictActive;
   const saveTitle = !canAuthor
-    ? 'Your personas do not allow saving workflows (workflows.author).'
+    ? `Your personas do not allow saving workflows (${ACTION_PERMISSIONS['workflow.author']}).`
     : draftLoading
     ? 'Loading the draft. Save version is available once it has loaded.'
     : conflictActive
@@ -247,7 +248,7 @@ export function StudioToolbar({
         size="sm"
         onClick={onTestRun}
         disabled={!hasWorkflow || !canStartRun || testRunState.kind === 'starting'}
-        title={!canStartRun ? 'Your personas do not allow starting runs (runs.start).' : hasWorkflow ? 'Choose an input and run the version promoted to Dev (not this draft), then open it in Runs' : 'Open a workflow first'}
+        title={!canStartRun ? `Your personas do not allow starting runs (${ACTION_PERMISSIONS['run.start']}).` : hasWorkflow ? 'Choose an input and run the version promoted to Dev (not this draft), then open it in Runs' : 'Open a workflow first'}
         className={BAR_BUTTON}
         data-testid="test-run-button"
       >

@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '../../api/errors';
-import { PERMISSIONS, useHasPermission } from '../../auth/permissions';
+import { useCanDo } from '../../auth/permissionMatrix';
 import type { ITriggersClient, TriggerDto } from '../../studio/api/triggersClient';
 import { RUN_ENVIRONMENT } from '../../studio/domain/runs/runView';
 import { SCHEDULE_PRESETS, cronShapeError, describeCron, relativeTime, webhookCurl, webhookUrl } from '../../studio/domain/runs/triggerFormat';
@@ -33,8 +33,8 @@ interface RevealedSecret {
 
 /** Manage triggers for the open workflow. */
 export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProps) {
-  // Adding and toggling triggers need workflows.author (UX only; the Registry re-checks every call).
-  const canAuthor = useHasPermission(PERMISSIONS.workflowsAuthor);
+  // Adding and toggling triggers need the workflow-author permission (UX only; the Registry re-checks every call).
+  const canAuthor = useCanDo('trigger.manage');
   const [triggers, setTriggers] = useState<TriggerDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

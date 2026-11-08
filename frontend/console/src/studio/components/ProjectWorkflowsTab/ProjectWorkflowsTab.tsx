@@ -18,7 +18,7 @@ import { Button, EmptyState, Toolbar } from '../../../components/ui';
 import { IconEdit, IconPlus, IconStudio, IconTrash } from '../../../components/icons';
 import { ApiError } from '../../../api/errors';
 import { useAuth } from '../../../auth/AuthContext';
-import { PERMISSIONS, useHasPermission } from '../../../auth/permissions';
+import { useCanDo } from '../../../auth/permissionMatrix';
 import { useWorkflowDefinitions } from '../../state/useWorkflowDefinitions';
 import { HttpWorkflowDefinitionClient, type WorkflowDefinitionSummary } from '../../api/workflowDefinitionClient';
 import { DeleteWorkflowDialog } from '../DeleteWorkflow/DeleteWorkflowDialog';
@@ -38,8 +38,8 @@ export interface ProjectWorkflowsTabProps {
 /** Lists a project's workflow definitions and lets the user create or edit one. */
 export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
   const { session } = useAuth();
-  // Creating, editing and deleting workflows need workflows.author (UX only; the Registry re-checks).
-  const canAuthor = useHasPermission(PERMISSIONS.workflowsAuthor);
+  // Creating, editing and deleting workflows need the workflow-author permission (UX only; the Registry re-checks).
+  const canAuthor = useCanDo('workflow.author');
   const navigate = useNavigate();
   const { workflows, isLoading, error, refresh } = useWorkflowDefinitions(projectId);
   const [showCreate, setShowCreate] = useState(false);

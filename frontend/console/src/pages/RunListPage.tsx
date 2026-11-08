@@ -17,7 +17,7 @@ import { Button, PageHeader, Toolbar } from '../components/ui';
 import { RunTable } from '../components/RunTable';
 import { StartRunDialog } from '../components/StartRunDialog';
 import { IconPlus } from '../components/icons';
-import { PERMISSIONS, useHasPermission } from '../auth/permissions';
+import { useCanDo } from '../auth/permissionMatrix';
 import {
   RUN_STATUS_OPTIONS,
   dateRangeProblem,
@@ -49,8 +49,8 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
-  // Start run needs runs.start (UX only; the Gateway re-checks).
-  const canStart = useHasPermission(PERMISSIONS.runsStart);
+  // Start run needs the run-start permission (UX only; the Gateway re-checks).
+  const canStart = useCanDo('run.start');
   const params = readFilterParams(searchParams);
   const rangeProblem = dateRangeProblem(params);
   const filter = toRunListFilter(params, projectId);

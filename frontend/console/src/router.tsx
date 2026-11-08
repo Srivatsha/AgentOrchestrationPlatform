@@ -160,8 +160,8 @@ export const router = createBrowserRouter([
       },
       {
         // Added 2026-10-30: Agent Studio, merged into Console as "Workflow Studio" so Developers,
-        // HITL approvers, and Ops all work in one platform. Opening needs workflows.view;
-        // saving, deleting and trigger changes need workflows.author and gate themselves.
+        // HITL approvers, and Ops all work in one platform. Opening needs the workflow-view permission;
+        // saving, deleting and trigger changes need the workflow-author permission and gate themselves.
         path: 'workflow-studio',
         element: (
           <RouteGuard permission={PERMISSIONS.workflowsView}>

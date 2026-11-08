@@ -27,7 +27,7 @@ import { useQueues } from '../../../hooks/useQueues';
 import { Dialog } from '../../../components/Dialog';
 import { Button, Tabs } from '../../../components/ui';
 import { useAuth } from '../../../auth/AuthContext';
-import { PERMISSIONS, useHasPermission } from '../../../auth/permissions';
+import { useCanDo } from '../../../auth/permissionMatrix';
 import { ApiError } from '../../../api/errors';
 import { IconAssets, IconLock, IconPlus, IconProjects, IconQueues, IconStudio, IconTrash } from '../../../components/icons';
 import { useWorkflowDefinitions } from '../../state/useWorkflowDefinitions';
@@ -56,8 +56,8 @@ export interface StudioResourcesPanelProps {
  * supports - see this file's own header for why). */
 export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onOpenWorkflow }: StudioResourcesPanelProps) {
   const { session } = useAuth();
-  // Creating and deleting workflows need workflows.author (UX only; the Registry re-checks).
-  const canAuthor = useHasPermission(PERMISSIONS.workflowsAuthor);
+  // Creating and deleting workflows need the workflow-author permission (UX only; the Registry re-checks).
+  const canAuthor = useCanDo('workflow.author');
   const [activeTab, setActiveTab] = useState<ResourceTab>('workflows');
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState('');

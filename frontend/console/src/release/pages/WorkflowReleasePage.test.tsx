@@ -7,6 +7,7 @@
  * shown verbatim for one who can; the injectable can-promote seam; and the deep links back to Studio
  * and on to Runs.
  */
+import { PERMISSIONS } from '../../auth/permissions';
 import { describe, expect, it, vi, type Mock } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -29,7 +30,7 @@ const WORKFLOW: WorkflowDefinitionSummary = { workflowId: 'wf-1', name: 'Claims 
 const SESSION: Session = { userId: 'user-9', tenantId: 't', expiresAtUtc: new Date('2099-01-01T00:00:00Z') };
 
 /** A promoter: may view, author and promote workflows. */
-const PROMOTER = ['workflows.view', 'workflows.author', 'workflows.promote'];
+const PROMOTER = [PERMISSIONS.workflowsView, PERMISSIONS.workflowsAuthor, PERMISSIONS.workflowsPromote];
 
 /**
  * Builds a version summary.
@@ -224,7 +225,7 @@ describe('WorkflowReleasePage promotions and permissions', () => {
   });
 
   it('is read-only without workflows.promote: history and live state show, no Promote or Rollback buttons, and nothing can be sent', async () => {
-    const { promotionClient } = renderPage({ url: '/release/workflows/wf-1?tab=promotions', permissions: ['workflows.view'] });
+    const { promotionClient } = renderPage({ url: '/release/workflows/wf-1?tab=promotions', permissions: [PERMISSIONS.workflowsView] });
     expect((await screen.findByTestId('promotions-read-only')).textContent).toContain('Read-only');
     expect(screen.getByTestId('env-Dev').textContent).toContain('Live: v1');
     expect(screen.getByRole('table', { name: 'Promotion history' }).textContent).toContain('Reviewer');
@@ -244,7 +245,7 @@ describe('WorkflowReleasePage promotions and permissions', () => {
   });
 
   it('hides Restore without workflows.author and Promote without workflows.promote on the Versions tab', async () => {
-    renderPage({ url: '/release/workflows/wf-1?tab=versions', permissions: ['workflows.view'] });
+    renderPage({ url: '/release/workflows/wf-1?tab=versions', permissions: [PERMISSIONS.workflowsView] });
     await screen.findAllByText('View');
     expect(screen.queryByText('Restore')).toBeNull();
     expect(screen.queryByText('Promote…')).toBeNull();
@@ -255,7 +256,7 @@ describe('WorkflowReleasePage promotions and permissions', () => {
   });
 
   it('shows the Triggers tab read-only without workflows.author and editable with it', async () => {
-    renderPage({ url: '/release/workflows/wf-1?tab=triggers', permissions: ['workflows.view'] });
+    renderPage({ url: '/release/workflows/wf-1?tab=triggers', permissions: [PERMISSIONS.workflowsView] });
     expect(await screen.findByTestId('triggers-read-only')).toBeTruthy();
     expect(screen.queryByTestId('add-schedule')).toBeNull();
     expect(screen.queryByTestId('add-webhook')).toBeNull();

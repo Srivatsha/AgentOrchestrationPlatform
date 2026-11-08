@@ -5,6 +5,7 @@
  * lookup fails closed with a message, and a route with no required code only needs a session. The
  * guard is advisory; the server is the real authority.
  */
+import { PERMISSIONS } from './permissions';
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -20,7 +21,7 @@ const SESSION = { userId: 'u1', tenantId: 't1', expiresAtUtc: new Date() };
  * @param permissions The codes held, or an explicit loading/failed state.
  * @param permission The code the route needs, or null for a route that needs only a session.
  */
-function renderGuard(session: typeof SESSION | null, permissions: readonly string[] | PermissionState, permission: string | null = 'approvals.resolve') {
+function renderGuard(session: typeof SESSION | null, permissions: readonly string[] | PermissionState, permission: string | null = PERMISSIONS.approvalsResolve) {
   return render(
     <AuthContextTestHarness session={session} permissions={permissions}>
       <MemoryRouter initialEntries={['/approvals']}>
@@ -48,12 +49,12 @@ describe('RouteGuard', () => {
   });
 
   it('redirects to /forbidden when the permission is not held', () => {
-    renderGuard(SESSION, ['runs.view']);
+    renderGuard(SESSION, [PERMISSIONS.runsView]);
     expect(screen.getByText('Forbidden page')).toBeInTheDocument();
   });
 
   it('renders children when the permission is held', () => {
-    renderGuard(SESSION, ['approvals.resolve']);
+    renderGuard(SESSION, [PERMISSIONS.approvalsResolve]);
     expect(screen.getByText('Approvals page')).toBeInTheDocument();
   });
 

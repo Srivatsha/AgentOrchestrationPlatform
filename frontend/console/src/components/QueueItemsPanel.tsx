@@ -9,7 +9,7 @@
  * reconciliation by item that never resets the page or filter (see `useQueueItems`).
  *
  * Updated 2026-11-08 (build-console-design-system): the filter row is a shared `Toolbar`, buttons use the
- * shared `Button`, and Add item and Re-queue are offered only to people holding `queues.manage`
+ * shared `Button`, and Add item and Re-queue are offered only to people holding the queue-management permission
  * (UX only: the Gateway still decides).
  */
 import { useState } from 'react';
@@ -20,7 +20,7 @@ import type { QueueItemStatus, QueueItemSummary } from '../api/IQueueClient';
 import { Dialog } from './Dialog';
 import { IconPlus } from './icons';
 import { Button, Toolbar, ToolbarGroup } from './ui';
-import { PERMISSIONS, useHasPermission } from '../auth/permissions';
+import { ACTION_PERMISSIONS, useCanDo } from '../auth/permissionMatrix';
 
 const STATUS_TONE: Record<QueueItemSummary['statusName'], string> = {
   New: 'bg-accent-tint text-accent',
@@ -45,7 +45,7 @@ export const QUEUE_ITEMS_PAGE_SIZE = 25;
  */
 function describeFailure(e: unknown, action: string): string {
   if (e instanceof ApiError) {
-    if (e.status === 403) return `You do not have permission (queues.manage) to ${action}.`;
+    if (e.status === 403) return `You do not have permission (${ACTION_PERMISSIONS['queue.addItem']}) to ${action}.`;
     if (e.status === 409) return `This item is no longer Failed or Abandoned, so it was not re-queued. The list has been refreshed.`;
     if (e.status === 404) return `This item no longer exists in this queue.`;
     return e.message;
@@ -68,12 +68,13 @@ function when(value: string | null): string {
  * 2. Read the page through `useQueueItems`, which polls without touching either value.
  * 3. Render loading, error (403 gets its own wording), empty (filtered or not) or the table.
  * 4. Re-queue posts then refreshes; the add dialog posts then refreshes.
- * 5. Offer Add item and Re-queue only when the user holds `queues.manage`.
+ * 5. Offer Add item and Re-queue only when the permission matrix allows `queue.addItem` / `queue.requeueItem`.
  */
 export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onChanged?: () => void }) {
   const { queueClient } = useClients();
-  // Add item and Re-queue need queues.manage (UX only; the Gateway re-checks).
-  const canManage = useHasPermission(PERMISSIONS.queuesManage);
+  // Add item and Re-queue need the queue-management permission (UX only; the Gateway re-checks).
+  const canAddItem = useCanDo('queue.addItem');
+  const canRequeue = useCanDo('queue.requeueItem');
   const [page, setPage] = useState(0);
   const [status, setStatus] = useState<QueueItemStatus | null>(null);
   const { items, totalCount, isLoading, error, refresh } = useQueueItems(queueId, page, QUEUE_ITEMS_PAGE_SIZE, status);
@@ -127,7 +128,7 @@ export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onCha
             ))}
           </select>
         </ToolbarGroup>
-        {canManage && (
+        {canAddItem && (
           <Button onClick={() => setShowAdd(true)}>
             <IconPlus size={14} />
             Add item
@@ -189,7 +190,7 @@ export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onCha
                     <td className="py-1.5 pr-3 text-ink-soft">{when(item.endedAt)}</td>
                     <td className="max-w-xs break-words py-1.5 pr-3 text-ink-soft">{item.exceptionMessage || '—'}</td>
                     <td className="py-1.5">
-                      {requeueable && canManage && (
+                      {requeueable && canRequeue && (
                         <Button
                           size="sm"
                           disabled={busyItem === item.itemId}

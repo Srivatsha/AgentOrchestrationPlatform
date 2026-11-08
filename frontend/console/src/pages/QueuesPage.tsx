@@ -12,15 +12,18 @@
  * item is added or re-queued in the expanded panel.
  *
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar, EmptyState and the shared Button.
+ *
+ * Updated 2026-11-08 (build-console-permission-gating): New queue shows only when the permission matrix allows `queue.create`; without it the page shows a read-only note.
  */
 import { useState } from 'react';
 import { useQueues } from '../hooks/useQueues';
 import { useClients } from '../clients/ClientProvider';
-import { Button, EmptyState, PageHeader, Toolbar } from '../components/ui';
+import { Button, EmptyState, PageHeader, ReadOnlyNote, Toolbar } from '../components/ui';
 import { Dialog } from '../components/Dialog';
 import { QueueItemsPanel } from '../components/QueueItemsPanel';
 import { IconChevronDown, IconChevronRight, IconPlus, IconQueues } from '../components/icons';
 import { ApiError } from '../api/errors';
+import { useCanDo, useIsReadOnly } from '../auth/permissionMatrix';
 
 /**
  * The Queues module page.
@@ -29,11 +32,13 @@ import { ApiError } from '../api/errors';
  * Steps:
  * 1. Load the queue list (scoped when `projectId` is set) with its counts.
  * 2. Render one expandable row per queue; the open row shows its items panel, which refreshes the counts on change.
- * 3. A "New queue" dialog creates a queue through `handleCreate`.
+ * 3. Offer "New queue" (a dialog that creates through `handleCreate`) only when `queue.create` is allowed; when it is known not to be, show a read-only note instead.
  */
 export function QueuesPage({ projectId = null }: { projectId?: string | null } = {}) {
   const { queues, isLoading, error, refresh } = useQueues(projectId);
   const { queueClient } = useClients();
+  const canCreate = useCanDo('queue.create');
+  const readOnly = useIsReadOnly(['queue.create']);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState('');
@@ -74,14 +79,18 @@ export function QueuesPage({ projectId = null }: { projectId?: string | null } =
         subtitle="Transactional work-item queues for high-volume automation."
         className="mb-0"
         actions={
-          <Toolbar label="Queue actions">
-            <Button variant="primary" onClick={() => setShowCreate(true)}>
-              <IconPlus size={16} />
-              New queue
-            </Button>
-          </Toolbar>
+          canCreate ? (
+            <Toolbar label="Queue actions">
+              <Button variant="primary" onClick={() => setShowCreate(true)}>
+                <IconPlus size={16} />
+                New queue
+              </Button>
+            </Toolbar>
+          ) : undefined
         }
       />
+
+      {readOnly && <ReadOnlyNote>You can view queues, but your personas do not allow creating them.</ReadOnlyNote>}
 
       {isLoading && <p className="text-sm text-ink-soft">Loading queues…</p>}
       {error && (

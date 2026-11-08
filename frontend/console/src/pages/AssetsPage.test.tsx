@@ -14,6 +14,8 @@ import { AssetsPage } from './AssetsPage';
 import { ClientProvider } from '../clients/ClientProvider';
 import { ApiError } from '../api/errors';
 import type { AssetSummary, IAssetClient } from '../api/IAssetClient';
+import { ALL_CODES, AuthContextTestHarness, codesFor } from '../auth/testHarness';
+import type { ConsoleAction } from '../auth/permissionMatrix';
 
 const PROJECT = 'proj-1';
 
@@ -32,7 +34,7 @@ function row(over: Partial<AssetSummary>): AssetSummary {
 }
 
 /** Renders the page over a fake client; returns the client's spies. */
-function renderPage(rows: AssetSummary[], over: Partial<IAssetClient> = {}, projectId: string | null = null) {
+function renderPage(rows: AssetSummary[], over: Partial<IAssetClient> = {}, projectId: string | null = null, codes: readonly string[] = ALL_CODES) {
   const client = {
     listAssets: vi.fn(async () => rows),
     upsertValue: vi.fn(async () => undefined),
@@ -41,9 +43,11 @@ function renderPage(rows: AssetSummary[], over: Partial<IAssetClient> = {}, proj
     ...over,
   } as unknown as IAssetClient & Record<string, ReturnType<typeof vi.fn>>;
   render(
-    <ClientProvider clients={{ assetClient: client }}>
-      <AssetsPage projectId={projectId} />
-    </ClientProvider>,
+    <AuthContextTestHarness session={null} permissions={codes}>
+      <ClientProvider clients={{ assetClient: client }}>
+        <AssetsPage projectId={projectId} />
+      </ClientProvider>
+    </AuthContextTestHarness>,
   );
   return client;
 }
@@ -206,5 +210,41 @@ describe('AssetsPage credentials never expose a value', () => {
     fireEvent.change(within(dialog).getByLabelText('Credential scope name'), { target: { value: 'write' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(client.upsertCredentialPointer).toHaveBeenCalledWith('sf', null, 'Salesforce', 'write', false));
+  });
+});
+
+describe('AssetsPage permission gating', () => {
+  const ASSET_ACTIONS: ConsoleAction[] = ['asset.create', 'asset.edit', 'asset.delete'];
+  const probe: Record<string, () => HTMLElement | null> = {
+    'asset.create': () => screen.queryByRole('button', { name: /new asset/i }),
+    'asset.edit': () => screen.queryByRole('button', { name: 'Edit greeting' }),
+    'asset.delete': () => screen.queryByRole('button', { name: 'Delete greeting' }),
+  };
+
+  it.each(ASSET_ACTIONS)('shows %s to a user whose permission allows it', async (action) => {
+    renderPage([row({})], {}, null, codesFor(action));
+    await screen.findByText('greeting');
+    expect(probe[action]()).toBeInTheDocument();
+  });
+
+  it.each(ASSET_ACTIONS)('hides %s from a user whose permission does not allow it', async (action) => {
+    renderPage([row({})], {}, null, []);
+    await screen.findByText('greeting');
+    expect(probe[action]()).not.toBeInTheDocument();
+  });
+
+  it('hides every action and shows a read-only note when no asset permission is held', async () => {
+    renderPage([row({})], {}, null, []);
+    await screen.findByText('greeting');
+    for (const a of ASSET_ACTIONS) expect(probe[a]()).not.toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Actions' })).not.toBeInTheDocument();
+    expect(screen.getByRole('note')).toHaveTextContent(/do not allow creating, editing or deleting/);
+  });
+
+  it('shows all three actions and no read-only note to a user holding the permission', async () => {
+    renderPage([row({})]);
+    await screen.findByText('greeting');
+    for (const a of ASSET_ACTIONS) expect(probe[a]()).toBeInTheDocument();
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
   });
 });

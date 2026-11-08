@@ -6,6 +6,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import { ALL_CODES, AuthContextTestHarness, codesFor } from '../auth/testHarness';
 import { QueuesPage } from './QueuesPage';
 import { ClientProvider } from '../clients/ClientProvider';
 import { ApiError } from '../api/errors';
@@ -29,12 +30,14 @@ function queue(over: Partial<WorkQueueSummary>): WorkQueueSummary {
 }
 
 /** Renders the page over a fake client. */
-function renderPage(listQueues: IQueueClient['listQueues']) {
+function renderPage(listQueues: IQueueClient['listQueues'], codes: readonly string[] = ALL_CODES) {
   const client = { listQueues, createQueue: vi.fn(), listItems: vi.fn(), requeueItem: vi.fn(), addItem: vi.fn() } as IQueueClient;
   render(
-    <ClientProvider clients={{ queueClient: client }}>
-      <QueuesPage />
-    </ClientProvider>,
+    <AuthContextTestHarness session={null} permissions={codes}>
+      <ClientProvider clients={{ queueClient: client }}>
+        <QueuesPage />
+      </ClientProvider>
+    </AuthContextTestHarness>,
   );
 }
 
@@ -60,5 +63,22 @@ describe('QueuesPage', () => {
     expect(await screen.findByText('4 abandoned')).toBeInTheDocument();
     expect(screen.getByText('2 failed')).toBeInTheDocument();
     expect(screen.getAllByText(/abandoned/)).toHaveLength(1);
+  });
+});
+
+describe('QueuesPage permission gating', () => {
+  it('shows New queue to a user who may create queues, with no read-only note', async () => {
+    renderPage(async () => [], codesFor('queue.create'));
+    await screen.findByText(/No queues yet/);
+    expect(screen.getByRole('button', { name: /new queue/i })).toBeInTheDocument();
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+  });
+
+  it('hides New queue and shows a read-only note to a user who may not', async () => {
+    renderPage(async () => [], []);
+    await screen.findByText(/No queues yet/);
+    expect(screen.queryByRole('button', { name: /new queue/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('toolbar', { name: 'Queue actions' })).not.toBeInTheDocument();
+    expect(screen.getByRole('note')).toHaveTextContent(/do not allow creating/);
   });
 });

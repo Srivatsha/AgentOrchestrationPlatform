@@ -2,6 +2,7 @@
 // Proves the Studio chat panel is offered only with `workflows.author`: shown with the code, hidden
 // without it, while permissions load, and when the permission lookup failed (fail closed). The real
 // panel is replaced by a stub so only the gate is under test.
+import { PERMISSIONS } from '../../../auth/permissions';
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { AuthContextTestHarness } from '../../../auth/testHarness';
@@ -21,12 +22,12 @@ function renderGate(permissions: readonly string[] | PermissionState) {
 
 describe('AuthorOnlyChatPanel', () => {
   it('shows the chat panel to a user with workflows.author', () => {
-    renderGate(['workflows.author']);
+    renderGate([PERMISSIONS.workflowsAuthor]);
     expect(screen.getByTestId('chat-panel')).toBeInTheDocument();
   });
 
   it('hides it from a user without workflows.author', () => {
-    renderGate(['workflows.view', 'runs.view']);
+    renderGate([PERMISSIONS.workflowsView, PERMISSIONS.runsView]);
     expect(screen.queryByTestId('chat-panel')).toBeNull();
   });
 

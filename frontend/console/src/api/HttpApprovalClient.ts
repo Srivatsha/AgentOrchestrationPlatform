@@ -5,7 +5,7 @@
  * `POST /api/v1/approvals/{taskId}/resolve`. It reads the Gateway's real `ApprovalTaskHttpResponse`
  * (node name, real assignee, workflow name and version, resolver, decision, comment) and maps it to
  * the Console's `ApprovalTask`. A failed call is thrown as an `ApiError` and never replaced with
- * mock data. Access (the `approvals.resolve` permission) is decided by the server; this client only reports it.
+ * mock data. Access (the approval-resolve permission) is decided by the server; this client only reports it.
  */
 import { apiFetch } from './httpClient';
 import { ApiError } from './errors';

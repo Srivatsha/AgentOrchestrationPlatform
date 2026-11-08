@@ -5,6 +5,7 @@
  * place this chunk proves `apiFetch`/`ApiError.fromResponse` behave correctly end to end for
  * `GET /api/v1/session/me`, which `AppShell.test.tsx` otherwise only exercises indirectly.
  */
+import { PERMISSIONS } from '../auth/permissions';
 import { describe, expect, it } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { mockServer } from './mocks/server';
@@ -15,12 +16,12 @@ describe('getSessionProfile (real client, mocked network)', () => {
   it('maps a real-shaped 200 response into { tenantName, userDisplayName, permissionCodes }', async () => {
     mockServer.use(
       http.get('/api/v1/session/me', () =>
-        HttpResponse.json({ tenantName: 'Acme Corp', userDisplayName: 'Jane Operator', permissionCodes: ['runs.view', 'runs.start'] }),
+        HttpResponse.json({ tenantName: 'Acme Corp', userDisplayName: 'Jane Operator', permissionCodes: [PERMISSIONS.runsView, PERMISSIONS.runsStart] }),
       ),
     );
 
     const profile = await getSessionProfile();
-    expect(profile).toEqual({ tenantName: 'Acme Corp', userDisplayName: 'Jane Operator', permissionCodes: ['runs.view', 'runs.start'] });
+    expect(profile).toEqual({ tenantName: 'Acme Corp', userDisplayName: 'Jane Operator', permissionCodes: [PERMISSIONS.runsView, PERMISSIONS.runsStart] });
   });
 
   it('passes through a null userDisplayName as-is (the honest partial-resolution shape SessionController.Me can return)', async () => {

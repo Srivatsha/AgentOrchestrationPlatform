@@ -22,16 +22,19 @@
  *   the form before anything is sent, and the server's 400 message is shown if it still refuses.
  *
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar, EmptyState and the shared Button; the delete confirm uses the danger tone.
+ *
+ * Updated 2026-11-08 (build-console-permission-gating): New asset, Edit and Delete each show only when the permission matrix allows `asset.create` / `asset.edit` / `asset.delete`; the row Actions column disappears when neither row action is allowed, and with none allowed a read-only note shows.
  */
 import { useState } from 'react';
 import { useAssets } from '../hooks/useAssets';
 import { useClients } from '../clients/ClientProvider';
-import { Button, EmptyState, PageHeader, Toolbar } from '../components/ui';
+import { Button, EmptyState, PageHeader, ReadOnlyNote, Toolbar } from '../components/ui';
 import { Dialog } from '../components/Dialog';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { IconAssets, IconEdit, IconLock, IconPlus, IconTrash } from '../components/icons';
 import type { AssetSummary, AssetTypeName } from '../api/IAssetClient';
 import { ApiError } from '../api/errors';
+import { useCanDo, useIsReadOnly } from '../auth/permissionMatrix';
 import { assetRowKey, defaultValueFor, validateAssetForm } from './assetValidation';
 
 const TYPE_OPTIONS: AssetTypeName[] = ['Text', 'Integer', 'Bool', 'Json', 'Credential'];
@@ -50,6 +53,10 @@ const TYPE_OPTIONS: AssetTypeName[] = ['Text', 'Integer', 'Bool', 'Json', 'Crede
 export function AssetsPage({ projectId = null }: { projectId?: string | null } = {}) {
   const { assets, isLoading, error, refresh } = useAssets(projectId);
   const { assetClient } = useClients();
+  const canCreate = useCanDo('asset.create');
+  const canEdit = useCanDo('asset.edit');
+  const canDelete = useCanDo('asset.delete');
+  const readOnly = useIsReadOnly(['asset.create', 'asset.edit', 'asset.delete']);
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<AssetSummary | null>(null);
   const [name, setName] = useState('');
@@ -165,14 +172,18 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
         subtitle="Typed config values workflows look up by name. Credentials never show a value here."
         className="mb-0"
         actions={
-          <Toolbar label="Asset actions">
-            <Button variant="primary" onClick={openCreate}>
-              <IconPlus size={16} />
-              New asset
-            </Button>
-          </Toolbar>
+          canCreate ? (
+            <Toolbar label="Asset actions">
+              <Button variant="primary" onClick={openCreate}>
+                <IconPlus size={16} />
+                New asset
+              </Button>
+            </Toolbar>
+          ) : undefined
         }
       />
+
+      {readOnly && <ReadOnlyNote>You can view assets, but your personas do not allow creating, editing or deleting them.</ReadOnlyNote>}
 
       {actionError && (
         <p className="text-sm text-danger" role="alert">
@@ -201,7 +212,7 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
                 <th scope="col">Type</th>
                 <th scope="col">Value</th>
                 <th scope="col">Updated</th>
-                <th scope="col" aria-label="Actions" />
+                {(canEdit || canDelete) && <th scope="col" aria-label="Actions" />}
               </tr>
             </thead>
             <tbody>
@@ -223,18 +234,24 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
                     )}
                   </td>
                   <td className="text-ink-soft">{new Date(a.updatedAt).toLocaleString()}</td>
-                  <td>
-                    <div className="flex items-center justify-end gap-1">
-                      <Button size="sm" onClick={() => openEdit(a)} aria-label={`Edit ${a.name}`}>
-                        <IconEdit size={14} />
-                        Edit
-                      </Button>
-                      <Button variant="danger-text" onClick={() => setDeleteTarget(a)} aria-label={`Delete ${a.name}`}>
-                        <IconTrash size={14} />
-                        Delete
-                      </Button>
-                    </div>
-                  </td>
+                  {(canEdit || canDelete) && (
+                    <td>
+                      <div className="flex items-center justify-end gap-1">
+                        {canEdit && (
+                          <Button size="sm" onClick={() => openEdit(a)} aria-label={`Edit ${a.name}`}>
+                            <IconEdit size={14} />
+                            Edit
+                          </Button>
+                        )}
+                        {canDelete && (
+                          <Button variant="danger-text" onClick={() => setDeleteTarget(a)} aria-label={`Delete ${a.name}`}>
+                            <IconTrash size={14} />
+                            Delete
+                          </Button>
+                        )}
+                      </div>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '../../api/errors';
-import { PERMISSIONS, useHasPermission } from '../../auth/permissions';
+import { useCanDo } from '../../auth/permissionMatrix';
 import type { IVersionsClient, VersionDetail, VersionSummary } from '../../studio/api/versionsClient';
 import type { WorkflowGraph } from '../../studio/domain/types';
 import { diffGraphs, type GraphDiff } from '../../studio/domain/versions/graphDiff';
@@ -40,9 +40,9 @@ function messageOf(err: unknown, fallback: string): string {
 
 /** The version history tab. */
 export function VersionHistoryPanel({ client, workflowId, refreshKey, hasUnsavedChanges, onRestored, onPromote }: VersionHistoryPanelProps) {
-  // Restore saves a new draft (workflows.author); Promote hands off to the promotions tab (workflows.promote). UX only.
-  const canAuthor = useHasPermission(PERMISSIONS.workflowsAuthor);
-  const canPromote = useHasPermission(PERMISSIONS.workflowsPromote);
+  // Restore saves a new draft (the workflow-author permission); Promote hands off to the promotions tab (the workflow-promote permission). UX only.
+  const canAuthor = useCanDo('version.restore');
+  const canPromote = useCanDo('workflow.promote');
   const [versions, setVersions] = useState<VersionSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);

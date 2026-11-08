@@ -4,6 +4,7 @@
  * filtered-empty, error and 403 states; filters held in the URL and sent to the server (no client-side
  * filtering); "All projects" explicit; cursor pagination with Load more; the Start run dialog.
  */
+import { PERMISSIONS } from '../auth/permissions';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -38,7 +39,7 @@ interface Setup {
 }
 
 /** Renders the list page with faked clients. */
-function renderPage({ listRuns, initialUrl = '/runs', projectId = null, control = {}, workflows = [{ workflowId: 'wf-1', name: 'Claims intake' }], promoted = 3, permissions = ['runs.view', 'runs.start'] }: Setup = {}) {
+function renderPage({ listRuns, initialUrl = '/runs', projectId = null, control = {}, workflows = [{ workflowId: 'wf-1', name: 'Claims intake' }], promoted = 3, permissions = [PERMISSIONS.runsView, PERMISSIONS.runsStart] }: Setup = {}) {
   const read: IWorkflowRunReadClient = {
     listRuns: listRuns ?? vi.fn(async (): Promise<RunSummaryPage> => ({ items: [makeRun()], nextCursor: null })),
     getRunDetail: vi.fn(),
@@ -176,7 +177,7 @@ describe('RunListPage filters and paging', () => {
 
 describe('RunListPage Start run permission', () => {
   it.each([
-    ['without runs.start', ['runs.view']],
+    ['without runs.start', [PERMISSIONS.runsView]],
     ['while permissions load', { status: 'loading' } as PermissionState],
     ['after a failed permission lookup', { status: 'failed' } as PermissionState],
   ])('hides the Start run button %s', async (_name, permissions) => {
@@ -186,7 +187,7 @@ describe('RunListPage Start run permission', () => {
   });
 
   it('offers the Start run button with runs.start', async () => {
-    renderPage({ permissions: ['runs.view', 'runs.start'] });
+    renderPage({ permissions: [PERMISSIONS.runsView, PERMISSIONS.runsStart] });
     expect(await screen.findByRole('button', { name: /Start run/ })).toBeInTheDocument();
   });
 });

@@ -5,6 +5,7 @@
  * the permission codes, and a failed permission lookup is announced and hides gated links. The real
  * session/me call itself is tested in AuthContext.test.tsx.
  */
+import { PERMISSIONS } from '../auth/permissions';
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -22,7 +23,7 @@ const SESSION = {
 };
 
 /** Every permission code the nav gates on; who sees which link is covered in navVisibility.test.ts. */
-const ALL_CODES = ['runs.view', 'workflows.view', 'approvals.resolve'];
+const ALL_CODES = [PERMISSIONS.runsView, PERMISSIONS.workflowsView, PERMISSIONS.approvalsResolve];
 
 /** Renders the shell inside a router and auth provider, as the app does. */
 function renderShell(options: { permissions?: readonly string[] | PermissionState; names?: SessionNames } = {}) {

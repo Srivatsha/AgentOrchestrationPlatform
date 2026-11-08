@@ -3,6 +3,7 @@
  * Proves the nav shows each gated link only to a user holding its permission code (UX only), against
  * the real NAV_GROUPS definition, and that no codes (loading or failed) hides every gated link.
  */
+import { PERMISSIONS } from '../auth/permissions';
 import { describe, expect, it } from 'vitest';
 import { NAV_GROUPS } from './navConfig';
 import { visibleNavGroups } from './navVisibility';
@@ -19,15 +20,15 @@ function labelsFor(codes: readonly string[] | undefined): string[] {
 
 describe('visibleNavGroups', () => {
   it('shows Approvals only with approvals.resolve', () => {
-    expect(labelsFor(['runs.view', 'workflows.view'])).not.toContain('Approvals');
-    expect(labelsFor(['approvals.resolve'])).toContain('Approvals');
+    expect(labelsFor([PERMISSIONS.runsView, PERMISSIONS.workflowsView])).not.toContain('Approvals');
+    expect(labelsFor([PERMISSIONS.approvalsResolve])).toContain('Approvals');
   });
 
   it('shows Dashboard and Runs for runs.view, Studio and Environments for workflows.view', () => {
-    expect(labelsFor(['runs.view'])).toEqual(expect.arrayContaining(['Dashboard', 'Runs']));
-    expect(labelsFor(['runs.view'])).not.toContain('Workflow Studio');
-    expect(labelsFor(['workflows.view'])).toEqual(expect.arrayContaining(['Workflow Studio', 'Environments']));
-    expect(labelsFor(['workflows.view'])).not.toContain('Dashboard');
+    expect(labelsFor([PERMISSIONS.runsView])).toEqual(expect.arrayContaining(['Dashboard', 'Runs']));
+    expect(labelsFor([PERMISSIONS.runsView])).not.toContain('Workflow Studio');
+    expect(labelsFor([PERMISSIONS.workflowsView])).toEqual(expect.arrayContaining(['Workflow Studio', 'Environments']));
+    expect(labelsFor([PERMISSIONS.workflowsView])).not.toContain('Dashboard');
   });
 
   it('keeps the open-read links for a user with no codes and hides every gated one', () => {
