@@ -256,7 +256,7 @@ export function ProjectsPage() {
             </p>
           )}
 
-          {metricsLoading &&<p className="text-sm text-ink-soft">Loading metrics…</p>}
+          {metricsLoading && <p className="text-sm text-ink-soft">Loading metrics…</p>}
           {metrics && (
             <section aria-label="Project metrics" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <StatTile label="Workflows" value={metrics.workflowCount} icon={<IconStudio size={18} />} />

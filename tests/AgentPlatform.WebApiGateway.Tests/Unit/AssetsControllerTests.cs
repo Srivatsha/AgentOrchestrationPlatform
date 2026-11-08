@@ -21,44 +21,60 @@ public sealed class AssetsControllerTests
     /// <summary>Records which writer path was called; optionally throws a configured exception.</summary>
     private sealed class RecordingAssets : IAssetWriter, IAssetCreator, IAssetManagementReader
     {
+        /// <summary>The ordered names of every port method the controller invoked, so a test can assert which path was taken.</summary>
         public List<string> Calls { get; } = new();
 
+        /// <summary>When set, every recorded call returns a faulted task carrying this exception, to exercise the controller's error mapping.</summary>
         public Exception? Throw { get; set; }
 
+        /// <summary>The value passed to the most recent UpsertIntegerAsync call, or null if none was made.</summary>
         public long? LastInteger { get; private set; }
 
+        /// <summary>Appends the call name to <see cref="Calls"/> and returns a completed task, or a faulted task with <see cref="Throw"/> when it is set.</summary>
         private Task Record(string call)
         {
             Calls.Add(call);
             return Throw is null ? Task.CompletedTask : Task.FromException(Throw);
         }
 
+        /// <summary>Records an UpsertText call.</summary>
         public Task UpsertTextAsync(string name, Guid? projectId, string value) => Record("UpsertText");
 
+        /// <summary>Stores the value in <see cref="LastInteger"/> and records an UpsertInteger call.</summary>
         public Task UpsertIntegerAsync(string name, Guid? projectId, long value)
         {
             LastInteger = value;
             return Record("UpsertInteger");
         }
 
+        /// <summary>Records an UpsertBool call.</summary>
         public Task UpsertBoolAsync(string name, Guid? projectId, bool value) => Record("UpsertBool");
 
+        /// <summary>Records an UpsertJson call.</summary>
         public Task UpsertJsonAsync(string name, Guid? projectId, JsonDocument value) => Record("UpsertJson");
 
+        /// <summary>Records an UpsertCredential call.</summary>
         public Task UpsertCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName) => Record("UpsertCredential");
 
+        /// <summary>Records a Delete call.</summary>
         public Task DeleteAsync(string name, Guid? projectId) => Record("Delete");
 
+        /// <summary>Records a CreateText call.</summary>
         public Task CreateTextAsync(string name, Guid? projectId, string value) => Record("CreateText");
 
+        /// <summary>Records a CreateInteger call.</summary>
         public Task CreateIntegerAsync(string name, Guid? projectId, long value) => Record("CreateInteger");
 
+        /// <summary>Records a CreateBool call.</summary>
         public Task CreateBoolAsync(string name, Guid? projectId, bool value) => Record("CreateBool");
 
+        /// <summary>Records a CreateJson call.</summary>
         public Task CreateJsonAsync(string name, Guid? projectId, JsonDocument value) => Record("CreateJson");
 
+        /// <summary>Records a CreateCredential call.</summary>
         public Task CreateCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName) => Record("CreateCredential");
 
+        /// <summary>Returns an empty list; listing is not exercised by these tests.</summary>
         public Task<IReadOnlyList<AssetSummary>> ListAssetsAsync(Guid? projectId = null) => Task.FromResult<IReadOnlyList<AssetSummary>>(Array.Empty<AssetSummary>());
     }
 
