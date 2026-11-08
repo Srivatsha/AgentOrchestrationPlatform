@@ -9,13 +9,13 @@ import type { DevTokenRequest, DevTokenResponse } from './types';
 
 /**
  * Requests a dev-issued access token for the given identity.
- * @param request The user/tenant/role to stamp into the token.
+ * @param request The user and tenant to stamp into the token (identity only).
  * @returns The signed token and its expiry.
  * @remarks
  * Steps:
  * 1. POST the request body verbatim to `/api/v1/dev-auth/token` (proxied to the real gateway).
  * 2. Return the parsed `{ accessToken, expiresAtUtc }` response, or throw `ApiError` (e.g. 404 if
- *    the dev issuer is disabled in this environment, 400 for an unknown role).
+ *    the dev issuer is disabled in this environment, 400 for a malformed identity).
  */
 export async function issueDevToken(request: DevTokenRequest): Promise<DevTokenResponse> {
   return apiFetch<DevTokenResponse>('/api/v1/dev-auth/token', { method: 'POST', body: request });

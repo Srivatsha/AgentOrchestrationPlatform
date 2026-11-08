@@ -2,8 +2,8 @@
 // The concrete signer behind DevAuthController - see JwtOptions.cs's file header for the full
 // placeholder-pending-a-real-IdP account this class is part of. Issues a real, correctly signed
 // HS256 JWT carrying the "sub" (user id) and "tenant_id" claims AgentPlatform.MultiTenancy's own
-// ClaimBasedTenantResolutionStrategy reads, plus a "role" claim this component's own
-// authorization policies check.
+// ClaimBasedTenantResolutionStrategy reads. It carries identity only: authorization
+// comes from database personas via IPermissionChecker, never from a token claim.
 
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
@@ -34,7 +34,6 @@ public sealed class DevTokenIssuer
     /// <c>AgentPlatform.MultiTenancy.Infrastructure.Resolution.ClaimBasedTenantResolutionStrategy.TenantIdClaimType</c>
     /// reads, so a token issued here resolves correctly through the real, unmodified Multi-Tenancy
     /// library.</param>
-    /// <param name="role">Becomes the token's <c>role</c> claim - one of <see cref="PlatformRoles"/>.</param>
     /// <returns>The encoded JWT string and its expiry, UTC.</returns>
     /// <exception cref="InvalidOperationException">Thrown when <see cref="JwtOptions.SigningKeyBase64"/>
     /// is not configured - this component refuses to sign tokens with an implicit default key.</exception>
@@ -42,11 +41,11 @@ public sealed class DevTokenIssuer
     /// Steps:
     /// 1. Decode the configured symmetric signing key; fail loudly if it is missing rather than
     ///    falling back to a hardcoded default (OWASP A02: no implicit, guessable key material).
-    /// 2. Build the claim set: sub, tenant_id, role.
+    /// 2. Build the claim set: sub, tenant_id (identity only; no role claim).
     /// 3. Sign an HS256 JWT with the configured Issuer/Audience and a short, configured lifetime
     ///    (component-technical-specification.md §3's Security checklist: "short-lived access tokens").
     /// </remarks>
-    public (string Token, DateTime ExpiresAtUtc) IssueToken(Guid userId, Guid tenantId, string role)
+    public (string Token, DateTime ExpiresAtUtc) IssueToken(Guid userId, Guid tenantId)
     {
         if (string.IsNullOrWhiteSpace(_options.SigningKeyBase64))
         {
@@ -61,7 +60,6 @@ public sealed class DevTokenIssuer
         {
             new Claim(JwtRegisteredClaimNames.Sub, userId.ToString()),
             new Claim("tenant_id", tenantId.ToString()),
-            new Claim("role", role),
             new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
         };
 

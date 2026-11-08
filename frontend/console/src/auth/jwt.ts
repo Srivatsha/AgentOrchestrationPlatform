@@ -3,8 +3,8 @@
  * A client-side-only JWT payload decoder. This is NOT a verification step -- the signature is
  * never checked here, because the only thing that matters trust-wise is the server's own
  * validation on every request; this decode exists purely so the UI can read the `tenant_id`/
- * `role`/`sub`/`exp` claims the gateway already put in the token it issued, for display and for
- * route-guard UX. Every write action still re-validates server-side regardless of what this
+ * `sub`/`exp` identity claims the gateway put in the token it issued. A token carries identity only;
+ * what a user may do comes from `GET /api/v1/session/me`, never from a token claim. Every write action still re-validates server-side regardless of what this
  * decode says (see `src/auth/RouteGuard.tsx`'s own header).
  */
 
@@ -12,7 +12,6 @@
 export interface DecodedClaims {
   sub: string;
   tenant_id: string;
-  role: string;
   exp: number;
 }
 

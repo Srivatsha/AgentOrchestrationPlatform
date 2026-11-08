@@ -44,6 +44,8 @@ describe('StudioToolbar', () => {
     onToggleConnectMode: () => {},
     blockingIssueCount: 0,
     onSaveVersion: () => {},
+    canAuthor: true,
+    canStartRun: true,
     publishState: { kind: 'idle' },
     onLoadSample: () => {},
     layoutDirection: 'horizontal',
@@ -128,5 +130,25 @@ describe('StudioToolbar', () => {
     const save = screen.getByTestId('publish-button') as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     expect(save.title).toMatch(/Resolve the conflict/);
+  });
+
+  it('disables Save version without workflows.author and says why, and never calls the save handler', () => {
+    const onSaveVersion = vi.fn();
+    render(<StudioToolbar {...props({ canAuthor: false, onSaveVersion })} />);
+    const save = screen.getByTestId('publish-button') as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(save.title).toContain('workflows.author');
+    fireEvent.click(save);
+    expect(onSaveVersion).not.toHaveBeenCalled();
+  });
+
+  it('disables Test run without runs.start and says why, and never calls the run handler', () => {
+    const onTestRun = vi.fn();
+    render(<StudioToolbar {...props({ canStartRun: false, onTestRun })} />);
+    const run = screen.getByTestId('test-run-button') as HTMLButtonElement;
+    expect(run.disabled).toBe(true);
+    expect(run.title).toContain('runs.start');
+    fireEvent.click(run);
+    expect(onTestRun).not.toHaveBeenCalled();
   });
 });

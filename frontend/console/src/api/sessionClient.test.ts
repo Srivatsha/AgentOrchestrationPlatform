@@ -12,15 +12,15 @@ import { getSessionProfile } from './sessionClient';
 import { ApiError } from './errors';
 
 describe('getSessionProfile (real client, mocked network)', () => {
-  it('maps a real-shaped 200 response into { tenantName, userDisplayName }', async () => {
+  it('maps a real-shaped 200 response into { tenantName, userDisplayName, permissionCodes }', async () => {
     mockServer.use(
       http.get('/api/v1/session/me', () =>
-        HttpResponse.json({ tenantName: 'Acme Corp', userDisplayName: 'Jane Operator' }),
+        HttpResponse.json({ tenantName: 'Acme Corp', userDisplayName: 'Jane Operator', permissionCodes: ['runs.view', 'runs.start'] }),
       ),
     );
 
     const profile = await getSessionProfile();
-    expect(profile).toEqual({ tenantName: 'Acme Corp', userDisplayName: 'Jane Operator' });
+    expect(profile).toEqual({ tenantName: 'Acme Corp', userDisplayName: 'Jane Operator', permissionCodes: ['runs.view', 'runs.start'] });
   });
 
   it('passes through a null userDisplayName as-is (the honest partial-resolution shape SessionController.Me can return)', async () => {
@@ -31,6 +31,12 @@ describe('getSessionProfile (real client, mocked network)', () => {
     const profile = await getSessionProfile();
     expect(profile.tenantName).toBe('Acme Corp');
     expect(profile.userDisplayName).toBeNull();
+  });
+
+  it('fails closed to an empty permission list when the response omits permissionCodes', async () => {
+    mockServer.use(http.get('/api/v1/session/me', () => HttpResponse.json({ tenantName: 'Acme Corp', userDisplayName: null })));
+
+    expect((await getSessionProfile()).permissionCodes).toEqual([]);
   });
 
   it('throws an unauthenticated ApiError on a real 401 response', async () => {

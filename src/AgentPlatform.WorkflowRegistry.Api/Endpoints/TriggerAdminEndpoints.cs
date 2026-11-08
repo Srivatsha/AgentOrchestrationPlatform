@@ -6,9 +6,12 @@
 // TenantResolutionMiddleware: the tenant comes from the validated token's claim, and
 // ITriggerAdminService turns a workflow of another tenant into a plain 404.
 //
+// Reads need workflows.view; create and enable/disable need workflows.author (RequirePermission).
+//
 // The webhook shared secret is generated server-side and returned exactly once, in the create
 // response body; it is never logged here and never retrievable again (only its hash is stored).
 
+using AgentPlatform.WorkflowRegistry.Api.Auth;
 using AgentPlatform.WorkflowRegistry.Api.Contracts;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
 using AgentPlatform.WorkflowRegistry.Application.Models;
@@ -25,9 +28,9 @@ public static class TriggerAdminEndpoints
     /// <returns>The same <paramref name="app"/>, for chaining.</returns>
     public static IEndpointRouteBuilder MapTriggerAdminEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/v1/workflows/{workflowId:guid}/triggers", ListAsync);
-        app.MapPost("/api/v1/workflows/{workflowId:guid}/triggers", CreateAsync);
-        app.MapPut("/api/v1/workflows/{workflowId:guid}/triggers/{triggerId:guid}/enabled", SetEnabledAsync);
+        app.MapGet("/api/v1/workflows/{workflowId:guid}/triggers", ListAsync).RequirePermission(RegistryPermissions.View);
+        app.MapPost("/api/v1/workflows/{workflowId:guid}/triggers", CreateAsync).RequirePermission(RegistryPermissions.Author);
+        app.MapPut("/api/v1/workflows/{workflowId:guid}/triggers/{triggerId:guid}/enabled", SetEnabledAsync).RequirePermission(RegistryPermissions.Author);
         return app;
     }
 

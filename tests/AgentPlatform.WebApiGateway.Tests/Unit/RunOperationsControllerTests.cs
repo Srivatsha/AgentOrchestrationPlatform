@@ -31,7 +31,7 @@ public sealed class RunOperationsControllerTests
         };
         var tenant = new FakeTenantContextAccessor();
         var user = Guid.NewGuid();
-        var controller = new RunsController(new FakeWorkflowRunService(), new StartRunHttpRequestValidator(), reader, new FakeRunTimelineService(), ops, ops)
+        var controller = new RunsController(new FakeWorkflowRunService(), new StartRunHttpRequestValidator(), reader, new FakeRunTimelineService(), ops, ops, new FakeAuthorizationService())
         {
             ControllerContext = ControllerTestHelpers.BuildContext(tenant, new Claim(JwtRegisteredClaimNames.Sub, user.ToString())),
         };

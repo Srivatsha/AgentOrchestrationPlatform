@@ -76,10 +76,9 @@ public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthI
     /// <param name="client">The HTTP client to issue the request through.</param>
     /// <param name="userId">The identity to stamp into the token's <c>sub</c> claim.</param>
     /// <param name="tenantId">The identity to stamp into the token's <c>tenant_id</c> claim.</param>
-    /// <param name="role">The role to stamp into the token's <c>role</c> claim.</param>
-    private async Task<string> IssueTokenAsync(HttpClient client, Guid userId, Guid tenantId, string role)
+    private async Task<string> IssueTokenAsync(HttpClient client, Guid userId, Guid tenantId)
     {
-        var response = await client.PostAsJsonAsync("/api/v1/dev-auth/token", new DevTokenHttpRequest(userId, tenantId, role));
+        var response = await client.PostAsJsonAsync("/api/v1/dev-auth/token", new DevTokenHttpRequest(userId, tenantId));
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<DevTokenHttpResponse>();
         return body!.AccessToken;
@@ -96,12 +95,13 @@ public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthI
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
-    /// <summary>Verifies the real "CanStartRun" authorization policy rejects a Viewer-role token with 403, since only Operator/Admin may start runs.</summary>
+    /// <summary>Verifies the real "CanStartRun" policy rejects a user whose persona is Viewer with 403, since only personas holding runs.start may start runs.</summary>
     [Fact]
-    public async Task StartRun_ViewerRoleToken_Returns403_OperatorRoleRequired()
+    public async Task StartRun_ViewerPersona_Returns403_RunsStartRequired()
     {
+        var (viewerTenantId, viewerUserId) = await TestSupport.CreateTenantWithPersonaAsync("Viewer");
         var client = _factory.CreateClient();
-        var token = await IssueTokenAsync(client, Guid.NewGuid(), Guid.NewGuid(), PlatformRoles.Viewer);
+        var token = await IssueTokenAsync(client, viewerUserId, viewerTenantId);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         client.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString());
 
@@ -114,8 +114,9 @@ public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthI
     [Fact]
     public async Task StartRun_MissingIdempotencyKey_Returns400()
     {
+        var (authorTenantId, authorUserId) = await TestSupport.CreateTenantWithPersonaAsync("Author");
         var client = _factory.CreateClient();
-        var token = await IssueTokenAsync(client, Guid.NewGuid(), Guid.NewGuid(), PlatformRoles.Operator);
+        var token = await IssueTokenAsync(client, authorUserId, authorTenantId);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         var response = await client.PostAsJsonAsync("/api/v1/runs", new StartRunHttpRequest(Guid.NewGuid().ToString(), "{}"));
@@ -185,15 +186,15 @@ public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthI
         return workflowId;
     }
 
-    /// <summary>End-to-end happy path: an Operator-role token starting a real, promoted workflow gets 202, and a retry with the same Idempotency-Key replays the identical response rather than starting a second run.</summary>
+    /// <summary>End-to-end happy path: an Author-persona user starting a real, promoted workflow gets 202, and a retry with the same Idempotency-Key replays the identical response rather than starting a second run.</summary>
     [Fact]
-    public async Task StartRun_OperatorRoleToken_RealPromotedWorkflow_Returns202_AndIdempotentRetryReplaysIt()
+    public async Task StartRun_AuthorPersona_RealPromotedWorkflow_Returns202_AndIdempotentRetryReplaysIt()
     {
-        var (tenantId, authorUserId) = await TestSupport.CreateTestTenantAsync();
+        var (tenantId, authorUserId) = await TestSupport.CreateTenantWithPersonaAsync("Author");
         var workflowId = await SeedAndPromoteWorkflowAsync(tenantId, authorUserId);
 
         var client = _factory.CreateClient();
-        var token = await IssueTokenAsync(client, authorUserId, tenantId, PlatformRoles.Operator);
+        var token = await IssueTokenAsync(client, authorUserId, tenantId);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         var idempotencyKey = Guid.NewGuid().ToString();
         client.DefaultRequestHeaders.Add("Idempotency-Key", idempotencyKey);
@@ -221,10 +222,10 @@ public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthI
     [Fact]
     public async Task StartRun_TwoConcurrentRequests_SameIdempotencyKey_OnlyOneRunIsEverCreated()
     {
-        var (tenantId, authorUserId) = await TestSupport.CreateTestTenantAsync();
+        var (tenantId, authorUserId) = await TestSupport.CreateTenantWithPersonaAsync("Author");
         var workflowId = await SeedAndPromoteWorkflowAsync(tenantId, authorUserId);
 
-        var token = await IssueTokenAsync(_factory.CreateClient(), authorUserId, tenantId, PlatformRoles.Operator);
+        var token = await IssueTokenAsync(_factory.CreateClient(), authorUserId, tenantId);
         var idempotencyKey = Guid.NewGuid().ToString();
         var request = new StartRunHttpRequest(workflowId.ToString(), "{\"x\":1}");
 
@@ -266,9 +267,9 @@ public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthI
     [Fact]
     public async Task StartRun_RetryWithSameIdempotencyKey_ReplaysTheIdenticalResponse()
     {
-        var (tenantId, authorUserId) = await TestSupport.CreateTestTenantAsync();
+        var (tenantId, authorUserId) = await TestSupport.CreateTenantWithPersonaAsync("Author");
         var workflowId = await SeedAndPromoteWorkflowAsync(tenantId, authorUserId);
-        var token = await IssueTokenAsync(_factory.CreateClient(), authorUserId, tenantId, PlatformRoles.Operator);
+        var token = await IssueTokenAsync(_factory.CreateClient(), authorUserId, tenantId);
 
         using var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -293,12 +294,12 @@ public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthI
     [Fact]
     public async Task RunTimeline_OwnerReadsIt_OtherTenantGets404_AnonymousGets401()
     {
-        var (tenantId, authorUserId) = await TestSupport.CreateTestTenantAsync();
+        var (tenantId, authorUserId) = await TestSupport.CreateTenantWithPersonaAsync("Author");
         var workflowId = await SeedAndPromoteWorkflowAsync(tenantId, authorUserId);
-        var (otherTenantId, otherUserId) = await TestSupport.CreateTestTenantAsync();
+        var (otherTenantId, otherUserId) = await TestSupport.CreateTenantWithPersonaAsync("Author");
 
         var client = _factory.CreateClient();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await IssueTokenAsync(client, authorUserId, tenantId, PlatformRoles.Operator));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await IssueTokenAsync(client, authorUserId, tenantId));
         client.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var started = await client.PostAsJsonAsync("/api/v1/runs", new StartRunHttpRequest(workflowId.ToString(), "{}"));
         Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
@@ -313,7 +314,7 @@ public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthI
         Assert.True(timeline.HistoryAvailable);
 
         using var other = _factory.CreateClient();
-        other.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await IssueTokenAsync(other, otherUserId, otherTenantId, PlatformRoles.Operator));
+        other.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await IssueTokenAsync(other, otherUserId, otherTenantId));
         Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync($"/api/v1/runs/{runId}/timeline")).StatusCode);
 
         using var anonymous = _factory.CreateClient();
@@ -356,7 +357,7 @@ public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthI
         var userId = Guid.NewGuid();
         var tenantId = Guid.NewGuid();
 
-        var response = await client.PostAsJsonAsync("/api/v1/dev-auth/token", new DevTokenHttpRequest(userId, tenantId, PlatformRoles.Admin));
+        var response = await client.PostAsJsonAsync("/api/v1/dev-auth/token", new DevTokenHttpRequest(userId, tenantId));
 
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<DevTokenHttpResponse>();

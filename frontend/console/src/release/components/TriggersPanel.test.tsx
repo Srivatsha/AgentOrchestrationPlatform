@@ -9,6 +9,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ITriggersClient, TriggerDto } from '../../studio/api/triggersClient';
 import { TriggersPanel } from './TriggersPanel';
+import { AuthContextTestHarness } from '../../auth/testHarness';
+
+/** Renders the panel for a user holding the given permission codes. */
+function renderPanel(client: ITriggersClient, perms: string[] = ['workflows.author']) {
+  return render(<AuthContextTestHarness session={null} permissions={perms}><TriggersPanel workflowId="wf" client={client} onClose={() => {}} /></AuthContextTestHarness>);
+}
 
 describe('TriggersPanel', () => {
   const cron: TriggerDto = { triggerId: 't-cron', workflowId: 'wf', triggerType: 'Cron', isEnabled: true, cronExpression: '*/5 * * * *', nextFireUtc: new Date(Date.now() + 120_000).toISOString(), lastFiredUtc: null };
@@ -44,14 +50,14 @@ describe('TriggersPanel', () => {
   }
 
   it('lists a schedule with its expression and next fire', async () => {
-    render(<TriggersPanel workflowId="wf" client={fakeTriggers([cron])} onClose={() => {}} />);
+    renderPanel(fakeTriggers([cron]));
     const row = await screen.findByTestId('trigger-t-cron');
     expect(row.textContent).toMatch(/Every 5 minutes/);
     expect(row.textContent).toMatch(/next in 2 min/);
   });
 
   it('shows a new webhook secret once and drops it when dismissed', async () => {
-    render(<TriggersPanel workflowId="wf" client={fakeTriggers()} onClose={() => {}} />);
+    renderPanel(fakeTriggers());
     fireEvent.click(await screen.findByTestId('add-webhook'));
     expect((await screen.findByTestId('webhook-secret-value')).textContent).toBe('ONE-TIME-SECRET');
     expect(screen.getByTestId('webhook-secret-box').textContent).toMatch(/cannot be shown again/);
@@ -66,7 +72,7 @@ describe('TriggersPanel', () => {
 
   it('rejects a malformed cron expression before calling the server', async () => {
     const client = fakeTriggers();
-    render(<TriggersPanel workflowId="wf" client={client} onClose={() => {}} />);
+    renderPanel(client);
     fireEvent.change(await screen.findByTestId('schedule-custom'), { target: { value: 'every day' } });
     fireEvent.click(screen.getByTestId('add-schedule'));
     expect(screen.getByTestId('cron-error').textContent).toMatch(/5 fields/);
@@ -75,7 +81,7 @@ describe('TriggersPanel', () => {
 
   it('adds a preset schedule and toggles it off and on', async () => {
     const client = fakeTriggers();
-    render(<TriggersPanel workflowId="wf" client={client} onClose={() => {}} />);
+    renderPanel(client);
     fireEvent.click(await screen.findByTestId('add-schedule'));
     const toggle = await screen.findByTestId('toggle-t-1');
     expect(toggle.textContent).toMatch(/Enabled/);
@@ -89,8 +95,16 @@ describe('TriggersPanel', () => {
     client.createCron = vi.fn(async () => {
       throw new Error("'61 * * * *' is not a valid 5-field cron expression");
     });
-    render(<TriggersPanel workflowId="wf" client={client} onClose={() => {}} />);
+    renderPanel(client);
     fireEvent.click(await screen.findByTestId('add-schedule'));
     expect((await screen.findByTestId('triggers-error')).textContent).toMatch(/not a valid/);
+  });
+
+  it('is read-only without workflows.author: lists triggers but offers no add or toggle', async () => {
+    renderPanel(fakeTriggers([cron]), ['workflows.view']);
+    await screen.findByTestId('trigger-t-cron');
+    expect(screen.getByTestId('triggers-read-only')).toBeTruthy();
+    expect(screen.queryByTestId('add-webhook')).toBeNull();
+    expect(screen.queryByTestId('add-schedule')).toBeNull();
   });
 });

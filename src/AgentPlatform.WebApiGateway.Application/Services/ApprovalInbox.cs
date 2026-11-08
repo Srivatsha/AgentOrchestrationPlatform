@@ -22,13 +22,16 @@ public sealed class ApprovalInbox : IApprovalInbox
     private readonly IApprovalTaskService _approvals;
     private readonly IApprovalTaskListReader _reader;
     private readonly IRunTraceSource _traceSource;
+    private readonly IRunPayloadRedactor _redactor;
 
     /// <summary>Creates the inbox.</summary>
     /// <param name="approvals">The Approvals service, called as the caller.</param>
     /// <param name="reader">Enrichment over the tables this component joins.</param>
     /// <param name="traceSource">Engine history, for the preceding node's output.</param>
-    public ApprovalInbox(IApprovalTaskService approvals, IApprovalTaskListReader reader, IRunTraceSource traceSource)
+    /// <param name="redactor">Redacts the run input and preceding output before they are shortened (spec section 22, "Redaction").</param>
+    public ApprovalInbox(IApprovalTaskService approvals, IApprovalTaskListReader reader, IRunTraceSource traceSource, IRunPayloadRedactor redactor)
     {
+        _redactor = redactor;
         _approvals = approvals;
         _reader = reader;
         _traceSource = traceSource;
@@ -46,7 +49,8 @@ public sealed class ApprovalInbox : IApprovalInbox
     /// Steps:
     /// 1. Ask the Approvals service for the tasks the caller may see (pending and recently closed);
     ///    a task outside both is "not found", the same answer as another tenant's task.
-    /// 2. Enrich it, then add the run's input and the preceding node's output (shortened for display).
+    /// 2. Enrich it, then add the run's input and the preceding node's output: redacted first, then
+    ///    shortened for display, so shortening can never cut a secret in half and let part of it escape.
     /// </remarks>
     public async Task<ApprovalTaskDetailView> GetAsync(TenantId tenantId, Guid taskId, CancellationToken cancellationToken = default)
     {
@@ -66,9 +70,12 @@ public sealed class ApprovalInbox : IApprovalInbox
         var preceding = RunHistoryParser.FindPreviousOutput(trace.HistoryJson, view.NodeId);
 
         var truncated = false;
-        return new ApprovalTaskDetailView(view, Shorten(input, ref truncated), Shorten(preceding, ref truncated), truncated);
+        return new ApprovalTaskDetailView(view, Shorten(_redactor.Redact(input), ref truncated), Shorten(_redactor.Redact(preceding), ref truncated), truncated);
     }
 
+    /// <summary>Cuts already-redacted text to the display limit and records whether it was cut.</summary>
+    /// <param name="text">The redacted text.</param>
+    /// <param name="truncated">Set to true when the text was cut.</param>
     private static string? Shorten(string? text, ref bool truncated)
     {
         if (text is { Length: > MaxDisplayLength })

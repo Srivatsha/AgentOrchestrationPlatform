@@ -21,13 +21,19 @@ public sealed class RunTimelineService : IRunTimelineService
     private readonly IWorkflowRunReader _runReader;
     private readonly IRunTraceSource _traceSource;
     private readonly IRunApprovalWaitReader _approvalReader;
+    private readonly IRunPayloadRedactor _redactor;
 
-    /// <summary>Creates the service over its three ports.</summary>
-    public RunTimelineService(IWorkflowRunReader runReader, IRunTraceSource traceSource, IRunApprovalWaitReader approvalReader)
+    /// <summary>Creates the service over its ports.</summary>
+    /// <param name="runReader">Reads the run (tenant-checked).</param>
+    /// <param name="traceSource">Engine history.</param>
+    /// <param name="approvalReader">The pending approval, if any.</param>
+    /// <param name="redactor">Redacts node summaries and error messages (spec section 22, "Redaction").</param>
+    public RunTimelineService(IWorkflowRunReader runReader, IRunTraceSource traceSource, IRunApprovalWaitReader approvalReader, IRunPayloadRedactor redactor)
     {
         _runReader = runReader;
         _traceSource = traceSource;
         _approvalReader = approvalReader;
+        _redactor = redactor;
     }
 
     /// <inheritdoc />
@@ -39,6 +45,9 @@ public sealed class RunTimelineService : IRunTimelineService
     ///    Succeeded flag says whether the WORKFLOW succeeded (a workflow that ends on a failed node is
     ///    still a Completed orchestration); a Failed orchestration crashed and carries the engine's text.
     /// 4. If a step is paused on an approval, attach the pending approval row (assignee + SLA).
+    /// 5. Redact the outcome summary and every node's summary and error message before returning
+    ///    (fail closed: a field that cannot be redacted is null). The run's own output and input arrive
+    ///    already redacted from the reader.
     /// </remarks>
     public async Task<RunTimeline> GetTimelineAsync(RunId runId, TenantId tenantId, CancellationToken cancellationToken = default)
     {
@@ -60,18 +69,23 @@ public sealed class RunTimelineService : IRunTimelineService
             run.Status.ToString(),
             terminal,
             outcome,
-            summary,
+            _redactor.Redact(summary),
             finalNode,
             // The persisted times are when the Gateway first OBSERVED each status, which for a short
             // run is the same read for both (a false "took 0 ms"). The engine knows the real ones.
             trace.EngineStartedAt ?? run.StartedAt,
             trace.EngineCompletedAt ?? run.CompletedAt,
-            WithInlineSteps(parsed.Nodes, run.OutputPayloadJson),
+            RedactSteps(WithInlineSteps(parsed.Nodes, run.OutputPayloadJson)),
             approval,
             terminal ? null : parsed.WaitingUntilUtc,
             HistoryAvailable: trace.HistoryJson is not null,
             Details: run.Details);
     }
+
+    /// <summary>Returns the steps with their free-text fields (summary, error message) redacted.</summary>
+    /// <param name="steps">The raw steps.</param>
+    private IReadOnlyList<RunNodeStep> RedactSteps(IReadOnlyList<RunNodeStep> steps) =>
+        steps.Select(n => n with { Summary = _redactor.Redact(n.Summary), ErrorMessage = _redactor.Redact(n.ErrorMessage) }).ToList();
 
     /// <summary>Merges the steps only the run's output reports into the activity steps, in time order. A stable sort keeps same-instant steps in recorded order.</summary>
     private static IReadOnlyList<RunNodeStep> WithInlineSteps(IReadOnlyList<RunNodeStep> activitySteps, string? outputPayloadJson)

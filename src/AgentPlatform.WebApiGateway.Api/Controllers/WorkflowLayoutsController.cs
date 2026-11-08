@@ -1,8 +1,10 @@
 // File: WorkflowLayoutsController.cs
 // HTTP entry point for a workflow's saved Studio canvas layout (hand-dragged node positions).
+// Permissions: reading a layout needs workflows.view, saving one needs workflows.author.
 // Positions are kept out of the versioned graph document on purpose - see
 // 0021_Studio_WorkflowLayoutsSchemaAndTable.sql - so saving a layout never creates a workflow version.
 
+using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Api.Contracts;
 using AgentPlatform.WebApiGateway.Application.Interfaces;
@@ -36,6 +38,7 @@ public sealed class WorkflowLayoutsController : ControllerBase
     /// <param name="ct">Propagates cancellation.</param>
     /// <returns>200 with the layout, or 404 if none was ever saved (the client treats this as "use the auto layout").</returns>
     [HttpGet("{workflowId:guid}")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public async Task<IActionResult> Get(Guid workflowId, CancellationToken ct)
     {
         var layout = await _store.GetAsync(workflowId, ResolveTenantId(), ct).ConfigureAwait(false);
@@ -50,6 +53,7 @@ public sealed class WorkflowLayoutsController : ControllerBase
     /// <param name="ct">Propagates cancellation.</param>
     /// <returns>200 with the stored layout, 400 for a bad body, 404 if the workflow is not visible to this tenant.</returns>
     [HttpPut("{workflowId:guid}")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanAuthorWorkflow)]
     public async Task<IActionResult> Put(Guid workflowId, [FromBody] SaveWorkflowLayoutHttpRequest request, CancellationToken ct)
     {
         try

@@ -175,7 +175,14 @@ public static class WebApiGatewayServiceCollectionExtensions
         services.AddSingleton<RunReconcileThrottle>();
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<IWorkflowRunDispatcher, DurableTaskWorkflowRunDispatcher>();
-        services.AddScoped<IWorkflowRunReader, DtfReconcilingWorkflowRunReader>();
+        // Run data leaves the Gateway only through the redacting reader (spec section 22, "Redaction"):
+        // the shared Observability filter, reached through the Gateway's own adapter, wrapped around the
+        // reconciling reader. Rerun reads stored input from the repository, never through this reader.
+        services.AddScoped<IRunTextRedactionFilter, ObservabilityRunTextRedactionFilterAdapter>();
+        services.AddScoped<IRunPayloadRedactor, RunPayloadRedactor>();
+        services.AddScoped<DtfReconcilingWorkflowRunReader>();
+        services.AddScoped<IWorkflowRunReader>(sp => new RedactingWorkflowRunReader(
+            sp.GetRequiredService<DtfReconcilingWorkflowRunReader>(), sp.GetRequiredService<IRunPayloadRedactor>()));
 
         // Live run view (GET /api/v1/runs/{id}/timeline): DTF history for per-node status, the
         // hitl approval row for "waiting on a person", composed by RunTimelineService.
@@ -229,7 +236,12 @@ public static class WebApiGatewayServiceCollectionExtensions
         // names. Same cross-schema-read-over-the-shared-connection-string shape as
         // EfApprovalTaskListReader/EfPlatformMetricsService immediately above.
         services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.ISessionProfileReader>(
-            _ => new EfSessionProfileReader(connectionString));
+            sp => new EfSessionProfileReader(connectionString, sp.GetRequiredService<AgentPlatform.IdentityAccess.Application.Interfaces.IPersonaDefinitionReader>()));
+
+        // Interim trigger-caller check for run start (see ITriggerCallerVerifier.cs); removed when
+        // build-identity-provider adds allow-listed service clients.
+        services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.ITriggerCallerVerifier>(
+            _ => new EfTriggerCallerVerifier(connectionString));
 
         // Added 2026-10-30 (Workflow Studio AI chat): the real LLM Gateway pipeline, wired into
         // this host for the first time (previously only AgentRunner.Infrastructure called

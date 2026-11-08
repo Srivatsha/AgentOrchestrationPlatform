@@ -1,4 +1,5 @@
 // File: WorkflowStudioChatController.cs
+// Permissions: a chat turn needs workflows.author (it spends LLM budget and can persist a session).
 // Backs Agent Studio's right-pane AI chat (merged into Console 2026-10-30, per the user's own
 // "VS Code layout" spec: left nav, center canvas, right AI chat). Relays a chat turn through the
 // real ILlmGateway pipeline (redaction -> routing -> rate limiting -> provider call -> budget
@@ -18,6 +19,7 @@
 // when SessionId is absent, nothing below this comment's new code path runs, and this action's
 // behavior is byte-for-byte identical to before this feature existed.
 
+using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.LlmGateway.Application.Dtos;
 using AgentPlatform.LlmGateway.Application.Interfaces;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
@@ -171,6 +173,7 @@ public sealed class WorkflowStudioChatController : ControllerBase
     ///    that session misleading. This is a judgment call, not specified further by the brief.
     /// </remarks>
     [HttpPost("chat")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanAuthorWorkflow)]
     public async Task<IActionResult> Chat([FromBody] WorkflowStudioChatHttpRequest request, CancellationToken ct)
     {
         if (request.Messages.Count == 0)

@@ -7,6 +7,7 @@
 // the real Multi-Tenancy library (tenant resolution + isolation), this component's own services,
 // and the three endpoint groups. No business logic belongs here.
 
+using AgentPlatform.IdentityAccess.Infrastructure.DependencyInjection;
 using AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection;
 using AgentPlatform.WorkflowRegistry.Api.Auth;
 using AgentPlatform.WorkflowRegistry.Api.Endpoints;
@@ -60,6 +61,11 @@ var tenancyConnectionString = builder.Configuration.GetConnectionString("Tenancy
 
 builder.Services.AddMultiTenancy(tenancyConnectionString);
 builder.Services.AddWorkflowRegistry(builder.Configuration);
+
+// Database personas are the only authorization authority (spec section 20): every Registry route except
+// the shared-secret webhook asks IPermissionChecker, whose cache is request-scoped.
+builder.Services.AddIdentityAccess(tenancyConnectionString);
+builder.Services.AddRegistryPermissionPolicies();
 
 // --- CORS (Architect decision (4), recorded at build-agent-studio-ui's revision cycle 1):
 // Studio is a browser SPA calling this Api's own save-draft endpoint directly (HttpWorkflowPublishClient
@@ -118,6 +124,10 @@ app.UseWhen(
 app.UseWhen(
     context => !context.Request.Path.StartsWithSegments("/api/v1/triggers"),
     branch => branch.UseTenantResolution());
+
+// Authorization runs after authentication and tenant resolution (the permission handler needs both),
+// and before endpoint execution, so body binding never runs for a refused caller.
+app.UseAuthorization();
 
 app.MapWorkflowDefinitionEndpoints();
 app.MapPromotionEndpoints();

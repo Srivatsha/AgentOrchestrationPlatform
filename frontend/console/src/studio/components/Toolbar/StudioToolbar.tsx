@@ -59,6 +59,10 @@ export interface StudioToolbarProps {
   readonly blockingIssueCount: number;
   /** Saves the current graph as a new draft version. */
   readonly onSaveVersion: () => void;
+  /** Whether the user holds workflows.author; without it Save version is disabled (UX only). */
+  readonly canAuthor: boolean;
+  /** Whether the user holds runs.start; without it Test run is disabled (UX only). */
+  readonly canStartRun: boolean;
   readonly publishState: PublishUiState;
   /** Dev/sample action, shown only inside the More menu. */
   readonly onLoadSample: () => void;
@@ -124,6 +128,8 @@ export function StudioToolbar({
   onToggleConnectMode,
   blockingIssueCount,
   onSaveVersion,
+  canAuthor,
+  canStartRun,
   publishState,
   onLoadSample,
   configDrawerOpen,
@@ -143,8 +149,10 @@ export function StudioToolbar({
   onToggleCollaboration,
   openCommentThreads = 0,
 }: StudioToolbarProps) {
-  const saveDisabled = draftLoading || blockingIssueCount > 0 || publishState.kind === 'publishing' || conflictActive;
-  const saveTitle = draftLoading
+  const saveDisabled = !canAuthor || draftLoading || blockingIssueCount > 0 || publishState.kind === 'publishing' || conflictActive;
+  const saveTitle = !canAuthor
+    ? 'Your personas do not allow saving workflows (workflows.author).'
+    : draftLoading
     ? 'Loading the draft. Save version is available once it has loaded.'
     : conflictActive
     ? 'A newer version exists. Resolve the conflict above first.'
@@ -229,8 +237,8 @@ export function StudioToolbar({
       <button
         type="button"
         onClick={onTestRun}
-        disabled={!hasWorkflow || testRunState.kind === 'starting'}
-        title={hasWorkflow ? 'Choose an input and run the version promoted to Dev (not this draft), then open it in Runs' : 'Open a workflow first'}
+        disabled={!hasWorkflow || !canStartRun || testRunState.kind === 'starting'}
+        title={!canStartRun ? 'Your personas do not allow starting runs (runs.start).' : hasWorkflow ? 'Choose an input and run the version promoted to Dev (not this draft), then open it in Runs' : 'Open a workflow first'}
         className={`${SECONDARY_BUTTON} border-border text-ink disabled:opacity-50`}
         data-testid="test-run-button"
       >

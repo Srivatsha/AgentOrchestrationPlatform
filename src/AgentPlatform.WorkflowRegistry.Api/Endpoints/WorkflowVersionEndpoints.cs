@@ -3,7 +3,8 @@
 // Studio's Versions and Promote panels. All run behind TenantResolutionMiddleware; the store
 // resolves the workflow through the tenant filter before touching any child row, so a workflow or
 // version id from another tenant is indistinguishable from a missing one (404 either way).
-// Registered from MapWorkflowDefinitionEndpoints so Program.cs needs no change.
+// Registered from MapWorkflowDefinitionEndpoints so Program.cs needs no change. Reads need
+// workflows.view and restore needs workflows.author (RequirePermission).
 
 using AgentPlatform.WorkflowRegistry.Api.Auth;
 using AgentPlatform.WorkflowRegistry.Api.Contracts;
@@ -23,12 +24,12 @@ public static class WorkflowVersionEndpoints
     /// <returns>The same builder, for chaining.</returns>
     public static IEndpointRouteBuilder MapWorkflowVersionEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions", ListAsync);
-        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/head", GetHeadAsync);
-        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/{versionId:guid}", GetAsync);
-        app.MapPost("/api/v1/workflows/{workflowId:guid}/versions/{versionId:guid}/restore", RestoreAsync);
-        app.MapGet("/api/v1/workflows/{workflowId:guid}/promotions", GetPromotionOverviewAsync);
-        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/{versionId:guid}/promotion-check", GetPromotionCheckAsync);
+        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions", ListAsync).RequirePermission(RegistryPermissions.View);
+        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/head", GetHeadAsync).RequirePermission(RegistryPermissions.View);
+        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/{versionId:guid}", GetAsync).RequirePermission(RegistryPermissions.View);
+        app.MapPost("/api/v1/workflows/{workflowId:guid}/versions/{versionId:guid}/restore", RestoreAsync).RequirePermission(RegistryPermissions.Author);
+        app.MapGet("/api/v1/workflows/{workflowId:guid}/promotions", GetPromotionOverviewAsync).RequirePermission(RegistryPermissions.View);
+        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/{versionId:guid}/promotion-check", GetPromotionCheckAsync).RequirePermission(RegistryPermissions.View);
         return app;
     }
 

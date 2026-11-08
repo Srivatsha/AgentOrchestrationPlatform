@@ -10,6 +10,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '../../api/errors';
+import { PERMISSIONS, useHasPermission } from '../../auth/permissions';
 import type { ITriggersClient, TriggerDto } from '../../studio/api/triggersClient';
 import { RUN_ENVIRONMENT } from '../../studio/domain/runs/runView';
 import { SCHEDULE_PRESETS, cronShapeError, describeCron, relativeTime, webhookCurl, webhookUrl } from '../../studio/domain/runs/triggerFormat';
@@ -30,6 +31,8 @@ interface RevealedSecret {
 
 /** Manage triggers for the open workflow. */
 export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProps) {
+  // Adding and toggling triggers need workflows.author (UX only; the Registry re-checks every call).
+  const canAuthor = useHasPermission(PERMISSIONS.workflowsAuthor);
   const [triggers, setTriggers] = useState<TriggerDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -166,6 +169,13 @@ export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProp
             </div>
           )}
 
+          {!canAuthor && (
+            <p className="text-xs text-ink-muted" data-testid="triggers-read-only">
+              Read-only: your personas do not allow changing triggers. You can see what is configured.
+            </p>
+          )}
+
+          {canAuthor && (
           <div className="rounded-md border border-line bg-surface p-3">
             <p className="mb-2 text-xs font-medium text-ink">Add a trigger</p>
             <div className="flex flex-wrap items-end gap-3">
@@ -226,6 +236,7 @@ export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProp
             </div>
             <p className="mt-2 text-[11px] text-ink-muted">Schedules fire only while the Workflow Registry Worker is running. They are checked about every 15 seconds.</p>
           </div>
+          )}
 
           {triggers === null && !error ? (
             <p className="text-xs text-ink-muted">Loading triggers…</p>
@@ -242,6 +253,7 @@ export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProp
                     <span className="text-sm text-ink">{t.triggerType === 'Cron' ? describeCron(t.cronExpression) : 'Webhook'}</span>
                     {!t.isEnabled && <span className="text-xs text-ink-muted">(disabled)</span>}
                     <div className="flex-1" />
+                    {canAuthor && (
                     <button
                       type="button"
                       onClick={() => void toggle(t)}
@@ -252,6 +264,7 @@ export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProp
                     >
                       {t.isEnabled ? 'Enabled - click to disable' : 'Disabled - click to enable'}
                     </button>
+                    )}
                   </div>
 
                   {t.triggerType === 'Cron' ? (

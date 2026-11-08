@@ -9,6 +9,7 @@
 
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.ProjectsService.Application.Interfaces;
+using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.ProjectsService.Domain.Exceptions;
 using AgentPlatform.WebApiGateway.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
@@ -116,11 +117,12 @@ public sealed class ProjectsController : ControllerBase
     /// <summary>
     /// Added 2026-10-30 (flat project scoping), per the user's own request: all-time metric
     /// rollups for this project - workflow count, run-status breakdown, asset count, queue-item
-    /// counts - for the Projects page's metrics panel. Read-only, not gated behind
-    /// <c>projects.manage</c>, same "reads are open" precedent as <see cref="ListMembers"/>.
+    /// counts - for the Projects page's metrics panel. Read-only; requires <c>runs.view</c>
+    /// (CanReadRun) since build-permission-enforcement, because the rollups include run counts.
     /// Returns 404 for an unknown or other-tenant project (build-tenant-guards).
     /// </summary>
     [HttpGet("{projectId:guid}/metrics")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanReadRun)]
     public async Task<IActionResult> GetMetrics(Guid projectId)
     {
         // A project id that is missing OR belongs to another tenant resolves to null here, and both

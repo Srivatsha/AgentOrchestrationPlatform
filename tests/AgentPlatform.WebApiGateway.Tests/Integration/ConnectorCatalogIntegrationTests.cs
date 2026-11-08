@@ -33,9 +33,9 @@ public sealed class ConnectorCatalogIntegrationTests : IClassFixture<AuthAndHeal
     }
 
     /// <summary>Requests a dev-only token, identical to <see cref="AuthAndHealthIntegrationTests"/>'s own helper (duplicated rather than shared across test classes, since it is a three-line HTTP call, not shared production logic).</summary>
-    private async Task<string> IssueTokenAsync(HttpClient client, string role)
+    private async Task<string> IssueTokenAsync(HttpClient client, Guid userId, Guid tenantId)
     {
-        var response = await client.PostAsJsonAsync("/api/v1/dev-auth/token", new DevTokenHttpRequest(Guid.NewGuid(), Guid.NewGuid(), role));
+        var response = await client.PostAsJsonAsync("/api/v1/dev-auth/token", new DevTokenHttpRequest(userId, tenantId));
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<DevTokenHttpResponse>();
         return body!.AccessToken;
@@ -53,17 +53,18 @@ public sealed class ConnectorCatalogIntegrationTests : IClassFixture<AuthAndHeal
     }
 
     /// <summary>
-    /// The core proof: a Viewer-role token (the least-privileged role that can read the catalog)
+    /// The core proof: a user holding the Viewer persona (the least-privileged persona that holds workflows.view)
     /// gets back the REAL seeded connectors.ConnectorRegistry/ConnectorCapabilities rows - not a
     /// fake, not an empty list. Asserts on the exact rows build-data-model-migrations' own dev
     /// seed script inserts, including a connector with no capabilities (HttpApi) and one with
     /// several (BrowserAutomation), proving both branches of the capability mapping.
     /// </summary>
     [Fact]
-    public async Task GetCatalog_ViewerRoleToken_ReturnsRealSeededConnectorRows()
+    public async Task GetCatalog_ViewerPersona_ReturnsRealSeededConnectorRows()
     {
+        var (tenantId, userId) = await TestSupport.CreateTenantWithPersonaAsync("Viewer");
         var client = _factory.CreateClient();
-        var token = await IssueTokenAsync(client, PlatformRoles.Viewer);
+        var token = await IssueTokenAsync(client, userId, tenantId);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         var response = await client.GetAsync("/api/v1/connector-catalog");

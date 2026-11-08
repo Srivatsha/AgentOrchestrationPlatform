@@ -1,7 +1,7 @@
 // File: DevAuthController.cs
 // The dev-only token-issuing endpoint - see Auth/JwtOptions.cs's file header for the full
 // placeholder-pending-a-real-IdP account. Deliberately performs NO real credential check: it
-// issues a token for whatever (userId, tenantId, role) the caller asks for. This is safe ONLY
+// issues a token for whatever (userId, tenantId) the caller asks for. This is safe ONLY
 // because it is gated shut outside Development unless an operator explicitly opts in
 // (Auth:EnableDevTokenIssuer=true) - see IsEnabled()'s own doc comment - and because it must be
 // deleted, not merely left disabled, once a real IdP is wired in (JwtOptions.cs's header spells
@@ -58,9 +58,9 @@ public sealed class DevAuthController : ControllerBase
     /// 1. Refuse to serve this endpoint at all (404, indistinguishable from a route that does not
     ///    exist) unless running in Development or explicitly opted into via configuration - a
     ///    real production deployment must never expose an unauthenticated token mint.
-    /// 2. Validate the requested role is one of the closed PlatformRoles set - malformed/unknown
-    ///    roles are rejected as a 400, not silently accepted.
-    /// 3. Issue the token via DevTokenIssuer.
+    /// 2. Reject an empty user or tenant id as a 400.
+    /// 3. Issue an identity-only token via DevTokenIssuer. Any role the caller sends is ignored:
+    ///    the user's authority comes from its database personas on every request.
     /// </remarks>
     [HttpPost("token")]
     public IActionResult IssueToken([FromBody] DevTokenHttpRequest request)
@@ -70,17 +70,12 @@ public sealed class DevAuthController : ControllerBase
             return NotFound();
         }
 
-        if (request.Role is not (PlatformRoles.Operator or PlatformRoles.Viewer or PlatformRoles.Approver or PlatformRoles.Admin))
-        {
-            return Problem(statusCode: StatusCodes.Status400BadRequest, title: $"Unknown role '{request.Role}'.");
-        }
-
         if (request.UserId == Guid.Empty || request.TenantId == Guid.Empty)
         {
             return Problem(statusCode: StatusCodes.Status400BadRequest, title: "UserId and TenantId must not be empty.");
         }
 
-        var (token, expiresAtUtc) = _issuer.IssueToken(request.UserId, request.TenantId, request.Role);
+        var (token, expiresAtUtc) = _issuer.IssueToken(request.UserId, request.TenantId);
         return Ok(new DevTokenHttpResponse(token, expiresAtUtc));
     }
 

@@ -63,9 +63,9 @@ public sealed class SessionIntegrationTests : IClassFixture<SessionIntegrationTe
     }
 
     /// <summary>Requests a dev-only token from <c>POST /api/v1/dev-auth/token</c> and returns its encoded JWT.</summary>
-    private async Task<string> IssueTokenAsync(HttpClient client, Guid userId, Guid tenantId, string role)
+    private async Task<string> IssueTokenAsync(HttpClient client, Guid userId, Guid tenantId)
     {
-        var response = await client.PostAsJsonAsync("/api/v1/dev-auth/token", new DevTokenHttpRequest(userId, tenantId, role));
+        var response = await client.PostAsJsonAsync("/api/v1/dev-auth/token", new DevTokenHttpRequest(userId, tenantId));
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<DevTokenHttpResponse>();
         return body!.AccessToken;
@@ -93,7 +93,7 @@ public sealed class SessionIntegrationTests : IClassFixture<SessionIntegrationTe
     {
         var (tenantId, userId) = await TestSupport.CreateTestTenantAsync();
         var client = _factory.CreateClient();
-        var token = await IssueTokenAsync(client, userId, tenantId, PlatformRoles.Viewer);
+        var token = await IssueTokenAsync(client, userId, tenantId);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         var response = await client.GetAsync("/api/v1/session/me");
@@ -119,13 +119,13 @@ public sealed class SessionIntegrationTests : IClassFixture<SessionIntegrationTe
 
         var client = _factory.CreateClient();
 
-        var tokenA = await IssueTokenAsync(client, userA, tenantA, PlatformRoles.Viewer);
+        var tokenA = await IssueTokenAsync(client, userA, tenantA);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokenA);
         var responseA = await client.GetAsync("/api/v1/session/me");
         responseA.EnsureSuccessStatusCode();
         var bodyA = await responseA.Content.ReadFromJsonAsync<SessionProfileHttpResponse>();
 
-        var tokenB = await IssueTokenAsync(client, userB, tenantB, PlatformRoles.Viewer);
+        var tokenB = await IssueTokenAsync(client, userB, tenantB);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokenB);
         var responseB = await client.GetAsync("/api/v1/session/me");
         responseB.EnsureSuccessStatusCode();
@@ -144,7 +144,7 @@ public sealed class SessionIntegrationTests : IClassFixture<SessionIntegrationTe
         var nonexistentUserId = Guid.NewGuid();
 
         var client = _factory.CreateClient();
-        var token = await IssueTokenAsync(client, nonexistentUserId, tenantId, PlatformRoles.Viewer);
+        var token = await IssueTokenAsync(client, nonexistentUserId, tenantId);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         var response = await client.GetAsync("/api/v1/session/me");

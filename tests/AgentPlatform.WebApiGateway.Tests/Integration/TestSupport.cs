@@ -152,6 +152,69 @@ public static class TestSupport
         return (tenantId, userId);
     }
 
+    /// <summary>
+    /// Makes <paramref name="userId"/> a member of <paramref name="tenantId"/> and assigns it the named
+    /// persona (<c>Viewer</c>, <c>Author</c>, <c>Approver</c>, <c>Admin</c> or <c>Project Owner</c>), through
+    /// real parameterized SQL against tenancy.TenantUsers/TenantUserRoles. Replaces any persona the
+    /// user already holds in that tenant, so a test can model a persona change.
+    /// </summary>
+    /// <param name="tenantId">The tenant the persona applies in.</param>
+    /// <param name="userId">The user to grant it to; the user row must already exist.</param>
+    /// <param name="personaName">The seeded persona name.</param>
+    public static async Task GrantPersonaAsync(Guid tenantId, Guid userId, string personaName)
+    {
+        await using var connection = new SqlConnection(ConnectionString);
+        await connection.OpenAsync().ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = @"
+            IF NOT EXISTS (SELECT 1 FROM tenancy.TenantUsers WHERE TenantId = @TenantId AND UserId = @UserId)
+                INSERT INTO tenancy.TenantUsers (TenantId, UserId) VALUES (@TenantId, @UserId);
+            DELETE FROM tenancy.TenantUserRoles WHERE TenantId = @TenantId AND UserId = @UserId;
+            INSERT INTO tenancy.TenantUserRoles (TenantId, UserId, RoleId)
+            SELECT @TenantId, @UserId, RoleId FROM tenancy.Roles WHERE Name = @Persona;
+            IF @@ROWCOUNT <> 1 THROW 50000, 'Unknown persona.', 1;";
+        command.Parameters.AddWithValue("@TenantId", tenantId);
+        command.Parameters.AddWithValue("@UserId", userId);
+        command.Parameters.AddWithValue("@Persona", personaName);
+        await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>Creates a throwaway tenant plus one user holding <paramref name="personaName"/> in it.</summary>
+    /// <param name="personaName">The seeded persona name.</param>
+    /// <returns>The new tenant and user ids.</returns>
+    public static async Task<(Guid TenantId, Guid UserId)> CreateTenantWithPersonaAsync(string personaName)
+    {
+        var (tenantId, userId) = await CreateTestTenantAsync().ConfigureAwait(false);
+        await GrantPersonaAsync(tenantId, userId, personaName).ConfigureAwait(false);
+        return (tenantId, userId);
+    }
+
+    /// <summary>Creates an additional user in an existing tenant, holding <paramref name="personaName"/>.</summary>
+    /// <param name="tenantId">The existing tenant.</param>
+    /// <param name="personaName">The seeded persona name, or <c>null</c> for a user who holds no persona at all.</param>
+    /// <returns>The new user's id.</returns>
+    public static async Task<Guid> CreateUserWithPersonaAsync(Guid tenantId, string? personaName)
+    {
+        var userId = Guid.NewGuid();
+        await using (var connection = new SqlConnection(ConnectionString))
+        {
+            await connection.OpenAsync().ConfigureAwait(false);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName) VALUES (@UserId, @Email, @Subject, 'WebApiGateway Test User');";
+            command.Parameters.AddWithValue("@UserId", userId);
+            command.Parameters.AddWithValue("@Email", $"{userId:N}@webapigateway.tests.local");
+            command.Parameters.AddWithValue("@Subject", $"webapigateway-test-{userId:N}");
+            await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+        }
+
+        if (personaName is not null)
+        {
+            await GrantPersonaAsync(tenantId, userId, personaName).ConfigureAwait(false);
+        }
+
+        return userId;
+    }
+
     /// <summary>Test-only fallback <see cref="ITenantResolutionStrategy"/> - see this file's own header.</summary>
     public sealed class FixedTenantResolutionStrategy : ITenantResolutionStrategy
     {

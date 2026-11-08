@@ -9,6 +9,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { RunListPage } from './RunListPage';
 import { ClientProvider } from '../clients/ClientProvider';
+import { AuthContextTestHarness } from '../auth/testHarness';
+import type { PermissionState } from '../auth/AuthContext';
 import { ApiError } from '../api/errors';
 import type { IWorkflowRunReadClient } from '../api/IWorkflowRunReadClient';
 import type { IProjectClient } from '../api/IProjectClient';
@@ -31,10 +33,12 @@ interface Setup {
   control?: Partial<IWorkflowRunControlClient>;
   workflows?: Array<{ workflowId: string; name: string }>;
   promoted?: number | null;
+  /** Permission codes held; defaults to runs.view and runs.start. */
+  permissions?: readonly string[] | PermissionState;
 }
 
 /** Renders the list page with faked clients. */
-function renderPage({ listRuns, initialUrl = '/runs', projectId = null, control = {}, workflows = [{ workflowId: 'wf-1', name: 'Claims intake' }], promoted = 3 }: Setup = {}) {
+function renderPage({ listRuns, initialUrl = '/runs', projectId = null, control = {}, workflows = [{ workflowId: 'wf-1', name: 'Claims intake' }], promoted = 3, permissions = ['runs.view', 'runs.start'] }: Setup = {}) {
   const read: IWorkflowRunReadClient = {
     listRuns: listRuns ?? vi.fn(async (): Promise<RunSummaryPage> => ({ items: [makeRun()], nextCursor: null })),
     getRunDetail: vi.fn(),
@@ -58,6 +62,7 @@ function renderPage({ listRuns, initialUrl = '/runs', projectId = null, control 
     ...control,
   };
   render(
+    <AuthContextTestHarness session={null} permissions={permissions}>
     <ClientProvider clients={{ workflowRunReadClient: read, projectClient, workflowDefinitionClient, versionsClient, runControlClient }}>
       <MemoryRouter initialEntries={[initialUrl]}>
         <Routes>
@@ -72,7 +77,8 @@ function renderPage({ listRuns, initialUrl = '/runs', projectId = null, control 
           />
         </Routes>
       </MemoryRouter>
-    </ClientProvider>,
+    </ClientProvider>
+    </AuthContextTestHarness>,
   );
   return { read, runControlClient };
 }
@@ -165,6 +171,23 @@ describe('RunListPage filters and paging', () => {
     expect(listRuns).toHaveBeenLastCalledWith('50', 50, expect.anything());
     expect(screen.getByRole('link', { name: 'First flow' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+  });
+});
+
+describe('RunListPage Start run permission', () => {
+  it.each([
+    ['without runs.start', ['runs.view']],
+    ['while permissions load', { status: 'loading' } as PermissionState],
+    ['after a failed permission lookup', { status: 'failed' } as PermissionState],
+  ])('hides the Start run button %s', async (_name, permissions) => {
+    renderPage({ permissions });
+    await screen.findByRole('link', { name: 'Claims intake' });
+    expect(screen.queryByRole('button', { name: /Start run/ })).toBeNull();
+  });
+
+  it('offers the Start run button with runs.start', async () => {
+    renderPage({ permissions: ['runs.view', 'runs.start'] });
+    expect(await screen.findByRole('button', { name: /Start run/ })).toBeInTheDocument();
   });
 });
 

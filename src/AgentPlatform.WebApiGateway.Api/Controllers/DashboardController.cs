@@ -1,10 +1,10 @@
 // File: DashboardController.cs
 // Added 2026-10-29 (Tier 4.5, build-platform-dashboard). Read-only - see IPlatformMetricsService.cs's
-// own header for why. No authorization check beyond [Authorize] (any authenticated, tenant-resolved
-// caller may view their own tenant's dashboard) - matching the "reads are open" precedent already
-// established for Projects/Queues/Assets listing endpoints.
+// own header for why. Requires runs.view (CanReadRun) since build-permission-enforcement: the cards
+// are run and queue rollups, so a caller who cannot read runs cannot read them here either.
 
 using AgentPlatform.MultiTenancy.Application.Interfaces;
+using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.WebApiGateway.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -30,6 +30,7 @@ public sealed class DashboardController : ControllerBase
     /// <summary>Returns every Dashboard card's data for the ambient tenant in one call.</summary>
     /// <param name="windowDays">How many days back the window covers. Default 7.</param>
     [HttpGet("summary")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanReadRun)]
     public async Task<IActionResult> GetSummary([FromQuery] int windowDays = 7)
     {
         var windowStart = DateTimeOffset.UtcNow.AddDays(-Math.Clamp(windowDays, 1, 90));

@@ -226,7 +226,7 @@ public sealed class RunTimelineTests
         var service = new RunTimelineService(
             new FakeWorkflowRunReader { ResultSummary = Summary(RunStatus.Completed, output) },
             new FakeRunTraceSource { Trace = new RunTrace(RealSample(), null) },
-            new FakeRunApprovalWaitReader());
+            new FakeRunApprovalWaitReader(), new PassThroughRunPayloadRedactor());
 
         var timeline = await service.GetTimelineAsync(RunId.New(), new TenantId(Guid.NewGuid()));
 
@@ -251,7 +251,7 @@ public sealed class RunTimelineTests
         var service = new RunTimelineService(
             new FakeWorkflowRunReader { ResultSummary = Summary(RunStatus.Completed, output) },
             new FakeRunTraceSource { Trace = new RunTrace(history, null) },
-            new FakeRunApprovalWaitReader());
+            new FakeRunApprovalWaitReader(), new PassThroughRunPayloadRedactor());
 
         var timeline = await service.GetTimelineAsync(RunId.New(), new TenantId(Guid.NewGuid()));
 
@@ -269,7 +269,7 @@ public sealed class RunTimelineTests
         var service = new RunTimelineService(
             new FakeWorkflowRunReader { ResultSummary = Summary(RunStatus.Completed) },
             new FakeRunTraceSource { Trace = new RunTrace("[]", null, engineStart, engineEnd) },
-            new FakeRunApprovalWaitReader());
+            new FakeRunApprovalWaitReader(), new PassThroughRunPayloadRedactor());
 
         var timeline = await service.GetTimelineAsync(RunId.New(), new TenantId(Guid.NewGuid()));
 
@@ -284,7 +284,7 @@ public sealed class RunTimelineTests
         var service = new RunTimelineService(
             new FakeWorkflowRunReader { ResultSummary = Summary(RunStatus.Failed) },
             new FakeRunTraceSource { Trace = new RunTrace("[]", "Boom happened\n   at Some.Stack.Frame()") },
-            new FakeRunApprovalWaitReader());
+            new FakeRunApprovalWaitReader(), new PassThroughRunPayloadRedactor());
 
         var timeline = await service.GetTimelineAsync(RunId.New(), new TenantId(Guid.NewGuid()));
 
@@ -304,7 +304,7 @@ public sealed class RunTimelineTests
         var service = new RunTimelineService(
             new FakeWorkflowRunReader { ResultSummary = Summary(RunStatus.Running) },
             new FakeRunTraceSource { Trace = new RunTrace(history, null) },
-            approvals);
+            approvals, new PassThroughRunPayloadRedactor());
 
         var timeline = await service.GetTimelineAsync(RunId.New(), new TenantId(Guid.NewGuid()));
 
@@ -316,7 +316,7 @@ public sealed class RunTimelineTests
         var plain = new RunTimelineService(
             new FakeWorkflowRunReader { ResultSummary = Summary(RunStatus.Running) },
             new FakeRunTraceSource { Trace = new RunTrace(RealSample(), null) },
-            noApproval);
+            noApproval, new PassThroughRunPayloadRedactor());
         await plain.GetTimelineAsync(RunId.New(), new TenantId(Guid.NewGuid()));
         Assert.Equal(0, noApproval.Calls);
     }
@@ -328,7 +328,7 @@ public sealed class RunTimelineTests
         var service = new RunTimelineService(
             new FakeWorkflowRunReader { ResultSummary = Summary(RunStatus.Queued) },
             new FakeRunTraceSource(),
-            new FakeRunApprovalWaitReader());
+            new FakeRunApprovalWaitReader(), new PassThroughRunPayloadRedactor());
 
         var timeline = await service.GetTimelineAsync(RunId.New(), new TenantId(Guid.NewGuid()));
 
@@ -343,7 +343,7 @@ public sealed class RunTimelineTests
         var service = new RunTimelineService(
             new FakeWorkflowRunReader { ThrowNotFound = true },
             new FakeRunTraceSource(),
-            new FakeRunApprovalWaitReader());
+            new FakeRunApprovalWaitReader(), new PassThroughRunPayloadRedactor());
 
         await Assert.ThrowsAsync<Domain.Exceptions.RunNotFoundException>(() => service.GetTimelineAsync(RunId.New(), new TenantId(Guid.NewGuid())));
     }
@@ -377,7 +377,7 @@ public sealed class RunTimelineTests
 
         Assert.Equal(tenantId.ToString(), principal.FindFirst("tenant_id")!.Value);
         Assert.Equal(triggerId.ToString(), principal.FindFirst("sub")!.Value);
-        Assert.Equal("Operator", principal.FindFirst("role")!.Value);
+        Assert.Null(principal.FindFirst("role"));
     }
 
     /// <summary>A token signed with a different key is rejected - the issuer is only as trusted as the shared key.</summary>

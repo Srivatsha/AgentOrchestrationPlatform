@@ -9,8 +9,6 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { ApiError } from '../api/errors';
 
-const ROLES = ['Operator', 'Viewer', 'Approver', 'Admin'] as const;
-
 /** Known-good dev tenant seeded with real `execution.RunHistory` rows, pre-filled as a default. */
 const DEV_TENANT_ID = '11111111-1111-1111-1111-111111111111';
 
@@ -20,7 +18,6 @@ export function LoginPage() {
   const navigate = useNavigate();
   const [userId, setUserId] = useState('22222222-2222-2222-2222-222222222222');
   const [tenantId, setTenantId] = useState(DEV_TENANT_ID);
-  const [role, setRole] = useState<(typeof ROLES)[number]>('Admin');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -32,7 +29,7 @@ export function LoginPage() {
    * Steps:
    * 1. Prevent the default form submission and clear any previous error.
    * 2. Set `isSubmitting` so the submit button disables and shows "Signing in…" for the duration.
-   * 3. Call `signIn` with the entered `userId`/`tenantId`/`role`, awaiting the real dev token issuer.
+   * 3. Call `signIn` with the entered `userId`/`tenantId`, awaiting the real dev token issuer.
    * 4. On success, navigate to `/dashboard`, replacing the login entry so back-navigation doesn't
    *    return the user to the sign-in form.
    * 5. On failure, set a user-facing error message -- the server's own message for an `ApiError`,
@@ -44,7 +41,7 @@ export function LoginPage() {
     setError(null);
     setIsSubmitting(true);
     try {
-      await signIn({ userId, tenantId, role });
+      await signIn({ userId, tenantId });
       navigate('/dashboard', { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Sign-in failed.');
@@ -84,21 +81,9 @@ export function LoginPage() {
           required
         />
 
-        <label className="block text-xs font-medium uppercase tracking-wide text-ink-soft mb-1" htmlFor="role">
-          Role
-        </label>
-        <select
-          id="role"
-          className="w-full rounded-sm border border-border bg-surface px-2 py-1.5 text-sm text-ink mb-4"
-          value={role}
-          onChange={(e) => setRole(e.target.value as (typeof ROLES)[number])}
-        >
-          {ROLES.map((r) => (
-            <option key={r} value={r}>
-              {r}
-            </option>
-          ))}
-        </select>
+        <p className="text-xs text-ink-soft mb-4">
+          What you can do comes from the personas assigned to this user in the database, not from this form.
+        </p>
 
         {error && (
           <p className="text-sm text-danger mb-3" role="alert">

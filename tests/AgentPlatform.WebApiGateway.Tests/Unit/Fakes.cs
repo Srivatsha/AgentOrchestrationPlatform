@@ -415,3 +415,32 @@ public sealed class FakeRunOperations : IWorkflowRunCanceller, IWorkflowRunRerun
         return RerunException is not null ? Task.FromException<RunId>(RerunException) : Task.FromResult(RerunResult);
     }
 }
+
+/// <summary>A redactor that returns its input unchanged, for tests that are not about redaction.</summary>
+public sealed class PassThroughRunPayloadRedactor : IRunPayloadRedactor
+{
+    /// <inheritdoc />
+    public string? Redact(string? payload) => payload;
+}
+
+/// <summary>Fake <see cref="Microsoft.AspNetCore.Authorization.IAuthorizationService"/>: succeeds or fails every resource check as scripted, recording the resource asked about.</summary>
+public sealed class FakeAuthorizationService : Microsoft.AspNetCore.Authorization.IAuthorizationService
+{
+    /// <summary>Whether every check succeeds.</summary>
+    public bool Succeed { get; set; } = true;
+    /// <summary>The resource of the most recent check, for assertions.</summary>
+    public object? LastResource { get; private set; }
+
+    /// <summary>Records the resource and returns the scripted outcome.</summary>
+    public Task<Microsoft.AspNetCore.Authorization.AuthorizationResult> AuthorizeAsync(System.Security.Claims.ClaimsPrincipal user, object? resource, IEnumerable<Microsoft.AspNetCore.Authorization.IAuthorizationRequirement> requirements)
+    {
+        LastResource = resource;
+        return Task.FromResult(Succeed
+            ? Microsoft.AspNetCore.Authorization.AuthorizationResult.Success()
+            : Microsoft.AspNetCore.Authorization.AuthorizationResult.Failed());
+    }
+
+    /// <summary>Policy-name checks are not used by the controller under test.</summary>
+    public Task<Microsoft.AspNetCore.Authorization.AuthorizationResult> AuthorizeAsync(System.Security.Claims.ClaimsPrincipal user, object? resource, string policyName) =>
+        throw new NotSupportedException();
+}

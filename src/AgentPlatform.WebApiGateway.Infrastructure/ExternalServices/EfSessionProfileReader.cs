@@ -18,12 +18,27 @@ using AgentPlatform.WebApiGateway.Application.Models;
 public sealed class EfSessionProfileReader : ISessionProfileReader
 {
     private readonly string _connectionString;
+    private readonly AgentPlatform.IdentityAccess.Application.Interfaces.IPersonaDefinitionReader _personas;
 
     /// <summary>Creates the reader.</summary>
     /// <param name="connectionString">The same connection string this Gateway's own DbContext uses - tenancy.Tenants/tenancy.Users live in the same AgentPlatformDev database.</param>
-    public EfSessionProfileReader(string connectionString)
+    /// <param name="personas">Reads the caller's assigned personas and their permission codes.</param>
+    public EfSessionProfileReader(string connectionString, AgentPlatform.IdentityAccess.Application.Interfaces.IPersonaDefinitionReader personas)
     {
         _connectionString = connectionString;
+        _personas = personas;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the caller's personas for this tenant (explicit tenant and user ids, never client input).
+    /// 2. Union their permission codes, de-duplicate and order them ordinally.
+    /// </remarks>
+    public async Task<IReadOnlyList<string>> GetPermissionCodesAsync(Guid tenantId, Guid userId, CancellationToken ct)
+    {
+        var personas = await _personas.ListPersonasForUserAsync(tenantId, userId).ConfigureAwait(false);
+        return personas.SelectMany(p => p.PermissionCodes).Distinct(StringComparer.Ordinal).OrderBy(c => c, StringComparer.Ordinal).ToList();
     }
 
     /// <inheritdoc />

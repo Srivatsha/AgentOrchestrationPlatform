@@ -22,14 +22,13 @@ import type { ApprovalTask } from '../api/types';
 const SESSION = {
   userId: 'u-1',
   tenantId: 't-1',
-  role: 'Approver' as const,
   expiresAtUtc: new Date('2099-01-01T00:00:00Z'),
 };
 
 /** Renders the inbox at the given URL with the given client. */
-function renderInbox(client: IApprovalClient, entry = '/approvals') {
+function renderInbox(client: IApprovalClient, entry = '/approvals', permissions: readonly string[] = ['approvals.resolve']) {
   return render(
-    <AuthContextTestHarness session={SESSION}>
+    <AuthContextTestHarness session={SESSION} permissions={permissions}>
       <ClientProvider clients={{ approvalClient: client }}>
         <MemoryRouter initialEntries={[entry]}>
           <ApprovalInboxPage />
@@ -236,5 +235,20 @@ describe('ApprovalInboxPage resolved view', () => {
     expect(screen.getByRole('tab', { name: 'Resolved' })).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(screen.getByRole('tab', { name: 'Pending' }));
     expect(await screen.findByRole('button', { name: 'Review approval: Manager sign-off' })).toBeInTheDocument();
+  });
+});
+
+describe('ApprovalInboxPage resolve permission', () => {
+  it('lets a holder of approvals.resolve open a task to review', async () => {
+    renderInbox(fakeWith([makeApprovalTask()]));
+    expect(await screen.findByRole('button', { name: 'Review approval: Manager sign-off' })).toBeEnabled();
+  });
+
+  it('disables Review without approvals.resolve, so no resolve dialog can open', async () => {
+    renderInbox(fakeWith([makeApprovalTask()]), '/approvals', ['runs.view']);
+    const review = await screen.findByRole('button', { name: 'Review approval: Manager sign-off' });
+    expect(review).toBeDisabled();
+    fireEvent.click(review);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

@@ -4,7 +4,8 @@
 // version's GraphDocument - there is no route or field for one - which is this chunk's primary
 // immutability guard at the Api boundary; WorkflowRegistryDbContext.SaveChangesAsync's own guard
 // is the second, independent enforcement point (see that file's header), and the database
-// trigger from build-data-model-migrations is the third.
+// trigger from build-data-model-migrations is the third. Both routes require workflows.promote
+// (RequirePermission); maker-checker is still enforced by the promotion service for a permitted promoter.
 
 using AgentPlatform.WorkflowRegistry.Api.Auth;
 using AgentPlatform.WorkflowRegistry.Api.Contracts;
@@ -28,8 +29,8 @@ public static class PromotionEndpoints
     /// <returns>The same <paramref name="app"/>, for chaining.</returns>
     public static IEndpointRouteBuilder MapPromotionEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/v1/workflows/versions/{versionId:guid}/promote", PromoteAsync);
-        app.MapPost("/api/v1/workflows/{workflowId:guid}/rollback", RollbackAsync);
+        app.MapPost("/api/v1/workflows/versions/{versionId:guid}/promote", PromoteAsync).RequirePermission(RegistryPermissions.Promote);
+        app.MapPost("/api/v1/workflows/{workflowId:guid}/rollback", RollbackAsync).RequirePermission(RegistryPermissions.Promote);
 
         return app;
     }

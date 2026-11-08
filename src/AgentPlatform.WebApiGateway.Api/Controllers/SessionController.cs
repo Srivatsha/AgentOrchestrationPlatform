@@ -41,6 +41,13 @@ public sealed class SessionController : ControllerBase
     /// claim, never from a route/query parameter.
     /// </summary>
     /// <param name="ct">Propagates cancellation.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve the tenant and user from the ambient accessor and the validated sub claim.
+    /// 2. Read the display names for exactly those ids.
+    /// 3. Read the permission codes the caller's database personas grant (UX only; the server
+    ///    re-checks every call).
+    /// </remarks>
     /// <returns>200 with either name set to <c>null</c> if that row could not be resolved (an
     /// honest partial result, not a 404/500 - Console's chrome falls back to the raw id in that
     /// case, see AppShell.tsx).</returns>
@@ -52,7 +59,9 @@ public sealed class SessionController : ControllerBase
 
         var profile = await _profileReader.GetSessionProfileAsync(tenantId, userId, ct).ConfigureAwait(false);
 
-        return Ok(new SessionProfileHttpResponse(profile?.TenantName, profile?.UserDisplayName));
+        var permissionCodes = await _profileReader.GetPermissionCodesAsync(tenantId, userId, ct).ConfigureAwait(false);
+
+        return Ok(new SessionProfileHttpResponse(profile?.TenantName, profile?.UserDisplayName, permissionCodes));
     }
 
     /// <summary>Resolves the calling tenant from the ambient, claims-populated Multi-Tenancy accessor - the same pattern ApprovalsController/WorkflowStudioChatSessionsController already establish.</summary>

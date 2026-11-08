@@ -1,0 +1,218 @@
+// File: ServiceGatedWritePermissionTests.cs
+// HTTP-level proof for the Gateway writes whose permission is checked INSIDE the Tier 4 services
+// (Projects, Queues, Assets, Personas) rather than by a controller policy. Real host, real JWT, real
+// services over the real tables: for each write, a Viewer and a member with no persona get 403 and
+// nothing is persisted, while an allowed persona (Admin or Project Owner, whichever the code is seeded
+// for) succeeds and the row changes. Reads on these controllers stay open to any tenant member, which
+// is recorded in the route-enumeration guard's allow-list rather than here.
+//
+// Seeded grants this relies on: projects.manage -> Admin, Project Owner; queues.manage and
+// assets.manage -> Admin, Project Owner, Author; personas.manage -> Admin only.
+
+using System.Net;
+using System.Net.Http.Json;
+using Xunit;
+
+namespace AgentPlatform.WebApiGateway.Tests.Integration;
+
+/// <summary>Persona matrix for the service-gated Gateway writes - see this file's own header.</summary>
+public sealed class ServiceGatedWritePermissionTests : IClassFixture<AuthAndHealthIntegrationTests.GatewayFactory>, IAsyncLifetime
+{
+    private static readonly string[] Refused = { "Viewer", PersonaTenant.None };
+
+    /// <summary>
+    /// The service-gated routes this class covers, as "METHOD route" with every parameter shown as {}.
+    /// The route-enumeration guard requires its service-gated allow-list entries to equal this set exactly.
+    /// </summary>
+    public static readonly string[] CoveredRoutes =
+    {
+        "POST api/v1/projects",
+        "PUT api/v1/projects/{}",
+        "POST api/v1/projects/{}/archive",
+        "POST api/v1/projects/{}/members",
+        "DELETE api/v1/projects/{}/members/{}",
+        "POST api/v1/queues",
+        "POST api/v1/queues/{}/items",
+        "PUT api/v1/assets",
+        "DELETE api/v1/assets/{}",
+        "POST api/v1/personas/assign",
+        "POST api/v1/personas/revoke",
+    };
+
+    private readonly AuthAndHealthIntegrationTests.GatewayFactory _factory;
+    private PersonaTenant _tenant = null!;
+
+    /// <summary>Creates the class over the shared real host.</summary>
+    /// <param name="factory">The real, running Gateway host.</param>
+    public ServiceGatedWritePermissionTests(AuthAndHealthIntegrationTests.GatewayFactory factory)
+    {
+        _factory = factory;
+    }
+
+    /// <summary>Seeds one tenant with a user per persona.</summary>
+    public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateAsync();
+
+    /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    /// <summary>The seeded role id of a persona.</summary>
+    private static async Task<Guid> RoleIdAsync(string persona)
+    {
+        await using var connection = new Microsoft.Data.SqlClient.SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT RoleId FROM tenancy.Roles WHERE Name = @N";
+        command.Parameters.AddWithValue("@N", persona);
+        return (Guid)(await command.ExecuteScalarAsync())!;
+    }
+
+    /// <summary>Projects: create, rename, archive, add member and remove member need projects.manage (Admin, Project Owner).</summary>
+    [Fact]
+    public async Task Projects_Writes_RefusedPersonasGet403AndNothingChanges_AllowedPersonasSucceed()
+    {
+        var viewerRole = await RoleIdAsync("Viewer");
+        var projectCount = "SELECT COUNT(*) FROM projects.Projects WHERE TenantId = @T";
+        var target = _tenant.Users["Author"];
+
+        foreach (var persona in Refused)
+        {
+            using var client = await _tenant.ClientAsync(_factory, persona);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/api/v1/projects", new { name = $"p-{persona}", description = "d" })).StatusCode);
+        }
+
+        Assert.Equal(0, await PersonaTenant.ScalarAsync(projectCount, ("@T", _tenant.TenantId)));
+
+        using var admin = await _tenant.ClientAsync(_factory, "Admin");
+        var created = await admin.PostAsJsonAsync("/api/v1/projects", new { name = "original", description = "d" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var projectId = (await created.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("projectId").GetGuid();
+        Assert.Equal(1, await PersonaTenant.ScalarAsync(projectCount, ("@T", _tenant.TenantId)));
+        var statusBefore = await PersonaTenant.ScalarAsync("SELECT StatusId FROM projects.Projects WHERE ProjectId = @P", ("@P", projectId));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsJsonAsync($"/api/v1/projects/{projectId}/members", new { userId = target, personaRoleId = viewerRole })).StatusCode);
+        var members = "SELECT COUNT(*) FROM projects.ProjectMembers WHERE ProjectId = @P";
+        Assert.Equal(1, await PersonaTenant.ScalarAsync(members, ("@P", projectId)));
+
+        foreach (var persona in Refused)
+        {
+            using var client = await _tenant.ClientAsync(_factory, persona);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PutAsJsonAsync($"/api/v1/projects/{projectId}", new { name = "renamed", description = "x" })).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync($"/api/v1/projects/{projectId}/archive", null)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync($"/api/v1/projects/{projectId}/members", new { userId = _tenant.Users["Approver"], personaRoleId = viewerRole })).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.DeleteAsync($"/api/v1/projects/{projectId}/members/{target}")).StatusCode);
+        }
+
+        Assert.Equal(1, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM projects.Projects WHERE ProjectId = @P AND Name = 'original'", ("@P", projectId)));
+        Assert.Equal(statusBefore, await PersonaTenant.ScalarAsync("SELECT StatusId FROM projects.Projects WHERE ProjectId = @P", ("@P", projectId)));
+        Assert.Equal(1, await PersonaTenant.ScalarAsync(members, ("@P", projectId)));
+
+        using var owner = await _tenant.ClientAsync(_factory, "Project Owner");
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.PutAsJsonAsync($"/api/v1/projects/{projectId}", new { name = "renamed", description = "x" })).StatusCode);
+        Assert.Equal(1, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM projects.Projects WHERE ProjectId = @P AND Name = 'renamed'", ("@P", projectId)));
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.DeleteAsync($"/api/v1/projects/{projectId}/members/{target}")).StatusCode);
+        Assert.Equal(0, await PersonaTenant.ScalarAsync(members, ("@P", projectId)));
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.PostAsync($"/api/v1/projects/{projectId}/archive", null)).StatusCode);
+        Assert.NotEqual(statusBefore, await PersonaTenant.ScalarAsync("SELECT StatusId FROM projects.Projects WHERE ProjectId = @P", ("@P", projectId)));
+    }
+
+    /// <summary>Queues: create and add-item need queues.manage; a Viewer and a persona-less member are refused and nothing is stored.</summary>
+    [Fact]
+    public async Task Queues_Writes_RefusedPersonasGet403AndNothingChanges_AllowedPersonasSucceed()
+    {
+        var queueCount = "SELECT COUNT(*) FROM queues.WorkQueues WHERE TenantId = @T";
+
+        foreach (var persona in Refused)
+        {
+            using var client = await _tenant.ClientAsync(_factory, persona);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/api/v1/queues", new { name = $"q-{persona}", maxRetries = 1, projectId = (Guid?)null })).StatusCode);
+        }
+
+        Assert.Equal(0, await PersonaTenant.ScalarAsync(queueCount, ("@T", _tenant.TenantId)));
+
+        using var owner = await _tenant.ClientAsync(_factory, "Project Owner");
+        var created = await owner.PostAsJsonAsync("/api/v1/queues", new { name = "orders", maxRetries = 1, projectId = (Guid?)null });
+        Assert.True(created.IsSuccessStatusCode, $"create queue returned {created.StatusCode}");
+        Assert.Equal(1, await PersonaTenant.ScalarAsync(queueCount, ("@T", _tenant.TenantId)));
+        var queueId = await PersonaTenant.ScalarGuidAsync("SELECT QueueId FROM queues.WorkQueues WHERE TenantId = @T", ("@T", _tenant.TenantId));
+
+        var item = new { specificContentJson = "{\"a\":1}", reference = (string?)null, priority = 1, dueDate = (DateTime?)null };
+        foreach (var persona in Refused)
+        {
+            using var client = await _tenant.ClientAsync(_factory, persona);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync($"/api/v1/queues/{queueId}/items", item)).StatusCode);
+        }
+
+        var items = "SELECT COUNT(*) FROM queues.QueueItems WHERE QueueId = @Q";
+        Assert.Equal(0, await PersonaTenant.ScalarAsync(items, ("@Q", queueId)));
+
+        using var admin = await _tenant.ClientAsync(_factory, "Admin");
+        var added = await admin.PostAsJsonAsync($"/api/v1/queues/{queueId}/items", item);
+        Assert.True(added.IsSuccessStatusCode, $"add item returned {added.StatusCode}");
+        Assert.Equal(1, await PersonaTenant.ScalarAsync(items, ("@Q", queueId)));
+    }
+
+    /// <summary>Assets: upsert and delete need assets.manage; a Viewer and a persona-less member are refused and the asset is untouched.</summary>
+    [Fact]
+    public async Task Assets_Writes_RefusedPersonasGet403AndNothingChanges_AllowedPersonasSucceed()
+    {
+        var assetCount = "SELECT COUNT(*) FROM assets.Assets WHERE TenantId = @T AND Name = 'greeting'";
+        var upsert = new { name = "greeting", projectId = (Guid?)null, assetTypeName = "Text", textValue = "hello" };
+
+        foreach (var persona in Refused)
+        {
+            using var client = await _tenant.ClientAsync(_factory, persona);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PutAsJsonAsync("/api/v1/assets", upsert)).StatusCode);
+        }
+
+        Assert.Equal(0, await PersonaTenant.ScalarAsync(assetCount, ("@T", _tenant.TenantId)));
+
+        using var owner = await _tenant.ClientAsync(_factory, "Project Owner");
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.PutAsJsonAsync("/api/v1/assets", upsert)).StatusCode);
+        Assert.Equal(1, await PersonaTenant.ScalarAsync(assetCount, ("@T", _tenant.TenantId)));
+
+        foreach (var persona in Refused)
+        {
+            using var client = await _tenant.ClientAsync(_factory, persona);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.DeleteAsync("/api/v1/assets/greeting")).StatusCode);
+        }
+
+        Assert.Equal(1, await PersonaTenant.ScalarAsync(assetCount, ("@T", _tenant.TenantId)));
+
+        using var admin = await _tenant.ClientAsync(_factory, "Admin");
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync("/api/v1/assets/greeting")).StatusCode);
+        Assert.Equal(0, await PersonaTenant.ScalarAsync(assetCount, ("@T", _tenant.TenantId)));
+    }
+
+    /// <summary>Personas: assign and revoke need personas.manage, which only Admin holds (a Project Owner is refused too).</summary>
+    [Fact]
+    public async Task Personas_Writes_RefusedPersonasGet403AndNothingChanges_OnlyAdminSucceeds()
+    {
+        var approverRole = await RoleIdAsync("Approver");
+        var member = _tenant.Users["Author"];
+        var grants = $"SELECT COUNT(*) FROM tenancy.TenantUserRoles WHERE TenantId = @T AND UserId = @U AND RoleId = '{approverRole}'";
+        var body = new { userId = member, personaRoleId = approverRole };
+
+        foreach (var persona in new[] { "Viewer", PersonaTenant.None, "Project Owner" })
+        {
+            using var client = await _tenant.ClientAsync(_factory, persona);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/api/v1/personas/assign", body)).StatusCode);
+        }
+
+        Assert.Equal(0, await PersonaTenant.ScalarAsync(grants, ("@T", _tenant.TenantId), ("@U", member)));
+
+        using var admin = await _tenant.ClientAsync(_factory, "Admin");
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsJsonAsync("/api/v1/personas/assign", body)).StatusCode);
+        Assert.Equal(1, await PersonaTenant.ScalarAsync(grants, ("@T", _tenant.TenantId), ("@U", member)));
+
+        foreach (var persona in new[] { "Viewer", PersonaTenant.None, "Project Owner" })
+        {
+            using var client = await _tenant.ClientAsync(_factory, persona);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/api/v1/personas/revoke", body)).StatusCode);
+        }
+
+        Assert.Equal(1, await PersonaTenant.ScalarAsync(grants, ("@T", _tenant.TenantId), ("@U", member)));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsJsonAsync("/api/v1/personas/revoke", body)).StatusCode);
+        Assert.Equal(0, await PersonaTenant.ScalarAsync(grants, ("@T", _tenant.TenantId), ("@U", member)));
+    }
+}

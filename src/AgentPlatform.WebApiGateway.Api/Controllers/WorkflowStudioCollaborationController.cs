@@ -3,7 +3,12 @@
 // and the tenant member directory. Tenant comes from the ambient claims-populated accessor and the user
 // from the validated "sub" claim - never from a request body. Existence-hiding: a workflow or comment in
 // another tenant is a plain 404; a same-tenant non-author editing/deleting is 403.
+//
+// Permissions (build-permission-enforcement): every route needs workflows.view, comment writes included.
+// Decision: reviewers (Approver, Viewer) may comment, so commenting is gated by workflows.view and not
+// workflows.author; editing, deleting and resolving a comment keep their own author/owner rules in the store.
 
+using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Domain.Exceptions;
@@ -55,6 +60,7 @@ public sealed class WorkflowStudioCollaborationController : ControllerBase
     /// <param name="workflowId">The workflow.</param>
     /// <param name="ct">Propagates cancellation.</param>
     [HttpGet("workflows/{workflowId:guid}/comments")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public Task<IActionResult> ListComments(Guid workflowId, CancellationToken ct) =>
         Run(async () => Ok(await _comments.ListAsync(workflowId, Tenant(), ct).ConfigureAwait(false)));
 
@@ -63,6 +69,7 @@ public sealed class WorkflowStudioCollaborationController : ControllerBase
     /// <param name="request">The comment.</param>
     /// <param name="ct">Propagates cancellation.</param>
     [HttpPost("workflows/{workflowId:guid}/comments")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public Task<IActionResult> AddComment(Guid workflowId, [FromBody] AddWorkflowCommentHttpRequest request, CancellationToken ct) =>
         Run(async () => Ok(await _comments.AddAsync(workflowId, Tenant(), User_(), request.NodeId, request.ParentCommentId, request.Body ?? "", ct).ConfigureAwait(false)));
 
@@ -71,6 +78,7 @@ public sealed class WorkflowStudioCollaborationController : ControllerBase
     /// <param name="request">New text.</param>
     /// <param name="ct">Propagates cancellation.</param>
     [HttpPut("comments/{commentId:guid}")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public Task<IActionResult> EditComment(Guid commentId, [FromBody] EditWorkflowCommentHttpRequest request, CancellationToken ct) =>
         Run(async () => Ok(await _comments.EditAsync(commentId, Tenant(), User_(), request.Body ?? "", ct).ConfigureAwait(false)));
 
@@ -78,6 +86,7 @@ public sealed class WorkflowStudioCollaborationController : ControllerBase
     /// <param name="commentId">The comment.</param>
     /// <param name="ct">Propagates cancellation.</param>
     [HttpDelete("comments/{commentId:guid}")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public Task<IActionResult> DeleteComment(Guid commentId, CancellationToken ct) =>
         Run(async () =>
         {
@@ -90,6 +99,7 @@ public sealed class WorkflowStudioCollaborationController : ControllerBase
     /// <param name="request">Desired state.</param>
     /// <param name="ct">Propagates cancellation.</param>
     [HttpPut("comments/{commentId:guid}/resolution")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public Task<IActionResult> Resolve(Guid commentId, [FromBody] ResolveWorkflowCommentHttpRequest request, CancellationToken ct) =>
         Run(async () => Ok(await _comments.SetResolvedAsync(commentId, Tenant(), User_(), request.Resolved, ct).ConfigureAwait(false)));
 
@@ -97,12 +107,14 @@ public sealed class WorkflowStudioCollaborationController : ControllerBase
     /// <param name="workflowId">The workflow.</param>
     /// <param name="ct">Propagates cancellation.</param>
     [HttpGet("workflows/{workflowId:guid}/audit")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public Task<IActionResult> Audit(Guid workflowId, CancellationToken ct) =>
         Run(async () => Ok(await _audit.ListAsync(workflowId, Tenant(), ct).ConfigureAwait(false)));
 
     /// <summary>Members of the caller's tenant (id + display name only).</summary>
     /// <param name="ct">Propagates cancellation.</param>
     [HttpGet("directory/members")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public Task<IActionResult> Members(CancellationToken ct) =>
         Run(async () => Ok(await _directory.ListMembersAsync(Tenant(), ct).ConfigureAwait(false)));
 

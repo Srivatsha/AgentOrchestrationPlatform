@@ -1,39 +1,45 @@
 /**
  * File: navVisibility.test.ts
- * Proves the nav hides Approvals from roles that cannot use them (UX only) and matches the server's
- * CanResolveApproval policy (Approver or Admin), against the real NAV_GROUPS definition.
+ * Proves the nav shows each gated link only to a user holding its permission code (UX only), against
+ * the real NAV_GROUPS definition, and that no codes (loading or failed) hides every gated link.
  */
 import { describe, expect, it } from 'vitest';
 import { NAV_GROUPS } from './navConfig';
 import { visibleNavGroups } from './navVisibility';
-import { canUseApprovals } from '../auth/approvalAccess';
 
-/** Flattens the visible labels for one role. */
-function labelsFor(role: Parameters<typeof visibleNavGroups>[1]): string[] {
-  return visibleNavGroups(NAV_GROUPS, role).flatMap((g) => g.items.map((i) => i.label));
+const OPEN_READS = ['Queues', 'Projects', 'Assets', 'Personas'];
+
+/**
+ * Flattens the visible labels for one set of codes.
+ * @param codes The permission codes held, or undefined while unknown.
+ */
+function labelsFor(codes: readonly string[] | undefined): string[] {
+  return visibleNavGroups(NAV_GROUPS, codes).flatMap((g) => g.items.map((i) => i.label));
 }
 
 describe('visibleNavGroups', () => {
-  it.each(['Operator', 'Viewer'] as const)('hides Approvals from %s but keeps the rest', (role) => {
-    const labels = labelsFor(role);
-    expect(labels).not.toContain('Approvals');
-    expect(labels).toEqual(expect.arrayContaining(['Dashboard', 'Runs', 'Queues']));
+  it('shows Approvals only with approvals.resolve', () => {
+    expect(labelsFor(['runs.view', 'workflows.view'])).not.toContain('Approvals');
+    expect(labelsFor(['approvals.resolve'])).toContain('Approvals');
   });
 
-  it.each(['Approver', 'Admin'] as const)('shows Approvals to %s', (role) => {
-    expect(labelsFor(role)).toContain('Approvals');
+  it('shows Dashboard and Runs for runs.view, Studio and Environments for workflows.view', () => {
+    expect(labelsFor(['runs.view'])).toEqual(expect.arrayContaining(['Dashboard', 'Runs']));
+    expect(labelsFor(['runs.view'])).not.toContain('Workflow Studio');
+    expect(labelsFor(['workflows.view'])).toEqual(expect.arrayContaining(['Workflow Studio', 'Environments']));
+    expect(labelsFor(['workflows.view'])).not.toContain('Dashboard');
   });
 
-  it('hides role-restricted links when there is no session', () => {
-    expect(labelsFor(undefined)).not.toContain('Approvals');
+  it('keeps the open-read links for a user with no codes and hides every gated one', () => {
+    expect(labelsFor([])).toEqual(OPEN_READS);
+  });
+
+  it('hides gated links while codes are unknown (loading or failed)', () => {
+    expect(labelsFor(undefined)).toEqual(OPEN_READS);
   });
 
   it('drops a group left with no visible link', () => {
-    const groups = [{ key: 'x', label: 'X', items: [{ to: '/a', label: 'A', icon: () => null, roles: ['Admin'] as const }] }];
-    expect(visibleNavGroups(groups, 'Viewer')).toEqual([]);
-  });
-
-  it('uses the same roles as the server policy for approval controls', () => {
-    expect((['Operator', 'Viewer', 'Approver', 'Admin'] as const).map((r) => canUseApprovals(r))).toEqual([false, false, true, true]);
+    const groups = [{ key: 'x', label: 'X', items: [{ to: '/a', label: 'A', icon: () => null, permission: 'a.b' }] }];
+    expect(visibleNavGroups(groups, ['c.d'])).toEqual([]);
   });
 });

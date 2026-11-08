@@ -9,9 +9,8 @@
  * that needs to be shared or read back by anything else, per this app's own browser-storage
  * discipline (tokens stay in-memory; this is purely "which way did I leave the sidebar").
  */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
-import { getSessionProfile } from '../api/sessionClient';
 import { useAuth } from '../auth/AuthContext';
 import { useTenantId } from '../auth/TenantContext';
 import { ProjectDropdown } from './ProjectDropdown';
@@ -74,46 +73,14 @@ function NavGroup({ label, collapsed, children }: { label: string; collapsed: bo
 
 /** Renders the authenticated shell around whatever route is active (`<Outlet />`). */
 export function AppShell() {
-  const { session, signOut } = useAuth();
+  const { session, permissions, names, signOut } = useAuth();
   const tenantId = useTenantId();
   const [collapsed, setCollapsed] = useState(readPersistedCollapsed);
   // Human-readable names for the GUIDs this shell's chrome displays (sidebar user label, header
-  // tenant badge) -- see sessionClient.ts's own header for the real UX bug this fixes. Fetched
-  // once per signed-in user (keyed on session.userId below), never on every render: a plain
-  // `null` means "not resolved yet or the lookup failed," in which case the raw id is still shown
-  // rather than a blank/broken chrome (GET /api/v1/session/me's own doc comment on why either
-  // name may legitimately come back null).
-  const [tenantName, setTenantName] = useState<string | null>(null);
-  const [userDisplayName, setUserDisplayName] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!session) {
-      setTenantName(null);
-      setUserDisplayName(null);
-      return;
-    }
-
-    let cancelled = false;
-    getSessionProfile()
-      .then((profile) => {
-        if (!cancelled) {
-          setTenantName(profile.tenantName);
-          setUserDisplayName(profile.userDisplayName);
-        }
-      })
-      .catch(() => {
-        // Honest fallback, not a crash -- the raw id each caller already renders below stays
-        // exactly as it was before this lookup existed.
-        if (!cancelled) {
-          setTenantName(null);
-          setUserDisplayName(null);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [session?.userId]);
+  // tenant badge). A plain `null` means "not resolved yet or the lookup failed," in which case the
+  // raw id is still shown rather than a blank/broken chrome.
+  // The names come from the auth context's single `session/me` call (nulls while loading or after a failure).
+  const { tenantName, userDisplayName } = names;
 
   /**
    * Flips the sidebar between collapsed and expanded and remembers the choice.
@@ -174,7 +141,7 @@ export function AppShell() {
 
           <nav aria-label="Primary" className="flex flex-1 min-h-0 flex-col gap-1 overflow-y-auto px-2 py-2">
             {/* The groups come from navConfig.tsx: one definition, so a new group is a data change. */}
-            {visibleNavGroups(NAV_GROUPS, session?.role).map((group) => (
+            {visibleNavGroups(NAV_GROUPS, permissions.status === 'ready' ? permissions.codes : undefined).map((group) => (
               <NavGroup key={group.key} label={group.label} collapsed={collapsed}>
                 {group.items.map((item) => (
                   <NavItem key={item.to} to={item.to} label={item.label} icon={item.icon(18)} collapsed={collapsed} />
@@ -210,7 +177,11 @@ export function AppShell() {
                   <div className="truncate text-sm font-medium text-ink" title={session.userId}>
                     {userDisplayName ?? session.userId}
                   </div>
-                  <div className="truncate text-xs text-ink-muted">{session.role}</div>
+                  {permissions.status === 'failed' && (
+                    <div className="truncate text-xs text-danger" role="alert" title="GET /api/v1/session/me failed, so actions are hidden. Reload or sign in again.">
+                      Permissions unavailable
+                    </div>
+                  )}
                 </div>
               )}
               <button
