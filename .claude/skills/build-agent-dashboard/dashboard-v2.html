@@ -138,13 +138,13 @@
 
 <script type="application/json" id="dashboard-data">{
   "meta": {
-    "snapshotAt": "2026-11-08T20:24:39.361Z",
-    "rosterLastUpdated": "2026-11-08T03:49:22.031Z",
+    "snapshotAt": "2026-11-08T21:49:44.532Z",
+    "rosterLastUpdated": "2026-11-08T21:22:07.001Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
       ".claude/skills/master-build-orchestrator/SKILL.md",
-      "all 56 chunk .claude/skills/build-*/SKILL.md files"
+      "all 58 chunk .claude/skills/build-*/SKILL.md files"
     ]
   },
   "agentTypes": [
@@ -191,19 +191,27 @@
   ],
   "roster": [
     {
+      "name": "Ghost Rider",
+      "type": "security-agent",
+      "chunk": "build-agent-catalog",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-08T20:55:41.241Z"
+    },
+    {
       "name": "Kitty Pryde",
       "type": "architect",
       "chunk": "build-agent-catalog",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-08T04:43:04.475Z"
     },
     {
       "name": "Shang-Chi",
       "type": "middleware-api-agent",
       "chunk": "build-agent-catalog",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-08T04:43:04.475Z"
     },
     {
@@ -933,6 +941,22 @@
       "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-11-08T04:24:54.749Z"
+    },
+    {
+      "name": "Sentry",
+      "type": "architect",
+      "chunk": "build-console-design-system",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-08T20:35:09.892Z"
+    },
+    {
+      "name": "Moon Girl",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-console-design-system",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-08T20:35:09.892Z"
     }
   ],
   "chunks": [
@@ -2115,7 +2139,7 @@
       "id": "build-console-module-tests",
       "tier": "8",
       "description": "Tier 8 — adds the tests and documentation the Console modules brief requires, then requests the chunk's re-review.",
-      "dependsOn": "`build-console-module-fixes`, `build-queue-operations`, `build-project-scoping`, `build-console-design-system`",
+      "dependsOn": "`build-console-module-fixes`, `build-queue-operations`, `build-project-scoping`, `build-console-design-system`, `build-console-permission-gating`",
       "blocks": "approval of `build-console-orchestrator-modules`",
       "precondition": null,
       "preStart": "Not started",
@@ -2182,11 +2206,11 @@
       "dependsOn": "`build-console-module-fixes`, `build-release-console`, `build-studio-run-polish`, `build-queue-operations`, `build-platform-dashboard` (revision)",
       "blocks": "`build-console-module-tests`, which should test the final markup",
       "precondition": null,
-      "preStart": "Not started",
-      "postCompletion": "Not started",
-      "revisionCycles": 0,
-      "notes": "Added 2026-11-07 (owner request): one global Console look. Shared button, toolbar, tab and page-header styles in a few files; danger style for delete, cancel, archive and reject; application header and footer; a dev style-guide page. Touches every Console page, so it runs after queue operations and the dashboard revision, with no other Console chunk in flight. Blocks build-console-module-tests.",
-      "assignedAgent": null,
+      "preStart": "Approved",
+      "postCompletion": "Approved",
+      "revisionCycles": 1,
+      "notes": "Added 2026-11-07 (owner request): one global Console look. Shared button, toolbar, tab and page-header styles in a few files; danger style for delete, cancel, archive and reject; application header and footer; a dev style-guide page. Touches every Console page, so it runs after queue operations and the dashboard revision, with no other Console chunk in flight. Blocks build-console-module-tests.<br/>**Pre-Start: Approved with conditions, Architect Sentry, 2026-11-08, judged at master `b285f58`** (branch `feat/console-design-system`, worktree `C:\\wt\\design`, database `AgentPlatformDesign` only if a browser pass needs one, ports 70xx). Dependencies verified in this ledger: `build-console-module-fixes`, `build-release-console`, `build-studio-run-polish`, `build-queue-operations`, `build-platform-dashboard` (revision) all Post-Completion: Approved. Brief checked against spec §1 (incl. the 2026-11-07 nav/Release amendment): consistent, no drift; the spec sets no visual rules this brief contradicts. Only in-flight chunk is `build-agent-catalog` (backend only this wave, `C:\\wt\\agents`, no `frontend/` diff): no collision. Specialist: `ui-ux-ax-agent`, in two sequential sessions (A: tokens, classes, `components/ui`, header, footer, `/dev/ui`; B: adoption on every page). Conditions: (C1) presentation only: no backend, route, or permission-rule changes; the only behavioural additions are the owner-approved follow-ups, hiding queues add-item and re-queue without `queues.manage` and the Studio chat panel without `workflows.author`, through the existing `useHasPermission`. (C2) Tokens first in `frontend/design-tokens/tokens.css`, each documented in its README; no UI library or second CSS system. (C3) Environment name and version/build come from `VITE_*`/build-time env with neutral fallbacks, never hard-coded; tenant and user names from the existing session (`AuthContext` `tenantName`/`userDisplayName`), no new endpoint. (C4) `/dev/ui` registered only when `import.meta.env.DEV`. (C5) `ConfirmDialog` `tone=\"danger\"` passed by every delete, archive, cancel-run, reject and rollback confirm, with a test per caller. (C6) DoD greps: no raw hex or Tailwind palette colours in `frontend/console/src`; no `role=\"tablist\"`/`role=\"toolbar\"` outside `components/ui/` (this includes `StudioCollaborationDrawer` and `StudioToolbar`). (C7) Documentation convention on every added or touched file. (C8) Browser specs adjusted only for markup. (C9) Console tests run from `frontend/console` with `npx vitest run --root .`; flaky files reported and re-run alone, not fixed here. (C10) Status-doc blocks delivered in the report, not edited on the branch.<br/>**Post-Completion review 1: Needs Revision, Architect Sentry, 2026-11-08** (branch at `813ce63`; specialist `ui-ux-ax-agent` Moon Girl, session A `91501e5`, session B `dfd8f22`, `813ce63`). Verified: `tsc -b` and `npm run build` clean; full suite 81/81 files, 712/712 tests; raw-colour, palette and tablist/toolbar greps clean; `/dev/ui` only in dev, absent from `dist`; one-token proof done on `/dev/ui` (accent `#0078D4` to `#C2185B` changed the primary button, selected tab and header mark, nothing else edited); AA contrast in both themes measured (lowest 4.53, light primary); tabs and toolbar arrow keys and focus ring checked in a browser; no backend or route changes; queues and Studio chat gating tested. Gaps: (R1) the approval reject confirm (ApprovalResolveDialog Submit with Reject chosen) is not danger-styled and is still hand-styled; (R2) hand-styled action buttons left (LoginPage, Dialog close, ApprovalTaskList Review, WorkflowConfigDrawer close, SimulationPanel Run, BindingPicker apply, PromotionPanel size overrides); (R3) Approvals Pending tab now writes `?view=pending` where it used to clear params; (R4) inner key handlers in Tabs and Toolbar lack doc comments; (R5) commit `813ce63` subject mentions \"AI\".<br/>**Post-Completion review 2: Approved, Architect Sentry, 2026-11-08** (branch `feat/console-design-system` at `60be899`; not pushed or merged). R1-R5 verified: reject Submit is `btn-danger` (Approve `btn-primary`) with a test; listed hand-styled buttons now on shared classes; Approvals Pending clears params again, with a test; key handlers documented; `813ce63` reworded to `84f5248` with an identical tree. Re-verified: `tsc -b` and build clean; full suite 81/81 files, 714/714 tests, no flaky failures in this run; DoD greps clean; header comments and doc comments on added code. Not verified: browser specs (need the real stack) were not run and were not edited; keyboard pass of the left nav in a real browser not done (tabs and toolbar were). No database was created. Owner decisions in the report: ungated buttons (New queue, assets, projects, persona assign and revoke), `ink-muted` darkened, `accent-hover` is a separate token.",
+      "assignedAgent": "Sentry",
       "deliverables": [
         "**Tokens first:** extend `tokens.css` with any missing semantic tokens before using them: surface levels, focus ring, elevation, radius scale, and the header and footer heights. Document each token in the README.",
         "**Buttons:** one set of classes covering: - `btn-primary`, `btn-secondary`, `btn-ghost`, `btn-danger` (solid, for confirming a destructive action) and `btn-danger-text` (inline); - small and icon-only sizes; - a visible focus ring and disabled state.",
@@ -2213,6 +2237,35 @@
         "Do not change behaviour, routes or permissions. This chunk is presentation only.",
         "Do not hard-code environment names or the version. Read them from configuration or build env.",
         "Do not edit backend code."
+      ]
+    },
+    {
+      "id": "build-console-permission-gating",
+      "tier": "8",
+      "description": "Tier 8 — hides every remaining Console action the signed-in user cannot perform, and sets header and footer configuration defaults.",
+      "dependsOn": "`build-console-design-system`, `build-permission-enforcement`",
+      "blocks": "`build-console-module-tests`",
+      "precondition": null,
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "Added 2026-11-08 (owner decision): hide the remaining Console actions by permission (new queue, asset create, edit and delete, project create, edit and archive, persona assign and revoke) from one permission-matrix file; `VITE_*` dev defaults in `.env.development`, real values in CI; fix the stale Studio-cancel line in platform-status. Blocks build-console-module-tests.",
+      "assignedAgent": null,
+      "deliverables": [
+        "**Hide actions without permission**, using `useHasPermission` and the server's permission codes: - New queue; - asset create, edit and delete; - project create, edit and archive; - persona assign and revoke. Use the same pattern as queue Add item, Re-queue and the Studio chat panel. Where a page then shows no actions at all, show a read-only note.",
+        "**Permission matrix:** one place that maps each Console action to its permission code, so the mapping is reviewable in one file.",
+        "**Configuration defaults:** commit dev defaults in `frontend/console/.env.development` (and update `.env.example`) for `VITE_ENVIRONMENT_NAME`, `VITE_APP_VERSION`, `VITE_APP_BUILD` and `VITE_DOCS_URL`. Have the CI pipeline set real values from the build (version from the tag or commit, build number, environment).",
+        "**Status doc fix:** correct the Execution \"Shared client\" line in `docs/platform-status.md`. Studio's run panel no longer exists; Test run opens the run in Runs.",
+        "**Status docs:** update the Console section of `docs/platform-status.md`, and add an entry to `docs/implementation-log.md`."
+      ],
+      "definitionOfDone": [
+        "**Shown and hidden tests:** each action listed above has a component test for both states.",
+        "**One permission source:** a grep finds no permission code string outside the matrix file and `auth/permissions.ts`.",
+        "**Builds and tests pass:** `npm run build` and the full Console suite, run from `frontend/console` with `--root .`."
+      ],
+      "doNot": [
+        "Do not change server permission rules. This chunk is UI only; the server still decides.",
+        "Do not hard-code environment names or the version in source."
       ]
     },
     {
@@ -2410,9 +2463,9 @@
       "blocks": "`build-agent-invoke`, `build-library-console`",
       "precondition": null,
       "preStart": "Approved",
-      "postCompletion": "In progress",
-      "revisionCycles": 0,
-      "notes": "Added 2026-11-03 — net-new scope (component spec §21): reusable versioned Agents and Tools, `agent.invoke`, and the Console Library. Depends on `build-identity-provider`; coordinate with `build-studio-feature-pass` and the in-flight Runner control-flow work before starting. Planning only so far; no Architect verdict issued. **Plan 2026-11-05:** moved to Tier 10 and narrowed to definitions and API; run-time moved to `build-agent-invoke`, and UI to `build-library-console`. No longer needs Keycloak. <br/>**Pre-Start: Approved with conditions, Architect Kitty Pryde, 2026-11-08** (master `3fd03a4`). Dependencies `build-permission-enforcement`, `build-workflow-registry`, `build-agent-toolkit` all Post-Completion: Approved. Brief checked against spec §21: consistent; the promotion gate and run-time belong to `build-agent-invoke`. `connectors.ConnectorRegistry` (0008), `projects.Projects`, `tenancy.Users` exist. No scope collision with in-flight `build-queue-operations` beyond the next migration number and shared Gateway files (`Program.cs`, route enumeration test). Specialist: `middleware-api-agent` Shang-Chi (schema in-chunk; no separate data engineer). Conditions: (C1) codes are exactly `agents.view` (all five personas), `agents.manage` (Admin, Project Owner, Author), `agents.publish` (Admin, Project Owner, Approver), `tools.manage` (Admin, Project Owner, Author), seeded idempotently by role name, and also wherever code seeds personas for new tenants. (C2) Gateway policies through `PermissionAuthorizationHandler`; the route enumeration test passes; services re-check publish. (C3) Tenant and user come only from the validated caller; project IDs go through `IProjectReader`; tool version IDs in a draft must be in the tenant; cross-tenant returns the same 404 as missing. (C4) Published immutability enforced in the service and in SQL (a trigger, since a single `app_role` cannot grant per row); editing a published version creates the next draft, with version-number races tested. (C5) A draft's `AuthoredBy` is the last user to save its content, so a checker cannot slip edits past maker-checker. (C6) Agent publish is refused for the author when any pinned tool version is `Write` or has a credential scope. (C7) Tool publish needs `tools.manage`; spec has no tool maker-checker (flag as an owner decision). (C8) `ConnectorType` checked against `connectors.ConnectorRegistry` in SQL; target type and scope name both set or both null; no secret fields, and secret-like keys in `OperationConfigJson` are refused; JSON validated. (C9) Model alias is a logical name checked against configured aliases; limit bounds are configured. (C10) Archived agents leave lists, but `GetVersionAsync` still returns their published versions. (C11) Real implementations tested on real SQL (architect.md 6a); Clean Architecture, docs and NLog conventions; data model spec `.md` and `.html`; no Runner, Harness or Queues changes. (C12) Migration number taken at finish (likely `0032`, may collide with `build-queue-operations`).",
+      "postCompletion": "Approved",
+      "revisionCycles": 1,
+      "notes": "Added 2026-11-03 — net-new scope (component spec §21): reusable versioned Agents and Tools, `agent.invoke`, and the Console Library. Depends on `build-identity-provider`; coordinate with `build-studio-feature-pass` and the in-flight Runner control-flow work before starting. Planning only so far; no Architect verdict issued. **Plan 2026-11-05:** moved to Tier 10 and narrowed to definitions and API; run-time moved to `build-agent-invoke`, and UI to `build-library-console`. No longer needs Keycloak. <br/>**Pre-Start: Approved with conditions, Architect Kitty Pryde, 2026-11-08** (master `3fd03a4`). Dependencies `build-permission-enforcement`, `build-workflow-registry`, `build-agent-toolkit` all Post-Completion: Approved. Brief checked against spec §21: consistent; the promotion gate and run-time belong to `build-agent-invoke`. `connectors.ConnectorRegistry` (0008), `projects.Projects`, `tenancy.Users` exist. No scope collision with in-flight `build-queue-operations` beyond the next migration number and shared Gateway files (`Program.cs`, route enumeration test). Specialist: `middleware-api-agent` Shang-Chi (schema in-chunk; no separate data engineer). Conditions: (C1) codes are exactly `agents.view` (all five personas), `agents.manage` (Admin, Project Owner, Author), `agents.publish` (Admin, Project Owner, Approver), `tools.manage` (Admin, Project Owner, Author), seeded idempotently by role name, and also wherever code seeds personas for new tenants. (C2) Gateway policies through `PermissionAuthorizationHandler`; the route enumeration test passes; services re-check publish. (C3) Tenant and user come only from the validated caller; project IDs go through `IProjectReader`; tool version IDs in a draft must be in the tenant; cross-tenant returns the same 404 as missing. (C4) Published immutability enforced in the service and in SQL (a trigger, since a single `app_role` cannot grant per row); editing a published version creates the next draft, with version-number races tested. (C5) A draft's `AuthoredBy` is the last user to save its content, so a checker cannot slip edits past maker-checker. (C6) Agent publish is refused for the author when any pinned tool version is `Write` or has a credential scope. (C7) Tool publish needs `tools.manage`; spec has no tool maker-checker (flag as an owner decision). (C8) `ConnectorType` checked against `connectors.ConnectorRegistry` in SQL; target type and scope name both set or both null; no secret fields, and secret-like keys in `OperationConfigJson` are refused; JSON validated. (C9) Model alias is a logical name checked against configured aliases; limit bounds are configured. (C10) Archived agents leave lists, but `GetVersionAsync` still returns their published versions. (C11) Real implementations tested on real SQL (architect.md 6a); Clean Architecture, docs and NLog conventions; data model spec `.md` and `.html`; no Runner, Harness or Queues changes. (C12) Migration number taken at finish (likely `0032`, may collide with `build-queue-operations`). <br/>**Post-Completion cycle 1: Needs Revision, Architect Kitty Pryde, 2026-11-08** (branch `feat/agent-catalog` at `0ac8933`, master `b285f58` merged in as `9e734a0`, migration `0033`). Verified directly: no Runner, Harness, Queues or frontend files touched; reference graph matches precedent; no Console logging; src doc comments complete; §21 signatures match, plus `GetAgentAsync`/`GetToolAsync`; real SQL stores used in integration tests (6a). Security reviewer Ghost Rider: no blocking implementation findings; two spec-level escalations (E1 self-declared SideEffect plus no tool maker-checker, E2 no concurrency token between review and publish) go to the owner. Revision list: (R1) doc comments on the 21 new test helpers in AgentCatalogServiceIntegrationTests, AgentCatalogSqlGuardTests, CatalogTestSupport, AgentCatalogRegistrationTests, CatalogRulesTests, AgentCatalogHttpFlowTests, AgentCatalogRoutePermissionTests; (R2) scan `InputSchemaJson` for secrets (DoD: no tool definition stores a credential value); (R3) widen secret key and value heuristics; (R4) do not echo flagged key names verbatim in 400s; (R5) correct the 0033 header claim about CHECK bounds, or add them; (R6) the cross-tenant tool-publish probe must use a foreign tool version ID; (R7) AFTER INSERT triggers refusing `Status='Published'`, and binary-collation content comparison in the guard triggers; (R8) cap `IToolCatalogReader.GetVersionsAsync` ID count. <br/>**Post-Completion: Approved, Architect Kitty Pryde, 2026-11-08** (branch `feat/agent-catalog` at `97d8d3b`, not merged; migration `0033`, three scripts; renumber if master takes 0033 first). R1-R8 verified directly: doc scan of every added or changed .cs file is clean; InputSchemaJson scanned; masked paths; upper-bound CHECKs; AFTER INSERT triggers and BIN2-plus-DATALENGTH comparisons; foreign tool-version probe; 256-ID cap. Overlay checked file by file: only connection strings differ. Architect runs on AgentPlatformAgents: AgentCatalog 114/114, WebApiGateway 464/464, IdentityAccess 28/30 (the two known `PersonaSeedDataIntegrationTests` role-ID failures). sysprocesses sampling during the runs showed every overlay connection on AgentPlatformAgents and none on AgentPlatformDev. Shang-Chi's pre-revision full suite: all green except those 2 and one `CancelRestartReplayTests` timing flake (Runner code untouched). Security sign-off: Ghost Rider, no blocking findings. Owner decisions open: E1 (tool SideEffect self-declared, no tool maker-checker, so one Admin can self-ship a writing agent) and E2 (no concurrency token between checker review and publish; add before `build-library-console` consumes the API). For `build-agent-invoke`: `GET agents/versions/{id}` returns drafts, so load for run must require Published; tool Name and Description sit on mutable `agents.Tools`. Status docs deferred to merge by Manager instruction (blocks in the Architect report).",
       "assignedAgent": "Shang-Chi",
       "deliverables": [
         "`AgentPlatform.AgentCatalog.{Domain,Application,Infrastructure}`, hosted through new Gateway controllers",
@@ -2436,10 +2489,42 @@
       ]
     },
     {
+      "id": "build-agent-catalog-hardening",
+      "tier": "10",
+      "description": "Tier 10 — closes the agent catalog's maker-checker gaps (tool publish by a second person, publish of exactly what was reviewed) and two test-infrastructure follow-ups.",
+      "dependsOn": "`build-agent-catalog`",
+      "blocks": "`build-agent-invoke`, `build-library-console`. Both must build on the hardened publish contract.",
+      "precondition": null,
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "Added 2026-11-08 (owner: merge the catalog, fix gaps as follow-ups). E1 tool maker-checker (`tools.publish`, author of a writing or credentialed tool cannot self-publish), E2 publish with a row version or hash, frozen tool identity per version, IdentityAccess persona tests by role name, test database from an environment variable. Blocks build-agent-invoke and build-library-console.",
+      "assignedAgent": null,
+      "deliverables": [
+        "**E1, tool maker-checker:** a new `tools.publish` permission, seeded for Admin, Project Owner and Approver. Tool publish requires it, not `tools.manage`. - The author of a tool version whose declared side effect is not ReadOnly, or that has a credential scope, cannot publish it. - The check is repeated inside the publish transaction under a lock, the same as for agent publish. - Agent publish is also refused when the publisher authored any pinned tool version that writes or has a credential scope.",
+        "**E2, publish what was reviewed:** both publish routes take the version's row version, or a content hash, as an `If-Match` header (or body field). A mismatch returns 409 and changes nothing. The Gateway contract and §21 signatures are updated.",
+        "**Tool identity frozen per version:** what the model sees for a pinned tool version (name and description) is captured on `ToolVersions` at publish, so later edits to `agents.Tools` cannot change a published version. Use a migration if needed.",
+        "**IdentityAccess tests:** `PersonaSeedDataIntegrationTests` look up role IDs by name, so they pass on any database.",
+        "**Gateway test database:** the database for `tests/AgentPlatform.WebApiGateway.Tests/Integration/TestSupport.cs` (and the other test projects' `TestSupport`) comes from an environment variable. It defaults to `AgentPlatformDev` only when the variable is unset, and `CLAUDE.md`'s isolation recipe is updated to use the variable instead of the find-and-replace overlay.",
+        "**Spec and docs:** write the proposed §21 corrections into the spec, and update `docs/platform-status.md` and `docs/implementation-log.md`."
+      ],
+      "definitionOfDone": [
+        "**Self-publish refused:** a real-database test proves an Admin who authored a writing tool cannot publish it, and cannot publish an agent pinning it. A different Approver can do both.",
+        "**Stale publish refused:** a test proves a publish with a stale row version or hash returns 409 and leaves the draft unpublished.",
+        "**Frozen identity:** a test proves editing a tool's name after publish leaves the published version's captured name unchanged.",
+        "**IdentityAccess:** the suite passes 30 of 30 on an isolated database.",
+        "**Full backend suite** passes, run through the new environment variable, with no overlay."
+      ],
+      "doNot": [
+        "Do not loosen any existing catalog rule.",
+        "Do not let a client-supplied version or hash bypass the server's own lock."
+      ]
+    },
+    {
       "id": "build-agent-invoke",
       "tier": "10",
       "description": "Tier 10 — runs a pinned agent version in a workflow: the agent.invoke node, real tool calling, an allow-list, limits, and a model alias.",
-      "dependsOn": "`build-agent-catalog`, `build-agent-harness`, `build-llm-gateway`, `build-agent-toolkit`, `build-credential-broker`, `build-agent-runner-executor`",
+      "dependsOn": "`build-agent-catalog`, `build-agent-harness`, `build-llm-gateway`, `build-agent-toolkit`, `build-credential-broker`, `build-agent-runner-executor`, `build-agent-catalog-hardening`",
       "blocks": "`build-library-console`",
       "precondition": null,
       "preStart": "Not started",
@@ -2473,7 +2558,7 @@
       "id": "build-library-console",
       "tier": "10",
       "description": "Tier 10 — the Console's Library: agents, tools, connectors, and node types, plus the Studio agent picker.",
-      "dependsOn": "`build-agent-catalog`, `build-agent-invoke`, `build-console-ui`, `build-agent-studio-ui`",
+      "dependsOn": "`build-agent-catalog`, `build-agent-invoke`, `build-console-ui`, `build-agent-studio-ui`, `build-agent-catalog-hardening`",
       "blocks": "nothing currently planned",
       "precondition": null,
       "preStart": "Not started",

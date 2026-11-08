@@ -7,7 +7,7 @@ description: Tier 10 — runs a pinned agent version in a workflow: the agent.in
 
 ## Tier & dependencies
 - Tier: 10
-- Depends on: `build-agent-catalog`, `build-agent-harness`, `build-llm-gateway`, `build-agent-toolkit`, `build-credential-broker`, `build-agent-runner-executor`
+- Depends on: `build-agent-catalog`, `build-agent-harness`, `build-llm-gateway`, `build-agent-toolkit`, `build-credential-broker`, `build-agent-runner-executor`, `build-agent-catalog-hardening`
 - Blocks: `build-library-console`
 
 ## Source of truth

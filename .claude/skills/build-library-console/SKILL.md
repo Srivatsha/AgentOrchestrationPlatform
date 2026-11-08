@@ -7,7 +7,7 @@ description: Tier 10 — the Console's Library: agents, tools, connectors, and n
 
 ## Tier & dependencies
 - Tier: 10
-- Depends on: `build-agent-catalog`, `build-agent-invoke`, `build-console-ui`, `build-agent-studio-ui`
+- Depends on: `build-agent-catalog`, `build-agent-invoke`, `build-console-ui`, `build-agent-studio-ui`, `build-agent-catalog-hardening`
 - Blocks: nothing currently planned
 
 ## Source of truth

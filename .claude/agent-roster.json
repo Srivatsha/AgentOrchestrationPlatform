@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-08T03:49:22.031Z",
+  "lastUpdated": "2026-11-08T21:22:07.001Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -160,8 +160,14 @@
     {
       "id": "build-agent-catalog",
       "tier": "10",
-      "status": "In Progress",
+      "status": "Completed",
       "assignedAgent": "Shang-Chi"
+    },
+    {
+      "id": "build-agent-catalog-hardening",
+      "tier": "10",
+      "status": "Not started",
+      "assignedAgent": null
     },
     {
       "id": "build-run-status-sync",
@@ -243,6 +249,12 @@
     },
     {
       "id": "build-console-design-system",
+      "tier": "8",
+      "status": "Completed",
+      "assignedAgent": "Sentry"
+    },
+    {
+      "id": "build-console-permission-gating",
       "tier": "8",
       "status": "Not started",
       "assignedAgent": null
@@ -346,19 +358,27 @@
   ],
   "agents": [
     {
+      "name": "Ghost Rider",
+      "type": "security-agent",
+      "chunk": "build-agent-catalog",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-08T20:55:41.241Z"
+    },
+    {
       "name": "Kitty Pryde",
       "type": "architect",
       "chunk": "build-agent-catalog",
-      "presence": "Online",
-      "status": "In Progress",
+      "presence": "Offline",
+      "status": "Completed",
       "startedAt": "2026-11-08T04:43:04.475Z"
     },
     {
       "name": "Shang-Chi",
       "type": "middleware-api-agent",
       "chunk": "build-agent-catalog",
-      "presence": "Online",
-      "status": "In Progress",
+      "presence": "Offline",
+      "status": "Completed",
       "startedAt": "2026-11-08T04:43:04.475Z"
     },
     {
@@ -1116,6 +1136,24 @@
       "presence": "Offline",
       "status": "Completed",
       "startedAt": "2026-11-08T04:24:54.749Z"
+    },
+    {
+      "name": "Sentry",
+      "type": "architect",
+      "chunk": "build-console-design-system",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-08T20:35:09.892Z",
+      "completedAt": "2026-11-08T21:22:06.918Z"
+    },
+    {
+      "name": "Moon Girl",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-console-design-system",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-08T20:35:09.892Z",
+      "completedAt": "2026-11-08T21:22:06.835Z"
     }
   ]
 }

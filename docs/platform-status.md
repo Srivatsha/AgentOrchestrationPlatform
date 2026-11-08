@@ -2,7 +2,7 @@
 
 The current state of `master`, written so an agent or engineer doesn't have to rediscover it.
 
-- **Last updated:** 2026-11-07, at `master` `510cc84`.
+- **Last updated:** 2026-11-07, at `master` `84ac4e7`.
 - **Target design:** `planning/component-technical-specification.md`.
 - **History:** `docs/implementation-log.md`.
 - **Review verdicts:** `.claude/build-status.md`.
@@ -21,13 +21,13 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 | Run status in lists and metrics | Accurate since `4e160c6`. The Runner records status as it happens |
 | Sign-in | A dev token issuer only (`DevAuthController`). Real OIDC needs `build-identity-provider` and `build-console-sign-in` |
 | Authorization | Database personas decide every Gateway and Registry route through `IPermissionChecker` (since `2f15809`). Tokens carry identity only (`sub`, `tenant_id`). The Console gates on `permissionCodes` from `session/me` |
-| Agents as reusable objects | Not built (`build-agent-catalog`, `build-agent-invoke`) |
+| Agents as reusable objects | Definitions and API built (since `7ffd8b7`, migration 0033). Running them in a workflow needs `build-agent-invoke`; the Library UI needs `build-library-console` |
 | Queue processing | Queues store items, but nothing consumes them (`build-queue-consumer`) |
 | Reporting and operations views | Not built (tier 11) |
 
 ## Database
 - **Shared dev database:** `.\SRI` / `AgentPlatformDev`, using Windows auth and `TrustServerCertificate=True`. It is set in each host's `appsettings.Development.json` under `ConnectionStrings`; for example, the Gateway's keys are `Gateway` and `WorkflowRegistry`. The base `appsettings.json` files deliberately have no connection string.
-- **Migrations:** DbUp scripts in `src/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0032`. Apply them with `dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
+- **Migrations:** DbUp scripts in `src/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0033`. Apply them with `dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
 - **Schemas:**
   - `ref`: codes, including run status, approval status and environments
   - `tenancy`: tenants, users, roles, permissions and role-permission mappings
@@ -37,6 +37,7 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - `security`, `knowledge`, `connectors`, `observability` (including `CostLedger`)
   - `projects`, `queues`, `assets`
   - `studio`: chat, layouts and comments
+  - `agents`: agents, versions, tools, tool versions and agent-tool links
 - **Engine schema:** DTF uses schema `dt` with task hub `AgentPlatform`. Tests use private schemas so they never steal dev runs.
 - **Run statuses:** eight values in `ref.RunStatusCodes`. Never add a ninth.
 
@@ -68,6 +69,16 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - triggers: list, create, enable
   - webhook fire
   - `GET /api/v1/workflows/release-overview?projectId=&pageSize=&cursor=` (since `b12d733`): per workflow in the caller's tenant, the latest draft and the live version in each environment (version, promoted at, promoted by), plus `draftAheadOfLive`. Environments are read from `ref.EnvironmentCodes` and returned in the response. Paged: default 25, 1–100, an opaque `nextCursor`, and 400 for a bad cursor. Soft-deleted workflows are excluded. Needs `workflows.view`.
+- **Design system (since `84ac4e7`):**
+  - **Tokens:** one source, `frontend/design-tokens/tokens.css`, documented in its README. Changing a token restyles every page; for example, `--color-accent` changes buttons, tabs and the header mark.
+  - **Classes in `index.css`:** `btn-primary`, `btn-secondary`, `btn-ghost`, `btn-danger` (solid, for confirming a destructive action), `btn-danger-text`, the `btn-sm` and `btn-icon` sizes, `toolbar`, `toolbar-group`, `tab-list` and `tab`.
+  - **Components in `src/components/ui`:** `Button`, `PageHeader`, `Toolbar` and `ToolbarGroup`, `Tabs`, `EmptyState` and `Alert`. Every page and the Studio toolbar use them, with no hand-built tab lists, toolbars or raw colours left.
+  - **Danger style:** `ConfirmDialog tone="danger"` for delete, archive, cancel run, roll back, workflow delete and persona revoke. Approval Reject submits with the danger button.
+  - **Header (`src/components/chrome`):** product mark, tenant, environment badge, project picker, Help and a user menu.
+  - **Footer:** version and build, environment, an "All systems" placeholder and Docs.
+  - **Configuration:** `VITE_ENVIRONMENT_NAME`, `VITE_APP_VERSION`, `VITE_APP_BUILD` and `VITE_DOCS_URL`.
+  - **Style guide:** `/dev/ui`, dev builds only, shows every token and component in light and dark.
+  - **Hidden by permission:** queue Add item and Re-queue, and the Studio chat panel.
 - **Permissions (since `2f15809`):** every route except webhook fire needs a persona permission.
   - Reads need `workflows.view`.
   - Create, update, save-draft, restore, delete and triggers need `workflows.author`.
@@ -134,6 +145,26 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - dashboard queries have no per-family timing log and no cancellation;
   - `EfChatSessionStore.CreateSessionAsync` does not validate the project ID.
 
+### Agent Catalog (since `7ffd8b7`)
+- **What it is:** reusable, versioned agent and tool definitions (spec §21) in `AgentPlatform.AgentCatalog.{Domain,Application,Infrastructure}`, hosted by the Gateway. Nothing runs an agent yet.
+- **Endpoints:**
+  - `/api/v1/agents`: list, get and get version need `agents.view`. Create, save draft and archive need `agents.manage`. `POST versions/{id}/publish` needs `agents.publish`.
+  - `/api/v1/tools`: list and get need `agents.view`. Create, save draft and publish need `tools.manage`.
+- **Permissions:** `agents.view` for all personas; `agents.manage` and `tools.manage` for Admin, Project Owner and Author; `agents.publish` for Admin, Project Owner and Approver.
+- **Rules:**
+  - Published versions are immutable, enforced by SQL triggers. Editing one creates the next draft, with one draft per definition.
+  - An author cannot publish their own agent when a pinned tool writes or has a credential scope.
+  - Pinned tools must be Published in the same tenant.
+  - Tool connector types are checked against `connectors.ConnectorRegistry`.
+  - Tools hold only a credential target and scope, never a secret; secret-looking JSON is refused.
+  - Foreign IDs get the same 404 as missing ones.
+- **Limits:** these are fixed by `build-agent-catalog-hardening`.
+  - Tool publish needs no second person, and its side effect is declared by its author.
+  - Publish has no check against what the reviewer saw.
+  - `GET agents/versions/{id}` also returns drafts.
+  - A tool's name is editable after publish.
+  - The model-alias list and limits in Gateway `appsettings.json` are placeholders.
+
 ### Projects, Queues, Assets, Identity and Access
 - **Status:** built (tier 4) with services and Gateway controllers.
 - **Open revision items** (`build-console-orchestrator-modules`, Needs Revision): no project-switcher scoping and missing tests (the Assets bugs and the queue gaps are fixed). These are split into `build-console-module-fixes`, `build-queue-operations`, `build-project-scoping` and `build-console-module-tests`.
@@ -168,7 +199,7 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - **Run detail:** built on the shared timeline. It shows node steps, the failure reason, approval and timer waits, input and output, and a link to the run it repeats. Back keeps the list's filters and tab.
   - **Actions:** Cancel, with confirmation, appears only on runs that haven't ended. "Cancellation requested" is shown as a fact. Run again appears only on ended runs and says it uses the currently promoted version.
   - **Live refresh:** stops at a final state and pauses while the tab is hidden.
-  - **Shared client:** Studio's run panel uses the same client (`studio/api/runsClient.ts`: `IWorkflowRunControlClient` and `IRunTimelineReadClient`) and has Cancel.
+  - **Shared client:** `studio/api/runsClient.ts` (`IWorkflowRunControlClient` and `IRunTimelineReadClient`) is the one runs client. Studio no longer has a run panel; Test run opens the run in Runs.
   - **Browser test:** `e2e/run-lifecycle.spec.ts` covers start, watch, cancel and run again. It runs only with `E2E_REAL_STACK=1` and `E2E_WORKFLOW_NAME` set, and the preview needs `VITE_GATEWAY_URL` at start-up.
 - **Approvals, since `b77aee6`:**
   - **Inbox (`/approvals`):** Pending and Resolved tabs, held in `?view=`. Pending rows show the step, workflow and version, a run link, the real assignee and the SLA, with overdue flagged. Resolved rows show the decision, resolver, comment and time.
@@ -199,8 +230,9 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - the Test run unsaved-edits check compares graph JSON, so edits that only move nodes are not flagged; Test run always targets Dev;
   - the full Console suite is flaky under load: 7–17 different files fail in full runs and pass alone (`build-console-module-tests` fixes this);
   - only one dev user is seeded, so a separate-approver promotion can't be exercised locally;
-  - the Studio chat panel isn't hidden without `workflows.author`; the server's 403 shows instead;
-  - the confirm button in delete dialogs uses the normal style, not a danger style.
+  - New queue, asset create, edit and delete, project create, edit and archive, and persona assign and revoke are not yet hidden by permission (`build-console-permission-gating`);
+  - "All systems" in the footer is a placeholder (`build-operations-console`);
+  - browser specs were not re-run after the design system markup changes.
 
 ## Known test state (2026-11-07)
 - **Full backend suite:** 1,131 of 1,134 passed on the run-status-sync branch.

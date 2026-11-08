@@ -9,6 +9,30 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-08: Console design system
+`84ac4e7` merges `feat/console-design-system`. Chunk `build-console-design-system`: Architect Sentry, built by Moon Girl, approved after 1 revision.
+- **One global look:** semantic tokens in `tokens.css`, shared button, toolbar and tab classes, and `src/components/ui` used by every page and the Studio toolbar.
+- **Header and footer:** an app header (tenant, environment badge, user menu, Help) and footer (version and build, environment, status placeholder, Docs).
+- **Danger style** on every destructive confirm.
+- **Hidden by permission:** queue Add item and Re-queue, and the Studio chat panel.
+- **Style guide** at `/dev/ui`. Muted text is darkened for AA contrast.
+- **Tests:** Console 714 of 714. The one-token restyle was proven in a browser. Browser specs were not run.
+- **Follow-ups (`build-console-permission-gating`):** hide the remaining actions by permission, and set the `VITE_*` defaults in `.env` with real values in CI.
+
+## 2026-11-08: Agent catalog
+`7ffd8b7` merges `feat/agent-catalog`. Chunk `build-agent-catalog`: Architect Kitty Pryde, built by Shang-Chi, reviewed by Ghost Rider (security). Approved after 1 revision.
+- **Schema:** the `agents` schema (migration 0033), with triggers that keep Published versions immutable and one draft per definition.
+- **Contracts:** the §21 reader and writer interfaces.
+- **Gateway:** Agents and Tools controllers, with four new permissions.
+- **Maker-checker** for agents with writing or credentialed tools. Connector types are checked against the registry, and secrets are refused.
+- **Tests:** AgentCatalog 114 of 114, Gateway 464 of 464, on an isolated database.
+- **Follow-ups (owner: merge now, fix after):** `build-agent-catalog-hardening` covers:
+  - tool maker-checker;
+  - publish with a version check;
+  - frozen tool identity per version;
+  - the IdentityAccess tests by role name;
+  - a configurable test database.
+
 ## 2026-11-08: Queue operations
 `510cc84` merges `feat/queue-operations`. Chunk `build-queue-operations`: Architect Adam Warlock, built by Wiccan (backend) and Hellcat II (Console), reviewed by Speedball (QA). Approved after 1 revision. The owner's "option B" change (`cfb6662`) was made by the coordinator after approval, because agents were stopped by the monthly spend limit. It passed the queue suite twice (39 of 39) on an isolated database, with no re-review.
 - **Closes** Bishop's G7–G10: add item, re-queue, failure reasons, paging and polling.
