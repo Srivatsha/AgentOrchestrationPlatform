@@ -160,8 +160,8 @@
     {
       "id": "build-agent-catalog",
       "tier": "10",
-      "status": "Not started",
-      "assignedAgent": null
+      "status": "In Progress",
+      "assignedAgent": "Shang-Chi"
     },
     {
       "id": "build-run-status-sync",
@@ -220,7 +220,7 @@
     {
       "id": "build-queue-operations",
       "tier": "8",
-      "status": "In Progress",
+      "status": "Completed",
       "assignedAgent": "Hellcat"
     },
     {
@@ -345,6 +345,22 @@
     }
   ],
   "agents": [
+    {
+      "name": "Kitty Pryde",
+      "type": "architect",
+      "chunk": "build-agent-catalog",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-08T04:43:04.475Z"
+    },
+    {
+      "name": "Shang-Chi",
+      "type": "middleware-api-agent",
+      "chunk": "build-agent-catalog",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-08T04:43:04.475Z"
+    },
     {
       "name": "Gambit",
       "type": "architect",
@@ -1037,9 +1053,10 @@
       "name": "Adam Warlock",
       "type": "architect",
       "chunk": "build-queue-operations",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-08T03:55:29.685Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-08T03:55:29.685Z",
+      "completedAt": "2026-11-08T19:59:07.551Z"
     },
     {
       "name": "Wiccan",
@@ -1048,15 +1065,25 @@
       "presence": "Offline",
       "status": "Completed",
       "startedAt": "2026-11-08T03:57:37.341Z",
-      "completedAt": "2026-11-08T04:27:49.223Z"
+      "completedAt": "2026-11-08T19:59:07.551Z"
     },
     {
-      "name": "Hellcat",
+      "name": "Hellcat II",
       "type": "ui-ux-ax-agent",
       "chunk": "build-queue-operations",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-08T04:27:49.223Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-08T04:27:49.223Z",
+      "completedAt": "2026-11-08T19:59:07.551Z"
+    },
+    {
+      "name": "Speedball",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-queue-operations",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-08T04:41:16.319Z",
+      "completedAt": "2026-11-08T19:59:07.551Z"
     },
     {
       "name": "Wong",

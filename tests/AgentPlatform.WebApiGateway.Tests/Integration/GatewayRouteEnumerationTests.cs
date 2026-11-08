@@ -42,6 +42,7 @@ public sealed class GatewayRouteEnumerationTests : IClassFixture<AuthAndHealthIn
         ["DELETE api/v1/projects/{}/members/{}"] = Gated,
         ["POST api/v1/queues"] = Gated,
         ["POST api/v1/queues/{}/items"] = Gated,
+        ["POST api/v1/queues/{}/items/{}/requeue"] = Gated,
         ["PUT api/v1/assets"] = Gated,
         ["DELETE api/v1/assets/{}"] = Gated,
         ["POST api/v1/personas/assign"] = Gated,

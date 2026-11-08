@@ -9,6 +9,18 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-08: Queue operations
+`510cc84` merges `feat/queue-operations`. Chunk `build-queue-operations`: Architect Adam Warlock, built by Wiccan (backend) and Hellcat II (Console), reviewed by Speedball (QA). Approved after 1 revision. The owner's "option B" change (`cfb6662`) was made by the coordinator after approval, because agents were stopped by the monthly spend limit. It passed the queue suite twice (39 of 39) on an isolated database, with no re-review.
+- **Closes** Bishop's G7–G10: add item, re-queue, failure reasons, paging and polling.
+- **Re-queue:** one conditional, tenant-scoped UPDATE for Failed or Abandoned items. It needs `queues.manage`, resets retries and keeps the last error.
+- **Stale claims:** retried while retries remain; marked `Abandoned` instead of `Failed` once they run out, keeping the dead worker's claim so a late reply is refused.
+- **Items API:** a status filter and `{ items, totalCount, page, pageSize }`; queue summaries gain `abandonedCount`. Migration 0032 updates the `Abandoned` description.
+- **Console:** add item, re-queue, last error and times, a filter, paging, and polling that merges by item.
+- **Tests:** real-SQL races, a fake-clock sweep for both the retry and the abandon path, QueuesService 39 of 39, Gateway 417 of 417, Console 674 of 674.
+- **Follow-ups:**
+  - Add a test that runs the sweep, a re-queue and a late Complete at the same moment.
+  - Hide queue buttons without `queues.manage` (`build-console-design-system`).
+
 ## 2026-11-08: Platform dashboard revision
 `13a24e0` merges `fix/platform-dashboard`. Chunk `build-platform-dashboard`: Architect Wong, built by Hellcat (backend) and Rogue (Console), reviewed by Banshee (observability). Approved on revision cycle 2, which clears the first of the two Needs Revision chunks.
 - **Closes** Cable's G1, G3–G6 and G8–G11. G2, G7 and G12 were already closed by permission enforcement, tenant guards and spec §19.

@@ -138,7 +138,7 @@
 
 <script type="application/json" id="dashboard-data">{
   "meta": {
-    "snapshotAt": "2026-11-08T04:40:34.376Z",
+    "snapshotAt": "2026-11-08T20:24:39.361Z",
     "rosterLastUpdated": "2026-11-08T03:49:22.031Z",
     "sources": [
       ".claude/build-status.md",
@@ -190,6 +190,22 @@
     }
   ],
   "roster": [
+    {
+      "name": "Kitty Pryde",
+      "type": "architect",
+      "chunk": "build-agent-catalog",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-08T04:43:04.475Z"
+    },
+    {
+      "name": "Shang-Chi",
+      "type": "middleware-api-agent",
+      "chunk": "build-agent-catalog",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-08T04:43:04.475Z"
+    },
     {
       "name": "Gambit",
       "type": "architect",
@@ -858,8 +874,8 @@
       "name": "Adam Warlock",
       "type": "architect",
       "chunk": "build-queue-operations",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-08T03:55:29.685Z"
     },
     {
@@ -871,12 +887,20 @@
       "startedAt": "2026-11-08T03:57:37.341Z"
     },
     {
-      "name": "Hellcat",
+      "name": "Hellcat II",
       "type": "ui-ux-ax-agent",
       "chunk": "build-queue-operations",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-08T04:27:49.223Z"
+    },
+    {
+      "name": "Speedball",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-queue-operations",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-08T04:41:16.319Z"
     },
     {
       "name": "Wong",
@@ -2035,9 +2059,9 @@
       "blocks": "`build-queue-consumer`, `build-console-module-tests`",
       "precondition": null,
       "preStart": "Approved",
-      "postCompletion": "In progress",
-      "revisionCycles": 0,
-      "notes": "Added 2026-11-05 (gap closure, component spec §23). Bishop G7–G10: add item, re-queue, failure reasons, pagination, polling.<br/>**Pre-Start: Approved with conditions, Architect Adam Warlock, 2026-11-07, judged at master `4bf3ca3`** (branch `feat/queue-operations`, worktree `C:\\wt\\queue`, database `AgentPlatformQueue`, ports 67xx). Dependencies verified in this ledger: `build-spec-reconciliation`, `build-console-module-fixes`, `build-queues-service` all Post-Completion Approved. Brief checked against spec §16 (`RequeueItemAsync` Steps 1–4, Retry history, owner decisions of 2026-11-07: Failed or Abandoned only, `queues.manage`, reset retries, keep `ExceptionMessage`, sweep writes `Abandoned`) and §23 defaults: no drift. Scope collision: the in-flight `build-platform-dashboard` revision owns `EfPlatformMetricsService`, `DashboardController` and the Console Dashboard; this chunk stays in the Queues service, `QueuesController`, Console Queues pages, clients, hooks and new files. The dashboard's queue counts read only StatusId 1–4, so once the sweep writes `Abandoned` (5) those items drop out of its counts; reported to the Manager, not fixed here. Conditions: (1) the sweep writes `Abandoned` for every stale InProgress item (RetryCount + 1, EndedAt set, claim kept so a late Complete/Fail from the dead worker is refused); an Abandoned item is not auto-retried, it waits for manual re-queue (interpretation of the owner decision, flagged for owner confirmation); §16 `IQueueMaintenanceService` remark and the `ref.QueueItemStatusCodes` description of `Abandoned` (\"transient marker\") must be updated, the latter by a new migration numbered after 0031 at finish; (2) re-queue is one conditional UPDATE through the tenant-filtered parent, 403 before lookup, 409 for wrong state, 404 for unknown and foreign items alike; (3) the status filter is an additive optional parameter on `ListItemsAsync`, with a total count for paging; (4) the new route passes `GatewayRouteEnumerationTests`; (5) a concurrency test races re-queue against claims and parallel re-queues. Split dispatch: `data-engineer-agent` for the backend first, then `ui-ux-ax-agent` (routing-table primary) for the Console.",
+      "postCompletion": "Approved",
+      "revisionCycles": 1,
+      "notes": "Added 2026-11-05 (gap closure, component spec §23). Bishop G7–G10: add item, re-queue, failure reasons, pagination, polling.<br/>**Pre-Start: Approved with conditions, Architect Adam Warlock, 2026-11-07, judged at master `4bf3ca3`** (branch `feat/queue-operations`, worktree `C:\\wt\\queue`, database `AgentPlatformQueue`, ports 67xx). Dependencies verified in this ledger: `build-spec-reconciliation`, `build-console-module-fixes`, `build-queues-service` all Post-Completion Approved. Brief checked against spec §16 (`RequeueItemAsync` Steps 1–4, Retry history, owner decisions of 2026-11-07: Failed or Abandoned only, `queues.manage`, reset retries, keep `ExceptionMessage`, sweep writes `Abandoned`) and §23 defaults: no drift. Scope collision: the in-flight `build-platform-dashboard` revision owns `EfPlatformMetricsService`, `DashboardController` and the Console Dashboard; this chunk stays in the Queues service, `QueuesController`, Console Queues pages, clients, hooks and new files. The dashboard's queue counts read only StatusId 1–4, so once the sweep writes `Abandoned` (5) those items drop out of its counts; reported to the Manager, not fixed here. Conditions: (1) the sweep writes `Abandoned` for every stale InProgress item (RetryCount + 1, EndedAt set, claim kept so a late Complete/Fail from the dead worker is refused); an Abandoned item is not auto-retried, it waits for manual re-queue (interpretation of the owner decision, flagged for owner confirmation); §16 `IQueueMaintenanceService` remark and the `ref.QueueItemStatusCodes` description of `Abandoned` (\"transient marker\") must be updated, the latter by a new migration numbered after 0031 at finish; (2) re-queue is one conditional UPDATE through the tenant-filtered parent, 403 before lookup, 409 for wrong state, 404 for unknown and foreign items alike; (3) the status filter is an additive optional parameter on `ListItemsAsync`, with a total count for paging; (4) the new route passes `GatewayRouteEnumerationTests`; (5) a concurrency test races re-queue against claims and parallel re-queues. Split dispatch: `data-engineer-agent` for the backend first, then `ui-ux-ax-agent` (routing-table primary) for the Console.<br/>**Post-completion review cycle 1 (Architect Adam Warlock with QA reviewer Speedball, 2026-11-08, judged at `6d42e84` = `e4b91b8` backend by Wiccan + `b419028` Console by Hellcat II + merge of master `3fd03a4`): Needs Revision.** QA verified the re-queue UPDATE is one tenant-scoped conditional statement, permission-first, and race-safe against claims, parallel re-queues, the sweep and late Complete/Fail; the 404/409 diagnostic is safe. Gaps: (B1, QA blocking) QueueOperationsIntegrationTests.cs:338 runs the system-wide sweep at now+5h, which abandons QueueMaintenanceFakeClockIntegrationTests' fresh fake-dated item when the classes run in parallel (intermittent failure); (N1) the claim-versus-re-queue race test accepts zero claims in every trial, so it can pass without contention; (N3) the Console stale-response guard in useQueueItems.ts (requestSeq/cancelled) has no out-of-order test; (D1) documentation convention: QueuesPage and handleCreate (QueuesPage.tsx:22,32), the polling useEffect (useQueueItems.ts:94, Steps) and NoProjects.ProjectExistsAsync (QueueOperationsIntegrationTests.cs:33) lack doc comments. Sent back to the same specialists.<br/>**Post-completion review cycle 2 (Architect Adam Warlock, QA sign-off Speedball, 2026-11-08, judged at `7744995`): Approved.** Fixes verified directly: B1, the second sweep now uses `now` and both sweep classes share `[Collection(QueueSweep)]`; N1, the claim race asserts exactly one claim per trial after the winning re-queue; N3, two out-of-order tests (page and filter) fail with the guard removed (per Hellcat II); D1, doc comments present. Definition of Done: re-queue tested against the real service with refused permission, wrong state, unknown and foreign items; parallel re-queue and claim races with barriers and separate contexts; Console tests mock `IQueueClient` for loading, empty, error and 403. Do-not list: no per-attempt table (0032 only updates the `Abandoned` description); polling never resets page or filter. Docs and logging conventions checked on every touched file; no csproj changes. Architect's own runs in an overlay on `AgentPlatformQueue`: QueuesService 38/38, Gateway 417/417, all projects green except the 2 known IdentityAccess `PersonaSeedDataIntegrationTests`. The first full-solution run had SQL connection timeouts in untouched projects (IdentityAccess, CredentialBroker, Runtime, Toolkit, MultiTenancy, Gateway, Runner), and they all passed when re-run serially; Console 674/674, build clean. Branch `feat/queue-operations`: `e4b91b8`, `b419028`, merge `6d42e84`, `8f4fd06`, `7744995`. Migration `0032` (recheck at merge). Not pushed or merged. Status-doc blocks handed to the Manager. Open for owner: an Abandoned item is not auto-retried.",
       "assignedAgent": "Hellcat",
       "deliverables": [
         "Add item dialog using the existing `addItem` client",
@@ -2385,11 +2409,11 @@
       "dependsOn": "`build-permission-enforcement`, `build-workflow-registry`, `build-agent-toolkit`",
       "blocks": "`build-agent-invoke`, `build-library-console`",
       "precondition": null,
-      "preStart": "Not started",
-      "postCompletion": "Not started",
+      "preStart": "Approved",
+      "postCompletion": "In progress",
       "revisionCycles": 0,
-      "notes": "Added 2026-11-03 — net-new scope (component spec §21): reusable versioned Agents and Tools, `agent.invoke`, and the Console Library. Depends on `build-identity-provider`; coordinate with `build-studio-feature-pass` and the in-flight Runner control-flow work before starting. Planning only so far; no Architect verdict issued. **Plan 2026-11-05:** moved to Tier 10 and narrowed to definitions and API; run-time moved to `build-agent-invoke`, and UI to `build-library-console`. No longer needs Keycloak.",
-      "assignedAgent": null,
+      "notes": "Added 2026-11-03 — net-new scope (component spec §21): reusable versioned Agents and Tools, `agent.invoke`, and the Console Library. Depends on `build-identity-provider`; coordinate with `build-studio-feature-pass` and the in-flight Runner control-flow work before starting. Planning only so far; no Architect verdict issued. **Plan 2026-11-05:** moved to Tier 10 and narrowed to definitions and API; run-time moved to `build-agent-invoke`, and UI to `build-library-console`. No longer needs Keycloak. <br/>**Pre-Start: Approved with conditions, Architect Kitty Pryde, 2026-11-08** (master `3fd03a4`). Dependencies `build-permission-enforcement`, `build-workflow-registry`, `build-agent-toolkit` all Post-Completion: Approved. Brief checked against spec §21: consistent; the promotion gate and run-time belong to `build-agent-invoke`. `connectors.ConnectorRegistry` (0008), `projects.Projects`, `tenancy.Users` exist. No scope collision with in-flight `build-queue-operations` beyond the next migration number and shared Gateway files (`Program.cs`, route enumeration test). Specialist: `middleware-api-agent` Shang-Chi (schema in-chunk; no separate data engineer). Conditions: (C1) codes are exactly `agents.view` (all five personas), `agents.manage` (Admin, Project Owner, Author), `agents.publish` (Admin, Project Owner, Approver), `tools.manage` (Admin, Project Owner, Author), seeded idempotently by role name, and also wherever code seeds personas for new tenants. (C2) Gateway policies through `PermissionAuthorizationHandler`; the route enumeration test passes; services re-check publish. (C3) Tenant and user come only from the validated caller; project IDs go through `IProjectReader`; tool version IDs in a draft must be in the tenant; cross-tenant returns the same 404 as missing. (C4) Published immutability enforced in the service and in SQL (a trigger, since a single `app_role` cannot grant per row); editing a published version creates the next draft, with version-number races tested. (C5) A draft's `AuthoredBy` is the last user to save its content, so a checker cannot slip edits past maker-checker. (C6) Agent publish is refused for the author when any pinned tool version is `Write` or has a credential scope. (C7) Tool publish needs `tools.manage`; spec has no tool maker-checker (flag as an owner decision). (C8) `ConnectorType` checked against `connectors.ConnectorRegistry` in SQL; target type and scope name both set or both null; no secret fields, and secret-like keys in `OperationConfigJson` are refused; JSON validated. (C9) Model alias is a logical name checked against configured aliases; limit bounds are configured. (C10) Archived agents leave lists, but `GetVersionAsync` still returns their published versions. (C11) Real implementations tested on real SQL (architect.md 6a); Clean Architecture, docs and NLog conventions; data model spec `.md` and `.html`; no Runner, Harness or Queues changes. (C12) Migration number taken at finish (likely `0032`, may collide with `build-queue-operations`).",
+      "assignedAgent": "Shang-Chi",
       "deliverables": [
         "`AgentPlatform.AgentCatalog.{Domain,Application,Infrastructure}`, hosted through new Gateway controllers",
         "`agents.*` tables and a real migration, added to the data model spec (`.md` and `.html`)",

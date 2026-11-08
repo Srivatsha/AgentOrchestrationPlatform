@@ -2,11 +2,19 @@
  * File: QueueItemsPanel.tsx
  * The expanded, in-place item list for one queue row on `QueuesPage` -- fetched on demand (only
  * when a queue is expanded), not pre-fetched for every queue on the page.
+ *
+ * Updated 2026-11-08 (build-queue-operations): server paging and a status filter, per-item last error /
+ * start / end / retry count (the item's current RetryCount and last ExceptionMessage only -- there is no
+ * per-attempt history), a re-queue action for Failed or Abandoned items, an add-item dialog, and live
+ * reconciliation by item that never resets the page or filter (see `useQueueItems`).
  */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useClients } from '../clients/ClientProvider';
+import { useQueueItems } from '../hooks/useQueueItems';
 import { ApiError } from '../api/errors';
-import type { QueueItemSummary } from '../api/IQueueClient';
+import type { QueueItemStatus, QueueItemSummary } from '../api/IQueueClient';
+import { Dialog } from './Dialog';
+import { IconPlus } from './icons';
 
 const STATUS_TONE: Record<QueueItemSummary['statusName'], string> = {
   New: 'bg-accent-tint text-accent',
@@ -16,67 +24,301 @@ const STATUS_TONE: Record<QueueItemSummary['statusName'], string> = {
   Abandoned: 'bg-surface-2 text-ink-muted',
 };
 
-export function QueueItemsPanel({ queueId }: { queueId: string }) {
+const STATUSES: QueueItemStatus[] = ['New', 'InProgress', 'Successful', 'Failed', 'Abandoned'];
+/** Rows per page. */
+export const QUEUE_ITEMS_PAGE_SIZE = 25;
+
+/**
+ * Turns a failed re-queue or add-item call into a sentence the user can act on.
+ * @param e The thrown value.
+ * @param action What was being attempted, e.g. "re-queue this item".
+ * @returns The message to show in an alert.
+ * @remarks
+ * Steps: 403 names the missing permission; 409 says the item is not re-queueable; 404 says it is gone;
+ * anything else shows the server's message, or a generic one.
+ */
+function describeFailure(e: unknown, action: string): string {
+  if (e instanceof ApiError) {
+    if (e.status === 403) return `You do not have permission (queues.manage) to ${action}.`;
+    if (e.status === 409) return `This item is no longer Failed or Abandoned, so it was not re-queued. The list has been refreshed.`;
+    if (e.status === 404) return `This item no longer exists in this queue.`;
+    return e.message;
+  }
+  return `Could not ${action}.`;
+}
+
+/** Formats an optional timestamp for a table cell. */
+function when(value: string | null): string {
+  return value ? new Date(value).toLocaleString() : '—';
+}
+
+/**
+ * The item table for one queue.
+ * @param queueId The queue whose items are shown.
+ * @param onChanged Called after an item is added or re-queued so the parent can refresh the queue's counts.
+ * @remarks
+ * Steps:
+ * 1. Own the page and filter in state; changing the filter returns to the first page.
+ * 2. Read the page through `useQueueItems`, which polls without touching either value.
+ * 3. Render loading, error (403 gets its own wording), empty (filtered or not) or the table.
+ * 4. Re-queue posts then refreshes; the add dialog posts then refreshes.
+ */
+export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onChanged?: () => void }) {
   const { queueClient } = useClients();
-  const [items, setItems] = useState<QueueItemSummary[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<ApiError | null>(null);
+  const [page, setPage] = useState(0);
+  const [status, setStatus] = useState<QueueItemStatus | null>(null);
+  const { items, totalCount, isLoading, error, refresh } = useQueueItems(queueId, page, QUEUE_ITEMS_PAGE_SIZE, status);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyItem, setBusyItem] = useState<string | null>(null);
+  const [showAdd, setShowAdd] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    queueClient
-      .listItems(queueId, 0, 25)
-      .then((result) => {
-        if (!cancelled) setItems(result);
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setError(e instanceof ApiError ? e : new ApiError('Failed to load items.', null, 'unknown'));
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [queueClient, queueId]);
+  const pageCount = Math.max(1, Math.ceil(totalCount / QUEUE_ITEMS_PAGE_SIZE));
+  const first = totalCount === 0 ? 0 : page * QUEUE_ITEMS_PAGE_SIZE + 1;
+  const last = page * QUEUE_ITEMS_PAGE_SIZE + items.length;
 
-  if (isLoading) return <p className="px-4 py-3 text-xs text-ink-soft">Loading items…</p>;
-  if (error)
-    return (
-      <p className="px-4 py-3 text-xs text-danger" role="alert">
-        {error.message}
-      </p>
-    );
-  if (items.length === 0) return <p className="px-4 py-3 text-xs text-ink-soft">No items in this queue yet.</p>;
+  /** Re-queues one item, then refreshes the list and the parent's counts, success or conflict alike. */
+  async function handleRequeue(item: QueueItemSummary) {
+    setActionError(null);
+    setBusyItem(item.itemId);
+    try {
+      await queueClient.requeueItem(queueId, item.itemId);
+      onChanged?.();
+    } catch (e) {
+      setActionError(describeFailure(e, 're-queue this item'));
+    } finally {
+      setBusyItem(null);
+      refresh();
+    }
+  }
+
+  /** Changes the filter and returns to the first page. */
+  function changeStatus(value: string) {
+    setStatus(value === '' ? null : (value as QueueItemStatus));
+    setPage(0);
+  }
 
   return (
     <div className="border-t border-line bg-bg px-4 py-3">
-      <table className="w-full text-xs">
-        <thead>
-          <tr className="text-left text-ink-muted">
-            <th className="pb-1.5 pr-3 font-medium">Status</th>
-            <th className="pb-1.5 pr-3 font-medium">Reference</th>
-            <th className="pb-1.5 pr-3 font-medium">Priority</th>
-            <th className="pb-1.5 pr-3 font-medium">Retries</th>
-            <th className="pb-1.5 font-medium">Created</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((item) => (
-            <tr key={item.itemId} className="border-t border-line/60">
-              <td className="py-1.5 pr-3">
-                <span className={`inline-flex rounded-sm px-1.5 py-0.5 font-medium ${STATUS_TONE[item.statusName]}`}>
-                  {item.statusName}
-                </span>
-              </td>
-              <td className="py-1.5 pr-3 font-mono text-ink-soft">{item.reference || '—'}</td>
-              <td className="py-1.5 pr-3 text-ink-soft">{item.priority}</td>
-              <td className="py-1.5 pr-3 text-ink-soft">{item.retryCount}</td>
-              <td className="py-1.5 text-ink-soft">{new Date(item.createdAt).toLocaleString()}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <label className="text-xs text-ink-muted" htmlFor={`status-${queueId}`}>
+            Status
+          </label>
+          <select
+            id={`status-${queueId}`}
+            className="field-input w-auto py-1 text-xs"
+            value={status ?? ''}
+            onChange={(e) => changeStatus(e.target.value)}
+          >
+            <option value="">All</option>
+            {STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </div>
+        <button type="button" className="btn-secondary" onClick={() => setShowAdd(true)}>
+          <IconPlus size={14} />
+          Add item
+        </button>
+      </div>
+
+      {actionError && (
+        <p className="mb-2 text-xs text-danger" role="alert">
+          {actionError}
+        </p>
+      )}
+
+      {isLoading && <p className="py-2 text-xs text-ink-soft">Loading items…</p>}
+      {!isLoading && error && (
+        <p className="py-2 text-xs text-danger" role="alert">
+          {error.status === 403 ? 'You do not have permission to view this queue’s items.' : error.message}
+        </p>
+      )}
+      {!isLoading && !error && items.length === 0 && (
+        <p className="py-2 text-xs text-ink-soft">
+          {status ? `No ${status} items in this queue.` : 'No items in this queue yet.'}
+        </p>
+      )}
+
+      {!isLoading && items.length > 0 && (
+        <>
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left text-ink-muted">
+                <th className="pb-1.5 pr-3 font-medium">Status</th>
+                <th className="pb-1.5 pr-3 font-medium">Reference</th>
+                <th className="pb-1.5 pr-3 font-medium">Priority</th>
+                <th className="pb-1.5 pr-3 font-medium">Retries</th>
+                <th className="pb-1.5 pr-3 font-medium">Created</th>
+                <th className="pb-1.5 pr-3 font-medium">Started</th>
+                <th className="pb-1.5 pr-3 font-medium">Ended</th>
+                <th className="pb-1.5 pr-3 font-medium">Last error</th>
+                <th className="pb-1.5 font-medium">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((item) => {
+                const requeueable = item.statusName === 'Failed' || item.statusName === 'Abandoned';
+                return (
+                  <tr key={item.itemId} className="border-t border-line/60 align-top">
+                    <td className="py-1.5 pr-3">
+                      <span className={`inline-flex rounded-sm px-1.5 py-0.5 font-medium ${STATUS_TONE[item.statusName]}`}>
+                        {item.statusName}
+                      </span>
+                    </td>
+                    <td className="py-1.5 pr-3 font-mono text-ink-soft">{item.reference || '—'}</td>
+                    <td className="py-1.5 pr-3 text-ink-soft">{item.priority}</td>
+                    <td className="py-1.5 pr-3 text-ink-soft">{item.retryCount}</td>
+                    <td className="py-1.5 pr-3 text-ink-soft">{new Date(item.createdAt).toLocaleString()}</td>
+                    <td className="py-1.5 pr-3 text-ink-soft">{when(item.startedAt)}</td>
+                    <td className="py-1.5 pr-3 text-ink-soft">{when(item.endedAt)}</td>
+                    <td className="max-w-xs break-words py-1.5 pr-3 text-ink-soft">{item.exceptionMessage || '—'}</td>
+                    <td className="py-1.5">
+                      {requeueable && (
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={busyItem === item.itemId}
+                          aria-label={`Re-queue ${item.reference || item.itemId}`}
+                          onClick={() => void handleRequeue(item)}
+                        >
+                          {busyItem === item.itemId ? 'Re-queuing…' : 'Re-queue'}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <nav className="mt-2 flex items-center justify-between text-xs text-ink-soft" aria-label="Item pages">
+            <span>
+              {first}–{last} of {totalCount}
+            </span>
+            <div className="flex items-center gap-2">
+              <button type="button" className="btn-secondary" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>
+                Previous
+              </button>
+              <span>
+                Page {page + 1} of {pageCount}
+              </span>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={page + 1 >= pageCount}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Next
+              </button>
+            </div>
+          </nav>
+        </>
+      )}
+
+      {showAdd && (
+        <AddItemDialog
+          queueId={queueId}
+          onClose={() => setShowAdd(false)}
+          onAdded={() => {
+            setShowAdd(false);
+            onChanged?.();
+            refresh();
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/**
+ * The add-item dialog: content JSON, optional reference, priority.
+ * @param queueId The queue to add to.
+ * @param onClose Closes without adding.
+ * @param onAdded Called after the server accepted the item.
+ * @remarks
+ * Steps: 1. Validate the content is JSON before sending anything. 2. Call `addItem` with the content
+ * string, the trimmed reference (null when blank) and the priority. 3. Show 403/other failures in the
+ * dialog and keep it open so nothing typed is lost.
+ */
+function AddItemDialog({ queueId, onClose, onAdded }: { queueId: string; onClose(): void; onAdded(): void }) {
+  const { queueClient } = useClients();
+  const [content, setContent] = useState('{}');
+  const [reference, setReference] = useState('');
+  const [priority, setPriority] = useState('0');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  /** Validates, then submits. */
+  async function submit() {
+    setFormError(null);
+    try {
+      JSON.parse(content);
+    } catch {
+      setFormError('Content must be valid JSON.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await queueClient.addItem(queueId, content, reference.trim() || null, Number(priority) || 0);
+      onAdded();
+    } catch (e) {
+      setFormError(describeFailure(e, 'add items to this queue'));
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Dialog title="Add item" onClose={onClose}>
+      <div className="flex flex-col gap-3">
+        <div>
+          <label className="field-label" htmlFor="item-content">
+            Content (JSON)
+          </label>
+          <textarea
+            id="item-content"
+            className="field-input font-mono"
+            rows={5}
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+            autoFocus
+          />
+        </div>
+        <div>
+          <label className="field-label" htmlFor="item-reference">
+            Reference (optional; a repeated reference is not added twice)
+          </label>
+          <input id="item-reference" className="field-input" value={reference} onChange={(e) => setReference(e.target.value)} />
+        </div>
+        <div>
+          <label className="field-label" htmlFor="item-priority">
+            Priority
+          </label>
+          <input
+            id="item-priority"
+            type="number"
+            className="field-input"
+            value={priority}
+            onChange={(e) => setPriority(e.target.value)}
+          />
+        </div>
+        {formError && (
+          <p className="text-sm text-danger" role="alert">
+            {formError}
+          </p>
+        )}
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" className="btn-secondary" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn-primary" disabled={submitting} onClick={() => void submit()}>
+            {submitting ? 'Adding…' : 'Add item'}
+          </button>
+        </div>
+      </div>
+    </Dialog>
   );
 }

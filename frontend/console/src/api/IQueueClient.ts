@@ -2,6 +2,7 @@
  * File: IQueueClient.ts
  * Added 2026-10-29 (Tier 5). Contract for the Queues module, against the real Gateway routes
  * backed by build-queues-service (Tier 4).
+ * Updated 2026-11-08 (build-queue-operations): paged items envelope, status filter, requeue, abandonedCount.
  */
 
 /** One queue, matching `WorkQueueSummary` on the Gateway. */
@@ -15,6 +16,8 @@ export interface WorkQueueSummary {
   inProgressCount: number;
   successfulCount: number;
   failedCount: number;
+  /** Items a worker crash left stale (spec section 16); distinct from a real failure. */
+  abandonedCount: number;
 }
 
 /** One queue item, matching `QueueItemSummary` on the Gateway. */
@@ -31,6 +34,17 @@ export interface QueueItemSummary {
   exceptionMessage: string | null;
 }
 
+/** One page of a queue's items, matching the Gateway's paged envelope. `totalCount` honors the status filter. */
+export interface QueueItemsPage {
+  items: QueueItemSummary[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+}
+
+/** The statuses a queue item can be filtered by. */
+export type QueueItemStatus = QueueItemSummary['statusName'];
+
 /** Contract for the Queues module. */
 export interface IQueueClient {
   /** Lists queues in the ambient tenant, each with live per-status item counts. Added
@@ -41,8 +55,11 @@ export interface IQueueClient {
   /** Creates a queue. Server-side requires `queues.manage`. */
   createQueue(name: string, maxRetries: number, projectId: string | null): Promise<{ queueId: string }>;
 
-  /** Lists one queue's items, newest first. */
-  listItems(queueId: string, page: number, pageSize: number): Promise<QueueItemSummary[]>;
+  /** Lists one page of a queue's items, newest first. `page` is zero-based; `status` optionally filters. */
+  listItems(queueId: string, page: number, pageSize: number, status?: QueueItemStatus | null): Promise<QueueItemsPage>;
+
+  /** Re-queues a Failed or Abandoned item (needs `queues.manage`). Rejects 403/404/409 as `ApiError`. */
+  requeueItem(queueId: string, itemId: string): Promise<void>;
 
   /** Adds an item to a queue. Idempotent when `reference` is supplied. */
   addItem(queueId: string, specificContentJson: string, reference: string | null, priority: number): Promise<{ itemId: string }>;

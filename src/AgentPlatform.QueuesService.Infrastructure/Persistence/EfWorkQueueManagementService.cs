@@ -10,6 +10,10 @@
 // permission check, so a foreign and a missing project id are refused identically; and a duplicate
 // queue name surfaces as QueueNameAlreadyExistsException from an insert-first catch of the SQL
 // unique violation - never a check-then-insert - the same shape EfProjectStore uses.
+//
+// Queue operations (2026-11): RequeueItemAsync is one conditional ExecuteUpdateAsync (status in
+// Failed/Abandoned, tenant resolved through the filtered WorkQueues parent), the same shape as
+// EfQueueConsumer.FailAsync; ListItemsPageAsync adds the optional status filter and total count.
 
 namespace AgentPlatform.QueuesService.Infrastructure.Persistence;
 
@@ -27,6 +31,10 @@ using AgentPlatform.QueuesService.Infrastructure.Persistence.Records;
 public sealed class EfWorkQueueManagementService : IWorkQueueManagementService
 {
     private const string QueuesManagePermissionCode = "queues.manage";
+
+    private static readonly byte NewStatusId = QueueItemStatus.New.ToStatusId();
+    private static readonly byte FailedStatusId = QueueItemStatus.Failed.ToStatusId();
+    private static readonly byte AbandonedStatusId = QueueItemStatus.Abandoned.ToStatusId();
 
     /// <summary>SQL Server error numbers for a UNIQUE index/constraint violation (same pair EfProjectStore uses).</summary>
     private static readonly int[] UniqueConstraintViolationErrorNumbers = { 2627, 2601 };
@@ -138,14 +146,28 @@ public sealed class EfWorkQueueManagementService : IWorkQueueManagementService
                 CountFor(QueueItemStatus.New),
                 CountFor(QueueItemStatus.InProgress),
                 CountFor(QueueItemStatus.Successful),
-                CountFor(QueueItemStatus.Failed)));
+                CountFor(QueueItemStatus.Failed),
+                CountFor(QueueItemStatus.Abandoned)));
         }
 
         return summaries;
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<QueueItemSummary>> ListItemsAsync(Guid queueId, int page, int pageSize)
+    public async Task<IReadOnlyList<QueueItemSummary>> ListItemsAsync(Guid queueId, int page, int pageSize, QueueItemStatus? status = null) =>
+        (await ListItemsPageAsync(queueId, page, pageSize, status).ConfigureAwait(false)).Items;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve the queue through the tenant-filtered WorkQueues set; a missing and a foreign queue
+    ///    both throw QueueNotFoundException.
+    /// 2. Build one filtered query (queue, optional status). IX_QueueItems_Claimable
+    ///    (QueueId, StatusId, ...) serves the equality seek and the count, so no new index.
+    /// 3. Count the matches, then read the requested page newest first (ItemId breaks ties so
+    ///    paging is stable).
+    /// </remarks>
+    public async Task<QueueItemPage> ListItemsPageAsync(Guid queueId, int page, int pageSize, QueueItemStatus? status = null)
     {
         var queueExists = await _db.WorkQueues.AnyAsync(q => q.QueueId == queueId).ConfigureAwait(false);
         if (!queueExists)
@@ -153,15 +175,24 @@ public sealed class EfWorkQueueManagementService : IWorkQueueManagementService
             throw new QueueNotFoundException(queueId);
         }
 
-        var records = await _db.QueueItems.AsNoTracking()
-            .Where(i => i.QueueId == queueId)
+        var safePage = Math.Max(page, 0);
+        var query = _db.QueueItems.AsNoTracking().Where(i => i.QueueId == queueId);
+        if (status.HasValue)
+        {
+            var statusId = status.Value.ToStatusId();
+            query = query.Where(i => i.StatusId == statusId);
+        }
+
+        var total = await query.CountAsync().ConfigureAwait(false);
+        var records = await query
             .OrderByDescending(i => i.CreatedAt)
-            .Skip(Math.Max(page, 0) * pageSize)
+            .ThenBy(i => i.ItemId)
+            .Skip(safePage * pageSize)
             .Take(pageSize)
             .ToListAsync()
             .ConfigureAwait(false);
 
-        return records.Select(i => new QueueItemSummary(
+        var items = records.Select(i => new QueueItemSummary(
             i.ItemId,
             i.QueueId,
             QueueItemStatusExtensions.ParseStatusId(i.StatusId).ToString(),
@@ -172,6 +203,58 @@ public sealed class EfWorkQueueManagementService : IWorkQueueManagementService
             i.StartedAt.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(i.StartedAt.Value, DateTimeKind.Utc)) : null,
             i.EndedAt.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(i.EndedAt.Value, DateTimeKind.Utc)) : null,
             i.ExceptionMessage)).ToList();
+
+        return new QueueItemPage(items, total, safePage, pageSize);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Reject the caller unless they hold queues.manage (before any lookup).
+    /// 2. ONE ExecuteUpdateAsync conditioned on ItemId, StatusId in (Failed, Abandoned), the optional
+    ///    queue id, and the queue resolving through the tenant-filtered WorkQueues: set New,
+    ///    RetryCount 0, clear ProcessedByConsumerId/StartedAt/EndedAt; ExceptionMessage is left as is.
+    ///    The status predicate is the concurrency guard: a claim only picks New rows, and of N
+    ///    parallel re-queues exactly one matches Failed/Abandoned (the rest see New). No transaction
+    ///    or lock is held beyond this single statement.
+    /// 3. One row affected: done. Otherwise a read-only diagnostic decides 404 versus 409.
+    /// </remarks>
+    public async Task RequeueItemAsync(Guid itemId, Guid? queueId = null)
+    {
+        await EnsureCallerCanManageAsync().ConfigureAwait(false);
+
+        var rowsAffected = await _db.QueueItems
+            .Where(i => i.ItemId == itemId
+                     && (i.StatusId == FailedStatusId || i.StatusId == AbandonedStatusId)
+                     && (queueId == null || i.QueueId == queueId)
+                     && _db.WorkQueues.Any(q => q.QueueId == i.QueueId))
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(i => i.StatusId, NewStatusId)
+                .SetProperty(i => i.RetryCount, 0)
+                .SetProperty(i => i.ProcessedByConsumerId, (Guid?)null)
+                .SetProperty(i => i.StartedAt, (DateTime?)null)
+                .SetProperty(i => i.EndedAt, (DateTime?)null))
+            .ConfigureAwait(false);
+
+        if (rowsAffected == 1)
+        {
+            return;
+        }
+
+        var currentStatusId = await _db.QueueItems.AsNoTracking()
+            .Where(i => i.ItemId == itemId
+                     && (queueId == null || i.QueueId == queueId)
+                     && _db.WorkQueues.Any(q => q.QueueId == i.QueueId))
+            .Select(i => (byte?)i.StatusId)
+            .FirstOrDefaultAsync()
+            .ConfigureAwait(false);
+
+        if (currentStatusId is null)
+        {
+            throw new QueueItemNotFoundException(itemId);
+        }
+
+        throw new QueueItemNotRequeueableException(itemId, QueueItemStatusExtensions.ParseStatusId(currentStatusId.Value));
     }
 
     /// <summary>Throws <see cref="QueueAuthorizationException"/> unless the ambient caller holds <c>queues.manage</c>.</summary>

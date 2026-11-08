@@ -27,6 +27,9 @@ using AgentPlatform.QueuesService.Infrastructure.Persistence;
 /// <summary>Shared connection string, seeding helpers, and context builders for real-database integration tests.</summary>
 public static class TestSupport
 {
+    /// <summary>xUnit collection name for every class that runs the system-wide stale-claim sweep or seeds fake-dated InProgress items; the collection runs serially so a sweep never touches another test's rows.</summary>
+    public const string QueueSweepCollection = "QueueSweep";
+
     /// <summary>The real local SQL Server instance/database every Tier 1-4 chunk's own tests already run against.</summary>
     public const string ConnectionString = @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;";
 
@@ -167,8 +170,10 @@ public static class TestSupport
     /// matching build-projects-service's identical <c>TestSupport.FixedTenantContextAccessor</c> precedent.</summary>
     private sealed class FixedTenantContextAccessor : ITenantContextAccessor
     {
+        /// <summary>Creates the accessor returning <paramref name="tenantId"/>.</summary>
         public FixedTenantContextAccessor(TenantId tenantId) => Current = tenantId;
 
+        /// <summary>The fixed tenant.</summary>
         public TenantId Current { get; }
     }
 
@@ -185,6 +190,7 @@ public static class TestSupport
     /// the wrong tenant's data.</summary>
     private sealed class UnresolvedTenantContextAccessor : ITenantContextAccessor
     {
+        /// <summary>Always throws, as an unresolved scope does.</summary>
         public TenantId Current => throw new TenantContextNotSetException();
     }
 }
