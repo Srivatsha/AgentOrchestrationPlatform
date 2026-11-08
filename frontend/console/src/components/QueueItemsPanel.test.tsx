@@ -208,6 +208,70 @@ describe('QueueItemsPanel filter and paging', () => {
   });
 });
 
+/** A promise whose resolution the test controls. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+}
+
+describe('QueueItemsPanel stale responses', () => {
+  /**
+   * Builds a listItems fake: the first call resolves at once, later calls wait on the returned deferreds
+   * in call order. Lets a test make an older request finish after a newer one.
+   */
+  function sequenced() {
+    const later: ReturnType<typeof deferred<QueueItemsPage>>[] = [];
+    let calls = 0;
+    const listItems = vi.fn(async (_q: string, page: number) => {
+      calls += 1;
+      if (calls === 1) return pageOf([item({ itemId: 'first', reference: 'first-load' })], 60, page);
+      const d = deferred<QueueItemsPage>();
+      later.push(d);
+      return d.promise;
+    });
+    return { listItems, later };
+  }
+
+  it('keeps page 1 when the page 0 response arrives after it', async () => {
+    const { listItems, later } = sequenced();
+    renderPanel({ listItems });
+    await screen.findByText('first-load');
+    // A poll for page 0 goes out and stays in flight.
+    await act(async () => { setHidden(false); });
+    expect(later).toHaveLength(1);
+    // The user moves to page 1; that request is newer.
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(later).toHaveLength(2));
+    await act(async () => { later[1].resolve(pageOf([item({ itemId: 'p1', reference: 'page-1-row' })], 60, 1)); });
+    expect(await screen.findByText('page-1-row')).toBeInTheDocument();
+    // The older page 0 response lands last and must be ignored.
+    await act(async () => { later[0].resolve(pageOf([item({ itemId: 'p0', reference: 'page-0-row' })], 60, 0)); });
+    expect(screen.getByText('page-1-row')).toBeInTheDocument();
+    expect(screen.queryByText('page-0-row')).toBeNull();
+    expect(screen.getByText('Page 2 of 3')).toBeInTheDocument();
+  });
+
+  it('keeps the new filter rows when the old filter response arrives after it', async () => {
+    const { listItems, later } = sequenced();
+    renderPanel({ listItems });
+    await screen.findByText('first-load');
+    // A poll under the old (no) filter goes out and stays in flight.
+    await act(async () => { setHidden(false); });
+    expect(later).toHaveLength(1);
+    // The user picks a filter; that request is newer.
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'Failed' } });
+    await waitFor(() => expect(later).toHaveLength(2));
+    await act(async () => { later[1].resolve(pageOf([item({ itemId: 'f', reference: 'failed-row', statusName: 'Failed' })], 1, 0)); });
+    expect(await screen.findByText('failed-row')).toBeInTheDocument();
+    // The old-filter response lands last and must be ignored.
+    await act(async () => { later[0].resolve(pageOf([item({ itemId: 'n', reference: 'unfiltered-row' })], 60, 0)); });
+    expect(screen.getByText('failed-row')).toBeInTheDocument();
+    expect(screen.queryByText('unfiltered-row')).toBeNull();
+    expect(screen.getByLabelText('Status')).toHaveValue('Failed');
+  });
+});
+
 describe('QueueItemsPanel polling', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());

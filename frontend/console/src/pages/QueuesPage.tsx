@@ -19,6 +19,15 @@ import { QueueItemsPanel } from '../components/QueueItemsPanel';
 import { IconChevronDown, IconChevronRight, IconPlus, IconQueues } from '../components/icons';
 import { ApiError } from '../api/errors';
 
+/**
+ * The Queues module page.
+ * @param projectId Optional project scope; null lists every queue and creates unscoped queues.
+ * @remarks
+ * Steps:
+ * 1. Load the queue list (scoped when `projectId` is set) with its counts.
+ * 2. Render one expandable row per queue; the open row shows its items panel, which refreshes the counts on change.
+ * 3. A "New queue" dialog creates a queue through `handleCreate`.
+ */
 export function QueuesPage({ projectId = null }: { projectId?: string | null } = {}) {
   const { queues, isLoading, error, refresh } = useQueues(projectId);
   const { queueClient } = useClients();
@@ -29,6 +38,16 @@ export function QueuesPage({ projectId = null }: { projectId?: string | null } =
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  /**
+   * Creates a queue from the dialog fields.
+   * @remarks
+   * Steps:
+   * 1. Clear any previous form error and mark the form as submitting.
+   * 2. Call `createQueue` with the trimmed name, the retry count (0 if not a number) and the project scope.
+   * 3. On success close the dialog, reset the fields and refresh the queue list.
+   * 4. On failure keep the dialog open and show the API message (or a generic one).
+   * 5. Always clear the submitting flag.
+   */
   async function handleCreate() {
     setFormError(null);
     setSubmitting(true);

@@ -72,6 +72,17 @@ export function useQueueItems(
   const [refreshToken, setRefreshToken] = useState(0);
   const requestSeq = useRef(0);
 
+  /**
+   * Fetches the current page and applies it unless it has been superseded.
+   * @param background True for a poll tick: a failure is swallowed instead of surfaced.
+   * @param isCancelled Reports whether the owning effect has been torn down.
+   * @remarks
+   * Steps:
+   * 1. Take the next sequence number so any older in-flight request becomes stale.
+   * 2. Await the server page; drop the result if the effect was cancelled or a newer request started.
+   * 3. Otherwise merge rows, set the total and clear the error (or set the error for a foreground failure).
+   * 4. Clear the loading flag only for the latest, still-live request.
+   */
   const fetchPage = useCallback(
     async (background: boolean, isCancelled: () => boolean) => {
       const seq = ++requestSeq.current;
@@ -91,11 +102,23 @@ export function useQueueItems(
     [queueClient, queueId, page, pageSize, status],
   );
 
+  /**
+   * Loads the page and keeps it live while the queue/page/filter stays the same.
+   * @remarks
+   * Steps:
+   * 1. Start a foreground fetch for the current inputs.
+   * 2. Start an interval whose ticks fetch in the background, skipping ticks while the tab is hidden.
+   * 3. Also fetch once when the tab becomes visible again.
+   * 4. On cleanup (inputs changed or unmount) mark the effect cancelled so its late responses are ignored,
+   *    and remove the timer and listener.
+   */
   useEffect(() => {
     let cancelled = false;
+    /** Reports whether this effect run has been torn down. */
     const isCancelled = () => cancelled;
     void fetchPage(false, isCancelled);
 
+    /** Background poll: fetch the current page unless the tab is hidden. */
     const tick = () => {
       if (!document.hidden) void fetchPage(true, isCancelled);
     };
@@ -108,6 +131,7 @@ export function useQueueItems(
     };
   }, [fetchPage, pollMs, refreshToken]);
 
+  /** Forces the effect to re-run, giving a fresh foreground fetch of the current page. */
   const refresh = useCallback(() => setRefreshToken((t) => t + 1), []);
 
   return { items, totalCount, isLoading, error, refresh };
