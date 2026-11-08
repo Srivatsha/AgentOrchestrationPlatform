@@ -10,8 +10,10 @@ import type { DashboardSummary, IDashboardClient, ProjectMetricsSummary } from '
 /** HTTP-backed `IDashboardClient`. */
 export class HttpDashboardClient implements IDashboardClient {
   /** @inheritdoc */
-  async getSummary(windowDays: number): Promise<DashboardSummary> {
-    return apiFetch<DashboardSummary>(`/api/v1/dashboard/summary?windowDays=${windowDays}`);
+  async getSummary(windowDays: number, projectId?: string | null): Promise<DashboardSummary> {
+    // Steps: append projectId (encoded) only when one is selected.
+    const project = projectId ? `&projectId=${encodeURIComponent(projectId)}` : '';
+    return apiFetch<DashboardSummary>(`/api/v1/dashboard/summary?windowDays=${windowDays}${project}`);
   }
 
   /** @inheritdoc */

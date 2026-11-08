@@ -3,7 +3,7 @@
  * One labeled metric card -- the Dashboard's landing-page summary cards. A plain, reusable
  * presentational component: it knows nothing about where its number comes from, so every one of
  * the five Dashboard metric families (runs/approvals/queues/cost/agent activity) renders through
- * the same component rather than five bespoke card layouts.
+ * the same component rather than five bespoke card layouts. An optional `scope` note says when a card is not filtered by the page's selected project.
  */
 import type { ReactNode } from 'react';
 
@@ -13,12 +13,15 @@ export function StatTile({
   sub,
   icon,
   tone = 'default',
+  scope,
 }: {
   label: string;
   value: ReactNode;
   sub?: ReactNode;
   icon: ReactNode;
   tone?: 'default' | 'success' | 'warning' | 'danger';
+  /** Optional scope note (e.g. "All projects") shown under the label when the card ignores the page's project filter. */
+  scope?: string;
 }) {
   const toneClasses: Record<string, string> = {
     default: 'bg-accent-tint text-accent',
@@ -35,6 +38,7 @@ export function StatTile({
       <div className="min-w-0">
         <div className="text-xs font-medium uppercase tracking-wide text-ink-muted">{label}</div>
         <div className="font-display text-2xl font-semibold text-ink">{value}</div>
+        {scope && <div className="text-xs text-ink-muted" data-testid="stat-scope">{scope}</div>}
         {sub && <div className="mt-0.5 text-xs text-ink-soft">{sub}</div>}
       </div>
     </div>
