@@ -43,3 +43,26 @@ Import `tokens.css` once at the app's entry point, before any component styles.
 **If a token you need doesn't exist yet:** add it to `tokens.css` first (both light and dark blocks), commit that change, then use it — don't hardcode a value in a component and don't invent a parallel token file. If both Console and Studio are being built at the same time and you're not sure whether the other has already added something, re-read this file fresh before adding — the same concurrent-write discipline as the backend's shared ledger files applies here too.
 
 **Semantic status colors are not the brand accent.** `success`/`danger`/`warning` map onto run and approval state (see `tokens.css`'s own comment for the exact mapping to `ref.RunStatusCodes`/`ref.ApprovalStatusCodes`) and must never be reused for decoration; `accent` is the only brand color and must never be reused to mean a status.
+
+## Tokens added by `build-console-design-system`
+
+Every token below exists in the light block and both dark blocks of `tokens.css` (the `prefers-color-scheme` block and `[data-theme="dark"]`), and is mapped in `frontend/console/tailwind.config.js`. Change a value here once and every button, tab, header and footer follows.
+
+| Token | Tailwind name | Purpose |
+|---|---|---|
+| `--color-accent-hover` | `bg-accent-hover` | Hover fill of `btn-primary`. |
+| `--color-danger-ink` | `text-danger-ink` | Text on a solid danger fill (`btn-danger`). White on the light red, near-black on the lighter dark-theme red, so both pass AA. |
+| `--color-danger-hover` | `bg-danger-hover` | Hover fill of `btn-danger`. |
+| `--color-focus-ring` | `ring-focus` | The keyboard focus ring on every focusable element. Defaults to the accent; override alone to diverge. |
+| `--shadow-sm` / `--shadow-md` / `--shadow-lg` | `shadow-sm` / `shadow-md` / `shadow-lg` | Elevation scale: cards, menus and popovers, dialogs. Heavier in dark theme. |
+| `--header-height` | `h-header`, `min-h-header` | Application header height. |
+| `--footer-height` | `h-footer`, `min-h-footer` | Application footer height. |
+| `--radius-full` | `rounded-full` | Pills, avatars, badges. |
+
+Surface levels already existed and are the scale to use: `bg` (page), `surface` (cards, header, footer), `surface-2` (hover and secondary fills), `surface-raised` (menus, dialogs).
+
+`--color-ink-muted` was darkened in both themes so small muted text meets 4.5:1 against the page background. Use `ink-soft` or stronger for text that matters; `ink-muted` is for hints and placeholders.
+
+### Proving a one-file change
+
+Open the style guide (`/dev/ui`, dev server only) and edit `--color-accent` in `tokens.css`: the primary button, active tab, header mark, nav highlight and focus ring all change with no other edit.

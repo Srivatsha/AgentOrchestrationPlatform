@@ -88,4 +88,12 @@ describe('AppShell', () => {
     expect(links).toEqual(['Dashboard', 'Workflow Studio', 'Environments', 'Runs', 'Approvals', 'Queues', 'Projects', 'Assets', 'Personas']);
     expect(screen.getByRole('link', { name: 'Runs' })).toHaveAttribute('href', '/runs');
   });
+
+  it('frames the page with the application header and footer, the footer outside the main content area', () => {
+    renderShell();
+    expect(screen.getByRole('banner')).toBeInTheDocument();
+    const footer = screen.getByRole('contentinfo');
+    expect(footer).toBeInTheDocument();
+    expect(screen.getByRole('main')).not.toContainElement(footer);
+  });
 });

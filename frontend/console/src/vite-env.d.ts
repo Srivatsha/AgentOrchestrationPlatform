@@ -6,6 +6,14 @@
 interface ImportMetaEnv {
   readonly VITE_GATEWAY_URL?: string;
   readonly VITE_USE_MOCKS?: string;
+  /** Environment name shown in the header badge and footer (e.g. Dev, Staging, Production). */
+  readonly VITE_ENVIRONMENT_NAME?: string;
+  /** Product version shown in the footer, injected by the build. */
+  readonly VITE_APP_VERSION?: string;
+  /** Build identifier (commit or build number) shown in the footer. */
+  readonly VITE_APP_BUILD?: string;
+  /** Documentation site URL for the header Help link and the footer Docs link. */
+  readonly VITE_DOCS_URL?: string;
 }
 
 interface ImportMeta {

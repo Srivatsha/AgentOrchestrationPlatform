@@ -3,7 +3,8 @@
  * The app's route table. RBAC route guards are declared here, once, rather than inline inside
  * each page -- a page component never has to know which permissions are needed to reach it.
  */
-import { createBrowserRouter, Navigate } from 'react-router-dom';
+import { lazy, Suspense } from 'react';
+import { createBrowserRouter, Navigate, type RouteObject } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { LoginPage } from './pages/LoginPage';
 import { ForbiddenPage } from './pages/ForbiddenPage';
@@ -24,6 +25,21 @@ import { PERMISSIONS } from './auth/permissions';
 import { TenantProvider } from './auth/TenantContext';
 import { SelectedProjectProvider } from './projects/ProjectContext';
 
+// The style guide is dev-only: the route is added only when `import.meta.env.DEV`, and the page is
+// lazy-imported inside that branch so a production build neither routes to it nor bundles it.
+const devRoutes: RouteObject[] = [];
+if (import.meta.env.DEV) {
+  const StyleGuidePage = lazy(() => import('./pages/dev/StyleGuidePage').then((m) => ({ default: m.StyleGuidePage })));
+  devRoutes.push({
+    path: '/dev/ui',
+    element: (
+      <Suspense fallback={null}>
+        <StyleGuidePage />
+      </Suspense>
+    ),
+  });
+}
+
 // Guards read permission codes from `GET /api/v1/session/me` (UX only; the server re-checks every
 // call). Projects, Queues, Assets and Personas keep open reads on the server, so their routes need
 // only a signed-in user and their write buttons gate on their own `*.manage` code.
@@ -31,6 +47,7 @@ import { SelectedProjectProvider } from './projects/ProjectContext';
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
   { path: '/forbidden', element: <ForbiddenPage /> },
+  ...devRoutes,
   {
     path: '/',
     element: (
