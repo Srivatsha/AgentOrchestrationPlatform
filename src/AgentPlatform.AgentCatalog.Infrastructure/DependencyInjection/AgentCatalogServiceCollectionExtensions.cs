@@ -30,7 +30,13 @@ public static class AgentCatalogServiceCollectionExtensions
     public static IServiceCollection AddAgentCatalog(this IServiceCollection services, string connectionString, IConfiguration configuration)
     {
         var limits = new AgentCatalogLimits();
-        configuration.GetSection(AgentCatalogLimits.SectionName).Bind(limits);
+        var section = configuration.GetSection(AgentCatalogLimits.SectionName);
+        section.Bind(limits);
+        // The binder APPENDS configured array items to a property's default array; a configured alias list must REPLACE the default.
+        if (section.GetSection(nameof(AgentCatalogLimits.ModelAliases)).Get<string[]>() is { Length: > 0 } aliases)
+        {
+            limits.ModelAliases = aliases;
+        }
         services.AddSingleton(limits);
         services.AddSingleton<CatalogValidation>();
 
