@@ -1,0 +1,186 @@
+// File: AssetsControllerTests.cs
+// Added 2026-11-07 (build-console-module-fixes, G11 and G14). Controller-level unit tests for the
+// AssetsController write path against a recording fake writer/creator: invalid input (missing
+// Integer, missing Bool, invalid or empty Json, AssetInvalidInputException) maps to 400 and never
+// reaches a writer with a silent default; CreateOnly selects the no-overwrite creator and a taken name
+// maps to 409; an edit (CreateOnly absent) uses upsert; 403 and 404 mappings stay intact.
+
+using System.Text.Json;
+using AgentPlatform.AssetsService.Application.Interfaces;
+using AgentPlatform.AssetsService.Application.Models;
+using AgentPlatform.AssetsService.Domain.Exceptions;
+using AgentPlatform.WebApiGateway.Api.Controllers;
+using Microsoft.AspNetCore.Mvc;
+using Xunit;
+
+namespace AgentPlatform.WebApiGateway.Tests.Unit;
+
+/// <summary>Controller-level unit tests for AssetsController's Upsert action - see this file's header.</summary>
+public sealed class AssetsControllerTests
+{
+    /// <summary>Records which writer path was called; optionally throws a configured exception.</summary>
+    private sealed class RecordingAssets : IAssetWriter, IAssetCreator, IAssetManagementReader
+    {
+        public List<string> Calls { get; } = new();
+
+        public Exception? Throw { get; set; }
+
+        public long? LastInteger { get; private set; }
+
+        private Task Record(string call)
+        {
+            Calls.Add(call);
+            return Throw is null ? Task.CompletedTask : Task.FromException(Throw);
+        }
+
+        public Task UpsertTextAsync(string name, Guid? projectId, string value) => Record("UpsertText");
+
+        public Task UpsertIntegerAsync(string name, Guid? projectId, long value)
+        {
+            LastInteger = value;
+            return Record("UpsertInteger");
+        }
+
+        public Task UpsertBoolAsync(string name, Guid? projectId, bool value) => Record("UpsertBool");
+
+        public Task UpsertJsonAsync(string name, Guid? projectId, JsonDocument value) => Record("UpsertJson");
+
+        public Task UpsertCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName) => Record("UpsertCredential");
+
+        public Task DeleteAsync(string name, Guid? projectId) => Record("Delete");
+
+        public Task CreateTextAsync(string name, Guid? projectId, string value) => Record("CreateText");
+
+        public Task CreateIntegerAsync(string name, Guid? projectId, long value) => Record("CreateInteger");
+
+        public Task CreateBoolAsync(string name, Guid? projectId, bool value) => Record("CreateBool");
+
+        public Task CreateJsonAsync(string name, Guid? projectId, JsonDocument value) => Record("CreateJson");
+
+        public Task CreateCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName) => Record("CreateCredential");
+
+        public Task<IReadOnlyList<AssetSummary>> ListAssetsAsync(Guid? projectId = null) => Task.FromResult<IReadOnlyList<AssetSummary>>(Array.Empty<AssetSummary>());
+    }
+
+    /// <summary>Builds a controller whose three ports are all the one recording fake.</summary>
+    private static (AssetsController Controller, RecordingAssets Assets) Build()
+    {
+        var assets = new RecordingAssets();
+        var controller = new AssetsController(assets, assets, assets)
+        {
+            ControllerContext = ControllerTestHelpers.BuildContext(new FakeTenantContextAccessor()),
+        };
+        return (controller, assets);
+    }
+
+    /// <summary>Builds a request with only the fields a test cares about.</summary>
+    private static UpsertAssetRequest Req(string type, long? integer = null, bool? boolean = null, string? json = null, string? target = null, string? scope = null, bool? createOnly = null) =>
+        new("n", null, type, "t", integer, boolean, json, target, scope, createOnly);
+
+    /// <summary>Asserts the result is a ProblemDetails with the expected status.</summary>
+    private static void AssertStatus(IActionResult result, int status)
+    {
+        var obj = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(status, obj.StatusCode);
+    }
+
+    /// <summary>A missing Integer value is a 400, not a saved 0.</summary>
+    [Fact]
+    public async Task Upsert_IntegerWithoutValue_Returns400_AndNeverWrites()
+    {
+        var (controller, assets) = Build();
+
+        AssertStatus(await controller.Upsert(Req("Integer")), 400);
+
+        Assert.Empty(assets.Calls);
+    }
+
+    /// <summary>A missing Bool value is a 400, not a silent false.</summary>
+    [Fact]
+    public async Task Upsert_BoolWithoutValue_Returns400_AndNeverWrites()
+    {
+        var (controller, assets) = Build();
+
+        AssertStatus(await controller.Upsert(Req("Bool")), 400);
+
+        Assert.Empty(assets.Calls);
+    }
+
+    /// <summary>Invalid, empty and missing Json are a 400, never an unhandled JsonException or a silent {}.</summary>
+    [Theory]
+    [InlineData("{not json")]
+    [InlineData("")]
+    [InlineData(null)]
+    public async Task Upsert_InvalidJson_Returns400_AndNeverWrites(string? json)
+    {
+        var (controller, assets) = Build();
+
+        AssertStatus(await controller.Upsert(Req("Json", json: json)), 400);
+
+        Assert.Empty(assets.Calls);
+    }
+
+    /// <summary>The service's invalid-input exception (blank name or credential part) maps to 400.</summary>
+    [Fact]
+    public async Task Upsert_ServiceThrowsInvalidInput_Returns400()
+    {
+        var (controller, assets) = Build();
+        assets.Throw = new AssetInvalidInputException("A credential asset needs both a target type and a scope name.");
+
+        AssertStatus(await controller.Upsert(Req("Credential", target: "", scope: "")), 400);
+    }
+
+    /// <summary>A taken name on the create path maps to 409.</summary>
+    [Fact]
+    public async Task Upsert_CreateOnlyAndNameTaken_Returns409()
+    {
+        var (controller, assets) = Build();
+        assets.Throw = new AssetAlreadyExistsException("n", null);
+
+        AssertStatus(await controller.Upsert(Req("Text", createOnly: true)), 409);
+
+        Assert.Equal(new[] { "CreateText" }, assets.Calls);
+    }
+
+    /// <summary>CreateOnly absent is an edit and uses upsert, never the creator.</summary>
+    [Fact]
+    public async Task Upsert_WithoutCreateOnly_UsesUpsert_Returns204()
+    {
+        var (controller, assets) = Build();
+
+        var result = await controller.Upsert(Req("Integer", integer: 7));
+
+        Assert.IsType<NoContentResult>(result);
+        Assert.Equal(new[] { "UpsertInteger" }, assets.Calls);
+        Assert.Equal(7, assets.LastInteger);
+    }
+
+    /// <summary>CreateOnly true dispatches each type to its Create method.</summary>
+    [Theory]
+    [InlineData("Text", "CreateText")]
+    [InlineData("Bool", "CreateBool")]
+    [InlineData("Json", "CreateJson")]
+    [InlineData("Credential", "CreateCredential")]
+    public async Task Upsert_CreateOnly_DispatchesToCreator(string type, string expectedCall)
+    {
+        var (controller, assets) = Build();
+
+        var result = await controller.Upsert(Req(type, boolean: true, json: "{}", target: "Database", scope: "s", createOnly: true));
+
+        Assert.IsType<NoContentResult>(result);
+        Assert.Equal(new[] { expectedCall }, assets.Calls);
+    }
+
+    /// <summary>Authorization and unknown-project mappings are unchanged.</summary>
+    [Fact]
+    public async Task Upsert_AuthorizationAndProjectNotFound_Map403And404()
+    {
+        var (controller, assets) = Build();
+
+        assets.Throw = new AssetAuthorizationException(Guid.NewGuid(), Guid.NewGuid());
+        AssertStatus(await controller.Upsert(Req("Text")), 403);
+
+        assets.Throw = new AssetProjectNotFoundException();
+        AssertStatus(await controller.Upsert(Req("Text")), 404);
+    }
+}

@@ -15,6 +15,9 @@ public sealed class FakeAssetStore : IAssetStore
 
     public int DeleteCallCount { get; private set; }
 
+    /// <summary>The createOnly flag of the most recent write (G11), so a test can prove Create* sends true and Upsert* sends false.</summary>
+    public bool? LastCreateOnly { get; private set; }
+
     /// <summary>Used when <see cref="Rows"/> is empty - the simple, single-result case.</summary>
     public Asset? NextFindResult { get; set; }
 
@@ -32,33 +35,38 @@ public sealed class FakeAssetStore : IAssetStore
         return Task.FromResult(NextFindResult);
     }
 
-    public Task UpsertTextAsync(Guid? projectId, string name, string value, DateTimeOffset now)
+    public Task UpsertTextAsync(Guid? projectId, string name, string value, DateTimeOffset now, bool createOnly = false)
     {
         UpsertCallCount++;
+        LastCreateOnly = createOnly;
         return Task.CompletedTask;
     }
 
-    public Task UpsertIntegerAsync(Guid? projectId, string name, long value, DateTimeOffset now)
+    public Task UpsertIntegerAsync(Guid? projectId, string name, long value, DateTimeOffset now, bool createOnly = false)
     {
         UpsertCallCount++;
+        LastCreateOnly = createOnly;
         return Task.CompletedTask;
     }
 
-    public Task UpsertBoolAsync(Guid? projectId, string name, bool value, DateTimeOffset now)
+    public Task UpsertBoolAsync(Guid? projectId, string name, bool value, DateTimeOffset now, bool createOnly = false)
     {
         UpsertCallCount++;
+        LastCreateOnly = createOnly;
         return Task.CompletedTask;
     }
 
-    public Task UpsertJsonAsync(Guid? projectId, string name, string jsonValue, DateTimeOffset now)
+    public Task UpsertJsonAsync(Guid? projectId, string name, string jsonValue, DateTimeOffset now, bool createOnly = false)
     {
         UpsertCallCount++;
+        LastCreateOnly = createOnly;
         return Task.CompletedTask;
     }
 
-    public Task UpsertCredentialPointerAsync(Guid? projectId, string name, string targetType, string scopeName, DateTimeOffset now)
+    public Task UpsertCredentialPointerAsync(Guid? projectId, string name, string targetType, string scopeName, DateTimeOffset now, bool createOnly = false)
     {
         UpsertCallCount++;
+        LastCreateOnly = createOnly;
         return Task.CompletedTask;
     }
 

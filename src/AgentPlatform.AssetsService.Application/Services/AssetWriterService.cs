@@ -30,7 +30,7 @@ using AgentPlatform.AssetsService.Domain.ValueObjects;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 
 /// <summary>The concrete <see cref="IAssetWriter"/>.</summary>
-public sealed class AssetWriterService : IAssetWriter
+public sealed class AssetWriterService : IAssetWriter, IAssetCreator
 {
     /// <summary>The permission code gating every write - see
     /// data-model-specification.md §4.1's seeded permission-code list.</summary>
@@ -71,61 +71,116 @@ public sealed class AssetWriterService : IAssetWriter
     }
 
     /// <inheritdoc />
-    public async Task UpsertTextAsync(string name, Guid? projectId, string value)
-    {
-        await EnsureCallerCanManageAsync().ConfigureAwait(false);
-        await EnsureProjectValidAsync(projectId).ConfigureAwait(false);
-        await _store.UpsertTextAsync(projectId, name, value, _timeProvider.GetUtcNow()).ConfigureAwait(false);
-        _logger.LogInformation("Text asset {AssetName} upserted (project {ProjectId}).", name, projectId);
-    }
+    public Task UpsertTextAsync(string name, Guid? projectId, string value) => WriteTextAsync(name, projectId, value, createOnly: false);
 
     /// <inheritdoc />
-    public async Task UpsertIntegerAsync(string name, Guid? projectId, long value)
-    {
-        await EnsureCallerCanManageAsync().ConfigureAwait(false);
-        await EnsureProjectValidAsync(projectId).ConfigureAwait(false);
-        await _store.UpsertIntegerAsync(projectId, name, value, _timeProvider.GetUtcNow()).ConfigureAwait(false);
-        _logger.LogInformation("Integer asset {AssetName} upserted (project {ProjectId}).", name, projectId);
-    }
+    public Task UpsertIntegerAsync(string name, Guid? projectId, long value) => WriteIntegerAsync(name, projectId, value, createOnly: false);
 
     /// <inheritdoc />
-    public async Task UpsertBoolAsync(string name, Guid? projectId, bool value)
-    {
-        await EnsureCallerCanManageAsync().ConfigureAwait(false);
-        await EnsureProjectValidAsync(projectId).ConfigureAwait(false);
-        await _store.UpsertBoolAsync(projectId, name, value, _timeProvider.GetUtcNow()).ConfigureAwait(false);
-        _logger.LogInformation("Bool asset {AssetName} upserted (project {ProjectId}).", name, projectId);
-    }
+    public Task UpsertBoolAsync(string name, Guid? projectId, bool value) => WriteBoolAsync(name, projectId, value, createOnly: false);
 
     /// <inheritdoc />
-    public async Task UpsertJsonAsync(string name, Guid? projectId, JsonDocument value)
-    {
-        await EnsureCallerCanManageAsync().ConfigureAwait(false);
-        await EnsureProjectValidAsync(projectId).ConfigureAwait(false);
-        var rawJson = value.RootElement.GetRawText();
-        await _store.UpsertJsonAsync(projectId, name, rawJson, _timeProvider.GetUtcNow()).ConfigureAwait(false);
-        _logger.LogInformation("Json asset {AssetName} upserted (project {ProjectId}).", name, projectId);
-    }
+    public Task UpsertJsonAsync(string name, Guid? projectId, JsonDocument value) => WriteJsonAsync(name, projectId, value, createOnly: false);
 
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
     /// 1. Reject the caller server-side unless they hold assets.manage in their own ambient tenant.
     /// 1b. Require a non-null ProjectId to resolve in the caller's own tenant.
-    /// 2. Validate only the pointer's SHAPE (both parts non-blank) via the same CredentialScope
-    ///    constructor GetCredentialAsync itself uses - never a catalog lookup; see this file's
-    ///    header.
+    /// 2. Validate only the pointer's SHAPE (both parts non-blank) - never a catalog lookup; see this
+    ///    file's header. Blank parts throw AssetInvalidInputException (HTTP 400 at the Gateway).
     /// 3. Store the (TargetType, ScopeName) pair only - the secret itself is never a parameter
     ///    anywhere on this interface.
     /// </remarks>
-    public async Task UpsertCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName)
+    public Task UpsertCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName) =>
+        WriteCredentialAsync(name, projectId, targetType, scopeName, createOnly: false);
+
+    /// <inheritdoc />
+    public Task CreateTextAsync(string name, Guid? projectId, string value) => WriteTextAsync(name, projectId, value, createOnly: true);
+
+    /// <inheritdoc />
+    public Task CreateIntegerAsync(string name, Guid? projectId, long value) => WriteIntegerAsync(name, projectId, value, createOnly: true);
+
+    /// <inheritdoc />
+    public Task CreateBoolAsync(string name, Guid? projectId, bool value) => WriteBoolAsync(name, projectId, value, createOnly: true);
+
+    /// <inheritdoc />
+    public Task CreateJsonAsync(string name, Guid? projectId, JsonDocument value) => WriteJsonAsync(name, projectId, value, createOnly: true);
+
+    /// <inheritdoc />
+    public Task CreateCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName) =>
+        WriteCredentialAsync(name, projectId, targetType, scopeName, createOnly: true);
+
+    /// <summary>Shared Text write. Steps: permission, name check, project check, store write, log.</summary>
+    private async Task WriteTextAsync(string name, Guid? projectId, string value, bool createOnly)
+    {
+        await PrepareAsync(name, projectId).ConfigureAwait(false);
+        await _store.UpsertTextAsync(projectId, name, value, _timeProvider.GetUtcNow(), createOnly).ConfigureAwait(false);
+        _logger.LogInformation("Text asset {AssetName} written (project {ProjectId}, createOnly {CreateOnly}).", name, projectId, createOnly);
+    }
+
+    /// <summary>Shared Integer write. Steps: permission, name check, project check, store write, log.</summary>
+    private async Task WriteIntegerAsync(string name, Guid? projectId, long value, bool createOnly)
+    {
+        await PrepareAsync(name, projectId).ConfigureAwait(false);
+        await _store.UpsertIntegerAsync(projectId, name, value, _timeProvider.GetUtcNow(), createOnly).ConfigureAwait(false);
+        _logger.LogInformation("Integer asset {AssetName} written (project {ProjectId}, createOnly {CreateOnly}).", name, projectId, createOnly);
+    }
+
+    /// <summary>Shared Bool write. Steps: permission, name check, project check, store write, log.</summary>
+    private async Task WriteBoolAsync(string name, Guid? projectId, bool value, bool createOnly)
+    {
+        await PrepareAsync(name, projectId).ConfigureAwait(false);
+        await _store.UpsertBoolAsync(projectId, name, value, _timeProvider.GetUtcNow(), createOnly).ConfigureAwait(false);
+        _logger.LogInformation("Bool asset {AssetName} written (project {ProjectId}, createOnly {CreateOnly}).", name, projectId, createOnly);
+    }
+
+    /// <summary>Shared Json write. Steps: permission, name check, project check, store write, log.</summary>
+    private async Task WriteJsonAsync(string name, Guid? projectId, JsonDocument value, bool createOnly)
+    {
+        await PrepareAsync(name, projectId).ConfigureAwait(false);
+        var rawJson = value.RootElement.GetRawText();
+        await _store.UpsertJsonAsync(projectId, name, rawJson, _timeProvider.GetUtcNow(), createOnly).ConfigureAwait(false);
+        _logger.LogInformation("Json asset {AssetName} written (project {ProjectId}, createOnly {CreateOnly}).", name, projectId, createOnly);
+    }
+
+    /// <summary>Shared Credential-pointer write. Steps: permission, name check, project check, shape check, store write, log.</summary>
+    private async Task WriteCredentialAsync(string name, Guid? projectId, string targetType, string scopeName, bool createOnly)
+    {
+        await PrepareAsync(name, projectId).ConfigureAwait(false);
+
+        CredentialScope scope;
+        try
+        {
+            scope = new CredentialScope(targetType, scopeName);
+        }
+        catch (ArgumentException)
+        {
+            throw new AssetInvalidInputException("A credential asset needs both a target type and a scope name.");
+        }
+
+        await _store.UpsertCredentialPointerAsync(projectId, name, scope.TargetType, scope.ScopeName, _timeProvider.GetUtcNow(), createOnly).ConfigureAwait(false);
+        _logger.LogInformation("Credential pointer asset {AssetName} written (project {ProjectId}, scope {Scope}, createOnly {CreateOnly}).", name, projectId, scope, createOnly);
+    }
+
+    /// <summary>
+    /// Common write preamble.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Permission first (an unauthorized caller learns nothing else).
+    /// 2. A blank name throws AssetInvalidInputException (HTTP 400).
+    /// 3. A non-null ProjectId must resolve in the caller's tenant.
+    /// </remarks>
+    private async Task PrepareAsync(string? name, Guid? projectId)
     {
         await EnsureCallerCanManageAsync().ConfigureAwait(false);
-        await EnsureProjectValidAsync(projectId).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new AssetInvalidInputException("An asset name is required.");
+        }
 
-        var scope = new CredentialScope(targetType, scopeName);
-        await _store.UpsertCredentialPointerAsync(projectId, name, scope.TargetType, scope.ScopeName, _timeProvider.GetUtcNow()).ConfigureAwait(false);
-        _logger.LogInformation("Credential pointer asset {AssetName} upserted (project {ProjectId}, scope {Scope}).", name, projectId, scope);
+        await EnsureProjectValidAsync(projectId).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
