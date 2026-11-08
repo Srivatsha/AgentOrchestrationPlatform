@@ -10,6 +10,8 @@
  *
  * Updated 2026-11-08 (build-queue-operations): shows the abandoned count and refreshes the counts after an
  * item is added or re-queued in the expanded panel.
+ *
+ * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar, EmptyState and the shared Button.
  */
 import { useState } from 'react';
 import { useQueues } from '../hooks/useQueues';

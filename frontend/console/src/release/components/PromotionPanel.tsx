@@ -14,6 +14,7 @@
 // one input, `canPromote`: when false (the signed-in role may not promote) the Promote/Rollback buttons
 // are not rendered and the panel says it is read-only. That is advisory UX only; the server still
 // refuses every promote/rollback it does not allow, and those refusals are shown verbatim.
+// Updated 2026-11-08 (build-console-design-system): Confirm rollback is the solid danger button.
 
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '../../api/errors';

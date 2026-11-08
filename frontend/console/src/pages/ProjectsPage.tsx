@@ -24,6 +24,8 @@
  * archive shows an alert instead of an unhandled rejection.
  *
  * The active tab is held in the URL (`?tab=`), so Back from a run opened in the Runs tab returns there.
+ *
+ * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar, EmptyState and the shared Tabs (still `?tab=`, same URL rules); the archive confirm uses the danger tone.
  */
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';

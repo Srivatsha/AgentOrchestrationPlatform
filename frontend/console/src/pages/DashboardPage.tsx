@@ -4,6 +4,8 @@
  * (component-technical-specification.md §19, Tier 4.5). Every number here is a live rollup; none
  * of it is mocked. Revised 2026-11-08: the Runs cards follow the selected project; every other card is
  * tenant-wide and says so; "Recorded sessions" counts recorded agent sessions, not live agent work.
+ *
+ * Updated 2026-11-08 (build-console-design-system): uses PageHeader and a Toolbar for the time window and Refresh.
  */
 import { useState } from 'react';
 import { useSelectedProject } from '../projects/ProjectContext';

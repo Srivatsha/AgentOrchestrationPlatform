@@ -11,9 +11,11 @@
 // version - so it is now honestly called "Save version" (publishing to an environment is the
 // separate Promote flow). Reworked again for build-release-console (the versions, promote, run and
 // triggers drawers moved out); the bar is still a single non-wrapping line.
+// Updated 2026-11-08 (build-console-design-system): the bar is the shared Toolbar with ToolbarGroups and the shared Button; the More menu sits beside it, not inside it.
 
 import { useEffect, useRef, useState } from 'react';
 import type { LayoutDirection } from '../Canvas/layout';
+import { Button, Toolbar, ToolbarGroup } from '../../../components/ui';
 
 /** State of the explicit "Save version" action (the type name is kept from when it was called Publish). */
 export type PublishUiState =
@@ -99,8 +101,8 @@ export interface StudioToolbarProps {
   readonly openCommentThreads?: number;
 }
 
-/** Shared class for the bar's secondary buttons: compact, never wraps its own label. */
-const SECONDARY_BUTTON = 'text-sm px-2 py-1 rounded-sm border bg-surface whitespace-nowrap flex-shrink-0';
+/** Extra classes for every bar button: never wrap the label, never shrink. The look itself comes from the shared `Button`. */
+const BAR_BUTTON = 'whitespace-nowrap flex-shrink-0';
 
 /** Shared class for every More-menu item. */
 const MENU_ITEM = 'block w-full rounded-sm px-2 py-1.5 text-left text-sm text-ink hover:bg-surface-2';
@@ -202,58 +204,66 @@ export function StudioToolbar({
     };
   }
 
-  /** Class list for a two-state toolbar button (Connect, layout direction): the shared secondary look, with the accent border and text while the mode is on. Pair with aria-pressed. */
-  const toggleClass = (active: boolean) => `${SECONDARY_BUTTON} ${active ? 'border-accent text-accent' : 'border-border text-ink'}`;
+  /** Variant for a two-state toolbar button (Connect, layout direction, More): the accent fill while the mode is on. Pair with aria-pressed. */
+  const toggleVariant = (active: boolean) => (active ? 'primary' : 'secondary');
 
   return (
-    <div className="flex flex-nowrap items-center gap-1.5 p-2 border-b border-line bg-surface min-w-0" role="toolbar" aria-label="Studio toolbar">
-      <button type="button" onClick={onUndo} disabled={!canUndo} className={`${SECONDARY_BUTTON} border-border text-ink disabled:opacity-50`}>
-        Undo
-      </button>
-      <button type="button" onClick={onRedo} disabled={!canRedo} className={`${SECONDARY_BUTTON} border-border text-ink disabled:opacity-50`}>
-        Redo
-      </button>
+    <>
+    <Toolbar label="Studio toolbar" className="flex-nowrap gap-1.5 p-2 border-b border-line bg-surface min-w-0">
+      <ToolbarGroup label="History">
+        <Button size="sm" onClick={onUndo} disabled={!canUndo} className={BAR_BUTTON}>
+          Undo
+        </Button>
+        <Button size="sm" onClick={onRedo} disabled={!canRedo} className={BAR_BUTTON}>
+          Redo
+        </Button>
+      </ToolbarGroup>
 
-      <button
-        type="button"
-        onClick={onToggleConnectMode}
-        aria-pressed={connectMode}
-        title={connectMode ? 'Click two nodes to connect them' : 'Connect two nodes with an edge'}
-        className={toggleClass(connectMode)}
-      >
-        {connectMode ? 'Connecting…' : 'Connect'}
-      </button>
+      <ToolbarGroup label="Canvas">
+        <Button
+          size="sm"
+          onClick={onToggleConnectMode}
+          aria-pressed={connectMode}
+          title={connectMode ? 'Click two nodes to connect them' : 'Connect two nodes with an edge'}
+          variant={toggleVariant(connectMode)}
+          className={BAR_BUTTON}
+        >
+          {connectMode ? 'Connecting…' : 'Connect'}
+        </Button>
+        <Button
+          size="sm"
+          onClick={onToggleLayoutDirection}
+          aria-pressed={layoutDirection === 'vertical'}
+          title={`Flow reads ${layoutDirection === 'horizontal' ? 'left to right' : 'top to bottom'} - click to switch.`}
+          variant={toggleVariant(layoutDirection === 'vertical')}
+          className={BAR_BUTTON}
+        >
+          {layoutDirection === 'horizontal' ? '→ Horizontal' : '↓ Vertical'}
+        </Button>
+      </ToolbarGroup>
 
-      <button
-        type="button"
-        onClick={onToggleLayoutDirection}
-        aria-pressed={layoutDirection === 'vertical'}
-        title={`Flow reads ${layoutDirection === 'horizontal' ? 'left to right' : 'top to bottom'} - click to switch.`}
-        className={toggleClass(layoutDirection === 'vertical')}
-      >
-        {layoutDirection === 'horizontal' ? '→ Horizontal' : '↓ Vertical'}
-      </button>
-
-      <button
-        type="button"
+      <ToolbarGroup label="Run and release">
+      <Button
+        size="sm"
         onClick={onTestRun}
         disabled={!hasWorkflow || !canStartRun || testRunState.kind === 'starting'}
         title={!canStartRun ? 'Your personas do not allow starting runs (runs.start).' : hasWorkflow ? 'Choose an input and run the version promoted to Dev (not this draft), then open it in Runs' : 'Open a workflow first'}
-        className={`${SECONDARY_BUTTON} border-border text-ink disabled:opacity-50`}
+        className={BAR_BUTTON}
         data-testid="test-run-button"
       >
         {testRunState.kind === 'starting' ? 'Starting…' : 'Test run'}
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
+        size="sm"
         onClick={onPromote}
         disabled={!hasWorkflow}
         title={hasWorkflow ? "Open this workflow's release page to promote a version, roll back, or see what is live" : 'Open a workflow first'}
-        className={`${SECONDARY_BUTTON} border-border text-ink disabled:opacity-50`}
+        className={BAR_BUTTON}
         data-testid="promote-button"
       >
         Promote…
-      </button>
+      </Button>
+      </ToolbarGroup>
 
       <div className="flex-1 min-w-0" />
 
@@ -287,29 +297,32 @@ export function StudioToolbar({
         {testRunState.kind === 'failed' && `Test run failed: ${testRunState.message}`}
       </span>
 
-      <button
-        type="button"
+      <Button
+        variant="primary"
+        size="sm"
         onClick={onSaveVersion}
         disabled={saveDisabled}
         title={saveTitle}
-        className="text-sm px-3 py-1 rounded-md bg-accent text-accent-ink disabled:opacity-50 whitespace-nowrap flex-shrink-0"
+        className={BAR_BUTTON}
         data-testid="publish-button"
       >
         {publishState.kind === 'publishing' ? 'Saving…' : 'Save version'}
-      </button>
+      </Button>
 
-      <button
+      <Button
         ref={moreButtonRef}
-        type="button"
+        size="sm"
         onClick={toggleMore}
         aria-haspopup="menu"
         aria-expanded={moreOpen}
         title="More actions"
-        className={`${toggleClass(moreOpen)}`}
+        variant={toggleVariant(moreOpen)}
+        className={BAR_BUTTON}
         data-testid="more-button"
       >
         More ▾
-      </button>
+      </Button>
+    </Toolbar>
       {moreOpen && (
         <div
           ref={menuRef}
@@ -353,6 +366,6 @@ export function StudioToolbar({
           </button>
         </div>
       )}
-    </div>
+    </>
   );
 }

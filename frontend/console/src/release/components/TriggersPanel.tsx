@@ -7,6 +7,7 @@
 // create response. It is held only in this component's state, shown in a dismissible box with a copy
 // button and a plain "cannot be shown again" warning, and dropped on dismiss, on workflow change
 // and on unmount. It is never written to storage, the URL, or a log.
+// Updated 2026-11-08 (build-console-design-system): buttons are the shared Button and the add-trigger row is a shared Toolbar.
 
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '../../api/errors';

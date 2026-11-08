@@ -10,6 +10,8 @@
  * "Cancellation requested" next to the real status, never as a status of its own. A paused run is
  * unambiguous: who it waits on (the real assignee when the viewer may read the task, else the timeline's
  * rule), at which step, and the SLA deadline.
+ *
+ * Updated 2026-11-08 (build-console-design-system): uses PageHeader and Toolbar; the cancel-run confirm is the danger button.
  */
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';

@@ -20,6 +20,8 @@
  * - G13: Delete asks for confirmation first, and a failed delete shows an alert instead of vanishing.
  * - G14: a Bool form sends the value it shows; Integer, Json and credential fields are validated at
  *   the form before anything is sent, and the server's 400 message is shown if it still refuses.
+ *
+ * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar, EmptyState and the shared Button; the delete confirm uses the danger tone.
  */
 import { useState } from 'react';
 import { useAssets } from '../hooks/useAssets';

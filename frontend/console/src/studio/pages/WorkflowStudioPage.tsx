@@ -37,6 +37,7 @@
 // loads its last-saved draft graph via the new GET .../versions/draft endpoint
 // (workflowDefinitionClient.ts's own header explains why this previously did not exist at all -
 // SaveDraftAsync was write-only).
+// Updated 2026-11-08 (build-console-design-system): canvas actions and zoom are shared Toolbars; the AI chat pane is shown only to people with workflows.author.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -66,7 +67,8 @@ import { StudioResourcesPanel } from '../components/ResourcesPanel/StudioResourc
 import { SimulationPanel } from '../components/SimulationPanel/SimulationPanel';
 import { StudioToolbar, type AutosaveStatus, type PublishUiState } from '../components/Toolbar/StudioToolbar';
 import { ValidationPanel } from '../components/ValidationPanel/ValidationPanel';
-import { WorkflowStudioChatPanel } from '../components/ChatPanel/WorkflowStudioChatPanel';
+import { Button, Toolbar } from '../../components/ui';
+import { AuthorOnlyChatPanel } from '../components/ChatPanel/AuthorOnlyChatPanel';
 import { useConnectorCatalog } from '../state/useConnectorCatalog';
 import { useCanvasController } from '../state/useCanvasController';
 import { useCanvasLayout } from '../state/useCanvasLayout';
@@ -648,6 +650,9 @@ export function WorkflowStudioPage() {
     if (id) navigate(`/release/workflows/${encodeURIComponent(id)}?tab=promotions`);
   }
 
+  // The right pane holds the inspectors (when something needs attention) and, for authors only, the AI chat.
+  const hasInspectorContent = Boolean(selectedNode || selectedEdge || blockingIssues.length > 0 || simulationResult);
+
   return (
     <div className="flex h-full -m-6">
       <StudioResourcesPanel selectedProjectId={selectedProjectId} currentWorkflowId={workflowId} onOpenWorkflow={handleOpenWorkflow} />
@@ -701,14 +706,10 @@ export function WorkflowStudioPage() {
           />
         )}
 
-        <div className="flex items-center gap-2 px-2 py-1.5 border-b border-line bg-surface-2">
-          <button
-            type="button"
-            onClick={() => setIsPaletteOpen(true)}
-            className="btn-secondary px-2.5 py-1 text-xs flex items-center gap-1.5"
-          >
+        <Toolbar label="Canvas actions" className="gap-2 px-2 py-1.5 border-b border-line bg-surface-2">
+          <Button size="sm" onClick={() => setIsPaletteOpen(true)}>
             <IconPlus size={14} /> Add disconnected node
-          </button>
+          </Button>
           <span className="text-xs text-ink-muted">
             Tip: hover any node and click its <span className="text-accent">+</span> to add and connect the next step in one click.
           </span>
@@ -724,7 +725,7 @@ export function WorkflowStudioPage() {
               {workflowName ?? workflowId}
             </span>
           )}
-        </div>
+        </Toolbar>
 
         {/* The actual fix for the zoom-bar-scrolls-away bug needs TWO separate boxes, not one:
             - an OUTER box (`relative`, but itself NEVER scrolls) that is the real, fixed viewport
@@ -779,37 +780,17 @@ export function WorkflowStudioPage() {
             searchInputRef={canvasSearchInputRef}
           />
           )}
-          <div className="flex items-center gap-1 rounded-md border border-border bg-surface p-1 shadow-sm">
-            <button
-              type="button"
-              onClick={zoomOut}
-              disabled={zoom <= MIN_ZOOM}
-              aria-label="Zoom out"
-              title="Zoom out"
-              className="flex h-7 w-7 items-center justify-center rounded-sm text-sm text-ink hover:bg-surface-2 disabled:opacity-40"
-            >
+          <Toolbar label="Zoom" className="gap-1 rounded-md border border-border bg-surface p-1 shadow-sm">
+            <Button variant="ghost" size="icon-sm" onClick={zoomOut} disabled={zoom <= MIN_ZOOM} aria-label="Zoom out" title="Zoom out">
               −
-            </button>
-            <button
-              type="button"
-              onClick={resetZoom}
-              aria-label="Reset zoom to 100%"
-              title="Reset zoom"
-              className="min-w-[3.5rem] rounded-sm px-1.5 py-1 text-xs text-ink-soft hover:bg-surface-2"
-            >
+            </Button>
+            <Button variant="ghost" size="sm" onClick={resetZoom} aria-label="Reset zoom to 100%" title="Reset zoom" className="min-w-[3.5rem]">
               {Math.round(zoom * 100)}%
-            </button>
-            <button
-              type="button"
-              onClick={zoomIn}
-              disabled={zoom >= MAX_ZOOM}
-              aria-label="Zoom in"
-              title="Zoom in"
-              className="flex h-7 w-7 items-center justify-center rounded-sm text-sm text-ink hover:bg-surface-2 disabled:opacity-40"
-            >
+            </Button>
+            <Button variant="ghost" size="icon-sm" onClick={zoomIn} disabled={zoom >= MAX_ZOOM} aria-label="Zoom in" title="Zoom in">
               +
-            </button>
-          </div>
+            </Button>
+          </Toolbar>
           </div>
           </div>
         </div>
@@ -873,8 +854,9 @@ export function WorkflowStudioPage() {
       </div>
 
       {/* Right pane: inspectors (only when something needs attention) above the AI chat. */}
+      {(canAuthor || hasInspectorContent) && (
       <aside className="w-96 flex-shrink-0 border-l border-line bg-surface flex flex-col">
-        {(selectedNode || selectedEdge || blockingIssues.length > 0 || simulationResult) && (
+        {hasInspectorContent && (
           <div className="max-h-[45%] overflow-y-auto border-b border-line bg-surface-2 flex flex-col">
             {selectedNode && (
               <BoundNodePropertyEditor
@@ -914,7 +896,7 @@ export function WorkflowStudioPage() {
         )}
 
         <div className="flex-1 min-h-0">
-          <WorkflowStudioChatPanel
+          <AuthorOnlyChatPanel
             client={chatClient}
             graphJson={graphJson}
             graph={store.graph}
@@ -926,6 +908,7 @@ export function WorkflowStudioPage() {
           />
         </div>
       </aside>
+      )}
 
       {isPaletteOpen && (
         <Dialog title="Add a disconnected node" onClose={() => setIsPaletteOpen(false)}>

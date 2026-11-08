@@ -20,6 +20,7 @@
 // 3. FIX WITH AI. The ValidationPanel publishes a prefilled prompt on aiPromptBus; this panel
 //    sends it as a normal user turn, so the reply flows through the same preview card.
 // The raw JSON block is always stripped from what the user reads, including on transcript restore.
+// Updated 2026-11-08 (build-console-design-system): the user bubble text uses the accent-ink token, and the props interface is exported for the author-only gate.
 
 import { useEffect, useRef, useState } from 'react';
 import { IconSparkles } from '../../../components/icons';
@@ -41,7 +42,7 @@ import { useChatSessions } from './useChatSessions';
 const defaultSessionsClient = new HttpChatSessionsClient();
 const defaultProjectClient = new HttpProjectClient();
 
-interface WorkflowStudioChatPanelProps {
+export interface WorkflowStudioChatPanelProps {
   /** The chat client - injected so tests can supply a fake. */
   client: IWorkflowStudioChatClient;
   /** The current graph, serialized once per send (not per keystroke) to ground the assistant's reply. */
@@ -312,7 +313,7 @@ export function WorkflowStudioChatPanel({
               key={index}
               className={
                 message.role === 'user'
-                  ? 'self-end max-w-[90%] rounded-md bg-accent text-white px-3 py-2 text-sm whitespace-pre-wrap'
+                  ? 'self-end max-w-[90%] rounded-md bg-accent text-accent-ink px-3 py-2 text-sm whitespace-pre-wrap'
                   : message.kind === 'error'
                     ? 'self-start max-w-[90%] rounded-md border border-danger bg-danger-tint text-danger px-3 py-2 text-sm'
                     : 'self-start max-w-[90%] rounded-md bg-surface-2 text-ink px-3 py-2 text-sm whitespace-pre-wrap'

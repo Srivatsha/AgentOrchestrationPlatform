@@ -5,8 +5,10 @@
  * `btn-sm` and `btn-icon` modifiers), so a look change is an `index.css` / `tokens.css` edit and
  * never a component edit. Pages may also put those classes directly on an `<a>` or `<Link>` when
  * it must navigate; use this component for real buttons.
+ *
+ * Updated 2026-11-08 (build-console-design-system): the button forwards its ref so a menu can anchor to it.
  */
-import type { ButtonHTMLAttributes } from 'react';
+import { forwardRef, type ButtonHTMLAttributes } from 'react';
 
 /** The visual variants, one per shared button class. */
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'danger-text';
@@ -40,10 +42,13 @@ export function buttonClass(variant: ButtonVariant = 'secondary', size: ButtonSi
 }
 
 /**
- * A button using the shared look.
+ * A button using the shared look. Forwards its ref (e.g. so a menu can anchor to it).
  * @param props See {@link ButtonProps}. `type` defaults to `button` so it never submits a form by accident.
  */
-export function Button({ variant = 'secondary', size = 'md', type = 'button', className, ...rest }: ButtonProps) {
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  { variant = 'secondary', size = 'md', type = 'button', className, ...rest },
+  ref,
+) {
   const classes = className ? `${buttonClass(variant, size)} ${className}` : buttonClass(variant, size);
-  return <button type={type} className={classes} {...rest} />;
-}
+  return <button ref={ref} type={type} className={classes} {...rest} />;
+});

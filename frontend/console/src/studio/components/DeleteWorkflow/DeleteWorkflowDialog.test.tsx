@@ -23,6 +23,13 @@ describe('DeleteWorkflowDialog', () => {
     expect(client.deleteWorkflow).not.toHaveBeenCalled();
   });
 
+  it('styles the confirm as the danger button', () => {
+    const client = { deleteWorkflow: vi.fn().mockResolvedValue(undefined) };
+    render(<DeleteWorkflowDialog workflow={workflow} client={client} onClose={vi.fn()} onDeleted={vi.fn()} />);
+
+    expect(screen.getByTestId('confirm-delete-workflow')).toHaveClass('btn-danger');
+  });
+
   it('deletes on confirm and reports the deleted id', async () => {
     const client = { deleteWorkflow: vi.fn().mockResolvedValue(undefined) };
     const onDeleted = vi.fn();

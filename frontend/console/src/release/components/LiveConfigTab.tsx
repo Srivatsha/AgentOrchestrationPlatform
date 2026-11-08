@@ -4,6 +4,8 @@
  * read-only. An environment picker (the environments come from the server's promotion overview, none
  * is named here) selects which promoted version to show, either as the structural view
  * (ReadOnlyGraphView) or as its JSON. Nothing here can edit or promote anything.
+ *
+ * Updated 2026-11-08 (build-console-design-system): the environment and view pickers are a shared Toolbar of Buttons.
  */
 import { useEffect, useState } from 'react';
 import { ApiError } from '../../api/errors';

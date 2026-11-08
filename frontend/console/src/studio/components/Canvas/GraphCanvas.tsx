@@ -18,6 +18,7 @@
 // Zoom is owned by the parent (WorkflowStudioPage.tsx); this file only needs the zoom VALUE to size
 // the SVG. The parent's non-scrolling outer box hosts the zoom bar/minimap/search so they stay
 // pinned to the visible viewport rather than scrolling away with the content.
+// Updated 2026-11-08 (build-console-design-system): the node drop-shadow colour comes from the ink token instead of a literal hex.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { findCycles } from '../../domain/validation/cycles';
@@ -313,7 +314,7 @@ export function GraphCanvas({
         </marker>
         {/* BPMN/Flowable-style elevated task cards: a soft drop shadow shared by every node shape, per <filter> rather than re-declared inline on each. */}
         <filter id="studio-node-shadow" x="-20%" y="-20%" width="140%" height="140%">
-          <feDropShadow dx="0" dy="1" stdDeviation="2" floodColor="#1A2733" floodOpacity="0.18" />
+          <feDropShadow dx="0" dy="1" stdDeviation="2" style={{ floodColor: 'var(--color-ink)' }} floodOpacity="0.18" />
         </filter>
       </defs>
 

@@ -9,6 +9,8 @@
  * requests arrive with `build-promotion-review`), so the ONLY marker shown is what the data supports:
  * the latest draft is newer than the version live in that environment. It is labelled exactly that
  * and never "Pending approval".
+ *
+ * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar and the shared Button.
  */
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button, PageHeader, Toolbar } from '../../components/ui';

@@ -9,6 +9,8 @@
  * components Studio used (moved, not rewritten). Deep links: "Open draft in Studio" goes back to the
  * editor, "Runs" opens this workflow's runs in the Execution console. Promote / Roll back are offered
  * only when `useCanPromote()` says so; the server still decides and its refusals are shown verbatim.
+ *
+ * Updated 2026-11-08 (build-console-design-system): uses PageHeader (with breadcrumbs), Toolbar and the shared Tabs (still `?tab=`).
  */
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';

@@ -109,7 +109,7 @@
   /*
     Toolbar: one horizontal strip of controls (page actions, filters, Studio's canvas tools).
     Groups inside it are separated by a thin divider; it wraps on narrow screens rather than
-    overflowing. `role="toolbar"` is set by the Toolbar component, never by hand.
+    overflowing. the toolbar ARIA role is set by the Toolbar component, never by hand.
   */
   .toolbar {
     @apply flex flex-wrap items-center gap-2;
@@ -125,7 +125,7 @@
 
   /*
     Tabs: a bottom-bordered tab strip; the selected tab carries the accent underline and ink
-    colour. `role="tablist"` / `role="tab"` are set by the Tabs component, never by hand.
+    colour. the tab ARIA roles are set by the Tabs component, never by hand.
   */
   .tab-list {
     @apply flex gap-1 overflow-x-auto border-b border-line;

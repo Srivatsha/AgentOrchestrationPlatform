@@ -3,7 +3,9 @@
 // condition type (Always/OnSuccess/OnFailure) or delete it. Kept as its own small component
 // (rather than folded into NodePropertyEditor) since an edge's "schema" is fixed and tiny (one
 // enum field), unlike a node's registry-driven, variable schema.
+// Updated 2026-11-08 (build-console-design-system): Delete edge is the inline danger Button.
 
+import { Button } from '../../../components/ui';
 import type { ChangeEvent } from 'react';
 import type { EdgeConditionType, GraphEdge } from '../../domain/types';
 
@@ -42,9 +44,9 @@ export function EdgeInspector({ edge, onConditionChange, onDelete }: EdgeInspect
         </select>
       </div>
 
-      <button type="button" onClick={onDelete} className="text-sm px-2 py-1 rounded-sm border border-danger text-danger bg-surface self-start">
+      <Button variant="danger-text" onClick={onDelete} className="self-start border border-danger">
         Delete edge
-      </button>
+      </Button>
     </div>
   );
 }

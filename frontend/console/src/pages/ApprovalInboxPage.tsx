@@ -6,6 +6,8 @@
  * with the run's input and the preceding output. Resolved shows decision, resolver, comment and time.
  * Every failure is shown honestly and by kind (no permission, already handled, gone, other); whether a
  * person may decide is the server's call, the page never guesses it.
+ *
+ * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar and the shared Tabs (still `?view=`).
  */
 import { useSearchParams } from 'react-router-dom';
 import { Button, PageHeader, Tabs, Toolbar } from '../components/ui';

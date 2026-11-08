@@ -5,6 +5,8 @@
  * and lets an authorized caller assign/revoke a persona for a user. Every mutating action here
  * re-validates server-side (build-identity-access-service's IPersonaAssignmentService); a 403 or
  * the last-Admin guard's 409 both surface as real, visible error states, never a silent no-op.
+ *
+ * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar and the shared Button; the revoke submit is the danger button.
  */
 import { useState } from 'react';
 import { usePersonas } from '../hooks/usePersonas';
