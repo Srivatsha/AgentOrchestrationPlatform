@@ -166,9 +166,11 @@ public sealed class CatalogValidation
         Throw(errors);
     }
 
+    /// <summary>True when the alias matches a configured logical alias, ignoring case.</summary>
     private bool IsKnownAlias(string alias) =>
         _limits.ModelAliases.Any(a => string.Equals(a, alias, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>Adds an error unless the text is present, within the size limit, valid JSON and a JSON object; returns whether it is a valid object.</summary>
     private bool CheckJsonObject(string? json, string field, List<string> errors)
     {
         if (string.IsNullOrWhiteSpace(json))
@@ -201,6 +203,7 @@ public sealed class CatalogValidation
         }
     }
 
+    /// <summary>Throws one validation exception when any problems were collected.</summary>
     private static void Throw(List<string> errors)
     {
         if (errors.Count > 0)

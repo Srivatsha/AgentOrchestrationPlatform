@@ -242,6 +242,7 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
         return await ReadVersionRowsAsync(command, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Executes a tool-version query built from <c>VersionSelect</c> and maps every row.</summary>
     private static async Task<IReadOnlyList<ToolVersionDefinition>> ReadVersionRowsAsync(SqlCommand command, CancellationToken cancellationToken)
     {
         var list = new List<ToolVersionDefinition>();
@@ -262,6 +263,7 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
         return list;
     }
 
+    /// <summary>Reads tool summaries (latest, draft and latest-published version info) matching a constant WHERE fragment.</summary>
     private static async Task<IReadOnlyList<ToolSummary>> ReadSummariesAsync(
         SqlConnection connection, string whereClause, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters)
     {

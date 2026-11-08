@@ -51,6 +51,7 @@ public static class SecretLikeContent
         return found;
     }
 
+    /// <summary>Recursively visits objects, arrays and strings, recording the path of every secret-looking name or value.</summary>
     private static void Walk(JsonElement element, string path, List<string> found)
     {
         switch (element.ValueKind)
@@ -86,6 +87,7 @@ public static class SecretLikeContent
         }
     }
 
+    /// <summary>True when a property name looks like it names a secret.</summary>
     private static bool IsSecretKey(string name)
     {
         var lower = name.ToLowerInvariant();
@@ -93,6 +95,7 @@ public static class SecretLikeContent
             || SecretKeyFragments.Any(fragment => lower.Contains(fragment, StringComparison.Ordinal));
     }
 
+    /// <summary>True when a string value looks like an authorization header or a private key.</summary>
     private static bool IsSecretValue(string? value)
     {
         if (string.IsNullOrEmpty(value))

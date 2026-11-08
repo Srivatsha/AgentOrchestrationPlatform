@@ -305,6 +305,7 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
             links.TryGetValue(r.Id, out var toolIds) ? toolIds : new List<Guid>())).ToList();
     }
 
+    /// <summary>Reads agent summaries (latest, draft and latest-published version info) matching a constant WHERE fragment.</summary>
     private static async Task<IReadOnlyList<AgentSummary>> ReadSummariesAsync(
         SqlConnection connection, string whereClause, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters)
     {
