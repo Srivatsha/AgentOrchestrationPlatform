@@ -10,6 +10,7 @@
  */
 import { useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Button, PageHeader, Toolbar } from '../components/ui';
 import { RunTable } from '../components/RunTable';
 import { StartRunDialog } from '../components/StartRunDialog';
 import { IconPlus } from '../components/icons';
@@ -73,22 +74,24 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-display font-semibold text-ink">Runs</h1>
-        <div className="flex items-center gap-2">
-          <button type="button" onClick={refresh} className="btn-secondary">
-            Refresh
-          </button>
-          {canStart && (
-            <button type="button" onClick={() => setShowStart(true)} className="btn-primary">
-              <IconPlus size={14} />
-              Start run
-            </button>
-          )}
-        </div>
-      </div>
+      <PageHeader
+        title="Runs"
+        className="mb-0"
+        actions={
+          <Toolbar label="Run actions">
+            <Button onClick={refresh}>Refresh</Button>
+            {canStart && (
+              <Button variant="primary" onClick={() => setShowStart(true)}>
+                <IconPlus size={14} />
+                Start run
+              </Button>
+            )}
+          </Toolbar>
+        }
+      />
 
-      <form className="flex flex-wrap items-end gap-3" aria-label="Run filters" onSubmit={(e) => e.preventDefault()}>
+      <form aria-label="Run filters" onSubmit={(e) => e.preventDefault()}>
+        <Toolbar label="Run filter controls" className="items-end gap-3">
         <div>
           <label className="field-label" htmlFor="run-filter-status">
             Status
@@ -143,10 +146,9 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
           <input id="run-filter-to" type="date" className="field-input" value={params.to} onChange={(e) => setFilter('to', e.target.value)} />
         </div>
         {anyFilter && (
-          <button type="button" onClick={clearFilters} className="btn-secondary">
-            Clear filters
-          </button>
+          <Button onClick={clearFilters}>Clear filters</Button>
         )}
+        </Toolbar>
       </form>
 
       {rangeProblem && (
@@ -182,9 +184,9 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
       )}
       {!rangeProblem && !isLoading && hasMore && (
         <div>
-          <button type="button" onClick={loadMore} disabled={isLoadingMore} className="btn-secondary">
+          <Button onClick={loadMore} disabled={isLoadingMore}>
             {isLoadingMore ? 'Loading…' : 'Load more'}
-          </button>
+          </Button>
         </div>
       )}
 

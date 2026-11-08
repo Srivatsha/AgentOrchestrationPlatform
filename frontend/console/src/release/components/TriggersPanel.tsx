@@ -14,6 +14,7 @@ import { PERMISSIONS, useHasPermission } from '../../auth/permissions';
 import type { ITriggersClient, TriggerDto } from '../../studio/api/triggersClient';
 import { RUN_ENVIRONMENT } from '../../studio/domain/runs/runView';
 import { SCHEDULE_PRESETS, cronShapeError, describeCron, relativeTime, webhookCurl, webhookUrl } from '../../studio/domain/runs/triggerFormat';
+import { Button, Toolbar } from '../../components/ui';
 
 /** Props for {@link TriggersPanel}. */
 export interface TriggersPanelProps {
@@ -135,9 +136,9 @@ export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProp
         </span>
         <div className="flex-1" />
         {onClose && (
-          <button type="button" onClick={onClose} aria-label="Close triggers panel" className="text-xs text-ink-soft underline">
+          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close triggers panel">
             Close
-          </button>
+          </Button>
         )}
       </div>
 
@@ -159,13 +160,13 @@ export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProp
                 <code className="min-w-0 flex-1 break-all rounded-sm border border-border bg-surface px-2 py-1 font-mono text-xs text-ink" data-testid="webhook-secret-value">
                   {revealed.secret}
                 </code>
-                <button type="button" onClick={() => void copy('secret', revealed.secret)} className="rounded-sm border border-border bg-surface px-2 py-1 text-xs text-ink">
+                <Button size="sm" onClick={() => void copy('secret', revealed.secret)}>
                   {copied === 'secret' ? 'Copied' : 'Copy secret'}
-                </button>
+                </Button>
               </div>
-              <button type="button" onClick={() => setRevealed(null)} className="mt-2 rounded-md bg-accent px-3 py-1 text-xs text-accent-ink" data-testid="webhook-secret-dismiss">
+              <Button variant="primary" size="sm" className="mt-2" onClick={() => setRevealed(null)} data-testid="webhook-secret-dismiss">
                 I have saved it
-              </button>
+              </Button>
             </div>
           )}
 
@@ -178,7 +179,7 @@ export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProp
           {canAuthor && (
           <div className="rounded-md border border-line bg-surface p-3">
             <p className="mb-2 text-xs font-medium text-ink">Add a trigger</p>
-            <div className="flex flex-wrap items-end gap-3">
+            <Toolbar label="Add trigger" className="items-end gap-3">
               <div className="flex flex-col gap-1">
                 <label htmlFor="schedule-preset" className="text-xs text-ink-soft">
                   Schedule (UTC)
@@ -208,15 +209,9 @@ export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProp
                     className="w-44 rounded-sm border border-border bg-surface px-2 py-1 font-mono text-xs text-ink"
                     data-testid="schedule-custom"
                   />
-                  <button
-                    type="button"
-                    onClick={() => void addSchedule()}
-                    disabled={busy}
-                    className="rounded-md bg-accent px-3 py-1 text-xs text-accent-ink disabled:opacity-50"
-                    data-testid="add-schedule"
-                  >
+                  <Button variant="primary" size="sm" onClick={() => void addSchedule()} disabled={busy} data-testid="add-schedule">
                     Add schedule
-                  </button>
+                  </Button>
                 </div>
                 {cronError && (
                   <p className="text-xs text-danger" role="alert" data-testid="cron-error">
@@ -224,16 +219,10 @@ export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProp
                   </p>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => void addWebhook()}
-                disabled={busy}
-                className="rounded-md border border-border bg-surface px-3 py-1 text-xs text-ink disabled:opacity-50"
-                data-testid="add-webhook"
-              >
+              <Button size="sm" onClick={() => void addWebhook()} disabled={busy} data-testid="add-webhook">
                 Add webhook
-              </button>
-            </div>
+              </Button>
+            </Toolbar>
             <p className="mt-2 text-[11px] text-ink-muted">Schedules fire only while the Workflow Registry Worker is running. They are checked about every 15 seconds.</p>
           </div>
           )}
@@ -254,16 +243,16 @@ export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProp
                     {!t.isEnabled && <span className="text-xs text-ink-muted">(disabled)</span>}
                     <div className="flex-1" />
                     {canAuthor && (
-                    <button
-                      type="button"
+                    <Button
+                      size="sm"
+                      variant={t.isEnabled ? 'primary' : 'secondary'}
                       onClick={() => void toggle(t)}
                       disabled={busy}
                       aria-pressed={t.isEnabled}
-                      className={`rounded-sm border px-2 py-1 text-xs disabled:opacity-50 ${t.isEnabled ? 'border-accent text-accent' : 'border-border text-ink'}`}
                       data-testid={`toggle-${t.triggerId}`}
                     >
                       {t.isEnabled ? 'Enabled - click to disable' : 'Disabled - click to enable'}
-                    </button>
+                    </Button>
                     )}
                   </div>
 
@@ -277,16 +266,12 @@ export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProp
                     <div className="mt-1 flex flex-col gap-1">
                       <div className="flex items-center gap-2">
                         <code className="min-w-0 flex-1 break-all rounded-sm border border-border bg-surface-2 px-2 py-1 font-mono text-xs text-ink">{webhookUrl(t.triggerId)}</code>
-                        <button type="button" onClick={() => void copy(`url-${t.triggerId}`, webhookUrl(t.triggerId))} className="rounded-sm border border-border bg-surface px-2 py-1 text-xs text-ink">
+                        <Button size="sm" onClick={() => void copy(`url-${t.triggerId}`, webhookUrl(t.triggerId))}>
                           {copied === `url-${t.triggerId}` ? 'Copied' : 'Copy URL'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void copy(`curl-${t.triggerId}`, webhookCurl(t.triggerId, revealed?.triggerId === t.triggerId ? revealed.secret : null))}
-                          className="rounded-sm border border-border bg-surface px-2 py-1 text-xs text-ink"
-                        >
+                        </Button>
+                        <Button size="sm" onClick={() => void copy(`curl-${t.triggerId}`, webhookCurl(t.triggerId, revealed?.triggerId === t.triggerId ? revealed.secret : null))}>
                           {copied === `curl-${t.triggerId}` ? 'Copied' : 'Copy curl'}
-                        </button>
+                        </Button>
                       </div>
                       <p className="text-xs text-ink-soft">
                         POST with header <span className="font-mono">X-Webhook-Secret</span>. Send <span className="font-mono">X-Idempotency-Key</span> to make retries safe.

@@ -11,6 +11,7 @@
  * and never "Pending approval".
  */
 import { Link, useSearchParams } from 'react-router-dom';
+import { Button, PageHeader, Toolbar } from '../../components/ui';
 import { useProjects } from '../../hooks/useProjects';
 import { authorLabel, formatWhen } from '../components/versionFormat';
 import type { EnvironmentLiveDto, ReleaseOverviewItemDto } from '../api/releaseOverviewClient';
@@ -120,14 +121,18 @@ export function EnvironmentsPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-display font-semibold text-ink">Environments</h1>
-        <button type="button" onClick={refresh} className="btn-secondary">
-          Refresh
-        </button>
-      </div>
+      <PageHeader
+        title="Environments"
+        className="mb-0"
+        actions={
+          <Toolbar label="Environment actions">
+            <Button onClick={refresh}>Refresh</Button>
+          </Toolbar>
+        }
+      />
 
-      <form className="flex flex-wrap items-end gap-3" aria-label="Environment filters" onSubmit={(e) => e.preventDefault()}>
+      <form aria-label="Environment filters" onSubmit={(e) => e.preventDefault()}>
+        <Toolbar label="Environment filter controls" className="items-end gap-3">
         <div>
           <label className="field-label" htmlFor="env-filter-project">
             Project
@@ -144,6 +149,7 @@ export function EnvironmentsPage() {
         <p className="max-w-xl text-xs text-ink-muted">
           <span className="rounded-sm bg-warning-tint px-1.5 py-0.5 text-ink">Newer draft</span> means a draft was saved after the live version. It is not live and nothing is waiting for approval.
         </p>
+        </Toolbar>
       </form>
 
       {isLoading && <p className="text-sm text-ink-soft">Loading environments…</p>}
@@ -186,9 +192,9 @@ export function EnvironmentsPage() {
       )}
       {!isLoading && hasMore && (
         <div>
-          <button type="button" onClick={loadMore} disabled={isLoadingMore} className="btn-secondary">
+          <Button onClick={loadMore} disabled={isLoadingMore}>
             {isLoadingMore ? 'Loading…' : 'Load more'}
-          </button>
+          </Button>
         </div>
       )}
     </div>

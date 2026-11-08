@@ -235,7 +235,7 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
                 ) : rollbackConfirming ? (
                   <>
                     <span className="text-ink-soft">Return {env.environment} to the version live before the current one?</span>
-                    <button type="button" disabled={busy} onClick={() => void run({ kind: 'rollback', environment: env.environment })} className="btn-primary px-2 py-0.5 text-xs disabled:opacity-50">
+                    <button type="button" disabled={busy} onClick={() => void run({ kind: 'rollback', environment: env.environment })} className="btn-danger px-2 py-0.5 text-xs disabled:opacity-50">
                       Confirm rollback
                     </button>
                     <button type="button" disabled={busy} onClick={() => setPending(null)} className="btn-secondary px-2 py-0.5 text-xs">

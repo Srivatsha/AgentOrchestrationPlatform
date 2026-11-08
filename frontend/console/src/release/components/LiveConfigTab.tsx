@@ -12,6 +12,7 @@ import { toSaveDraftHttpRequest } from '../../studio/domain/serialization/graphD
 import type { WorkflowGraph } from '../../studio/domain/types';
 import { formatWhen } from './versionFormat';
 import { ReadOnlyGraphView } from './ReadOnlyGraphView';
+import { Button, Toolbar, ToolbarGroup } from '../../components/ui';
 
 /** Props for {@link LiveConfigTab}. */
 export interface LiveConfigTabProps {
@@ -103,29 +104,30 @@ export function LiveConfigTab({ workflowId, versionsClient, environment, onEnvir
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Environment">
-        {environments.map((e) => (
-          <button
-            key={e.environment}
-            type="button"
-            aria-pressed={e.environment === selected.environment}
-            onClick={() => onEnvironmentChange(e.environment)}
-            className={`rounded-sm border px-2.5 py-1 text-xs ${e.environment === selected.environment ? 'border-accent text-accent' : 'border-border text-ink'} bg-surface`}
-          >
-            {e.environment}
-            <span className="ml-1.5 text-ink-muted">{e.versionNumber === null ? 'not live' : `v${e.versionNumber}`}</span>
-          </button>
-        ))}
-        <div className="flex-1" />
-        <div className="flex items-center gap-1" role="group" aria-label="View as">
-          <button type="button" aria-pressed={mode === 'graph'} onClick={() => setMode('graph')} className={`rounded-sm border px-2 py-1 text-xs ${mode === 'graph' ? 'border-accent text-accent' : 'border-border text-ink'} bg-surface`}>
+      <Toolbar label="Live config controls" className="justify-between">
+        <ToolbarGroup label="Environment">
+          {environments.map((e) => (
+            <Button
+              key={e.environment}
+              size="sm"
+              variant={e.environment === selected.environment ? 'primary' : 'secondary'}
+              aria-pressed={e.environment === selected.environment}
+              onClick={() => onEnvironmentChange(e.environment)}
+            >
+              {e.environment}
+              <span className="ml-1.5 opacity-80">{e.versionNumber === null ? 'not live' : `v${e.versionNumber}`}</span>
+            </Button>
+          ))}
+        </ToolbarGroup>
+        <ToolbarGroup label="View as">
+          <Button size="sm" variant={mode === 'graph' ? 'primary' : 'secondary'} aria-pressed={mode === 'graph'} onClick={() => setMode('graph')}>
             Structure
-          </button>
-          <button type="button" aria-pressed={mode === 'json'} onClick={() => setMode('json')} className={`rounded-sm border px-2 py-1 text-xs ${mode === 'json' ? 'border-accent text-accent' : 'border-border text-ink'} bg-surface`}>
+          </Button>
+          <Button size="sm" variant={mode === 'json' ? 'primary' : 'secondary'} aria-pressed={mode === 'json'} onClick={() => setMode('json')}>
             JSON
-          </button>
-        </div>
-      </div>
+          </Button>
+        </ToolbarGroup>
+      </Toolbar>
 
       {selected.versionNumber === null ? (
         <p className="rounded-md border border-line bg-surface p-3 text-sm text-ink-soft" role="status" data-testid="nothing-live">

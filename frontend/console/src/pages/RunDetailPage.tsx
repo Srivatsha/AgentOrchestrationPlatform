@@ -17,6 +17,7 @@ import { RunStatusBadge } from '../components/StatusBadge';
 import { RunNodeSteps } from '../components/RunNodeSteps';
 import { HitlWaitingBanner } from '../components/HitlWaitingBanner';
 import { assigneeFromRule, assigneeLabel } from '../components/approvalFormat';
+import { Button, PageHeader, Toolbar } from '../components/ui';
 import { Dialog } from '../components/Dialog';
 import { useClients } from '../clients/ClientProvider';
 import { ApiError } from '../api/errors';
@@ -186,32 +187,40 @@ export function RunDetailPage() {
         Back to runs
       </Link>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex min-w-0 flex-col">
-          <h1 className="font-display text-xl font-semibold text-ink">
+      <PageHeader
+        className="mb-0"
+        title={
+          <>
             {title}
             {run.workflowVersionNumber !== null && <span className="ml-2 text-base font-normal text-ink-soft">v{run.workflowVersionNumber}</span>}
-          </h1>
-          <span className="font-mono text-xs text-ink-muted">{run.runId}</span>
-        </div>
-        <RunStatusBadge status={status} />
-        {cancellationRequested && !timeline?.isTerminal && (
-          <span className="rounded-sm bg-warning-tint px-2 py-0.5 text-xs font-medium text-warning" role="status" data-testid="cancellation-requested">
-            Cancellation requested
-          </span>
-        )}
-        <div className="flex-1" />
-        {showCancel && (
-          <button type="button" className="btn-secondary border-danger text-danger" onClick={() => setDialog('cancel')} data-testid="run-cancel">
-            Cancel run
-          </button>
-        )}
-        {showRerun && (
-          <button type="button" className="btn-primary" onClick={() => setDialog('rerun')} data-testid="run-again">
-            Run again
-          </button>
-        )}
-      </div>
+          </>
+        }
+        subtitle={<span className="font-mono text-xs text-ink-muted">{run.runId}</span>}
+        actions={
+          <>
+            <RunStatusBadge status={status} />
+            {cancellationRequested && !timeline?.isTerminal && (
+              <span className="rounded-sm bg-warning-tint px-2 py-0.5 text-xs font-medium text-warning" role="status" data-testid="cancellation-requested">
+                Cancellation requested
+              </span>
+            )}
+            {(showCancel || showRerun) && (
+              <Toolbar label="Run actions">
+                {showCancel && (
+                  <Button variant="danger-text" className="border border-danger" onClick={() => setDialog('cancel')} data-testid="run-cancel">
+                    Cancel run
+                  </Button>
+                )}
+                {showRerun && (
+                  <Button variant="primary" onClick={() => setDialog('rerun')} data-testid="run-again">
+                    Run again
+                  </Button>
+                )}
+              </Toolbar>
+            )}
+          </>
+        }
+      />
 
       {timeline?.isTerminal && timeline.outcome && timeline.outcome !== 'Succeeded' && (
         <p className="rounded-md border border-danger bg-danger-tint px-3 py-2 text-sm text-ink" role="alert" data-testid="run-failure-reason">
@@ -347,7 +356,7 @@ export function RunDetailPage() {
               <button type="button" className="btn-secondary" onClick={closeDialog}>
                 Keep running
               </button>
-              <button type="button" className="btn-primary" disabled={busy} onClick={() => void confirmCancel()} data-testid="confirm-cancel">
+              <button type="button" className="btn-danger" disabled={busy} onClick={() => void confirmCancel()} data-testid="confirm-cancel">
                 {busy ? 'Requesting…' : 'Cancel run'}
               </button>
             </div>

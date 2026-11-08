@@ -24,6 +24,7 @@
 import { useState } from 'react';
 import { useAssets } from '../hooks/useAssets';
 import { useClients } from '../clients/ClientProvider';
+import { Button, EmptyState, PageHeader, Toolbar } from '../components/ui';
 import { Dialog } from '../components/Dialog';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { IconAssets, IconEdit, IconLock, IconPlus, IconTrash } from '../components/icons';
@@ -157,16 +158,19 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Assets</h1>
-          <p className="text-sm text-ink-soft">Typed config values workflows look up by name. Credentials never show a value here.</p>
-        </div>
-        <button type="button" onClick={openCreate} className="btn-primary">
-          <IconPlus size={16} />
-          New asset
-        </button>
-      </div>
+      <PageHeader
+        title="Assets"
+        subtitle="Typed config values workflows look up by name. Credentials never show a value here."
+        className="mb-0"
+        actions={
+          <Toolbar label="Asset actions">
+            <Button variant="primary" onClick={openCreate}>
+              <IconPlus size={16} />
+              New asset
+            </Button>
+          </Toolbar>
+        }
+      />
 
       {actionError && (
         <p className="text-sm text-danger" role="alert">
@@ -181,10 +185,7 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
       )}
 
       {!isLoading && !error && assets.length === 0 && (
-        <div className="card flex flex-col items-center gap-2 py-10 text-center">
-          <IconAssets size={28} className="text-ink-muted" />
-          <p className="text-sm text-ink-soft">No assets yet.</p>
-        </div>
+        <EmptyState icon={<IconAssets size={28} />} title="No assets yet." />
       )}
 
       {assets.length > 0 && (
@@ -222,14 +223,14 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
                   <td className="text-ink-soft">{new Date(a.updatedAt).toLocaleString()}</td>
                   <td>
                     <div className="flex items-center justify-end gap-1">
-                      <button type="button" onClick={() => openEdit(a)} className="btn-secondary px-2 py-1 text-xs" aria-label={`Edit ${a.name}`}>
+                      <Button size="sm" onClick={() => openEdit(a)} aria-label={`Edit ${a.name}`}>
                         <IconEdit size={14} />
                         Edit
-                      </button>
-                      <button type="button" onClick={() => setDeleteTarget(a)} className="btn-danger-text" aria-label={`Delete ${a.name}`}>
+                      </Button>
+                      <Button variant="danger-text" onClick={() => setDeleteTarget(a)} aria-label={`Delete ${a.name}`}>
                         <IconTrash size={14} />
                         Delete
-                      </button>
+                      </Button>
                     </div>
                   </td>
                 </tr>
@@ -243,6 +244,7 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
         <ConfirmDialog
           title="Delete asset"
           confirmLabel="Delete"
+          tone="danger"
           busy={deleting}
           onConfirm={handleDeleteConfirmed}
           onCancel={() => setDeleteTarget(null)}
@@ -344,12 +346,10 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
               </p>
             )}
             <div className="flex justify-end gap-2 pt-1">
-              <button type="button" className="btn-secondary" onClick={closeForm}>
-                Cancel
-              </button>
-              <button type="button" className="btn-primary" disabled={!name.trim() || submitting} onClick={handleSave}>
+              <Button onClick={closeForm}>Cancel</Button>
+              <Button variant="primary" disabled={!name.trim() || submitting} onClick={handleSave}>
                 {submitting ? 'Saving…' : editing ? 'Save changes' : 'Create asset'}
-              </button>
+              </Button>
             </div>
           </div>
         </Dialog>

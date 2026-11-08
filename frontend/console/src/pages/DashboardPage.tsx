@@ -8,6 +8,7 @@
 import { useState } from 'react';
 import { useSelectedProject } from '../projects/ProjectContext';
 import { useDashboardSummary } from '../hooks/useDashboardSummary';
+import { Button, PageHeader, Toolbar, ToolbarGroup } from '../components/ui';
 import { StatTile } from '../components/StatTile';
 import { IconActivity, IconApprovals, IconClock, IconQueues, IconRuns, IconSparkCost } from '../components/icons';
 
@@ -39,31 +40,31 @@ export function DashboardPage() {
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Dashboard</h1>
-          <p className="text-sm text-ink-soft">Live rollups across runs, approvals, queues, cost, and recorded sessions.</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="flex rounded-md border border-border bg-surface p-0.5">
-            {WINDOW_OPTIONS.map((opt) => (
-              <button
-                key={opt.days}
-                type="button"
-                onClick={() => setWindowDays(opt.days)}
-                className={`rounded-sm px-2.5 py-1 text-xs font-medium transition-colors ${
-                  windowDays === opt.days ? 'bg-accent text-accent-ink' : 'text-ink-soft hover:bg-surface-2'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-          <button type="button" onClick={refresh} className="btn-secondary">
-            Refresh
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title="Dashboard"
+        subtitle="Live rollups across runs, approvals, queues, cost, and recorded sessions."
+        className="mb-0"
+        actions={
+          <Toolbar label="Dashboard controls">
+            <ToolbarGroup label="Time window">
+              {WINDOW_OPTIONS.map((opt) => (
+                <Button
+                  key={opt.days}
+                  size="sm"
+                  variant={windowDays === opt.days ? 'primary' : 'ghost'}
+                  aria-pressed={windowDays === opt.days}
+                  onClick={() => setWindowDays(opt.days)}
+                >
+                  {opt.label}
+                </Button>
+              ))}
+            </ToolbarGroup>
+            <ToolbarGroup>
+              <Button onClick={refresh}>Refresh</Button>
+            </ToolbarGroup>
+          </Toolbar>
+        }
+      />
 
       {isLoading && <p className="text-sm text-ink-soft">Loading dashboard…</p>}
       {error && (
