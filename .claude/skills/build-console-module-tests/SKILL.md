@@ -7,7 +7,7 @@ description: Tier 8 — adds the tests and documentation the Console modules bri
 
 ## Tier & dependencies
 - Tier: 8 — last in this tier
-- Depends on: `build-console-module-fixes`, `build-queue-operations`, `build-project-scoping`
+- Depends on: `build-console-module-fixes`, `build-queue-operations`, `build-project-scoping`, `build-console-design-system`
 - Blocks: approval of `build-console-orchestrator-modules`
 
 ## Source of truth
