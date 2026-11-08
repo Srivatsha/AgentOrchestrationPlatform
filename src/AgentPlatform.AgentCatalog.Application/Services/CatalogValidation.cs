@@ -2,7 +2,7 @@
 // Pure validation of catalog requests, used when a draft is saved and again, inside the store's
 // transaction, when a version is published (limits or aliases may have been tightened since the save).
 // Every method collects ALL problems and throws one AgentCatalogValidationException; no message echoes
-// a submitted value that could be a secret (a secret-like JSON key is reported by its path only).
+// a submitted value that could be a secret (a secret-like JSON key is reported by a masked path only).
 
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -115,12 +115,13 @@ public sealed class CatalogValidation
 
     /// <summary>Validates a tool draft's own content (the connector type's existence is enforced by the store and a foreign key).</summary>
     /// <param name="draft">The draft content.</param>
-    /// <exception cref="AgentCatalogValidationException">When the content breaks a rule or OperationConfigJson looks like it holds a secret.</exception>
+    /// <exception cref="AgentCatalogValidationException">When the content breaks a rule or OperationConfigJson or InputSchemaJson looks like it holds a secret.</exception>
     /// <remarks>
     /// Steps:
     /// 1. Connector type is required and at most 100 characters.
     /// 2. Both JSON fields are bounded, valid JSON and a JSON object.
-    /// 3. OperationConfigJson is scanned: a secret-looking key or value is refused, reported by path only.
+    /// 3. OperationConfigJson and InputSchemaJson (both reach the model or a connector) are scanned: a secret-looking
+    ///    key or value is refused, reported by a masked path only (flagged key names are cut to 3 characters).
     /// 4. Credential target type and scope name are both set or both null, and pointer-shaped.
     /// </remarks>
     public void ValidateToolDraft(ToolDraft draft)
@@ -132,16 +133,15 @@ public sealed class CatalogValidation
         }
 
         var configIsObject = CheckJsonObject(draft.OperationConfigJson, "OperationConfigJson", errors);
-        CheckJsonObject(draft.InputSchemaJson, "InputSchemaJson", errors);
+        var schemaIsObject = CheckJsonObject(draft.InputSchemaJson, "InputSchemaJson", errors);
         if (configIsObject)
         {
-            var secretPaths = SecretLikeContent.FindPaths(draft.OperationConfigJson);
-            if (secretPaths.Count > 0)
-            {
-                errors.Add("OperationConfigJson must not contain secrets; it looks like it does at: "
-                    + string.Join(", ", secretPaths.Take(5))
-                    + ". Reference a credential scope on the tool instead.");
-            }
+            CheckNoSecrets(draft.OperationConfigJson, "OperationConfigJson", errors);
+        }
+
+        if (schemaIsObject)
+        {
+            CheckNoSecrets(draft.InputSchemaJson, "InputSchemaJson", errors);
         }
 
         var hasTarget = !string.IsNullOrWhiteSpace(draft.CredentialTargetType);
@@ -164,6 +164,18 @@ public sealed class CatalogValidation
         }
 
         Throw(errors);
+    }
+
+    /// <summary>Adds an error listing the masked paths when the JSON holds a secret-looking key or value; never echoes a value or a full flagged key.</summary>
+    private static void CheckNoSecrets(string json, string field, List<string> errors)
+    {
+        var secretPaths = SecretLikeContent.FindPaths(json);
+        if (secretPaths.Count > 0)
+        {
+            errors.Add($"{field} must not contain secrets; it looks like it does at: "
+                + string.Join(", ", secretPaths.Take(5))
+                + ". Reference a credential scope on the tool instead.");
+        }
     }
 
     /// <summary>True when the alias matches a configured logical alias, ignoring case.</summary>

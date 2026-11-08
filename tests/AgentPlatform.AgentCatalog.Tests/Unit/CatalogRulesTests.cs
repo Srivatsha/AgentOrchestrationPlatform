@@ -8,6 +8,7 @@ using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.AgentCatalog.Domain.Enums;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
 using AgentPlatform.AgentCatalog.Domain.Rules;
+using System.Text.Json;
 using Xunit;
 
 namespace AgentPlatform.AgentCatalog.Tests.Unit;
@@ -17,8 +18,11 @@ public sealed class CatalogRulesTests
 {
     private static readonly CatalogValidation Validation = new(new AgentCatalogLimits());
 
+    /// <summary>A valid agent draft pinning the given tool versions.</summary>
+    /// <param name="tools">Tool version ids to pin.</param>
     private static AgentDraft GoodAgent(params Guid[] tools) => new("Be helpful.", "standard", 10, 8000, tools);
 
+    /// <summary>A valid read-only HttpApi tool draft with no credential scope.</summary>
     private static ToolDraft GoodTool() =>
         new("HttpApi", "{\"url\":\"https://example.test\"}", "{\"type\":\"object\"}", ToolSideEffect.ReadOnly, null, null);
 
@@ -44,16 +48,120 @@ public sealed class CatalogRulesTests
 
     /// <summary>Secret-looking keys are found at any depth, in arrays, and by value shape.</summary>
     [Theory]
-    [InlineData("{\"password\":\"x\"}", "$.password")]
-    [InlineData("{\"headers\":{\"Authorization\":\"x\"}}", "$.headers.Authorization")]
-    [InlineData("{\"a\":[{\"apiKey\":\"x\"}]}", "$.a[0].apiKey")]
-    [InlineData("{\"accessToken\":\"x\"}", "$.accessToken")]
-    [InlineData("{\"client_secret\":\"x\"}", "$.client_secret")]
-    [InlineData("{\"connectionString\":\"Server=x\"}", "$.connectionString")]
+    [InlineData("{\"password\":\"x\"}", "$.pas…")]
+    [InlineData("{\"headers\":{\"Authorization\":\"x\"}}", "$.headers.Aut…")]
+    [InlineData("{\"a\":[{\"apiKey\":\"x\"}]}", "$.a[0].api…")]
+    [InlineData("{\"accessToken\":\"x\"}", "$.acc…")]
+    [InlineData("{\"client_secret\":\"x\"}", "$.cli…")]
+    [InlineData("{\"connectionString\":\"Server=x\"}", "$.con…")]
     [InlineData("{\"h\":\"Bearer abc.def\"}", "$.h")]
     [InlineData("{\"k\":\"-----BEGIN RSA PRIVATE KEY-----abc\"}", "$.k")]
     public void SecretLikeContent_FlagsSecrets(string json, string expectedPath) =>
         Assert.Contains(expectedPath, SecretLikeContent.FindPaths(json));
+
+    /// <summary>The widened key heuristics: short secret words match as whole words, and any name containing "token" is flagged.</summary>
+    [Theory]
+    [InlineData("{\"pwd\":\"x\"}")]
+    [InlineData("{\"pass\":\"x\"}")]
+    [InlineData("{\"db_passwd\":\"x\"}")]
+    [InlineData("{\"auth\":\"x\"}")]
+    [InlineData("{\"x-auth\":\"x\"}")]
+    [InlineData("{\"authMode\":\"x\"}")]
+    [InlineData("{\"signature\":\"x\"}")]
+    [InlineData("{\"sig\":\"x\"}")]
+    [InlineData("{\"sas\":\"x\"}")]
+    [InlineData("{\"tokenValue\":\"x\"}")]
+    [InlineData("{\"my_token_value\":\"x\"}")]
+    [InlineData("{\"authorization_mode\":\"basic\"}")]
+    public void SecretLikeContent_FlagsWidenedKeys(string json) =>
+        Assert.NotEmpty(SecretLikeContent.FindPaths(json));
+
+    /// <summary>Key choices that must NOT be flagged: look-alike words, and token LIMITS (a number or boolean value).</summary>
+    [Theory]
+    [InlineData("{\"author\":\"jo\"}")]
+    [InlineData("{\"bypass\":true}")]
+    [InlineData("{\"signal\":\"x\"}")]
+    [InlineData("{\"passenger\":\"x\"}")]
+    [InlineData("{\"maxTokens\":5}")]
+    [InlineData("{\"tokenizerEnabled\":true}")]
+    public void SecretLikeContent_LeavesLookAlikeKeysAlone(string json) =>
+        Assert.Empty(SecretLikeContent.FindPaths(json));
+
+    /// <summary>A "token" key with a text value is flagged even when it looks like a limit name.</summary>
+    [Fact]
+    public void SecretLikeContent_TokenKeyWithTextValue_IsFlagged() =>
+        Assert.NotEmpty(SecretLikeContent.FindPaths("{\"maxTokens\":\"abc\"}"));
+
+    /// <summary>The widened value heuristics, under an innocent key: JWT, AWS access key, connection-string passwords and sig= parameters.</summary>
+    [Theory]
+    [InlineData("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln")]
+    [InlineData("AKIAIOSFODNN7EXAMPLE")]
+    [InlineData("ASIAIOSFODNN7EXAMPLE")]
+    [InlineData("Server=db;User Id=sa;Password=hunter2;")]
+    [InlineData("Server=db;Pwd=hunter2")]
+    [InlineData("password=hunter2")]
+    [InlineData("https://acct.blob.core.windows.net/c/b?sv=2022&sig=abc%3D&se=2030")]
+    [InlineData("https://x.test/p?a=1&SIG=zzz")]
+    public void SecretLikeContent_FlagsWidenedValues(string value) =>
+        Assert.Equal(new[] { "$.note" }, SecretLikeContent.FindPaths(JsonSerializer.Serialize(new { note = value })));
+
+    /// <summary>Strings that merely resemble the value patterns are left alone.</summary>
+    [Theory]
+    [InlineData("eyJ only one.dot")]
+    [InlineData("AKIAshort")]
+    [InlineData("AKIAIOSFODNN7EXAMPLEXTRA")]
+    [InlineData("Please reset your password at the portal")]
+    [InlineData("https://x.test/p?signal=1&design=2")]
+    public void SecretLikeContent_LeavesLookAlikeValuesAlone(string value) =>
+        Assert.Empty(SecretLikeContent.FindPaths(JsonSerializer.Serialize(new { note = value })));
+
+    /// <summary>Flagged and over-long path segments are masked to their first 3 characters; innocent short ones stay readable.</summary>
+    [Fact]
+    public void SecretLikeContent_MasksFlaggedAndLongSegments()
+    {
+        var longName = new string('a', 40) + "ZZZ";
+        var paths = SecretLikeContent.FindPaths("{\"headers\":{\"myprivatekey_QWERTY123\":1},\"" + longName + "\":{\"note\":\"Bearer x\"}}");
+
+        Assert.Contains("$.headers.myp…", paths);
+        Assert.Contains("$.aaa….note", paths);
+        Assert.DoesNotContain(paths, p => p.Contains("QWERTY") || p.Contains("ZZZ"));
+    }
+
+    /// <summary>A secret inside a property name is never echoed by the validation message; the path is masked.</summary>
+    [Fact]
+    public void ToolDraft_SecretKeyName_IsMaskedInTheMessage()
+    {
+        var ex = Assert.Throws<AgentCatalogValidationException>(() => Validation.ValidateToolDraft(
+            GoodTool() with { OperationConfigJson = "{\"client_secret_9f8e7d6c5b4a\":1}" }));
+
+        Assert.Contains("$.cli…", ex.Message);
+        Assert.DoesNotContain("9f8e7d6c5b4a", ex.Message);
+        Assert.DoesNotContain("client_secret", ex.Message);
+    }
+
+    /// <summary>InputSchemaJson reaches the model, so it gets both scans too, and the message names the field.</summary>
+    [Theory]
+    [InlineData("{\"properties\":{\"apiKey\":{\"type\":\"string\"}}}")]
+    [InlineData("{\"properties\":{\"q\":{\"default\":\"Bearer abc.def\"}}}")]
+    [InlineData("{\"properties\":{\"q\":{\"examples\":[\"AKIAIOSFODNN7EXAMPLE\"]}}}")]
+    public void ToolDraft_SecretInInputSchema_IsRefused(string schema)
+    {
+        var ex = Assert.Throws<AgentCatalogValidationException>(() => Validation.ValidateToolDraft(GoodTool() with { InputSchemaJson = schema }));
+
+        Assert.Contains("InputSchemaJson must not contain secrets", ex.Message);
+        Assert.DoesNotContain("OperationConfigJson must not contain", ex.Message);
+    }
+
+    /// <summary>More than the cap of tool version ids is refused before any lookup; a lookup of none returns nothing.</summary>
+    [Fact]
+    public async Task ToolCatalogReader_CapsTheNumberOfIds()
+    {
+        var reader = new ToolCatalogReader(null!);
+        var tooMany = Enumerable.Range(0, ToolCatalogReader.MaxVersionIdsPerLookup + 1).Select(_ => Guid.NewGuid()).ToArray();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => reader.GetVersionsAsync(Guid.NewGuid(), tooMany, default));
+        Assert.Empty(await reader.GetVersionsAsync(Guid.NewGuid(), Array.Empty<Guid>(), default));
+    }
 
     /// <summary>Ordinary operation settings are not flagged, and invalid JSON yields nothing (validity is checked elsewhere).</summary>
     [Fact]
@@ -106,7 +214,7 @@ public sealed class CatalogRulesTests
     {
         var ex = Assert.Throws<AgentCatalogValidationException>(() => Validation.ValidateToolDraft(
             GoodTool() with { OperationConfigJson = "{\"apiKey\":\"sk-live-123456\"}" }));
-        Assert.Contains("$.apiKey", ex.Message);
+        Assert.Contains("$.api…", ex.Message);
         Assert.DoesNotContain("sk-live-123456", ex.Message);
     }
 
