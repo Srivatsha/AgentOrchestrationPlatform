@@ -2569,12 +2569,15 @@ Security checklist above refers to.
   through a Gateway-owned Application interface with an Infrastructure adapter, the same pattern as
   the LLM Gateway's `IPromptRedactor`. There is no second
   pattern list, and any new pattern is added to that filter.
-- **JSON awareness:** a payload that parses as JSON stays valid JSON. The value of any property
-  whose name matches a sensitive key (case-insensitive, ignoring `-` and `_`: `password`,
-  `passwd`, `secret`, `clientsecret`, `token`, `accesstoken`, `refreshtoken`, `apikey`,
-  `authorization`, `credential`, `privatekey`, `connectionstring`) is replaced with
-  `"[REDACTED]"`, whatever its type. Every other string value passes through `IRedactionFilter`.
-  A payload that is not JSON passes through `IRedactionFilter` as plain text.
+- **JSON awareness:** a payload that parses as JSON stays valid JSON. A property name is sensitive
+  when, lowercased with `-` and `_` removed, it **contains** `password`, `passwd`, `secret`,
+  `apikey`, `authorization`, `credential`, `privatekey` or `connectionstring`, or it **ends with**
+  `token` (so `dbPassword`, `x-api-key`, `awsSecretAccessKey` and `sessionToken` match, while
+  `tokenCount` and `maxTokens` do not). Its value is replaced with `"[REDACTED]"`, whatever its
+  type. Every other string value, and the raw text of every number, passes through
+  `IRedactionFilter`; a number the filter changes becomes that redacted string. A payload that is
+  not JSON passes through `IRedactionFilter` as plain text. (Revised 2026-11-07 at post-completion
+  review: exact name matching let common names such as `dbPassword` through.)
 - **Order:** redact first, then shorten. The approval detail's 8,000-character limit applies to
   the redacted text, so shortening can never cut a secret in half and let part of it escape.
 - **Stored data is unchanged:** redaction applies only to responses. `execution.RunInputs`,
