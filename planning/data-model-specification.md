@@ -898,7 +898,7 @@ Ships in the same migration pass, per §18's checklist.
 
 ## 4.2 Added 2026-11-08 — Agent catalog (`agents` schema)
 
-Added by `build-agent-catalog` (Tier 10, migration `0032`), component-technical-specification.md §21.
+Added by `build-agent-catalog` (Tier 10, migration `0033`), component-technical-specification.md §21.
 Owning service: the Agent Catalog (`AgentPlatform.AgentCatalog.*`), hosted through the Web API Gateway.
 Reusable, versioned Agent and Tool definitions. A workflow pins one exact `AgentVersionId`; a
 `Published` version never changes.
@@ -1007,9 +1007,9 @@ granted `UPDATE` per row, so immutability is a trigger, not a grant):
 | `agents.TR_ToolVersions_PublishedNotDeletable` | A `Published` tool version cannot be deleted (50333). |
 | `agents.TR_AgentVersionTools_Guard` | The links of a `Published` agent version cannot be added or removed (50341, 50342), and a link cannot join an agent and a tool of different tenants (50343). |
 
-Grants: `0032_Agents_SecurityGrants.sql` gives `app_role` CRUD on the schema. Permissions
+Grants: `0033_Agents_SecurityGrants.sql` gives `app_role` CRUD on the schema. Permissions
 `agents.view`, `agents.manage`, `agents.publish` and `tools.manage` are seeded by
-`0032_Agents_SeedPermissions.sql`, attached to the existing personas by role name:
+`0033_Agents_SeedPermissions.sql`, attached to the existing personas by role name:
 
 | Code | Admin | Project Owner | Author | Approver | Viewer |
 |---|---|---|---|---|---|

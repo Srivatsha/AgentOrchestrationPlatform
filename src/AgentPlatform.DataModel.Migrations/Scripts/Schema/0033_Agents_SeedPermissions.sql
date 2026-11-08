@@ -1,4 +1,4 @@
--- File: 0032_Agents_SeedPermissions.sql
+-- File: 0033_Agents_SeedPermissions.sql
 -- build-agent-catalog (Tier 10), component-technical-specification.md section 21 Decisions.
 -- Additive and idempotent: seeds the four agent-catalog permission codes and attaches them to the
 -- five seeded personas, joined by role name and permission code, never by hardcoded GUID.

@@ -1,7 +1,7 @@
 // File: AgentCatalogRoutePermissionTests.cs
 // Persona matrix for every Agent Catalog route (spec section 21), against the real Gateway host, real
 // JWT validation, the real PermissionAuthorizationHandler and the real personas in SQL Server (the
-// seeded agents.view / agents.manage / agents.publish / tools.manage grants, migration 0032).
+// seeded agents.view / agents.manage / agents.publish / tools.manage grants, migration 0033).
 // Rules under test: reads need agents.view (every persona, but not a member holding no persona);
 // create, save-draft and archive of an agent need agents.manage (Admin, Project Owner, Author); publish
 // needs agents.publish (Admin, Project Owner, Approver); tool create, draft and publish need

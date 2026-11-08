@@ -1,4 +1,4 @@
--- File: 0032_Agents_SchemaAndTables.sql
+-- File: 0033_Agents_SchemaAndTables.sql
 -- build-agent-catalog (Tier 10), component-technical-specification.md section 21.
 -- The `agents` schema: reusable Agent and Tool definitions and their versions, plus the integrity
 -- rules that make a Published version immutable in SQL itself (a trigger, because a single app_role

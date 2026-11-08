@@ -6,7 +6,7 @@
 // publishes for one agent are serialized, so there is one draft per agent, version numbers cannot
 // collide (UNIQUE (AgentId, VersionNumber) and the one-draft filtered index remain as backstops and a
 // lost race is retried), and the content validated at publish is the content published.
-// A Published version is also protected by SQL triggers (0032_Agents_SchemaAndTables.sql), so nothing
+// A Published version is also protected by SQL triggers (0033_Agents_SchemaAndTables.sql), so nothing
 // that bypasses this class can change one.
 
 using AgentPlatform.AgentCatalog.Application.Interfaces;

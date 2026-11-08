@@ -1,6 +1,6 @@
 // File: PermissionCodes.cs
 // The permission codes the Gateway's policies check. They match the codes seeded in
-// tenancy.Permissions (migrations 0015, 0030, 0031 and 0032); a typo here fails to compile rather than
+// tenancy.Permissions (migrations 0015, 0030, 0031 and 0033); a typo here fails to compile rather than
 // creating a policy nobody can satisfy.
 
 namespace AgentPlatform.WebApiGateway.Api.Auth;

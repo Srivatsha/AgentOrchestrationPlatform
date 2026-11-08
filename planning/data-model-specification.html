@@ -786,7 +786,7 @@ CREATE TABLE observability.CostLedger (
     INDEX IX_CostLedger_Run (RunId)
 );</pre></div>
 
-    <h4>4.9 agents <span style="font-weight:normal">(added 2026-11-08, build-agent-catalog, migration 0032)</span></h4>
+    <h4>4.9 agents <span style="font-weight:normal">(added 2026-11-08, build-agent-catalog, migration 0033)</span></h4>
     <p>Reusable, versioned Agent and Tool definitions (component spec &sect;21). A workflow pins one exact <code class="tok">AgentVersionId</code>; a <code class="tok">Published</code> version never changes. Differences from the &sect;21 sketch, all additive: <code class="tok">ToolVersions.PublishedBy</code>; a Draft has no publish fields and a Published row has both; one Draft per agent and per tool (filtered unique index); credential target type and scope name both set or both <code class="tok">NULL</code>; <code class="tok">ConnectorType</code> is a foreign key to <code class="tok">connectors.ConnectorRegistry</code>; JSON columns are <code class="tok">ISJSON</code> checked. <code class="tok">AuthoredBy</code> is the last user to save the draft (maker-checker). No column can hold a secret.</p>
     <div class="code-block"><pre>CREATE TABLE agents.Agents (
     AgentId      UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_Agents PRIMARY KEY DEFAULT NEWID(),
@@ -865,7 +865,7 @@ CREATE TABLE agents.AgentVersionTools (
     CONSTRAINT PK_AgentVersionTools PRIMARY KEY (AgentVersionId, ToolVersionId)
 );</pre></div>
     <div class="table-wrap"><table><thead><tr><th>Trigger</th><th>Rule (error number)</th></tr></thead><tbody><tr><td class="k">agents.TR_AgentVersions_PublishedImmutable (AFTER UPDATE)</td><td>A Published row is never updated (50321). A Draft becomes Published only with content unchanged (50322), every linked tool version Published (50323), and not by its author when any linked tool is Write or has a credential scope (50324).</td></tr><tr><td class="k">agents.TR_AgentVersions_PublishedNotDeletable</td><td>A Published agent version cannot be deleted (50325).</td></tr><tr><td class="k">agents.TR_ToolVersions_PublishedImmutable</td><td>A Published tool version is never updated (50331); publishing leaves content unchanged (50332).</td></tr><tr><td class="k">agents.TR_ToolVersions_PublishedNotDeletable</td><td>A Published tool version cannot be deleted (50333).</td></tr><tr><td class="k">agents.TR_AgentVersionTools_Guard</td><td>The links of a Published agent version cannot be added or removed (50341, 50342); a link cannot join an agent and a tool of different tenants (50343).</td></tr></tbody></table></div>
-    <p>Permissions <code class="tok">agents.view</code> (all five personas), <code class="tok">agents.manage</code> and <code class="tok">tools.manage</code> (Admin, Project Owner, Author), <code class="tok">agents.publish</code> (Admin, Project Owner, Approver) are seeded by <code class="tok">0032_Agents_SeedPermissions.sql</code>.</p>
+    <p>Permissions <code class="tok">agents.view</code> (all five personas), <code class="tok">agents.manage</code> and <code class="tok">tools.manage</code> (Admin, Project Owner, Author), <code class="tok">agents.publish</code> (Admin, Project Owner, Approver) are seeded by <code class="tok">0033_Agents_SeedPermissions.sql</code>.</p>
   </section>
 
   <section>
