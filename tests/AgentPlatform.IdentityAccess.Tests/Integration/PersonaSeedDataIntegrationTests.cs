@@ -64,21 +64,25 @@ public sealed class PersonaSeedDataIntegrationTests
 
         AssertPermissionSet(byName["Admin"].PermissionCodes,
             "runs.view", "runs.start", "runs.cancel", "approvals.resolve", "projects.manage", "queues.manage", "assets.manage", "personas.manage",
-            "workflows.view", "workflows.author", "workflows.promote");
+            "workflows.view", "workflows.author", "workflows.promote",
+            "agents.view", "agents.manage", "agents.publish", "tools.manage");
 
         AssertPermissionSet(byName["Project Owner"].PermissionCodes,
             "runs.view", "runs.start", "runs.cancel", "approvals.resolve", "projects.manage", "queues.manage", "assets.manage",
-            "workflows.view", "workflows.author", "workflows.promote");
+            "workflows.view", "workflows.author", "workflows.promote",
+            "agents.view", "agents.manage", "agents.publish", "tools.manage");
 
         AssertPermissionSet(byName["Author"].PermissionCodes,
             "runs.view", "runs.start", "runs.cancel", "queues.manage", "assets.manage",
-            "workflows.view", "workflows.author");
+            "workflows.view", "workflows.author",
+            "agents.view", "agents.manage", "tools.manage");
 
         AssertPermissionSet(byName["Approver"].PermissionCodes,
-            "runs.view", "approvals.resolve", "workflows.view", "workflows.promote");
+            "runs.view", "approvals.resolve", "workflows.view", "workflows.promote",
+            "agents.view", "agents.publish");
 
         AssertPermissionSet(byName["Viewer"].PermissionCodes,
-            "runs.view", "workflows.view");
+            "runs.view", "workflows.view", "agents.view");
     }
 
     [Fact]

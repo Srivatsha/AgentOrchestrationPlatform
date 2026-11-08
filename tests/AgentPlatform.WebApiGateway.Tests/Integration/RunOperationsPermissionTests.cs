@@ -210,7 +210,7 @@ public sealed class RunOperationsPermissionTests : IClassFixture<AuthAndHealthIn
     {
         using var viewer = await ClientForAsync("Viewer");
         var viewerBody = await (await viewer.GetAsync("/api/v1/session/me")).Content.ReadFromJsonAsync<SessionProfileHttpResponse>();
-        Assert.Equal(new[] { "runs.view", "workflows.view" }, viewerBody!.PermissionCodes);
+        Assert.Equal(new[] { "agents.view", "runs.view", "workflows.view" }, viewerBody!.PermissionCodes);
 
         using var none = await ClientForAsync(None);
         var noneBody = await (await none.GetAsync("/api/v1/session/me")).Content.ReadFromJsonAsync<SessionProfileHttpResponse>();
