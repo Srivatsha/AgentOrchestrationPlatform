@@ -138,8 +138,8 @@
 
 <script type="application/json" id="dashboard-data">{
   "meta": {
-    "snapshotAt": "2026-11-07T21:11:19.329Z",
-    "rosterLastUpdated": "2026-11-07T21:07:51.354Z",
+    "snapshotAt": "2026-11-08T03:53:44.891Z",
+    "rosterLastUpdated": "2026-11-08T03:49:22.031Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
@@ -778,8 +778,8 @@
       "name": "Sersi",
       "type": "architect",
       "chunk": "build-permission-enforcement",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-07T20:29:46.980Z"
     },
     {
@@ -807,6 +807,22 @@
       "startedAt": "2026-11-07T20:41:13.966Z"
     },
     {
+      "name": "Mantis",
+      "type": "architect",
+      "chunk": "build-console-module-fixes",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-07T21:11:52.781Z"
+    },
+    {
+      "name": "Okoye",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-console-module-fixes",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-07T21:13:57.495Z"
+    },
+    {
       "name": "Moondragon",
       "type": "middleware-api-agent",
       "chunk": "build-permission-enforcement",
@@ -818,9 +834,25 @@
       "name": "Firestar",
       "type": "ui-ux-ax-agent",
       "chunk": "build-permission-enforcement",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-07T21:07:51.240Z"
+    },
+    {
+      "name": "Elektra",
+      "type": "security-agent",
+      "chunk": "build-permission-enforcement",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-08T02:49:13.510Z"
+    },
+    {
+      "name": "She-Hulk",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-permission-enforcement",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-08T02:49:13.650Z"
     }
   ],
   "chunks": [
@@ -1753,10 +1785,10 @@
       "blocks": "`build-identity-provider`, `build-admin-users`, `build-audit-viewer`, `build-tenant-settings`, `build-promotion-review`, `build-agent-catalog`",
       "precondition": null,
       "preStart": "Approved",
-      "postCompletion": "In Progress",
-      "revisionCycles": 0,
-      "notes": "Added 2026-11-05 (gap closure, component spec §23). **Highest-priority security fix.** Registry routes have no permission check, and Gateway policies read a JWT role. Does not need Keycloak.<br/>Architect Sersi, pre-start (2026-11-07, master `781fd6e`): all four dependencies show Post-Completion: Approved (`build-run-operations`, `build-identity-access-service`, `build-web-api-gateway`, `build-workflow-registry`). Brief checked against spec §18, §20 (Decisions: `workflows.view/author/promote` grants, `CanReadConnectorCatalog` to `workflows.view`, `CanCancelRun` to `runs.cancel`; `session/me` `permissionCodes`; Registry author/creator from the caller) and §22: no drift. `runs.cancel` already exists (0030, Admin/Project Owner/Author); the `workflows.*` codes need a new migration (next free number after 0030 at finish). Redaction has no spec rule yet; per the brief, Architect adds a separate `### Redaction` subsection under §22 on the branch before dispatch, built on the shared `IRedactionFilter` (Observability). Known stale spec text left for `build-spec-reconciliation`: §22 Decisions \"Authorization for now\" (Operator/Admin for `CanCancelRun`). Scope collision: no chunk is Pre-Start Approved and unfinished; `build-platform-dashboard` (Needs Revision, not in flight) also owns `DashboardController` — this chunk only changes its authorization to `runs.view`. `build-spec-reconciliation` runs in parallel on planning docs only and does not touch the §22 Redaction subsection. **Split (10 deliverables, over §23's ~8):** run as three sequential specialist sessions on one branch `feat/permission-enforcement` (worktree `C:\\wt\\perm`, database `AgentPlatformPerm`): **A** backend enforcement (seeds, `IPermissionChecker` policy handler for the five Gateway policies, every Registry route, dashboard/metrics `runs.view`, release overview `workflows.view`, `PlatformRoles`/`Operator` removal with identity-only dev tokens, caller-only author/creator, `runs.cancel` reconcile, `session/me` `permissionCodes`) by `middleware-api-agent` Hercules; **B** Gateway redaction of run input/output (run detail, timeline, approval task detail) by `middleware-api-agent` Namor; **C** Console guards/nav and `useCanPromote` from `permissionCodes` by `ui-ux-ax-agent` Squirrel Girl. Post-completion reviewers: `security-agent`, `qa-test-engineer-agent`. Verdict: Pre-Start Approved. Phase A dispatched.",
-      "assignedAgent": "Firestar",
+      "postCompletion": "Approved",
+      "revisionCycles": 1,
+      "notes": "Added 2026-11-05 (gap closure, component spec §23). **Highest-priority security fix.** Registry routes have no permission check, and Gateway policies read a JWT role. Does not need Keycloak.<br/>Architect Sersi, pre-start (2026-11-07, master `781fd6e`): all four dependencies show Post-Completion: Approved (`build-run-operations`, `build-identity-access-service`, `build-web-api-gateway`, `build-workflow-registry`). Brief checked against spec §18, §20 (Decisions: `workflows.view/author/promote` grants, `CanReadConnectorCatalog` to `workflows.view`, `CanCancelRun` to `runs.cancel`; `session/me` `permissionCodes`; Registry author/creator from the caller) and §22: no drift. `runs.cancel` already exists (0030, Admin/Project Owner/Author); the `workflows.*` codes need a new migration (next free number after 0030 at finish). Redaction has no spec rule yet; per the brief, Architect adds a separate `### Redaction` subsection under §22 on the branch before dispatch, built on the shared `IRedactionFilter` (Observability). Known stale spec text left for `build-spec-reconciliation`: §22 Decisions \"Authorization for now\" (Operator/Admin for `CanCancelRun`). Scope collision: no chunk is Pre-Start Approved and unfinished; `build-platform-dashboard` (Needs Revision, not in flight) also owns `DashboardController` — this chunk only changes its authorization to `runs.view`. `build-spec-reconciliation` runs in parallel on planning docs only and does not touch the §22 Redaction subsection. **Split (10 deliverables, over §23's ~8):** run as three sequential specialist sessions on one branch `feat/permission-enforcement` (worktree `C:\\wt\\perm`, database `AgentPlatformPerm`): **A** backend enforcement (seeds, `IPermissionChecker` policy handler for the five Gateway policies, every Registry route, dashboard/metrics `runs.view`, release overview `workflows.view`, `PlatformRoles`/`Operator` removal with identity-only dev tokens, caller-only author/creator, `runs.cancel` reconcile, `session/me` `permissionCodes`) by `middleware-api-agent` Hercules; **B** Gateway redaction of run input/output (run detail, timeline, approval task detail) by `middleware-api-agent` Namor; **C** Console guards/nav and `useCanPromote` from `permissionCodes` by `ui-ux-ax-agent` Squirrel Girl. Post-completion reviewers: `security-agent`, `qa-test-engineer-agent`. Verdict: Pre-Start Approved. Phase A dispatched. Roster names changed after the pre-start note: Phase B was Moondragon (Namor was already taken), Phase C was Firestar (Squirrel Girl was already taken).<br/>**Post-completion review 1 (Architect Sersi, 2026-11-07, branch at `63fc9cd`): Needs Revision, cycle 1.** Built: A `179f691..033c2e1` (Hercules), B `5b79d33`, `328d8a1` (Moondragon), C `8b119b7` (Firestar), master merged twice (`3a68ec1`, `49c42c4`, no spec conflicts). S5 settled in code: `CanCancelRun` now requires `runs.cancel` (Admin, Project Owner, Author); Operator is gone. Verified: DoD 1-3 and 5 proven by real-host tests on SQL Server; Registry route enumeration guard is real; docs/structure/NLog conventions hold; suites Registry 191/191, Gateway 321/321, IdentityAccess 28/30 (the 2 known seed-ID failures), Console build plus 620/620 vitest. Reviewers: `security-agent` Elektra signed off with Should-fix items; `qa-test-engineer-agent` She-Hulk blocked on DoD 4. Gaps: (1) DoD 4 not met for the Gateway: 13 policy routes tested, about 33 others carry bare `[Authorize]` with no enumeration guard; (2) the interim trigger caller is admitted to the whole `CanStartRun` policy, so a trigger token can start any workflow in the tenant and rerun any run; (3) redaction exact key matching lets `dbPassword`, `x-api-key`, `sessionToken` and similar through, and numbers bypass the filter. Architect revised the §22 Redaction key rule on the branch (`63fc9cd`: stems plus a `token` suffix, numbers filtered). Revision dispatched to Hercules.<br/>**Post-completion review 2 (Architect Sersi, 2026-11-07, branch HEAD `c534710`): Approved.** Revision commits `a29dd71` (redaction stem and suffix rule, numbers filtered), `d3b4854` (trigger caller limited to its own workflow, no rerun via the new `CanRerunRun`, soft-deleted workflows excluded; Studio routes gated with `CanViewWorkflow`/`CanAuthorWorkflow`), `c534710` (Gateway `GatewayRouteEnumerationTests` guard with a reasoned allow-list, `StudioRoutePermissionTests` for 15 routes, `ServiceGatedWritePermissionTests` for 11 writes). Architect re-ran the suites in an AgentPlatformPerm overlay: Gateway 394/394, Registry 191/191, IdentityAccess 28/30 (the 2 known seed-ID failures), Console build plus 620/620 vitest. Re-verified: no `RequireClaim(\"role\"`, no Console.Write/AddConsole, headers and doc comments, csproj graph (Registry.Api references IdentityAccess.Infrastructure only for Program.cs wiring, the same pattern as the Gateway). Reviewers: `qa-test-engineer-agent` She-Hulk signed off on re-check (G1 and S1 closed); `security-agent` Elektra signed off in round 1, and her S1, S3 and S4 are fixed. Migration 0031 is still free on master at `fc5a184`. S5 (`runs.cancel`) settled in code. Follow-ups, not blocking: Console Studio chat panel is not hidden without `workflows.author` (the server returns 403); open reads on Projects/Queues/Assets/Personas need an owner decision; spec §22 \"Authorization for now\" bullet is stale; Studio route codes and `CanRerunRun` are not in the spec; Observability filter misses `Bearer <token>` with a space; Runner trims timeline summaries before Gateway redaction; interim trigger caller to be removed by `build-identity-provider`. Status-doc blocks are in the Architect report (not edited on the branch, per instruction). Not pushed or merged.",
+      "assignedAgent": "Hercules",
       "deliverables": [
         "`workflows.view`, `workflows.author`, `workflows.promote`, and `runs.cancel` seeded per §§20 and 22",
         "A policy handler backed by `IPermissionChecker` for `CanStartRun`, `CanReadRun`, `CanCancelRun`, `CanResolveApproval`, and `CanReadConnectorCatalog`",
@@ -1888,11 +1920,11 @@
       "dependsOn": "`build-spec-reconciliation`, `build-console-ui`",
       "blocks": "`build-queue-operations`, `build-project-scoping`, `build-console-module-tests`",
       "precondition": null,
-      "preStart": "Not started",
-      "postCompletion": "Not started",
-      "revisionCycles": 0,
-      "notes": "Added 2026-11-05 (gap closure, component spec §23). Bishop G11–G14: wrong-scope delete, swallowed errors, incorrect writes, Assets edit.",
-      "assignedAgent": null,
+      "preStart": "Approved",
+      "postCompletion": "Approved",
+      "revisionCycles": 1,
+      "notes": "Added 2026-11-05 (gap closure, component spec §23). Bishop G11–G14: wrong-scope delete, swallowed errors, incorrect writes, Assets edit. **Pre-start review (Architect Mantis, 2026-11-07, judged at master `fc5a184`): Approved with conditions.** Dependencies verified in this ledger: `build-spec-reconciliation` and `build-console-ui` both Post-Completion Approved (`build-tenant-guards`, which also touched AssetWriterService, is merged into master). Brief checked against spec §1 addendum (Assets list/create/edit, Credential rows show name and scope only, delete and archive ask for confirmation, checklist line), §17 (`IAssetManagementReader` remark: row identity is (name, projectId), act on the row's own projectId) and §23 (destructive actions confirmed 2026-11-07); gaps G11–G14 re-confirmed in code at fc5a184 (AssetsController.cs `?? 0` and unguarded `JsonDocument.Parse`, EfAssetStore UpsertAsync updates an existing row silently). Not stale. Scope collision: only `build-permission-enforcement` is in flight; it touches Gateway policies and controller attributes (including ProjectsController), session, route guards, nav, `api/types.ts`, `router.tsx`, `AppShell.tsx`, `auth/*`. Conditions: (1) branch `fix/console-module-fixes`, worktree `C:\\wt\\modfix`, database `AgentPlatformModfix`, ports 66xx; never AgentPlatformDev/Perm, 5000/5130/5299/8443, 64xx. (2) Edit only the Console Assets and Projects pages and their clients/hooks (plus new components or tests of this chunk's own), the AssetsService Application/Infrastructure write path, and `AssetsController` action bodies and its `UpsertAssetRequest` record; no authorization attributes or policies, no new controller action (a new action would escape the per-action policies the parallel chunk is adding; carry create-versus-edit in the request), no edits to `api/types.ts`, `router.tsx`, `AppShell.tsx`, `navConfig.tsx`, `auth/*`, ProjectsController. (3) §17 `IAssetWriter`/`IAssetManagementReader` signatures unchanged; any create-only member is additive and its §17 amendment text goes in the report, not on the branch. (4) No-overwrite must be atomic (backed by `UQ_Assets_Tenant_Project_Name`), mapped to a Domain exception and a 409. (5) Invalid input (missing/non-integer Integer, invalid Json, blank credential fields, blank name) is a 400, never a silent 0 or an unhandled exception. (6) Each gap has a test failing on old code; the scope-delete and conflict proofs run against the real EfAssetStore on AgentPlatformModfix (architect.md 6a). (7) No migration expected; if one is needed, take the next free number at finish. (8) Doc-comment and NLog conventions; status-doc text in the report only. Routed to `ui-ux-ax-agent` per the routing table (the server part is small enough for the same specialist); specialist assigned: Okoye. Dispatched. (Okoye first session stopped on a usage limit with uncommitted server work; resumed and re-dispatched 2026-11-08.) **Post-Completion: Needs Revision, cycle 1 (Architect Mantis, 2026-11-08, branch `fix/console-module-fixes` at `c9abda5`).** Commits `d18857f` (server) and `c9abda5` (Console), no AI trailer, not pushed. Verified myself: `npm run build` passes; `npx vitest run` 67 files, 606 tests passed; with the old AssetsPage, ProjectsPage and HttpAssetClient restored, 22 of the 25 new Console tests fail (the 3 that pass are credential no-value guards, already true on old code); Assets service tests 65 passed and WebApiGateway tests 271 passed on AgentPlatformModfix through an overlay copy, with `sys.sysprocesses` sampled during both runs showing my testhost PIDs only on AgentPlatformModfix (the AgentPlatformDev sessions belong to the owner's Registry Worker, Approvals API and Runner Worker). Credential Broker tests in the Assets suite were excluded (fixed port 8943, outside 66xx; reader path unchanged). Read and confirmed: G11 additive `IAssetCreator` beside unchanged `IAssetWriter`/`IAssetManagementReader`, create-only INSERT with no prior read, `UQ_Assets_Tenant_Project_Name` violation mapped to `AssetAlreadyExistsException` and 409, edit keeps name/type/scope fixed; G12 delete uses the row's projectId, row keys `{projectId|tenant}::name`, real-`EfAssetStore` tests prove project delete leaves the tenant default and the reverse; G13 `ConfirmDialog` before asset delete and project archive, failures as `role=alert`; G14 Bool sends what it shows, client validation, server 400 for missing Integer/Bool, invalid Json, blank name or credential parts. Credential rows and the credential edit form hold only target and scope. No forbidden file, attribute, policy, migration, token or csproj change; no Console.Write/AddConsole. Gaps: R1 `tests/AgentPlatform.WebApiGateway.Tests/Unit/AssetsControllerTests.cs` (new file): every member of the `RecordingAssets` fake (`Record`, the five Upsert*, `DeleteAsync`, the five Create*, `ListAssetsAsync`, and its properties) has no doc comment. R2 `tests/AgentPlatform.AssetsService.Tests/Fakes/FakeAssetStore.cs` (touched): the class and its methods `FindAsync`, the five `Upsert*` and `DeleteAsync` have no doc comment. R3 cosmetic: `ProjectsPage.tsx:259` `{metricsLoading &&<p` is missing a space. Re-dispatched Okoye with R1–R3 only. **Post-Completion: Approved (Architect Mantis, 2026-11-08, branch `fix/console-module-fixes` at `762f835`).** Revision commit `762f835` adds only doc comments to the RecordingAssets fake (R1) and FakeAssetStore (R2) and the JSX space (R3); plain message, no trailer. Re-ran: Assets service tests 65 passed and AssetsControllerTests 13 passed on AgentPlatformModfix; vitest src/pages 5 files, 79 tests passed. The intermittent Console unit test did not appear in any run. Not verified: live Gateway and Console, Playwright, and the Credential Broker tests in the Assets suite (fixed port 8943). For the owner: the §17 `IAssetCreator` amendment, and `createOnly` on `PUT /api/v1/assets`, need writing into the spec; edit cannot change an asset's name, type or scope. Branch not pushed or merged. AgentPlatformModfix dropped, overlay copy and node_modules junction removed, nothing left listening on 66xx (6646 is the system process MMSSHOST).",
+      "assignedAgent": "Okoye",
       "deliverables": [
         "G12: delete with the row's own project, and give rows a key unique across scopes",
         "G13: show archive and delete failures as alerts, and ask for confirmation first",

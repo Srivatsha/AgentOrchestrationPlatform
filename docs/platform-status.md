@@ -2,7 +2,7 @@
 
 The current state of `master`, written so an agent or engineer doesn't have to rediscover it.
 
-- **Last updated:** 2026-11-07, at `master` `63b398a`.
+- **Last updated:** 2026-11-07, at `master` `2f15809`.
 - **Target design:** `planning/component-technical-specification.md`.
 - **History:** `docs/implementation-log.md`.
 - **Review verdicts:** `.claude/build-status.md`.
@@ -20,14 +20,14 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 | Cancel and run again | Working in the Console's Execution > Runs (since `8ab63b8`) |
 | Run status in lists and metrics | Accurate since `4e160c6`. The Runner records status as it happens |
 | Sign-in | A dev token issuer only (`DevAuthController`). Real OIDC needs `build-identity-provider` and `build-console-sign-in` |
-| Authorization | Database personas in the Gateway. The Registry has no permission checks yet (`build-permission-enforcement`) |
+| Authorization | Database personas decide every Gateway and Registry route through `IPermissionChecker` (since `2f15809`). Tokens carry identity only (`sub`, `tenant_id`). The Console gates on `permissionCodes` from `session/me` |
 | Agents as reusable objects | Not built (`build-agent-catalog`, `build-agent-invoke`) |
 | Queue processing | Queues store items, but nothing consumes them (`build-queue-consumer`) |
 | Reporting and operations views | Not built (tier 11) |
 
 ## Database
 - **Shared dev database:** `.\SRI` / `AgentPlatformDev`, using Windows auth and `TrustServerCertificate=True`. It is set in each host's `appsettings.Development.json` under `ConnectionStrings`; for example, the Gateway's keys are `Gateway` and `WorkflowRegistry`. The base `appsettings.json` files deliberately have no connection string.
-- **Migrations:** DbUp scripts in `src/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0030`. Apply them with `dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
+- **Migrations:** DbUp scripts in `src/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0031`. Apply them with `dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
 - **Schemas:**
   - `ref`: codes, including run status, approval status and environments
   - `tenancy`: tenants, users, roles, permissions and role-permission mappings
@@ -67,11 +67,17 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - promote and rollback
   - triggers: list, create, enable
   - webhook fire
-  - `GET /api/v1/workflows/release-overview?projectId=&pageSize=&cursor=` (since `b12d733`): per workflow in the caller's tenant, the latest draft and the live version in each environment (version, promoted at, promoted by), plus `draftAheadOfLive`. Environments are read from `ref.EnvironmentCodes` and returned in the response. Paged: default 25, 1–100, an opaque `nextCursor`, and 400 for a bad cursor. Soft-deleted workflows are excluded. Tenant-scoped through the EF filter; no persona check.
+  - `GET /api/v1/workflows/release-overview?projectId=&pageSize=&cursor=` (since `b12d733`): per workflow in the caller's tenant, the latest draft and the live version in each environment (version, promoted at, promoted by), plus `draftAheadOfLive`. Environments are read from `ref.EnvironmentCodes` and returned in the response. Paged: default 25, 1–100, an opaque `nextCursor`, and 400 for a bad cursor. Soft-deleted workflows are excluded. Needs `workflows.view`.
+- **Permissions (since `2f15809`):** every route except webhook fire needs a persona permission.
+  - Reads need `workflows.view`.
+  - Create, update, save-draft, restore, delete and triggers need `workflows.author`.
+  - Promote and rollback need `workflows.promote`, and maker-checker still applies.
+  - Author and creator come only from the validated caller.
+  - A persona change applies on the next request.
+  - `PermissionEnforcementIntegrationTests` fails on any new unprotected route.
 - **Promotion rules:** environments come from `ref.EnvironmentCodes`. Whether an environment needs a separate approver is data (`RequiresSeparateApprover`); by default Dev doesn't, and Staging and Prod do. The server-side promotion gate checks the version and its declared credential scopes against `registry.AllowedCredentialScopes`.
 - **Other:** workflows can be soft-deleted, and saves use optimistic concurrency.
 - **Limits:**
-  - no permission checks (personas) on Registry routes yet, including the overview;
   - `ref.EnvironmentCodes` has no sort column, so the overview orders environments Dev, Staging, Prod, then others alphabetically;
   - no persisted pending-promotion request (`build-promotion-review`);
   - `EfWorkflowDefinitionStore.CreateAsync` does not validate the project ID.
@@ -92,7 +98,7 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 - **Limits:**
   - creating a task takes 5–10 s when no mail server is reachable, close to the Runner's 15 s timeout;
   - a task left pending on a cancelled run still accepts a late resolve, but nothing executes;
-  - the Gateway applies no redaction to the run input or preceding output it returns (planned for `build-permission-enforcement`).
+  - none beyond the two above; run data is redacted since `2f15809`.
 
 ### Web API Gateway
 - **Runs:** `/api/v1/runs` covers start, the list (with status, workflow, project and date filters, plus `nextCursor`), get, timeline, `cancel` and `rerun`. Rerun uses the currently promoted version and is refused (409) for a deleted workflow.
@@ -100,9 +106,23 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 - **Permissions:** database personas through `IPermissionChecker`. Seeded permissions include `runs.view`, `runs.start`, `runs.cancel`, `approvals.resolve`, `queues.manage` and `assets.manage`. Personas: Admin, Author, Approver, Viewer, Project Owner.
 - **Tenant guards (`5d34093`):** queue create, all asset writes and project metrics validate project IDs, returning 404 for both missing and foreign IDs. A duplicate queue name returns 409.
 - **Repair tool:** `src/AgentPlatform.WebApiGateway.RunStatusRepair` fixes run rows left stale before `4e160c6`. It previews by default; `--apply --confirm-database <name>` writes, and the shared database also needs `--allow-shared-database`.
+- **Policies (since `2f15809`):** one `PermissionAuthorizationHandler` serves every policy:
+  - CanStartRun and CanRerunRun (`runs.start`)
+  - CanReadRun (`runs.view`)
+  - CanCancelRun (`runs.cancel`: Admin, Project Owner, Author)
+  - CanResolveApproval (`approvals.resolve`)
+  - CanReadConnectorCatalog
+  - CanViewWorkflow and CanAuthorWorkflow
+  - Dashboard and project metrics need `runs.view`. `session/me` returns `permissionCodes`. Operator and `PlatformRoles` are gone.
+- **Route guard:** `GatewayRouteEnumerationTests` fails on a route with neither a named policy nor an allow-listed reason. Projects, queues, assets and persona reads are open to any tenant member; whether to restrict them is an open owner decision. Their writes are checked inside the services.
+- **Run data redaction:** run list and detail, timeline and approval detail pass through `IRunPayloadRedactor`, which wraps the shared `IRedactionFilter`.
+  - Keys containing password, secret, apikey, authorization, credential, privatekey or connectionstring, or ending in `token`, become `[REDACTED]`.
+  - Redaction runs before the 8,000-character cut and fails closed.
+  - Stored data and rerun input are unchanged, and nobody sees unredacted payloads through the Gateway.
+- **Interim trigger caller:** a trigger may start only its own workflow, never a soft-deleted one, and never rerun, read or cancel. `build-identity-provider` removes it.
 - **Limits:**
-  - Gateway policies still read the JWT `role` claim in places (`build-permission-enforcement`);
-  - `DashboardController` uses bare `[Authorize]` and has the metric bugs listed in the ledger (`build-platform-dashboard`, Needs Revision);
+  - `DashboardController` has the metric bugs listed in the ledger (`build-platform-dashboard`, Needs Revision);
+  - the shared redaction filter misses `Bearer <token>` with a space;
   - `EfChatSessionStore.CreateSessionAsync` does not validate the project ID.
 
 ### Projects, Queues, Assets, Identity and Access
@@ -135,16 +155,21 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - **Review dialog:** shows the run input and preceding output as the Gateway returns them, with a notice when they were shortened. A rejection needs a comment and says it ends the run `Cancelled`.
   - **Errors:** 403, 404 and 409 each get their own clear message.
   - **Idempotency:** the resolve key is the task plus the page load, so a double-click collides while a second tab or person gets 409. Spec §1 still says task ID alone.
-  - **Role-aware:** `NavItemDef.roles` hides Approvals for roles other than Approver and Admin. This is UX only; the server decides.
   - **Run detail:** a paused run's banner names the real assignee and step.
   - **Browser tests:** `e2e/approval-inbox.spec.ts` and `e2e/double-resolve-race.spec.ts`. They run only with `E2E_REAL_STACK=1`, `E2E_APPROVAL_WORKFLOW_NAME` (a promoted workflow with an `approval.human` node assigned to `role:Approver`) and `E2E_APPROVER_USER_ID` (a second Approver user).
 - **Release, since `b12d733`:**
   - **Environments list:** one row per workflow, with a column per environment from the Registry overview, "Load more" paging, and a project filter with an explicit "All projects". "Newer draft" means the latest draft is not live there; it is not a pending approval.
   - **Workflow release page:** tabs held in the URL. Live config shows the read-only promoted graph and JSON per environment. Versions has history, compare and restore. Promotions has promote, roll back, the promotion check and who promoted what. Triggers has schedules and webhooks. Links go to Runs and to the draft in Studio.
-  - **Who can promote:** decided in one place (`useCanPromote`): any signed-in role except Viewer. The server's maker-checker and separate-approver rules still apply.
+  - **Who can promote:** `useCanPromote` reads `workflows.promote`. The server's maker-checker and separate-approver rules still apply.
   - **Moved panels:** `VersionHistoryPanel`, `PromotionPanel`, `GraphDiffView`, `ReadOnlyGraphView` and `TriggersPanel` live in `src/release/components`, one copy each.
   - **Browser test:** `e2e/release-console.spec.ts`, with `E2E_REAL_STACK=1`, `E2E_WORKFLOW_ID` and `E2E_WORKFLOW_NAME`. The preview origin must be allowed through `Cors:AdditionalOrigins`.
   - **Gitignore:** `.gitignore` ignores `[Rr]elease/` build folders, with a negation for `src/release`. Check that new files there are tracked.
+- **Permissions (since `2f15809`):** guards, nav and action buttons use `permissionCodes` through `auth/permissions.ts` (`useHasPermission`). Nothing reads a token role, and `noRoleClaim.test.ts` enforces that. While the codes load, nothing is offered; a failed lookup fails closed with a message. The dev sign-in has no role picker. This is UX only, and the server re-checks every call.
+- **Assets and Projects (since `ee59b27`):**
+  - Assets: Edit, with name, type and scope fixed. New asset never overwrites, and a taken name gives 409. A Scope column shows each row's scope.
+  - Delete uses the row's own project and asks for confirmation, and failures show an alert.
+  - Form values are validated before sending, and the server returns 400 for bad input.
+  - Projects: Archive asks for confirmation and shows failures.
 - **Workflow Studio:**
   - **Toolbar:** Undo, Redo, Connect, Layout, Test run, Promote…, Save version and More. More holds View config, "Restore a recent version…", templates, comments, activity and the sample loader.
   - **Test run** (since `a3958b3`) opens a dialog that reads which version is promoted to Dev. If nothing is promoted, it offers the release page's Promotions tab. If the canvas differs from the promoted version, it warns and offers "Promote…" or "Run the promoted version anyway". The JSON input is checked before sending and remembered per workflow for the browser tab's session; Enter on Run reuses it, and the run opens in Runs. Test run never runs the canvas draft.
@@ -153,7 +178,9 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 - **Limits:**
   - the Test run unsaved-edits check compares graph JSON, so edits that only move nodes are not flagged; Test run always targets Dev;
   - one Console unit test fails intermittently under load (seen twice, not yet identified);
-  - only one dev user is seeded, so a separate-approver promotion can't be exercised locally.
+  - only one dev user is seeded, so a separate-approver promotion can't be exercised locally;
+  - the Studio chat panel isn't hidden without `workflows.author`; the server's 403 shows instead;
+  - the confirm button in delete dialogs uses the normal style, not a danger style.
 
 ## Known test state (2026-11-07)
 - **Full backend suite:** 1,131 of 1,134 passed on the run-status-sync branch.

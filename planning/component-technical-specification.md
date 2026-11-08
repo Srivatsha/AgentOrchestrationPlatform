@@ -1763,6 +1763,28 @@ public interface IAssetWriter
 }
 ```
 
+**IAssetCreator (added 2026-11-07, `build-console-module-fixes`).** This is an additive companion to
+`IAssetWriter`; the signatures of `IAssetWriter` and `IAssetManagementReader` are unchanged.
+- **Members:**
+  - `CreateTextAsync(name, projectId, string)`
+  - `CreateIntegerAsync(name, projectId, long)`
+  - `CreateBoolAsync(name, projectId, bool)`
+  - `CreateJsonAsync(name, projectId, JsonDocument)`
+  - `CreateCredentialPointerAsync(name, projectId, targetType, scopeName)`
+- **Permission:** each member requires `assets.manage` and a project in the caller's tenant, exactly
+  as `IAssetWriter` does.
+- **Never overwrites:** if a row already exists at (tenant, project, name), the member throws
+  `AssetAlreadyExistsException` and leaves the row untouched. The decision is atomic, made by
+  `UQ_Assets_Tenant_Project_Name`, never by a prior read.
+- **Editing:** `Upsert*` keeps replace semantics and is the Edit path. An edit cannot change an
+  asset's name, type or scope.
+- **Validation:** all writes throw `AssetInvalidInputException` for a blank name, or for a blank
+  credential target or scope.
+- **Gateway mapping:** authorization failure gives 403, an unknown project gives 404,
+  `AssetAlreadyExistsException` gives 409, and `AssetInvalidInputException` gives 400.
+- **HTTP:** `PUT /api/v1/assets` takes `createOnly` in the body to choose create or edit. It also
+  returns 400 for a missing Integer or Bool, and for missing or invalid Json.
+
 ### Checklist
 
 **Design & build**
@@ -2533,9 +2555,16 @@ one winner; the loser gets the 409 "already handled".
   tenant. `build-identity-provider` later moves all of these to its shared setup.
 - **Approval visibility:** the inbox lists tasks whose rule matches the caller, plus all tasks for
   `Admin`, matching `ApprovalsHitlOptions.OverrideRoleName`.
-- **Authorization for now:** `CanCancelRun` follows the existing named-policy pattern, with Operator
-  and Admin allowed, and rerun uses `CanStartRun`. `runs.cancel` is seeded for Admin, Project Owner,
-  and Author so `build-identity-provider` can move it to `IPermissionChecker` with the other policies.
+- **Authorization (updated 2026-11-07, `build-permission-enforcement`):**
+  - One `IPermissionChecker`-backed handler serves every policy.
+  - `CanCancelRun` requires `runs.cancel` (Admin, Project Owner, Author).
+  - Rerun has its own `CanRerunRun`, which requires `runs.start`.
+  - Operator and `PlatformRoles` are removed, and tokens carry identity only.
+  - Studio routes:
+    - chat, chat-session writes and layout save require `workflows.author`;
+    - Studio reads, comments, audit and the member directory require `workflows.view`.
+  - Open to any tenant member: projects, queues, assets and persona reads. Whether to add read
+    permissions for these is an open owner decision.
 
 ### Checklist
 

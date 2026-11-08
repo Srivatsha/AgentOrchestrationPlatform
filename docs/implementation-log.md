@@ -9,6 +9,34 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-08: Permission enforcement
+`2f15809` merges `feat/permission-enforcement`. Chunk `build-permission-enforcement`: Architect Sersi, built in three phases by Hercules (backend), Moondragon (redaction) and Firestar (Console), with security (Elektra) and QA (She-Hulk). Approved after 1 revision.
+- **Personas decide:** database personas are now the only authorization authority on the Gateway and Registry.
+- **Migration 0031** seeds `workflows.view`, `workflows.author` and `workflows.promote`.
+- **Gateway:** one `IPermissionChecker` handler serves every policy. Cancel follows `runs.cancel`, rerun has its own policy, and Studio routes are gated.
+- **Registry:** every route except the webhook is checked, and maker-checker is kept.
+- **Tokens and Console:** `PlatformRoles`, Operator and the token role claim are removed. The Console gates on `permissionCodes`.
+- **Redaction:** Gateway run data is redacted through the shared filter.
+- **Trigger stopgap:** a trigger may start only its own workflow.
+- **Route guards:** route-enumeration guards on both hosts.
+- **Tests:** Gateway 394, Registry 191, IdentityAccess 28 of 30 (the known seed-ID failures), Console 620.
+- **Follow-ups:**
+  - Hide the Studio chat panel without `workflows.author`.
+  - Owner decision on open reads.
+  - Catch `Bearer <token>` in the redaction filter.
+  - Remove the trigger stopgap in `build-identity-provider`.
+
+## 2026-11-08: Console module fixes
+`ee59b27` merges `fix/console-module-fixes`. Chunk `build-console-module-fixes`: Architect Mantis, built by Okoye, approved after 1 revision. Closes Bishop G11–G14.
+- **Asset creates:** `IAssetCreator` adds create-only writes. `AssetAlreadyExistsException` gives 409, decided by the unique index, and `AssetInvalidInputException` gives 400.
+- **Console Assets:** Edit, create without overwrite, row-scoped delete with confirmation, and validated forms.
+- **Projects:** Archive asks for confirmation.
+- **Spec:** §17 records `IAssetCreator`.
+- **Tests:** 25 new Console tests (22 fail against the old code), 7 real-database asset tests, and 13 controller tests.
+- **Follow-ups:**
+  - A danger style for confirm buttons.
+  - Browser coverage in `build-console-module-tests`.
+
 ## 2026-11-07: Studio run polish
 `a3958b3` merges `feat/studio-run-polish`, and `63b398a` updates the Release console browser test for the new dialog. Chunk `build-studio-run-polish`: Architect Namor, built by Squirrel Girl, approved first time.
 - **Test run dialog:** a JSON input that is checked before sending, remembered per workflow for the session, and run with Enter.
