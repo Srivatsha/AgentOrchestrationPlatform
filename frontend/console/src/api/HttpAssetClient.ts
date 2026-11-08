@@ -7,6 +7,22 @@
  */
 import { apiFetch } from './httpClient';
 import type { AssetSummary, IAssetClient } from './IAssetClient';
+import { ApiError } from './errors';
+
+/**
+ * Parses an Integer asset's text into the wire number.
+ * @param value The text the user typed.
+ * @returns The whole number.
+ * @throws ApiError ('validation', nothing sent) when the text is not a whole number -- never a silent null/0 (G14).
+ */
+export function parseIntegerValue(value: string): number {
+  const trimmed = value.trim();
+  const n = Number(trimmed);
+  if (!/^-?\d+$/.test(trimmed) || !Number.isSafeInteger(n)) {
+    throw new ApiError('An Integer asset needs a whole-number value.', null, 'validation');
+  }
+  return n;
+}
 
 /** HTTP-backed `IAssetClient`. */
 export class HttpAssetClient implements IAssetClient {
@@ -17,20 +33,21 @@ export class HttpAssetClient implements IAssetClient {
   }
 
   /** @inheritdoc */
-  upsertValue(name: string, projectId: string | null, assetTypeName: 'Text' | 'Integer' | 'Bool' | 'Json', value: string): Promise<void> {
-    const body: Record<string, unknown> = { name, projectId, assetTypeName };
+  async upsertValue(name: string, projectId: string | null, assetTypeName: 'Text' | 'Integer' | 'Bool' | 'Json', value: string, createOnly = false): Promise<void> {
+    // Steps: parse the typed value first (an invalid Integer throws before any request), then send.
+    const body: Record<string, unknown> = { name, projectId, assetTypeName, createOnly };
     if (assetTypeName === 'Text') body.textValue = value;
-    else if (assetTypeName === 'Integer') body.integerValue = Number(value);
-    else if (assetTypeName === 'Bool') body.boolValue = value === 'true';
+    else if (assetTypeName === 'Integer') body.integerValue = parseIntegerValue(value);
+    else if (assetTypeName === 'Bool') body.boolValue = value.toLowerCase() === 'true';
     else if (assetTypeName === 'Json') body.jsonValue = value;
     return apiFetch('/api/v1/assets', { method: 'PUT', body });
   }
 
   /** @inheritdoc */
-  upsertCredentialPointer(name: string, projectId: string | null, targetType: string, scopeName: string): Promise<void> {
+  upsertCredentialPointer(name: string, projectId: string | null, targetType: string, scopeName: string, createOnly = false): Promise<void> {
     return apiFetch('/api/v1/assets', {
       method: 'PUT',
-      body: { name, projectId, assetTypeName: 'Credential', credentialTargetType: targetType, credentialScopeName: scopeName },
+      body: { name, projectId, assetTypeName: 'Credential', credentialTargetType: targetType, credentialScopeName: scopeName, createOnly },
     });
   }
 
