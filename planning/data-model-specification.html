@@ -132,6 +132,7 @@
           <tr><td class="k">knowledge</td><td>Data &amp; Knowledge layer</td><td>Knowledge bundle registry, run artifact pointers</td></tr>
           <tr><td class="k">connectors</td><td>Agent Toolkit</td><td>Connector registry and declared capabilities</td></tr>
           <tr><td class="k">observability</td><td>Observability library</td><td>Cost/token ledger for billing and budget enforcement</td></tr>
+          <tr><td class="k">agents</td><td>Agent Catalog</td><td>Reusable versioned Agent and Tool definitions; credential pointers only (added 2026-11-08, &sect;4.9)</td></tr>
         </tbody>
       </table>
     </div>
@@ -784,6 +785,87 @@ CREATE TABLE observability.CostLedger (
     INDEX IX_CostLedger_Tenant_Recorded (TenantId, RecordedAt),
     INDEX IX_CostLedger_Run (RunId)
 );</pre></div>
+
+    <h4>4.9 agents <span style="font-weight:normal">(added 2026-11-08, build-agent-catalog, migration 0033)</span></h4>
+    <p>Reusable, versioned Agent and Tool definitions (component spec &sect;21). A workflow pins one exact <code class="tok">AgentVersionId</code>; a <code class="tok">Published</code> version never changes. Differences from the &sect;21 sketch, all additive: <code class="tok">ToolVersions.PublishedBy</code>; a Draft has no publish fields and a Published row has both; one Draft per agent and per tool (filtered unique index); credential target type and scope name both set or both <code class="tok">NULL</code>; <code class="tok">ConnectorType</code> is a foreign key to <code class="tok">connectors.ConnectorRegistry</code>; JSON columns are <code class="tok">ISJSON</code> checked. <code class="tok">AuthoredBy</code> is the last user to save the draft (maker-checker). No column can hold a secret.</p>
+    <div class="code-block"><pre>CREATE TABLE agents.Agents (
+    AgentId      UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_Agents PRIMARY KEY DEFAULT NEWID(),
+    TenantId     UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
+    ProjectId    UNIQUEIDENTIFIER NULL REFERENCES projects.Projects(ProjectId), <span class="code-comment">-- NULL = tenant-wide</span>
+    Name         NVARCHAR(200)    NOT NULL,
+    Description  NVARCHAR(1000)   NULL,
+    OwnerUserId  UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    CreatedAt    DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
+    ArchivedAt   DATETIME2        NULL,
+    INDEX IX_Agents_Tenant_Project (TenantId, ProjectId)
+);
+
+CREATE TABLE agents.AgentVersions (
+    AgentVersionId      UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_AgentVersions PRIMARY KEY DEFAULT NEWID(),
+    AgentId             UNIQUEIDENTIFIER NOT NULL REFERENCES agents.Agents(AgentId),
+    VersionNumber       INT              NOT NULL,
+    Status              NVARCHAR(20)     NOT NULL CHECK (Status IN ('Draft', 'Published')),
+    SystemInstructions  NVARCHAR(MAX)    NOT NULL,
+    ModelAlias          NVARCHAR(100)    NULL, <span class="code-comment">-- NULL = the tenant's default route</span>
+    MaxIterations       INT              NOT NULL CHECK (MaxIterations &gt; 0),
+    MaxContextTokens    INT              NOT NULL CHECK (MaxContextTokens &gt; 0),
+    AuthoredBy          UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId), <span class="code-comment">-- the LAST user to save the content</span>
+    PublishedBy         UNIQUEIDENTIFIER NULL REFERENCES tenancy.Users(UserId),
+    CreatedAt           DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
+    PublishedAt         DATETIME2        NULL,
+    CONSTRAINT UQ_AgentVersions_Number UNIQUE (AgentId, VersionNumber),
+    CONSTRAINT CK_AgentVersions_PublishFields CHECK (
+        (Status = 'Draft'     AND PublishedAt IS NULL     AND PublishedBy IS NULL)
+     OR (Status = 'Published' AND PublishedAt IS NOT NULL AND PublishedBy IS NOT NULL))
+);
+
+<span class="code-comment">-- One draft per agent: concurrent saves cannot fork the draft.</span>
+CREATE UNIQUE INDEX UX_AgentVersions_OneDraft ON agents.AgentVersions (AgentId) WHERE Status = 'Draft';
+
+CREATE TABLE agents.Tools (
+    ToolId       UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_Tools PRIMARY KEY DEFAULT NEWID(),
+    TenantId     UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Tenants(TenantId),
+    ProjectId    UNIQUEIDENTIFIER NULL REFERENCES projects.Projects(ProjectId),
+    Name         NVARCHAR(100)    NOT NULL, <span class="code-comment">-- the name the model sees</span>
+    Description  NVARCHAR(1000)   NOT NULL,
+    CreatedAt    DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
+    ArchivedAt   DATETIME2        NULL,
+    CONSTRAINT UQ_Tools_Tenant_Name UNIQUE (TenantId, Name)
+);
+
+CREATE TABLE agents.ToolVersions (
+    ToolVersionId         UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_ToolVersions PRIMARY KEY DEFAULT NEWID(),
+    ToolId                UNIQUEIDENTIFIER NOT NULL REFERENCES agents.Tools(ToolId),
+    VersionNumber         INT              NOT NULL,
+    Status                NVARCHAR(20)     NOT NULL CHECK (Status IN ('Draft', 'Published')),
+    ConnectorType         NVARCHAR(100)    NOT NULL REFERENCES connectors.ConnectorRegistry(ConnectorType),
+    OperationConfigJson   NVARCHAR(MAX)    NOT NULL CHECK (ISJSON(OperationConfigJson) = 1),
+    InputSchemaJson       NVARCHAR(MAX)    NOT NULL CHECK (ISJSON(InputSchemaJson) = 1),
+    SideEffect            NVARCHAR(20)     NOT NULL CHECK (SideEffect IN ('ReadOnly', 'Write')),
+    CredentialTargetType  NVARCHAR(50)     NULL, <span class="code-comment">-- a pointer only, never a secret</span>
+    CredentialScopeName   NVARCHAR(100)    NULL,
+    AuthoredBy            UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    PublishedBy           UNIQUEIDENTIFIER NULL REFERENCES tenancy.Users(UserId), <span class="code-comment">-- added beyond section 21</span>
+    CreatedAt             DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
+    PublishedAt           DATETIME2        NULL,
+    CONSTRAINT UQ_ToolVersions_Number UNIQUE (ToolId, VersionNumber),
+    CONSTRAINT CK_ToolVersions_CredentialPair CHECK (
+        (CredentialTargetType IS NULL AND CredentialScopeName IS NULL)
+     OR (CredentialTargetType IS NOT NULL AND CredentialScopeName IS NOT NULL)),
+    CONSTRAINT CK_ToolVersions_PublishFields CHECK (
+        (Status = 'Draft'     AND PublishedAt IS NULL     AND PublishedBy IS NULL)
+     OR (Status = 'Published' AND PublishedAt IS NOT NULL AND PublishedBy IS NOT NULL))
+);
+
+CREATE UNIQUE INDEX UX_ToolVersions_OneDraft ON agents.ToolVersions (ToolId) WHERE Status = 'Draft';
+
+CREATE TABLE agents.AgentVersionTools (
+    AgentVersionId  UNIQUEIDENTIFIER NOT NULL REFERENCES agents.AgentVersions(AgentVersionId),
+    ToolVersionId   UNIQUEIDENTIFIER NOT NULL REFERENCES agents.ToolVersions(ToolVersionId),
+    CONSTRAINT PK_AgentVersionTools PRIMARY KEY (AgentVersionId, ToolVersionId)
+);</pre></div>
+    <div class="table-wrap"><table><thead><tr><th>Trigger</th><th>Rule (error number)</th></tr></thead><tbody><tr><td class="k">agents.TR_AgentVersions_PublishedImmutable (AFTER UPDATE)</td><td>A Published row is never updated (50321). A Draft becomes Published only with content unchanged (50322), every linked tool version Published (50323), and not by its author when any linked tool is Write or has a credential scope (50324).</td></tr><tr><td class="k">agents.TR_AgentVersions_PublishedNotDeletable</td><td>A Published agent version cannot be deleted (50325).</td></tr><tr><td class="k">agents.TR_ToolVersions_PublishedImmutable</td><td>A Published tool version is never updated (50331); publishing leaves content unchanged (50332).</td></tr><tr><td class="k">agents.TR_ToolVersions_PublishedNotDeletable</td><td>A Published tool version cannot be deleted (50333).</td></tr><tr><td class="k">agents.TR_AgentVersionTools_Guard</td><td>The links of a Published agent version cannot be added or removed (50341, 50342); a link cannot join an agent and a tool of different tenants (50343).</td></tr></tbody></table></div>
+    <p>Permissions <code class="tok">agents.view</code> (all five personas), <code class="tok">agents.manage</code> and <code class="tok">tools.manage</code> (Admin, Project Owner, Author), <code class="tok">agents.publish</code> (Admin, Project Owner, Approver) are seeded by <code class="tok">0033_Agents_SeedPermissions.sql</code>.</p>
   </section>
 
   <section>
@@ -808,6 +890,7 @@ CREATE TABLE observability.CostLedger (
     <ul>
       <li><b>Tenant scoping</b> — every table besides <code class="tok">ref.*</code> and the global <code class="tok">tenancy.Users</code> carries a <code class="tok">TenantId</code>, directly or transitively through <code class="tok">RunId</code>/<code class="tok">WorkflowId</code>. A table missing this chain is a bug, not a design choice.</li>
       <li><b>Immutability of promoted versions</b> — an <code class="tok">INSTEAD OF UPDATE</code> trigger rejects any update to <code class="tok">GraphDocument</code> where <code class="tok">Status &lt;&gt; 'Draft'</code>, backstopping the application-layer guard.</li>
+      <li><b>Immutability of published agent and tool versions</b> &mdash; <code class="tok">AFTER</code> triggers <code class="tok">THROW</code> on any update or delete of a <code class="tok">Published</code> <code class="tok">agents.AgentVersions</code>/<code class="tok">ToolVersions</code> row and on any change to a published version's tool links (&sect;4.9).</li>
       <li><b>Insert-only audit tables</b> — <code class="tok">UPDATE</code>/<code class="tok">DELETE</code> revoked from every application role on <code class="tok">CredentialAuditLog</code> and <code class="tok">PromotionHistory</code> except a break-glass admin role.</li>
       <li><b>Cross-database caveat</b> — if the Credential Broker runs as a physically separate database for network isolation, <code class="tok">CredentialAuditLog.RunId</code> becomes a logical reference, not an enforced <code class="tok">FOREIGN KEY</code>, and needs a periodic reconciliation check instead.</li>
     </ul>

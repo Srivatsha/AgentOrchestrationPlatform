@@ -59,3 +59,18 @@ public sealed class AssetsPermissionCheckerAdapter : AgentPlatform.AssetsService
     public Task<bool> HasPermissionAsync(Guid tenantId, Guid userId, string permissionCode) =>
         _real.HasPermissionAsync(tenantId, userId, permissionCode);
 }
+
+/// <summary>Bridges <see cref="AgentPlatform.AgentCatalog.Application.Interfaces.IPermissionChecker"/>
+/// (build-agent-catalog) to the real, canonical Identity &amp; Access implementation.</summary>
+public sealed class AgentCatalogPermissionCheckerAdapter : AgentPlatform.AgentCatalog.Application.Interfaces.IPermissionChecker
+{
+    private readonly IdentityAccessPermissionChecker _real;
+
+    /// <summary>Creates the adapter.</summary>
+    /// <param name="real">The real, canonical permission checker this adapter delegates to.</param>
+    public AgentCatalogPermissionCheckerAdapter(IdentityAccessPermissionChecker real) => _real = real;
+
+    /// <inheritdoc />
+    public Task<bool> HasPermissionAsync(Guid tenantId, Guid userId, string permissionCode) =>
+        _real.HasPermissionAsync(tenantId, userId, permissionCode);
+}

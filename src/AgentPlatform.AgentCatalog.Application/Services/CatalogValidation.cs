@@ -1,0 +1,226 @@
+// File: CatalogValidation.cs
+// Pure validation of catalog requests, used when a draft is saved and again, inside the store's
+// transaction, when a version is published (limits or aliases may have been tightened since the save).
+// Every method collects ALL problems and throws one AgentCatalogValidationException; no message echoes
+// a submitted value that could be a secret (a secret-like JSON key is reported by a masked path only).
+
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using AgentPlatform.AgentCatalog.Application.Models;
+using AgentPlatform.AgentCatalog.Domain.Exceptions;
+using AgentPlatform.AgentCatalog.Domain.Rules;
+
+namespace AgentPlatform.AgentCatalog.Application.Services;
+
+/// <summary>Validation rules for agents, tools and their drafts.</summary>
+public sealed class CatalogValidation
+{
+    private static readonly Regex ToolNamePattern = new("^[A-Za-z][A-Za-z0-9_-]{0,63}$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+    private static readonly Regex PointerPattern = new("^[A-Za-z0-9_.:/-]+$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
+    private readonly AgentCatalogLimits _limits;
+
+    /// <summary>Creates the validator over the configured limits.</summary>
+    /// <param name="limits">The configured bounds.</param>
+    public CatalogValidation(AgentCatalogLimits limits) => _limits = limits;
+
+    /// <summary>Validates a create-agent request.</summary>
+    /// <param name="request">The request.</param>
+    /// <exception cref="AgentCatalogValidationException">When the name or description breaks a rule.</exception>
+    public void ValidateCreateAgent(CreateAgentRequest request)
+    {
+        var errors = new List<string>();
+        if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Trim().Length > 200)
+        {
+            errors.Add("Name is required and must be at most 200 characters.");
+        }
+
+        if (request.Description is { Length: > 1000 })
+        {
+            errors.Add("Description must be at most 1000 characters.");
+        }
+
+        Throw(errors);
+    }
+
+    /// <summary>Validates a create-tool request.</summary>
+    /// <param name="request">The request.</param>
+    /// <exception cref="AgentCatalogValidationException">When the name or description breaks a rule.</exception>
+    public void ValidateCreateTool(CreateToolRequest request)
+    {
+        var errors = new List<string>();
+        if (string.IsNullOrEmpty(request.Name) || !ToolNamePattern.IsMatch(request.Name))
+        {
+            errors.Add("Name must start with a letter and contain only letters, digits, underscore and hyphen (at most 64 characters).");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Description) || request.Description.Length > 1000)
+        {
+            errors.Add("Description is required and must be at most 1000 characters.");
+        }
+
+        Throw(errors);
+    }
+
+    /// <summary>Validates an agent draft's own content (tool existence and status are checked by the store and at publish).</summary>
+    /// <param name="draft">The draft content.</param>
+    /// <exception cref="AgentCatalogValidationException">When any limit, the alias or the tool list breaks a rule.</exception>
+    /// <remarks>
+    /// Steps:
+    /// 1. Instructions are required and bounded.
+    /// 2. The alias is null or one of the configured logical aliases (case-insensitive).
+    /// 3. Iterations and context tokens are between 1 and the configured limits.
+    /// 4. The tool list has no empty or repeated id and is within the configured count.
+    /// </remarks>
+    public void ValidateAgentDraft(AgentDraft draft)
+    {
+        var errors = new List<string>();
+        if (string.IsNullOrWhiteSpace(draft.SystemInstructions))
+        {
+            errors.Add("SystemInstructions is required.");
+        }
+        else if (draft.SystemInstructions.Length > _limits.MaxInstructionsLength)
+        {
+            errors.Add($"SystemInstructions must be at most {_limits.MaxInstructionsLength} characters.");
+        }
+
+        if (draft.ModelAlias is not null && !IsKnownAlias(draft.ModelAlias))
+        {
+            errors.Add($"ModelAlias must be one of the configured aliases ({string.Join(", ", _limits.ModelAliases)}) or omitted for the default route.");
+        }
+
+        if (draft.MaxIterations < 1 || draft.MaxIterations > _limits.MaxIterationsLimit)
+        {
+            errors.Add($"MaxIterations must be between 1 and {_limits.MaxIterationsLimit}.");
+        }
+
+        if (draft.MaxContextTokens < 1 || draft.MaxContextTokens > _limits.MaxContextTokensLimit)
+        {
+            errors.Add($"MaxContextTokens must be between 1 and {_limits.MaxContextTokensLimit}.");
+        }
+
+        var tools = draft.ToolVersionIds ?? Array.Empty<Guid>();
+        if (tools.Count > _limits.MaxToolsPerAgent)
+        {
+            errors.Add($"An agent version may pin at most {_limits.MaxToolsPerAgent} tool versions.");
+        }
+
+        if (tools.Any(id => id == Guid.Empty) || tools.Distinct().Count() != tools.Count)
+        {
+            errors.Add("ToolVersionIds must not contain an empty or repeated id.");
+        }
+
+        Throw(errors);
+    }
+
+    /// <summary>Validates a tool draft's own content (the connector type's existence is enforced by the store and a foreign key).</summary>
+    /// <param name="draft">The draft content.</param>
+    /// <exception cref="AgentCatalogValidationException">When the content breaks a rule or OperationConfigJson or InputSchemaJson looks like it holds a secret.</exception>
+    /// <remarks>
+    /// Steps:
+    /// 1. Connector type is required and at most 100 characters.
+    /// 2. Both JSON fields are bounded, valid JSON and a JSON object.
+    /// 3. OperationConfigJson and InputSchemaJson (both reach the model or a connector) are scanned: a secret-looking
+    ///    key or value is refused, reported by a masked path only (flagged key names are cut to 3 characters).
+    /// 4. Credential target type and scope name are both set or both null, and pointer-shaped.
+    /// </remarks>
+    public void ValidateToolDraft(ToolDraft draft)
+    {
+        var errors = new List<string>();
+        if (string.IsNullOrWhiteSpace(draft.ConnectorType) || draft.ConnectorType.Length > 100)
+        {
+            errors.Add("ConnectorType is required and must be at most 100 characters.");
+        }
+
+        var configIsObject = CheckJsonObject(draft.OperationConfigJson, "OperationConfigJson", errors);
+        var schemaIsObject = CheckJsonObject(draft.InputSchemaJson, "InputSchemaJson", errors);
+        if (configIsObject)
+        {
+            CheckNoSecrets(draft.OperationConfigJson, "OperationConfigJson", errors);
+        }
+
+        if (schemaIsObject)
+        {
+            CheckNoSecrets(draft.InputSchemaJson, "InputSchemaJson", errors);
+        }
+
+        var hasTarget = !string.IsNullOrWhiteSpace(draft.CredentialTargetType);
+        var hasScope = !string.IsNullOrWhiteSpace(draft.CredentialScopeName);
+        if (hasTarget != hasScope)
+        {
+            errors.Add("CredentialTargetType and CredentialScopeName must both be set or both be omitted.");
+        }
+        else if (hasTarget)
+        {
+            if (draft.CredentialTargetType!.Length > 50 || !PointerPattern.IsMatch(draft.CredentialTargetType))
+            {
+                errors.Add("CredentialTargetType must be at most 50 characters of letters, digits and . _ : / -.");
+            }
+
+            if (draft.CredentialScopeName!.Length > 100 || !PointerPattern.IsMatch(draft.CredentialScopeName))
+            {
+                errors.Add("CredentialScopeName must be at most 100 characters of letters, digits and . _ : / -.");
+            }
+        }
+
+        Throw(errors);
+    }
+
+    /// <summary>Adds an error listing the masked paths when the JSON holds a secret-looking key or value; never echoes a value or a full flagged key.</summary>
+    private static void CheckNoSecrets(string json, string field, List<string> errors)
+    {
+        var secretPaths = SecretLikeContent.FindPaths(json);
+        if (secretPaths.Count > 0)
+        {
+            errors.Add($"{field} must not contain secrets; it looks like it does at: "
+                + string.Join(", ", secretPaths.Take(5))
+                + ". Reference a credential scope on the tool instead.");
+        }
+    }
+
+    /// <summary>True when the alias matches a configured logical alias, ignoring case.</summary>
+    private bool IsKnownAlias(string alias) =>
+        _limits.ModelAliases.Any(a => string.Equals(a, alias, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Adds an error unless the text is present, within the size limit, valid JSON and a JSON object; returns whether it is a valid object.</summary>
+    private bool CheckJsonObject(string? json, string field, List<string> errors)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            errors.Add($"{field} is required.");
+            return false;
+        }
+
+        if (json.Length > _limits.MaxJsonLength)
+        {
+            errors.Add($"{field} must be at most {_limits.MaxJsonLength} characters.");
+            return false;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 64 });
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                errors.Add($"{field} must be a JSON object.");
+                return false;
+            }
+
+            return true;
+        }
+        catch (JsonException)
+        {
+            errors.Add($"{field} must be valid JSON.");
+            return false;
+        }
+    }
+
+    /// <summary>Throws one validation exception when any problems were collected.</summary>
+    private static void Throw(List<string> errors)
+    {
+        if (errors.Count > 0)
+        {
+            throw new AgentCatalogValidationException(errors);
+        }
+    }
+}

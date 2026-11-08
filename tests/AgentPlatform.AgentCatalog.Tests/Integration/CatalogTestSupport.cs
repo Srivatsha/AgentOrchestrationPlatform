@@ -1,0 +1,199 @@
+// File: CatalogTestSupport.cs
+// Shared setup for the Agent Catalog integration tests. Everything is real: the real SQL Server
+// database, the real SQL stores, the real services. Only the ambient seams a host normally supplies are
+// small test implementations: the caller accessor, the tenant accessor, a permission checker holding a
+// fixed code set per test user (the HTTP-level tests in the Gateway suite use the real database
+// personas), and a project validator that asks the real projects.Projects table.
+// The connection string names AgentPlatformDev like every test in this repository; runs use the
+// uncommitted database-name overlay (see CLAUDE.md, "Isolation recipe").
+
+using AgentPlatform.AgentCatalog.Application.Interfaces;
+using AgentPlatform.AgentCatalog.Application.Models;
+using AgentPlatform.AgentCatalog.Application.Services;
+using AgentPlatform.AgentCatalog.Domain.Enums;
+using AgentPlatform.AgentCatalog.Infrastructure.Persistence;
+using AgentPlatform.MultiTenancy.Application.Interfaces;
+using AgentPlatform.MultiTenancy.Domain.ValueObjects;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace AgentPlatform.AgentCatalog.Tests.Integration;
+
+/// <summary>Database access, seeding and service wiring for the catalog integration tests.</summary>
+internal static class CatalogTestSupport
+{
+    /// <summary>The local SQL Server database every integration test in this repository uses.</summary>
+    public const string ConnectionString = @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;";
+
+    /// <summary>A connector type seeded by the dev seed script.</summary>
+    public const string Connector = "HttpApi";
+
+    /// <summary>The permission codes of the Author persona.</summary>
+    public static readonly string[] AuthorCodes = { "agents.view", "agents.manage", "tools.manage" };
+
+    /// <summary>The permission codes of the Approver persona.</summary>
+    public static readonly string[] ApproverCodes = { "agents.view", "agents.publish" };
+
+    /// <summary>The permission codes of the Admin persona.</summary>
+    public static readonly string[] AdminCodes = { "agents.view", "agents.manage", "agents.publish", "tools.manage" };
+
+    /// <summary>Runs a non-query statement.</summary>
+    public static async Task ExecAsync(string sql, params (string Name, object? Value)[] parameters)
+    {
+        await using var connection = new SqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        }
+
+        await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>Runs a single-value query and returns the value converted to a long.</summary>
+    public static async Task<long> ScalarAsync(string sql, params (string Name, object? Value)[] parameters)
+    {
+        await using var connection = new SqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        }
+
+        return Convert.ToInt64(await command.ExecuteScalarAsync());
+    }
+
+    /// <summary>Creates a throwaway tenant and the connector row the tests rely on.</summary>
+    public static async Task<Guid> CreateTenantAsync()
+    {
+        var tenantId = Guid.NewGuid();
+        await ExecAsync("INSERT INTO tenancy.Tenants (TenantId, Name, DataResidencyRegion) VALUES (@T, @N, 'US');", ("@T", tenantId), ("@N", $"AgentCatalogTests {tenantId:N}"));
+        await ExecAsync(
+            "IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorRegistry WHERE ConnectorType = @C) INSERT INTO connectors.ConnectorRegistry (ConnectorType, DisplayName, Version) VALUES (@C, 'Test HTTP', '1.0.0');",
+            ("@C", Connector));
+        return tenantId;
+    }
+
+    /// <summary>Creates a throwaway user.</summary>
+    public static async Task<Guid> CreateUserAsync()
+    {
+        var userId = Guid.NewGuid();
+        await ExecAsync(
+            "INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName) VALUES (@U, @E, @S, 'AgentCatalog Test User');",
+            ("@U", userId), ("@E", $"{userId:N}@agentcatalog.tests.local"), ("@S", $"agentcatalog-test-{userId:N}"));
+        return userId;
+    }
+
+    /// <summary>Creates a project in the tenant, owned by <paramref name="createdBy"/>.</summary>
+    public static async Task<Guid> CreateProjectAsync(Guid tenantId, Guid createdBy)
+    {
+        var projectId = Guid.NewGuid();
+        await ExecAsync(
+            "INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy) VALUES (@P, @T, @N, 1, @U);",
+            ("@P", projectId), ("@T", tenantId), ("@N", $"proj-{projectId:N}"), ("@U", createdBy));
+        return projectId;
+    }
+
+    /// <summary>A valid tool draft; a Write tool or a credential scope makes agent publishing subject to maker-checker.</summary>
+    public static ToolDraft ToolDraft(bool write = false, string? scope = null, string connector = Connector, string config = "{\"url\":\"https://example.test/api\"}") =>
+        new(connector, config, "{\"type\":\"object\",\"properties\":{\"q\":{\"type\":\"string\"}}}",
+            write ? ToolSideEffect.Write : ToolSideEffect.ReadOnly,
+            scope is null ? null : "HttpApi",
+            scope);
+
+    /// <summary>A valid agent draft pinning the given tool versions.</summary>
+    public static AgentDraft AgentDraft(params Guid[] toolVersionIds) =>
+        new("You are a careful assistant.", "standard", 10, 8000, toolVersionIds);
+
+    /// <summary>Test caller accessor.</summary>
+    private sealed class FixedCaller : ICallerContextAccessor
+    {
+        /// <summary>Creates a caller accessor fixed to one user.</summary>
+        /// <param name="userId">The user id every call reports.</param>
+        public FixedCaller(Guid userId) => CurrentUserId = userId;
+
+        public Guid CurrentUserId { get; }
+    }
+
+    /// <summary>Test tenant accessor.</summary>
+    private sealed class FixedTenant : ITenantContextAccessor
+    {
+        /// <summary>Creates a tenant accessor fixed to one tenant.</summary>
+        /// <param name="tenantId">The tenant id every call reports.</param>
+        public FixedTenant(Guid tenantId) => Current = new TenantId(tenantId);
+
+        public TenantId Current { get; }
+    }
+
+    /// <summary>Permission checker holding a fixed code set.</summary>
+    private sealed class FixedPermissions : IPermissionChecker
+    {
+        private readonly HashSet<string> _codes;
+
+        /// <summary>Creates a checker that grants exactly the given codes.</summary>
+        /// <param name="codes">The permission codes held.</param>
+        public FixedPermissions(IEnumerable<string> codes) => _codes = new HashSet<string>(codes);
+
+        /// <summary>True when the code is in the fixed set; tenant and user are ignored.</summary>
+        /// <param name="tenantId">Ignored.</param>
+        /// <param name="userId">Ignored.</param>
+        /// <param name="permissionCode">The code asked about.</param>
+        public Task<bool> HasPermissionAsync(Guid tenantId, Guid userId, string permissionCode) => Task.FromResult(_codes.Contains(permissionCode));
+    }
+
+    /// <summary>Project validator over the real projects.Projects table, scoped to a tenant.</summary>
+    private sealed class SqlProjectValidator : IProjectValidator
+    {
+        private readonly Guid _tenantId;
+
+        /// <summary>Creates a validator scoped to one tenant.</summary>
+        /// <param name="tenantId">The tenant a project must belong to.</param>
+        public SqlProjectValidator(Guid tenantId) => _tenantId = tenantId;
+
+        /// <summary>True when the project exists in the real projects.Projects table under the validator's tenant.</summary>
+        /// <param name="projectId">The project id to look up.</param>
+        public async Task<bool> ProjectExistsAsync(Guid projectId) =>
+            await ScalarAsync("SELECT COUNT(*) FROM projects.Projects WHERE ProjectId = @P AND TenantId = @T;", ("@P", projectId), ("@T", _tenantId)) > 0;
+    }
+
+    /// <summary>Everything a test needs to act as one user in one tenant.</summary>
+    public sealed record Actor(Guid TenantId, Guid UserId, IAgentCatalogWriter Agents, IToolCatalogWriter Tools, IAgentCatalogReader AgentReader, IToolCatalogReader ToolReader);
+
+    /// <summary>Builds the real services for a caller holding <paramref name="codes"/>.</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="userId">The caller's user id.</param>
+    /// <param name="codes">The permission codes the caller holds.</param>
+    /// <param name="limits">Optional limits; defaults apply when null.</param>
+    public static Actor ActAs(Guid tenantId, Guid userId, IEnumerable<string> codes, AgentCatalogLimits? limits = null)
+    {
+        limits ??= new AgentCatalogLimits();
+        var agentStore = new SqlAgentCatalogStore(ConnectionString);
+        var toolStore = new SqlToolCatalogStore(ConnectionString);
+        var validation = new CatalogValidation(limits);
+        var projects = new SqlProjectValidator(tenantId);
+        var guard = new CatalogCallerGuard(new FixedTenant(tenantId), new FixedCaller(userId), new FixedPermissions(codes), NullLogger<CatalogCallerGuard>.Instance);
+        return new Actor(
+            tenantId,
+            userId,
+            new AgentCatalogWriter(agentStore, projects, guard, validation, limits, NullLogger<AgentCatalogWriter>.Instance),
+            new ToolCatalogWriter(toolStore, projects, guard, validation, NullLogger<ToolCatalogWriter>.Instance),
+            new AgentCatalogReader(agentStore),
+            new ToolCatalogReader(toolStore));
+    }
+
+    /// <summary>Creates a tool, saves a draft and publishes it, returning the published tool version id.</summary>
+    public static async Task<Guid> PublishedToolVersionAsync(Actor actor, string name, ToolDraft? draft = null)
+    {
+        var toolId = await actor.Tools.CreateToolAsync(new CreateToolRequest(null, name, "A test tool."), default);
+        var versionId = await actor.Tools.SaveDraftVersionAsync(toolId, draft ?? ToolDraft(), default);
+        await actor.Tools.PublishVersionAsync(versionId, default);
+        return versionId;
+    }
+
+    /// <summary>A tool name unique to the test run.</summary>
+    public static string UniqueToolName() => "tool_" + Guid.NewGuid().ToString("N")[..12];
+}

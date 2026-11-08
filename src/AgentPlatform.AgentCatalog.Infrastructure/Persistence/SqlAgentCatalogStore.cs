@@ -1,0 +1,334 @@
+// File: SqlAgentCatalogStore.cs
+// SQL Server persistence for agents, agent versions and their tool links (agents.Agents,
+// agents.AgentVersions, agents.AgentVersionTools). Every query filters by the caller's tenant (through
+// agents.Agents.TenantId), so another tenant's agent or version is absent exactly like a missing one.
+// Writes run in one transaction under an UPDLOCK on the parent agent row: concurrent saves and
+// publishes for one agent are serialized, so there is one draft per agent, version numbers cannot
+// collide (UNIQUE (AgentId, VersionNumber) and the one-draft filtered index remain as backstops and a
+// lost race is retried), and the content validated at publish is the content published.
+// A Published version is also protected by SQL triggers (0033_Agents_SchemaAndTables.sql), so nothing
+// that bypasses this class can change one.
+
+using AgentPlatform.AgentCatalog.Application.Interfaces;
+using AgentPlatform.AgentCatalog.Application.Models;
+using AgentPlatform.AgentCatalog.Domain.Enums;
+using AgentPlatform.AgentCatalog.Domain.Exceptions;
+using Microsoft.Data.SqlClient;
+
+namespace AgentPlatform.AgentCatalog.Infrastructure.Persistence;
+
+/// <summary>Agent catalog persistence over SQL Server.</summary>
+public sealed class SqlAgentCatalogStore : IAgentCatalogStore
+{
+    private const string VersionSelect = @"
+        SELECT av.AgentVersionId, av.AgentId, a.ProjectId, a.Name, av.VersionNumber, av.Status, av.SystemInstructions,
+               av.ModelAlias, av.MaxIterations, av.MaxContextTokens, av.AuthoredBy, av.PublishedBy, av.CreatedAt, av.PublishedAt
+        FROM agents.AgentVersions av
+        INNER JOIN agents.Agents a ON a.AgentId = av.AgentId";
+
+    private readonly string _connectionString;
+
+    /// <summary>Creates the store.</summary>
+    /// <param name="connectionString">The catalog database connection string.</param>
+    public SqlAgentCatalogStore(string connectionString) => _connectionString = connectionString;
+
+    /// <inheritdoc />
+    public async Task<AgentVersionDefinition?> FindVersionAsync(Guid tenantId, Guid agentVersionId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        var versions = await ReadVersionsAsync(
+            connection, null, "WHERE a.TenantId = @T AND av.AgentVersionId = @V", cancellationToken,
+            ("@T", tenantId), ("@V", agentVersionId)).ConfigureAwait(false);
+        return versions.FirstOrDefault();
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<AgentSummary>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        return await ReadSummariesAsync(
+            connection,
+            "WHERE a.TenantId = @T AND a.ArchivedAt IS NULL AND (@P IS NULL OR a.ProjectId = @P OR a.ProjectId IS NULL)",
+            cancellationToken,
+            ("@T", tenantId), ("@P", projectId)).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<AgentDetail?> FindAgentAsync(Guid tenantId, Guid agentId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        var summaries = await ReadSummariesAsync(
+            connection, "WHERE a.TenantId = @T AND a.AgentId = @A", cancellationToken, ("@T", tenantId), ("@A", agentId)).ConfigureAwait(false);
+        if (summaries.Count == 0)
+        {
+            return null;
+        }
+
+        var versions = await ReadVersionsAsync(
+            connection, null, "WHERE a.TenantId = @T AND av.AgentId = @A", cancellationToken, ("@T", tenantId), ("@A", agentId)).ConfigureAwait(false);
+        return new AgentDetail(summaries[0], versions);
+    }
+
+    /// <inheritdoc />
+    public async Task<Guid> InsertAgentAsync(Guid tenantId, Guid ownerUserId, CreateAgentRequest request, CancellationToken cancellationToken)
+    {
+        var agentId = Guid.NewGuid();
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = SqlCatalogSupport.Command(
+            connection, null,
+            "INSERT INTO agents.Agents (AgentId, TenantId, ProjectId, Name, Description, OwnerUserId) VALUES (@Id, @T, @P, @N, @D, @U);",
+            ("@Id", agentId), ("@T", tenantId), ("@P", request.ProjectId), ("@N", request.Name), ("@D", request.Description), ("@U", ownerUserId));
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        return agentId;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Lock the agent row (UPDLOCK, HOLDLOCK), filtered by tenant: none means not found; archived is a conflict.
+    /// 2. Require every pinned tool version to exist in the tenant and to be tenant-wide or in the agent's own project.
+    /// 3. If a Draft exists, update it in place and set AuthoredBy to the caller (the LAST saver is the author);
+    ///    otherwise insert the next version number as a new Draft.
+    /// 4. Replace the draft's tool links.
+    /// </remarks>
+    public Task<Guid> SaveDraftAsync(Guid tenantId, Guid agentId, Guid authorUserId, AgentDraft draft, CancellationToken cancellationToken) =>
+        SqlCatalogSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
+        {
+            Guid? agentProjectId;
+            await using (var lockCommand = SqlCatalogSupport.Command(
+                connection, transaction,
+                "SELECT ProjectId, ArchivedAt FROM agents.Agents WITH (UPDLOCK, HOLDLOCK) WHERE AgentId = @A AND TenantId = @T;",
+                ("@A", agentId), ("@T", tenantId)))
+            await using (var reader = await lockCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    throw new AgentCatalogNotFoundException();
+                }
+
+                agentProjectId = reader.IsDBNull(0) ? null : reader.GetGuid(0);
+                if (!reader.IsDBNull(1))
+                {
+                    throw new AgentCatalogConflictException("The agent is archived.");
+                }
+            }
+
+            var tools = await SqlToolCatalogStore.ReadVersionsByIdAsync(connection, transaction, tenantId, draft.ToolVersionIds, cancellationToken).ConfigureAwait(false);
+            if (tools.Count != draft.ToolVersionIds.Count)
+            {
+                throw new AgentCatalogValidationException("One or more tool versions were not found.");
+            }
+
+            if (tools.Any(t => t.ProjectId is not null && t.ProjectId != agentProjectId))
+            {
+                throw new AgentCatalogValidationException("A tool scoped to another project cannot be used by this agent.");
+            }
+
+            Guid? draftId;
+            await using (var findDraft = SqlCatalogSupport.Command(
+                connection, transaction,
+                "SELECT AgentVersionId FROM agents.AgentVersions WHERE AgentId = @A AND Status = 'Draft';",
+                ("@A", agentId)))
+            {
+                draftId = await findDraft.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as Guid?;
+            }
+
+            Guid versionId;
+            if (draftId is { } existing)
+            {
+                versionId = existing;
+                await using var update = SqlCatalogSupport.Command(
+                    connection, transaction,
+                    @"UPDATE agents.AgentVersions
+                      SET SystemInstructions = @I, ModelAlias = @M, MaxIterations = @MI, MaxContextTokens = @MC, AuthoredBy = @U
+                      WHERE AgentVersionId = @V AND Status = 'Draft';",
+                    ("@I", draft.SystemInstructions), ("@M", draft.ModelAlias), ("@MI", draft.MaxIterations),
+                    ("@MC", draft.MaxContextTokens), ("@U", authorUserId), ("@V", versionId));
+                await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+                await using var clear = SqlCatalogSupport.Command(
+                    connection, transaction, "DELETE FROM agents.AgentVersionTools WHERE AgentVersionId = @V;", ("@V", versionId));
+                await clear.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                versionId = Guid.NewGuid();
+                await using var insert = SqlCatalogSupport.Command(
+                    connection, transaction,
+                    @"INSERT INTO agents.AgentVersions
+                        (AgentVersionId, AgentId, VersionNumber, Status, SystemInstructions, ModelAlias, MaxIterations, MaxContextTokens, AuthoredBy)
+                      SELECT @V, @A, ISNULL(MAX(VersionNumber), 0) + 1, 'Draft', @I, @M, @MI, @MC, @U
+                      FROM agents.AgentVersions WHERE AgentId = @A;",
+                    ("@V", versionId), ("@A", agentId), ("@I", draft.SystemInstructions), ("@M", draft.ModelAlias),
+                    ("@MI", draft.MaxIterations), ("@MC", draft.MaxContextTokens), ("@U", authorUserId));
+                await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            foreach (var toolVersionId in draft.ToolVersionIds)
+            {
+                await using var link = SqlCatalogSupport.Command(
+                    connection, transaction,
+                    "INSERT INTO agents.AgentVersionTools (AgentVersionId, ToolVersionId) VALUES (@V, @TV);",
+                    ("@V", versionId), ("@TV", toolVersionId));
+                await link.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            return versionId;
+        }, cancellationToken);
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Find the version's agent in the caller's tenant (missing or foreign = not found) and lock the agent row.
+    /// 2. Reload the version and its pinned tool versions under the lock; an archived agent or a Published
+    ///    version is a conflict.
+    /// 3. Run the caller's validation over exactly that content.
+    /// 4. UPDATE to Published only while it is still a Draft; the SQL trigger repeats immutability, the
+    ///    all-tools-published rule and maker-checker.
+    /// </remarks>
+    public Task PublishAsync(
+        Guid tenantId,
+        Guid agentVersionId,
+        Guid publisherUserId,
+        Action<AgentVersionDefinition, IReadOnlyList<ToolVersionDefinition>> validate,
+        CancellationToken cancellationToken) =>
+        SqlCatalogSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
+        {
+            Guid agentId;
+            await using (var find = SqlCatalogSupport.Command(
+                connection, transaction,
+                @"SELECT a.AgentId FROM agents.AgentVersions av INNER JOIN agents.Agents a ON a.AgentId = av.AgentId
+                  WHERE av.AgentVersionId = @V AND a.TenantId = @T;",
+                ("@V", agentVersionId), ("@T", tenantId)))
+            {
+                agentId = await find.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as Guid?
+                    ?? throw new AgentCatalogNotFoundException();
+            }
+
+            bool archived;
+            await using (var lockCommand = SqlCatalogSupport.Command(
+                connection, transaction,
+                "SELECT CASE WHEN ArchivedAt IS NULL THEN 0 ELSE 1 END FROM agents.Agents WITH (UPDLOCK, HOLDLOCK) WHERE AgentId = @A;",
+                ("@A", agentId)))
+            {
+                archived = Convert.ToInt32(await lockCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 1;
+            }
+
+            var version = (await ReadVersionsAsync(
+                connection, transaction, "WHERE a.TenantId = @T AND av.AgentVersionId = @V", cancellationToken,
+                ("@T", tenantId), ("@V", agentVersionId)).ConfigureAwait(false)).FirstOrDefault()
+                ?? throw new AgentCatalogNotFoundException();
+            if (archived)
+            {
+                throw new AgentCatalogConflictException("The agent is archived.");
+            }
+
+            if (version.Status != DefinitionStatus.Draft)
+            {
+                throw new AgentCatalogConflictException("This version is already published.");
+            }
+
+            var tools = await SqlToolCatalogStore.ReadVersionsByIdAsync(connection, transaction, tenantId, version.ToolVersionIds, cancellationToken).ConfigureAwait(false);
+            validate(version, tools);
+
+            await using var publish = SqlCatalogSupport.Command(
+                connection, transaction,
+                @"UPDATE agents.AgentVersions
+                  SET Status = 'Published', PublishedBy = @U, PublishedAt = SYSUTCDATETIME()
+                  WHERE AgentVersionId = @V AND Status = 'Draft';",
+                ("@U", publisherUserId), ("@V", agentVersionId));
+            if (await publish.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
+            {
+                throw new AgentCatalogConflictException("This version is already published.");
+            }
+
+            return true;
+        }, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task ArchiveAsync(Guid tenantId, Guid agentId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = SqlCatalogSupport.Command(
+            connection, null,
+            "UPDATE agents.Agents SET ArchivedAt = ISNULL(ArchivedAt, SYSUTCDATETIME()) WHERE AgentId = @A AND TenantId = @T;",
+            ("@A", agentId), ("@T", tenantId));
+        if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 0)
+        {
+            throw new AgentCatalogNotFoundException();
+        }
+    }
+
+    /// <summary>Reads versions matching a constant WHERE fragment, then their tool links, on an existing connection.</summary>
+    private static async Task<IReadOnlyList<AgentVersionDefinition>> ReadVersionsAsync(
+        SqlConnection connection, SqlTransaction? transaction, string whereClause, CancellationToken cancellationToken,
+        params (string Name, object? Value)[] parameters)
+    {
+        var rows = new List<(Guid Id, Guid AgentId, Guid? ProjectId, string Name, int Number, DefinitionStatus Status, string Instructions, string? Alias, int MaxIterations, int MaxContext, Guid Author, Guid? Publisher, DateTime Created, DateTime? PublishedAt)>();
+        await using (var command = SqlCatalogSupport.Command(connection, transaction, VersionSelect + " " + whereClause + " ORDER BY av.AgentId, av.VersionNumber", parameters))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                rows.Add((
+                    reader.GetGuid(0), reader.GetGuid(1), reader.IsDBNull(2) ? null : reader.GetGuid(2), reader.GetString(3), reader.GetInt32(4),
+                    Enum.Parse<DefinitionStatus>(reader.GetString(5)), reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7),
+                    reader.GetInt32(8), reader.GetInt32(9), reader.GetGuid(10), reader.IsDBNull(11) ? null : reader.GetGuid(11),
+                    reader.GetDateTime(12), reader.IsDBNull(13) ? null : reader.GetDateTime(13)));
+            }
+        }
+
+        var links = new Dictionary<Guid, List<Guid>>();
+        if (rows.Count > 0)
+        {
+            var (names, idParameters) = SqlCatalogSupport.InList("l", rows.Select(r => r.Id).ToArray());
+            await using var linkCommand = SqlCatalogSupport.Command(
+                connection, transaction,
+                $"SELECT AgentVersionId, ToolVersionId FROM agents.AgentVersionTools WHERE AgentVersionId IN ({names}) ORDER BY ToolVersionId;",
+                idParameters);
+            await using var linkReader = await linkCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await linkReader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var versionId = linkReader.GetGuid(0);
+                if (!links.TryGetValue(versionId, out var list))
+                {
+                    links[versionId] = list = new List<Guid>();
+                }
+
+                list.Add(linkReader.GetGuid(1));
+            }
+        }
+
+        return rows.Select(r => new AgentVersionDefinition(
+            r.Id, r.AgentId, r.ProjectId, r.Name, r.Number, r.Status, r.Instructions, r.Alias, r.MaxIterations, r.MaxContext,
+            r.Author, r.Publisher, r.Created, r.PublishedAt,
+            links.TryGetValue(r.Id, out var toolIds) ? toolIds : new List<Guid>())).ToList();
+    }
+
+    /// <summary>Reads agent summaries (latest, draft and latest-published version info) matching a constant WHERE fragment.</summary>
+    private static async Task<IReadOnlyList<AgentSummary>> ReadSummariesAsync(
+        SqlConnection connection, string whereClause, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters)
+    {
+        await using var command = SqlCatalogSupport.Command(
+            connection, null,
+            @"SELECT a.AgentId, a.ProjectId, a.Name, a.Description, a.OwnerUserId, a.CreatedAt,
+                     (SELECT MAX(v.VersionNumber) FROM agents.AgentVersions v WHERE v.AgentId = a.AgentId),
+                     (SELECT TOP 1 v.AgentVersionId FROM agents.AgentVersions v WHERE v.AgentId = a.AgentId AND v.Status = 'Draft'),
+                     (SELECT TOP 1 v.AgentVersionId FROM agents.AgentVersions v WHERE v.AgentId = a.AgentId AND v.Status = 'Published' ORDER BY v.VersionNumber DESC),
+                     (SELECT MAX(v.VersionNumber) FROM agents.AgentVersions v WHERE v.AgentId = a.AgentId AND v.Status = 'Published')
+              FROM agents.Agents a " + whereClause + " ORDER BY a.Name, a.CreatedAt",
+            parameters);
+        var list = new List<AgentSummary>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            list.Add(new AgentSummary(
+                reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetGuid(1), reader.GetString(2),
+                reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetGuid(4), reader.GetDateTime(5),
+                reader.IsDBNull(6) ? null : reader.GetInt32(6), reader.IsDBNull(7) ? null : reader.GetGuid(7),
+                reader.IsDBNull(8) ? null : reader.GetGuid(8), reader.IsDBNull(9) ? null : reader.GetInt32(9)));
+        }
+
+        return list;
+    }
+}

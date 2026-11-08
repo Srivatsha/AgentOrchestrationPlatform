@@ -1,0 +1,291 @@
+// File: SqlToolCatalogStore.cs
+// SQL Server persistence for tools and tool versions (agents.Tools, agents.ToolVersions). Every query
+// filters by the caller's tenant (through agents.Tools.TenantId), so another tenant's tool version is
+// returned as absent exactly like a missing one. Writes run in one transaction under an UPDLOCK on the
+// parent tool row, so concurrent saves for one tool are serialized: one draft per tool, and version
+// numbers cannot collide (the UNIQUE (ToolId, VersionNumber) and the one-draft filtered index remain as
+// backstops, and a lost race is retried). No column can hold a secret: the table has a credential
+// target type and scope name only.
+
+using AgentPlatform.AgentCatalog.Application.Interfaces;
+using AgentPlatform.AgentCatalog.Application.Models;
+using AgentPlatform.AgentCatalog.Domain.Enums;
+using AgentPlatform.AgentCatalog.Domain.Exceptions;
+using Microsoft.Data.SqlClient;
+
+namespace AgentPlatform.AgentCatalog.Infrastructure.Persistence;
+
+/// <summary>Tool catalog persistence over SQL Server.</summary>
+public sealed class SqlToolCatalogStore : IToolCatalogStore
+{
+    private const string VersionSelect = @"
+        SELECT tv.ToolVersionId, tv.ToolId, t.ProjectId, t.Name, t.Description, tv.VersionNumber, tv.Status,
+               tv.ConnectorType, tv.OperationConfigJson, tv.InputSchemaJson, tv.SideEffect,
+               tv.CredentialTargetType, tv.CredentialScopeName, tv.AuthoredBy, tv.PublishedBy, tv.CreatedAt, tv.PublishedAt
+        FROM agents.ToolVersions tv
+        INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId";
+
+    private readonly string _connectionString;
+
+    /// <summary>Creates the store.</summary>
+    /// <param name="connectionString">The catalog database connection string.</param>
+    public SqlToolCatalogStore(string connectionString) => _connectionString = connectionString;
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<ToolVersionDefinition>> GetVersionsAsync(Guid tenantId, IReadOnlyCollection<Guid> toolVersionIds, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        return await ReadVersionsByIdAsync(connection, null, tenantId, toolVersionIds, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        return await ReadSummariesAsync(
+            connection,
+            "WHERE t.TenantId = @T AND t.ArchivedAt IS NULL AND (@P IS NULL OR t.ProjectId = @P OR t.ProjectId IS NULL)",
+            cancellationToken,
+            ("@T", tenantId), ("@P", projectId)).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<ToolDetail?> FindToolAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        var summaries = await ReadSummariesAsync(
+            connection, "WHERE t.TenantId = @T AND t.ToolId = @ToolId", cancellationToken, ("@T", tenantId), ("@ToolId", toolId)).ConfigureAwait(false);
+        if (summaries.Count == 0)
+        {
+            return null;
+        }
+
+        await using var command = SqlCatalogSupport.Command(
+            connection, null, VersionSelect + " WHERE t.TenantId = @T AND tv.ToolId = @ToolId ORDER BY tv.VersionNumber",
+            ("@T", tenantId), ("@ToolId", toolId));
+        var versions = await ReadVersionRowsAsync(command, cancellationToken).ConfigureAwait(false);
+        return new ToolDetail(summaries[0], versions);
+    }
+
+    /// <inheritdoc />
+    public async Task<Guid> InsertToolAsync(Guid tenantId, CreateToolRequest request, CancellationToken cancellationToken)
+    {
+        var toolId = Guid.NewGuid();
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = SqlCatalogSupport.Command(
+            connection, null,
+            "INSERT INTO agents.Tools (ToolId, TenantId, ProjectId, Name, Description) VALUES (@Id, @T, @P, @N, @D);",
+            ("@Id", toolId), ("@T", tenantId), ("@P", request.ProjectId), ("@N", request.Name), ("@D", request.Description));
+        try
+        {
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (SqlException ex) when (ex.Number is 2601 or 2627)
+        {
+            throw new AgentCatalogConflictException("A tool with this name already exists.");
+        }
+
+        return toolId;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Lock the tool row (UPDLOCK, HOLDLOCK), filtered by tenant: none means not found.
+    /// 2. Refuse an archived tool.
+    /// 3. Require the connector type to exist in connectors.ConnectorRegistry.
+    /// 4. If a Draft exists, update it in place and set AuthoredBy to the caller; otherwise insert the next version number.
+    /// </remarks>
+    public Task<Guid> SaveDraftAsync(Guid tenantId, Guid toolId, Guid authorUserId, ToolDraft draft, CancellationToken cancellationToken) =>
+        SqlCatalogSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
+        {
+            await using (var lockCommand = SqlCatalogSupport.Command(
+                connection, transaction,
+                "SELECT ArchivedAt FROM agents.Tools WITH (UPDLOCK, HOLDLOCK) WHERE ToolId = @ToolId AND TenantId = @T;",
+                ("@ToolId", toolId), ("@T", tenantId)))
+            await using (var reader = await lockCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    throw new AgentCatalogNotFoundException();
+                }
+
+                if (!reader.IsDBNull(0))
+                {
+                    throw new AgentCatalogConflictException("The tool is archived.");
+                }
+            }
+
+            await using (var connectorCommand = SqlCatalogSupport.Command(
+                connection, transaction,
+                "SELECT 1 FROM connectors.ConnectorRegistry WHERE ConnectorType = @C;",
+                ("@C", draft.ConnectorType)))
+            {
+                if (await connectorCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is null)
+                {
+                    throw new AgentCatalogValidationException("ConnectorType is not registered in the connector registry.");
+                }
+            }
+
+            Guid? draftId;
+            await using (var findDraft = SqlCatalogSupport.Command(
+                connection, transaction,
+                "SELECT ToolVersionId FROM agents.ToolVersions WHERE ToolId = @ToolId AND Status = 'Draft';",
+                ("@ToolId", toolId)))
+            {
+                draftId = await findDraft.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as Guid?;
+            }
+
+            if (draftId is { } existing)
+            {
+                await using var update = SqlCatalogSupport.Command(
+                    connection, transaction,
+                    @"UPDATE agents.ToolVersions
+                      SET ConnectorType = @C, OperationConfigJson = @O, InputSchemaJson = @I, SideEffect = @S,
+                          CredentialTargetType = @CT, CredentialScopeName = @CS, AuthoredBy = @U
+                      WHERE ToolVersionId = @V AND Status = 'Draft';",
+                    ("@C", draft.ConnectorType), ("@O", draft.OperationConfigJson), ("@I", draft.InputSchemaJson),
+                    ("@S", draft.SideEffect.ToString()), ("@CT", draft.CredentialTargetType), ("@CS", draft.CredentialScopeName),
+                    ("@U", authorUserId), ("@V", existing));
+                await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                return existing;
+            }
+
+            var newId = Guid.NewGuid();
+            await using var insert = SqlCatalogSupport.Command(
+                connection, transaction,
+                @"INSERT INTO agents.ToolVersions
+                    (ToolVersionId, ToolId, VersionNumber, Status, ConnectorType, OperationConfigJson, InputSchemaJson,
+                     SideEffect, CredentialTargetType, CredentialScopeName, AuthoredBy)
+                  SELECT @V, @ToolId, ISNULL(MAX(VersionNumber), 0) + 1, 'Draft', @C, @O, @I, @S, @CT, @CS, @U
+                  FROM agents.ToolVersions WHERE ToolId = @ToolId;",
+                ("@V", newId), ("@ToolId", toolId), ("@C", draft.ConnectorType), ("@O", draft.OperationConfigJson),
+                ("@I", draft.InputSchemaJson), ("@S", draft.SideEffect.ToString()), ("@CT", draft.CredentialTargetType),
+                ("@CS", draft.CredentialScopeName), ("@U", authorUserId));
+            await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            return newId;
+        }, cancellationToken);
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Find the version's tool in the caller's tenant (missing or foreign = not found) and lock the tool row.
+    /// 2. Reload the version under the lock; a Published one is a conflict.
+    /// 3. Run the caller's validation over the locked content.
+    /// 4. UPDATE to Published only while it is still a Draft; the SQL trigger repeats the immutability rules.
+    /// </remarks>
+    public Task PublishAsync(Guid tenantId, Guid toolVersionId, Guid publisherUserId, Action<ToolVersionDefinition> validate, CancellationToken cancellationToken) =>
+        SqlCatalogSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
+        {
+            Guid toolId;
+            await using (var find = SqlCatalogSupport.Command(
+                connection, transaction,
+                @"SELECT t.ToolId FROM agents.ToolVersions tv INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId
+                  WHERE tv.ToolVersionId = @V AND t.TenantId = @T;",
+                ("@V", toolVersionId), ("@T", tenantId)))
+            {
+                toolId = await find.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as Guid?
+                    ?? throw new AgentCatalogNotFoundException();
+            }
+
+            await using (var lockCommand = SqlCatalogSupport.Command(
+                connection, transaction,
+                "SELECT 1 FROM agents.Tools WITH (UPDLOCK, HOLDLOCK) WHERE ToolId = @ToolId;",
+                ("@ToolId", toolId)))
+            {
+                await lockCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            var version = (await ReadVersionsByIdAsync(connection, transaction, tenantId, new[] { toolVersionId }, cancellationToken).ConfigureAwait(false))
+                .FirstOrDefault() ?? throw new AgentCatalogNotFoundException();
+            if (version.Status != DefinitionStatus.Draft)
+            {
+                throw new AgentCatalogConflictException("This version is already published.");
+            }
+
+            validate(version);
+
+            await using var publish = SqlCatalogSupport.Command(
+                connection, transaction,
+                @"UPDATE agents.ToolVersions
+                  SET Status = 'Published', PublishedBy = @U, PublishedAt = SYSUTCDATETIME()
+                  WHERE ToolVersionId = @V AND Status = 'Draft';",
+                ("@U", publisherUserId), ("@V", toolVersionId));
+            if (await publish.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
+            {
+                throw new AgentCatalogConflictException("This version is already published.");
+            }
+
+            return true;
+        }, cancellationToken);
+
+    /// <summary>Reads tool versions by id, tenant-filtered, on an existing connection (and transaction, when given).</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The current transaction, or null.</param>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="ids">The tool version ids.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>The versions found in the tenant.</returns>
+    internal static async Task<IReadOnlyList<ToolVersionDefinition>> ReadVersionsByIdAsync(
+        SqlConnection connection, SqlTransaction? transaction, Guid tenantId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        if (ids.Count == 0)
+        {
+            return Array.Empty<ToolVersionDefinition>();
+        }
+
+        var (names, parameters) = SqlCatalogSupport.InList("v", ids);
+        await using var command = SqlCatalogSupport.Command(
+            connection, transaction,
+            VersionSelect + $" WHERE t.TenantId = @T AND tv.ToolVersionId IN ({names}) ORDER BY t.Name, tv.VersionNumber",
+            parameters.Append(("@T", (object?)tenantId)).ToArray());
+        return await ReadVersionRowsAsync(command, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Executes a tool-version query built from <c>VersionSelect</c> and maps every row.</summary>
+    private static async Task<IReadOnlyList<ToolVersionDefinition>> ReadVersionRowsAsync(SqlCommand command, CancellationToken cancellationToken)
+    {
+        var list = new List<ToolVersionDefinition>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            list.Add(new ToolVersionDefinition(
+                reader.GetGuid(0), reader.GetGuid(1), reader.IsDBNull(2) ? null : reader.GetGuid(2),
+                reader.GetString(3), reader.GetString(4), reader.GetInt32(5),
+                Enum.Parse<DefinitionStatus>(reader.GetString(6)),
+                reader.GetString(7), reader.GetString(8), reader.GetString(9),
+                Enum.Parse<ToolSideEffect>(reader.GetString(10)),
+                reader.IsDBNull(11) ? null : reader.GetString(11), reader.IsDBNull(12) ? null : reader.GetString(12),
+                reader.GetGuid(13), reader.IsDBNull(14) ? null : reader.GetGuid(14),
+                reader.GetDateTime(15), reader.IsDBNull(16) ? null : reader.GetDateTime(16)));
+        }
+
+        return list;
+    }
+
+    /// <summary>Reads tool summaries (latest, draft and latest-published version info) matching a constant WHERE fragment.</summary>
+    private static async Task<IReadOnlyList<ToolSummary>> ReadSummariesAsync(
+        SqlConnection connection, string whereClause, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters)
+    {
+        await using var command = SqlCatalogSupport.Command(
+            connection, null,
+            @"SELECT t.ToolId, t.ProjectId, t.Name, t.Description, t.CreatedAt,
+                     (SELECT MAX(v.VersionNumber) FROM agents.ToolVersions v WHERE v.ToolId = t.ToolId),
+                     (SELECT TOP 1 v.ToolVersionId FROM agents.ToolVersions v WHERE v.ToolId = t.ToolId AND v.Status = 'Draft'),
+                     (SELECT TOP 1 v.ToolVersionId FROM agents.ToolVersions v WHERE v.ToolId = t.ToolId AND v.Status = 'Published' ORDER BY v.VersionNumber DESC),
+                     (SELECT MAX(v.VersionNumber) FROM agents.ToolVersions v WHERE v.ToolId = t.ToolId AND v.Status = 'Published')
+              FROM agents.Tools t " + whereClause + " ORDER BY t.Name",
+            parameters);
+        var list = new List<ToolSummary>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            list.Add(new ToolSummary(
+                reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetDateTime(4),
+                reader.IsDBNull(5) ? null : reader.GetInt32(5), reader.IsDBNull(6) ? null : reader.GetGuid(6),
+                reader.IsDBNull(7) ? null : reader.GetGuid(7), reader.IsDBNull(8) ? null : reader.GetInt32(8)));
+        }
+
+        return list;
+    }
+}

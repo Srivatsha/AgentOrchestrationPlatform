@@ -1,0 +1,150 @@
+// File: AgentCatalogWriter.cs
+// IAgentCatalogWriter: the agent rules of spec section 21. Every method re-checks its permission
+// server-side (agents.manage to create, edit and archive; agents.publish to publish), takes the tenant
+// and user only from the validated caller, validates project ids through IProjectValidator, and leaves
+// persistence to the store. Publish is the security-sensitive path: it runs its validation inside the
+// store's transaction on the locked draft (so the validated content is the published content), refuses
+// a self-publish when any pinned tool writes or needs a credential scope, and logs the outcome.
+
+using AgentPlatform.AgentCatalog.Application.Interfaces;
+using AgentPlatform.AgentCatalog.Application.Models;
+using AgentPlatform.AgentCatalog.Domain.Enums;
+using AgentPlatform.AgentCatalog.Domain.Exceptions;
+using AgentPlatform.AgentCatalog.Domain.Rules;
+using Microsoft.Extensions.Logging;
+
+namespace AgentPlatform.AgentCatalog.Application.Services;
+
+/// <summary>Creates, edits, publishes and archives agents.</summary>
+public sealed class AgentCatalogWriter : IAgentCatalogWriter
+{
+    private readonly IAgentCatalogStore _store;
+    private readonly IProjectValidator _projects;
+    private readonly CatalogCallerGuard _guard;
+    private readonly CatalogValidation _validation;
+    private readonly AgentCatalogLimits _limits;
+    private readonly ILogger<AgentCatalogWriter> _logger;
+
+    /// <summary>Creates the writer.</summary>
+    /// <param name="store">The persistence port.</param>
+    /// <param name="projects">Tenant-scoped project existence.</param>
+    /// <param name="guard">Resolves the caller and checks permissions.</param>
+    /// <param name="validation">Content rules.</param>
+    /// <param name="limits">Configured bounds (for alias normalization).</param>
+    /// <param name="logger">Records publishes and refusals.</param>
+    public AgentCatalogWriter(
+        IAgentCatalogStore store,
+        IProjectValidator projects,
+        CatalogCallerGuard guard,
+        CatalogValidation validation,
+        AgentCatalogLimits limits,
+        ILogger<AgentCatalogWriter> logger)
+    {
+        _store = store;
+        _projects = projects;
+        _guard = guard;
+        _validation = validation;
+        _limits = limits;
+        _logger = logger;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Require agents.manage; take tenant and owner from the caller.
+    /// 2. Validate the name and description.
+    /// 3. When a project is named, require it to exist in the caller's tenant (foreign = missing = not found).
+    /// 4. Insert and return the new id.
+    /// </remarks>
+    public async Task<Guid> CreateAgentAsync(CreateAgentRequest request, CancellationToken cancellationToken)
+    {
+        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.AgentsManage).ConfigureAwait(false);
+        _validation.ValidateCreateAgent(request);
+        if (request.ProjectId is { } projectId && !await _projects.ProjectExistsAsync(projectId).ConfigureAwait(false))
+        {
+            throw new AgentCatalogNotFoundException();
+        }
+
+        var normalized = request with { Name = request.Name.Trim() };
+        return await _store.InsertAgentAsync(tenantId, userId, normalized, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Require agents.manage; take tenant and author from the caller.
+    /// 2. Validate the draft content (limits, alias, tool list shape) and normalize the alias spelling.
+    /// 3. The store, in one transaction under a per-agent lock, finds the agent in the tenant, refuses an
+    ///    archived one, checks every tool version belongs to the tenant (and the agent's project scope),
+    ///    then updates the existing draft or inserts the next version number, and sets AuthoredBy to the caller.
+    /// </remarks>
+    public async Task<Guid> SaveDraftVersionAsync(Guid agentId, AgentDraft draft, CancellationToken cancellationToken)
+    {
+        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.AgentsManage).ConfigureAwait(false);
+        _validation.ValidateAgentDraft(draft);
+        var normalized = draft with
+        {
+            ModelAlias = draft.ModelAlias is null ? null : CanonicalAlias(draft.ModelAlias),
+            ToolVersionIds = (draft.ToolVersionIds ?? Array.Empty<Guid>()).ToArray(),
+        };
+        return await _store.SaveDraftAsync(tenantId, agentId, userId, normalized, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Require agents.publish for the validated caller.
+    /// 2. The store locks the draft in the caller's tenant (missing or foreign = not found; not a draft = conflict).
+    /// 3. Inside that transaction: re-validate limits and alias, require every pinned tool version Published,
+    ///    and refuse the author when any tool writes or needs a credential scope (maker-checker).
+    /// 4. The store sets Published, PublishedBy and PublishedAt; a SQL trigger repeats these rules.
+    /// </remarks>
+    public async Task PublishVersionAsync(Guid agentVersionId, CancellationToken cancellationToken)
+    {
+        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.AgentsPublish).ConfigureAwait(false);
+        try
+        {
+            await _store.PublishAsync(tenantId, agentVersionId, userId, (version, tools) =>
+            {
+                _validation.ValidateAgentDraft(new AgentDraft(
+                    version.SystemInstructions, version.ModelAlias, version.MaxIterations, version.MaxContextTokens, version.ToolVersionIds));
+
+                var unpublished = tools.Where(t => t.Status != DefinitionStatus.Published).ToList();
+                if (unpublished.Count > 0 || tools.Count != version.ToolVersionIds.Count)
+                {
+                    throw new AgentCatalogValidationException(
+                        "Every pinned tool version must exist in this tenant and be Published before the agent version can be published.");
+                }
+
+                var needsChecker = tools.Any(t => MakerCheckerRule.ToolRequiresChecker(t.SideEffect == ToolSideEffect.Write, t.CredentialScopeName));
+                if (MakerCheckerRule.IsViolation(userId, version.AuthoredBy, needsChecker))
+                {
+                    throw new AgentCatalogMakerCheckerException();
+                }
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (AgentCatalogMakerCheckerException)
+        {
+            _logger.LogWarning(
+                "Agent catalog: maker-checker refused publish of agent version {AgentVersionId} by its author {UserId} in tenant {TenantId}.",
+                agentVersionId, userId, tenantId);
+            throw;
+        }
+
+        _logger.LogInformation(
+            "Agent catalog: agent version {AgentVersionId} published by {UserId} in tenant {TenantId}.",
+            agentVersionId, userId, tenantId);
+    }
+
+    /// <inheritdoc />
+    public async Task ArchiveAgentAsync(Guid agentId, CancellationToken cancellationToken)
+    {
+        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.AgentsManage).ConfigureAwait(false);
+        await _store.ArchiveAsync(tenantId, agentId, cancellationToken).ConfigureAwait(false);
+        _logger.LogInformation("Agent catalog: agent {AgentId} archived by {UserId} in tenant {TenantId}.", agentId, userId, tenantId);
+    }
+
+    /// <summary>Returns the configured spelling of an alias already known to be valid.</summary>
+    private string CanonicalAlias(string alias) =>
+        _limits.ModelAliases.First(a => string.Equals(a, alias, StringComparison.OrdinalIgnoreCase));
+}

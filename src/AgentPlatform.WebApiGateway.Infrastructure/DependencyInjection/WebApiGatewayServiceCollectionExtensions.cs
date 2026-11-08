@@ -7,6 +7,7 @@
 // declarative list of calls.
 
 using Polly;
+using AgentPlatform.AgentCatalog.Infrastructure.DependencyInjection;
 using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.AgentToolkit.Infrastructure.Persistence;
 using AgentPlatform.AssetsService.Infrastructure.DependencyInjection;
@@ -215,6 +216,12 @@ public static class WebApiGatewayServiceCollectionExtensions
         services.AddQueuesService(connectionString);
         services.AddAssetsService(configuration);
         services.AddIdentityAccess(connectionString);
+
+        // build-agent-catalog (Tier 10): reusable Agent and Tool definitions. IPermissionChecker and
+        // IProjectValidator are the host-owned ports, bridged to the canonical implementations here.
+        services.AddAgentCatalog(connectionString, configuration);
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Interfaces.IPermissionChecker, AgentCatalogPermissionCheckerAdapter>();
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Interfaces.IProjectValidator, AgentCatalogProjectValidatorAdapter>();
 
         services.AddScoped<AgentPlatform.ProjectsService.Application.Interfaces.IPermissionChecker, ProjectsPermissionCheckerAdapter>();
         services.AddScoped<AgentPlatform.QueuesService.Application.Interfaces.IPermissionChecker, QueuesPermissionCheckerAdapter>();
