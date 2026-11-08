@@ -271,7 +271,7 @@ export function ProjectsPage() {
               <StatTile
                 label="Queue items"
                 value={metrics.queueItems.newCount + metrics.queueItems.inProgressCount}
-                sub={`${metrics.queueItems.successfulCount} done · ${metrics.queueItems.failedCount} failed`}
+                sub={`${metrics.queueItems.successfulCount} done · ${metrics.queueItems.failedCount} failed · ${metrics.queueItems.abandonedCount} abandoned`}
                 icon={<IconQueues size={18} />}
                 tone={metrics.queueItems.failedCount > 0 ? 'warning' : 'default'}
               />
