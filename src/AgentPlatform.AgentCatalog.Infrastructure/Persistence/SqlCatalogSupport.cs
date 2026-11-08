@@ -2,7 +2,7 @@
 // Small shared helpers for the two SQL stores: opening a connection, building a parameterized command
 // with a bounded timeout, running a unit of work in a transaction with a short retry on the transient
 // errors the per-parent locks can still produce (deadlock, a unique-key race), and translating the
-// catalog's own trigger errors (50321 to 50343) into the Domain exceptions the services speak.
+// catalog's own trigger errors (50321 to 50343, including the insert-as-Published refusals 50326 and 50334) into the Domain exceptions the services speak.
 // All SQL in this folder is parameterized; the only text spliced into a statement is a constant
 // fragment chosen by this code or a generated parameter NAME list (@p0, @p1, ...), never a value.
 
@@ -94,6 +94,7 @@ internal static class SqlCatalogSupport
         50321 or 50331 or 50341 or 50342 => new AgentCatalogConflictException("A published version cannot be changed."),
         50322 or 50332 => new AgentCatalogConflictException("Content cannot change while publishing."),
         50325 or 50333 => new AgentCatalogConflictException("A published version cannot be deleted."),
+        50326 or 50334 => new AgentCatalogConflictException("A version cannot be created already published."),
         50343 => new AgentCatalogValidationException("One or more tool versions were not found."),
         547 when ex.Message.Contains("ConnectorRegistry", StringComparison.Ordinal) =>
             new AgentCatalogValidationException("ConnectorType is not registered in the connector registry."),

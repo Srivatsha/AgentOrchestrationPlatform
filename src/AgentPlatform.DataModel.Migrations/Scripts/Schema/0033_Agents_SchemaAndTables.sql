@@ -12,7 +12,13 @@
 --   * CredentialTargetType and CredentialScopeName are both set or both NULL (CHECK).
 --   * ToolVersions.ConnectorType is a FOREIGN KEY to connectors.ConnectorRegistry(ConnectorType),
 --     so a tool cannot name a connector that does not exist, whatever code wrote the row.
---   * Limits and instruction text are bounded by CHECK constraints.
+--   * Limits, instruction text and the JSON fields are bounded by CHECK constraints at SAFE CEILINGS
+--     (MaxIterations <= 1000, MaxContextTokens <= 10,000,000, instructions and each JSON field
+--     <= 1,000,000 characters). The tighter configured maxima (AgentCatalogLimits) are enforced by the
+--     application on save and publish; the ceilings only stop a writer that bypasses the application.
+--   * Defence in depth: a row cannot be INSERTED already Published (it must be a Draft that is later
+--     published), and the publish-time content-equality checks are case- and trailing-space-sensitive
+--     (binary collation plus DATALENGTH), because the default collation ignores both.
 
 CREATE SCHEMA agents;
 GO
@@ -35,10 +41,10 @@ CREATE TABLE agents.AgentVersions (
     AgentId             UNIQUEIDENTIFIER NOT NULL REFERENCES agents.Agents(AgentId),
     VersionNumber       INT              NOT NULL,
     Status              NVARCHAR(20)     NOT NULL CHECK (Status IN ('Draft', 'Published')),
-    SystemInstructions  NVARCHAR(MAX)    NOT NULL,
+    SystemInstructions  NVARCHAR(MAX)    NOT NULL CHECK (LEN(SystemInstructions) <= 1000000),
     ModelAlias          NVARCHAR(100)    NULL, -- NULL = the tenant's default route
-    MaxIterations       INT              NOT NULL CHECK (MaxIterations > 0),
-    MaxContextTokens    INT              NOT NULL CHECK (MaxContextTokens > 0),
+    MaxIterations       INT              NOT NULL CHECK (MaxIterations > 0 AND MaxIterations <= 1000),
+    MaxContextTokens    INT              NOT NULL CHECK (MaxContextTokens > 0 AND MaxContextTokens <= 10000000),
     AuthoredBy          UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId), -- the LAST user to save the content
     PublishedBy         UNIQUEIDENTIFIER NULL REFERENCES tenancy.Users(UserId),
     CreatedAt           DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
@@ -72,8 +78,8 @@ CREATE TABLE agents.ToolVersions (
     VersionNumber         INT              NOT NULL,
     Status                NVARCHAR(20)     NOT NULL CHECK (Status IN ('Draft', 'Published')),
     ConnectorType         NVARCHAR(100)    NOT NULL REFERENCES connectors.ConnectorRegistry(ConnectorType),
-    OperationConfigJson   NVARCHAR(MAX)    NOT NULL CHECK (ISJSON(OperationConfigJson) = 1),
-    InputSchemaJson       NVARCHAR(MAX)    NOT NULL CHECK (ISJSON(InputSchemaJson) = 1),
+    OperationConfigJson   NVARCHAR(MAX)    NOT NULL CHECK (ISJSON(OperationConfigJson) = 1 AND LEN(OperationConfigJson) <= 1000000),
+    InputSchemaJson       NVARCHAR(MAX)    NOT NULL CHECK (ISJSON(InputSchemaJson) = 1 AND LEN(InputSchemaJson) <= 1000000),
     SideEffect            NVARCHAR(20)     NOT NULL CHECK (SideEffect IN ('ReadOnly', 'Write')),
     CredentialTargetType  NVARCHAR(50)     NULL, -- a pointer only, never a secret
     CredentialScopeName   NVARCHAR(100)    NULL,
@@ -126,8 +132,8 @@ BEGIN
         WHERE i.Status = 'Published'
           AND (d.AgentId <> i.AgentId
             OR d.VersionNumber <> i.VersionNumber
-            OR d.SystemInstructions <> i.SystemInstructions
-            OR ISNULL(d.ModelAlias, N'') <> ISNULL(i.ModelAlias, N'')
+            OR d.SystemInstructions COLLATE Latin1_General_BIN2 <> i.SystemInstructions COLLATE Latin1_General_BIN2 OR DATALENGTH(d.SystemInstructions) <> DATALENGTH(i.SystemInstructions)
+            OR ISNULL(d.ModelAlias, N'') COLLATE Latin1_General_BIN2 <> ISNULL(i.ModelAlias, N'') COLLATE Latin1_General_BIN2 OR DATALENGTH(d.ModelAlias) <> DATALENGTH(i.ModelAlias)
             OR (d.ModelAlias IS NULL AND i.ModelAlias IS NOT NULL)
             OR (d.ModelAlias IS NOT NULL AND i.ModelAlias IS NULL)
             OR d.MaxIterations <> i.MaxIterations
@@ -155,6 +161,20 @@ BEGIN
                 WHERE avt.AgentVersionId = i.AgentVersionId
                   AND (tv.SideEffect = 'Write' OR tv.CredentialScopeName IS NOT NULL)))
         THROW 50324, 'agents.AgentVersions: the author cannot publish a version whose tools write or need a credential scope.', 1;
+END;
+GO
+
+-- Defence in depth: a version is born a Draft. Publishing is an UPDATE that the guard above vets
+-- (content untouched, tools Published, maker-checker); an INSERT that arrives already Published would
+-- skip all of that, so it is refused.
+CREATE TRIGGER agents.TR_AgentVersions_NotInsertedPublished
+ON agents.AgentVersions
+AFTER INSERT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted i WHERE i.Status = 'Published')
+        THROW 50326, 'agents.AgentVersions: a version cannot be inserted already Published.', 1;
 END;
 GO
 
@@ -186,18 +206,32 @@ BEGIN
         WHERE i.Status = 'Published'
           AND (d.ToolId <> i.ToolId
             OR d.VersionNumber <> i.VersionNumber
-            OR d.ConnectorType <> i.ConnectorType
-            OR d.OperationConfigJson <> i.OperationConfigJson
-            OR d.InputSchemaJson <> i.InputSchemaJson
-            OR d.SideEffect <> i.SideEffect
+            OR d.ConnectorType COLLATE Latin1_General_BIN2 <> i.ConnectorType COLLATE Latin1_General_BIN2 OR DATALENGTH(d.ConnectorType) <> DATALENGTH(i.ConnectorType)
+            OR d.OperationConfigJson COLLATE Latin1_General_BIN2 <> i.OperationConfigJson COLLATE Latin1_General_BIN2 OR DATALENGTH(d.OperationConfigJson) <> DATALENGTH(i.OperationConfigJson)
+            OR d.InputSchemaJson COLLATE Latin1_General_BIN2 <> i.InputSchemaJson COLLATE Latin1_General_BIN2 OR DATALENGTH(d.InputSchemaJson) <> DATALENGTH(i.InputSchemaJson)
+            OR d.SideEffect COLLATE Latin1_General_BIN2 <> i.SideEffect COLLATE Latin1_General_BIN2 OR DATALENGTH(d.SideEffect) <> DATALENGTH(i.SideEffect)
             OR (d.CredentialTargetType IS NULL AND i.CredentialTargetType IS NOT NULL)
             OR (d.CredentialTargetType IS NOT NULL AND i.CredentialTargetType IS NULL)
-            OR d.CredentialTargetType <> i.CredentialTargetType
+            OR d.CredentialTargetType COLLATE Latin1_General_BIN2 <> i.CredentialTargetType COLLATE Latin1_General_BIN2 OR DATALENGTH(d.CredentialTargetType) <> DATALENGTH(i.CredentialTargetType)
             OR (d.CredentialScopeName IS NULL AND i.CredentialScopeName IS NOT NULL)
             OR (d.CredentialScopeName IS NOT NULL AND i.CredentialScopeName IS NULL)
-            OR d.CredentialScopeName <> i.CredentialScopeName
+            OR d.CredentialScopeName COLLATE Latin1_General_BIN2 <> i.CredentialScopeName COLLATE Latin1_General_BIN2 OR DATALENGTH(d.CredentialScopeName) <> DATALENGTH(i.CredentialScopeName)
             OR d.AuthoredBy <> i.AuthoredBy))
         THROW 50332, 'agents.ToolVersions: content cannot change while publishing.', 1;
+END;
+GO
+
+-- Defence in depth: a version is born a Draft. Publishing is an UPDATE that the guard above vets
+-- (content untouched, tools Published, maker-checker); an INSERT that arrives already Published would
+-- skip all of that, so it is refused.
+CREATE TRIGGER agents.TR_ToolVersions_NotInsertedPublished
+ON agents.ToolVersions
+AFTER INSERT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted i WHERE i.Status = 'Published')
+        THROW 50334, 'agents.ToolVersions: a version cannot be inserted already Published.', 1;
 END;
 GO
 

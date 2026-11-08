@@ -16,8 +16,11 @@ namespace AgentPlatform.AgentCatalog.Tests.Integration;
 /// <summary>Direct-SQL tests of the catalog's triggers and constraints; see the file header.</summary>
 public sealed class AgentCatalogSqlGuardTests
 {
+    /// <summary>The rows a guard test needs: a tenant, two users and an agent in that tenant.</summary>
     private sealed record Seed(Guid TenantId, Guid UserId, Guid OtherUserId, Guid AgentId);
 
+    /// <summary>Creates a tenant, two users and one agent owned by the first user.</summary>
+    /// <returns>The ids of what was created.</returns>
     private static async Task<Seed> SeedAsync()
     {
         var tenantId = await CreateTenantAsync();
@@ -30,6 +33,19 @@ public sealed class AgentCatalogSqlGuardTests
         return new Seed(tenantId, user, other, agentId);
     }
 
+    /// <summary>Inserts a tool and one version of it, as a Draft and then (for "Published") promoted by an UPDATE, because SQL refuses an insert that is already Published.</summary>
+    /// <param name="tenantId">Tenant that owns the tool.</param>
+    /// <param name="user">Author, and publisher when promoted.</param>
+    /// <param name="status">"Draft" or "Published".</param>
+    /// <param name="sideEffect">"ReadOnly" or "Write".</param>
+    /// <param name="scope">Credential scope name, or null for none (a target type is set when a scope is).</param>
+    /// <returns>The new tool version id.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Insert the tool row with a unique name.
+    /// 2. Insert the version as a Draft with no published fields.
+    /// 3. When Published was asked for, flip it with the content untouched.
+    /// </remarks>
     private static async Task<Guid> InsertToolVersionAsync(Guid tenantId, Guid user, string status = "Published", string sideEffect = "ReadOnly", string? scope = null)
     {
         var toolId = Guid.NewGuid();
@@ -37,25 +53,43 @@ public sealed class AgentCatalogSqlGuardTests
         await ExecAsync("INSERT INTO agents.Tools (ToolId, TenantId, Name, Description) VALUES (@Id, @T, @N, 'd');", ("@Id", toolId), ("@T", tenantId), ("@N", UniqueToolName()));
         await ExecAsync(
             @"INSERT INTO agents.ToolVersions (ToolVersionId, ToolId, VersionNumber, Status, ConnectorType, OperationConfigJson, InputSchemaJson, SideEffect,
-                                               CredentialTargetType, CredentialScopeName, AuthoredBy, PublishedBy, PublishedAt)
-              VALUES (@V, @Id, 1, @S, @C, '{}', '{}', @E, @CT, @CS, @U, @PB, @PA);",
-            ("@V", versionId), ("@Id", toolId), ("@S", status), ("@C", Connector), ("@E", sideEffect),
-            ("@CT", scope is null ? null : "HttpApi"), ("@CS", scope), ("@U", user),
-            ("@PB", status == "Published" ? user : null), ("@PA", status == "Published" ? DateTime.UtcNow : null));
+                                               CredentialTargetType, CredentialScopeName, AuthoredBy)
+              VALUES (@V, @Id, 1, 'Draft', @C, '{}', '{}', @E, @CT, @CS, @U);",
+            ("@V", versionId), ("@Id", toolId), ("@C", Connector), ("@E", sideEffect),
+            ("@CT", scope is null ? null : "HttpApi"), ("@CS", scope), ("@U", user));
+        if (status == "Published")
+        {
+            await ExecAsync("UPDATE agents.ToolVersions SET Status = 'Published', PublishedBy = @U, PublishedAt = SYSUTCDATETIME() WHERE ToolVersionId = @V;", ("@U", user), ("@V", versionId));
+        }
+
         return versionId;
     }
 
+    /// <summary>Inserts an agent version as a Draft and then (for "Published") promotes it by an UPDATE, because SQL refuses an insert that is already Published.</summary>
+    /// <param name="seed">The seeded tenant, users and agent.</param>
+    /// <param name="status">"Draft" or "Published".</param>
+    /// <param name="number">The version number.</param>
+    /// <param name="authoredBy">Author; defaults to the seed user.</param>
+    /// <returns>The new agent version id.</returns>
     private static async Task<Guid> InsertAgentVersionAsync(Seed seed, string status = "Draft", int number = 1, Guid? authoredBy = null)
     {
         var id = Guid.NewGuid();
         await ExecAsync(
-            @"INSERT INTO agents.AgentVersions (AgentVersionId, AgentId, VersionNumber, Status, SystemInstructions, ModelAlias, MaxIterations, MaxContextTokens, AuthoredBy, PublishedBy, PublishedAt)
-              VALUES (@V, @A, @N, @S, 'hello', 'standard', 5, 1000, @U, @PB, @PA);",
-            ("@V", id), ("@A", seed.AgentId), ("@N", number), ("@S", status), ("@U", authoredBy ?? seed.UserId),
-            ("@PB", status == "Published" ? seed.UserId : null), ("@PA", status == "Published" ? DateTime.UtcNow : null));
+            @"INSERT INTO agents.AgentVersions (AgentVersionId, AgentId, VersionNumber, Status, SystemInstructions, ModelAlias, MaxIterations, MaxContextTokens, AuthoredBy)
+              VALUES (@V, @A, @N, 'Draft', 'hello', 'standard', 5, 1000, @U);",
+            ("@V", id), ("@A", seed.AgentId), ("@N", number), ("@U", authoredBy ?? seed.UserId));
+        if (status == "Published")
+        {
+            await ExecAsync("UPDATE agents.AgentVersions SET Status = 'Published', PublishedBy = @U, PublishedAt = SYSUTCDATETIME() WHERE AgentVersionId = @V;", ("@U", seed.UserId), ("@V", id));
+        }
+
         return id;
     }
 
+    /// <summary>Runs a statement that must be refused by SQL Server and returns the error.</summary>
+    /// <param name="sql">The parameterized statement.</param>
+    /// <param name="parameters">Name and value pairs; a null value is sent as DBNull.</param>
+    /// <returns>The SqlException; the assertion fails when none is thrown.</returns>
     private static async Task<SqlException> FailsAsync(string sql, params (string Name, object? Value)[] parameters) =>
         await Assert.ThrowsAsync<SqlException>(() => ExecAsync(sql, parameters));
 
@@ -75,6 +109,10 @@ public sealed class AgentCatalogSqlGuardTests
         Assert.Equal("hello", await ScalarTextAsync("SELECT SystemInstructions FROM agents.AgentVersions WHERE AgentVersionId = @V;", ("@V", id)));
     }
 
+    /// <summary>Reads one text value back, to prove a refused statement left the row unchanged.</summary>
+    /// <param name="sql">A single-value SELECT.</param>
+    /// <param name="parameters">Name and value pairs.</param>
+    /// <returns>The first column of the first row, as text.</returns>
     private static async Task<string> ScalarTextAsync(string sql, params (string Name, object? Value)[] parameters)
     {
         await using var connection = new SqlConnection(ConnectionString);
@@ -220,5 +258,91 @@ public sealed class AgentCatalogSqlGuardTests
         Assert.Contains(secondDraft.Number, new[] { 2601, 2627 });
         var duplicateNumber = await Assert.ThrowsAsync<SqlException>(() => InsertAgentVersionAsync(seed, "Published", 1));
         Assert.Contains(duplicateNumber.Number, new[] { 2601, 2627 });
+    }
+
+    /// <summary>A version cannot be inserted already Published, so every publish goes through the vetted UPDATE path.</summary>
+    [Fact]
+    public async Task InsertingAlreadyPublishedVersions_IsRefused()
+    {
+        var seed = await SeedAsync();
+        var toolId = Guid.NewGuid();
+        await ExecAsync("INSERT INTO agents.Tools (ToolId, TenantId, Name, Description) VALUES (@Id, @T, @N, 'd');", ("@Id", toolId), ("@T", seed.TenantId), ("@N", UniqueToolName()));
+
+        var agent = await FailsAsync(
+            @"INSERT INTO agents.AgentVersions (AgentVersionId, AgentId, VersionNumber, Status, SystemInstructions, MaxIterations, MaxContextTokens, AuthoredBy, PublishedBy, PublishedAt)
+              VALUES (NEWID(), @A, 1, 'Published', 'hello', 5, 1000, @U, @U, SYSUTCDATETIME());", ("@A", seed.AgentId), ("@U", seed.UserId));
+        var tool = await FailsAsync(
+            @"INSERT INTO agents.ToolVersions (ToolVersionId, ToolId, VersionNumber, Status, ConnectorType, OperationConfigJson, InputSchemaJson, SideEffect, AuthoredBy, PublishedBy, PublishedAt)
+              VALUES (NEWID(), @Id, 1, 'Published', @C, '{}', '{}', 'ReadOnly', @U, @U, SYSUTCDATETIME());", ("@Id", toolId), ("@C", Connector), ("@U", seed.UserId));
+
+        Assert.Equal(50326, agent.Number);
+        Assert.Equal(50334, tool.Number);
+        Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM agents.AgentVersions WHERE AgentId = @A;", ("@A", seed.AgentId)));
+        Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM agents.ToolVersions WHERE ToolId = @Id;", ("@Id", toolId)));
+    }
+
+    /// <summary>Publishing an agent draft whose text differs only in case or trailing spaces is a content change and is refused.</summary>
+    [Theory]
+    [InlineData("SystemInstructions", "HELLO")]
+    [InlineData("SystemInstructions", "hello ")]
+    [InlineData("ModelAlias", "STANDARD")]
+    [InlineData("ModelAlias", "standard  ")]
+    public async Task AgentPublishing_WithCaseOrSpaceOnlyChange_IsRefused(string column, string value)
+    {
+        var seed = await SeedAsync();
+        var draft = await InsertAgentVersionAsync(seed);
+
+        var ex = await FailsAsync(
+            $"UPDATE agents.AgentVersions SET Status = 'Published', PublishedBy = @U, PublishedAt = SYSUTCDATETIME(), {column} = @X WHERE AgentVersionId = @V;",
+            ("@U", seed.UserId), ("@V", draft), ("@X", value));
+
+        Assert.Equal(50322, ex.Number);
+        Assert.Equal("Draft", await ScalarTextAsync("SELECT Status FROM agents.AgentVersions WHERE AgentVersionId = @V;", ("@V", draft)));
+    }
+
+    /// <summary>Publishing a tool draft whose text differs only in case or trailing spaces is a content change and is refused.</summary>
+    [Theory]
+    [InlineData("SideEffect", "readonly")]
+    [InlineData("OperationConfigJson", "{}   ")]
+    [InlineData("InputSchemaJson", "{}  ")]
+    public async Task ToolPublishing_WithCaseOrSpaceOnlyChange_IsRefused(string column, string value)
+    {
+        var seed = await SeedAsync();
+        var tool = await InsertToolVersionAsync(seed.TenantId, seed.UserId, status: "Draft");
+
+        var ex = await FailsAsync(
+            $"UPDATE agents.ToolVersions SET Status = 'Published', PublishedBy = @U, PublishedAt = SYSUTCDATETIME(), {column} = @X WHERE ToolVersionId = @V;",
+            ("@U", seed.UserId), ("@V", tool), ("@X", value));
+
+        Assert.Equal(50332, ex.Number);
+        Assert.Equal("Draft", await ScalarTextAsync("SELECT Status FROM agents.ToolVersions WHERE ToolVersionId = @V;", ("@V", tool)));
+    }
+
+    /// <summary>The upper-bound CHECK constraints refuse values above the safe ceilings even when the application is bypassed.</summary>
+    [Theory]
+    [InlineData(1001, 1000)]
+    [InlineData(5, 10000001)]
+    public async Task AgentVersion_AboveSafeCeilings_IsRefused(int iterations, int contextTokens)
+    {
+        var seed = await SeedAsync();
+
+        var ex = await FailsAsync(
+            @"INSERT INTO agents.AgentVersions (AgentVersionId, AgentId, VersionNumber, Status, SystemInstructions, MaxIterations, MaxContextTokens, AuthoredBy)
+              VALUES (NEWID(), @A, 1, 'Draft', 'hello', @I, @C, @U);", ("@A", seed.AgentId), ("@I", iterations), ("@C", contextTokens), ("@U", seed.UserId));
+
+        Assert.Equal(547, ex.Number);
+    }
+
+    /// <summary>Instruction text above the safe ceiling is refused by the CHECK constraint.</summary>
+    [Fact]
+    public async Task AgentVersion_OversizeInstructions_IsRefused()
+    {
+        var seed = await SeedAsync();
+
+        var ex = await FailsAsync(
+            @"INSERT INTO agents.AgentVersions (AgentVersionId, AgentId, VersionNumber, Status, SystemInstructions, MaxIterations, MaxContextTokens, AuthoredBy)
+              VALUES (NEWID(), @A, 1, 'Draft', REPLICATE(CAST('x' AS NVARCHAR(MAX)), 1000001), 5, 1000, @U);", ("@A", seed.AgentId), ("@U", seed.UserId));
+
+        Assert.Equal(547, ex.Number);
     }
 }
