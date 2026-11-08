@@ -8,6 +8,8 @@
  *
  * Panels: pass `children` as a function of the active tab id and Tabs renders it inside a
  * `role="tabpanel"` labelled by the active tab; or leave `children` out and render your own content.
+ *
+ * Updated 2026-11-08 (build-console-design-system review): onKeyDown and tabId have doc comments.
  */
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -123,9 +125,20 @@ function TabsView({
 }: TabsProps & { active: string; onSelect(id: string): void }) {
   const base = useId();
   const listRef = useRef<HTMLDivElement>(null);
+  /** The DOM id of the tab button for a tab id, unique per Tabs instance. */
   const tabId = (id: string) => `${base}-tab-${id}`;
   const panelId = `${base}-panel`;
 
+  /**
+   * Roving-focus keys for the tab strip (WAI-ARIA tabs, automatic activation).
+   * @param e The key event bubbling from a tab button.
+   * @remarks
+   * Steps:
+   * 1. Find the active tab among the enabled ones; do nothing if there is none.
+   * 2. ArrowRight/ArrowLeft pick the next/previous enabled tab, wrapping; Home/End pick the first/last.
+   * 3. For any other key, leave the event alone so Tab and typing behave normally.
+   * 4. Otherwise prevent the default scroll, select the tab and move focus to its button.
+   */
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     const enabled = tabs.filter((t) => !t.disabled);
     const index = enabled.findIndex((t) => t.id === active);

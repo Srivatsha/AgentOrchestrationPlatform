@@ -5,11 +5,11 @@
  * 403 states for both views; the real assignee, workflow and version, and run link; the decision
  * dialog's run input, preceding output and truncated notice; approve and reject (comment required);
  * and the already-handled, 403 and 404 outcomes of a resolve; the resolved view's decision, resolver,
- * comment and time.
+ * comment and time; the Submit button style per decision and the exact `?view=` URL writes of the tabs.
  */
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { ApprovalInboxPage } from './ApprovalInboxPage';
 import { ClientProvider } from '../clients/ClientProvider';
 import { AuthContextTestHarness } from '../auth/testHarness';
@@ -157,6 +157,18 @@ describe('ApprovalInboxPage decision dialog', () => {
     await waitFor(() => expect(client.resolveCalls).toEqual([{ taskId: 'task-1', decision: 'rejected', comment: 'Amount is wrong' }]));
   });
 
+  it('styles Submit as danger when Reject is selected and as primary when Approve is selected', async () => {
+    const dialog = await openDialog(fakeWith([makeApprovalTask()]));
+    const submit = within(dialog).getByRole('button', { name: 'Submit decision' });
+    expect(submit).toHaveClass('btn-primary');
+    expect(submit).not.toHaveClass('btn-danger');
+    fireEvent.click(within(dialog).getByLabelText('Reject'));
+    expect(submit).toHaveClass('btn-danger');
+    expect(submit).not.toHaveClass('btn-primary');
+    fireEvent.click(within(dialog).getByLabelText('Approve'));
+    expect(submit).toHaveClass('btn-primary');
+  });
+
   it('tells a second resolver the task was already handled, not a generic error', async () => {
     const client = fakeWith([makeApprovalTask()], () => {
       throw new ApiError('Approval task has already been resolved.', 409, 'already-resolved');
@@ -235,6 +247,36 @@ describe('ApprovalInboxPage resolved view', () => {
     expect(screen.getByRole('tab', { name: 'Resolved' })).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(screen.getByRole('tab', { name: 'Pending' }));
     expect(await screen.findByRole('button', { name: 'Review approval: Manager sign-off' })).toBeInTheDocument();
+  });
+});
+
+/** Shows the router's current search string so a test can read the URL. */
+function SearchProbe() {
+  return <output data-testid="search">{useLocation().search}</output>;
+}
+
+describe('ApprovalInboxPage view URL', () => {
+  /** Renders the inbox at an entry URL with the location probe beside it. */
+  function renderWithProbe(entry: string) {
+    return render(
+      <AuthContextTestHarness session={SESSION} permissions={['approvals.resolve']}>
+        <ClientProvider clients={{ approvalClient: fakeWith([makeApprovalTask()]) }}>
+          <MemoryRouter initialEntries={[entry]}>
+            <ApprovalInboxPage />
+            <SearchProbe />
+          </MemoryRouter>
+        </ClientProvider>
+      </AuthContextTestHarness>,
+    );
+  }
+
+  it('choosing Pending clears every query parameter and choosing Resolved sets only ?view=resolved', async () => {
+    renderWithProbe('/approvals?view=resolved&other=1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Pending' }));
+    expect(screen.getByTestId('search')).toHaveTextContent('');
+    expect(screen.getByTestId('search').textContent).toBe('');
+    fireEvent.click(screen.getByRole('tab', { name: 'Resolved' }));
+    expect(screen.getByTestId('search').textContent).toBe('?view=resolved');
   });
 });
 

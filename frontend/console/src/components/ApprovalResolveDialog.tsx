@@ -6,6 +6,8 @@
  * returned them; this component never looks inside them, so it can never render an asset's value.
  * Submit controls lock for the rest of the task's resolution once a decision was sent, which together
  * with the per-tab idempotency key stops a double-click firing a second resolve.
+ *
+ * Updated 2026-11-08 (build-console-design-system review): Submit is btn-danger when Reject is selected, btn-primary otherwise; Close is btn-ghost.
  */
 import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -194,14 +196,14 @@ export function ApprovalResolveDialog({ task, outcome, onResolve, onClose }: App
         <div className="flex justify-end gap-2">
           <button
             type="button"
-            className="rounded-sm px-3 py-1.5 text-sm text-ink-soft hover:bg-surface-2"
+            className="btn-ghost"
             onClick={onClose}
           >
             Close
           </button>
           <button
             type="button"
-            className="rounded-sm bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink disabled:opacity-50"
+            className={decision === 'rejected' ? 'btn-danger' : 'btn-primary'}
             disabled={!canSubmit}
             onClick={() => onResolve(task.taskId, decision, comment.trim() || undefined)}
           >

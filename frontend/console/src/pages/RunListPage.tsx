@@ -9,6 +9,7 @@
  * "All projects" choice; a Project's own Runs tab passes its project, which fixes the list to it.
  *
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar and the shared Button.
+ * Updated 2026-11-08 (build-console-design-system review): Clear filters is a ghost small button.
  */
 import { useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -170,7 +171,7 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
           {anyFilter ? (
             <>
               No runs match these filters.{' '}
-              <button type="button" onClick={clearFilters} className="text-accent underline">
+              <button type="button" onClick={clearFilters} className="btn-ghost btn-sm text-accent">
                 Clear filters
               </button>
             </>

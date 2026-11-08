@@ -8,6 +8,7 @@
  * person may decide is the server's call, the page never guesses it.
  *
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar and the shared Tabs (still `?view=`).
+ * Updated 2026-11-08 (build-console-design-system review): Tabs are controlled so the URL matches the old behaviour: Pending clears all params, Resolved sets only ?view=resolved.
  */
 import { useSearchParams } from 'react-router-dom';
 import { Button, PageHeader, Tabs, Toolbar } from '../components/ui';
@@ -36,14 +37,14 @@ function listErrorText(error: ApiError): string {
  * @returns The page element with explicit loading, empty, error and permission-denied states.
  * @remarks
  * Steps:
- * 1. Read the active view from `?view=`; anything other than "resolved" means pending. The shared `Tabs` holds that
- *    parameter (replacing history entries so Back leaves the inbox).
+ * 1. Read the active view from `?view=`; anything other than "resolved" means pending. The shared `Tabs` is controlled by it, and
+ *    choosing Pending clears every parameter while Resolved sets only `?view=resolved` (replacing history entries).
  * 2. Load only the active view's list (pending on mount, resolved when its tab is opened).
  * 3. After a decision is recorded or found already recorded, reload the pending list.
  */
 export function ApprovalInboxPage() {
   const { session } = useAuth();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const view: InboxView = params.get('view') === 'resolved' ? 'resolved' : 'pending';
 
   // The Gateway scopes the pending list to the caller; the id is only the spec's call shape.
@@ -52,6 +53,11 @@ export function ApprovalInboxPage() {
   const { resolve, outcomes } = useResolveApproval(pending.setTasks);
 
   const active = view === 'pending' ? pending : resolved;
+
+  /** Switches view by rewriting `?view=`, replacing the history entry so Back leaves the inbox. */
+  function selectView(next: InboxView) {
+    setParams(next === 'pending' ? {} : { view: next }, { replace: true });
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -67,7 +73,8 @@ export function ApprovalInboxPage() {
 
       <Tabs
         label="Approval views"
-        urlParam="view"
+        value={view}
+        onChange={(id) => selectView(id as InboxView)}
         tabs={[
           { id: 'pending', label: 'Pending' },
           { id: 'resolved', label: 'Resolved' },

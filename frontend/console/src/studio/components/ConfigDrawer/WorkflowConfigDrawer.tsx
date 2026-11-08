@@ -10,6 +10,7 @@
 // Extended (Studio feature pass): Export downloads that same JSON, and Import accepts pasted text or a
 // .json file. Imported text is untrusted: it goes through parseGraphImport (size/shape/known-node-type
 // validation, JSON.parse only) and is only handed to the page, which applies it as a single undoable step.
+// Updated 2026-11-08 (build-console-design-system review): close uses the shared ghost icon button.
 
 import { useRef, useState } from 'react';
 import { IconCheck, IconCopy, IconX } from '../../../components/icons';
@@ -122,7 +123,7 @@ export function WorkflowConfigDrawer({ graph, onClose, knownNodeTypeIds, onImpor
               Import
             </button>
           )}
-          <button type="button" onClick={onClose} aria-label="Close configuration panel" className="rounded-sm p-1 text-ink-muted hover:bg-surface hover:text-ink">
+          <button type="button" onClick={onClose} aria-label="Close configuration panel" className="btn-ghost btn-icon btn-sm">
             <IconX size={14} />
           </button>
         </div>

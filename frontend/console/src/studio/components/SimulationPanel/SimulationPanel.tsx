@@ -3,6 +3,7 @@
 // Do-not boundary ("never a real connector, never a real credential") must be legible to the
 // person running it, not just true in the code: nobody should be able to mistake this trace for a
 // real run's timeline.
+// Updated 2026-11-08 (build-console-design-system review): Run uses the shared small button.
 
 import type { SimulationResult } from '../../domain/simulation/IGraphSimulator';
 
@@ -25,7 +26,7 @@ export function SimulationPanel({ result, onRun }: SimulationPanelProps) {
     <div className="flex flex-col gap-3 p-3" data-testid="simulation-panel">
       <div className="flex items-center justify-between">
         <h2 className="text-xs uppercase tracking-wide text-ink-soft font-semibold">Simulation (dry run)</h2>
-        <button type="button" onClick={onRun} className="text-sm px-3 py-1 rounded-md border border-accent text-accent bg-surface">
+        <button type="button" onClick={onRun} className="btn-secondary btn-sm">
           Run simulation
         </button>
       </div>

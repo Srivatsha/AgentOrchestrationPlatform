@@ -3,6 +3,8 @@
  * Stands in for a real IdP login screen against this environment's dev-only token issuer (see
  * `AuthContext.tsx`'s own header). Clearly labelled as dev-only in the UI itself, not just in a
  * code comment -- an operator should never mistake this for a production sign-in flow.
+ *
+ * Updated 2026-11-08 (build-console-design-system review): sign-in uses the shared primary button.
  */
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -94,7 +96,7 @@ export function LoginPage() {
         <button
           type="submit"
           disabled={isSubmitting}
-          className="w-full rounded-sm bg-accent px-3 py-2 text-sm font-medium text-accent-ink disabled:opacity-50"
+          className="btn-primary w-full"
         >
           {isSubmitting ? 'Signing in…' : 'Sign in'}
         </button>

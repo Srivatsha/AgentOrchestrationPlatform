@@ -4,6 +4,8 @@
  * documentation link: build-time `VITE_*` variables, never literals in a component. Each has a
  * neutral fallback so an unconfigured build still renders honestly (the Vite mode as environment,
  * "unversioned" as version, no docs link) instead of claiming something it does not know.
+ *
+ * Updated 2026-11-08 (build-console-design-system review): pick has a doc comment.
  */
 
 /** What the chrome shows about this running build. */
@@ -42,6 +44,7 @@ export interface AppInfoEnv {
  * 3. Version falls back to "unversioned"; build and docs URL fall back to null.
  */
 export function readAppInfo(env: AppInfoEnv = import.meta.env): AppInfo {
+  /** Trims a build variable; returns null when it is missing or blank. */
   const pick = (v: string | undefined) => (v && v.trim() !== '' ? v.trim() : null);
   const mode = pick(env.MODE);
   const environment = pick(env.VITE_ENVIRONMENT_NAME) ?? (mode ? mode.charAt(0).toUpperCase() + mode.slice(1) : 'Local');
