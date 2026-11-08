@@ -8,22 +8,21 @@
 // own Worker host on a timer, never by an external caller - the identical shape
 // SlaMonitorSweepService.RunSweepAsync already established) with no per-request ambient tenant at
 // all. It must find every stale InProgress item across every tenant, by design, to requeue it
-// platform-wide. The one query here that touches the ambient-tenant-filtered WorkQueueRecord (via a
-// correlated scalar subquery resolving MaxRetries - see EfQueueConsumer.cs's own header for why this
-// is a subquery, not a navigation-property reference: the navigation shape empirically failed to
-// translate inside ExecuteUpdateAsync's SetProperty) therefore calls IgnoreQueryFilters()
-// explicitly - without it, evaluating that subquery against `_db.WorkQueues` would invoke
-// ITenantContextAccessor.Current, which throws TenantContextNotSetException for a host that never
-// resolves an ambient tenant (see AgentPlatform.MultiTenancy.Infrastructure.Middleware.
+// platform-wide. The query here calls IgnoreQueryFilters() explicitly - without it, the global
+// tenant filter would invoke ITenantContextAccessor.Current, which throws
+// TenantContextNotSetException for a host that never resolves an ambient tenant (see
+// AgentPlatform.MultiTenancy.Infrastructure.Middleware.
 // TenantContextAccessor.cs's own header). This is never a second, hand-rolled tenant-filtering
 // mechanism duplicating what the library already does elsewhere - it is this component's one
 // deliberate, marker-commented exception to it, the same convention
 // build-multitenancy-library's own IgnoreQueryFiltersConventionTests enforces repository-wide.
 //
-// REQUEUED EXACTLY LIKE AN EXPLICIT FailAsync, per component-technical-specification.md §16's own
-// remarks: the same single atomic ExecuteUpdateAsync shape as EfQueueConsumer.FailAsync -
-// incrementing RetryCount and deciding New-vs-Failed against the owning queue's MaxRetries inside
-// one statement - applied here to every stale row at once instead of one row keyed by ItemId.
+// ABANDONED, NOT REQUEUED (changed 2026-11, build-queue-operations, owner decision 2026-11-07): a
+// stale claim now lands in the real, persisted Abandoned status (StatusId 5) so a crashed worker is
+// distinguishable from a genuine failure. One atomic ExecuteUpdateAsync over every stale row; the
+// owning queue's MaxRetries is no longer consulted, so the old correlated subquery (and its
+// per-column IgnoreQueryFilters markers) is gone. The dead worker's claim is kept, and Abandoned
+// items are never auto-retried: an operator re-queues them manually.
 
 namespace AgentPlatform.QueuesService.Infrastructure.Persistence;
 
@@ -35,9 +34,8 @@ using AgentPlatform.QueuesService.Domain.Enums;
 /// <summary>The concrete <see cref="IQueueMaintenanceService"/>.</summary>
 public sealed class EfQueueMaintenanceService : IQueueMaintenanceService
 {
-    private static readonly byte NewStatusId = QueueItemStatus.New.ToStatusId();
     private static readonly byte InProgressStatusId = QueueItemStatus.InProgress.ToStatusId();
-    private static readonly byte FailedStatusId = QueueItemStatus.Failed.ToStatusId();
+    private static readonly byte AbandonedStatusId = QueueItemStatus.Abandoned.ToStatusId();
 
     private readonly QueuesDbContext _db;
     private readonly TimeProvider _timeProvider;
@@ -57,14 +55,17 @@ public sealed class EfQueueMaintenanceService : IQueueMaintenanceService
     /// 1. Read the current time from the injected TimeProvider (never UtcNow directly).
     /// 2. Compute the stale cutoff: now - staleThreshold.
     /// 3. In ONE atomic ExecuteUpdateAsync call (system-wide, IgnoreQueryFilters - see this file's
-    ///    header), requeue every InProgress item whose StartedAt is older than the cutoff - exactly
-    ///    like FailAsync's own RetryCount-vs-MaxRetries decision, applied in bulk.
+    ///    header), mark every InProgress item whose StartedAt is older than the cutoff Abandoned:
+    ///    RetryCount + 1, EndedAt = now, ExceptionMessage = the abandoned reason. ProcessedByConsumerId
+    ///    and StartedAt are kept, so a late Complete/Fail from the dead worker still fails the
+    ///    InProgress/claim predicate and is refused. The item is NOT retried automatically: it waits
+    ///    for a manual re-queue (IWorkQueueManagementService.RequeueItemAsync), which resets retries.
     /// </remarks>
     public async Task RequeueAbandonedItemsAsync(TimeSpan staleThreshold)
     {
         var now = _timeProvider.GetUtcNow().UtcDateTime;
         var cutoff = now - staleThreshold;
-        const string abandonedReason = "Abandoned: claim exceeded the configured stale threshold and was requeued by the maintenance sweep.";
+        const string abandonedReason = "Abandoned: the consumer's claim went stale (no completion within the configured threshold); waiting for a manual re-queue.";
 
         // TENANT-ISOLATION-OVERRIDE: system-level sweep across every tenant - see this file's header.
         await _db.QueueItems
@@ -72,15 +73,9 @@ public sealed class EfQueueMaintenanceService : IQueueMaintenanceService
             .IgnoreQueryFilters()
             .Where(i => i.StatusId == InProgressStatusId && i.StartedAt != null && i.StartedAt < cutoff)
             .ExecuteUpdateAsync(setters => setters
+                .SetProperty(i => i.StatusId, AbandonedStatusId)
                 .SetProperty(i => i.RetryCount, i => i.RetryCount + 1)
-                // TENANT-ISOLATION-OVERRIDE: reads the item's own queue's MaxRetries in the same cross-tenant sweep; see this file's header.
-                .SetProperty(i => i.StatusId, i => (i.RetryCount + 1 < _db.WorkQueues.IgnoreQueryFilters().Where(q => q.QueueId == i.QueueId).Select(q => q.MaxRetries).First()) ? NewStatusId : FailedStatusId)
-                // TENANT-ISOLATION-OVERRIDE: reads the item's own queue's MaxRetries in the same cross-tenant sweep; see this file's header.
-                .SetProperty(i => i.ProcessedByConsumerId, i => (i.RetryCount + 1 < _db.WorkQueues.IgnoreQueryFilters().Where(q => q.QueueId == i.QueueId).Select(q => q.MaxRetries).First()) ? (Guid?)null : i.ProcessedByConsumerId)
-                // TENANT-ISOLATION-OVERRIDE: reads the item's own queue's MaxRetries in the same cross-tenant sweep; see this file's header.
-                .SetProperty(i => i.StartedAt, i => (i.RetryCount + 1 < _db.WorkQueues.IgnoreQueryFilters().Where(q => q.QueueId == i.QueueId).Select(q => q.MaxRetries).First()) ? (DateTime?)null : i.StartedAt)
-                // TENANT-ISOLATION-OVERRIDE: reads the item's own queue's MaxRetries in the same cross-tenant sweep; see this file's header.
-                .SetProperty(i => i.EndedAt, i => (i.RetryCount + 1 < _db.WorkQueues.IgnoreQueryFilters().Where(q => q.QueueId == i.QueueId).Select(q => q.MaxRetries).First()) ? (DateTime?)null : now)
+                .SetProperty(i => i.EndedAt, now)
                 .SetProperty(i => i.ExceptionMessage, abandonedReason))
             .ConfigureAwait(false);
     }

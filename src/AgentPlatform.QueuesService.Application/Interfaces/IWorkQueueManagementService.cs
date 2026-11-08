@@ -8,6 +8,7 @@
 namespace AgentPlatform.QueuesService.Application.Interfaces;
 
 using AgentPlatform.QueuesService.Application.Models;
+using AgentPlatform.QueuesService.Domain.Enums;
 
 /// <summary>Queue lifecycle management and listing - the Console's Queues module.</summary>
 public interface IWorkQueueManagementService
@@ -32,5 +33,35 @@ public interface IWorkQueueManagementService
     /// <summary>Lists items in one queue, newest first. Read-only; the queue must belong to the
     /// ambient tenant or this throws QueueNotFoundException, collapsing "wrong tenant" and
     /// "does not exist" into the same outcome.</summary>
-    Task<IReadOnlyList<QueueItemSummary>> ListItemsAsync(Guid queueId, int page, int pageSize);
+    /// <param name="queueId">The queue to list.</param>
+    /// <param name="page">Zero-based page index.</param>
+    /// <param name="pageSize">Items per page.</param>
+    /// <param name="status">Optional status filter (additive, queue operations); null lists every status.</param>
+    Task<IReadOnlyList<QueueItemSummary>> ListItemsAsync(Guid queueId, int page, int pageSize, QueueItemStatus? status = null);
+
+    /// <summary>Same query as <see cref="ListItemsAsync"/> but also returns the total number of items
+    /// matching the filter, so the Console can page. Read-only; same not-found collapse.</summary>
+    /// <param name="queueId">The queue to list.</param>
+    /// <param name="page">Zero-based page index.</param>
+    /// <param name="pageSize">Items per page.</param>
+    /// <param name="status">Optional status filter; null lists every status.</param>
+    Task<QueueItemPage> ListItemsPageAsync(Guid queueId, int page, int pageSize, QueueItemStatus? status = null);
+
+    /// <summary>Manually re-queues one Failed or Abandoned item (component-technical-specification.md
+    /// section 16, queue operations).</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Reject the caller unless they hold queues.manage, before any item lookup (403).
+    /// 2. Run ONE conditional UPDATE keyed on ItemId, StatusId in (Failed, Abandoned) and the item's
+    ///    queue resolving through the tenant-filtered WorkQueues: StatusId = New, RetryCount = 0,
+    ///    ProcessedByConsumerId/StartedAt/EndedAt cleared, ExceptionMessage kept until the next attempt
+    ///    replaces it. A concurrent claim only sees New rows and a second re-queue sees New, so
+    ///    neither can race it.
+    /// 3. Zero rows: a read-only diagnostic throws QueueItemNotFoundException for an unknown or
+    ///    foreign item (indistinguishable) or QueueItemNotRequeueableException (409) for an item
+    ///    in another state.
+    /// </remarks>
+    /// <param name="itemId">The item to re-queue.</param>
+    /// <param name="queueId">Optional: when given, the item must also belong to this queue or it is reported as not found.</param>
+    Task RequeueItemAsync(Guid itemId, Guid? queueId = null);
 }

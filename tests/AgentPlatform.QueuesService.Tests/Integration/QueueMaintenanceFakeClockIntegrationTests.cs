@@ -1,6 +1,9 @@
 // File: QueueMaintenanceFakeClockIntegrationTests.cs
 // Real-database proof of this chunk's Definition of Done: "IQueueMaintenanceService tested with a
-// fake clock; an item artificially aged past the threshold is requeued, one aged less is not."
+// fake clock; an item artificially aged past the threshold is swept, one aged less is not."
+// Changed 2026-11 (build-queue-operations): the sweep now writes Abandoned (StatusId 5) for every
+// stale InProgress item instead of New/Failed, keeping the dead worker's claim; see
+// QueueOperationsIntegrationTests for the late-completion refusal.
 // Mirrors build-approvals-hitl's SlaMonitorSweepServiceTests fake-clock discipline exactly - zero
 // wall-clock waiting, using AgentPlatform.QueuesService.Tests.Fakes.ManualTimeProvider. Also proves
 // EfQueueMaintenanceService's own TENANT-ISOLATION-OVERRIDE is real: it is built over a
@@ -19,7 +22,7 @@ using Xunit;
 public sealed class QueueMaintenanceFakeClockIntegrationTests
 {
     [Fact]
-    public async Task RequeueAbandonedItemsAsync_ItemAgedPastThreshold_IsRequeuedToNew_ItemAgedLessIsNot()
+    public async Task RequeueAbandonedItemsAsync_ItemAgedPastThreshold_IsAbandoned_ItemAgedLessIsNot()
     {
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
@@ -44,9 +47,9 @@ public sealed class QueueMaintenanceFakeClockIntegrationTests
         await maintenance.RequeueAbandonedItemsAsync(staleThreshold);
 
         var (staleStatusId, staleRetryCount, staleProcessedBy) = await TestSupport.ReadItemStateAsync(connection, staleItemId);
-        Assert.Equal((byte)1, staleStatusId); // New - requeued
+        Assert.Equal((byte)5, staleStatusId); // Abandoned
         Assert.Equal(1, staleRetryCount);
-        Assert.Null(staleProcessedBy);
+        Assert.NotNull(staleProcessedBy); // the dead worker's claim is kept
 
         var (freshStatusId, freshRetryCount, freshProcessedBy) = await TestSupport.ReadItemStateAsync(connection, freshItemId);
         Assert.Equal((byte)2, freshStatusId); // still InProgress - untouched
@@ -55,7 +58,7 @@ public sealed class QueueMaintenanceFakeClockIntegrationTests
     }
 
     [Fact]
-    public async Task RequeueAbandonedItemsAsync_StaleItemAtMaxRetries_MovesToFailed_NotRequeued()
+    public async Task RequeueAbandonedItemsAsync_StaleItemAtMaxRetries_IsStillAbandoned_NotFailed()
     {
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
@@ -66,8 +69,8 @@ public sealed class QueueMaintenanceFakeClockIntegrationTests
         var now = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
         var staleThreshold = TimeSpan.FromMinutes(30);
 
-        // MaxRetries = 1 and already at RetryCount = 0: this one requeue attempt pushes RetryCount
-        // to 1, which is NOT < 1, so it must move straight to Failed rather than New.
+        // MaxRetries no longer matters to the sweep: a stale claim is Abandoned even when retries are
+        // exhausted (a crashed worker is not a genuine Failed), and RetryCount still goes up by one.
         var staleItemId = await TestSupport.SeedInProgressQueueItemAsync(connection, queueId, Guid.NewGuid(), now.UtcDateTime.AddMinutes(-45), retryCount: 0);
 
         var clock = new ManualTimeProvider(now);
@@ -77,7 +80,7 @@ public sealed class QueueMaintenanceFakeClockIntegrationTests
         await maintenance.RequeueAbandonedItemsAsync(staleThreshold);
 
         var (statusId, retryCount, _) = await TestSupport.ReadItemStateAsync(connection, staleItemId);
-        Assert.Equal((byte)4, statusId); // Failed - terminal, retries exhausted
+        Assert.Equal((byte)5, statusId); // Abandoned, not Failed
         Assert.Equal(1, retryCount);
     }
 }

@@ -14,6 +14,7 @@ namespace AgentPlatform.QueuesService.Application.Models;
 /// <param name="InProgressCount">How many items are currently claimed and being processed.</param>
 /// <param name="SuccessfulCount">How many items have completed successfully.</param>
 /// <param name="FailedCount">How many items have exhausted their retries.</param>
+/// <param name="AbandonedCount">How many items the stale-claim sweep abandoned; they wait for a manual re-queue (defaults to 0 for older callers).</param>
 public sealed record WorkQueueSummary(
     Guid QueueId,
     string Name,
@@ -23,4 +24,5 @@ public sealed record WorkQueueSummary(
     int NewCount,
     int InProgressCount,
     int SuccessfulCount,
-    int FailedCount);
+    int FailedCount,
+    int AbandonedCount = 0);

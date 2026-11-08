@@ -33,6 +33,7 @@ public sealed class ServiceGatedWritePermissionTests : IClassFixture<AuthAndHeal
         "DELETE api/v1/projects/{}/members/{}",
         "POST api/v1/queues",
         "POST api/v1/queues/{}/items",
+        "POST api/v1/queues/{}/items/{}/requeue",
         "PUT api/v1/assets",
         "DELETE api/v1/assets/{}",
         "POST api/v1/personas/assign",
@@ -149,6 +150,26 @@ public sealed class ServiceGatedWritePermissionTests : IClassFixture<AuthAndHeal
         var added = await admin.PostAsJsonAsync($"/api/v1/queues/{queueId}/items", item);
         Assert.True(added.IsSuccessStatusCode, $"add item returned {added.StatusCode}");
         Assert.Equal(1, await PersonaTenant.ScalarAsync(items, ("@Q", queueId)));
+
+        // Re-queue: needs queues.manage, 403 before any lookup, 404 for unknown, 204 for Failed, 409 once New.
+        var itemId = await PersonaTenant.ScalarGuidAsync("SELECT ItemId FROM queues.QueueItems WHERE QueueId = @Q", ("@Q", queueId));
+        await PersonaTenant.ScalarAsync("UPDATE queues.QueueItems SET StatusId = 4, RetryCount = 3, EndedAt = SYSUTCDATETIME(), ExceptionMessage = 'boom' WHERE ItemId = @I; SELECT @@ROWCOUNT;", ("@I", itemId));
+        var requeueRoute = $"/api/v1/queues/{queueId}/items/{itemId}/requeue";
+        foreach (var persona in Refused)
+        {
+            using var client = await _tenant.ClientAsync(_factory, persona);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync(requeueRoute, null)).StatusCode);
+        }
+
+        Assert.Equal(4, await PersonaTenant.ScalarAsync("SELECT StatusId FROM queues.QueueItems WHERE ItemId = @I", ("@I", itemId)));
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsync($"/api/v1/queues/{queueId}/items/{Guid.NewGuid()}/requeue", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync(requeueRoute, null)).StatusCode);
+        Assert.Equal(1, await PersonaTenant.ScalarAsync("SELECT StatusId FROM queues.QueueItems WHERE ItemId = @I", ("@I", itemId)));
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsync(requeueRoute, null)).StatusCode);
+
+        var page = await admin.GetFromJsonAsync<System.Text.Json.JsonElement>($"/api/v1/queues/{queueId}/items?status=New");
+        Assert.Equal(1, page.GetProperty("totalCount").GetInt32());
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync($"/api/v1/queues/{queueId}/items?status=Bogus")).StatusCode);
     }
 
     /// <summary>Assets: upsert and delete need assets.manage; a Viewer and a persona-less member are refused and the asset is untouched.</summary>
