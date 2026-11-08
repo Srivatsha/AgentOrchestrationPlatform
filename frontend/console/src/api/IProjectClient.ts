@@ -28,14 +28,14 @@ export interface IProjectClient {
   /** Lists every active project visible to the ambient tenant. */
   listProjects(): Promise<ProjectSummary[]>;
 
-  /** Creates a project. Server-side requires `projects.manage`; a 403 surfaces as `ApiError`. */
+  /** Creates a project. Server-side requires the project-management permission; a 403 surfaces as `ApiError`. */
   createProject(name: string, description: string | null): Promise<{ projectId: string }>;
 
   /** Archives a project (soft, idempotent). */
   archiveProject(projectId: string): Promise<void>;
 
   /** Added 2026-11-01 (Edit Project UX gap): renames a project and/or replaces its description.
-   * Server-side requires `projects.manage`; a 403 surfaces as `ApiError`, and a name collision
+   * Server-side requires the project-management permission; a 403 surfaces as `ApiError`, and a name collision
    * within the tenant surfaces as a 409 `ApiError`. */
   updateProject(projectId: string, name: string, description: string | null): Promise<void>;
 

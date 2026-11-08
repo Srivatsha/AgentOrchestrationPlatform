@@ -14,6 +14,7 @@ logs/
 .env
 .env.*
 !.env.example
+!frontend/console/.env.development
 
 # Machine-local runtime state for scripts/dev-services-up.ps1/.sh - window
 # PIDs and the Console dev server's last chosen port, never meaningful on a

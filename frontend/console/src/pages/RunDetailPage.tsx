@@ -29,7 +29,7 @@ import { useRunDetail } from '../hooks/useRunDetail';
 import { useRunTimeline } from '../hooks/useRunTimeline';
 import { useWaitingApproval } from '../hooks/useWaitingApproval';
 import { useCanUseApprovals } from '../auth/approvalAccess';
-import { PERMISSIONS, useHasPermission } from '../auth/permissions';
+import { useCanDo } from '../auth/permissionMatrix';
 import {
   RUN_ENVIRONMENT,
   canCancelRun,
@@ -70,8 +70,8 @@ export function RunDetailPage() {
   const { runControlClient } = useClients();
   const { run, isLoading, error, refresh: refreshSummary } = useRunDetail(runId);
   const { timeline, error: timelineError, warning, paused, refresh: refreshTimeline } = useRunTimeline(runId);
-  const canCancel = useHasPermission(PERMISSIONS.runsCancel);
-  const canStart = useHasPermission(PERMISSIONS.runsStart);
+  const canCancel = useCanDo('run.cancel');
+  const canStart = useCanDo('run.rerun');
   const canUseApprovals = useCanUseApprovals();
   const waitingTask = useWaitingApproval(timeline?.approval?.approvalTaskId);
   const [dialog, setDialog] = useState<'cancel' | 'rerun' | null>(null);

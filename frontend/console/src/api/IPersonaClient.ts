@@ -20,7 +20,7 @@ export interface IPersonaClient {
   /** Lists the personas currently assigned to one user in the ambient tenant. */
   listAssigned(userId: string): Promise<Persona[]>;
 
-  /** Grants a persona to a user. Server-side requires `personas.manage`. */
+  /** Grants a persona to a user. Server-side requires the persona-management permission. */
   assign(userId: string, personaRoleId: string): Promise<void>;
 
   /** Revokes a user's persona grant. Rejected server-side if this would leave the tenant with zero Admins. */

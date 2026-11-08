@@ -7,18 +7,32 @@
  * the last-Admin guard's 409 both surface as real, visible error states, never a silent no-op.
  *
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar and the shared Button; the revoke submit is the danger button.
+ *
+ * Updated 2026-11-08 (build-console-permission-gating): Assign and Revoke each show only when the permission matrix allows `persona.assign` / `persona.revoke`; with neither, a read-only note shows.
  */
 import { useState } from 'react';
 import { usePersonas } from '../hooks/usePersonas';
 import { useClients } from '../clients/ClientProvider';
-import { Button, PageHeader, Toolbar } from '../components/ui';
+import { Button, PageHeader, ReadOnlyNote, Toolbar } from '../components/ui';
 import { Dialog } from '../components/Dialog';
 import { IconLock, IconPersonas } from '../components/icons';
 import { ApiError } from '../api/errors';
+import { useCanDo, useIsReadOnly } from '../auth/permissionMatrix';
 
+/**
+ * The Personas page: every persona and what it grants, plus Assign and Revoke for those allowed.
+ * @remarks
+ * Steps:
+ * 1. Load the personas and read the two action permissions from the matrix.
+ * 2. Show the toolbar buttons the user is allowed; with none allowed, show a read-only note.
+ * 3. A dialog (assign or revoke mode) submits through `handleSubmit`; the server re-checks.
+ */
 export function PersonasPage() {
   const { personas, isLoading, error, refresh } = usePersonas();
   const { personaClient } = useClients();
+  const canAssign = useCanDo('persona.assign');
+  const canRevoke = useCanDo('persona.revoke');
+  const readOnly = useIsReadOnly(['persona.assign', 'persona.revoke']);
   const [showAssign, setShowAssign] = useState(false);
   const [mode, setMode] = useState<'assign' | 'revoke'>('assign');
   const [userId, setUserId] = useState('');
@@ -27,6 +41,10 @@ export function PersonasPage() {
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  /**
+   * Opens the dialog in assign or revoke mode with cleared messages.
+   * @param nextMode Which action the dialog performs.
+   */
   function openDialog(nextMode: 'assign' | 'revoke') {
     setMode(nextMode);
     setFormError(null);
@@ -34,6 +52,15 @@ export function PersonasPage() {
     setShowAssign(true);
   }
 
+  /**
+   * Submits the dialog.
+   * @remarks
+   * Steps:
+   * 1. Clear messages and mark submitting.
+   * 2. Assign or revoke for the typed user and chosen persona, per the mode.
+   * 3. On success show a status and refresh; a 409 explains the last-Admin guard, other errors show their message.
+   * 4. Always clear the submitting flag.
+   */
   async function handleSubmit() {
     setFormError(null);
     setFormSuccess(null);
@@ -65,14 +92,20 @@ export function PersonasPage() {
         subtitle="Role-based access. Every grant/revoke is re-checked server-side."
         className="mb-0"
         actions={
-          <Toolbar label="Persona actions">
-            <Button variant="primary" onClick={() => openDialog('assign')}>
-              Assign persona
-            </Button>
-            <Button onClick={() => openDialog('revoke')}>Revoke persona</Button>
-          </Toolbar>
+          canAssign || canRevoke ? (
+            <Toolbar label="Persona actions">
+              {canAssign && (
+                <Button variant="primary" onClick={() => openDialog('assign')}>
+                  Assign persona
+                </Button>
+              )}
+              {canRevoke && <Button onClick={() => openDialog('revoke')}>Revoke persona</Button>}
+            </Toolbar>
+          ) : undefined
         }
       />
+
+      {readOnly && <ReadOnlyNote>You can view personas, but your personas do not allow assigning or revoking them.</ReadOnlyNote>}
 
       <div className="rounded-md border border-warning bg-warning-tint px-3 py-2 text-xs text-warning" role="note">
         <IconLock size={12} className="mr-1 inline" />

@@ -166,8 +166,8 @@
     {
       "id": "build-agent-catalog-hardening",
       "tier": "10",
-      "status": "Not started",
-      "assignedAgent": null
+      "status": "In Progress",
+      "assignedAgent": "Iron Lad"
     },
     {
       "id": "build-run-status-sync",
@@ -1154,6 +1154,40 @@
       "status": "Completed",
       "startedAt": "2026-11-08T20:35:09.892Z",
       "completedAt": "2026-11-08T21:22:06.835Z"
+    },
+    {
+      "name": "Iceman",
+      "type": "architect",
+      "chunk": "build-console-permission-gating",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-08T21:50:37.386Z",
+      "completedAt": "2026-11-08T22:20:38.476Z"
+    },
+    {
+      "name": "Spectrum",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-console-permission-gating",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-08T21:51:47.764Z",
+      "completedAt": "2026-11-08T22:20:38.476Z"
+    },
+    {
+      "name": "Archangel",
+      "type": "architect",
+      "chunk": "build-agent-catalog-hardening",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-08T21:52:18.596Z"
+    },
+    {
+      "name": "Iron Lad",
+      "type": "middleware-api-agent",
+      "chunk": "build-agent-catalog-hardening",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-08T21:53:37.635Z"
     }
   ]
 }

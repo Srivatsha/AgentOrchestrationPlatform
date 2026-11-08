@@ -1725,7 +1725,7 @@
 <script type="application/json" id="dashboard-data">
 {
   "meta": {
-    "snapshotAt": "2026-11-08T21:49:44.532Z",
+    "snapshotAt": "2026-11-08T22:31:09.979Z",
     "rosterLastUpdated": "2026-11-08T21:22:07.001Z",
     "sources": [
       ".claude/build-status.md",
@@ -2544,6 +2544,38 @@
       "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-11-08T20:35:09.892Z"
+    },
+    {
+      "name": "Iceman",
+      "type": "architect",
+      "chunk": "build-console-permission-gating",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-08T21:50:37.386Z"
+    },
+    {
+      "name": "Spectrum",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-console-permission-gating",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-08T21:51:47.764Z"
+    },
+    {
+      "name": "Archangel",
+      "type": "architect",
+      "chunk": "build-agent-catalog-hardening",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-08T21:52:18.596Z"
+    },
+    {
+      "name": "Iron Lad",
+      "type": "middleware-api-agent",
+      "chunk": "build-agent-catalog-hardening",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-08T21:53:37.635Z"
     }
   ],
   "chunks": [
@@ -3833,10 +3865,10 @@
       "dependsOn": "`build-console-design-system`, `build-permission-enforcement`",
       "blocks": "`build-console-module-tests`",
       "precondition": null,
-      "preStart": "Not started",
-      "postCompletion": "Not started",
+      "preStart": "Approved",
+      "postCompletion": "Approved",
       "revisionCycles": 0,
-      "notes": "Added 2026-11-08 (owner decision): hide the remaining Console actions by permission (new queue, asset create, edit and delete, project create, edit and archive, persona assign and revoke) from one permission-matrix file; `VITE_*` dev defaults in `.env.development`, real values in CI; fix the stale Studio-cancel line in platform-status. Blocks build-console-module-tests.",
+      "notes": "Added 2026-11-08 (owner decision): hide the remaining Console actions by permission (new queue, asset create, edit and delete, project create, edit and archive, persona assign and revoke) from one permission-matrix file; `VITE_*` dev defaults in `.env.development`, real values in CI; fix the stale Studio-cancel line in platform-status. Blocks build-console-module-tests.<br/>Architect Iceman, pre-start (2026-11-08, master `7ec5bcd`): both dependencies show Post-Completion: Approved (`build-console-design-system`, `build-permission-enforcement`). Server codes confirmed in `src`: `queues.manage`, `assets.manage`, `projects.manage`, `personas.manage`, all already in `auth/permissions.ts`. No chunk is Pre-Start Approved without Post-Completion; parallel `build-agent-catalog-hardening` is backend only, no file overlap. Brief notes: (1) the platform-status \"Shared client\" line was already corrected in `7ec5bcd`, so that deliverable is a verify-only; (2) per Manager, status docs are not edited on the branch, blocks go in the report; (3) root `.gitignore` ignores `.env.*`, so committing `frontend/console/.env.development` needs a scoped negation; (4) CI is `.github/workflows/ci.yml` (frontend loop at the \"Install, lint, test, build each frontend package\" step). Branch `feat/console-permission-gating`, worktree `C:wtgating`, ports 72xx. Dispatched `ui-ux-ax-agent` Spectrum.<br/>Architect Iceman, post-completion (2026-11-08): **Approved**, branch `feat/console-permission-gating` (`c3d25fb`, `2df6a74`, not pushed or merged). Verified myself: Console suite 734/734 in three of four full runs (one run had one unidentified failure, consistent with the known load flakiness; Spectrum saw `TestRunDialog.test.tsx` flake the same way, passes alone); `npm run build` and `tsc -p tsconfig.app.json` clean. One-source grep over `src` and `e2e` for any permission code outside `auth/permissions.ts` and `auth/permissionMatrix.ts` is empty. All four mutation call sites (Queues, Assets, Projects, Personas pages) gate through `useCanDo`; shown and hidden tests present for every listed action (persona revoke, asset edit/delete, project edit/archive share one code with their siblings, so \"only this one allowed\" cannot be built). Read-only note via `ReadOnlyNote`. `.env.development` tracked through one `.gitignore` negation; CI env block in `.github/workflows/ci.yml` (frontend step): environment and docs URL from repo vars `CONSOLE_ENVIRONMENT_NAME`/`CONSOLE_DOCS_URL`, version from tag or short SHA, build from `run_number`. Scope: only `frontend/console`, `.gitignore`, `ci.yml`; no backend, no CLAUDE.md, no status docs. Doc headers and doc comments present. Follow-ups: create the two repo variables; replace the placeholder docs URL; status docs pasted at merge.",
       "assignedAgent": null,
       "deliverables": [
         "**Hide actions without permission**, using `useHasPermission` and the server's permission codes: - New queue; - asset create, edit and delete; - project create, edit and archive; - persona assign and revoke. Use the same pattern as queue Add item, Re-queue and the Studio chat panel. Where a page then shows no actions at all, show a read-only note.",
@@ -4082,11 +4114,11 @@
       "dependsOn": "`build-agent-catalog`",
       "blocks": "`build-agent-invoke`, `build-library-console`. Both must build on the hardened publish contract.",
       "precondition": null,
-      "preStart": "Not started",
-      "postCompletion": "Not started",
+      "preStart": "Approved",
+      "postCompletion": "In progress",
       "revisionCycles": 0,
-      "notes": "Added 2026-11-08 (owner: merge the catalog, fix gaps as follow-ups). E1 tool maker-checker (`tools.publish`, author of a writing or credentialed tool cannot self-publish), E2 publish with a row version or hash, frozen tool identity per version, IdentityAccess persona tests by role name, test database from an environment variable. Blocks build-agent-invoke and build-library-console.",
-      "assignedAgent": null,
+      "notes": "Added 2026-11-08 (owner: merge the catalog, fix gaps as follow-ups). E1 tool maker-checker (`tools.publish`, author of a writing or credentialed tool cannot self-publish), E2 publish with a row version or hash, frozen tool identity per version, IdentityAccess persona tests by role name, test database from an environment variable. Blocks build-agent-invoke and build-library-console.<br/>**Pre-Start: Approved with conditions, Architect Archangel, 2026-11-08, judged at master `7ec5bcd`** (branch `fix/agent-catalog-hardening`, worktree `C:\\wt\\harden`, database `AgentPlatformHarden` on `localhost\\SRI` created with the migrations tool, ports 71xx). Dependency `build-agent-catalog` is Post-Completion: Approved. Brief checked against spec §21 and this ledger's `build-agent-catalog` row (E1, E2, notes for `build-agent-invoke`): consistent, no drift. The brief's status-doc edits are replaced by blocks in the report (Manager rule). Parallel chunk `build-console-permission-gating` is Console only (`C:\\wt\\gating`, 72xx): no file, table or interface collision. Specialist: `middleware-api-agent` Iron Lad; mandatory reviewer `security-agent`. Conditions: (C1) new code `tools.publish`, seeded idempotently by role name for Admin, Project Owner and Approver, in the migration and wherever code seeds personas for new tenants; the tool publish route and the service both require it, and `tools.manage` alone no longer publishes. (C2) The author of a tool version that is not ReadOnly, or that has a credential scope, cannot publish it; ReadOnly with no credential may still self-publish. The check is repeated in the publish transaction under the existing UPDLOCK, with the same error shape as agent maker-checker. (C3) Agent publish is also refused when the publisher is the `AuthoredBy` of any pinned tool version that writes or has a credential scope, checked under the same lock. (C4) E2: a `rowversion` on `AgentVersions` and `ToolVersions`. GET version returns it as an `ETag` header and a body field, and both publish routes require `If-Match`: missing gives 428, malformed gives 400, mismatch gives 409 and changes nothing. It is compared inside the transaction after the server's own lock; the token can only add a refusal, never skip a check. §21 publish signatures carry the expected version. (C5) Frozen identity: the tool name and description the model sees are captured on `ToolVersions` at publish in the same transaction, existing Published rows are backfilled, Published rows must carry them, the immutability triggers cover them, and readers of a version return the captured values. (C6) `GET agents/versions/{id}` returning drafts stays as is; that belongs to `build-agent-invoke`. (C7) `PersonaSeedDataIntegrationTests` look up role IDs by name; IdentityAccess passes 30 of 30 on `AgentPlatformHarden`. (C8) One environment variable, `AGENTPLATFORM_TEST_DATABASE` (database name), used by every test project that hard-codes `AgentPlatformDev`, including tests outside `TestSupport` and test hosts that read service `appsettings`. It falls back to `AgentPlatformDev` only when unset. Afterwards no test `.cs` file outside the per-project default holds the literal. Runtime defaults in `src` are unchanged. The `CLAUDE.md` isolation recipe, the expected-failures line and the last-migration line are updated. (C9) Real-SQL tests (architect.md 6a): self-publish refused for a writing tool and for an agent pinning it, a different Approver succeeds at both, stale `If-Match` gives 409 on both routes with the draft left unpublished, and frozen name after a tool rename. (C10) Clean Architecture, documentation and NLog conventions; data-model spec `.md` and `.html` cover the new columns; §21 corrections written (tool maker-checker and `tools.publish`, publisher-authored-tool rule, publish concurrency token, captured tool identity, the implemented `GetAgentAsync`/`GetToolAsync`, and the drafts note for invoke). (C11) No `frontend/`, Runner, Harness or Queues changes, and no loosening of any catalog rule. The migration takes the next free number at finish (likely `0034`). Status docs are not edited on the branch. (C12) Use the overlay until C8 lands, then the variable only; check `sys.sysprocesses` shows nothing on `AgentPlatformDev`.",
+      "assignedAgent": "Iron Lad",
       "deliverables": [
         "**E1, tool maker-checker:** a new `tools.publish` permission, seeded for Admin, Project Owner and Approver. Tool publish requires it, not `tools.manage`. - The author of a tool version whose declared side effect is not ReadOnly, or that has a credential scope, cannot publish it. - The check is repeated inside the publish transaction under a lock, the same as for agent publish. - Agent publish is also refused when the publisher authored any pinned tool version that writes or has a credential scope.",
         "**E2, publish what was reviewed:** both publish routes take the version's row version, or a content hash, as an `If-Match` header (or body field). A mismatch returns 409 and changes nothing. The Gateway contract and §21 signatures are updated.",

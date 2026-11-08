@@ -132,22 +132,22 @@ describe('StudioToolbar', () => {
     expect(save.title).toMatch(/Resolve the conflict/);
   });
 
-  it('disables Save version without workflows.author and says why, and never calls the save handler', () => {
+  it('disables Save version without the author permission and says why, and never calls the save handler', () => {
     const onSaveVersion = vi.fn();
     render(<StudioToolbar {...props({ canAuthor: false, onSaveVersion })} />);
     const save = screen.getByTestId('publish-button') as HTMLButtonElement;
     expect(save.disabled).toBe(true);
-    expect(save.title).toContain('workflows.author');
+    expect(save.title).toContain('do not allow saving workflows (');
     fireEvent.click(save);
     expect(onSaveVersion).not.toHaveBeenCalled();
   });
 
-  it('disables Test run without runs.start and says why, and never calls the run handler', () => {
+  it('disables Test run without the run-start permission and says why, and never calls the run handler', () => {
     const onTestRun = vi.fn();
     render(<StudioToolbar {...props({ canStartRun: false, onTestRun })} />);
     const run = screen.getByTestId('test-run-button') as HTMLButtonElement;
     expect(run.disabled).toBe(true);
-    expect(run.title).toContain('runs.start');
+    expect(run.title).toContain('do not allow starting runs (');
     fireEvent.click(run);
     expect(onTestRun).not.toHaveBeenCalled();
   });

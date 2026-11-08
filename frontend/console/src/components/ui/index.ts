@@ -6,6 +6,7 @@
 export { Alert, type AlertTone } from './Alert';
 export { Button, buttonClass, type ButtonProps, type ButtonSize, type ButtonVariant } from './Button';
 export { EmptyState } from './EmptyState';
+export { ReadOnlyNote } from './ReadOnlyNote';
 export { PageHeader, type Crumb } from './PageHeader';
 export { Tabs, type TabDef, type TabsProps } from './Tabs';
 export { Toolbar, ToolbarGroup } from './Toolbar';

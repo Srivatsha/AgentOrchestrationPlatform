@@ -4,6 +4,7 @@
  * permission codes (loading, then ready; or failed, which fails closed), the display names, and that
  * the session is built from identity claims only (a token `role` claim is ignored).
  */
+import { PERMISSIONS } from './permissions';
 import { describe, expect, it } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
@@ -24,8 +25,8 @@ function fakeToken(claims: Record<string, unknown>): string {
 /** Shows the permission state and two answered codes, with a button that signs in. */
 function Probe() {
   const { session, permissions, names, signIn } = useAuth();
-  const canStart = useHasPermission('runs.start');
-  const canCancel = useHasPermission('runs.cancel');
+  const canStart = useHasPermission(PERMISSIONS.runsStart);
+  const canCancel = useHasPermission(PERMISSIONS.runsCancel);
   return (
     <div>
       <output data-testid="status">{permissions.status}</output>
@@ -55,7 +56,7 @@ describe('AuthProvider permissions', () => {
     mockServer.use(
       http.get('/api/v1/session/me', async () => {
         await gate;
-        return HttpResponse.json({ tenantName: 'Acme', userDisplayName: 'Jane', permissionCodes: ['runs.start'] });
+        return HttpResponse.json({ tenantName: 'Acme', userDisplayName: 'Jane', permissionCodes: [PERMISSIONS.runsStart] });
       }),
     );
     render(

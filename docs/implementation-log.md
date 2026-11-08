@@ -9,6 +9,16 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-08: Console permission gating
+`6421b0c` merges `feat/console-permission-gating`. Chunk `build-console-permission-gating`: Architect Iceman, built by Spectrum, approved first time.
+- **Permission matrix:** one file maps every Console action to its permission code, and every gate uses `useCanDo`.
+- **Hidden by permission:** New queue; asset create, edit and delete; project create, edit and archive; persona assign and revoke. A read-only note shows where nothing is allowed.
+- **Configuration:** `.env.development` carries the header and footer dev defaults. CI sets real values from repository variables, the tag or commit, and the run number.
+- **Tests:** Console 734 of 734 in 3 of 4 runs. The fourth had one failure, from the known flakiness under load.
+- **Follow-ups:**
+  - The owner creates the `CONSOLE_ENVIRONMENT_NAME` and `CONSOLE_DOCS_URL` repository variables and supplies the real docs URL.
+  - Actions that share one code cannot be tested one at a time.
+
 ## 2026-11-08: Console design system
 `84ac4e7` merges `feat/console-design-system`. Chunk `build-console-design-system`: Architect Sentry, built by Moon Girl, approved after 1 revision.
 - **One global look:** semantic tokens in `tokens.css`, shared button, toolbar and tab classes, and `src/components/ui` used by every page and the Studio toolbar.

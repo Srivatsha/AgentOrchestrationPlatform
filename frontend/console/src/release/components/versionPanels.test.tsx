@@ -6,6 +6,7 @@
  * a maker-checker refusal is shown verbatim (not hidden or retried), and promote/rollback need a
  * second click. The conflict banner and toolbar tests stayed in Studio (StudioToolbar.test.tsx).
  */
+import { PERMISSIONS } from '../../auth/permissions';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { IPromotionClient, PromotionResult } from '../../studio/api/promotionClient';
@@ -109,7 +110,7 @@ describe('VersionHistoryPanel', () => {
   it('restore needs confirmation, warns about unsaved edits, then hands the NEW version to the page', async () => {
     const client = fakeVersions(versions);
     const onRestored = vi.fn();
-    render(<AuthContextTestHarness session={null} permissions={['workflows.author']}><VersionHistoryPanel client={client} workflowId="wf" refreshKey={null} hasUnsavedChanges onRestored={onRestored} onPromote={() => {}} /></AuthContextTestHarness>);
+    render(<AuthContextTestHarness session={null} permissions={[PERMISSIONS.workflowsAuthor]}><VersionHistoryPanel client={client} workflowId="wf" refreshKey={null} hasUnsavedChanges onRestored={onRestored} onPromote={() => {}} /></AuthContextTestHarness>);
 
     fireEvent.click(within(await screen.findByTestId('version-row-1')).getByText('Restore'));
     expect(client.restoreVersion).not.toHaveBeenCalled();
@@ -129,15 +130,15 @@ describe('VersionHistoryPanel permissions', () => {
     render(<AuthContextTestHarness session={null} permissions={perms}><VersionHistoryPanel client={fakeVersions(versions)} workflowId="wf" refreshKey={null} hasUnsavedChanges={false} onRestored={() => {}} onPromote={() => {}} /></AuthContextTestHarness>);
   }
 
-  it('offers Restore only with workflows.author and Promote only with workflows.promote', async () => {
-    renderFor(['workflows.view']);
+  it('offers Restore only with the workflow-author permission and Promote only with the workflow-promote permission', async () => {
+    renderFor([PERMISSIONS.workflowsView]);
     const row = await screen.findByTestId('version-row-1');
     expect(within(row).queryByText('Restore')).toBeNull();
     expect(within(row).queryByText(/Promote/)).toBeNull();
   });
 
   it('shows both actions when both codes are held', async () => {
-    renderFor(['workflows.author', 'workflows.promote']);
+    renderFor([PERMISSIONS.workflowsAuthor, PERMISSIONS.workflowsPromote]);
     const row = await screen.findByTestId('version-row-1');
     expect(within(row).getByText('Restore')).toBeTruthy();
     expect(within(row).getByText(/Promote/)).toBeTruthy();

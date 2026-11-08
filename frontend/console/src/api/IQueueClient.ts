@@ -52,13 +52,13 @@ export interface IQueueClient {
    * queues; with it omitted/null, unfiltered. */
   listQueues(projectId?: string | null): Promise<WorkQueueSummary[]>;
 
-  /** Creates a queue. Server-side requires `queues.manage`. */
+  /** Creates a queue. Server-side requires the queue-management permission. */
   createQueue(name: string, maxRetries: number, projectId: string | null): Promise<{ queueId: string }>;
 
   /** Lists one page of a queue's items, newest first. `page` is zero-based; `status` optionally filters. */
   listItems(queueId: string, page: number, pageSize: number, status?: QueueItemStatus | null): Promise<QueueItemsPage>;
 
-  /** Re-queues a Failed or Abandoned item (needs `queues.manage`). Rejects 403/404/409 as `ApiError`. */
+  /** Re-queues a Failed or Abandoned item (needs the queue-management permission). Rejects 403/404/409 as `ApiError`. */
   requeueItem(queueId: string, itemId: string): Promise<void>;
 
   /** Adds an item to a queue. Idempotent when `reference` is supplied. */

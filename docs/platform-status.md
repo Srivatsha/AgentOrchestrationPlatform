@@ -2,7 +2,7 @@
 
 The current state of `master`, written so an agent or engineer doesn't have to rediscover it.
 
-- **Last updated:** 2026-11-07, at `master` `84ac4e7`.
+- **Last updated:** 2026-11-07, at `master` `6421b0c`.
 - **Target design:** `planning/component-technical-specification.md`.
 - **History:** `docs/implementation-log.md`.
 - **Review verdicts:** `.claude/build-status.md`.
@@ -78,7 +78,11 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - **Footer:** version and build, environment, an "All systems" placeholder and Docs.
   - **Configuration:** `VITE_ENVIRONMENT_NAME`, `VITE_APP_VERSION`, `VITE_APP_BUILD` and `VITE_DOCS_URL`.
   - **Style guide:** `/dev/ui`, dev builds only, shows every token and component in light and dark.
-  - **Hidden by permission:** queue Add item and Re-queue, and the Studio chat panel.
+  - **Hidden by permission:** every Console action, through `src/auth/permissionMatrix.ts` (see Permission gating).
+- **Permission gating (since `6421b0c`):**
+  - **One matrix:** `src/auth/permissionMatrix.ts` maps every Console action to its permission code, and components call `useCanDo(action)`. A grep check keeps code strings out of every other file. Navigation and route guards use `PERMISSIONS` because they gate pages. This is UX only; the server still decides.
+  - **Hidden when not allowed:** New queue; asset create, edit and delete; project create, edit and archive; persona assign and revoke; queue Add item and Re-queue; Studio chat; Promote. A page with nothing allowed shows `ReadOnlyNote`.
+  - **Header and footer configuration:** dev defaults are in `frontend/console/.env.development` (see `.env.example`). The CI frontend step in `.github/workflows/ci.yml` sets real values. Environment and docs URL come from the repository variables `CONSOLE_ENVIRONMENT_NAME` and `CONSOLE_DOCS_URL`, which must be created in GitHub. The version comes from the tag or short commit, and the build from the run number.
 - **Permissions (since `2f15809`):** every route except webhook fire needs a persona permission.
   - Reads need `workflows.view`.
   - Create, update, save-draft, restore, delete and triggers need `workflows.author`.
@@ -230,7 +234,7 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - the Test run unsaved-edits check compares graph JSON, so edits that only move nodes are not flagged; Test run always targets Dev;
   - the full Console suite is flaky under load: 7–17 different files fail in full runs and pass alone (`build-console-module-tests` fixes this);
   - only one dev user is seeded, so a separate-approver promotion can't be exercised locally;
-  - New queue, asset create, edit and delete, project create, edit and archive, and persona assign and revoke are not yet hidden by permission (`build-console-permission-gating`);
+  - the docs URL in `.env.development` is a placeholder;
   - "All systems" in the footer is a placeholder (`build-operations-console`);
   - browser specs were not re-run after the design system markup changes.
 

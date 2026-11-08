@@ -13,6 +13,7 @@ import { SelectedProjectProvider } from '../projects/ProjectContext';
 import { ApiError } from '../api/errors';
 import type { IProjectClient } from '../api/IProjectClient';
 import type { IDashboardClient } from '../api/IDashboardClient';
+import { ALL_CODES, AuthContextTestHarness } from '../auth/testHarness';
 
 vi.mock('../studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab', () => ({ ProjectWorkflowsTab: () => null }));
 
@@ -24,6 +25,7 @@ function renderPage(archiveProject: IProjectClient['archiveProject']) {
   } as unknown as IProjectClient;
   const dashboardClient = { getProjectMetrics: vi.fn(() => new Promise(() => undefined)) } as unknown as IDashboardClient;
   render(
+    <AuthContextTestHarness session={null} permissions={ALL_CODES}>
     <SelectedProjectProvider>
       <ClientProvider clients={{ projectClient, dashboardClient }}>
         <MemoryRouter initialEntries={['/projects/p-1']}>
@@ -32,7 +34,8 @@ function renderPage(archiveProject: IProjectClient['archiveProject']) {
           </Routes>
         </MemoryRouter>
       </ClientProvider>
-    </SelectedProjectProvider>,
+    </SelectedProjectProvider>
+    </AuthContextTestHarness>,
   );
 }
 
