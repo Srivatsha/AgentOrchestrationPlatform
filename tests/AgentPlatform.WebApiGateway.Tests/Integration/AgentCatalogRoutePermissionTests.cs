@@ -1,0 +1,209 @@
+// File: AgentCatalogRoutePermissionTests.cs
+// Persona matrix for every Agent Catalog route (spec section 21), against the real Gateway host, real
+// JWT validation, the real PermissionAuthorizationHandler and the real personas in SQL Server (the
+// seeded agents.view / agents.manage / agents.publish / tools.manage grants, migration 0032).
+// Rules under test: reads need agents.view (every persona, but not a member holding no persona);
+// create, save-draft and archive of an agent need agents.manage (Admin, Project Owner, Author); publish
+// needs agents.publish (Admin, Project Owner, Approver); tool create, draft and publish need
+// tools.manage (Admin, Project Owner, Author). For every route: no token is 401, a refused persona is
+// 403, an admitted persona is neither. Refused writes are proven to persist nothing.
+// GatewayRouteEnumerationTests reads Routes() to prove every policy route has a matrix entry.
+
+using System.Net;
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Xunit;
+
+namespace AgentPlatform.WebApiGateway.Tests.Integration;
+
+/// <summary>Persona-based permission matrix for the Agent Catalog routes - see this file's own header.</summary>
+public sealed class AgentCatalogRoutePermissionTests : IClassFixture<AuthAndHealthIntegrationTests.GatewayFactory>, IAsyncLifetime
+{
+    private static readonly string[] Everyone = { "Admin", "Project Owner", "Author", "Approver", "Viewer" };
+    private static readonly string[] Managers = { "Admin", "Project Owner", "Author" };
+    private static readonly string[] NotManagers = { "Approver", "Viewer", PersonaTenant.None };
+    private static readonly string[] Publishers = { "Admin", "Project Owner", "Approver" };
+    private static readonly string[] NotPublishers = { "Author", "Viewer", PersonaTenant.None };
+    private static readonly string[] NoneOnly = { PersonaTenant.None };
+
+    private readonly WebApplicationFactory<Program> _factory;
+    private PersonaTenant _tenant = null!;
+    private Guid _agentId;
+    private Guid _toolId;
+
+    /// <summary>Creates the class over the shared real host.</summary>
+    /// <param name="factory">The real, running Gateway host.</param>
+    public AgentCatalogRoutePermissionTests(AuthAndHealthIntegrationTests.GatewayFactory factory)
+    {
+        _factory = factory;
+    }
+
+    /// <summary>Seeds the tenant with an agent and a tool owned by its Admin.</summary>
+    public async Task InitializeAsync()
+    {
+        _tenant = await PersonaTenant.CreateAsync();
+        using var admin = await _tenant.ClientAsync(_factory, "Admin");
+        var agent = await admin.PostAsJsonAsync("/api/v1/agents", new { name = "seed agent" });
+        agent.EnsureSuccessStatusCode();
+        _agentId = (await agent.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("agentId").GetGuid();
+        var tool = await admin.PostAsJsonAsync("/api/v1/tools", new { name = "seed_" + Guid.NewGuid().ToString("N")[..10], description = "seed tool" });
+        tool.EnsureSuccessStatusCode();
+        _toolId = (await tool.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("toolId").GetGuid();
+    }
+
+    /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    /// <summary>Every Agent Catalog route: method, path (with {AGENT}, {TOOL}, {RANDOM} tokens), personas admitted, personas refused.</summary>
+    public static IEnumerable<object[]> Routes()
+    {
+        yield return new object[] { "GET", "/api/v1/agents", Everyone, NoneOnly };
+        yield return new object[] { "GET", "/api/v1/agents/{AGENT}", Everyone, NoneOnly };
+        yield return new object[] { "GET", "/api/v1/agents/versions/{RANDOM}", Everyone, NoneOnly };
+        yield return new object[] { "POST", "/api/v1/agents", Managers, NotManagers };
+        yield return new object[] { "PUT", "/api/v1/agents/{AGENT}/draft", Managers, NotManagers };
+        yield return new object[] { "POST", "/api/v1/agents/versions/{RANDOM}/publish", Publishers, NotPublishers };
+        yield return new object[] { "POST", "/api/v1/agents/{AGENT}/archive", Managers, NotManagers };
+        yield return new object[] { "GET", "/api/v1/tools", Everyone, NoneOnly };
+        yield return new object[] { "GET", "/api/v1/tools/{TOOL}", Everyone, NoneOnly };
+        yield return new object[] { "POST", "/api/v1/tools", Managers, NotManagers };
+        yield return new object[] { "PUT", "/api/v1/tools/{TOOL}/draft", Managers, NotManagers };
+        yield return new object[] { "POST", "/api/v1/tools/versions/{RANDOM}/publish", Managers, NotManagers };
+    }
+
+    /// <summary>Sends one request with a body suited to the route and returns the status.</summary>
+    private async Task<HttpStatusCode> SendAsync(HttpClient client, string method, string path)
+    {
+        var url = path.Replace("{AGENT}", _agentId.ToString()).Replace("{TOOL}", _toolId.ToString());
+        while (url.Contains("{RANDOM}", StringComparison.Ordinal))
+        {
+            var index = url.IndexOf("{RANDOM}", StringComparison.Ordinal);
+            url = url.Remove(index, "{RANDOM}".Length).Insert(index, Guid.NewGuid().ToString());
+        }
+
+        using var request = new HttpRequestMessage(new HttpMethod(method), url);
+        if (method is "POST" or "PUT")
+        {
+            request.Content = JsonContent.Create(BodyFor(method, path));
+        }
+
+        using var response = await client.SendAsync(request);
+        return response.StatusCode;
+    }
+
+    private static object BodyFor(string method, string path)
+    {
+        if (path.EndsWith("/draft", StringComparison.Ordinal) && path.Contains("/agents/", StringComparison.Ordinal))
+        {
+            return new { systemInstructions = "You help.", modelAlias = "standard", maxIterations = 5, maxContextTokens = 4000, toolVersionIds = Array.Empty<Guid>() };
+        }
+
+        if (path.EndsWith("/draft", StringComparison.Ordinal))
+        {
+            return new { connectorType = "HttpApi", operationConfigJson = "{}", inputSchemaJson = "{}", sideEffect = "ReadOnly" };
+        }
+
+        if (path.EndsWith("/api/v1/tools", StringComparison.Ordinal))
+        {
+            return new { name = "matrix_" + Guid.NewGuid().ToString("N")[..10], description = "matrix tool" };
+        }
+
+        return method == "POST" && path.EndsWith("/api/v1/agents", StringComparison.Ordinal)
+            ? new { name = "matrix agent" }
+            : new { };
+    }
+
+    /// <summary>No token: 401 on every catalog route.</summary>
+    [Theory]
+    [MemberData(nameof(Routes))]
+    public async Task NoToken_Is401(string method, string path, string[] admitted, string[] refused)
+    {
+        _ = admitted;
+        _ = refused;
+        using var client = await _tenant.ClientAsync(_factory, null);
+        Assert.Equal(HttpStatusCode.Unauthorized, await SendAsync(client, method, path));
+    }
+
+    /// <summary>A persona without the route's permission is 403.</summary>
+    [Theory]
+    [MemberData(nameof(Routes))]
+    public async Task RefusedPersonas_Are403(string method, string path, string[] admitted, string[] refused)
+    {
+        _ = admitted;
+        foreach (var persona in refused)
+        {
+            using var client = await _tenant.ClientAsync(_factory, persona);
+            Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(client, method, path));
+        }
+    }
+
+    /// <summary>A persona holding the permission gets past authorization (neither 401 nor 403).</summary>
+    [Theory]
+    [MemberData(nameof(Routes))]
+    public async Task AdmittedPersonas_ReachTheController(string method, string path, string[] admitted, string[] refused)
+    {
+        _ = refused;
+        foreach (var persona in admitted)
+        {
+            using var client = await _tenant.ClientAsync(_factory, persona);
+            var status = await SendAsync(client, method, path);
+            Assert.NotEqual(HttpStatusCode.Unauthorized, status);
+            Assert.NotEqual(HttpStatusCode.Forbidden, status);
+        }
+    }
+
+    /// <summary>Refused personas create no agent, no tool and no version.</summary>
+    [Fact]
+    public async Task RefusedWrites_PersistNothing()
+    {
+        var agents = await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Agents WHERE TenantId = @T", ("@T", _tenant.TenantId));
+        var tools = await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE TenantId = @T", ("@T", _tenant.TenantId));
+        var agentVersions = await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.AgentVersions WHERE AgentId = @A", ("@A", _agentId));
+        var toolVersions = await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.ToolVersions WHERE ToolId = @A", ("@A", _toolId));
+
+        foreach (var persona in new[] { "Viewer", "Approver", PersonaTenant.None })
+        {
+            using var client = await _tenant.ClientAsync(_factory, persona);
+            Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(client, "POST", "/api/v1/agents"));
+            Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(client, "PUT", "/api/v1/agents/{AGENT}/draft"));
+            Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(client, "POST", "/api/v1/tools"));
+            Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(client, "PUT", "/api/v1/tools/{TOOL}/draft"));
+        }
+
+        Assert.Equal(agents, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Agents WHERE TenantId = @T", ("@T", _tenant.TenantId)));
+        Assert.Equal(tools, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE TenantId = @T", ("@T", _tenant.TenantId)));
+        Assert.Equal(agentVersions, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.AgentVersions WHERE AgentId = @A", ("@A", _agentId)));
+        Assert.Equal(toolVersions, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.ToolVersions WHERE ToolId = @A", ("@A", _toolId)));
+    }
+
+    /// <summary>The seeded grants match the section 21 decision exactly, per persona.</summary>
+    [Fact]
+    public async Task SeededGrants_MatchSection21()
+    {
+        var expected = new Dictionary<string, string[]>
+        {
+            ["agents.view"] = new[] { "Admin", "Approver", "Author", "Project Owner", "Viewer" },
+            ["agents.manage"] = new[] { "Admin", "Author", "Project Owner" },
+            ["agents.publish"] = new[] { "Admin", "Approver", "Project Owner" },
+            ["tools.manage"] = new[] { "Admin", "Author", "Project Owner" },
+        };
+        foreach (var (code, roles) in expected)
+        {
+            using var connection = new Microsoft.Data.SqlClient.SqlConnection(TestSupport.ConnectionString);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = @"SELECT r.Name FROM tenancy.RolePermissions rp
+                                    JOIN tenancy.Roles r ON r.RoleId = rp.RoleId JOIN tenancy.Permissions p ON p.PermissionId = rp.PermissionId
+                                    WHERE p.Code = @C ORDER BY r.Name";
+            command.Parameters.AddWithValue("@C", code);
+            var actual = new List<string>();
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                actual.Add(reader.GetString(0));
+            }
+
+            Assert.Equal(roles.OrderBy(n => n, StringComparer.Ordinal), actual.OrderBy(n => n, StringComparer.Ordinal));
+        }
+    }
+}

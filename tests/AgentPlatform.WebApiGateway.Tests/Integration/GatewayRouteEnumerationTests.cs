@@ -2,7 +2,7 @@
 // The Gateway's route-enumeration guard, equivalent to the Registry's. It reads the real host's
 // EndpointDataSource and requires every endpoint to be in exactly one of two groups:
 //   1. it carries a NAMED permission policy ([Authorize(Policy = ...)]), and a persona matrix test
-//      (RunOperationsPermissionTests or StudioRoutePermissionTests) covers it; or
+//      (RunOperationsPermissionTests, StudioRoutePermissionTests or AgentCatalogRoutePermissionTests) covers it; or
 //   2. it is in the explicit allow-list below, each entry with a one-line reason.
 // A new route with neither fails this test. The allow-list must equal the set of non-policy routes
 // exactly, so a stale entry (a route that gained a policy or was removed) fails too, and the
@@ -100,7 +100,7 @@ public sealed class GatewayRouteEnumerationTests : IClassFixture<AuthAndHealthIn
     {
         var policyRoutes = MappedEndpoints().Where(m => m.HasPolicy).Select(m => m.Key).Distinct().OrderBy(k => k, StringComparer.Ordinal).ToList();
 
-        var covered = RunOperationsPermissionTests.Routes().Concat(StudioRoutePermissionTests.Routes())
+        var covered = RunOperationsPermissionTests.Routes().Concat(StudioRoutePermissionTests.Routes()).Concat(AgentCatalogRoutePermissionTests.Routes())
             .Select(r => Normalize((string)r[0], (string)r[1]))
             .Where(key => !AllowList.ContainsKey(key))
             .Distinct().OrderBy(k => k, StringComparer.Ordinal).ToList();

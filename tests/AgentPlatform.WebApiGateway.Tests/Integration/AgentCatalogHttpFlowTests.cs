@@ -1,0 +1,293 @@
+// File: AgentCatalogHttpFlowTests.cs
+// End-to-end behavior of the Agent Catalog over HTTP, against the real Gateway host, real tokens, real
+// personas and real SQL Server:
+//   * the golden path: a tool is created, drafted and published, an agent pins it, and is published;
+//   * maker-checker over HTTP: an Author's draft with a Write tool is refused for its own author
+//     (409), and published by an Approver (204); the Author, lacking agents.publish, is refused (403);
+//   * editing a published version creates version 2 and leaves version 1 unchanged;
+//   * cross-tenant probes return the SAME 404 as a missing record, for every read and write route;
+//   * invalid input is 400, a duplicate tool name is 409, and a secret in a tool's config is refused
+//     with 400 without echoing the value and without persisting anything;
+//   * responses for tools carry only a credential pointer, never a secret.
+
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Xunit;
+
+namespace AgentPlatform.WebApiGateway.Tests.Integration;
+
+/// <summary>HTTP-level Agent Catalog behavior - see this file's own header.</summary>
+public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthIntegrationTests.GatewayFactory>
+{
+    private readonly WebApplicationFactory<Program> _factory;
+
+    /// <summary>Creates the class over the shared real host.</summary>
+    /// <param name="factory">The real, running Gateway host.</param>
+    public AgentCatalogHttpFlowTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
+
+    private static string UniqueName() => "t_" + Guid.NewGuid().ToString("N")[..12];
+
+    private static async Task<JsonElement> JsonAsync(HttpResponseMessage response) =>
+        await response.Content.ReadFromJsonAsync<JsonElement>();
+
+    private static async Task<Guid> CreateToolVersionAsync(HttpClient client, bool write, string? scope, bool publish)
+    {
+        var tool = await client.PostAsJsonAsync("/api/v1/tools", new { name = UniqueName(), description = "d" });
+        Assert.Equal(HttpStatusCode.Created, tool.StatusCode);
+        var toolId = (await JsonAsync(tool)).GetProperty("toolId").GetGuid();
+        var draft = await client.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", new
+        {
+            connectorType = "HttpApi",
+            operationConfigJson = "{\"url\":\"https://example.test\"}",
+            inputSchemaJson = "{\"type\":\"object\"}",
+            sideEffect = write ? "Write" : "ReadOnly",
+            credentialTargetType = scope is null ? null : "HttpApi",
+            credentialScopeName = scope,
+        });
+        Assert.Equal(HttpStatusCode.OK, draft.StatusCode);
+        var versionId = (await JsonAsync(draft)).GetProperty("toolVersionId").GetGuid();
+        if (publish)
+        {
+            Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"/api/v1/tools/versions/{versionId}/publish", null)).StatusCode);
+        }
+
+        return versionId;
+    }
+
+    private static async Task<(Guid AgentId, Guid VersionId)> CreateAgentDraftAsync(HttpClient client, params Guid[] toolVersions)
+    {
+        var agent = await client.PostAsJsonAsync("/api/v1/agents", new { name = "agent " + UniqueName(), description = "d" });
+        Assert.Equal(HttpStatusCode.Created, agent.StatusCode);
+        var agentId = (await JsonAsync(agent)).GetProperty("agentId").GetGuid();
+        var draft = await client.PutAsJsonAsync($"/api/v1/agents/{agentId}/draft", new
+        {
+            systemInstructions = "You help.",
+            modelAlias = "standard",
+            maxIterations = 5,
+            maxContextTokens = 4000,
+            toolVersionIds = toolVersions,
+        });
+        Assert.Equal(HttpStatusCode.OK, draft.StatusCode);
+        return (agentId, (await JsonAsync(draft)).GetProperty("agentVersionId").GetGuid());
+    }
+
+    /// <summary>Tool and agent: create, draft, publish, read back; edit creates version 2 and version 1 is unchanged.</summary>
+    [Fact]
+    public async Task GoldenPath_ToolThenAgent_PublishAndEdit()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+        var toolVersion = await CreateToolVersionAsync(admin, write: false, scope: null, publish: true);
+        var (agentId, v1) = await CreateAgentDraftAsync(admin, toolVersion);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/agents/versions/{v1}/publish", null)).StatusCode);
+
+        var published = await JsonAsync(await admin.GetAsync($"/api/v1/agents/versions/{v1}"));
+        Assert.Equal(1, published.GetProperty("versionNumber").GetInt32());
+        Assert.Equal(toolVersion, published.GetProperty("toolVersionIds")[0].GetGuid());
+
+        var edit = await admin.PutAsJsonAsync($"/api/v1/agents/{agentId}/draft", new
+        {
+            systemInstructions = "Changed.", modelAlias = (string?)null, maxIterations = 6, maxContextTokens = 4001, toolVersionIds = new[] { toolVersion },
+        });
+        Assert.Equal(HttpStatusCode.OK, edit.StatusCode);
+        var v2 = (await JsonAsync(edit)).GetProperty("agentVersionId").GetGuid();
+        Assert.NotEqual(v1, v2);
+
+        var detail = await JsonAsync(await admin.GetAsync($"/api/v1/agents/{agentId}"));
+        Assert.Equal(2, detail.GetProperty("versions").GetArrayLength());
+        var again = await JsonAsync(await admin.GetAsync($"/api/v1/agents/versions/{v1}"));
+        Assert.Equal("You help.", again.GetProperty("systemInstructions").GetString());
+        Assert.Equal("Published", again.GetProperty("status").GetString());
+
+        var list = await JsonAsync(await admin.GetAsync("/api/v1/agents"));
+        Assert.Contains(list.EnumerateArray(), a => a.GetProperty("agentId").GetGuid() == agentId);
+    }
+
+    /// <summary>Maker-checker over HTTP: the author is refused (409), an Author lacks agents.publish (403), an Approver publishes (204).</summary>
+    [Fact]
+    public async Task MakerChecker_WriteTool_AuthorRefused_ApproverPublishes()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var author = await tenant.ClientAsync(_factory, "Author");
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+        using var approver = await tenant.ClientAsync(_factory, "Approver");
+        var writeTool = await CreateToolVersionAsync(author, write: true, scope: "crm-write", publish: true);
+        var (_, version) = await CreateAgentDraftAsync(author, writeTool);
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await author.PostAsync($"/api/v1/agents/versions/{version}/publish", null)).StatusCode);
+
+        // The Admin edits the draft, so the Admin becomes its author and is refused as publisher too.
+        var agentId = (await JsonAsync(await author.GetAsync($"/api/v1/agents/versions/{version}"))).GetProperty("agentId").GetGuid();
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/api/v1/agents/{agentId}/draft", new
+        {
+            systemInstructions = "Admin edit.", modelAlias = "standard", maxIterations = 5, maxContextTokens = 4000, toolVersionIds = new[] { writeTool },
+        })).StatusCode);
+        var refused = await admin.PostAsync($"/api/v1/agents/versions/{version}/publish", null);
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("Draft", (await JsonAsync(await admin.GetAsync($"/api/v1/agents/versions/{version}"))).GetProperty("status").GetString());
+
+        Assert.Equal(HttpStatusCode.NoContent, (await approver.PostAsync($"/api/v1/agents/versions/{version}/publish", null)).StatusCode);
+        Assert.Equal(1, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.AgentVersions WHERE AgentVersionId = @V AND Status = 'Published' AND PublishedBy <> AuthoredBy;", ("@V", version)));
+    }
+
+    /// <summary>A read-only, no-credential agent may be published by its own author (an Admin holds agents.publish).</summary>
+    [Fact]
+    public async Task ReadOnlyAgent_AdminSelfPublishes()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+        var tool = await CreateToolVersionAsync(admin, write: false, scope: null, publish: true);
+        var (_, version) = await CreateAgentDraftAsync(admin, tool);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/agents/versions/{version}/publish", null)).StatusCode);
+    }
+
+    /// <summary>Another tenant's records answer exactly like missing ones on every route that takes an id.</summary>
+    [Fact]
+    public async Task CrossTenantProbes_Return_TheSame404_AsMissing()
+    {
+        var owner = await PersonaTenant.CreateAsync();
+        var stranger = await PersonaTenant.CreateAsync();
+        using var ownerAdmin = await owner.ClientAsync(_factory, "Admin");
+        using var strangerAdmin = await stranger.ClientAsync(_factory, "Admin");
+        var toolVersion = await CreateToolVersionAsync(ownerAdmin, write: false, scope: null, publish: true);
+        var (agentId, versionId) = await CreateAgentDraftAsync(ownerAdmin, toolVersion);
+        var toolId = (await JsonAsync(await ownerAdmin.GetAsync("/api/v1/tools"))).EnumerateArray().First().GetProperty("toolId").GetGuid();
+        var missing = Guid.NewGuid();
+
+        async Task<(HttpStatusCode Status, string Title)> Probe(Func<Guid, Guid, Guid, Task<HttpResponseMessage>> call, bool foreign)
+        {
+            var response = foreign ? await call(agentId, versionId, toolId) : await call(missing, missing, missing);
+            var body = await JsonAsync(response);
+            return (response.StatusCode, body.GetProperty("title").GetString()!);
+        }
+
+        var calls = new List<Func<Guid, Guid, Guid, Task<HttpResponseMessage>>>
+        {
+            (a, v, t) => strangerAdmin.GetAsync($"/api/v1/agents/{a}"),
+            (a, v, t) => strangerAdmin.GetAsync($"/api/v1/agents/versions/{v}"),
+            (a, v, t) => strangerAdmin.GetAsync($"/api/v1/tools/{t}"),
+            (a, v, t) => strangerAdmin.PutAsJsonAsync($"/api/v1/agents/{a}/draft", new { systemInstructions = "x", maxIterations = 1, maxContextTokens = 1 }),
+            (a, v, t) => strangerAdmin.PostAsync($"/api/v1/agents/versions/{v}/publish", null),
+            (a, v, t) => strangerAdmin.PostAsync($"/api/v1/agents/{a}/archive", null),
+            (a, v, t) => strangerAdmin.PutAsJsonAsync($"/api/v1/tools/{t}/draft", new { connectorType = "HttpApi", operationConfigJson = "{}", inputSchemaJson = "{}", sideEffect = "ReadOnly" }),
+            (a, v, t) => strangerAdmin.PostAsync($"/api/v1/tools/versions/{t}/publish", null),
+            (a, v, t) => strangerAdmin.GetAsync($"/api/v1/agents?projectId={a}"),
+        };
+
+        foreach (var call in calls)
+        {
+            var foreign = await Probe(call, foreign: true);
+            var absent = await Probe(call, foreign: false);
+            Assert.Equal(HttpStatusCode.NotFound, foreign.Status);
+            Assert.Equal(absent, foreign);
+        }
+
+        var stillThere = await ownerAdmin.GetAsync($"/api/v1/agents/versions/{versionId}");
+        Assert.Equal(HttpStatusCode.OK, stillThere.StatusCode);
+        Assert.Equal("[]", (await strangerAdmin.GetStringAsync("/api/v1/agents")).Trim());
+        Assert.Equal("[]", (await strangerAdmin.GetStringAsync("/api/v1/tools")).Trim());
+    }
+
+    /// <summary>A pinned tool version from another tenant is refused at draft time (400), exactly like a nonexistent one.</summary>
+    [Fact]
+    public async Task Draft_WithForeignOrMissingToolVersion_Is400()
+    {
+        var owner = await PersonaTenant.CreateAsync();
+        var stranger = await PersonaTenant.CreateAsync();
+        using var ownerAdmin = await owner.ClientAsync(_factory, "Admin");
+        using var strangerAdmin = await stranger.ClientAsync(_factory, "Admin");
+        var foreignToolVersion = await CreateToolVersionAsync(ownerAdmin, write: false, scope: null, publish: true);
+        var agent = await strangerAdmin.PostAsJsonAsync("/api/v1/agents", new { name = "mine" });
+        var agentId = (await JsonAsync(agent)).GetProperty("agentId").GetGuid();
+
+        foreach (var toolVersionId in new[] { foreignToolVersion, Guid.NewGuid() })
+        {
+            var draft = await strangerAdmin.PutAsJsonAsync($"/api/v1/agents/{agentId}/draft", new
+            {
+                systemInstructions = "x", modelAlias = "standard", maxIterations = 5, maxContextTokens = 4000, toolVersionIds = new[] { toolVersionId },
+            });
+            Assert.Equal(HttpStatusCode.BadRequest, draft.StatusCode);
+        }
+    }
+
+    /// <summary>Bad input is 400; a duplicate tool name is 409; an unknown connector type is 400; none of it persists a version.</summary>
+    [Fact]
+    public async Task InvalidInput_Is400_AndDuplicateName_Is409()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+        var name = UniqueName();
+        Assert.Equal(HttpStatusCode.Created, (await admin.PostAsJsonAsync("/api/v1/tools", new { name, description = "d" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync("/api/v1/tools", new { name, description = "d" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/v1/tools", new { name = "has space", description = "d" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/v1/agents", new { name = "" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsJsonAsync("/api/v1/agents", new { name = "x", projectId = Guid.NewGuid() })).StatusCode);
+
+        var toolId = (await JsonAsync(await admin.PostAsJsonAsync("/api/v1/tools", new { name = UniqueName(), description = "d" }))).GetProperty("toolId").GetGuid();
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", new
+        {
+            connectorType = "NoSuchConnector", operationConfigJson = "{}", inputSchemaJson = "{}", sideEffect = "ReadOnly",
+        })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", new
+        {
+            connectorType = "HttpApi", operationConfigJson = "{}", inputSchemaJson = "{}", sideEffect = "Maybe",
+        })).StatusCode);
+
+        var (agentId, _) = await CreateAgentDraftAsync(admin);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync($"/api/v1/agents/{agentId}/draft", new
+        {
+            systemInstructions = "x", modelAlias = "not-an-alias", maxIterations = 5, maxContextTokens = 4000,
+        })).StatusCode);
+
+        Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.ToolVersions WHERE ToolId = @T", ("@T", toolId)));
+    }
+
+    /// <summary>A secret in a tool's operation config is refused with 400, never echoed, never persisted; stored tools expose only a credential pointer.</summary>
+    [Fact]
+    public async Task ToolWithSecret_Is400_NotEchoed_NotPersisted_AndResponsesCarryOnlyAPointer()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+        var toolId = (await JsonAsync(await admin.PostAsJsonAsync("/api/v1/tools", new { name = UniqueName(), description = "d" }))).GetProperty("toolId").GetGuid();
+
+        var refused = await admin.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", new
+        {
+            connectorType = "HttpApi", operationConfigJson = "{\"apiKey\":\"sk-live-424242\"}", inputSchemaJson = "{}", sideEffect = "ReadOnly",
+        });
+        var text = await refused.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.DoesNotContain("sk-live-424242", text);
+        Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.ToolVersions WHERE ToolId = @T", ("@T", toolId)));
+
+        var version = await CreateToolVersionAsync(admin, write: true, scope: "crm-write", publish: true);
+        var detailText = await admin.GetStringAsync("/api/v1/tools");
+        Assert.DoesNotContain("secret", detailText, StringComparison.OrdinalIgnoreCase);
+        var tools = await JsonAsync(await admin.GetAsync("/api/v1/tools"));
+        var latestTool = tools.EnumerateArray().First(t => t.GetProperty("latestPublishedVersionId").ValueKind != JsonValueKind.Null).GetProperty("toolId").GetGuid();
+        var detail = await JsonAsync(await admin.GetAsync($"/api/v1/tools/{latestTool}"));
+        var first = detail.GetProperty("versions")[0];
+        Assert.Equal("crm-write", first.GetProperty("credentialScopeName").GetString());
+        Assert.Equal("HttpApi", first.GetProperty("credentialTargetType").GetString());
+        _ = version;
+    }
+
+    /// <summary>Archive removes the agent from the list but its published version stays readable by id.</summary>
+    [Fact]
+    public async Task Archive_HidesFromList_KeepsPublishedVersionReadable()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+        var (agentId, version) = await CreateAgentDraftAsync(admin);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/agents/versions/{version}/publish", null)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/agents/{agentId}/archive", null)).StatusCode);
+
+        var list = await JsonAsync(await admin.GetAsync("/api/v1/agents"));
+        Assert.DoesNotContain(list.EnumerateArray(), a => a.GetProperty("agentId").GetGuid() == agentId);
+        Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync($"/api/v1/agents/versions/{version}")).StatusCode);
+    }
+}
