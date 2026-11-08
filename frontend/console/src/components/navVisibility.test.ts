@@ -19,12 +19,12 @@ function labelsFor(codes: readonly string[] | undefined): string[] {
 }
 
 describe('visibleNavGroups', () => {
-  it('shows Approvals only with approvals.resolve', () => {
+  it('shows Approvals only with the approval-resolve permission', () => {
     expect(labelsFor([PERMISSIONS.runsView, PERMISSIONS.workflowsView])).not.toContain('Approvals');
     expect(labelsFor([PERMISSIONS.approvalsResolve])).toContain('Approvals');
   });
 
-  it('shows Dashboard and Runs for runs.view, Studio and Environments for workflows.view', () => {
+  it('shows Dashboard and Runs for the run-view permission, Studio and Environments for the workflow-view permission', () => {
     expect(labelsFor([PERMISSIONS.runsView])).toEqual(expect.arrayContaining(['Dashboard', 'Runs']));
     expect(labelsFor([PERMISSIONS.runsView])).not.toContain('Workflow Studio');
     expect(labelsFor([PERMISSIONS.workflowsView])).toEqual(expect.arrayContaining(['Workflow Studio', 'Environments']));

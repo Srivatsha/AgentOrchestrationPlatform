@@ -282,12 +282,12 @@ describe('ApprovalInboxPage view URL', () => {
 });
 
 describe('ApprovalInboxPage resolve permission', () => {
-  it('lets a holder of approvals.resolve open a task to review', async () => {
+  it('lets a holder of the approval-resolve permission open a task to review', async () => {
     renderInbox(fakeWith([makeApprovalTask()]));
     expect(await screen.findByRole('button', { name: 'Review approval: Manager sign-off' })).toBeEnabled();
   });
 
-  it('disables Review without approvals.resolve, so no resolve dialog can open', async () => {
+  it('disables Review without the approval-resolve permission, so no resolve dialog can open', async () => {
     renderInbox(fakeWith([makeApprovalTask()]), '/approvals', [PERMISSIONS.runsView]);
     const review = await screen.findByRole('button', { name: 'Review approval: Manager sign-off' });
     expect(review).toBeDisabled();

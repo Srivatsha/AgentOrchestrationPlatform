@@ -8,7 +8,7 @@ import { render, screen } from '@testing-library/react';
 import { PERMISSIONS, answerPermission, useHasPermission, usePermissionAnswer } from './permissions';
 import { AuthContextTestHarness } from './testHarness';
 
-/** Prints the answer and boolean for `runs.start`. */
+/** Prints the answer and boolean for the run-start permission. */
 function Probe() {
   const answer = usePermissionAnswer(PERMISSIONS.runsStart);
   const has = useHasPermission(PERMISSIONS.runsStart);

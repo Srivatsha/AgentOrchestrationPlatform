@@ -101,7 +101,7 @@ describe('TriggersPanel', () => {
     expect((await screen.findByTestId('triggers-error')).textContent).toMatch(/not a valid/);
   });
 
-  it('is read-only without workflows.author: lists triggers but offers no add or toggle', async () => {
+  it('is read-only without the workflow-author permission: lists triggers but offers no add or toggle', async () => {
     renderPanel(fakeTriggers([cron]), [PERMISSIONS.workflowsView]);
     await screen.findByTestId('trigger-t-cron');
     expect(screen.getByTestId('triggers-read-only')).toBeTruthy();

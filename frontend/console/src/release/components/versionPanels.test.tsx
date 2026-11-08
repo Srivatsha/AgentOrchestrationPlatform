@@ -130,7 +130,7 @@ describe('VersionHistoryPanel permissions', () => {
     render(<AuthContextTestHarness session={null} permissions={perms}><VersionHistoryPanel client={fakeVersions(versions)} workflowId="wf" refreshKey={null} hasUnsavedChanges={false} onRestored={() => {}} onPromote={() => {}} /></AuthContextTestHarness>);
   }
 
-  it('offers Restore only with workflows.author and Promote only with workflows.promote', async () => {
+  it('offers Restore only with the workflow-author permission and Promote only with the workflow-promote permission', async () => {
     renderFor([PERMISSIONS.workflowsView]);
     const row = await screen.findByTestId('version-row-1');
     expect(within(row).queryByText('Restore')).toBeNull();

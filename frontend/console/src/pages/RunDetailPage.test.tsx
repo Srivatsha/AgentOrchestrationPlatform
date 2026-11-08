@@ -31,7 +31,7 @@ interface Setup {
   timeline?: RunTimelineDto | ApiError;
   control?: Partial<IWorkflowRunControlClient>;
   initialEntry?: string | { pathname: string; state: unknown };
-  /** Permission codes held; defaults to runs.view, runs.start and runs.cancel (no approvals.resolve). */
+  /** Permission codes held; defaults to the run-view permission, the run-start permission and the run-cancel permission (no the approval-resolve permission). */
   permissions?: readonly string[] | PermissionState;
   approvalClient?: IApprovalClient;
 }
@@ -222,7 +222,7 @@ describe('RunDetailPage Cancel', () => {
   });
 
   it.each([
-    ['without runs.cancel', [PERMISSIONS.runsView, PERMISSIONS.runsStart]],
+    ['without the run-cancel permission', [PERMISSIONS.runsView, PERMISSIONS.runsStart]],
     ['while permissions load', { status: 'loading' } as PermissionState],
     ['after a failed permission lookup', { status: 'failed' } as PermissionState],
   ])('hides Cancel on a live run %s', async (_name, permissions) => {
@@ -252,7 +252,7 @@ describe('RunDetailPage Run again', () => {
   };
 
   it.each([
-    ['without runs.start', [PERMISSIONS.runsView, PERMISSIONS.runsCancel]],
+    ['without the run-start permission', [PERMISSIONS.runsView, PERMISSIONS.runsCancel]],
     ['while permissions load', { status: 'loading' } as PermissionState],
     ['after a failed permission lookup', { status: 'failed' } as PermissionState],
   ])('is not offered on a finished run %s', async (_name, permissions) => {

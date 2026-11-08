@@ -224,7 +224,7 @@ describe('WorkflowReleasePage promotions and permissions', () => {
     expect(promote).toHaveBeenCalledTimes(1);
   });
 
-  it('is read-only without workflows.promote: history and live state show, no Promote or Rollback buttons, and nothing can be sent', async () => {
+  it('is read-only without the workflow-promote permission: history and live state show, no Promote or Rollback buttons, and nothing can be sent', async () => {
     const { promotionClient } = renderPage({ url: '/release/workflows/wf-1?tab=promotions', permissions: [PERMISSIONS.workflowsView] });
     expect((await screen.findByTestId('promotions-read-only')).textContent).toContain('Read-only');
     expect(screen.getByTestId('env-Dev').textContent).toContain('Live: v1');
@@ -244,7 +244,7 @@ describe('WorkflowReleasePage promotions and permissions', () => {
     expect(screen.queryByText(/^Promote v/)).toBeNull();
   });
 
-  it('hides Restore without workflows.author and Promote without workflows.promote on the Versions tab', async () => {
+  it('hides Restore without the workflow-author permission and Promote without the workflow-promote permission on the Versions tab', async () => {
     renderPage({ url: '/release/workflows/wf-1?tab=versions', permissions: [PERMISSIONS.workflowsView] });
     await screen.findAllByText('View');
     expect(screen.queryByText('Restore')).toBeNull();
@@ -255,7 +255,7 @@ describe('WorkflowReleasePage promotions and permissions', () => {
     expect(screen.getAllByText('Promote…').length).toBeGreaterThan(0);
   });
 
-  it('shows the Triggers tab read-only without workflows.author and editable with it', async () => {
+  it('shows the Triggers tab read-only without the workflow-author permission and editable with it', async () => {
     renderPage({ url: '/release/workflows/wf-1?tab=triggers', permissions: [PERMISSIONS.workflowsView] });
     expect(await screen.findByTestId('triggers-read-only')).toBeTruthy();
     expect(screen.queryByTestId('add-schedule')).toBeNull();

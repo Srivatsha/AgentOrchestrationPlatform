@@ -34,7 +34,7 @@ interface Setup {
   control?: Partial<IWorkflowRunControlClient>;
   workflows?: Array<{ workflowId: string; name: string }>;
   promoted?: number | null;
-  /** Permission codes held; defaults to runs.view and runs.start. */
+  /** Permission codes held; defaults to the run-view permission and the run-start permission. */
   permissions?: readonly string[] | PermissionState;
 }
 
@@ -177,7 +177,7 @@ describe('RunListPage filters and paging', () => {
 
 describe('RunListPage Start run permission', () => {
   it.each([
-    ['without runs.start', [PERMISSIONS.runsView]],
+    ['without the run-start permission', [PERMISSIONS.runsView]],
     ['while permissions load', { status: 'loading' } as PermissionState],
     ['after a failed permission lookup', { status: 'failed' } as PermissionState],
   ])('hides the Start run button %s', async (_name, permissions) => {
@@ -186,7 +186,7 @@ describe('RunListPage Start run permission', () => {
     expect(screen.queryByRole('button', { name: /Start run/ })).toBeNull();
   });
 
-  it('offers the Start run button with runs.start', async () => {
+  it('offers the Start run button with the run-start permission', async () => {
     renderPage({ permissions: [PERMISSIONS.runsView, PERMISSIONS.runsStart] });
     expect(await screen.findByRole('button', { name: /Start run/ })).toBeInTheDocument();
   });
