@@ -10,10 +10,13 @@
  *
  * Updated 2026-11-08 (build-queue-operations): shows the abandoned count and refreshes the counts after an
  * item is added or re-queued in the expanded panel.
+ *
+ * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar, EmptyState and the shared Button.
  */
 import { useState } from 'react';
 import { useQueues } from '../hooks/useQueues';
 import { useClients } from '../clients/ClientProvider';
+import { Button, EmptyState, PageHeader, Toolbar } from '../components/ui';
 import { Dialog } from '../components/Dialog';
 import { QueueItemsPanel } from '../components/QueueItemsPanel';
 import { IconChevronDown, IconChevronRight, IconPlus, IconQueues } from '../components/icons';
@@ -66,16 +69,19 @@ export function QueuesPage({ projectId = null }: { projectId?: string | null } =
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Queues</h1>
-          <p className="text-sm text-ink-soft">Transactional work-item queues for high-volume automation.</p>
-        </div>
-        <button type="button" onClick={() => setShowCreate(true)} className="btn-primary">
-          <IconPlus size={16} />
-          New queue
-        </button>
-      </div>
+      <PageHeader
+        title="Queues"
+        subtitle="Transactional work-item queues for high-volume automation."
+        className="mb-0"
+        actions={
+          <Toolbar label="Queue actions">
+            <Button variant="primary" onClick={() => setShowCreate(true)}>
+              <IconPlus size={16} />
+              New queue
+            </Button>
+          </Toolbar>
+        }
+      />
 
       {isLoading && <p className="text-sm text-ink-soft">Loading queues…</p>}
       {error && (
@@ -85,10 +91,11 @@ export function QueuesPage({ projectId = null }: { projectId?: string | null } =
       )}
 
       {!isLoading && !error && queues.length === 0 && (
-        <div className="card flex flex-col items-center gap-2 py-10 text-center">
-          <IconQueues size={28} className="text-ink-muted" />
-          <p className="text-sm text-ink-soft">No queues yet. Create one to start distributing work items.</p>
-        </div>
+        <EmptyState
+          icon={<IconQueues size={28} />}
+          title="No queues yet"
+          description="Create one to start distributing work items."
+        />
       )}
 
       {queues.length > 0 && (
@@ -150,12 +157,10 @@ export function QueuesPage({ projectId = null }: { projectId?: string | null } =
               </p>
             )}
             <div className="flex justify-end gap-2 pt-1">
-              <button type="button" className="btn-secondary" onClick={() => setShowCreate(false)}>
-                Cancel
-              </button>
-              <button type="button" className="btn-primary" disabled={!name.trim() || submitting} onClick={handleCreate}>
+              <Button onClick={() => setShowCreate(false)}>Cancel</Button>
+              <Button variant="primary" disabled={!name.trim() || submitting} onClick={handleCreate}>
                 {submitting ? 'Creating…' : 'Create queue'}
-              </button>
+              </Button>
             </div>
           </div>
         </Dialog>

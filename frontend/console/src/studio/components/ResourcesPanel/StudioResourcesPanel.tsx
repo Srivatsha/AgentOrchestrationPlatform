@@ -19,11 +19,13 @@
 //
 // Workflows can also be deleted here. Deleting the one currently open clears the canvas (opening the
 // empty id), because leaving it on screen would let autosave write to a workflow that no longer exists.
+// Updated 2026-11-08 (build-console-design-system): the resource switch is the shared Tabs and the buttons are the shared Button.
 
 import { useState } from 'react';
 import { useAssets } from '../../../hooks/useAssets';
 import { useQueues } from '../../../hooks/useQueues';
 import { Dialog } from '../../../components/Dialog';
+import { Button, Tabs } from '../../../components/ui';
 import { useAuth } from '../../../auth/AuthContext';
 import { PERMISSIONS, useHasPermission } from '../../../auth/permissions';
 import { ApiError } from '../../../api/errors';
@@ -107,32 +109,20 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
     // flex-grow child needs it explicitly to scroll instead of growing its container (and the
     // whole page) to fit a long list.
     <aside className="flex w-64 flex-shrink-0 flex-col border-r border-line bg-surface-2 min-h-0">
-      <nav className="flex flex-shrink-0 border-b border-line" aria-label="Project resources">
-        {TABS.map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            onClick={() => setActiveTab(tab.key)}
-            aria-current={activeTab === tab.key ? 'page' : undefined}
-            className={`flex-1 border-b-2 px-2 py-2 text-xs font-medium ${
-              activeTab === tab.key ? 'border-accent text-accent' : 'border-transparent text-ink-soft hover:text-ink'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </nav>
+      <Tabs
+        label="Project resources"
+        className="flex-shrink-0"
+        tabs={TABS.map((t) => ({ id: t.key, label: t.label }))}
+        value={activeTab}
+        onChange={(id) => setActiveTab(id as ResourceTab)}
+      />
 
       {activeTab === 'workflows' && canAuthor && (
         <div className="flex-shrink-0 border-b border-line p-2">
-          <button
-            type="button"
-            onClick={() => setShowCreate(true)}
-            className="btn-secondary flex w-full items-center justify-center gap-1.5 px-2 py-1.5 text-xs"
-          >
+          <Button size="sm" onClick={() => setShowCreate(true)} className="w-full">
             <IconPlus size={14} />
             New workflow
-          </button>
+          </Button>
         </div>
       )}
 
@@ -151,15 +141,16 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
                   <span className="truncate">{w.name}</span>
                 </button>
                 {canAuthor && (
-                <button
-                  type="button"
+                <Button
+                  variant="danger-text"
+                  size="icon-sm"
                   onClick={() => setDeleteTarget(w)}
                   aria-label={`Delete ${w.name}`}
                   title={`Delete ${w.name}`}
-                  className="flex-shrink-0 rounded-sm p-1 text-ink-muted hover:text-danger"
+                  className="flex-shrink-0"
                 >
                   <IconTrash size={13} />
-                </button>
+                </Button>
                 )}
               </div>
             ))}

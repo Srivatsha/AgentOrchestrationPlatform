@@ -7,11 +7,13 @@
 //
 // Comment text is always rendered as a React text node, never as HTML. Edit/Delete are offered only
 // on the viewer's own comments, but that is a convenience - the server enforces author-only.
+// Updated 2026-11-08 (build-console-design-system): the Comments/Activity switch is the shared Tabs and its buttons are the shared Button.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiError } from '../../../api/errors';
 import type { ICollaborationClient, WorkflowAuditEvent, WorkflowComment } from '../../api/collaborationClient';
 import type { WorkflowGraph } from '../../domain/types';
+import { Button, Tabs } from '../../../components/ui';
 
 /** Which tab is showing. */
 export type CollaborationTab = 'comments' | 'activity';
@@ -48,21 +50,23 @@ function formatWhen(iso: string): string {
 /** Comments and activity for the open workflow. */
 export function StudioCollaborationDrawer(props: StudioCollaborationDrawerProps) {
   const { tab, onTabChange, onClose, workflowId } = props;
-  const tabClass = (active: boolean) => `px-2.5 py-1 text-xs rounded-sm border ${active ? 'border-accent text-accent' : 'border-border text-ink'} bg-surface`;
 
   return (
     <section className="max-h-[50%] overflow-y-auto border-t border-line bg-surface-2 p-3" aria-label="Comments and activity" data-testid="collaboration-drawer">
-      <div className="mb-3 flex items-center gap-2" role="tablist" aria-label="Comments and activity views">
-        <button type="button" role="tab" aria-selected={tab === 'comments'} onClick={() => onTabChange('comments')} className={tabClass(tab === 'comments')}>
-          Comments
-        </button>
-        <button type="button" role="tab" aria-selected={tab === 'activity'} onClick={() => onTabChange('activity')} className={tabClass(tab === 'activity')}>
-          Activity
-        </button>
-        <div className="flex-1" />
-        <button type="button" onClick={onClose} aria-label="Close comments panel" className="text-xs text-ink-soft underline">
+      <div className="mb-3 flex items-start gap-2">
+        <Tabs
+          label="Comments and activity views"
+          className="min-w-0 flex-1"
+          tabs={[
+            { id: 'comments', label: 'Comments' },
+            { id: 'activity', label: 'Activity' },
+          ]}
+          value={tab}
+          onChange={(id) => onTabChange(id as CollaborationTab)}
+        />
+        <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close comments panel">
           Close
-        </button>
+        </Button>
       </div>
       {!workflowId ? (
         <p className="text-sm text-ink-soft">Open a workflow to see its comments and activity.</p>
@@ -317,12 +321,12 @@ function CommentRow({ comment, currentUserId, busy, onEdit, onDelete }: CommentR
         <div className="flex-1" />
         {mine && !editing && (
           <>
-            <button type="button" className="underline text-ink-soft" disabled={busy} onClick={() => setEditing(true)}>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditing(true)}>
               Edit
-            </button>
-            <button type="button" className="underline text-danger" disabled={busy} onClick={() => void onDelete(comment.commentId)}>
+            </Button>
+            <Button variant="danger-text" disabled={busy} onClick={() => void onDelete(comment.commentId)}>
               Delete
-            </button>
+            </Button>
           </>
         )}
       </div>

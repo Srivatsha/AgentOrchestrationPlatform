@@ -1,7 +1,9 @@
 /**
  * File: AppShell.tsx
- * The authenticated app's chrome: a collapsible, grouped left nav plus a top bar (tenant/session/
- * sign-out). Kept as one shell component (rather than scattering nav links across every page) so
+ * The authenticated app's chrome: an application header across the top (`chrome/AppHeader`), a
+ * collapsible, grouped left nav, the page content, and an application footer (`chrome/AppFooter`)
+ * across the bottom. The footer is a sibling of `<main>`, so Workflow Studio's full-height canvas
+ * (which fills `<main>`) ends above it. Kept as one shell component (rather than scattering nav links across every page) so
  * the product reads as one consistent console no matter which route is active, and so keyboard
  * focus order is predictable (skip link -> nav -> page content) on every page.
  *
@@ -12,29 +14,33 @@
 import { useState, type ReactNode } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
-import { useTenantId } from '../auth/TenantContext';
-import { ProjectDropdown } from './ProjectDropdown';
+import { AppHeader } from './chrome/AppHeader';
+import { AppFooter } from './chrome/AppFooter';
 import { NAV_GROUPS } from './navConfig';
 import { visibleNavGroups } from './navVisibility';
-import { IconChevronsLeft, IconSignOut } from './icons';
+import { IconChevronsLeft } from './icons';
 
 const SIDEBAR_COLLAPSED_KEY = 'console.sidebarCollapsed';
 
 /**
- * Reads whether the viewer left the sidebar collapsed last time.
- * @returns `true` only when the stored flag is exactly `'1'`; `false` when absent or storage is blocked.
+ * Reads whether the sidebar should start collapsed.
+ * @returns `true` when the viewer left it collapsed, or, with no stored choice, when the viewport is narrow (under 768px).
  * @remarks
  * Steps:
- * 1. Read `SIDEBAR_COLLAPSED_KEY` from `localStorage`.
- * 2. Treat only `'1'` as collapsed.
- * 3. If storage throws (private mode / blocked), fall back to expanded rather than failing the shell.
+ * 1. Read `SIDEBAR_COLLAPSED_KEY` from `localStorage`; an explicit `'1'` or `'0'` wins.
+ * 2. With no stored choice, collapse on a narrow viewport (`matchMedia`, absent in some test environments).
+ * 3. If storage throws (private mode / blocked), fall back to the narrow-viewport rule rather than failing the shell.
  */
 function readPersistedCollapsed(): boolean {
+  let stored: string | null = null;
   try {
-    return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1';
+    stored = localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
   } catch {
-    return false;
+    stored = null;
   }
+  if (stored === '1') return true;
+  if (stored === '0') return false;
+  return typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches;
 }
 
 /** One left-nav link, active-state-aware, with an icon and (when expanded) a label. */
@@ -73,14 +79,8 @@ function NavGroup({ label, collapsed, children }: { label: string; collapsed: bo
 
 /** Renders the authenticated shell around whatever route is active (`<Outlet />`). */
 export function AppShell() {
-  const { session, permissions, names, signOut } = useAuth();
-  const tenantId = useTenantId();
+  const { permissions } = useAuth();
   const [collapsed, setCollapsed] = useState(readPersistedCollapsed);
-  // Human-readable names for the GUIDs this shell's chrome displays (sidebar user label, header
-  // tenant badge). A plain `null` means "not resolved yet or the lookup failed," in which case the
-  // raw id is still shown rather than a blank/broken chrome.
-  // The names come from the auth context's single `session/me` call (nulls while loading or after a failure).
-  const { tenantName, userDisplayName } = names;
 
   /**
    * Flips the sidebar between collapsed and expanded and remembers the choice.
@@ -102,8 +102,6 @@ export function AppShell() {
     });
   }
 
-  const initial = session?.userId?.trim().charAt(0).toUpperCase() || '?';
-
   return (
     // Fixed to the real viewport height (h-screen + overflow-hidden), not min-h-screen - per a
     // real bug found 2026-11-01 (Workflow Studio's chat panel: a long AI reply grew the whole
@@ -124,21 +122,14 @@ export function AppShell() {
         Skip to main content
       </a>
 
+      <AppHeader />
+
       <div className="flex flex-1 min-h-0">
         <aside
           className={`flex flex-none flex-col border-r border-line bg-surface transition-[width] duration-150 ${
             collapsed ? 'w-16' : 'w-60'
           }`}
         >
-          <div className={`flex items-center gap-2 border-b border-line px-4 py-4 ${collapsed ? 'justify-center px-2' : ''}`}>
-            <span className="flex h-7 w-7 flex-none items-center justify-center rounded-md bg-accent font-display text-sm font-bold text-accent-ink">
-              A
-            </span>
-            {!collapsed && (
-              <span className="truncate font-display text-sm font-semibold text-ink">Agent Orchestration</span>
-            )}
-          </div>
-
           <nav aria-label="Primary" className="flex flex-1 min-h-0 flex-col gap-1 overflow-y-auto px-2 py-2">
             {/* The groups come from navConfig.tsx: one definition, so a new group is a data change. */}
             {visibleNavGroups(NAV_GROUPS, permissions.status === 'ready' ? permissions.codes : undefined).map((group) => (
@@ -159,70 +150,16 @@ export function AppShell() {
             <IconChevronsLeft size={16} className={collapsed ? 'rotate-180' : ''} />
             {!collapsed && <span>Collapse</span>}
           </button>
-
-          {session && (
-            <div className={`flex items-center gap-2.5 border-t border-line px-3 py-3 ${collapsed ? 'justify-center px-2' : ''}`}>
-              <span
-                className="flex h-8 w-8 flex-none items-center justify-center rounded-full bg-accent-tint font-display text-sm font-semibold text-accent"
-                aria-hidden="true"
-              >
-                {initial}
-              </span>
-              {!collapsed && (
-                <div className="min-w-0 flex-1">
-                  {/* Falls back to the raw id (the only thing this shell had before
-                      GET /api/v1/session/me existed) while the lookup is in flight or if it
-                      fails -- never a blank label. The full id stays available on hover via
-                      `title`, same as the tenant badge below. */}
-                  <div className="truncate text-sm font-medium text-ink" title={session.userId}>
-                    {userDisplayName ?? session.userId}
-                  </div>
-                  {permissions.status === 'failed' && (
-                    <div className="truncate text-xs text-danger" role="alert" title="GET /api/v1/session/me failed, so actions are hidden. Reload or sign in again.">
-                      Permissions unavailable
-                    </div>
-                  )}
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={signOut}
-                aria-label="Sign out"
-                title="Sign out"
-                className="flex-none rounded-md p-1.5 text-ink-muted hover:bg-surface-2 hover:text-danger"
-              >
-                <IconSignOut size={16} />
-              </button>
-            </div>
-          )}
         </aside>
 
         <div className="flex flex-1 min-h-0 flex-col">
-          <header className="flex items-center justify-between border-b border-line bg-surface px-6 py-3">
-            <div className="flex items-center gap-2 text-sm">
-              {tenantId && (
-                <span
-                  className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2.5 py-1 text-xs text-ink-soft"
-                  title={`Current tenant (${tenantId})`}
-                >
-                  <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />
-                  {/* Falls back to the raw id while the GET /api/v1/session/me lookup is in
-                      flight or if it fails -- see the sidebar user label just above for the
-                      identical fallback reasoning. */}
-                  {tenantName ?? tenantId}
-                </span>
-              )}
-            </div>
-            {/* Top-right project selector, per the user's own request - shared across Workflow
-                Studio and this header; see ProjectDropdown.tsx's own header. */}
-            <ProjectDropdown />
-          </header>
-
           <main id="main-content" className="flex-1 min-h-0 overflow-y-auto p-6">
             <Outlet />
           </main>
         </div>
       </div>
+
+      <AppFooter />
     </div>
   );
 }

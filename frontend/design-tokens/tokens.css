@@ -23,9 +23,14 @@
   data-theme="light"/"dark" on <html>; the default "system" setting
   stamps neither, so :root and the prefers-color-scheme query below are
   what most viewers actually see.
+
+  Scoped themes: the [data-theme] selectors also match any element below the root (not only
+  <html>), so a region can be forced light or dark regardless of the viewer's setting. The dev
+  style guide (/dev/ui) uses this to show every component in both themes side by side.
 */
 
-:root {
+:root,
+[data-theme="light"] {
   /* Surfaces — corrected 2026-10-30 per explicit direction: white, not grey-tinted. The page
      background and card surfaces are the same white; separation between them comes from
      --color-line borders and shadow, never a background-color step, so the product reads as
@@ -36,10 +41,11 @@
   --color-surface-2: #F1F6FB;
   --color-surface-raised: #FFFFFF;
 
-  /* Text */
+  /* Text. ink-muted was darkened in build-console-design-system so small muted text meets AA (4.5:1)
+     on the page background in both themes. */
   --color-ink: #16202B;
   --color-ink-soft: #57677A;
-  --color-ink-muted: #8295A6;
+  --color-ink-muted: #637587;
 
   /* Structure */
   --color-line: #E3E9EF;
@@ -65,6 +71,24 @@
   --color-warning: #92600E;
   --color-warning-tint: #F6EADC;
 
+  /* Interaction colours (build-console-design-system). Hover shades for the two solid button
+     fills, and the ink drawn on a solid danger fill (white on the light red, near-black on the
+     lighter dark-theme red, so both themes keep AA text contrast). The focus ring is its own
+     token so it can diverge from the brand accent in a rebrand without touching components. */
+  --color-accent-hover: #006CBE;
+  --color-danger-ink: #FFFFFF;
+  --color-danger-hover: #9C1F18;
+  --color-focus-ring: var(--color-accent);
+
+  /* Elevation scale: cards use sm, menus and popovers md, dialogs lg. */
+  --shadow-sm: 0 1px 2px 0 rgb(22 32 43 / 0.06);
+  --shadow-md: 0 4px 12px -2px rgb(22 32 43 / 0.12);
+  --shadow-lg: 0 12px 32px -4px rgb(22 32 43 / 0.22);
+
+  /* Application chrome heights, shared by the header, footer and anything pinned under them. */
+  --header-height: 3.5rem;
+  --footer-height: 2rem;
+
   /* Typography — Segoe UI / Cascadia Code, matching every planning
      document in this repo, so the product and its own documentation
      read as one platform, not two */
@@ -84,6 +108,7 @@
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
+  --radius-full: 9999px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -95,7 +120,7 @@
 
     --color-ink: #E8ECF0;
     --color-ink-soft: #9AA7B4;
-    --color-ink-muted: #6C7A88;
+    --color-ink-muted: #7C8A98;
 
     --color-line: #303A45;
     --color-border: #3A4652;
@@ -110,10 +135,18 @@
     --color-danger-tint: #3A1F1D;
     --color-warning: #D9A54B;
     --color-warning-tint: #332818;
+    --color-accent-hover: #8CC4EA;
+    --color-danger-ink: #2A0F0D;
+    --color-danger-hover: #EB908A;
+
+    --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.4);
+    --shadow-md: 0 4px 12px -2px rgb(0 0 0 / 0.5);
+    --shadow-lg: 0 12px 32px -4px rgb(0 0 0 / 0.6);
   }
 }
 
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+[data-theme="dark"] {
   --color-bg: #11151B;
   --color-surface: #1A2028;
   --color-surface-2: #212832;
@@ -121,7 +154,7 @@
 
   --color-ink: #E8ECF0;
   --color-ink-soft: #9AA7B4;
-  --color-ink-muted: #6C7A88;
+  --color-ink-muted: #7C8A98;
 
   --color-line: #303A45;
   --color-border: #3A4652;
@@ -136,4 +169,11 @@
   --color-danger-tint: #3A1F1D;
   --color-warning: #D9A54B;
   --color-warning-tint: #332818;
+  --color-accent-hover: #8CC4EA;
+  --color-danger-ink: #2A0F0D;
+  --color-danger-hover: #EB908A;
+
+  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.4);
+  --shadow-md: 0 4px 12px -2px rgb(0 0 0 / 0.5);
+  --shadow-lg: 0 12px 32px -4px rgb(0 0 0 / 0.6);
 }

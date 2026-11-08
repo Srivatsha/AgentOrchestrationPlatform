@@ -7,6 +7,10 @@
  * start / end / retry count (the item's current RetryCount and last ExceptionMessage only -- there is no
  * per-attempt history), a re-queue action for Failed or Abandoned items, an add-item dialog, and live
  * reconciliation by item that never resets the page or filter (see `useQueueItems`).
+ *
+ * Updated 2026-11-08 (build-console-design-system): the filter row is a shared `Toolbar`, buttons use the
+ * shared `Button`, and Add item and Re-queue are offered only to people holding `queues.manage`
+ * (UX only: the Gateway still decides).
  */
 import { useState } from 'react';
 import { useClients } from '../clients/ClientProvider';
@@ -15,6 +19,8 @@ import { ApiError } from '../api/errors';
 import type { QueueItemStatus, QueueItemSummary } from '../api/IQueueClient';
 import { Dialog } from './Dialog';
 import { IconPlus } from './icons';
+import { Button, Toolbar, ToolbarGroup } from './ui';
+import { PERMISSIONS, useHasPermission } from '../auth/permissions';
 
 const STATUS_TONE: Record<QueueItemSummary['statusName'], string> = {
   New: 'bg-accent-tint text-accent',
@@ -62,9 +68,12 @@ function when(value: string | null): string {
  * 2. Read the page through `useQueueItems`, which polls without touching either value.
  * 3. Render loading, error (403 gets its own wording), empty (filtered or not) or the table.
  * 4. Re-queue posts then refreshes; the add dialog posts then refreshes.
+ * 5. Offer Add item and Re-queue only when the user holds `queues.manage`.
  */
 export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onChanged?: () => void }) {
   const { queueClient } = useClients();
+  // Add item and Re-queue need queues.manage (UX only; the Gateway re-checks).
+  const canManage = useHasPermission(PERMISSIONS.queuesManage);
   const [page, setPage] = useState(0);
   const [status, setStatus] = useState<QueueItemStatus | null>(null);
   const { items, totalCount, isLoading, error, refresh } = useQueueItems(queueId, page, QUEUE_ITEMS_PAGE_SIZE, status);
@@ -99,8 +108,8 @@ export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onCha
 
   return (
     <div className="border-t border-line bg-bg px-4 py-3">
-      <div className="mb-2 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+      <Toolbar label="Queue item controls" className="mb-2 justify-between">
+        <ToolbarGroup>
           <label className="text-xs text-ink-muted" htmlFor={`status-${queueId}`}>
             Status
           </label>
@@ -117,12 +126,14 @@ export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onCha
               </option>
             ))}
           </select>
-        </div>
-        <button type="button" className="btn-secondary" onClick={() => setShowAdd(true)}>
-          <IconPlus size={14} />
-          Add item
-        </button>
-      </div>
+        </ToolbarGroup>
+        {canManage && (
+          <Button onClick={() => setShowAdd(true)}>
+            <IconPlus size={14} />
+            Add item
+          </Button>
+        )}
+      </Toolbar>
 
       {actionError && (
         <p className="mb-2 text-xs text-danger" role="alert">
@@ -178,16 +189,15 @@ export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onCha
                     <td className="py-1.5 pr-3 text-ink-soft">{when(item.endedAt)}</td>
                     <td className="max-w-xs break-words py-1.5 pr-3 text-ink-soft">{item.exceptionMessage || '—'}</td>
                     <td className="py-1.5">
-                      {requeueable && (
-                        <button
-                          type="button"
-                          className="btn-secondary"
+                      {requeueable && canManage && (
+                        <Button
+                          size="sm"
                           disabled={busyItem === item.itemId}
                           aria-label={`Re-queue ${item.reference || item.itemId}`}
                           onClick={() => void handleRequeue(item)}
                         >
                           {busyItem === item.itemId ? 'Re-queuing…' : 'Re-queue'}
-                        </button>
+                        </Button>
                       )}
                     </td>
                   </tr>
@@ -200,20 +210,15 @@ export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onCha
               {first}–{last} of {totalCount}
             </span>
             <div className="flex items-center gap-2">
-              <button type="button" className="btn-secondary" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>
+              <Button size="sm" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>
                 Previous
-              </button>
+              </Button>
               <span>
                 Page {page + 1} of {pageCount}
               </span>
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={page + 1 >= pageCount}
-                onClick={() => setPage((p) => p + 1)}
-              >
+              <Button size="sm" disabled={page + 1 >= pageCount} onClick={() => setPage((p) => p + 1)}>
                 Next
-              </button>
+              </Button>
             </div>
           </nav>
         </>
@@ -311,12 +316,10 @@ function AddItemDialog({ queueId, onClose, onAdded }: { queueId: string; onClose
           </p>
         )}
         <div className="flex justify-end gap-2 pt-1">
-          <button type="button" className="btn-secondary" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="button" className="btn-primary" disabled={submitting} onClick={() => void submit()}>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={submitting} onClick={() => void submit()}>
             {submitting ? 'Adding…' : 'Add item'}
-          </button>
+          </Button>
         </div>
       </div>
     </Dialog>

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueueItemsPanel } from './QueueItemsPanel';
 import { ClientProvider } from '../clients/ClientProvider';
+import { AuthContextTestHarness } from '../auth/testHarness';
 import { ApiError } from '../api/errors';
 import { QUEUE_ITEMS_POLL_MS } from '../hooks/useQueueItems';
 import type { IQueueClient, QueueItemSummary, QueueItemsPage } from '../api/IQueueClient';
@@ -38,8 +39,8 @@ function pageOf(items: QueueItemSummary[], totalCount = items.length, page = 0):
 /** The fake client: every method is a vitest spy. */
 type FakeClient = IQueueClient & { [K in keyof IQueueClient]: IQueueClient[K] & Mock };
 
-/** Renders the panel over a fake client; returns the client's spies. */
-function renderPanel(over: Partial<IQueueClient> = {}, onChanged = vi.fn()) {
+/** Renders the panel over a fake client, as a user holding `permissions` (default: queues.manage); returns the client's spies. */
+function renderPanel(over: Partial<IQueueClient> = {}, onChanged = vi.fn(), permissions: readonly string[] = ['queues.manage']) {
   const client = {
     listQueues: vi.fn(async () => []),
     createQueue: vi.fn(),
@@ -49,9 +50,11 @@ function renderPanel(over: Partial<IQueueClient> = {}, onChanged = vi.fn()) {
     ...over,
   } as unknown as FakeClient;
   render(
-    <ClientProvider clients={{ queueClient: client }}>
-      <QueueItemsPanel queueId="q1" onChanged={onChanged} />
-    </ClientProvider>,
+    <AuthContextTestHarness session={null} permissions={permissions}>
+      <ClientProvider clients={{ queueClient: client }}>
+        <QueueItemsPanel queueId="q1" onChanged={onChanged} />
+      </ClientProvider>
+    </AuthContextTestHarness>,
   );
   return { client, onChanged };
 }
@@ -334,5 +337,22 @@ describe('QueueItemsPanel polling', () => {
     expect(client.listItems.mock.calls.length).toBe(before);
     await act(async () => { setHidden(false); });
     expect(client.listItems.mock.calls.length).toBe(before + 1);
+  });
+});
+
+describe('QueueItemsPanel permission gating', () => {
+  const failed = item({ itemId: 'i-f', reference: 'r-failed', statusName: 'Failed' });
+
+  it('shows Add item and Re-queue to a user with queues.manage', async () => {
+    renderPanel({ listItems: vi.fn(async () => pageOf([failed])) }, vi.fn(), ['queues.manage']);
+    expect(await screen.findByRole('button', { name: 'Re-queue r-failed' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /add item/i })).toBeInTheDocument();
+  });
+
+  it('hides Add item and Re-queue without queues.manage but still lists the items', async () => {
+    renderPanel({ listItems: vi.fn(async () => pageOf([failed])) }, vi.fn(), ['runs.view']);
+    expect(await screen.findByText('r-failed')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /re-queue/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /add item/i })).toBeNull();
   });
 });

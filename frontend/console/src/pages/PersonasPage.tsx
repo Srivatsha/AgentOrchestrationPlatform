@@ -5,10 +5,13 @@
  * and lets an authorized caller assign/revoke a persona for a user. Every mutating action here
  * re-validates server-side (build-identity-access-service's IPersonaAssignmentService); a 403 or
  * the last-Admin guard's 409 both surface as real, visible error states, never a silent no-op.
+ *
+ * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar and the shared Button; the revoke submit is the danger button.
  */
 import { useState } from 'react';
 import { usePersonas } from '../hooks/usePersonas';
 import { useClients } from '../clients/ClientProvider';
+import { Button, PageHeader, Toolbar } from '../components/ui';
 import { Dialog } from '../components/Dialog';
 import { IconLock, IconPersonas } from '../components/icons';
 import { ApiError } from '../api/errors';
@@ -57,20 +60,19 @@ export function PersonasPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Personas</h1>
-          <p className="text-sm text-ink-soft">Role-based access. Every grant/revoke is re-checked server-side.</p>
-        </div>
-        <div className="flex gap-2">
-          <button type="button" onClick={() => openDialog('assign')} className="btn-primary">
-            Assign persona
-          </button>
-          <button type="button" onClick={() => openDialog('revoke')} className="btn-secondary">
-            Revoke persona
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title="Personas"
+        subtitle="Role-based access. Every grant/revoke is re-checked server-side."
+        className="mb-0"
+        actions={
+          <Toolbar label="Persona actions">
+            <Button variant="primary" onClick={() => openDialog('assign')}>
+              Assign persona
+            </Button>
+            <Button onClick={() => openDialog('revoke')}>Revoke persona</Button>
+          </Toolbar>
+        }
+      />
 
       <div className="rounded-md border border-warning bg-warning-tint px-3 py-2 text-xs text-warning" role="note">
         <IconLock size={12} className="mr-1 inline" />
@@ -149,17 +151,14 @@ export function PersonasPage() {
             )}
 
             <div className="flex justify-end gap-2 pt-1">
-              <button type="button" className="btn-secondary" onClick={() => setShowAssign(false)}>
-                Close
-              </button>
-              <button
-                type="button"
-                className="btn-primary"
+              <Button onClick={() => setShowAssign(false)}>Close</Button>
+              <Button
+                variant={mode === 'revoke' ? 'danger' : 'primary'}
                 disabled={!userId.trim() || !personaRoleId || submitting}
                 onClick={handleSubmit}
               >
                 {submitting ? 'Submitting…' : mode === 'assign' ? 'Grant persona' : 'Revoke persona'}
-              </button>
+              </Button>
             </div>
           </div>
         </Dialog>

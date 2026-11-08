@@ -46,6 +46,12 @@ describe('ProjectsPage archive (G13)', () => {
     expect(archive).not.toHaveBeenCalled();
   });
 
+  it('styles the archive confirm as the danger button', async () => {
+    renderPage(vi.fn(async () => undefined));
+    fireEvent.click(await screen.findByRole('button', { name: /archive project/i }));
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Archive' })).toHaveClass('btn-danger');
+  });
+
   it('archives after confirmation', async () => {
     const archive = vi.fn(async () => undefined);
     renderPage(archive);

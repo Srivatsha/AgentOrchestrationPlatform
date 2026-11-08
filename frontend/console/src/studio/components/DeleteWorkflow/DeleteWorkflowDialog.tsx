@@ -3,9 +3,11 @@
 // panel so both promise the same thing. The wording states what the Registry actually does: the
 // workflow stops being usable, but history stays (see IWorkflowDefinitionStore.DeleteAsync). There
 // is no restore in the app, so this says so rather than implying an undo.
+// Updated 2026-11-08 (build-console-design-system): the confirm button is the solid danger Button.
 
 import { useState } from 'react';
 import { Dialog } from '../../../components/Dialog';
+import { Button } from '../../../components/ui';
 import { ApiError } from '../../../api/errors';
 import type { IWorkflowDefinitionClient, WorkflowDefinitionSummary } from '../../api/workflowDefinitionClient';
 
@@ -58,18 +60,12 @@ export function DeleteWorkflowDialog({ workflow, client, onClose, onDeleted }: D
           </p>
         )}
         <div className="flex justify-end gap-2 pt-1">
-          <button type="button" className="btn-secondary" onClick={onClose} disabled={deleting}>
+          <Button onClick={onClose} disabled={deleting}>
             Cancel
-          </button>
-          <button
-            type="button"
-            className="rounded-sm border border-danger bg-surface px-3 py-1 text-sm text-danger disabled:opacity-50"
-            onClick={() => void handleDelete()}
-            disabled={deleting}
-            data-testid="confirm-delete-workflow"
-          >
+          </Button>
+          <Button variant="danger" onClick={() => void handleDelete()} disabled={deleting} data-testid="confirm-delete-workflow">
             {deleting ? 'Deleting…' : 'Delete workflow'}
-          </button>
+          </Button>
         </div>
       </div>
     </Dialog>

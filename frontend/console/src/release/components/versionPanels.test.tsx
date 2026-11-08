@@ -239,6 +239,12 @@ describe('PromotionPanel', () => {
     await waitFor(() => expect(client.rollback).toHaveBeenCalledWith('wf', 'Prod'));
   });
 
+  it('styles the rollback confirm as the danger button', async () => {
+    setup({});
+    fireEvent.click(await screen.findByText('Rollback Prod'));
+    expect(screen.getByText('Confirm rollback')).toHaveClass('btn-danger');
+  });
+
   it('disables promoting a version to the environment it is already live in', async () => {
     setup({});
     fireEvent.change(await screen.findByLabelText('Version to promote'), { target: { value: 'v-1' } });

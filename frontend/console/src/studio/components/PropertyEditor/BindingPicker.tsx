@@ -8,6 +8,7 @@
 //   * Assets                    the project's and tenant's NON-credential assets; a Credential asset is
 //                               never offered here (it can only be chosen as a credential scope)
 // Typing a binding by hand remains possible - the picker only inserts text.
+// Updated 2026-11-08 (build-console-design-system review): insert and apply buttons use the shared small button.
 
 import { useState } from 'react';
 import type { AssetSummary } from '../../../api/IAssetClient';
@@ -55,7 +56,7 @@ export function BindingPicker({ graph, registry, nodeId, assets, describedBy, on
         aria-expanded={open}
         aria-describedby={describedBy}
         onClick={() => setOpen((o) => !o)}
-        className="self-start text-xs px-2 py-0.5 rounded-sm border border-border bg-surface text-accent"
+        className="btn-secondary btn-sm self-start"
       >
         Insert binding
       </button>
@@ -76,7 +77,7 @@ export function BindingPicker({ graph, registry, nodeId, assets, describedBy, on
                 onChange={(e) => setInputPath(e.target.value)}
                 className="flex-1 border border-border rounded-sm px-1 py-0.5 text-xs bg-surface text-ink"
               />
-              <button type="button" role="menuitem" disabled={inputPath.trim() === ''} className="text-xs px-2 rounded-sm border border-border text-ink disabled:opacity-50" onClick={() => choose(inputBinding(inputPath.trim()))}>
+              <button type="button" role="menuitem" disabled={inputPath.trim() === ''} className="btn-secondary btn-sm" onClick={() => choose(inputBinding(inputPath.trim()))}>
                 Insert
               </button>
             </div>
@@ -115,7 +116,7 @@ export function BindingPicker({ graph, registry, nodeId, assets, describedBy, on
                   onChange={(e) => setItemPath(e.target.value)}
                   className="flex-1 border border-border rounded-sm px-1 py-0.5 text-xs bg-surface text-ink"
                 />
-                <button type="button" role="menuitem" disabled={itemPath.trim() === ''} className="text-xs px-2 rounded-sm border border-border text-ink disabled:opacity-50" onClick={() => choose(`{{item.${itemPath.trim().replace(/^\./, '')}}}`)}>
+                <button type="button" role="menuitem" disabled={itemPath.trim() === ''} className="btn-secondary btn-sm" onClick={() => choose(`{{item.${itemPath.trim().replace(/^\./, '')}}}`)}>
                   Insert
                 </button>
               </div>

@@ -197,6 +197,12 @@ describe('RunDetailPage Cancel', () => {
     await waitFor(() => expect(runControl.cancelRun).toHaveBeenCalledWith(RUN_ID, 'wrong input'));
   });
 
+  it('styles the cancel-run confirm as the danger button', async () => {
+    renderPage();
+    fireEvent.click(await screen.findByTestId('run-cancel'));
+    expect(screen.getByTestId('confirm-cancel')).toHaveClass('btn-danger');
+  });
+
   it('shows "Cancellation requested" as a fact, keeps the real status, and hides Cancel', async () => {
     renderPage({ timeline: makeTimeline({ cancellationRequested: true }) });
     expect(await screen.findByTestId('cancellation-requested')).toHaveTextContent('Cancellation requested');

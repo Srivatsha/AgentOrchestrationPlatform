@@ -1,5 +1,7 @@
 /*
   File: index.css
+  (Button, toolbar and tab classes reworked in build-console-design-system: one shared look,
+  edited here and in tokens.css only.)
   App entry stylesheet. Imports the one shared token source (frontend/design-tokens/tokens.css)
   before Tailwind's own layers, per that file's README ("Import tokens.css once at the app's
   entry point, before any component styles"), then the three Tailwind layers. No literal color/
@@ -26,7 +28,7 @@
      operated by people who tab through it all day, not a marketing page where focus rings are
      an afterthought. */
   :focus-visible {
-    @apply outline-none ring-2 ring-accent ring-offset-2 ring-offset-bg;
+    @apply outline-none ring-2 ring-focus ring-offset-2 ring-offset-bg;
   }
 }
 
@@ -55,16 +57,82 @@
     @apply rounded-lg border border-line bg-surface p-4 shadow-sm;
   }
 
+  /*
+    Buttons. One shared base for every variant (so focus, disabled, spacing and radius change in
+    one place), then a fill per variant, then optional size modifiers that combine with any
+    variant: `btn-sm` (compact) and `btn-icon` (square, for an icon-only control, which must also
+    carry an aria-label). Variants: btn-primary (main action), btn-secondary (neutral),
+    btn-ghost (low emphasis, no border), btn-danger (solid, confirms a destructive action),
+    btn-danger-text (inline destructive link, e.g. a table row Delete). Focus uses the global
+    :focus-visible ring above; disabled dims and blocks the pointer.
+  */
+  .btn-primary,
+  .btn-secondary,
+  .btn-ghost,
+  .btn-danger,
+  .btn-danger-text {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors disabled:pointer-events-none disabled:opacity-50;
+  }
+
   .btn-primary {
-    @apply inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink hover:opacity-90 disabled:opacity-50;
+    @apply bg-accent text-accent-ink hover:bg-accent-hover;
   }
 
   .btn-secondary {
-    @apply inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm font-medium text-ink-soft hover:bg-surface-2 disabled:opacity-50;
+    @apply border border-border bg-surface text-ink-soft hover:bg-surface-2 hover:text-ink;
+  }
+
+  .btn-ghost {
+    @apply text-ink-soft hover:bg-surface-2 hover:text-ink;
+  }
+
+  .btn-danger {
+    @apply bg-danger text-danger-ink hover:bg-danger-hover;
   }
 
   .btn-danger-text {
-    @apply inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-danger hover:bg-danger-tint;
+    @apply px-2 py-1 text-xs text-danger hover:bg-danger-tint;
+  }
+
+  .btn-sm {
+    @apply gap-1 px-2 py-1 text-xs;
+  }
+
+  .btn-icon {
+    @apply p-1.5;
+  }
+
+  .btn-icon.btn-sm {
+    @apply p-1;
+  }
+
+  /*
+    Toolbar: one horizontal strip of controls (page actions, filters, Studio's canvas tools).
+    Groups inside it are separated by a thin divider; it wraps on narrow screens rather than
+    overflowing. the toolbar ARIA role is set by the Toolbar component, never by hand.
+  */
+  .toolbar {
+    @apply flex flex-wrap items-center gap-2;
+  }
+
+  .toolbar-group {
+    @apply flex items-center gap-1;
+  }
+
+  .toolbar-group + .toolbar-group {
+    @apply border-l border-line pl-2;
+  }
+
+  /*
+    Tabs: a bottom-bordered tab strip; the selected tab carries the accent underline and ink
+    colour. the tab ARIA roles are set by the Tabs component, never by hand.
+  */
+  .tab-list {
+    @apply flex gap-1 overflow-x-auto border-b border-line;
+  }
+
+  .tab {
+    @apply -mb-px inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 py-2 text-sm font-medium text-ink-soft transition-colors hover:text-ink aria-selected:border-accent aria-selected:text-accent;
   }
 
   .field-label {

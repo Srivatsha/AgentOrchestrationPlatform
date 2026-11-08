@@ -1,0 +1,11 @@
+/**
+ * File: index.ts
+ * Barrel for the shared UI components, so pages import them from one place:
+ * `import { PageHeader, Tabs, Toolbar, Button } from '../components/ui'`.
+ */
+export { Alert, type AlertTone } from './Alert';
+export { Button, buttonClass, type ButtonProps, type ButtonSize, type ButtonVariant } from './Button';
+export { EmptyState } from './EmptyState';
+export { PageHeader, type Crumb } from './PageHeader';
+export { Tabs, type TabDef, type TabsProps } from './Tabs';
+export { Toolbar, ToolbarGroup } from './Toolbar';

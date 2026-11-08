@@ -3,7 +3,9 @@
 // own getPropertySchema() - never a node-type-specific switch statement (the same OCP seam the
 // node type registry itself guarantees: a new node type's property form appears automatically the
 // moment its own INodeTypeDefinition is registered, with zero changes to this file).
+// Updated 2026-11-08 (build-console-design-system): Delete node is the inline danger Button.
 
+import { Button } from '../../../components/ui';
 import { useRef, type ChangeEvent } from 'react';
 import type { AssetSummary } from '../../../api/IAssetClient';
 import { findBindingReferences } from '../../domain/dataMapping/bindingSyntax';
@@ -283,9 +285,9 @@ export function NodePropertyEditor({ node, definition, isStart, onPropertyChange
         >
           {isStart ? 'Start node' : 'Set as start'}
         </button>
-        <button type="button" onClick={onDelete} className="text-sm px-2 py-1 rounded-sm border border-danger text-danger bg-surface">
+        <Button variant="danger-text" onClick={onDelete} className="border border-danger">
           Delete node
-        </button>
+        </Button>
       </div>
     </div>
   );

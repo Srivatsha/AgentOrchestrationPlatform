@@ -7,6 +7,8 @@
  * Focus moves in on open, stays in while open, and returns on close. Beyond keyboard use this protects
  * work: with focus left behind on the page, a page-level shortcut such as Delete acts on whatever is
  * selected behind the modal.
+ *
+ * Updated 2026-11-08 (build-console-design-system review): close is the shared ghost icon button.
  */
 import { useEffect, useId, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { IconX } from './icons';
@@ -77,7 +79,7 @@ export function Dialog({ title, onClose, children }: { title: string; onClose():
           <h2 id={titleId} className="font-display text-lg font-semibold text-ink">
             {title}
           </h2>
-          <button type="button" onClick={onClose} aria-label="Close" className="rounded-sm p-1 text-ink-muted hover:bg-surface-2">
+          <button type="button" onClick={onClose} aria-label="Close" className="btn-ghost btn-icon btn-sm">
             <IconX size={16} />
           </button>
         </div>

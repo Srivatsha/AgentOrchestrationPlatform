@@ -24,6 +24,8 @@
  * archive shows an alert instead of an unhandled rejection.
  *
  * The active tab is held in the URL (`?tab=`), so Back from a run opened in the Runs tab returns there.
+ *
+ * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar, EmptyState and the shared Tabs (still `?tab=`, same URL rules); the archive confirm uses the danger tone.
  */
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -31,6 +33,7 @@ import { useProjects } from '../hooks/useProjects';
 import { useProjectMetrics } from '../hooks/useProjectMetrics';
 import { useClients } from '../clients/ClientProvider';
 import { useSelectedProject } from '../projects/ProjectContext';
+import { Button, EmptyState, PageHeader, Tabs, Toolbar } from '../components/ui';
 import { Dialog } from '../components/Dialog';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { StatTile } from '../components/StatTile';
@@ -202,16 +205,19 @@ export function ProjectsPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="font-display text-xl font-semibold text-ink">Projects</h1>
-          <p className="text-sm text-ink-soft">Group workflows, queues, and assets under a project.</p>
-        </div>
-        <button type="button" onClick={() => setShowCreate(true)} className="btn-primary">
-          <IconPlus size={16} />
-          New project
-        </button>
-      </div>
+      <PageHeader
+        title="Projects"
+        subtitle="Group workflows, queues, and assets under a project."
+        className="mb-0"
+        actions={
+          <Toolbar label="Project actions">
+            <Button variant="primary" onClick={() => setShowCreate(true)}>
+              <IconPlus size={16} />
+              New project
+            </Button>
+          </Toolbar>
+        }
+      />
 
       {isLoading && <p className="text-sm text-ink-soft">Loading projects…</p>}
       {error && (
@@ -221,10 +227,7 @@ export function ProjectsPage() {
       )}
 
       {!isLoading && !error && active.length === 0 && (
-        <div className="card flex flex-col items-center gap-2 py-10 text-center">
-          <IconProjects size={28} className="text-ink-muted" />
-          <p className="text-sm text-ink-soft">No projects yet. Create one to start grouping work.</p>
-        </div>
+        <EmptyState icon={<IconProjects size={28} />} title="No projects yet" description="Create one to start grouping work." />
       )}
 
       {!isLoading && !error && active.length > 0 && !selectedProject && (
@@ -238,16 +241,16 @@ export function ProjectsPage() {
               <h2 className="font-display text-lg font-semibold text-ink">{selectedProject.name}</h2>
               {selectedProject.description && <p className="text-sm text-ink-soft">{selectedProject.description}</p>}
             </div>
-            <div className="flex items-center gap-2">
-              <button type="button" onClick={openEdit} className="btn-secondary px-2.5 py-1 text-xs flex items-center gap-1.5">
+            <Toolbar label="Selected project actions">
+              <Button size="sm" onClick={openEdit}>
                 <IconEdit size={14} />
                 Edit
-              </button>
-              <button type="button" onClick={() => setConfirmArchive(true)} disabled={archiving} className="btn-danger-text">
+              </Button>
+              <Button variant="danger-text" onClick={() => setConfirmArchive(true)} disabled={archiving}>
                 <IconArchive size={14} />
                 {archiving ? 'Archiving…' : 'Archive project'}
-              </button>
-            </div>
+              </Button>
+            </Toolbar>
           </div>
 
           {archiveError && (
@@ -278,25 +281,12 @@ export function ProjectsPage() {
             </section>
           )}
 
-          <div className="border-b border-line">
-            <nav className="flex gap-1" aria-label="Project sections">
-              {TABS.map((tab) => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setActiveTab(tab.key)}
-                  aria-current={activeTab === tab.key ? 'page' : undefined}
-                  className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${
-                    activeTab === tab.key
-                      ? 'border-accent text-accent'
-                      : 'border-transparent text-ink-soft hover:border-line hover:text-ink'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </nav>
-          </div>
+          <Tabs
+            label="Project sections"
+            tabs={TABS.map((t) => ({ id: t.key, label: t.label }))}
+            value={activeTab}
+            onChange={(id) => setActiveTab(id as TabKey)}
+          />
 
           {activeTab === 'workflows' && <ProjectWorkflowsTab projectId={selectedProject.projectId} />}
           {activeTab === 'assets' && <AssetsPage projectId={selectedProject.projectId} />}
@@ -310,6 +300,7 @@ export function ProjectsPage() {
           title="Archive project"
           confirmLabel="Archive"
           busy={archiving}
+          tone="danger"
           onConfirm={() => handleArchive(selectedProject.projectId)}
           onCancel={() => setConfirmArchive(false)}
         >
@@ -345,12 +336,10 @@ export function ProjectsPage() {
               </p>
             )}
             <div className="flex justify-end gap-2 pt-1">
-              <button type="button" className="btn-secondary" onClick={() => setShowCreate(false)}>
-                Cancel
-              </button>
-              <button type="button" className="btn-primary" disabled={!name.trim() || submitting} onClick={handleCreate}>
+              <Button onClick={() => setShowCreate(false)}>Cancel</Button>
+              <Button variant="primary" disabled={!name.trim() || submitting} onClick={handleCreate}>
                 {submitting ? 'Creating…' : 'Create project'}
-              </button>
+              </Button>
             </div>
           </div>
         </Dialog>
@@ -389,12 +378,10 @@ export function ProjectsPage() {
               </p>
             )}
             <div className="flex justify-end gap-2 pt-1">
-              <button type="button" className="btn-secondary" onClick={() => setShowEdit(false)}>
-                Cancel
-              </button>
-              <button type="button" className="btn-primary" disabled={!editName.trim() || editSubmitting} onClick={handleEditSave}>
+              <Button onClick={() => setShowEdit(false)}>Cancel</Button>
+              <Button variant="primary" disabled={!editName.trim() || editSubmitting} onClick={handleEditSave}>
                 {editSubmitting ? 'Saving…' : 'Save changes'}
-              </button>
+              </Button>
             </div>
           </div>
         </Dialog>

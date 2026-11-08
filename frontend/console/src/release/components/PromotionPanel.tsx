@@ -14,6 +14,8 @@
 // one input, `canPromote`: when false (the signed-in role may not promote) the Promote/Rollback buttons
 // are not rendered and the panel says it is read-only. That is advisory UX only; the server still
 // refuses every promote/rollback it does not allow, and those refusals are shown verbatim.
+// Updated 2026-11-08 (build-console-design-system): Confirm rollback is the solid danger button.
+// Updated 2026-11-08 (build-console-design-system review): buttons use the shared btn-sm size.
 
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '../../api/errors';
@@ -225,20 +227,20 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
                     <span className="text-ink-soft">
                       Make v{selected.versionNumber} live in {env.environment}?
                     </span>
-                    <button type="button" disabled={busy} onClick={() => void run({ kind: 'promote', environment: env.environment })} className="btn-primary px-2 py-0.5 text-xs disabled:opacity-50">
+                    <button type="button" disabled={busy} onClick={() => void run({ kind: 'promote', environment: env.environment })} className="btn-primary btn-sm">
                       Confirm promote
                     </button>
-                    <button type="button" disabled={busy} onClick={() => setPending(null)} className="btn-secondary px-2 py-0.5 text-xs">
+                    <button type="button" disabled={busy} onClick={() => setPending(null)} className="btn-secondary btn-sm">
                       Cancel
                     </button>
                   </>
                 ) : rollbackConfirming ? (
                   <>
                     <span className="text-ink-soft">Return {env.environment} to the version live before the current one?</span>
-                    <button type="button" disabled={busy} onClick={() => void run({ kind: 'rollback', environment: env.environment })} className="btn-primary px-2 py-0.5 text-xs disabled:opacity-50">
+                    <button type="button" disabled={busy} onClick={() => void run({ kind: 'rollback', environment: env.environment })} className="btn-danger btn-sm">
                       Confirm rollback
                     </button>
-                    <button type="button" disabled={busy} onClick={() => setPending(null)} className="btn-secondary px-2 py-0.5 text-xs">
+                    <button type="button" disabled={busy} onClick={() => setPending(null)} className="btn-secondary btn-sm">
                       Cancel
                     </button>
                   </>
@@ -249,7 +251,7 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
                       disabled={busy || alreadyLive}
                       title={alreadyLive ? `v${selected.versionNumber} is already live in ${env.environment}.` : undefined}
                       onClick={() => setPending({ kind: 'promote', environment: env.environment })}
-                      className="btn-secondary px-2 py-0.5 text-xs disabled:opacity-50"
+                      className="btn-secondary btn-sm"
                     >
                       Promote v{selected.versionNumber} to {env.environment}
                     </button>
@@ -258,7 +260,7 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
                       disabled={busy || env.versionId === null}
                       title={env.versionId === null ? 'Nothing is live here to roll back.' : undefined}
                       onClick={() => setPending({ kind: 'rollback', environment: env.environment })}
-                      className="btn-secondary px-2 py-0.5 text-xs disabled:opacity-50"
+                      className="btn-secondary btn-sm"
                     >
                       Rollback {env.environment}
                     </button>

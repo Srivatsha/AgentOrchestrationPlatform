@@ -9,10 +9,12 @@
 // same file's own create-dialog shape (name + optional description, 409-name-conflict handling)
 // against the new `IWorkflowDefinitionClient.updateWorkflow` - there was previously no way at all
 // to fix a typo in a workflow's name/description.
+// Updated 2026-11-08 (build-console-design-system): the action row is a shared Toolbar, buttons are the shared Button, the empty list is an EmptyState.
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Dialog } from '../../../components/Dialog';
+import { Button, EmptyState, Toolbar } from '../../../components/ui';
 import { IconEdit, IconPlus, IconStudio, IconTrash } from '../../../components/icons';
 import { ApiError } from '../../../api/errors';
 import { useAuth } from '../../../auth/AuthContext';
@@ -107,15 +109,15 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
+      <Toolbar label="Workflow actions" className="justify-between">
         <p className="text-sm text-ink-soft">Workflows authored and run under this project.</p>
         {canAuthor && (
-          <button type="button" onClick={() => setShowCreate(true)} className="btn-primary">
+          <Button variant="primary" onClick={() => setShowCreate(true)}>
             <IconPlus size={16} />
             New workflow
-          </button>
+          </Button>
         )}
-      </div>
+      </Toolbar>
 
       {isLoading && <p className="text-sm text-ink-soft">Loading workflows…</p>}
       {error && (
@@ -125,10 +127,7 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
       )}
 
       {!isLoading && !error && workflows.length === 0 && (
-        <div className="card flex flex-col items-center gap-2 py-10 text-center">
-          <IconStudio size={28} className="text-ink-muted" />
-          <p className="text-sm text-ink-soft">No workflows yet. Create one to start authoring in Studio.</p>
-        </div>
+        <EmptyState icon={<IconStudio size={28} />} title="No workflows yet" description="Create one to start authoring in Studio." />
       )}
 
       {workflows.length > 0 && (
@@ -151,30 +150,21 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
                   <td className="text-ink-soft">{formatDate(w.createdAtUtc)}</td>
                   <td>
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/workflow-studio?workflowId=${encodeURIComponent(w.workflowId)}`)}
-                        className="btn-secondary px-2.5 py-1 text-xs flex items-center gap-1.5"
-                      >
+                      <Button size="sm" onClick={() => navigate(`/workflow-studio?workflowId=${encodeURIComponent(w.workflowId)}`)}>
                         <IconStudio size={14} />
                         Open in Studio
-                      </button>
+                      </Button>
                       {canAuthor && (
-                      <button
-                        type="button"
-                        onClick={() => openEdit(w)}
-                        className="btn-secondary px-2.5 py-1 text-xs flex items-center gap-1.5"
-                        aria-label={`Edit ${w.name}`}
-                      >
-                        <IconEdit size={14} />
-                        Edit
-                      </button>
+                        <Button size="sm" onClick={() => openEdit(w)} aria-label={`Edit ${w.name}`}>
+                          <IconEdit size={14} />
+                          Edit
+                        </Button>
                       )}
                       {canAuthor && (
-                      <button type="button" onClick={() => setDeleteTarget(w)} className="btn-danger-text flex items-center gap-1.5 text-xs" aria-label={`Delete ${w.name}`}>
-                        <IconTrash size={14} />
-                        Delete
-                      </button>
+                        <Button variant="danger-text" onClick={() => setDeleteTarget(w)} aria-label={`Delete ${w.name}`}>
+                          <IconTrash size={14} />
+                          Delete
+                        </Button>
                       )}
                     </div>
                   </td>

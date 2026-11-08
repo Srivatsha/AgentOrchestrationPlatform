@@ -9,6 +9,8 @@
  * components Studio used (moved, not rewritten). Deep links: "Open draft in Studio" goes back to the
  * editor, "Runs" opens this workflow's runs in the Execution console. Promote / Roll back are offered
  * only when `useCanPromote()` says so; the server still decides and its refusals are shown verbatim.
+ *
+ * Updated 2026-11-08 (build-console-design-system): uses PageHeader (with breadcrumbs), Toolbar and the shared Tabs (still `?tab=`).
  */
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -16,6 +18,7 @@ import { ApiError } from '../../api/errors';
 import { useAuth } from '../../auth/AuthContext';
 import { useClients } from '../../clients/ClientProvider';
 import type { WorkflowDefinitionSummary } from '../../studio/api/workflowDefinitionClient';
+import { Tabs, Toolbar, PageHeader, buttonClass } from '../../components/ui';
 import { LiveConfigTab } from '../components/LiveConfigTab';
 import { PromotionPanel } from '../components/PromotionPanel';
 import { TriggersPanel } from '../components/TriggersPanel';
@@ -139,40 +142,25 @@ export function WorkflowReleasePage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div>
-        <Link to="/release/environments" className="text-xs text-accent underline">
-          Back to environments
-        </Link>
-        <div className="mt-1 flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-display font-semibold text-ink">{workflow.name}</h1>
-          <div className="flex-1" />
-          <Link to={`/workflow-studio?workflowId=${encodedId}`} className="btn-secondary" data-testid="open-in-studio">
-            Open draft in Studio
-          </Link>
-          <Link to={`/runs?workflowId=${encodedId}`} className="btn-secondary" data-testid="view-runs">
-            Runs
-          </Link>
-        </div>
-      </div>
+      <PageHeader
+        className="mb-0"
+        breadcrumbs={[{ label: 'Release' }, { label: 'Environments', to: '/release/environments' }, { label: workflow.name }]}
+        title={workflow.name}
+        actions={
+          <Toolbar label="Workflow links">
+            <Link to={`/workflow-studio?workflowId=${encodedId}`} className={buttonClass('secondary')} data-testid="open-in-studio">
+              Open draft in Studio
+            </Link>
+            <Link to={`/runs?workflowId=${encodedId}`} className={buttonClass('secondary')} data-testid="view-runs">
+              Runs
+            </Link>
+          </Toolbar>
+        }
+      />
 
-      <div role="tablist" aria-label="Release sections" className="flex gap-1 border-b border-line">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            id={`release-tab-${t.id}`}
-            aria-selected={tab === t.id}
-            aria-controls="release-tabpanel"
-            onClick={() => selectTab(t.id)}
-            className={`-mb-px border-b-2 px-3 py-1.5 text-sm ${tab === t.id ? 'border-accent text-accent' : 'border-transparent text-ink-soft hover:text-ink'}`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      <div role="tabpanel" id="release-tabpanel" aria-labelledby={`release-tab-${tab}`}>
+      <Tabs label="Release sections" tabs={TABS} value={tab} onChange={(id) => selectTab(id as ReleaseTab)}>
+        {() => (
+          <>
         {tab === 'live' && <LiveConfigTab workflowId={workflow.workflowId} versionsClient={versionsClient} environment={env} onEnvironmentChange={selectEnvironment} />}
         {tab === 'versions' && (
           <div className="flex flex-col gap-2">
@@ -209,7 +197,9 @@ export function WorkflowReleasePage() {
           />
         )}
         {tab === 'triggers' && <TriggersPanel workflowId={workflow.workflowId} client={triggersClient} />}
-      </div>
+          </>
+        )}
+      </Tabs>
     </div>
   );
 }

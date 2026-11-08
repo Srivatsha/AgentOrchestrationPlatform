@@ -3,6 +3,8 @@
  * The inbox's dense table of pending approvals: the step waiting, its workflow and version, a link to
  * the run, the real assignee, and the SLA deadline in its own column (never behind a click). "Review"
  * opens `ApprovalResolveDialog` for one row; the table owns no resolve logic.
+ *
+ * Updated 2026-11-08 (build-console-design-system review): Review uses the shared small button.
  */
 import { useState } from 'react';
 import { PERMISSIONS, useHasPermission } from '../auth/permissions';
@@ -105,7 +107,7 @@ export function ApprovalTaskList({ tasks, outcomes, onResolve, onDecided }: Appr
                 <button
                   type="button"
                   aria-label={`Review approval: ${task.nodeName}`}
-                  className="rounded-sm border border-accent px-2 py-1 text-xs font-medium text-accent hover:bg-accent-tint disabled:opacity-50"
+                  className="btn-secondary btn-sm"
                   disabled={task.status !== 'Pending' || !canResolve}
                   onClick={() => setOpenTaskId(task.taskId)}
                 >

@@ -3,6 +3,7 @@
 // environments it is live in. Per version: View (read-only), Compare (pick two, structured diff),
 // Restore (saves that graph as a NEW draft version - an old version is never modified - then loads
 // it into the editor) and Promote (hands off to the promotion tab with that version selected).
+// Updated 2026-11-08 (build-console-design-system review): buttons use the shared btn-sm size, Close is a ghost button.
 
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '../../api/errors';
@@ -165,10 +166,10 @@ export function VersionHistoryPanel({ client, workflowId, refreshKey, hasUnsaved
                 </span>
               </div>
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                <button type="button" disabled={busy} onClick={() => void handleView(v)} className="btn-secondary px-2 py-0.5 text-xs disabled:opacity-50">
+                <button type="button" disabled={busy} onClick={() => void handleView(v)} className="btn-secondary btn-sm">
                   View
                 </button>
-                <button type="button" disabled={busy} onClick={() => void handleCompare(v)} className="btn-secondary px-2 py-0.5 text-xs disabled:opacity-50">
+                <button type="button" disabled={busy} onClick={() => void handleCompare(v)} className="btn-secondary btn-sm">
                   {!compareFrom ? 'Compare' : compareFrom.versionId === v.versionId ? 'Cancel compare' : `Compare with v${compareFrom.versionNumber}`}
                 </button>
                 {!canAuthor ? null : confirmRestoreId === v.versionId ? (
@@ -176,10 +177,10 @@ export function VersionHistoryPanel({ client, workflowId, refreshKey, hasUnsaved
                     <span className="text-ink-soft">
                       Save v{v.versionNumber} as a new version and load it?{hasUnsavedChanges ? ' Unsaved edits in the editor will be replaced.' : ''}
                     </span>
-                    <button type="button" disabled={busy} onClick={() => void handleRestore(v)} className="btn-primary px-2 py-0.5 text-xs disabled:opacity-50">
+                    <button type="button" disabled={busy} onClick={() => void handleRestore(v)} className="btn-primary btn-sm">
                       Confirm restore
                     </button>
-                    <button type="button" disabled={busy} onClick={() => setConfirmRestoreId(null)} className="btn-secondary px-2 py-0.5 text-xs">
+                    <button type="button" disabled={busy} onClick={() => setConfirmRestoreId(null)} className="btn-secondary btn-sm">
                       Cancel
                     </button>
                   </>
@@ -189,13 +190,13 @@ export function VersionHistoryPanel({ client, workflowId, refreshKey, hasUnsaved
                     disabled={busy}
                     onClick={() => setConfirmRestoreId(v.versionId)}
                     title="Saves this version's graph as a new draft version; the old version is not modified."
-                    className="btn-secondary px-2 py-0.5 text-xs disabled:opacity-50"
+                    className="btn-secondary btn-sm"
                   >
                     Restore
                   </button>
                 )}
                 {canPromote && (
-                  <button type="button" disabled={busy} onClick={() => onPromote(v.versionId)} className="btn-secondary px-2 py-0.5 text-xs disabled:opacity-50">
+                  <button type="button" disabled={busy} onClick={() => onPromote(v.versionId)} className="btn-secondary btn-sm">
                     Promote…
                   </button>
                 )}
@@ -211,7 +212,7 @@ export function VersionHistoryPanel({ client, workflowId, refreshKey, hasUnsaved
             <h3 className="text-sm font-semibold text-ink">
               {detail.kind === 'view' ? `v${detail.version.versionNumber} (read-only)` : `Compare v${detail.older.versionNumber} and v${detail.newer.versionNumber}`}
             </h3>
-            <button type="button" onClick={() => setDetail(null)} className="text-xs text-ink-soft underline">
+            <button type="button" onClick={() => setDetail(null)} className="btn-ghost btn-sm">
               Close
             </button>
           </div>

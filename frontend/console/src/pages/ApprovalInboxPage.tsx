@@ -6,8 +6,12 @@
  * with the run's input and the preceding output. Resolved shows decision, resolver, comment and time.
  * Every failure is shown honestly and by kind (no permission, already handled, gone, other); whether a
  * person may decide is the server's call, the page never guesses it.
+ *
+ * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar and the shared Tabs (still `?view=`).
+ * Updated 2026-11-08 (build-console-design-system review): Tabs are controlled so the URL matches the old behaviour: Pending clears all params, Resolved sets only ?view=resolved.
  */
 import { useSearchParams } from 'react-router-dom';
+import { Button, PageHeader, Tabs, Toolbar } from '../components/ui';
 import { ApprovalTaskList } from '../components/ApprovalTaskList';
 import { ApprovalResolvedList } from '../components/ApprovalResolvedList';
 import { useApprovalTasks } from '../hooks/useApprovalTasks';
@@ -33,7 +37,8 @@ function listErrorText(error: ApiError): string {
  * @returns The page element with explicit loading, empty, error and permission-denied states.
  * @remarks
  * Steps:
- * 1. Read the active view from `?view=`; anything other than "resolved" means pending.
+ * 1. Read the active view from `?view=`; anything other than "resolved" means pending. The shared `Tabs` is controlled by it, and
+ *    choosing Pending clears every parameter while Resolved sets only `?view=resolved` (replacing history entries).
  * 2. Load only the active view's list (pending on mount, resolved when its tab is opened).
  * 3. After a decision is recorded or found already recorded, reload the pending list.
  */
@@ -56,33 +61,25 @@ export function ApprovalInboxPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-display font-semibold text-ink">Approval inbox</h1>
-        <button
-          type="button"
-          onClick={active.refresh}
-          className="rounded-sm border border-border px-3 py-1.5 text-sm text-ink-soft hover:bg-surface-2"
-        >
-          Refresh
-        </button>
-      </div>
+      <PageHeader
+        title="Approval inbox"
+        className="mb-0"
+        actions={
+          <Toolbar label="Inbox actions">
+            <Button onClick={active.refresh}>Refresh</Button>
+          </Toolbar>
+        }
+      />
 
-      <div role="tablist" aria-label="Approval views" className="flex gap-1 border-b border-line">
-        {(['pending', 'resolved'] as const).map((v) => (
-          <button
-            key={v}
-            type="button"
-            role="tab"
-            aria-selected={view === v}
-            className={`-mb-px border-b-2 px-3 py-1.5 text-sm font-medium ${
-              view === v ? 'border-accent text-accent' : 'border-transparent text-ink-soft hover:text-ink'
-            }`}
-            onClick={() => selectView(v)}
-          >
-            {v === 'pending' ? 'Pending' : 'Resolved'}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        label="Approval views"
+        value={view}
+        onChange={(id) => selectView(id as InboxView)}
+        tabs={[
+          { id: 'pending', label: 'Pending' },
+          { id: 'resolved', label: 'Resolved' },
+        ]}
+      />
 
       {active.isLoading && <p className="text-ink-soft text-sm">Loading approvals…</p>}
       {active.error && (

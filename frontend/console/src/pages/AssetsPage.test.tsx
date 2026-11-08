@@ -73,6 +73,13 @@ describe('AssetsPage delete (G12, G13)', () => {
     expect(client.deleteAsset).toHaveBeenCalledTimes(1);
   });
 
+  it('styles the delete confirm as the danger button', async () => {
+    renderPage([row({})]);
+    await screen.findByText('greeting');
+    fireEvent.click(screen.getByRole('button', { name: 'Delete greeting' }));
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' })).toHaveClass('btn-danger');
+  });
+
   it('cancelling the confirmation deletes nothing', async () => {
     const client = renderPage([row({})]);
     await screen.findByText('greeting');
