@@ -305,18 +305,53 @@ public sealed class QueueOperationsIntegrationTests
         }
     }
 
-    /// <summary>The sweep writes Abandoned with RetryCount + 1, EndedAt = now, the reason, and keeps the claim, so a late Complete from the dead worker is refused.</summary>
+    /// <summary>A stale item with retries left goes back to New with the claim cleared and "worker stopped" recorded; the dead worker's late Complete is refused and another consumer can claim it.</summary>
     [Fact]
-    public async Task Sweep_WritesAbandoned_KeepsClaim_AndLateCompleteFromDeadWorkerIsRefused()
+    public async Task Sweep_RetriesLeft_ReturnsToNew_ClearsClaim_LateCompleteRefused_AndIsClaimable()
     {
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
-        var (tenantId, userId, queueId) = await SeedWorldAsync(connection, "SweepLate");
+        var (tenantId, userId, queueId) = await SeedWorldAsync(connection, "SweepRetry", maxRetries: 3);
+
+        var now = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        var deadConsumer = Guid.NewGuid();
+        var itemId = await TestSupport.SeedInProgressQueueItemAsync(connection, queueId, deadConsumer, now.UtcDateTime.AddMinutes(-45), retryCount: 1);
+
+        await using (var sweepDb = TestSupport.BuildContext(tenantId: null))
+        {
+            await new EfQueueMaintenanceService(sweepDb, new ManualTimeProvider(now)).RequeueAbandonedItemsAsync(TimeSpan.FromMinutes(30));
+        }
+
+        var row = await ReadAsync(connection, itemId);
+        Assert.Equal((byte)1, row.StatusId); // New: 2 of 3 retries used
+        Assert.Equal(2, row.RetryCount);
+        Assert.Null(row.ConsumerId);
+        Assert.Null(row.StartedAt);
+        Assert.Null(row.EndedAt);
+        Assert.Equal(EfQueueMaintenanceService.RetriedReason, row.ExceptionMessage);
+
+        await using var db = TestSupport.BuildContext(tenantId);
+        var consumer = new EfQueueConsumer(db, new FakePermissionChecker { GrantAll = true }, TestSupport.MakeTenantAccessor(tenantId), new FixedCallerContextAccessor(userId), TimeProvider.System);
+        await Assert.ThrowsAsync<QueueItemClaimMismatchException>(() => consumer.CompleteAsync(itemId, deadConsumer, "{}"));
+        Assert.Equal(row, await ReadAsync(connection, itemId));
+
+        var claimed = await consumer.ClaimNextAsync(queueId, Guid.NewGuid(), tenantId);
+        Assert.NotNull(claimed);
+        Assert.Equal(itemId, claimed!.ItemId);
+    }
+
+    /// <summary>A stale item on its last retry is written Abandoned with RetryCount + 1, EndedAt = now, the reason, and keeps the claim, so a late Complete from the dead worker is refused.</summary>
+    [Fact]
+    public async Task Sweep_RetriesUsedUp_WritesAbandoned_KeepsClaim_AndLateCompleteFromDeadWorkerIsRefused()
+    {
+        await using var connection = new SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+        var (tenantId, userId, queueId) = await SeedWorldAsync(connection, "SweepLate", maxRetries: 3);
 
         var now = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
         var deadConsumer = Guid.NewGuid();
         var startedAt = now.UtcDateTime.AddMinutes(-45);
-        var itemId = await TestSupport.SeedInProgressQueueItemAsync(connection, queueId, deadConsumer, startedAt, retryCount: 1);
+        var itemId = await TestSupport.SeedInProgressQueueItemAsync(connection, queueId, deadConsumer, startedAt, retryCount: 2);
 
         await using (var sweepDb = TestSupport.BuildContext(tenantId: null))
         {
@@ -325,11 +360,11 @@ public sealed class QueueOperationsIntegrationTests
 
         var row = await ReadAsync(connection, itemId);
         Assert.Equal((byte)5, row.StatusId);
-        Assert.Equal(2, row.RetryCount);
+        Assert.Equal(3, row.RetryCount);
         Assert.Equal(deadConsumer, row.ConsumerId);
         Assert.Equal(startedAt, row.StartedAt);
         Assert.Equal(now.UtcDateTime, row.EndedAt);
-        Assert.Contains("Abandoned", row.ExceptionMessage);
+        Assert.Equal(EfQueueMaintenanceService.AbandonedReason, row.ExceptionMessage);
 
         await using var db = TestSupport.BuildContext(tenantId);
         var consumer = new EfQueueConsumer(db, new FakePermissionChecker { GrantAll = true }, TestSupport.MakeTenantAccessor(tenantId), new FixedCallerContextAccessor(userId), TimeProvider.System);
