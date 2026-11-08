@@ -9,6 +9,20 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-08: Platform dashboard revision
+`13a24e0` merges `fix/platform-dashboard`. Chunk `build-platform-dashboard`: Architect Wong, built by Hellcat (backend) and Rogue (Console), reviewed by Banshee (observability). Approved on revision cycle 2, which clears the first of the two Needs Revision chunks.
+- **Closes** Cable's G1, G3–G6 and G8–G11. G2, G7 and G12 were already closed by permission enforcement, tenant guards and spec §19.
+- **Project filter:** the summary takes an optional project, which scopes run counts only.
+- **Counting:** in-flight counts are current; finished counts are windowed by completion time.
+- **New figures:** a true approval median, queue abandoned count and average processing time, and 64-bit token sums.
+- **Console:** the card is now "Recorded sessions".
+- **Spec §19:** the owner ratified `abandonedCount` and `averageProcessingSeconds`, and the median counts only person-resolved tasks.
+- **Tests:** 10 real-SQL tests with hand-computed values. Gateway 417 of 417.
+- **Follow-ups:**
+  - Make the Gateway test database name configurable; today the tests write into `AgentPlatformDev` without an overlay.
+  - Add per-family timing logs and cancellation.
+  - Fix the flaky Console suite (`build-console-module-tests`).
+
 ## 2026-11-08: Permission enforcement
 `2f15809` merges `feat/permission-enforcement`. Chunk `build-permission-enforcement`: Architect Sersi, built in three phases by Hercules (backend), Moondragon (redaction) and Firestar (Console), with security (Elektra) and QA (She-Hulk). Approved after 1 revision.
 - **Personas decide:** database personas are now the only authorization authority on the Gateway and Registry.

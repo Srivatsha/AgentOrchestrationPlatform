@@ -17,9 +17,10 @@ export interface UseDashboardSummaryResult {
   refresh(): void;
 }
 
-/** Loads the Dashboard summary for the current tenant over the given window.
- * @param windowDays How many days back the window covers. */
-export function useDashboardSummary(windowDays: number): UseDashboardSummaryResult {
+/** Loads the Dashboard summary for the current tenant over the given window; refetches when the window or project changes.
+ * @param windowDays How many days back the window covers.
+ * @param projectId Optional project that scopes the runs family only. */
+export function useDashboardSummary(windowDays: number, projectId: string | null = null): UseDashboardSummaryResult {
   const { dashboardClient } = useClients();
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -30,9 +31,10 @@ export function useDashboardSummary(windowDays: number): UseDashboardSummaryResu
     let cancelled = false;
     setIsLoading(true);
     setError(null);
+    setSummary(null);
 
     dashboardClient
-      .getSummary(windowDays)
+      .getSummary(windowDays, projectId)
       .then((result) => {
         if (!cancelled) {
           setSummary(result);
@@ -52,7 +54,7 @@ export function useDashboardSummary(windowDays: number): UseDashboardSummaryResu
     return () => {
       cancelled = true;
     };
-  }, [dashboardClient, windowDays, refreshToken]);
+  }, [dashboardClient, windowDays, projectId, refreshToken]);
 
   const refresh = useCallback(() => setRefreshToken((t) => t + 1), []);
 

@@ -130,8 +130,8 @@
     {
       "id": "build-platform-dashboard",
       "tier": "4.5",
-      "status": "Needs Revision",
-      "assignedAgent": "Cable"
+      "status": "Completed",
+      "assignedAgent": "Hellcat"
     },
     {
       "id": "build-console-orchestrator-modules",
@@ -220,8 +220,8 @@
     {
       "id": "build-queue-operations",
       "tier": "8",
-      "status": "Not started",
-      "assignedAgent": null
+      "status": "In Progress",
+      "assignedAgent": "Hellcat"
     },
     {
       "id": "build-project-scoping",
@@ -240,6 +240,18 @@
       "tier": "8",
       "status": "Completed",
       "assignedAgent": "Squirrel Girl"
+    },
+    {
+      "id": "build-console-design-system",
+      "tier": "8",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-run-visualizer",
+      "tier": "8.5",
+      "status": "Not started",
+      "assignedAgent": null
     },
     {
       "id": "build-admin-users",
@@ -1020,6 +1032,63 @@
       "status": "Completed",
       "startedAt": "2026-11-08T02:49:13.650Z",
       "completedAt": "2026-11-08T03:49:21.780Z"
+    },
+    {
+      "name": "Adam Warlock",
+      "type": "architect",
+      "chunk": "build-queue-operations",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-08T03:55:29.685Z"
+    },
+    {
+      "name": "Wiccan",
+      "type": "data-engineer-agent",
+      "chunk": "build-queue-operations",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-08T03:57:37.341Z",
+      "completedAt": "2026-11-08T04:27:49.223Z"
+    },
+    {
+      "name": "Hellcat",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-queue-operations",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-08T04:27:49.223Z"
+    },
+    {
+      "name": "Wong",
+      "type": "architect",
+      "chunk": "build-platform-dashboard",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-08T03:58:03.174Z"
+    },
+    {
+      "name": "Hellcat",
+      "type": "middleware-api-agent",
+      "chunk": "build-platform-dashboard",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-08T03:58:03.257Z"
+    },
+    {
+      "name": "Rogue",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-platform-dashboard",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-08T04:11:03.264Z"
+    },
+    {
+      "name": "Banshee",
+      "type": "observability-monitoring-agent",
+      "chunk": "build-platform-dashboard",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-08T04:24:54.749Z"
     }
   ]
 }

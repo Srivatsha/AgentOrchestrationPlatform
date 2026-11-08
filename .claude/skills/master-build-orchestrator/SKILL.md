@@ -52,6 +52,7 @@ Fourteen components built fully in parallel with no shared foundation guarantees
 | 6.5 | `build-release-console` | `build-execution-console`, `build-workflow-registry`, `build-agent-studio-ui`, `build-console-ui` | see the chunk |
 | 8 | `build-studio-run-polish` | `build-release-console`, `build-execution-console` | see the chunk |
 | 8 | `build-console-design-system` | `build-console-module-fixes`, `build-release-console`, `build-studio-run-polish`, `build-queue-operations`, `build-platform-dashboard` | see the chunk |
+| 8.5 | `build-run-visualizer` | `build-console-design-system`, `build-execution-console`, `build-release-console`, `build-permission-enforcement` | see the chunk |
 | 7 | `build-identity-provider` | `build-permission-enforcement`, `build-multitenancy-library`, `build-identity-access-service`, `build-devops-infrastructure` | none — changes how every authenticated request resolves |
 | 7 | `build-permission-enforcement` | `build-run-operations`, `build-identity-access-service`, `build-web-api-gateway`, `build-workflow-registry` | see the chunk |
 | 7 | `build-console-sign-in` | `build-identity-provider`, `build-console-ui` | see the chunk |
@@ -139,6 +140,7 @@ The Architect doesn't spawn the generic `team-member` for every chunk — it rou
 | `build-approval-inbox-ui` | `ui-ux-ax-agent` | — |
 | `build-studio-run-polish` | `ui-ux-ax-agent` | — |
 | `build-console-design-system` | `ui-ux-ax-agent` | — |
+| `build-run-visualizer` | `ui-ux-ax-agent` | `middleware-api-agent` only if a graph read route is needed |
 | `build-release-console` | `ui-ux-ax-agent` | `middleware-api-agent` builds the Registry overview endpoint |
 | `build-permission-enforcement` | `middleware-api-agent` | `security-agent`, `qa-test-engineer-agent` |
 | `build-console-sign-in` | `ui-ux-ax-agent` | `security-agent` |

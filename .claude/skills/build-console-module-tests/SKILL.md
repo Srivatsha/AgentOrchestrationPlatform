@@ -15,6 +15,7 @@ description: Tier 8 — adds the tests and documentation the Console modules bri
 - The Documentation convention in `planning/component-technical-specification.md`
 
 ## Deliverables
+- [ ] Make the full Console suite reliable under load (added 2026-11-07): 7–17 different test files fail in full runs and pass alone. Find the shared cause (timers, unawaited state, jsdom setup, test timeouts), fix it, and prove three consecutive full runs pass
 - [ ] Fakes for the five client interfaces in `test/fakeClients.ts`
 - [ ] Component tests for the Dashboard, Projects, Queues, Assets, and Personas pages
 - [ ] Credential safety test over rendered output, payloads, and console logs
