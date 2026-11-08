@@ -1,6 +1,6 @@
 // File: PermissionCodes.cs
 // The permission codes the Gateway's policies check. They match the codes seeded in
-// tenancy.Permissions (migrations 0015, 0030 and 0031); a typo here fails to compile rather than
+// tenancy.Permissions (migrations 0015, 0030, 0031 and 0032); a typo here fails to compile rather than
 // creating a policy nobody can satisfy.
 
 namespace AgentPlatform.WebApiGateway.Api.Auth;
@@ -24,4 +24,13 @@ public static class PermissionCodes
     public const string WorkflowsView = "workflows.view";
     /// <summary>Author workflows in Studio (edit, layouts, chat).</summary>
     public const string WorkflowsAuthor = "workflows.author";
+
+    /// <summary>Read agents, tools and their versions (every persona).</summary>
+    public const string AgentsView = "agents.view";
+    /// <summary>Create and edit agents, save drafts, archive.</summary>
+    public const string AgentsManage = "agents.manage";
+    /// <summary>Publish an agent version.</summary>
+    public const string AgentsPublish = "agents.publish";
+    /// <summary>Create, edit and publish tools.</summary>
+    public const string ToolsManage = "tools.manage";
 }

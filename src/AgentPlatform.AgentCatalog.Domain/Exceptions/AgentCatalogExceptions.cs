@@ -1,0 +1,58 @@
+// File: AgentCatalogExceptions.cs
+// The catalog's failure vocabulary. The Gateway controllers map each type to one HTTP status:
+// NotFound 404 (a missing record and another tenant's record are the SAME exception with the SAME
+// message, so a probe learns nothing), Authorization 403, Validation 400, Conflict 409,
+// MakerChecker 409 (the same status the Registry uses for its own maker-checker refusal).
+
+namespace AgentPlatform.AgentCatalog.Domain.Exceptions;
+
+/// <summary>The record does not exist for the caller's tenant (never distinguishable from "another tenant's").</summary>
+public sealed class AgentCatalogNotFoundException : Exception
+{
+    /// <summary>Creates the exception. The message is deliberately identical for every missing or foreign record.</summary>
+    public AgentCatalogNotFoundException() : base("The requested item was not found.") { }
+}
+
+/// <summary>The caller lacks a permission the service re-checked.</summary>
+public sealed class AgentCatalogAuthorizationException : Exception
+{
+    /// <summary>The permission code that was missing.</summary>
+    public string PermissionCode { get; }
+
+    /// <summary>Creates the exception.</summary>
+    /// <param name="permissionCode">The missing permission code.</param>
+    public AgentCatalogAuthorizationException(string permissionCode)
+        : base($"The '{permissionCode}' permission is required.") => PermissionCode = permissionCode;
+}
+
+/// <summary>The request content breaks a rule; <see cref="Errors"/> lists every problem found.</summary>
+public sealed class AgentCatalogValidationException : Exception
+{
+    /// <summary>One message per problem, none containing submitted secret values.</summary>
+    public IReadOnlyList<string> Errors { get; }
+
+    /// <summary>Creates the exception.</summary>
+    /// <param name="errors">The problems found; at least one.</param>
+    public AgentCatalogValidationException(IReadOnlyList<string> errors)
+        : base(string.Join(" ", errors)) => Errors = errors;
+
+    /// <summary>Creates the exception for a single problem.</summary>
+    /// <param name="error">The problem.</param>
+    public AgentCatalogValidationException(string error) : this(new[] { error }) { }
+}
+
+/// <summary>The request is valid but clashes with the current state (duplicate name, already published, archived).</summary>
+public sealed class AgentCatalogConflictException : Exception
+{
+    /// <summary>Creates the exception.</summary>
+    /// <param name="message">What clashed.</param>
+    public AgentCatalogConflictException(string message) : base(message) { }
+}
+
+/// <summary>The author tried to publish a version that needs an independent checker.</summary>
+public sealed class AgentCatalogMakerCheckerException : Exception
+{
+    /// <summary>Creates the exception.</summary>
+    public AgentCatalogMakerCheckerException()
+        : base("The author of this version cannot publish it: it pins a tool that writes or needs a credential scope, so a different person must publish it.") { }
+}

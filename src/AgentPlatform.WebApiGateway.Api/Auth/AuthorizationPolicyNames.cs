@@ -38,4 +38,16 @@ public static class AuthorizationPolicyNames
 
     /// <summary>Changing Workflow Studio data (chat turns, chat session writes, layouts): <c>workflows.author</c>.</summary>
     public const string CanAuthorWorkflow = "CanAuthorWorkflow";
+
+    /// <summary>Reading agents, tools and versions (section 21): <c>agents.view</c>.</summary>
+    public const string CanViewAgent = "CanViewAgent";
+
+    /// <summary>Creating and editing agents, saving drafts, archiving (section 21): <c>agents.manage</c>.</summary>
+    public const string CanManageAgent = "CanManageAgent";
+
+    /// <summary>Publishing an agent version (section 21): <c>agents.publish</c>. The service re-checks it and applies maker-checker.</summary>
+    public const string CanPublishAgent = "CanPublishAgent";
+
+    /// <summary>Creating, editing and publishing tools (section 21): <c>tools.manage</c>.</summary>
+    public const string CanManageTool = "CanManageTool";
 }

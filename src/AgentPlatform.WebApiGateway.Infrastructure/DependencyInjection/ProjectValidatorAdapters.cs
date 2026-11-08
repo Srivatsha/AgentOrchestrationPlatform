@@ -40,3 +40,18 @@ public sealed class AssetsProjectValidatorAdapter : AgentPlatform.AssetsService.
     public async Task<bool> ProjectExistsAsync(Guid projectId) =>
         await _reader.FindAsync(projectId).ConfigureAwait(false) is not null;
 }
+
+/// <summary>Bridges <see cref="AgentPlatform.AgentCatalog.Application.Interfaces.IProjectValidator"/>
+/// (build-agent-catalog) to the real <see cref="IProjectReader"/>.</summary>
+public sealed class AgentCatalogProjectValidatorAdapter : AgentPlatform.AgentCatalog.Application.Interfaces.IProjectValidator
+{
+    private readonly IProjectReader _reader;
+
+    /// <summary>Creates the adapter.</summary>
+    /// <param name="reader">The real, tenant-filtered project reader this adapter delegates to.</param>
+    public AgentCatalogProjectValidatorAdapter(IProjectReader reader) => _reader = reader;
+
+    /// <inheritdoc />
+    public async Task<bool> ProjectExistsAsync(Guid projectId) =>
+        await _reader.FindAsync(projectId).ConfigureAwait(false) is not null;
+}

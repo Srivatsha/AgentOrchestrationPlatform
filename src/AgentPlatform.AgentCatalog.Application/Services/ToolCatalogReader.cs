@@ -1,0 +1,33 @@
+// File: ToolCatalogReader.cs
+// IToolCatalogReader over the store; see AgentCatalogReader for why this is a pass-through. A tool
+// version returned here never contains a credential value, because none is ever stored: only the
+// credential target type and scope name.
+
+using AgentPlatform.AgentCatalog.Application.Interfaces;
+using AgentPlatform.AgentCatalog.Application.Models;
+
+namespace AgentPlatform.AgentCatalog.Application.Services;
+
+/// <summary>Read-only access to tool definitions.</summary>
+public sealed class ToolCatalogReader : IToolCatalogReader
+{
+    private readonly IToolCatalogStore _store;
+
+    /// <summary>Creates the reader.</summary>
+    /// <param name="store">The tenant-filtering persistence port.</param>
+    public ToolCatalogReader(IToolCatalogStore store) => _store = store;
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<ToolVersionDefinition>> GetVersionsAsync(Guid tenantId, IReadOnlyCollection<Guid> toolVersionIds, CancellationToken cancellationToken) =>
+        toolVersionIds.Count == 0
+            ? Task.FromResult<IReadOnlyList<ToolVersionDefinition>>(Array.Empty<ToolVersionDefinition>())
+            : _store.GetVersionsAsync(tenantId, toolVersionIds, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken cancellationToken) =>
+        _store.ListAsync(tenantId, projectId, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<ToolDetail?> GetToolAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken) =>
+        _store.FindToolAsync(tenantId, toolId, cancellationToken);
+}

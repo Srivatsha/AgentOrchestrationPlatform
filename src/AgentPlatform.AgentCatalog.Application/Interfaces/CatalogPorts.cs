@@ -1,0 +1,95 @@
+// File: CatalogPorts.cs
+// The ports the catalog's services depend on and a host or Infrastructure supplies:
+//   * IAgentCatalogStore / IToolCatalogStore: persistence. Every method takes the tenant explicitly and
+//     filters by it in SQL, so a foreign record is indistinguishable from a missing one.
+//   * ICallerContextAccessor: who is calling (host-populated once per request, like the Tier 4 services).
+//   * IPermissionChecker: a local mirror of the platform's single permission seam (spec section 18),
+//     bridged to the canonical implementation in the Gateway composition root, the same documented
+//     pattern the Projects, Queues and Assets services use.
+//   * IProjectValidator: tenant-scoped project existence, bridged to IProjectReader.
+// Publish takes a validate callback that the store runs INSIDE its transaction, on the row it just
+// locked, so the content that was validated is exactly the content that gets published.
+
+using AgentPlatform.AgentCatalog.Application.Models;
+
+namespace AgentPlatform.AgentCatalog.Application.Interfaces;
+
+/// <summary>Persistence for agents and their versions.</summary>
+public interface IAgentCatalogStore
+{
+    /// <summary>Finds one version in the tenant, or null.</summary>
+    Task<AgentVersionDefinition?> FindVersionAsync(Guid tenantId, Guid agentVersionId, CancellationToken cancellationToken);
+
+    /// <summary>Lists non-archived agents (see IAgentCatalogReader.ListAsync).</summary>
+    Task<IReadOnlyList<AgentSummary>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken cancellationToken);
+
+    /// <summary>Finds one agent with its versions, or null.</summary>
+    Task<AgentDetail?> FindAgentAsync(Guid tenantId, Guid agentId, CancellationToken cancellationToken);
+
+    /// <summary>Inserts an agent and returns its id.</summary>
+    Task<Guid> InsertAgentAsync(Guid tenantId, Guid ownerUserId, CreateAgentRequest request, CancellationToken cancellationToken);
+
+    /// <summary>Updates or creates the agent's draft in one transaction holding a per-agent lock; sets AuthoredBy to the caller.
+    /// Throws not-found, conflict (archived) or validation (a tool version outside the tenant or the agent's project).</summary>
+    Task<Guid> SaveDraftAsync(Guid tenantId, Guid agentId, Guid authorUserId, AgentDraft draft, CancellationToken cancellationToken);
+
+    /// <summary>Locks the draft, runs <paramref name="validate"/> over it and its tool versions, then marks it Published by
+    /// <paramref name="publisherUserId"/>. Throws not-found, or conflict when the version is not a draft.</summary>
+    Task PublishAsync(
+        Guid tenantId,
+        Guid agentVersionId,
+        Guid publisherUserId,
+        Action<AgentVersionDefinition, IReadOnlyList<ToolVersionDefinition>> validate,
+        CancellationToken cancellationToken);
+
+    /// <summary>Sets ArchivedAt if unset. Throws not-found.</summary>
+    Task ArchiveAsync(Guid tenantId, Guid agentId, CancellationToken cancellationToken);
+}
+
+/// <summary>Persistence for tools and their versions.</summary>
+public interface IToolCatalogStore
+{
+    /// <summary>Returns the requested tool versions that exist in the tenant.</summary>
+    Task<IReadOnlyList<ToolVersionDefinition>> GetVersionsAsync(Guid tenantId, IReadOnlyCollection<Guid> toolVersionIds, CancellationToken cancellationToken);
+
+    /// <summary>Lists non-archived tools.</summary>
+    Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken cancellationToken);
+
+    /// <summary>Finds one tool with its versions, or null.</summary>
+    Task<ToolDetail?> FindToolAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken);
+
+    /// <summary>Inserts a tool; a taken name throws conflict.</summary>
+    Task<Guid> InsertToolAsync(Guid tenantId, CreateToolRequest request, CancellationToken cancellationToken);
+
+    /// <summary>Updates or creates the tool's draft; throws not-found, conflict (archived) or validation (unregistered connector type).</summary>
+    Task<Guid> SaveDraftAsync(Guid tenantId, Guid toolId, Guid authorUserId, ToolDraft draft, CancellationToken cancellationToken);
+
+    /// <summary>Locks the draft, runs <paramref name="validate"/>, then marks it Published. Throws not-found, or conflict when not a draft.</summary>
+    Task PublishAsync(
+        Guid tenantId,
+        Guid toolVersionId,
+        Guid publisherUserId,
+        Action<ToolVersionDefinition> validate,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>Who is calling. Populated once per request by the host, after authentication.</summary>
+public interface ICallerContextAccessor
+{
+    /// <summary>The validated caller's user id; throws if the host has not populated it.</summary>
+    Guid CurrentUserId { get; }
+}
+
+/// <summary>The platform's permission seam (spec section 18), mirrored locally and bridged by the host.</summary>
+public interface IPermissionChecker
+{
+    /// <summary>True when the user holds the permission in the tenant; false (never throws) for unknown combinations.</summary>
+    Task<bool> HasPermissionAsync(Guid tenantId, Guid userId, string permissionCode);
+}
+
+/// <summary>Tenant-scoped project existence, bridged by the host to IProjectReader.</summary>
+public interface IProjectValidator
+{
+    /// <summary>True only when the project exists in the ambient tenant; false for a missing or foreign id.</summary>
+    Task<bool> ProjectExistsAsync(Guid projectId);
+}

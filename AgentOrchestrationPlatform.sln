@@ -157,6 +157,12 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.QueuesService
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WebApiGateway.RunStatusRepair", "src\AgentPlatform.WebApiGateway.RunStatusRepair\AgentPlatform.WebApiGateway.RunStatusRepair.csproj", "{F98A55A1-4C7A-442C-93F2-9B85B5C8FFBE}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentCatalog.Domain", "src\AgentPlatform.AgentCatalog.Domain\AgentPlatform.AgentCatalog.Domain.csproj", "{46B005B0-AB3F-4C2A-8CD0-2CEA3CEE361D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentCatalog.Application", "src\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj", "{757A4854-4DD3-4448-8BFB-D4E8C9045A69}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentCatalog.Infrastructure", "src\AgentPlatform.AgentCatalog.Infrastructure\AgentPlatform.AgentCatalog.Infrastructure.csproj", "{485E2304-CF2E-4BC9-B1A1-E1FE5DF98D07}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -466,6 +472,18 @@ Global
 		{F98A55A1-4C7A-442C-93F2-9B85B5C8FFBE}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{F98A55A1-4C7A-442C-93F2-9B85B5C8FFBE}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{F98A55A1-4C7A-442C-93F2-9B85B5C8FFBE}.Release|Any CPU.Build.0 = Release|Any CPU
+		{46B005B0-AB3F-4C2A-8CD0-2CEA3CEE361D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{46B005B0-AB3F-4C2A-8CD0-2CEA3CEE361D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{46B005B0-AB3F-4C2A-8CD0-2CEA3CEE361D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{46B005B0-AB3F-4C2A-8CD0-2CEA3CEE361D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{757A4854-4DD3-4448-8BFB-D4E8C9045A69}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{757A4854-4DD3-4448-8BFB-D4E8C9045A69}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{757A4854-4DD3-4448-8BFB-D4E8C9045A69}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{757A4854-4DD3-4448-8BFB-D4E8C9045A69}.Release|Any CPU.Build.0 = Release|Any CPU
+		{485E2304-CF2E-4BC9-B1A1-E1FE5DF98D07}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{485E2304-CF2E-4BC9-B1A1-E1FE5DF98D07}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{485E2304-CF2E-4BC9-B1A1-E1FE5DF98D07}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{485E2304-CF2E-4BC9-B1A1-E1FE5DF98D07}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{7B4A240D-463E-4BAC-8E86-47D3B5635813} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
@@ -543,5 +561,8 @@ Global
 		{A3434511-040C-46AA-A272-51CF39E2F8CE} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
 		{84E16E90-D5E5-431B-B041-B0D44832B923} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
 		{F98A55A1-4C7A-442C-93F2-9B85B5C8FFBE} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{46B005B0-AB3F-4C2A-8CD0-2CEA3CEE361D} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{757A4854-4DD3-4448-8BFB-D4E8C9045A69} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{485E2304-CF2E-4BC9-B1A1-E1FE5DF98D07} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
 	EndGlobalSection
 EndGlobal
