@@ -4,13 +4,16 @@
 // returned as absent exactly like a missing one. Writes run in one transaction under an UPDLOCK on the
 // parent tool row, so concurrent saves for one tool are serialized: one draft per tool, and version
 // numbers cannot collide (the UNIQUE (ToolId, VersionNumber) and the one-draft filtered index remain as
-// backstops, and a lost race is retried). No column can hold a secret: the table has a credential
+// backstops, and a lost race is retried). Publish compares the caller's expected row version under the
+// lock and copies the tool's current name and description onto the version, so what the model sees for a
+// Published version never changes with later edits to agents.Tools. No column can hold a secret: the table has a credential
 // target type and scope name only.
 
 using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Domain.Enums;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
+using AgentPlatform.AgentCatalog.Domain.Rules;
 using Microsoft.Data.SqlClient;
 
 namespace AgentPlatform.AgentCatalog.Infrastructure.Persistence;
@@ -19,9 +22,11 @@ namespace AgentPlatform.AgentCatalog.Infrastructure.Persistence;
 public sealed class SqlToolCatalogStore : IToolCatalogStore
 {
     private const string VersionSelect = @"
-        SELECT tv.ToolVersionId, tv.ToolId, t.ProjectId, t.Name, t.Description, tv.VersionNumber, tv.Status,
+        SELECT tv.ToolVersionId, tv.ToolId, t.ProjectId,
+               COALESCE(tv.CapturedToolName, t.Name), COALESCE(tv.CapturedToolDescription, t.Description), tv.VersionNumber, tv.Status,
                tv.ConnectorType, tv.OperationConfigJson, tv.InputSchemaJson, tv.SideEffect,
-               tv.CredentialTargetType, tv.CredentialScopeName, tv.AuthoredBy, tv.PublishedBy, tv.CreatedAt, tv.PublishedAt
+               tv.CredentialTargetType, tv.CredentialScopeName, tv.AuthoredBy, tv.PublishedBy, tv.CreatedAt, tv.PublishedAt,
+               tv.[RowVersion]
         FROM agents.ToolVersions tv
         INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId";
 
@@ -171,10 +176,12 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
     /// Steps:
     /// 1. Find the version's tool in the caller's tenant (missing or foreign = not found) and lock the tool row.
     /// 2. Reload the version under the lock; a Published one is a conflict.
-    /// 3. Run the caller's validation over the locked content.
-    /// 4. UPDATE to Published only while it is still a Draft; the SQL trigger repeats the immutability rules.
+    /// 3. Compare the expected row version with the locked draft's; a mismatch is a conflict and nothing is changed.
+    /// 4. Run the caller's validation over the locked content.
+    /// 5. UPDATE to Published only while it is still a Draft, copying the tool's current name and description onto the
+    ///    version in the same statement; the SQL triggers repeat immutability, the capture and maker-checker.
     /// </remarks>
-    public Task PublishAsync(Guid tenantId, Guid toolVersionId, Guid publisherUserId, Action<ToolVersionDefinition> validate, CancellationToken cancellationToken) =>
+    public Task PublishAsync(Guid tenantId, Guid toolVersionId, Guid publisherUserId, byte[] expectedRowVersion, Action<ToolVersionDefinition> validate, CancellationToken cancellationToken) =>
         SqlCatalogSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
         {
             Guid toolId;
@@ -203,13 +210,21 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                 throw new AgentCatalogConflictException("This version is already published.");
             }
 
+            if (!SqlCatalogSupport.RowVersionMatches(version.RowVersion, expectedRowVersion))
+            {
+                throw new AgentCatalogConflictException(SqlCatalogSupport.StaleVersionMessage);
+            }
+
             validate(version);
 
             await using var publish = SqlCatalogSupport.Command(
                 connection, transaction,
-                @"UPDATE agents.ToolVersions
-                  SET Status = 'Published', PublishedBy = @U, PublishedAt = SYSUTCDATETIME()
-                  WHERE ToolVersionId = @V AND Status = 'Draft';",
+                @"UPDATE tv
+                  SET Status = 'Published', PublishedBy = @U, PublishedAt = SYSUTCDATETIME(),
+                      CapturedToolName = t.Name, CapturedToolDescription = t.Description
+                  FROM agents.ToolVersions tv
+                  INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId
+                  WHERE tv.ToolVersionId = @V AND tv.Status = 'Draft';",
                 ("@U", publisherUserId), ("@V", toolVersionId));
             if (await publish.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
             {
@@ -257,7 +272,8 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                 Enum.Parse<ToolSideEffect>(reader.GetString(10)),
                 reader.IsDBNull(11) ? null : reader.GetString(11), reader.IsDBNull(12) ? null : reader.GetString(12),
                 reader.GetGuid(13), reader.IsDBNull(14) ? null : reader.GetGuid(14),
-                reader.GetDateTime(15), reader.IsDBNull(16) ? null : reader.GetDateTime(16)));
+                reader.GetDateTime(15), reader.IsDBNull(16) ? null : reader.GetDateTime(16),
+                RowVersionToken.Format((byte[])reader.GetValue(17))));
         }
 
         return list;

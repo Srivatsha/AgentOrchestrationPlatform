@@ -4,6 +4,9 @@
 // "Author" is the LAST user to save the draft's content (the store sets AuthoredBy on every save), so
 // a checker who edits a draft becomes its author and cannot publish it. The same rule is repeated as a
 // trigger in SQL.
+// Tool maker-checker (build-agent-catalog-hardening): the author of a tool version that writes or has a
+// credential scope cannot publish it, and the publisher of an agent version cannot be the author of any
+// pinned tool version that writes or has a credential scope.
 
 namespace AgentPlatform.AgentCatalog.Domain.Rules;
 
@@ -24,4 +27,22 @@ public static class MakerCheckerRule
     /// <returns>True when the publish must be refused.</returns>
     public static bool IsViolation(Guid publisherId, Guid authorId, bool anyToolRequiresChecker) =>
         anyToolRequiresChecker && publisherId == authorId;
+
+    /// <summary>True when a tool version's own publish is refused: the publisher authored it and it needs a checker.</summary>
+    /// <param name="publisherId">The caller publishing the tool version.</param>
+    /// <param name="authorId">The tool version's author (last saver).</param>
+    /// <param name="writes">The tool version writes.</param>
+    /// <param name="credentialScopeName">The tool version's credential scope, or null.</param>
+    /// <returns>True when the tool publish must be refused.</returns>
+    public static bool IsToolPublishViolation(Guid publisherId, Guid authorId, bool writes, string? credentialScopeName) =>
+        ToolRequiresChecker(writes, credentialScopeName) && publisherId == authorId;
+
+    /// <summary>True when an agent publish is refused because the publisher authored a pinned tool version that needs a checker.</summary>
+    /// <param name="publisherId">The caller publishing the agent version.</param>
+    /// <param name="toolAuthorId">A pinned tool version's author.</param>
+    /// <param name="writes">That tool version writes.</param>
+    /// <param name="credentialScopeName">That tool version's credential scope, or null.</param>
+    /// <returns>True when the agent publish must be refused.</returns>
+    public static bool IsPublisherAuthoredToolViolation(Guid publisherId, Guid toolAuthorId, bool writes, string? credentialScopeName) =>
+        ToolRequiresChecker(writes, credentialScopeName) && publisherId == toolAuthorId;
 }

@@ -33,12 +33,15 @@ public interface IAgentCatalogStore
     /// Throws not-found, conflict (archived) or validation (a tool version outside the tenant or the agent's project).</summary>
     Task<Guid> SaveDraftAsync(Guid tenantId, Guid agentId, Guid authorUserId, AgentDraft draft, CancellationToken cancellationToken);
 
-    /// <summary>Locks the draft, runs <paramref name="validate"/> over it and its tool versions, then marks it Published by
-    /// <paramref name="publisherUserId"/>. Throws not-found, or conflict when the version is not a draft.</summary>
+    /// <summary>Locks the draft, requires its row version to equal <paramref name="expectedRowVersion"/>, runs
+    /// <paramref name="validate"/> over it and its tool versions, then marks it Published by
+    /// <paramref name="publisherUserId"/>. Throws not-found, or conflict when the version is not a draft or the row version
+    /// no longer matches (nothing is changed).</summary>
     Task PublishAsync(
         Guid tenantId,
         Guid agentVersionId,
         Guid publisherUserId,
+        byte[] expectedRowVersion,
         Action<AgentVersionDefinition, IReadOnlyList<ToolVersionDefinition>> validate,
         CancellationToken cancellationToken);
 
@@ -64,11 +67,14 @@ public interface IToolCatalogStore
     /// <summary>Updates or creates the tool's draft; throws not-found, conflict (archived) or validation (unregistered connector type).</summary>
     Task<Guid> SaveDraftAsync(Guid tenantId, Guid toolId, Guid authorUserId, ToolDraft draft, CancellationToken cancellationToken);
 
-    /// <summary>Locks the draft, runs <paramref name="validate"/>, then marks it Published. Throws not-found, or conflict when not a draft.</summary>
+    /// <summary>Locks the draft, requires its row version to equal <paramref name="expectedRowVersion"/>, runs
+    /// <paramref name="validate"/>, then captures the tool's name and description and marks it Published. Throws not-found,
+    /// or conflict when not a draft or the row version no longer matches (nothing is changed).</summary>
     Task PublishAsync(
         Guid tenantId,
         Guid toolVersionId,
         Guid publisherUserId,
+        byte[] expectedRowVersion,
         Action<ToolVersionDefinition> validate,
         CancellationToken cancellationToken);
 }

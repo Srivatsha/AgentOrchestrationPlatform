@@ -2,7 +2,9 @@
 // The catalog's failure vocabulary. The Gateway controllers map each type to one HTTP status:
 // NotFound 404 (a missing record and another tenant's record are the SAME exception with the SAME
 // message, so a probe learns nothing), Authorization 403, Validation 400, Conflict 409,
-// MakerChecker 409 (the same status the Registry uses for its own maker-checker refusal).
+// MakerChecker 409 (the same status the Registry uses for its own maker-checker refusal),
+// PreconditionRequired 428 (publish without the If-Match token of the version the reviewer saw).
+// A stale token is an ordinary Conflict (409).
 
 namespace AgentPlatform.AgentCatalog.Domain.Exceptions;
 
@@ -52,7 +54,19 @@ public sealed class AgentCatalogConflictException : Exception
 /// <summary>The author tried to publish a version that needs an independent checker.</summary>
 public sealed class AgentCatalogMakerCheckerException : Exception
 {
-    /// <summary>Creates the exception.</summary>
+    /// <summary>Creates the exception for an author publishing an agent version whose tools write or need a credential scope.</summary>
     public AgentCatalogMakerCheckerException()
         : base("The author of this version cannot publish it: it pins a tool that writes or needs a credential scope, so a different person must publish it.") { }
+
+    /// <summary>Creates the exception with a specific reason (a tool version, or a pinned tool the publisher authored).</summary>
+    /// <param name="message">Why a different person must publish; contains no request content.</param>
+    public AgentCatalogMakerCheckerException(string message) : base(message) { }
+}
+
+/// <summary>A publish arrived without the version token (If-Match) that proves which content the reviewer saw.</summary>
+public sealed class AgentCatalogPreconditionRequiredException : Exception
+{
+    /// <summary>Creates the exception.</summary>
+    public AgentCatalogPreconditionRequiredException()
+        : base("Publishing requires an If-Match header carrying the version's row version, so that exactly the content that was reviewed is published.") { }
 }

@@ -6,7 +6,8 @@
 // permission server-side:
 //   agents.view    - every read
 //   agents.manage  - create, save draft, archive
-//   agents.publish - publish a version (the service also applies maker-checker)
+//   agents.publish - publish a version (the service also applies maker-checker); the request carries
+//                    the version's ETag as If-Match, so exactly the reviewed content is published
 // The tenant, owner and author are never request fields. A missing record and another tenant's record
 // return the identical 404. Running an agent is build-agent-invoke, not here.
 
@@ -78,7 +79,13 @@ public sealed class AgentsController : CatalogControllerBase
     public Task<IActionResult> GetVersion(Guid agentVersionId, CancellationToken cancellationToken) => RunAsync(async () =>
     {
         var version = await _reader.GetVersionAsync(_tenant.Current.Value, agentVersionId, cancellationToken).ConfigureAwait(false);
-        return version is null ? NotFoundProblem() : Ok(version);
+        if (version is null)
+        {
+            return NotFoundProblem();
+        }
+
+        SetVersionETag(version.RowVersion);
+        return Ok(version);
     });
 
     /// <summary>Creates an agent owned by the caller.</summary>
@@ -110,14 +117,16 @@ public sealed class AgentsController : CatalogControllerBase
         return Ok(new { agentVersionId });
     });
 
-    /// <summary>Publishes a draft version. The author cannot publish a version whose tools write or need a credential scope.</summary>
+    /// <summary>Publishes a draft version. The author cannot publish a version whose tools write or need a credential scope,
+    /// and nobody can publish one that pins a tool version they authored that writes or needs a credential scope.</summary>
+    /// <remarks>Requires an If-Match header with the version's ETag: missing is 428, malformed 400, stale 409 (nothing changes).</remarks>
     /// <param name="agentVersionId">The draft version id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
     [HttpPost("versions/{agentVersionId:guid}/publish")]
     [Authorize(Policy = AuthorizationPolicyNames.CanPublishAgent)]
     public Task<IActionResult> Publish(Guid agentVersionId, CancellationToken cancellationToken) => RunAsync(async () =>
     {
-        await _writer.PublishVersionAsync(agentVersionId, cancellationToken).ConfigureAwait(false);
+        await _writer.PublishVersionAsync(agentVersionId, ReadIfMatchToken(), cancellationToken).ConfigureAwait(false);
         return NoContent();
     });
 

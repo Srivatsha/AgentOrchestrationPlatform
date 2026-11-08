@@ -6,6 +6,9 @@
 // publishes for one agent are serialized, so there is one draft per agent, version numbers cannot
 // collide (UNIQUE (AgentId, VersionNumber) and the one-draft filtered index remain as backstops and a
 // lost race is retried), and the content validated at publish is the content published.
+// Publish also compares the caller's expected row version (what the reviewer saw) with the locked
+// draft's current one, inside the same transaction and after the lock, so a changed draft is refused
+// (409) and nothing is written.
 // A Published version is also protected by SQL triggers (0033_Agents_SchemaAndTables.sql), so nothing
 // that bypasses this class can change one.
 
@@ -13,6 +16,7 @@ using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Domain.Enums;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
+using AgentPlatform.AgentCatalog.Domain.Rules;
 using Microsoft.Data.SqlClient;
 
 namespace AgentPlatform.AgentCatalog.Infrastructure.Persistence;
@@ -22,7 +26,8 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
 {
     private const string VersionSelect = @"
         SELECT av.AgentVersionId, av.AgentId, a.ProjectId, a.Name, av.VersionNumber, av.Status, av.SystemInstructions,
-               av.ModelAlias, av.MaxIterations, av.MaxContextTokens, av.AuthoredBy, av.PublishedBy, av.CreatedAt, av.PublishedAt
+               av.ModelAlias, av.MaxIterations, av.MaxContextTokens, av.AuthoredBy, av.PublishedBy, av.CreatedAt, av.PublishedAt,
+               av.[RowVersion]
         FROM agents.AgentVersions av
         INNER JOIN agents.Agents a ON a.AgentId = av.AgentId";
 
@@ -182,14 +187,16 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
     /// 1. Find the version's agent in the caller's tenant (missing or foreign = not found) and lock the agent row.
     /// 2. Reload the version and its pinned tool versions under the lock; an archived agent or a Published
     ///    version is a conflict.
-    /// 3. Run the caller's validation over exactly that content.
-    /// 4. UPDATE to Published only while it is still a Draft; the SQL trigger repeats immutability, the
-    ///    all-tools-published rule and maker-checker.
+    /// 3. Compare the expected row version with the locked draft's; a mismatch is a conflict and nothing is changed.
+    /// 4. Run the caller's validation over exactly that content.
+    /// 5. UPDATE to Published only while it is still a Draft; the SQL triggers repeat immutability, the
+    ///    all-tools-published rule and both maker-checker rules.
     /// </remarks>
     public Task PublishAsync(
         Guid tenantId,
         Guid agentVersionId,
         Guid publisherUserId,
+        byte[] expectedRowVersion,
         Action<AgentVersionDefinition, IReadOnlyList<ToolVersionDefinition>> validate,
         CancellationToken cancellationToken) =>
         SqlCatalogSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
@@ -228,6 +235,11 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                 throw new AgentCatalogConflictException("This version is already published.");
             }
 
+            if (!SqlCatalogSupport.RowVersionMatches(version.RowVersion, expectedRowVersion))
+            {
+                throw new AgentCatalogConflictException(SqlCatalogSupport.StaleVersionMessage);
+            }
+
             var tools = await SqlToolCatalogStore.ReadVersionsByIdAsync(connection, transaction, tenantId, version.ToolVersionIds, cancellationToken).ConfigureAwait(false);
             validate(version, tools);
 
@@ -264,7 +276,7 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
         SqlConnection connection, SqlTransaction? transaction, string whereClause, CancellationToken cancellationToken,
         params (string Name, object? Value)[] parameters)
     {
-        var rows = new List<(Guid Id, Guid AgentId, Guid? ProjectId, string Name, int Number, DefinitionStatus Status, string Instructions, string? Alias, int MaxIterations, int MaxContext, Guid Author, Guid? Publisher, DateTime Created, DateTime? PublishedAt)>();
+        var rows = new List<(Guid Id, Guid AgentId, Guid? ProjectId, string Name, int Number, DefinitionStatus Status, string Instructions, string? Alias, int MaxIterations, int MaxContext, Guid Author, Guid? Publisher, DateTime Created, DateTime? PublishedAt, string RowVersion)>();
         await using (var command = SqlCatalogSupport.Command(connection, transaction, VersionSelect + " " + whereClause + " ORDER BY av.AgentId, av.VersionNumber", parameters))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -274,7 +286,8 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                     reader.GetGuid(0), reader.GetGuid(1), reader.IsDBNull(2) ? null : reader.GetGuid(2), reader.GetString(3), reader.GetInt32(4),
                     Enum.Parse<DefinitionStatus>(reader.GetString(5)), reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7),
                     reader.GetInt32(8), reader.GetInt32(9), reader.GetGuid(10), reader.IsDBNull(11) ? null : reader.GetGuid(11),
-                    reader.GetDateTime(12), reader.IsDBNull(13) ? null : reader.GetDateTime(13)));
+                    reader.GetDateTime(12), reader.IsDBNull(13) ? null : reader.GetDateTime(13),
+                    RowVersionToken.Format((byte[])reader.GetValue(14))));
             }
         }
 
@@ -302,7 +315,7 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
         return rows.Select(r => new AgentVersionDefinition(
             r.Id, r.AgentId, r.ProjectId, r.Name, r.Number, r.Status, r.Instructions, r.Alias, r.MaxIterations, r.MaxContext,
             r.Author, r.Publisher, r.Created, r.PublishedAt,
-            links.TryGetValue(r.Id, out var toolIds) ? toolIds : new List<Guid>())).ToList();
+            links.TryGetValue(r.Id, out var toolIds) ? toolIds : new List<Guid>(), r.RowVersion)).ToList();
     }
 
     /// <summary>Reads agent summaries (latest, draft and latest-published version info) matching a constant WHERE fragment.</summary>

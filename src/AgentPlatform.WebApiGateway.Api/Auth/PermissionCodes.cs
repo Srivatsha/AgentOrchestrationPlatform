@@ -31,6 +31,8 @@ public static class PermissionCodes
     public const string AgentsManage = "agents.manage";
     /// <summary>Publish an agent version.</summary>
     public const string AgentsPublish = "agents.publish";
-    /// <summary>Create, edit and publish tools.</summary>
+    /// <summary>Create and edit tools and save their drafts (not publish).</summary>
     public const string ToolsManage = "tools.manage";
+    /// <summary>Publish a tool version (Admin, Project Owner, Approver).</summary>
+    public const string ToolsPublish = "tools.publish";
 }

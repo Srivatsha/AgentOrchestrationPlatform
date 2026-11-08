@@ -6,8 +6,9 @@
 //        exception with the SAME body, so a cross-tenant probe learns nothing.
 //   403  AgentCatalogAuthorizationException (the service re-checked a permission).
 //   400  AgentCatalogValidationException (the message lists the problems; never a submitted secret).
-//   409  AgentCatalogConflictException and AgentCatalogMakerCheckerException (the status the Registry
-//        also uses for its maker-checker refusal).
+//   409  AgentCatalogConflictException (including a stale If-Match on publish) and
+//        AgentCatalogMakerCheckerException (the status the Registry also uses for its maker-checker refusal).
+//   428  AgentCatalogPreconditionRequiredException (publish without an If-Match header).
 
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
 using Microsoft.AspNetCore.Mvc;
@@ -20,6 +21,39 @@ public abstract class CatalogControllerBase : ControllerBase
     /// <summary>The one 404 body used for every missing or foreign record.</summary>
     protected IActionResult NotFoundProblem() =>
         Problem(statusCode: StatusCodes.Status404NotFound, title: "The requested item was not found.");
+
+    /// <summary>Header name for the version's concurrency token on read.</summary>
+    protected const string ETagHeader = "ETag";
+
+    /// <summary>Writes the version's token as a strong ETag header on the response.</summary>
+    /// <param name="rowVersion">The version's RowVersion token (16 hex characters).</param>
+    protected void SetVersionETag(string rowVersion) => Response.Headers[ETagHeader] = "\"" + rowVersion + "\"";
+
+    /// <summary>Reads the If-Match header as the version token the client reviewed.</summary>
+    /// <returns>The unquoted token, or null when no If-Match header was sent.</returns>
+    /// <exception cref="AgentCatalogValidationException">When the header holds a list, a weak validator or a wildcard.</exception>
+    /// <remarks>
+    /// Steps:
+    /// 1. No header (or an empty one) returns null; the writer turns that into 428.
+    /// 2. More than one value, a weak validator (W/) or "*" is malformed (400): a wildcard would skip the check.
+    /// 3. Strip one pair of surrounding double quotes; the writer validates the rest strictly.
+    /// </remarks>
+    protected string? ReadIfMatchToken()
+    {
+        var values = Request.Headers.IfMatch;
+        if (values.Count == 0 || (values.Count == 1 && string.IsNullOrWhiteSpace(values[0])))
+        {
+            return null;
+        }
+
+        var raw = values.Count == 1 ? values[0]!.Trim() : null;
+        if (raw is null || raw == "*" || raw.StartsWith("W/", StringComparison.OrdinalIgnoreCase) || raw.Contains(','))
+        {
+            throw new AgentCatalogValidationException("The If-Match value must be the version's row version: 16 hexadecimal characters.");
+        }
+
+        return raw.Length >= 2 && raw[0] == '"' && raw[^1] == '"' ? raw[1..^1] : raw;
+    }
 
     /// <summary>Runs an action and maps the catalog's Domain exceptions to problem responses.</summary>
     /// <param name="action">The controller action body.</param>
@@ -41,6 +75,10 @@ public abstract class CatalogControllerBase : ControllerBase
         catch (AgentCatalogValidationException ex)
         {
             return Problem(statusCode: StatusCodes.Status400BadRequest, title: "The request is invalid.", detail: ex.Message);
+        }
+        catch (AgentCatalogPreconditionRequiredException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status428PreconditionRequired, title: ex.Message);
         }
         catch (AgentCatalogMakerCheckerException ex)
         {

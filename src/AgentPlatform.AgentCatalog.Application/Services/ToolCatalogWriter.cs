@@ -1,14 +1,17 @@
 // File: ToolCatalogWriter.cs
-// IToolCatalogWriter: the tool rules of spec section 21. Every method needs tools.manage, re-checked
-// here. A tool holds a connector type (which must be registered), connector-specific operation config,
+// IToolCatalogWriter: the tool rules of spec section 21. Create and edit need tools.manage and publish
+// needs tools.publish, each re-checked here. A tool holds a connector type (which must be registered), connector-specific operation config,
 // an input schema, a side effect, and at most a credential TARGET TYPE and SCOPE NAME - never a secret;
-// the content rules refuse a secret-looking OperationConfigJson. Section 21 gives tools no maker-checker
-// (condition C7), so publishing a tool version needs only tools.manage; that is flagged as an owner
-// decision in the completion report.
+// the content rules refuse a secret-looking OperationConfigJson. Publishing a tool version needs
+// tools.publish (not tools.manage), and the author of a version that writes or has a credential scope
+// cannot publish it (tool maker-checker, build-agent-catalog-hardening). Publish also takes the row
+// version token the reviewer saw, and the tool's name and description are captured onto the version.
 
 using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.AgentCatalog.Application.Models;
+using AgentPlatform.AgentCatalog.Domain.Enums;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
+using AgentPlatform.AgentCatalog.Domain.Rules;
 using Microsoft.Extensions.Logging;
 
 namespace AgentPlatform.AgentCatalog.Application.Services;
@@ -86,18 +89,48 @@ public sealed class ToolCatalogWriter : IToolCatalogWriter
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
-    /// 1. Require tools.manage.
-    /// 2. The store locks the draft in the caller's tenant and re-validates its content inside the transaction.
-    /// 3. The store sets Published, PublishedBy and PublishedAt; the content is immutable from here.
+    /// 1. Require tools.publish; parse the expected row version (missing = precondition required, malformed = validation error).
+    /// 2. The store locks the draft in the caller's tenant, compares the row version under that lock (stale = conflict,
+    ///    nothing changed) and re-validates the content inside the transaction.
+    /// 3. Inside that transaction, refuse the author when the version writes or has a credential scope (maker-checker).
+    /// 4. The store captures the tool's name and description, then sets Published, PublishedBy and PublishedAt; the
+    ///    content and the captured identity are immutable from here.
     /// </remarks>
-    public async Task PublishVersionAsync(Guid toolVersionId, CancellationToken cancellationToken)
+    public async Task PublishVersionAsync(Guid toolVersionId, string? expectedRowVersion, CancellationToken cancellationToken)
     {
-        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ToolsManage).ConfigureAwait(false);
-        await _store.PublishAsync(tenantId, toolVersionId, userId, version =>
-            _validation.ValidateToolDraft(new ToolDraft(
-                version.ConnectorType, version.OperationConfigJson, version.InputSchemaJson,
-                version.SideEffect, version.CredentialTargetType, version.CredentialScopeName)),
-            cancellationToken).ConfigureAwait(false);
+        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ToolsPublish).ConfigureAwait(false);
+        var expected = RowVersionToken.Parse(expectedRowVersion);
+        try
+        {
+            await _store.PublishAsync(tenantId, toolVersionId, userId, expected, version =>
+            {
+                _validation.ValidateToolDraft(new ToolDraft(
+                    version.ConnectorType, version.OperationConfigJson, version.InputSchemaJson,
+                    version.SideEffect, version.CredentialTargetType, version.CredentialScopeName));
+
+                if (MakerCheckerRule.IsToolPublishViolation(
+                        userId, version.AuthoredBy, version.SideEffect == ToolSideEffect.Write, version.CredentialScopeName))
+                {
+                    throw new AgentCatalogMakerCheckerException(
+                        "The author of this tool version cannot publish it: it writes or needs a credential scope, so a different person must publish it.");
+                }
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (AgentCatalogMakerCheckerException)
+        {
+            _logger.LogWarning(
+                "Agent catalog: maker-checker refused publish of tool version {ToolVersionId} by its author {UserId} in tenant {TenantId}.",
+                toolVersionId, userId, tenantId);
+            throw;
+        }
+        catch (AgentCatalogConflictException ex)
+        {
+            _logger.LogWarning(
+                "Agent catalog: publish of tool version {ToolVersionId} by {UserId} in tenant {TenantId} refused: {Reason}",
+                toolVersionId, userId, tenantId, ex.Message);
+            throw;
+        }
+
         _logger.LogInformation("Agent catalog: tool version {ToolVersionId} published by {UserId} in tenant {TenantId}.", toolVersionId, userId, tenantId);
     }
 }
