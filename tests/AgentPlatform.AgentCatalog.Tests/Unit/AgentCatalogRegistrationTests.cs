@@ -15,6 +15,15 @@ namespace AgentPlatform.AgentCatalog.Tests.Unit;
 /// <summary>Registration and configuration binding tests; see the file header.</summary>
 public sealed class AgentCatalogRegistrationTests
 {
+    /// <summary>Registers the catalog over in-memory settings and returns the bound limits instance.</summary>
+    /// <param name="settings">Configuration key/value pairs, e.g. <c>AgentCatalog:MaxIterationsLimit</c>.</param>
+    /// <returns>The registered <see cref="AgentCatalogLimits"/>.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Build a configuration from the settings.
+    /// 2. Call AddAgentCatalog on a fresh service collection.
+    /// 3. Read back the limits singleton instance without building a provider.
+    /// </remarks>
     private static AgentCatalogLimits LimitsFrom(Dictionary<string, string?> settings)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();

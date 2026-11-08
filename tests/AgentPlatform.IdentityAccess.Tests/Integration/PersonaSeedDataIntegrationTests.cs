@@ -27,6 +27,13 @@ public sealed class PersonaSeedDataIntegrationTests
     private static readonly Guid AuthorRoleId = Guid.Parse("C87CA8E6-F4EC-43ED-A83A-400DE1414E87");
     private static readonly Guid ViewerRoleId = Guid.Parse("0C5CB5D0-78F5-4C46-8F9E-829956416605");
 
+    /// <summary>The four seeded tenancy role ids are unchanged and exactly one new project-owner role row exists.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve each of the four known role names against the real database.
+    /// 2. Assert each still has its original id.
+    /// 3. Assert the role count grew by exactly one, the project-owner row.
+    /// </remarks>
     [Fact]
     public async Task TenancyRoles_FourExistingRoleIds_AreUnchanged_AndExactlyOneNewProjectOwnerRowExists()
     {
@@ -51,6 +58,12 @@ public sealed class PersonaSeedDataIntegrationTests
         Assert.DoesNotContain(projectOwnerRoleId, new[] { AdminRoleId, ApproverRoleId, AuthorRoleId, ViewerRoleId });
     }
 
+    /// <summary>Each seeded persona holds exactly the listed permission codes, including the agents and tools codes.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Load every persona with its permission codes.
+    /// 2. Assert each persona code set equals the explicit expected list, no more and no fewer.
+    /// </remarks>
     [Fact]
     public async Task EveryPersona_ExactPermissionSet_IsAssertedExplicitly()
     {
@@ -85,6 +98,7 @@ public sealed class PersonaSeedDataIntegrationTests
             "runs.view", "workflows.view", "agents.view");
     }
 
+    /// <summary>The Approvals service's default role names still resolve to the unchanged Admin role id.</summary>
     [Fact]
     public async Task ApprovalsHitlOptions_DefaultRoleNames_StillResolve_AgainstTheUnchangedAdminRoleId()
     {
@@ -102,6 +116,9 @@ public sealed class PersonaSeedDataIntegrationTests
         Assert.Equal(AdminRoleId, resolvedRoleId);
     }
 
+    /// <summary>Asserts a persona's permission codes equal the expected codes, ignoring order.</summary>
+    /// <param name="actual">The codes the persona holds.</param>
+    /// <param name="expected">The codes it must hold.</param>
     private static void AssertPermissionSet(IReadOnlyList<string> actual, params string[] expected)
     {
         Assert.Equal(expected.OrderBy(c => c, StringComparer.Ordinal), actual.OrderBy(c => c, StringComparer.Ordinal));

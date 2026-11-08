@@ -91,6 +91,9 @@ public sealed class AgentCatalogRoutePermissionTests : IClassFixture<AuthAndHeal
         return response.StatusCode;
     }
 
+    /// <summary>A minimal valid JSON body for a write route, so the request reaches authorization instead of failing binding.</summary>
+    /// <param name="method">POST or PUT.</param>
+    /// <param name="path">The route path; an agents draft path gets an agent body, any other draft path a tool body.</param>
     private static object BodyFor(string method, string path)
     {
         if (path.EndsWith("/draft", StringComparison.Ordinal) && path.Contains("/agents/", StringComparison.Ordinal))

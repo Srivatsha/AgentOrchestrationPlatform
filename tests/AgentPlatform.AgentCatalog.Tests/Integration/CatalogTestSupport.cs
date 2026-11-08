@@ -112,6 +112,8 @@ internal static class CatalogTestSupport
     /// <summary>Test caller accessor.</summary>
     private sealed class FixedCaller : ICallerContextAccessor
     {
+        /// <summary>Creates a caller accessor fixed to one user.</summary>
+        /// <param name="userId">The user id every call reports.</param>
         public FixedCaller(Guid userId) => CurrentUserId = userId;
 
         public Guid CurrentUserId { get; }
@@ -120,6 +122,8 @@ internal static class CatalogTestSupport
     /// <summary>Test tenant accessor.</summary>
     private sealed class FixedTenant : ITenantContextAccessor
     {
+        /// <summary>Creates a tenant accessor fixed to one tenant.</summary>
+        /// <param name="tenantId">The tenant id every call reports.</param>
         public FixedTenant(Guid tenantId) => Current = new TenantId(tenantId);
 
         public TenantId Current { get; }
@@ -130,8 +134,14 @@ internal static class CatalogTestSupport
     {
         private readonly HashSet<string> _codes;
 
+        /// <summary>Creates a checker that grants exactly the given codes.</summary>
+        /// <param name="codes">The permission codes held.</param>
         public FixedPermissions(IEnumerable<string> codes) => _codes = new HashSet<string>(codes);
 
+        /// <summary>True when the code is in the fixed set; tenant and user are ignored.</summary>
+        /// <param name="tenantId">Ignored.</param>
+        /// <param name="userId">Ignored.</param>
+        /// <param name="permissionCode">The code asked about.</param>
         public Task<bool> HasPermissionAsync(Guid tenantId, Guid userId, string permissionCode) => Task.FromResult(_codes.Contains(permissionCode));
     }
 
@@ -140,8 +150,12 @@ internal static class CatalogTestSupport
     {
         private readonly Guid _tenantId;
 
+        /// <summary>Creates a validator scoped to one tenant.</summary>
+        /// <param name="tenantId">The tenant a project must belong to.</param>
         public SqlProjectValidator(Guid tenantId) => _tenantId = tenantId;
 
+        /// <summary>True when the project exists in the real projects.Projects table under the validator's tenant.</summary>
+        /// <param name="projectId">The project id to look up.</param>
         public async Task<bool> ProjectExistsAsync(Guid projectId) =>
             await ScalarAsync("SELECT COUNT(*) FROM projects.Projects WHERE ProjectId = @P AND TenantId = @T;", ("@P", projectId), ("@T", _tenantId)) > 0;
     }

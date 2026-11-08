@@ -23,6 +23,13 @@ namespace AgentPlatform.AgentCatalog.Tests.Integration;
 /// <summary>Agent and tool service behavior on real SQL; see the file header.</summary>
 public sealed class AgentCatalogServiceIntegrationTests
 {
+    /// <summary>Creates a tenant with three users holding the admin, author and approver permission sets.</summary>
+    /// <returns>The tenant id and one actor per role.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Insert a tenant row.
+    /// 2. Insert three users and build the real services for each with its role's permission codes.
+    /// </remarks>
     private static async Task<(Guid TenantId, Actor Admin, Actor Author, Actor Approver)> NewTenantAsync()
     {
         var tenantId = await CreateTenantAsync();
@@ -32,6 +39,10 @@ public sealed class AgentCatalogServiceIntegrationTests
         return (tenantId, admin, author, approver);
     }
 
+    /// <summary>Creates an agent through the service under the given actor.</summary>
+    /// <param name="actor">The caller.</param>
+    /// <param name="projectId">Optional project scope; null means tenant-wide.</param>
+    /// <returns>The new agent id.</returns>
     private static Task<Guid> NewAgentAsync(Actor actor, Guid? projectId = null) =>
         actor.Agents.CreateAgentAsync(new CreateAgentRequest(projectId, "Agent " + Guid.NewGuid().ToString("N")[..8], "d"), default);
 

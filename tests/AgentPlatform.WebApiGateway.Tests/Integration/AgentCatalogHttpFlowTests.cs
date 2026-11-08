@@ -27,11 +27,24 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
     /// <param name="factory">The real, running Gateway host.</param>
     public AgentCatalogHttpFlowTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
 
+    /// <summary>A unique, valid tool-name-shaped string so parallel tests never collide on the tenant-unique name.</summary>
     private static string UniqueName() => "t_" + Guid.NewGuid().ToString("N")[..12];
 
+    /// <summary>Reads a response body as a JSON element.</summary>
+    /// <param name="response">The HTTP response.</param>
     private static async Task<JsonElement> JsonAsync(HttpResponseMessage response) =>
         await response.Content.ReadFromJsonAsync<JsonElement>();
 
+    /// <summary>Creates a tool and a draft version over HTTP, optionally publishing it.</summary>
+    /// <param name="client">An authenticated client.</param>
+    /// <param name="write">True for a Write tool, false for ReadOnly.</param>
+    /// <param name="scope">Credential scope name, or null for none.</param>
+    /// <param name="publish">True to publish the version.</param>
+    /// <returns>The tool version id.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. POST the tool; 2. PUT its draft; 3. when asked, POST the publish and expect 204.
+    /// </remarks>
     private static async Task<Guid> CreateToolVersionAsync(HttpClient client, bool write, string? scope, bool publish)
     {
         var tool = await client.PostAsJsonAsync("/api/v1/tools", new { name = UniqueName(), description = "d" });
@@ -56,6 +69,10 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
         return versionId;
     }
 
+    /// <summary>Creates an agent and saves a draft version pinning the given tool versions, all over HTTP.</summary>
+    /// <param name="client">An authenticated client.</param>
+    /// <param name="toolVersions">Tool version ids to pin.</param>
+    /// <returns>The agent id and draft version id.</returns>
     private static async Task<(Guid AgentId, Guid VersionId)> CreateAgentDraftAsync(HttpClient client, params Guid[] toolVersions)
     {
         var agent = await client.PostAsJsonAsync("/api/v1/agents", new { name = "agent " + UniqueName(), description = "d" });
@@ -174,7 +191,8 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
             (a, v, t) => strangerAdmin.PostAsync($"/api/v1/agents/versions/{v}/publish", null),
             (a, v, t) => strangerAdmin.PostAsync($"/api/v1/agents/{a}/archive", null),
             (a, v, t) => strangerAdmin.PutAsJsonAsync($"/api/v1/tools/{t}/draft", new { connectorType = "HttpApi", operationConfigJson = "{}", inputSchemaJson = "{}", sideEffect = "ReadOnly" }),
-            (a, v, t) => strangerAdmin.PostAsync($"/api/v1/tools/versions/{t}/publish", null),
+            // A real foreign TOOL VERSION id (not the tool id); the missing probe passes a random id in the same slot.
+            (a, v, t) => strangerAdmin.PostAsync($"/api/v1/tools/versions/{(t == missing ? missing : toolVersion)}/publish", null),
             (a, v, t) => strangerAdmin.GetAsync($"/api/v1/agents?projectId={a}"),
         };
 
@@ -273,6 +291,34 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
         Assert.Equal("crm-write", first.GetProperty("credentialScopeName").GetString());
         Assert.Equal("HttpApi", first.GetProperty("credentialTargetType").GetString());
         _ = version;
+    }
+
+    /// <summary>A secret in InputSchemaJson, and a secret inside a property NAME, are refused with 400 and neither the value nor the full key is echoed.</summary>
+    [Fact]
+    public async Task ToolSchemaSecret_AndSecretKeyName_Are400_AndTheKeyIsMasked()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+        var toolId = (await JsonAsync(await admin.PostAsJsonAsync("/api/v1/tools", new { name = UniqueName(), description = "d" }))).GetProperty("toolId").GetGuid();
+
+        var valueInSchema = await admin.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", new
+        {
+            connectorType = "HttpApi", operationConfigJson = "{}", inputSchemaJson = "{\"default\":\"Bearer abc123def456\"}", sideEffect = "ReadOnly",
+        });
+        var keyWithSecret = await admin.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", new
+        {
+            connectorType = "HttpApi", operationConfigJson = "{\"myprivatekey_ZXCVBN987654\":1}", inputSchemaJson = "{}", sideEffect = "ReadOnly",
+        });
+
+        var valueText = await valueInSchema.Content.ReadAsStringAsync();
+        var keyText = await keyWithSecret.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.BadRequest, valueInSchema.StatusCode);
+        Assert.Contains("InputSchemaJson", valueText);
+        Assert.DoesNotContain("abc123def456", valueText);
+        Assert.Equal(HttpStatusCode.BadRequest, keyWithSecret.StatusCode);
+        Assert.DoesNotContain("ZXCVBN987654", keyText);
+        Assert.Contains("myp", keyText);
+        Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.ToolVersions WHERE ToolId = @T", ("@T", toolId)));
     }
 
     /// <summary>Archive removes the agent from the list but its published version stays readable by id.</summary>
