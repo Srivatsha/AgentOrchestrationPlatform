@@ -21,7 +21,7 @@ import {
   IconRuns,
   IconStudio,
 } from './icons';
-import type { Session } from '../auth/AuthContext';
+import { PERMISSIONS } from '../auth/permissions';
 
 /** One link in the left nav. */
 export interface NavItemDef {
@@ -31,8 +31,8 @@ export interface NavItemDef {
   readonly label: string;
   /** Renders the 18px icon. A function so this file stays data, not pre-built elements. */
   readonly icon: (size: number) => ReactNode;
-  /** When set, only these roles see the link (UX only; the server still decides). Omitted means everyone. */
-  readonly roles?: readonly Session['role'][];
+  /** When set, only users holding this permission code see the link (UX only; the server still decides). Omitted means everyone signed in. */
+  readonly permission?: string;
 }
 
 /** A labelled group of links. */
@@ -49,24 +49,24 @@ export const NAV_GROUPS: readonly NavGroupDef[] = [
   {
     key: 'overview',
     label: 'Overview',
-    items: [{ to: '/dashboard', label: 'Dashboard', icon: (size) => <IconDashboard size={size} /> }],
+    items: [{ to: '/dashboard', label: 'Dashboard', icon: (size) => <IconDashboard size={size} />, permission: PERMISSIONS.runsView }],
   },
   {
     key: 'build',
     label: 'Build',
-    items: [{ to: '/workflow-studio', label: 'Workflow Studio', icon: (size) => <IconStudio size={size} /> }],
+    items: [{ to: '/workflow-studio', label: 'Workflow Studio', icon: (size) => <IconStudio size={size} />, permission: PERMISSIONS.workflowsView }],
   },
   {
     key: 'release',
     label: 'Release',
-    items: [{ to: '/release/environments', label: 'Environments', icon: (size) => <IconRelease size={size} /> }],
+    items: [{ to: '/release/environments', label: 'Environments', icon: (size) => <IconRelease size={size} />, permission: PERMISSIONS.workflowsView }],
   },
   {
     key: 'execution',
     label: 'Execution',
     items: [
-      { to: '/runs', label: 'Runs', icon: (size) => <IconRuns size={size} /> },
-      { to: '/approvals', label: 'Approvals', icon: (size) => <IconApprovals size={size} />, roles: ['Approver', 'Admin'] },
+      { to: '/runs', label: 'Runs', icon: (size) => <IconRuns size={size} />, permission: PERMISSIONS.runsView },
+      { to: '/approvals', label: 'Approvals', icon: (size) => <IconApprovals size={size} />, permission: PERMISSIONS.approvalsResolve },
       { to: '/queues', label: 'Queues', icon: (size) => <IconQueues size={size} /> },
     ],
   },

@@ -1,16 +1,15 @@
 /**
  * File: approvalAccess.ts
- * Whether a role is shown approval controls. It mirrors the Gateway's `CanResolveApproval` policy
- * (role Approver or Admin) and is UX only: it hides a link or button the role could not use, and the
+ * Whether the signed-in user is shown approval controls: a thin wrapper over the one permission
+ * hook (`approvals.resolve`). UX only: it hides a link or button the user could not use, and the
  * server's 403 stays the real decision.
  */
-import type { Session } from './AuthContext';
+import { PERMISSIONS, useHasPermission } from './permissions';
 
 /**
- * Tells whether a role should be shown approval links and buttons.
- * @param role The signed-in role, or undefined without a session.
- * @returns True for Approver and Admin.
+ * Tells whether the signed-in user should be shown approval links and buttons.
+ * @returns True when the session holds `approvals.resolve` (false while loading or after a failed lookup).
  */
-export function canUseApprovals(role: Session['role'] | undefined): boolean {
-  return role === 'Approver' || role === 'Admin';
+export function useCanUseApprovals(): boolean {
+  return useHasPermission(PERMISSIONS.approvalsResolve);
 }

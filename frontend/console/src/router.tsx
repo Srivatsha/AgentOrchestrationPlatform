@@ -1,7 +1,7 @@
 /**
  * File: router.tsx
  * The app's route table. RBAC route guards are declared here, once, rather than inline inside
- * each page -- a page component never has to know which roles are allowed to reach it.
+ * each page -- a page component never has to know which permissions are needed to reach it.
  */
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
@@ -20,16 +20,13 @@ import { WorkflowReleasePage } from './release/pages/WorkflowReleasePage';
 import { WorkflowStudioPage } from './studio/pages/WorkflowStudioPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { RouteGuard } from './auth/RouteGuard';
+import { PERMISSIONS } from './auth/permissions';
 import { TenantProvider } from './auth/TenantContext';
 import { SelectedProjectProvider } from './projects/ProjectContext';
 
-// Added 2026-10-29 (Tier 5): the four new orchestrator-console modules (Projects/Queues/Assets/
-// Personas) are gated identically to Runs -- any authenticated role may reach the route and view
-// its list, since the real authorization gate is server-side (each chunk's own IPermissionChecker
-// call), not this client-side route guard, which is UX-only per this app's own established
-// principle (see §1's "re-checked server-side on every call" note, carried into every one of
-// these new modules' own controllers).
-const ANY_AUTHENTICATED_ROLE: Array<'Operator' | 'Viewer' | 'Approver' | 'Admin'> = ['Operator', 'Viewer', 'Approver', 'Admin'];
+// Guards read permission codes from `GET /api/v1/session/me` (UX only; the server re-checks every
+// call). Projects, Queues, Assets and Personas keep open reads on the server, so their routes need
+// only a signed-in user and their write buttons gate on their own `*.manage` code.
 
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
@@ -48,7 +45,7 @@ export const router = createBrowserRouter([
       {
         path: 'dashboard',
         element: (
-          <RouteGuard roles={ANY_AUTHENTICATED_ROLE}>
+          <RouteGuard permission={PERMISSIONS.runsView}>
             <DashboardPage />
           </RouteGuard>
         ),
@@ -59,7 +56,7 @@ export const router = createBrowserRouter([
         // the other modules; promote/rollback are re-checked by the Registry server-side.
         path: 'release/environments',
         element: (
-          <RouteGuard roles={ANY_AUTHENTICATED_ROLE}>
+          <RouteGuard permission={PERMISSIONS.workflowsView}>
             <ErrorBoundary title="Environments">
               <EnvironmentsPage />
             </ErrorBoundary>
@@ -69,7 +66,7 @@ export const router = createBrowserRouter([
       {
         path: 'release/workflows/:workflowId',
         element: (
-          <RouteGuard roles={ANY_AUTHENTICATED_ROLE}>
+          <RouteGuard permission={PERMISSIONS.workflowsView}>
             <ErrorBoundary title="Workflow release">
               <WorkflowReleasePage />
             </ErrorBoundary>
@@ -79,7 +76,7 @@ export const router = createBrowserRouter([
       {
         path: 'runs',
         element: (
-          <RouteGuard roles={['Operator', 'Viewer', 'Approver']}>
+          <RouteGuard permission={PERMISSIONS.runsView}>
             <RunListPage />
           </RouteGuard>
         ),
@@ -87,7 +84,7 @@ export const router = createBrowserRouter([
       {
         path: 'runs/:runId',
         element: (
-          <RouteGuard roles={['Operator', 'Viewer', 'Approver']}>
+          <RouteGuard permission={PERMISSIONS.runsView}>
             <RunDetailPage />
           </RouteGuard>
         ),
@@ -95,7 +92,7 @@ export const router = createBrowserRouter([
       {
         path: 'approvals',
         element: (
-          <RouteGuard roles={['Approver']}>
+          <RouteGuard permission={PERMISSIONS.approvalsResolve}>
             <ApprovalInboxPage />
           </RouteGuard>
         ),
@@ -103,7 +100,7 @@ export const router = createBrowserRouter([
       {
         path: 'projects',
         element: (
-          <RouteGuard roles={ANY_AUTHENTICATED_ROLE}>
+          <RouteGuard>
             <ProjectsPage />
           </RouteGuard>
         ),
@@ -115,7 +112,7 @@ export const router = createBrowserRouter([
         // given in the URL.
         path: 'projects/:projectId',
         element: (
-          <RouteGuard roles={ANY_AUTHENTICATED_ROLE}>
+          <RouteGuard>
             <ProjectsPage />
           </RouteGuard>
         ),
@@ -123,7 +120,7 @@ export const router = createBrowserRouter([
       {
         path: 'queues',
         element: (
-          <RouteGuard roles={ANY_AUTHENTICATED_ROLE}>
+          <RouteGuard>
             <QueuesPage />
           </RouteGuard>
         ),
@@ -131,7 +128,7 @@ export const router = createBrowserRouter([
       {
         path: 'assets',
         element: (
-          <RouteGuard roles={ANY_AUTHENTICATED_ROLE}>
+          <RouteGuard>
             <AssetsPage />
           </RouteGuard>
         ),
@@ -139,19 +136,18 @@ export const router = createBrowserRouter([
       {
         path: 'personas',
         element: (
-          <RouteGuard roles={ANY_AUTHENTICATED_ROLE}>
+          <RouteGuard>
             <PersonasPage />
           </RouteGuard>
         ),
       },
       {
         // Added 2026-10-30: Agent Studio, merged into Console as "Workflow Studio" so Developers,
-        // HITL approvers, and Ops all work in one platform. Gated the same way as the other new
-        // modules -- the real authorization boundary is server-side (Workflow Registry's own
-        // tenant resolution on save-draft), not this client-side route guard.
+        // HITL approvers, and Ops all work in one platform. Opening needs workflows.view;
+        // saving, deleting and trigger changes need workflows.author and gate themselves.
         path: 'workflow-studio',
         element: (
-          <RouteGuard roles={ANY_AUTHENTICATED_ROLE}>
+          <RouteGuard permission={PERMISSIONS.workflowsView}>
             <ErrorBoundary title="Workflow Studio">
               <WorkflowStudioPage />
             </ErrorBoundary>

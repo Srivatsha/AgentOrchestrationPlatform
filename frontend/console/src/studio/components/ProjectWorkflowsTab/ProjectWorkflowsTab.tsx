@@ -16,6 +16,7 @@ import { Dialog } from '../../../components/Dialog';
 import { IconEdit, IconPlus, IconStudio, IconTrash } from '../../../components/icons';
 import { ApiError } from '../../../api/errors';
 import { useAuth } from '../../../auth/AuthContext';
+import { PERMISSIONS, useHasPermission } from '../../../auth/permissions';
 import { useWorkflowDefinitions } from '../../state/useWorkflowDefinitions';
 import { HttpWorkflowDefinitionClient, type WorkflowDefinitionSummary } from '../../api/workflowDefinitionClient';
 import { DeleteWorkflowDialog } from '../DeleteWorkflow/DeleteWorkflowDialog';
@@ -35,6 +36,8 @@ export interface ProjectWorkflowsTabProps {
 /** Lists a project's workflow definitions and lets the user create or edit one. */
 export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
   const { session } = useAuth();
+  // Creating, editing and deleting workflows need workflows.author (UX only; the Registry re-checks).
+  const canAuthor = useHasPermission(PERMISSIONS.workflowsAuthor);
   const navigate = useNavigate();
   const { workflows, isLoading, error, refresh } = useWorkflowDefinitions(projectId);
   const [showCreate, setShowCreate] = useState(false);
@@ -106,10 +109,12 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <p className="text-sm text-ink-soft">Workflows authored and run under this project.</p>
-        <button type="button" onClick={() => setShowCreate(true)} className="btn-primary">
-          <IconPlus size={16} />
-          New workflow
-        </button>
+        {canAuthor && (
+          <button type="button" onClick={() => setShowCreate(true)} className="btn-primary">
+            <IconPlus size={16} />
+            New workflow
+          </button>
+        )}
       </div>
 
       {isLoading && <p className="text-sm text-ink-soft">Loading workflows…</p>}
@@ -154,6 +159,7 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
                         <IconStudio size={14} />
                         Open in Studio
                       </button>
+                      {canAuthor && (
                       <button
                         type="button"
                         onClick={() => openEdit(w)}
@@ -163,10 +169,13 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
                         <IconEdit size={14} />
                         Edit
                       </button>
+                      )}
+                      {canAuthor && (
                       <button type="button" onClick={() => setDeleteTarget(w)} className="btn-danger-text flex items-center gap-1.5 text-xs" aria-label={`Delete ${w.name}`}>
                         <IconTrash size={14} />
                         Delete
                       </button>
+                      )}
                     </div>
                   </td>
                 </tr>

@@ -79,6 +79,7 @@ import { ConflictBanner } from '../components/Versions/ConflictBanner';
 import { RecentVersionsDialog } from '../components/Versions/RecentVersionsDialog';
 import { HttpWorkflowStudioChatClient } from '../api/workflowStudioChatClient';
 import { useAuth } from '../../auth/AuthContext';
+import { PERMISSIONS, useHasPermission } from '../../auth/permissions';
 import { HttpRunsClient } from '../api/runsClient';
 import { useTestRun } from '../state/useTestRun';
 import { overlayVisibility, useElementHeight } from '../state/useElementHeight';
@@ -145,6 +146,9 @@ const runsClient = new HttpRunsClient();
 /** The full Workflow Studio screen: left resources pane, center canvas, right AI chat. */
 export function WorkflowStudioPage() {
   const { session } = useAuth();
+  // Saving needs workflows.author and Test run needs runs.start (UX only; the servers re-check every call).
+  const canAuthor = useHasPermission(PERMISSIONS.workflowsAuthor);
+  const canStartRun = useHasPermission(PERMISSIONS.runsStart);
   const { selectedProjectId } = useSelectedProject();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -485,6 +489,10 @@ export function WorkflowStudioPage() {
    *    silent/ambiguous "publishing forever" state.
    */
   async function handlePublish(): Promise<void> {
+    if (!canAuthor) {
+      setPublishState({ kind: 'failed', message: 'Your personas do not allow saving workflows.' });
+      return;
+    }
     if (!workflowId.trim()) {
       setPublishState({ kind: 'failed', message: 'Open a workflow first - pick one from the left panel or a Project\'s Workflows tab.' });
       return;
@@ -553,7 +561,7 @@ export function WorkflowStudioPage() {
   const rerunAutosave = useWorkflowAutosave({
     workflowId,
     graph: store.graph,
-    paused: draftLoading || conflict !== null,
+    paused: draftLoading || conflict !== null || !canAuthor,
     structurallyBlocked: hasStructuralBlockingIssue,
     debounceMs: AUTOSAVE_DEBOUNCE_MS,
     lastSavedGraphJsonRef,
@@ -652,6 +660,8 @@ export function WorkflowStudioPage() {
           }}
           blockingIssueCount={blockingIssues.length}
           onSaveVersion={() => void handlePublish()}
+          canAuthor={canAuthor}
+          canStartRun={canStartRun}
           publishState={publishState}
           autosaveStatus={autosaveStatus}
           hasWorkflow={workflowId.trim() !== ''}

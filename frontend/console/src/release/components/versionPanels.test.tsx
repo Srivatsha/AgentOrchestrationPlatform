@@ -13,6 +13,7 @@ import type { EnvironmentName, IVersionsClient, PromotionCheck, PromotionOvervie
 import type { WorkflowGraph } from '../../studio/domain/types';
 import { PromotionPanel } from './PromotionPanel';
 import { VersionHistoryPanel } from './VersionHistoryPanel';
+import { AuthContextTestHarness } from '../../auth/testHarness';
 
 const graphA: WorkflowGraph = { startNodeId: 'a', nodes: [{ nodeId: 'a', nodeType: 'terminal', properties: { k: '1' } }], edges: [] };
 const graphB: WorkflowGraph = {
@@ -108,7 +109,7 @@ describe('VersionHistoryPanel', () => {
   it('restore needs confirmation, warns about unsaved edits, then hands the NEW version to the page', async () => {
     const client = fakeVersions(versions);
     const onRestored = vi.fn();
-    render(<VersionHistoryPanel client={client} workflowId="wf" refreshKey={null} hasUnsavedChanges onRestored={onRestored} onPromote={() => {}} />);
+    render(<AuthContextTestHarness session={null} permissions={['workflows.author']}><VersionHistoryPanel client={client} workflowId="wf" refreshKey={null} hasUnsavedChanges onRestored={onRestored} onPromote={() => {}} /></AuthContextTestHarness>);
 
     fireEvent.click(within(await screen.findByTestId('version-row-1')).getByText('Restore'));
     expect(client.restoreVersion).not.toHaveBeenCalled();
@@ -118,6 +119,28 @@ describe('VersionHistoryPanel', () => {
     await waitFor(() => expect(onRestored).toHaveBeenCalledTimes(1));
     expect(client.restoreVersion).toHaveBeenCalledWith('wf', 'v-1');
     expect(onRestored.mock.calls[0][0].version.versionNumber).toBe(3);
+  });
+});
+
+describe('VersionHistoryPanel permissions', () => {
+  const versions = [v(2, { isHead: true }), v(1)];
+  /** Renders the history for a user holding the given codes. */
+  function renderFor(perms: string[]) {
+    render(<AuthContextTestHarness session={null} permissions={perms}><VersionHistoryPanel client={fakeVersions(versions)} workflowId="wf" refreshKey={null} hasUnsavedChanges={false} onRestored={() => {}} onPromote={() => {}} /></AuthContextTestHarness>);
+  }
+
+  it('offers Restore only with workflows.author and Promote only with workflows.promote', async () => {
+    renderFor(['workflows.view']);
+    const row = await screen.findByTestId('version-row-1');
+    expect(within(row).queryByText('Restore')).toBeNull();
+    expect(within(row).queryByText(/Promote/)).toBeNull();
+  });
+
+  it('shows both actions when both codes are held', async () => {
+    renderFor(['workflows.author', 'workflows.promote']);
+    const row = await screen.findByTestId('version-row-1');
+    expect(within(row).getByText('Restore')).toBeTruthy();
+    expect(within(row).getByText(/Promote/)).toBeTruthy();
   });
 });
 

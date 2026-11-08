@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '../../api/errors';
+import { PERMISSIONS, useHasPermission } from '../../auth/permissions';
 import type { IVersionsClient, VersionDetail, VersionSummary } from '../../studio/api/versionsClient';
 import type { WorkflowGraph } from '../../studio/domain/types';
 import { diffGraphs, type GraphDiff } from '../../studio/domain/versions/graphDiff';
@@ -38,6 +39,9 @@ function messageOf(err: unknown, fallback: string): string {
 
 /** The version history tab. */
 export function VersionHistoryPanel({ client, workflowId, refreshKey, hasUnsavedChanges, onRestored, onPromote }: VersionHistoryPanelProps) {
+  // Restore saves a new draft (workflows.author); Promote hands off to the promotions tab (workflows.promote). UX only.
+  const canAuthor = useHasPermission(PERMISSIONS.workflowsAuthor);
+  const canPromote = useHasPermission(PERMISSIONS.workflowsPromote);
   const [versions, setVersions] = useState<VersionSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -167,7 +171,7 @@ export function VersionHistoryPanel({ client, workflowId, refreshKey, hasUnsaved
                 <button type="button" disabled={busy} onClick={() => void handleCompare(v)} className="btn-secondary px-2 py-0.5 text-xs disabled:opacity-50">
                   {!compareFrom ? 'Compare' : compareFrom.versionId === v.versionId ? 'Cancel compare' : `Compare with v${compareFrom.versionNumber}`}
                 </button>
-                {confirmRestoreId === v.versionId ? (
+                {!canAuthor ? null : confirmRestoreId === v.versionId ? (
                   <>
                     <span className="text-ink-soft">
                       Save v{v.versionNumber} as a new version and load it?{hasUnsavedChanges ? ' Unsaved edits in the editor will be replaced.' : ''}
@@ -190,9 +194,11 @@ export function VersionHistoryPanel({ client, workflowId, refreshKey, hasUnsaved
                     Restore
                   </button>
                 )}
-                <button type="button" disabled={busy} onClick={() => onPromote(v.versionId)} className="btn-secondary px-2 py-0.5 text-xs disabled:opacity-50">
-                  Promote…
-                </button>
+                {canPromote && (
+                  <button type="button" disabled={busy} onClick={() => onPromote(v.versionId)} className="btn-secondary px-2 py-0.5 text-xs disabled:opacity-50">
+                    Promote…
+                  </button>
+                )}
               </div>
             </li>
           ))}

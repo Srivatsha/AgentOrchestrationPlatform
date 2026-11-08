@@ -8,14 +8,13 @@
  * and on to Runs.
  */
 import { describe, expect, it, vi, type Mock } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { WorkflowReleasePage } from './WorkflowReleasePage';
 import { ClientProvider } from '../../clients/ClientProvider';
 import { AuthContextTestHarness } from '../../auth/testHarness';
-import type { Session } from '../../auth/AuthContext';
+import type { PermissionState, Session } from '../../auth/AuthContext';
 import { ApiError } from '../../api/errors';
-import { PromoteRuleProvider } from '../useCanPromote';
 import type { IPromotionClient, PromotionResult } from '../../studio/api/promotionClient';
 import type { ITriggersClient } from '../../studio/api/triggersClient';
 import type { IVersionsClient, PromotionOverview, VersionSummary } from '../../studio/api/versionsClient';
@@ -26,12 +25,11 @@ const graph: WorkflowGraph = { startNodeId: 'a', nodes: [{ nodeId: 'a', nodeType
 
 const WORKFLOW: WorkflowDefinitionSummary = { workflowId: 'wf-1', name: 'Claims intake', description: null, projectId: null, createdAtUtc: '' };
 
-/**
- * Builds a session of the given role.
- * @param role The role.
- * @returns A complete session.
- */
-const sessionOf = (role: Session['role']): Session => ({ userId: 'user-9', tenantId: 't', role, expiresAtUtc: new Date('2099-01-01T00:00:00Z') });
+/** The signed-in session (identity only; what it may do is the permission codes). */
+const SESSION: Session = { userId: 'user-9', tenantId: 't', expiresAtUtc: new Date('2099-01-01T00:00:00Z') };
+
+/** A promoter: may view, author and promote workflows. */
+const PROMOTER = ['workflows.view', 'workflows.author', 'workflows.promote'];
 
 /**
  * Builds a version summary.
@@ -67,18 +65,18 @@ function LocationProbe() {
 
 interface Setup {
   url?: string;
-  role?: Session['role'];
+  /** Permission codes held; defaults to a promoter. */
+  permissions?: readonly string[] | PermissionState;
   getWorkflow?: IWorkflowDefinitionClient['getWorkflow'];
   promote?: IPromotionClient['promote'];
-  rule?: (s: Session | null) => boolean;
 }
 
 /**
- * Renders the page with faked clients at `url`, signed in as `role`.
- * @param setup Overrides for the URL, role, workflow lookup, promote call, and an injected promote rule.
+ * Renders the page with faked clients at `url`, holding `permissions`.
+ * @param setup Overrides for the URL, permissions, workflow lookup and promote call.
  * @returns The fake promotion client, for assertions on its calls.
  */
-function renderPage({ url = '/release/workflows/wf-1', role = 'Operator', getWorkflow, promote, rule }: Setup = {}) {
+function renderPage({ url = '/release/workflows/wf-1', permissions = PROMOTER, getWorkflow, promote }: Setup = {}) {
   const versions = [v(2, { isHead: true }), v(1, { status: 'Promoted', environments: ['Dev'] })];
   const versionsClient: IVersionsClient = {
     listVersions: vi.fn(async () => versions),
@@ -116,7 +114,7 @@ function renderPage({ url = '/release/workflows/wf-1', role = 'Operator', getWor
       </MemoryRouter>
     </ClientProvider>
   );
-  render(<AuthContextTestHarness session={sessionOf(role)}>{rule ? <PromoteRuleProvider rule={rule}>{tree}</PromoteRuleProvider> : tree}</AuthContextTestHarness>);
+  render(<AuthContextTestHarness session={SESSION} permissions={permissions}>{tree}</AuthContextTestHarness>);
   return { promotionClient, versionsClient };
 }
 
@@ -225,8 +223,8 @@ describe('WorkflowReleasePage promotions and permissions', () => {
     expect(promote).toHaveBeenCalledTimes(1);
   });
 
-  it('is read-only for a Viewer: history and live state show, no Promote or Rollback buttons, and nothing can be sent', async () => {
-    const { promotionClient } = renderPage({ url: '/release/workflows/wf-1?tab=promotions', role: 'Viewer' });
+  it('is read-only without workflows.promote: history and live state show, no Promote or Rollback buttons, and nothing can be sent', async () => {
+    const { promotionClient } = renderPage({ url: '/release/workflows/wf-1?tab=promotions', permissions: ['workflows.view'] });
     expect((await screen.findByTestId('promotions-read-only')).textContent).toContain('Read-only');
     expect(screen.getByTestId('env-Dev').textContent).toContain('Live: v1');
     expect(screen.getByRole('table', { name: 'Promotion history' }).textContent).toContain('Reviewer');
@@ -235,10 +233,36 @@ describe('WorkflowReleasePage promotions and permissions', () => {
     expect(promotionClient.promote).not.toHaveBeenCalled();
   });
 
-  it('takes its answer from the one injectable rule, not from the role directly', async () => {
-    renderPage({ url: '/release/workflows/wf-1?tab=promotions', role: 'Admin', rule: () => false });
+  it('offers no Promote or Rollback while permissions load or after the lookup failed', async () => {
+    renderPage({ url: '/release/workflows/wf-1?tab=promotions', permissions: { status: 'loading' } });
     expect(await screen.findByTestId('promotions-read-only')).toBeTruthy();
     expect(screen.queryByText(/^Promote v/)).toBeNull();
+    cleanup();
+    renderPage({ url: '/release/workflows/wf-1?tab=promotions', permissions: { status: 'failed' } });
+    expect(await screen.findByTestId('promotions-read-only')).toBeTruthy();
+    expect(screen.queryByText(/^Promote v/)).toBeNull();
+  });
+
+  it('hides Restore without workflows.author and Promote without workflows.promote on the Versions tab', async () => {
+    renderPage({ url: '/release/workflows/wf-1?tab=versions', permissions: ['workflows.view'] });
+    await screen.findAllByText('View');
+    expect(screen.queryByText('Restore')).toBeNull();
+    expect(screen.queryByText('Promote…')).toBeNull();
+    cleanup();
+    renderPage({ url: '/release/workflows/wf-1?tab=versions' });
+    expect((await screen.findAllByText('Restore')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Promote…').length).toBeGreaterThan(0);
+  });
+
+  it('shows the Triggers tab read-only without workflows.author and editable with it', async () => {
+    renderPage({ url: '/release/workflows/wf-1?tab=triggers', permissions: ['workflows.view'] });
+    expect(await screen.findByTestId('triggers-read-only')).toBeTruthy();
+    expect(screen.queryByTestId('add-schedule')).toBeNull();
+    expect(screen.queryByTestId('add-webhook')).toBeNull();
+    cleanup();
+    renderPage({ url: '/release/workflows/wf-1?tab=triggers' });
+    expect(await screen.findByTestId('add-schedule')).toBeTruthy();
+    expect(screen.queryByTestId('triggers-read-only')).toBeNull();
   });
 });
 

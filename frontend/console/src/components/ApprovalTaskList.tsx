@@ -5,6 +5,7 @@
  * opens `ApprovalResolveDialog` for one row; the table owns no resolve logic.
  */
 import { useState } from 'react';
+import { PERMISSIONS, useHasPermission } from '../auth/permissions';
 import { Link } from 'react-router-dom';
 import { ApprovalStatusBadge } from './StatusBadge';
 import { ApprovalResolveDialog } from './ApprovalResolveDialog';
@@ -48,6 +49,8 @@ export interface ApprovalTaskListProps {
  * 3. On dialog close, tell the page when the task was decided so it can reload the list.
  */
 export function ApprovalTaskList({ tasks, outcomes, onResolve, onDecided }: ApprovalTaskListProps) {
+  // Review opens the resolve dialog, so it needs approvals.resolve (UX only; the server re-checks).
+  const canResolve = useHasPermission(PERMISSIONS.approvalsResolve);
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const openTask = tasks.find((t) => t.taskId === openTaskId) ?? null;
 
@@ -103,7 +106,7 @@ export function ApprovalTaskList({ tasks, outcomes, onResolve, onDecided }: Appr
                   type="button"
                   aria-label={`Review approval: ${task.nodeName}`}
                   className="rounded-sm border border-accent px-2 py-1 text-xs font-medium text-accent hover:bg-accent-tint disabled:opacity-50"
-                  disabled={task.status !== 'Pending'}
+                  disabled={task.status !== 'Pending' || !canResolve}
                   onClick={() => setOpenTaskId(task.taskId)}
                 >
                   Review

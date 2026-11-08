@@ -18,6 +18,7 @@ import { makeApprovalDetail, makeApprovalTask } from '../test/approvalFixtures';
 import type { IApprovalClient } from '../api/IApprovalClient';
 import type { IWorkflowRunReadClient } from '../api/IWorkflowRunReadClient';
 import type { RunDetail } from '../api/types';
+import type { PermissionState } from '../auth/AuthContext';
 import type { IRunTimelineReadClient, IWorkflowRunControlClient } from '../studio/api/runsClient';
 import type { RunTimelineDto } from '../studio/domain/runs/runView';
 import { makeRun, makeTimeline } from '../test/runFixtures';
@@ -29,13 +30,13 @@ interface Setup {
   timeline?: RunTimelineDto | ApiError;
   control?: Partial<IWorkflowRunControlClient>;
   initialEntry?: string | { pathname: string; state: unknown };
-  /** Signed-in role; omitted renders without a session (the banner then uses the timeline's rule). */
-  role?: 'Operator' | 'Viewer' | 'Approver' | 'Admin';
+  /** Permission codes held; defaults to runs.view, runs.start and runs.cancel (no approvals.resolve). */
+  permissions?: readonly string[] | PermissionState;
   approvalClient?: IApprovalClient;
 }
 
 /** Renders the page at /runs/:runId with faked clients; returns the fakes for assertions. */
-function renderPage({ detail = makeRun(), timeline = makeTimeline(), control = {}, initialEntry = '/runs/r1', role, approvalClient }: Setup = {}) {
+function renderPage({ detail = makeRun(), timeline = makeTimeline(), control = {}, initialEntry = '/runs/r1', permissions = ['runs.view', 'runs.start', 'runs.cancel'], approvalClient }: Setup = {}) {
   const read: IWorkflowRunReadClient = {
     listRuns: vi.fn(),
     getRunDetail: vi.fn(async () => {
@@ -55,9 +56,9 @@ function renderPage({ detail = makeRun(), timeline = makeTimeline(), control = {
     rerun: vi.fn(async () => ({ runId: 'r2' })),
     ...control,
   };
-  const session = role ? { userId: 'u-1', tenantId: 't-1', role, expiresAtUtc: new Date('2099-01-01T00:00:00Z') } : null;
+  const session = { userId: 'u-1', tenantId: 't-1', expiresAtUtc: new Date('2099-01-01T00:00:00Z') };
   render(
-    <AuthContextTestHarness session={session}>
+    <AuthContextTestHarness session={session} permissions={permissions}>
       <ClientProvider
         clients={{ workflowRunReadClient: read, runTimelineClient: timelineClient, runControlClient: runControl, ...(approvalClient ? { approvalClient } : {}) }}
       >
@@ -130,7 +131,7 @@ describe('RunDetailPage timeline', () => {
         status: 'Paused',
         approval: { approvalTaskId: 't1', nodeId: 'Gate', assigneeRule: 'role:Approver', createdAt: new Date().toISOString(), slaDeadline: new Date(Date.now() + 2 * 3_600_000).toISOString(), slaBreached: false },
       }),
-      role: 'Viewer',
+      permissions: ['runs.view'],
     });
     const banner = await screen.findByTestId('run-waiting-approval');
     expect(banner).toHaveTextContent('role Approver');
@@ -160,7 +161,7 @@ describe('RunDetailPage timeline', () => {
         status: 'Paused',
         approval: { approvalTaskId: 't1', nodeId: 'Gate', assigneeRule: 'user:6f1c3a52-0000-0000-0000-000000000001', createdAt: new Date().toISOString(), slaDeadline: new Date(Date.now() + 3_600_000).toISOString(), slaBreached: false },
       }),
-      role: 'Approver',
+      permissions: ['runs.view', 'approvals.resolve'],
       approvalClient: new FakeApprovalClient([task], undefined, { details: { t1: makeApprovalDetail(task) } }),
     });
     const banner = await screen.findByTestId('run-waiting-approval');
@@ -213,6 +214,16 @@ describe('RunDetailPage Cancel', () => {
     expect(screen.queryByTestId('run-cancel')).toBeNull();
   });
 
+  it.each([
+    ['without runs.cancel', ['runs.view', 'runs.start']],
+    ['while permissions load', { status: 'loading' } as PermissionState],
+    ['after a failed permission lookup', { status: 'failed' } as PermissionState],
+  ])('hides Cancel on a live run %s', async (_name, permissions) => {
+    renderPage({ permissions });
+    await screen.findByRole('heading', { name: /Claims intake/ });
+    expect(screen.queryByTestId('run-cancel')).toBeNull();
+  });
+
   it('says so plainly when the person may not cancel (403)', async () => {
     renderPage({
       control: {
@@ -232,6 +243,16 @@ describe('RunDetailPage Run again', () => {
     detail: makeRun({ status: 'Failed', completedAt: new Date() }),
     timeline: makeTimeline({ status: 'Failed', isTerminal: true, outcome: 'Failed', outcomeSummary: 'boom' }),
   };
+
+  it.each([
+    ['without runs.start', ['runs.view', 'runs.cancel']],
+    ['while permissions load', { status: 'loading' } as PermissionState],
+    ['after a failed permission lookup', { status: 'failed' } as PermissionState],
+  ])('is not offered on a finished run %s', async (_name, permissions) => {
+    renderPage({ ...finished, permissions });
+    await screen.findByRole('heading', { name: /Claims intake/ });
+    expect(screen.queryByTestId('run-again')).toBeNull();
+  });
 
   it('is not offered while the run is live', async () => {
     renderPage();

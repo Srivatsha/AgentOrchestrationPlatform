@@ -1,11 +1,10 @@
 /**
  * File: sessionClient.ts
- * Thin wrapper around the real `GET /api/v1/session/me` endpoint (`SessionController.cs`) -- added
- * to fix a real reported UX bug: `AppShell.tsx`'s top-bar chrome was rendering the signed-in
- * user's raw `userId`/`tenantId` GUIDs verbatim instead of a human-readable name. Not part of
- * `IApprovalClient`/`IWorkflowRunReadClient` (it isn't in the component-technical-specification's
- * §1 contract -- it exists purely for Console's own chrome), so it lives alongside
- * `devAuthClient.ts` rather than inside either of those.
+ * Thin wrapper around the real `GET /api/v1/session/me` endpoint (`SessionController.cs`). It
+ * returns the caller's display names (for the shell chrome) and the permission codes their
+ * database personas grant (for Console guards, nav and buttons; UX only, the server re-checks
+ * every call). Not part of `IApprovalClient`/`IWorkflowRunReadClient`, so it lives alongside
+ * `devAuthClient.ts`.
  */
 import { apiFetch } from './httpClient';
 
@@ -13,14 +12,21 @@ import { apiFetch } from './httpClient';
 export interface SessionProfileResponse {
   tenantName: string | null;
   userDisplayName: string | null;
+  /** Permission codes the caller holds through database personas (for example `runs.start`). */
+  permissionCodes: string[];
 }
 
 /**
- * Resolves the signed-in caller's own tenant name and display name.
- * @returns The resolved names (either may be `null` if that row could not be found server-side --
- * see `SessionController.Me`'s own doc comment for why that is an honest 200, not a 404/500), or
- * throws `ApiError` (e.g. 401 if the token is missing/expired).
+ * Resolves the signed-in caller's own tenant name, display name and permission codes.
+ * @returns The resolved profile (a name may be `null` if that row could not be found server-side),
+ * with `permissionCodes` always an array (an older server that omits it yields an empty list, which
+ * fails closed), or throws `ApiError` (e.g. 401 if the token is missing/expired).
  */
-export function getSessionProfile(): Promise<SessionProfileResponse> {
-  return apiFetch<SessionProfileResponse>('/api/v1/session/me');
+export async function getSessionProfile(): Promise<SessionProfileResponse> {
+  const body = await apiFetch<Partial<SessionProfileResponse>>('/api/v1/session/me');
+  return {
+    tenantName: body.tenantName ?? null,
+    userDisplayName: body.userDisplayName ?? null,
+    permissionCodes: Array.isArray(body.permissionCodes) ? body.permissionCodes : [],
+  };
 }

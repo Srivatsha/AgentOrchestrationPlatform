@@ -151,11 +151,13 @@ export interface ApprovalTaskDetail {
   truncated: boolean;
 }
 
-/** Request body for `POST /api/v1/dev-auth/token`, matching `DevTokenHttpRequest` exactly. */
+/**
+ * Request body for `POST /api/v1/dev-auth/token`: identity only. What the user may do comes from
+ * their database personas, never from the token.
+ */
 export interface DevTokenRequest {
   userId: string;
   tenantId: string;
-  role: 'Operator' | 'Viewer' | 'Approver' | 'Admin';
 }
 
 /** Response body for `POST /api/v1/dev-auth/token`, matching `DevTokenHttpResponse` exactly. */

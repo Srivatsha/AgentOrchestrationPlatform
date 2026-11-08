@@ -25,6 +25,7 @@ import { useAssets } from '../../../hooks/useAssets';
 import { useQueues } from '../../../hooks/useQueues';
 import { Dialog } from '../../../components/Dialog';
 import { useAuth } from '../../../auth/AuthContext';
+import { PERMISSIONS, useHasPermission } from '../../../auth/permissions';
 import { ApiError } from '../../../api/errors';
 import { IconAssets, IconLock, IconPlus, IconProjects, IconQueues, IconStudio, IconTrash } from '../../../components/icons';
 import { useWorkflowDefinitions } from '../../state/useWorkflowDefinitions';
@@ -53,6 +54,8 @@ export interface StudioResourcesPanelProps {
  * supports - see this file's own header for why). */
 export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onOpenWorkflow }: StudioResourcesPanelProps) {
   const { session } = useAuth();
+  // Creating and deleting workflows need workflows.author (UX only; the Registry re-checks).
+  const canAuthor = useHasPermission(PERMISSIONS.workflowsAuthor);
   const [activeTab, setActiveTab] = useState<ResourceTab>('workflows');
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState('');
@@ -120,7 +123,7 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
         ))}
       </nav>
 
-      {activeTab === 'workflows' && (
+      {activeTab === 'workflows' && canAuthor && (
         <div className="flex-shrink-0 border-b border-line p-2">
           <button
             type="button"
@@ -147,6 +150,7 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
                   <IconStudio size={13} className="flex-shrink-0" />
                   <span className="truncate">{w.name}</span>
                 </button>
+                {canAuthor && (
                 <button
                   type="button"
                   onClick={() => setDeleteTarget(w)}
@@ -156,6 +160,7 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
                 >
                   <IconTrash size={13} />
                 </button>
+                )}
               </div>
             ))}
           </div>

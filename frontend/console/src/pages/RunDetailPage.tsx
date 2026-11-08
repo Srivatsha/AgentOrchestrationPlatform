@@ -11,7 +11,7 @@
  * unambiguous: who it waits on (the real assignee when the viewer may read the task, else the timeline's
  * rule), at which step, and the SLA deadline.
  */
-import { useContext, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { RunStatusBadge } from '../components/StatusBadge';
 import { RunNodeSteps } from '../components/RunNodeSteps';
@@ -25,8 +25,8 @@ import type { RunStatus } from '../api/types';
 import { useRunDetail } from '../hooks/useRunDetail';
 import { useRunTimeline } from '../hooks/useRunTimeline';
 import { useWaitingApproval } from '../hooks/useWaitingApproval';
-import { AuthContext } from '../auth/AuthContext';
-import { canUseApprovals } from '../auth/approvalAccess';
+import { useCanUseApprovals } from '../auth/approvalAccess';
+import { PERMISSIONS, useHasPermission } from '../auth/permissions';
 import {
   RUN_ENVIRONMENT,
   canCancelRun,
@@ -67,7 +67,9 @@ export function RunDetailPage() {
   const { runControlClient } = useClients();
   const { run, isLoading, error, refresh: refreshSummary } = useRunDetail(runId);
   const { timeline, error: timelineError, warning, paused, refresh: refreshTimeline } = useRunTimeline(runId);
-  const role = useContext(AuthContext)?.session?.role;
+  const canCancel = useHasPermission(PERMISSIONS.runsCancel);
+  const canStart = useHasPermission(PERMISSIONS.runsStart);
+  const canUseApprovals = useCanUseApprovals();
   const waitingTask = useWaitingApproval(timeline?.approval?.approvalTaskId);
   const [dialog, setDialog] = useState<'cancel' | 'rerun' | null>(null);
   const [reason, setReason] = useState('');
@@ -132,8 +134,8 @@ export function RunDetailPage() {
   const steps = timeline?.nodes ?? [];
   const durationMs = startedAt ? (completedAt ? Date.parse(completedAt) : nowMs) - Date.parse(startedAt) : null;
   const title = run.workflowName ?? (run.workflowDeleted ? 'Deleted workflow' : 'Run');
-  const showCancel = canCancelRun(status, cancellationRequested);
-  const showRerun = canRerunRun(status) && !run.workflowDeleted;
+  const showCancel = canCancel && canCancelRun(status, cancellationRequested);
+  const showRerun = canStart && canRerunRun(status) && !run.workflowDeleted;
 
   /** Closes the open dialog and clears its form state. */
   function closeDialog(): void {
@@ -222,7 +224,7 @@ export function RunDetailPage() {
           assignee={waitingTask ? assigneeLabel(waitingTask) : assigneeFromRule(timeline.approval.assigneeRule)}
           stepName={waitingTask?.nodeName ?? timeline.approval.nodeId}
           slaDeadline={new Date(timeline.approval.slaDeadline)}
-          showInboxLink={canUseApprovals(role)}
+          showInboxLink={canUseApprovals}
           nowMs={nowMs}
         />
       )}

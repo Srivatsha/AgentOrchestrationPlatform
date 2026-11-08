@@ -13,6 +13,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { RunTable } from '../components/RunTable';
 import { StartRunDialog } from '../components/StartRunDialog';
 import { IconPlus } from '../components/icons';
+import { PERMISSIONS, useHasPermission } from '../auth/permissions';
 import {
   RUN_STATUS_OPTIONS,
   dateRangeProblem,
@@ -44,6 +45,8 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
+  // Start run needs runs.start (UX only; the Gateway re-checks).
+  const canStart = useHasPermission(PERMISSIONS.runsStart);
   const params = readFilterParams(searchParams);
   const rangeProblem = dateRangeProblem(params);
   const filter = toRunListFilter(params, projectId);
@@ -76,10 +79,12 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
           <button type="button" onClick={refresh} className="btn-secondary">
             Refresh
           </button>
-          <button type="button" onClick={() => setShowStart(true)} className="btn-primary">
-            <IconPlus size={14} />
-            Start run
-          </button>
+          {canStart && (
+            <button type="button" onClick={() => setShowStart(true)} className="btn-primary">
+              <IconPlus size={14} />
+              Start run
+            </button>
+          )}
         </div>
       </div>
 
@@ -166,7 +171,7 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
               </button>
             </>
           ) : (
-            'No runs yet. Use Start run to run a workflow.'
+            canStart ? 'No runs yet. Use Start run to run a workflow.' : 'No runs yet.'
           )}
         </div>
       )}
