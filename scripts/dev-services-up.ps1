@@ -29,7 +29,8 @@
 #      before your latest edit is exactly what silently serves old behavior
 #      and makes a real change look like it did nothing. Re-running this
 #      script after every change is how you avoid that.
-#   4. `dotnet build` the whole solution once, unless -SkipBuild is passed -
+#   4. `dotnet build` the whole solution once (with -nodeReuse:false, so no idle MSBuild
+#      worker processes stay behind holding memory), unless -SkipBuild is passed -
 #      so a real compile error is caught here, as a clear failure, instead of
 #      surfacing later as a confusing MSB3026/MSB3027 file-lock error from a
 #      `dotnet run --no-build` racing a half-finished build.
@@ -241,7 +242,9 @@ if (-not $SkipBuild) {
     Write-Step "Building the solution"
     Push-Location $repoRoot
     try {
-        dotnet build AgentOrchestrationPlatform.sln -v quiet
+        # -nodeReuse:false: do not leave idle MSBuild worker processes running after the build.
+        # On a 16 GB machine those workers (about 1.5 GB) starved SQL Server of memory (2026-11-11).
+        dotnet build AgentOrchestrationPlatform.sln -v quiet -nodeReuse:false
         if ($LASTEXITCODE -ne 0) {
             throw "dotnet build failed - fix the compile error above before starting services."
         }
