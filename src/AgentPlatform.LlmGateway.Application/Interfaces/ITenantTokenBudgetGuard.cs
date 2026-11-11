@@ -62,6 +62,11 @@ public interface ITenantTokenBudgetGuard
     /// The caller-supplied per-run ceiling, or <see langword="null"/> if none was configured for
     /// this run (only the tenant's daily budget is then evaluated).
     /// </param>
+    /// <param name="nodeKey">
+    /// The workflow node that made the call (<see cref="Domain.NodeKey"/> of its graph node id), written
+    /// to the ledger row so a run step's details can show its own model, tokens and cost; null when the
+    /// call has no node (<see cref="Guid.Empty"/> is treated as none).
+    /// </param>
     /// <param name="ct">Propagates cancellation of the underlying database calls.</param>
     /// <returns>
     /// <see cref="BudgetStatus.TenantDailyBudgetExceeded"/> or <see cref="BudgetStatus.RunBudgetExceeded"/>
@@ -77,5 +82,6 @@ public interface ITenantTokenBudgetGuard
         int completionTokens,
         decimal costUsd,
         long? runTokenBudgetTokens,
+        Guid? nodeKey,
         CancellationToken ct);
 }

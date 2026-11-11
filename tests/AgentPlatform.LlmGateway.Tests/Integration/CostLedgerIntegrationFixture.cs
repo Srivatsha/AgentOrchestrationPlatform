@@ -92,7 +92,17 @@ public sealed class CostLedgerIntegrationFixture : IAsyncLifetime
         WriteReadTenantId = await SeedTenantAsync(connection, $"LlmGateway IT WriteRead {runSuffix}", maxTokensPerDay: 5_000_000);
         var writeReadWorkflowVersionId = await SeedWorkflowVersionAsync(connection, WriteReadTenantId, $"LlmGateway IT WriteRead Workflow {runSuffix}");
         WriteReadRunId = await SeedRunHistoryAsync(connection, WriteReadTenantId, writeReadWorkflowVersionId, $"llmgw-it-writeread-{runSuffix}");
+
+        NodeKeyTenantId = await SeedTenantAsync(connection, $"LlmGateway IT NodeKey {runSuffix}", maxTokensPerDay: 5_000_000);
+        var nodeKeyWorkflowVersionId = await SeedWorkflowVersionAsync(connection, NodeKeyTenantId, $"LlmGateway IT NodeKey Workflow {runSuffix}");
+        NodeKeyRunId = await SeedRunHistoryAsync(connection, NodeKeyTenantId, nodeKeyWorkflowVersionId, $"llmgw-it-nodekey-{runSuffix}");
     }
+
+    /// <summary>Tenant for the node-key test.</summary>
+    public Guid NodeKeyTenantId { get; private set; }
+
+    /// <summary>Run for the node-key test.</summary>
+    public Guid NodeKeyRunId { get; private set; }
 
     /// <summary>No cleanup - see this file's header for why the seeded rows are left in place permanently.</summary>
     public Task DisposeAsync() => Task.CompletedTask;

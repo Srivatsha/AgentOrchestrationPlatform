@@ -25,8 +25,23 @@ public sealed partial class DefaultRedactionFilter : IRedactionFilter
 
     /// <summary>One sentence: the compiled pattern matching "key: value"/"token=value"-shaped secret assignments.</summary>
     /// <returns>A cached, source-generated <see cref="Regex"/> instance.</returns>
-    [GeneratedRegex(@"(?i:(bearer|api[_-]?key|secret|password|token)\s*[:=]\s*['""]?)([A-Za-z0-9\-_\.]{8,})")]
+    [GeneratedRegex(@"(?i:(bearer|api[_-]?key|secret|password|token)['""]?\s*[:=]\s*['""]?)([A-Za-z0-9\-_\.]{8,})")]
     private static partial Regex SecretAssignmentPattern();
+
+    /// <summary>One sentence: the compiled pattern matching an HTTP "Bearer &lt;token&gt;" credential, where the token follows the word after whitespace and no ':' or '=' (the form an Authorization header value takes).</summary>
+    /// <returns>A cached, source-generated <see cref="Regex"/> instance.</returns>
+    [GeneratedRegex(@"(?i:\b(bearer)\s+)([A-Za-z0-9\-_\.~+/]{8,}=*)")]
+    private static partial Regex BearerTokenPattern();
+
+    /// <summary>One sentence: the compiled pattern matching an HTTP "Basic &lt;base64&gt;" credential; to spare prose such as "basic understanding" the token must contain a digit, '+' or '/', or end in '='.</summary>
+    /// <returns>A cached, source-generated <see cref="Regex"/> instance.</returns>
+    [GeneratedRegex(@"(?i:\b(basic)\s+)((?=[A-Za-z0-9+/]*[0-9+/]|[A-Za-z0-9+/]{8,}=)[A-Za-z0-9+/]{8,}=*)")]
+    private static partial Regex BasicTokenPattern();
+
+    /// <summary>One sentence: the compiled pattern matching a JSON Web Token (two base64url JSON segments, then the signature).</summary>
+    /// <returns>A cached, source-generated <see cref="Regex"/> instance.</returns>
+    [GeneratedRegex(@"eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")]
+    private static partial Regex JwtPattern();
 
     /// <summary>One sentence: the compiled pattern matching 13-16 digit, credit-card-shaped digit runs.</summary>
     /// <returns>A cached, source-generated <see cref="Regex"/> instance.</returns>
@@ -47,6 +62,13 @@ public sealed partial class DefaultRedactionFilter : IRedactionFilter
     ///    suggests a secret, keeping the key name but replacing the value with
     ///    "[REDACTED_SECRET]" - this avoids over-redacting ordinary prose that
     ///    happens to contain the word "password" without an actual value attached.
+    /// 3b. Replace "Bearer &lt;token&gt;" (token after whitespace, 8 or more token characters) with
+    ///    "Bearer [REDACTED_SECRET]". Step 3 only matches a ':' or '=' separator, so without this an
+    ///    Authorization header value such as "Bearer eyJ..." passed through unredacted.
+    /// 2b. Replace JWTs (eyJ...eyJ...sig) with "[REDACTED_SECRET]" before the other secret patterns run.
+    /// 3c. Replace "Basic &lt;base64&gt;" with "Basic [REDACTED_SECRET]" (token of 8 or more characters containing a
+    ///    digit, '+' or '/', or ending in '='). Step 3 also tolerates a closing quote before the separator, so
+    ///    a JSON-shaped "apiKey":"value" is caught even in text that does not parse.
     /// 4. Replace 13-16 digit runs (with optional spaces/dashes, matching common
     ///    credit-card number shapes) with "[REDACTED_NUMBER]".
     /// </remarks>
@@ -58,7 +80,10 @@ public sealed partial class DefaultRedactionFilter : IRedactionFilter
         }
 
         var redacted = EmailPattern().Replace(content, "[REDACTED_EMAIL]");
+        redacted = JwtPattern().Replace(redacted, "[REDACTED_SECRET]");
         redacted = SecretAssignmentPattern().Replace(redacted, "$1: [REDACTED_SECRET]");
+        redacted = BearerTokenPattern().Replace(redacted, "$1 [REDACTED_SECRET]");
+        redacted = BasicTokenPattern().Replace(redacted, "$1 [REDACTED_SECRET]");
         redacted = CreditCardLikePattern().Replace(redacted, "[REDACTED_NUMBER]");
         return redacted;
     }

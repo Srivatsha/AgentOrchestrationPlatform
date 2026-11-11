@@ -18,6 +18,10 @@
 // Zoom is owned by the parent (WorkflowStudioPage.tsx); this file only needs the zoom VALUE to size
 // the SVG. The parent's non-scrolling outer box hosts the zoom bar/minimap/search so they stay
 // pinned to the visible viewport rather than scrolling away with the content.
+// Updated 2026-11-11 (build-run-visualizer): optional `readOnly`, `runOverlay` and `takenEdgeIds` props let the run
+// detail page draw a run on this same canvas. Read-only drops drag, connect, reconnect, the "+" menu and the marquee
+// (a background click still clears the selection); pan (scroll), zoom and selection are the parent's and still work.
+// Studio passes none of them and behaves exactly as before.
 // Updated 2026-11-08 (build-console-design-system): the node drop-shadow colour comes from the ink token instead of a literal hex.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -28,6 +32,7 @@ import { planConnect, planReconnect } from '../../state/graphSelectionOps';
 import { AddNextNodeMenu } from './AddNextNodeMenu';
 import { computeContentSize, nodesInRect, rectFromPoints, translatePositions, type Rect } from './canvasGeometry';
 import { EdgeLine } from './EdgeLine';
+import type { RunNodeOverlay } from '../../domain/runs/runOverlay';
 import type { LayoutDirection, NodePosition } from './layout';
 import { categoryToShapeKind, computeBoundaryPoint, computeOutPortOffset, type Point } from './nodeBoundary';
 import { NodeShape } from './NodeShape';
@@ -65,6 +70,12 @@ export interface GraphCanvasProps {
   readonly direction: LayoutDirection;
   /** The current zoom factor (1 = 100%). */
   readonly zoom: number;
+  /** Read-only mode (run visualizer): no editing gestures; selection still works. Default false. */
+  readonly readOnly?: boolean;
+  /** Run visualizer: how each node is drawn for the run being watched. Absent in Studio. */
+  readonly runOverlay?: ReadonlyMap<string, RunNodeOverlay>;
+  /** Run visualizer: ids of the edges the run travelled; every other edge is drawn as not taken. Present only with `runOverlay`. */
+  readonly takenEdgeIds?: ReadonlySet<string>;
 }
 
 /** A drag-to-connect or edge-reconnect gesture in progress. */
@@ -118,6 +129,9 @@ export function GraphCanvas({
   onMoveNodes,
   direction,
   zoom,
+  readOnly = false,
+  runOverlay,
+  takenEdgeIds,
 }: GraphCanvasProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const cycles = useMemo(() => findCycles(graph), [graph]);
@@ -298,7 +312,7 @@ export function GraphCanvas({
     <svg
       ref={svgRef}
       role="img"
-      aria-label="Workflow graph canvas"
+      aria-label={readOnly ? "Run graph canvas (read-only)" : "Workflow graph canvas"}
       viewBox={`0 0 ${contentWidth} ${contentHeight}`}
       width={contentWidth * zoom}
       height={contentHeight * zoom}
@@ -326,10 +340,11 @@ export function GraphCanvas({
         height={contentHeight}
         fill="transparent"
         data-testid="canvas-background"
-        onPointerDown={handleBackgroundPointerDown}
-        onPointerMove={handleBackgroundPointerMove}
-        onPointerUp={handleBackgroundPointerUp}
-        onPointerCancel={() => setMarquee(null)}
+        onPointerDown={readOnly ? undefined : handleBackgroundPointerDown}
+        onPointerMove={readOnly ? undefined : handleBackgroundPointerMove}
+        onPointerUp={readOnly ? undefined : handleBackgroundPointerUp}
+        onPointerCancel={readOnly ? undefined : () => setMarquee(null)}
+        onClick={readOnly ? onClearSelection : undefined}
       />
 
       {graph.edges.map((edge) => {
@@ -359,7 +374,8 @@ export function GraphCanvas({
             direction={direction}
             isSelected={selectedEdgeId === edge.edgeId}
             onSelect={onSelectEdge}
-            onReconnectStart={startReconnect}
+            onReconnectStart={readOnly ? undefined : startReconnect}
+            runState={takenEdgeIds ? (takenEdgeIds.has(edge.edgeId) ? 'taken' : 'untaken') : undefined}
             isBeingReconnected={gesture?.kind === 'reconnect' && gesture.edgeId === edge.edgeId}
           />
         );
@@ -387,6 +403,8 @@ export function GraphCanvas({
             onDragStart={handleDragStart}
             onDragEnd={handleDragEnd}
             onConnectStart={startConnect}
+            readOnly={readOnly}
+            runOverlay={runOverlay?.get(node.nodeId)}
           />
         );
       })}
@@ -419,7 +437,7 @@ export function GraphCanvas({
         />
       )}
 
-      {addMenuForNodeId &&
+      {!readOnly && addMenuForNodeId &&
         (() => {
           const anchorPosition = positions.get(addMenuForNodeId);
           if (!anchorPosition) {

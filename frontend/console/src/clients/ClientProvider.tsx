@@ -15,9 +15,12 @@ import { HttpProjectClient } from '../api/HttpProjectClient';
 import { HttpQueueClient } from '../api/HttpQueueClient';
 import { HttpAssetClient } from '../api/HttpAssetClient';
 import { HttpPersonaClient } from '../api/HttpPersonaClient';
+import { HttpRunStepDetailsClient } from '../api/HttpRunStepDetailsClient';
+import type { IRunStepDetailsClient } from '../api/IRunStepDetailsClient';
 import { HttpRunsClient, type IRunTimelineReadClient, type IWorkflowRunControlClient } from '../studio/api/runsClient';
 import { HttpWorkflowDefinitionClient, type IWorkflowDefinitionClient } from '../studio/api/workflowDefinitionClient';
 import { HttpVersionsClient, type IVersionsClient } from '../studio/api/versionsClient';
+import { HttpWorkflowLayoutClient, type IWorkflowLayoutClient } from '../studio/api/workflowLayoutClient';
 import { HttpPromotionClient, type IPromotionClient } from '../studio/api/promotionClient';
 import { HttpTriggersClient, type ITriggersClient } from '../studio/api/triggersClient';
 import { HttpReleaseOverviewClient, type IReleaseOverviewClient } from '../release/api/releaseOverviewClient';
@@ -42,10 +45,14 @@ export interface Clients {
   runControlClient: IWorkflowRunControlClient;
   /** A run's per-node timeline: Studio's shared timeline read. */
   runTimelineClient: IRunTimelineReadClient;
+  /** One step's input, output, attempts and LLM usage, read only when the step details drawer opens a step. */
+  runStepDetailsClient: IRunStepDetailsClient;
   /** Workflow definitions, for the run filters and the Start-a-run picker (Studio's client). */
   workflowDefinitionClient: IWorkflowDefinitionClient;
   /** Which version is promoted, for the Start-a-run dialog (Studio's client). */
   versionsClient: IVersionsClient;
+  /** A workflow's saved canvas layout, so the run visualizer draws the graph as Studio does (read only). */
+  workflowLayoutClient: IWorkflowLayoutClient;
   /** The release console's tenant-wide overview (read-only, separate from the write clients). */
   releaseOverviewClient: IReleaseOverviewClient;
   /** Promote and roll back, for the release page's Promotions tab (the write side). */
@@ -70,8 +77,10 @@ function defaultClients(): Clients {
     personaClient: new HttpPersonaClient(),
     runControlClient: runsClient,
     runTimelineClient: runsClient,
+    runStepDetailsClient: new HttpRunStepDetailsClient(),
     workflowDefinitionClient: new HttpWorkflowDefinitionClient(),
     versionsClient: new HttpVersionsClient(),
+    workflowLayoutClient: new HttpWorkflowLayoutClient(),
     releaseOverviewClient: new HttpReleaseOverviewClient(),
     promotionClient: new HttpPromotionClient(),
     triggersClient: new HttpTriggersClient(),

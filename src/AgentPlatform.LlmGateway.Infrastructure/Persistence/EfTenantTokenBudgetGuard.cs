@@ -110,6 +110,7 @@ public sealed class EfTenantTokenBudgetGuard : ITenantTokenBudgetGuard
         int completionTokens,
         decimal costUsd,
         long? runTokenBudgetTokens,
+        Guid? nodeKey,
         CancellationToken ct)
     {
         var recordedAt = _timeProvider.GetUtcNow().UtcDateTime;
@@ -124,6 +125,7 @@ public sealed class EfTenantTokenBudgetGuard : ITenantTokenBudgetGuard
             PromptTokens = promptTokens,
             CompletionTokens = completionTokens,
             CostUsd = costUsd,
+            NodeKey = nodeKey is { } key && key != Guid.Empty ? key : null,
             RecordedAt = recordedAt
         });
         await _dbContext.SaveChangesAsync(ct).ConfigureAwait(false);

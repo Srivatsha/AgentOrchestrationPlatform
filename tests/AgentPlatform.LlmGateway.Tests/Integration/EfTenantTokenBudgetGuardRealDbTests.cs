@@ -65,7 +65,7 @@ public sealed class EfTenantTokenBudgetGuardRealDbTests : IClassFixture<CostLedg
 
         var status = await guard.RecordAndEvaluateAsync(
             _fixture.WriteReadTenantId, _fixture.WriteReadRunId, "anthropic", "claude-sonnet-5",
-            promptTokens: 100, completionTokens: 50, costUsd: 0.0042m, runTokenBudgetTokens: null, CancellationToken.None);
+            promptTokens: 100, completionTokens: 50, costUsd: 0.0042m, runTokenBudgetTokens: null, nodeKey: null, CancellationToken.None);
 
         Assert.Equal(BudgetStatus.Ok, status);
 
@@ -84,6 +84,35 @@ public sealed class EfTenantTokenBudgetGuardRealDbTests : IClassFixture<CostLedg
         Assert.Equal("claude-sonnet-5", reader.GetString(4));
     }
 
+    /// <summary>The node key passed to RecordAndEvaluateAsync is stored on the real ledger row; an empty Guid is stored as no node (NULL).</summary>
+    [Fact]
+    public async Task RecordAndEvaluateAsync_WithNodeKey_StoresItOnTheRealLedgerRow_AndEmptyGuidAsNull()
+    {
+        var guard = BuildRealGuard(DateTimeOffset.UtcNow);
+        var key = AgentPlatform.LlmGateway.Domain.NodeKey.FromNodeId("call-api");
+
+        await guard.RecordAndEvaluateAsync(
+            _fixture.NodeKeyTenantId, _fixture.NodeKeyRunId, "anthropic", "claude-sonnet-5",
+            promptTokens: 7, completionTokens: 3, costUsd: 0.001m, runTokenBudgetTokens: null, nodeKey: key, CancellationToken.None);
+        await guard.RecordAndEvaluateAsync(
+            _fixture.NodeKeyTenantId, _fixture.NodeKeyRunId, "anthropic", "claude-sonnet-5",
+            promptTokens: 8, completionTokens: 3, costUsd: 0.001m, runTokenBudgetTokens: null, nodeKey: Guid.Empty, CancellationToken.None);
+
+        await using var connection = new SqlConnection(CostLedgerIntegrationFixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT PromptTokens, NodeKey FROM observability.CostLedger WHERE RunId = @RunId ORDER BY PromptTokens;";
+        command.Parameters.AddWithValue("@RunId", _fixture.NodeKeyRunId);
+        await using var reader = await command.ExecuteReaderAsync();
+
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(7, reader.GetInt32(0));
+        Assert.Equal(key, reader.GetGuid(1));
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(8, reader.GetInt32(0));
+        Assert.True(reader.IsDBNull(1));
+    }
+
     /// <summary>The tenant daily budget check, proven against the real tenancy.TenantQuotas row this fixture seeded with MaxTokensPerDay = 10.</summary>
     [Fact]
     public async Task RecordAndEvaluateAsync_TinyDailyBudgetTenant_FirstCallOk_SecondCallExceedsRealTenantQuota()
@@ -93,12 +122,12 @@ public sealed class EfTenantTokenBudgetGuardRealDbTests : IClassFixture<CostLedg
 
         var first = await guard.RecordAndEvaluateAsync(
             _fixture.TinyDailyBudgetTenantId, _fixture.TinyDailyBudgetRunId, "anthropic", "claude-haiku-5",
-            promptTokens: 3, completionTokens: 2, costUsd: 0.0001m, runTokenBudgetTokens: null, CancellationToken.None);
+            promptTokens: 3, completionTokens: 2, costUsd: 0.0001m, runTokenBudgetTokens: null, nodeKey: null, CancellationToken.None);
         Assert.Equal(BudgetStatus.Ok, first); // cumulative 5 tokens < MaxTokensPerDay (10)
 
         var second = await guard.RecordAndEvaluateAsync(
             _fixture.TinyDailyBudgetTenantId, _fixture.TinyDailyBudgetRunId, "anthropic", "claude-haiku-5",
-            promptTokens: 3, completionTokens: 2, costUsd: 0.0001m, runTokenBudgetTokens: null, CancellationToken.None);
+            promptTokens: 3, completionTokens: 2, costUsd: 0.0001m, runTokenBudgetTokens: null, nodeKey: null, CancellationToken.None);
         Assert.Equal(BudgetStatus.TenantDailyBudgetExceeded, second); // cumulative 10 tokens, not < 10
     }
 
@@ -110,12 +139,12 @@ public sealed class EfTenantTokenBudgetGuardRealDbTests : IClassFixture<CostLedg
 
         var first = await guard.RecordAndEvaluateAsync(
             _fixture.NormalTenantId, _fixture.NormalRunId, "openai", "gpt-4o",
-            promptTokens: 4, completionTokens: 3, costUsd: 0.01m, runTokenBudgetTokens: 10, CancellationToken.None);
+            promptTokens: 4, completionTokens: 3, costUsd: 0.01m, runTokenBudgetTokens: 10, nodeKey: null, CancellationToken.None);
         Assert.Equal(BudgetStatus.Ok, first); // cumulative 7 < 10 run budget, and nowhere near the tenant's 5,000,000 daily budget
 
         var second = await guard.RecordAndEvaluateAsync(
             _fixture.NormalTenantId, _fixture.NormalRunId, "openai", "gpt-4o",
-            promptTokens: 2, completionTokens: 1, costUsd: 0.01m, runTokenBudgetTokens: 10, CancellationToken.None);
+            promptTokens: 2, completionTokens: 1, costUsd: 0.01m, runTokenBudgetTokens: 10, nodeKey: null, CancellationToken.None);
         Assert.Equal(BudgetStatus.RunBudgetExceeded, second); // cumulative 10, not < 10
     }
 
@@ -134,7 +163,7 @@ public sealed class EfTenantTokenBudgetGuardRealDbTests : IClassFixture<CostLedg
 
         var status = await guard.RecordAndEvaluateAsync(
             _fixture.NormalTenantId, runId: null, "anthropic", "claude-sonnet-5-5",
-            promptTokens: 10, completionTokens: 5, costUsd: 0.001m, runTokenBudgetTokens: 1, CancellationToken.None);
+            promptTokens: 10, completionTokens: 5, costUsd: 0.001m, runTokenBudgetTokens: 1, nodeKey: null, CancellationToken.None);
 
         // A run-level ceiling of 1 would normally be exceeded immediately by 15 tokens - Ok here
         // proves the run-level check was genuinely skipped, not evaluated-and-happened-to-pass.
@@ -171,7 +200,7 @@ public sealed class EfTenantTokenBudgetGuardRealDbTests : IClassFixture<CostLedg
         // limit, so this call alone proves nothing about isolation. The proof is the next call.
         await guard.RecordAndEvaluateAsync(
             _fixture.IsolationOtherTenantId, _fixture.IsolationOtherRunId, "anthropic", "claude-sonnet-5",
-            promptTokens: 50, completionTokens: 45, costUsd: 0.01m, runTokenBudgetTokens: null, CancellationToken.None);
+            promptTokens: 50, completionTokens: 45, costUsd: 0.01m, runTokenBudgetTokens: null, nodeKey: null, CancellationToken.None);
 
         // Self records only 10 tokens against the SAME 100-token quota value. If the TenantId
         // predicate in EfTenantTokenBudgetGuard's daily sum were missing (the actual bug this test
@@ -180,7 +209,7 @@ public sealed class EfTenantTokenBudgetGuardRealDbTests : IClassFixture<CostLedg
         // correctly in place, self's own sum is just 10, well within its own 100-token budget.
         var selfStatus = await guard.RecordAndEvaluateAsync(
             _fixture.IsolationSelfTenantId, _fixture.IsolationSelfRunId, "anthropic", "claude-sonnet-5",
-            promptTokens: 5, completionTokens: 5, costUsd: 0.001m, runTokenBudgetTokens: null, CancellationToken.None);
+            promptTokens: 5, completionTokens: 5, costUsd: 0.001m, runTokenBudgetTokens: null, nodeKey: null, CancellationToken.None);
 
         Assert.Equal(BudgetStatus.Ok, selfStatus); // proves the other tenant's 95-token spend was never summed into this tenant's own check
     }
@@ -202,7 +231,7 @@ public sealed class EfTenantTokenBudgetGuardRealDbTests : IClassFixture<CostLedg
         // succeeds and does not itself report exceeded).
         await guard.RecordAndEvaluateAsync(
             _fixture.IsolationOtherTenantId, _fixture.IsolationOtherRunId, "anthropic", "claude-sonnet-5",
-            promptTokens: 40, completionTokens: 40, costUsd: 1m, runTokenBudgetTokens: null, CancellationToken.None);
+            promptTokens: 40, completionTokens: 40, costUsd: 1m, runTokenBudgetTokens: null, nodeKey: null, CancellationToken.None);
 
         // Now an ADVERSARIAL call claims a DIFFERENT tenant (IsolationSelfTenantId) but reuses the
         // OTHER tenant's real RunId - modeling a caller supplying a mismatched (TenantId, RunId)
@@ -210,7 +239,7 @@ public sealed class EfTenantTokenBudgetGuardRealDbTests : IClassFixture<CostLedg
         // the real owner's 80 tokens recorded just above.
         var status = await guard.RecordAndEvaluateAsync(
             _fixture.IsolationSelfTenantId, _fixture.IsolationOtherRunId, "anthropic", "claude-sonnet-5",
-            promptTokens: 5, completionTokens: 5, costUsd: 0.01m, runTokenBudgetTokens: 50, CancellationToken.None);
+            promptTokens: 5, completionTokens: 5, costUsd: 0.01m, runTokenBudgetTokens: 50, nodeKey: null, CancellationToken.None);
 
         // Correctly isolated: the (IsolationSelfTenantId, IsolationOtherRunId) pair has never been
         // written before this call, so its own sum is just this call's own 10 tokens - well within

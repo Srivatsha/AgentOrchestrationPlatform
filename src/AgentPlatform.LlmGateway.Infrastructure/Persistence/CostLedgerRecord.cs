@@ -40,6 +40,9 @@ public sealed class CostLedgerRecord
     /// <summary>The call's estimated cost in US dollars.</summary>
     public decimal CostUsd { get; set; }
 
+    /// <summary>The workflow node that made the call: <c>NodeKey.FromNodeId</c> of its graph node id. Null for a call with no node, and for every row written before 0035_Observability_CostLedgerNodeKey.sql (never backfilled).</summary>
+    public Guid? NodeKey { get; set; }
+
     /// <summary>When this row was recorded.</summary>
     public DateTime RecordedAt { get; set; }
 }

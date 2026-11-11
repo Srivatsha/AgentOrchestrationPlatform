@@ -25,7 +25,14 @@ public sealed class RunPayloadRedactor : IRunPayloadRedactor
     private static readonly string[] SensitiveStems =
     {
         "password", "passwd", "secret", "apikey", "authorization", "credential", "privatekey", "connectionstring",
+        "webhookurl", "signature",
     };
+
+    /// <summary>Suffix for the short stem "sig" (a "contains" test would flag "design" and "signal").</summary>
+    private const string SigSuffix = "sig";
+
+    /// <summary>Deepest chain of JSON-inside-a-string-inside-JSON the walk will unwrap; deeper is refused (fail closed).</summary>
+    private const int MaxNestedStringDepth = 8;
 
     /// <summary>The suffix a normalised property name must END WITH to be sensitive (so tokenCount and maxTokens are not).</summary>
     private const string SensitiveSuffix = "token";
@@ -86,7 +93,7 @@ public sealed class RunPayloadRedactor : IRunPayloadRedactor
                 using var stream = new MemoryStream();
                 using (var writer = new Utf8JsonWriter(stream, WriterOptions))
                 {
-                    WriteRedacted(writer, document.RootElement);
+                    WriteRedacted(writer, document.RootElement, 0);
                 }
 
                 return Encoding.UTF8.GetString(stream.ToArray());
@@ -102,7 +109,16 @@ public sealed class RunPayloadRedactor : IRunPayloadRedactor
     /// <summary>Writes <paramref name="element"/> with sensitive values replaced and other strings filtered.</summary>
     /// <param name="writer">Destination.</param>
     /// <param name="element">The element to copy.</param>
-    private void WriteRedacted(Utf8JsonWriter writer, JsonElement element)
+    /// <param name="nestedDepth">How many JSON-in-string layers have been unwrapped to reach this element.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Objects: sensitive keys get the placeholder, other values recurse.
+    /// 2. Arrays recurse; numbers go through the filter.
+    /// 3. Strings: if the trimmed text starts with '{' or '[' and parses as JSON, redact it recursively and
+    ///    write the result back as a string (a connector body is a JSON document held in a string);
+    ///    otherwise filter it as text. Too many layers, or valid JSON too deep, throws so the field is withheld.
+    /// </remarks>
+    private void WriteRedacted(Utf8JsonWriter writer, JsonElement element, int nestedDepth)
     {
         switch (element.ValueKind)
         {
@@ -117,7 +133,7 @@ public sealed class RunPayloadRedactor : IRunPayloadRedactor
                     }
                     else
                     {
-                        WriteRedacted(writer, property.Value);
+                        WriteRedacted(writer, property.Value, nestedDepth);
                     }
                 }
 
@@ -127,13 +143,13 @@ public sealed class RunPayloadRedactor : IRunPayloadRedactor
                 writer.WriteStartArray();
                 foreach (var item in element.EnumerateArray())
                 {
-                    WriteRedacted(writer, item);
+                    WriteRedacted(writer, item, nestedDepth);
                 }
 
                 writer.WriteEndArray();
                 break;
             case JsonValueKind.String:
-                writer.WriteStringValue(_filter.Redact(element.GetString() ?? string.Empty));
+                writer.WriteStringValue(RedactStringValue(element.GetString() ?? string.Empty, nestedDepth));
                 break;
             case JsonValueKind.Number:
                 var raw = element.GetRawText();
@@ -154,6 +170,57 @@ public sealed class RunPayloadRedactor : IRunPayloadRedactor
         }
     }
 
+    /// <summary>Redacts one string value, unwrapping it first when it is itself a JSON object or array.</summary>
+    /// <param name="value">The string value.</param>
+    /// <param name="nestedDepth">JSON-in-string layers already unwrapped.</param>
+    /// <returns>The redacted text (re-serialised JSON when the value was JSON).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Not starting with '{' or '[' after trimming: plain text filter.
+    /// 2. Parse; a syntax failure (for example a truncated body) falls back to the text filter, whose
+    ///    quote-tolerant assignment pattern is the backstop, unless the text is valid but too deep, which throws.
+    /// 3. Parsed: more than the allowed layers throws; otherwise walk it and return the rewritten JSON.
+    /// </remarks>
+    private string RedactStringValue(string value, int nestedDepth)
+    {
+        var trimmed = value.AsSpan().Trim();
+        if (trimmed.Length == 0 || (trimmed[0] != '{' && trimmed[0] != '['))
+        {
+            return _filter.Redact(value);
+        }
+
+        JsonDocument nested;
+        try
+        {
+            nested = JsonDocument.Parse(trimmed.ToString(), new JsonDocumentOptions { MaxDepth = MaxDepth });
+        }
+        catch (JsonException)
+        {
+            if (IsValidJson(value))
+            {
+                throw new InvalidOperationException("A nested JSON string is nested too deeply to redact.");
+            }
+
+            return _filter.Redact(value);
+        }
+
+        using (nested)
+        {
+            if (nestedDepth >= MaxNestedStringDepth)
+            {
+                throw new InvalidOperationException("JSON strings are nested too many layers deep to redact.");
+            }
+
+            using var stream = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(stream, WriterOptions))
+            {
+                WriteRedacted(writer, nested.RootElement, nestedDepth + 1);
+            }
+
+            return Encoding.UTF8.GetString(stream.ToArray());
+        }
+    }
+
     /// <summary>
     /// True when the property name, lower-cased and without '-' or '_', contains a sensitive stem or ends with "token".
     /// </summary>
@@ -163,11 +230,13 @@ public sealed class RunPayloadRedactor : IRunPayloadRedactor
     /// 1. Normalise: lower case, remove '-' and '_'.
     /// 2. Sensitive when it contains any stem (password, passwd, secret, apikey, authorization, credential, privatekey, connectionstring).
     /// 3. Sensitive when it ends with "token"; "tokenCount" and "maxTokens" do not.
+    /// 4. Also sensitive when it contains "webhookurl" or "signature", or ends with "sig" ("signal" does not).
     /// </remarks>
     internal static bool IsSensitiveKey(string name)
     {
         var normalised = name.Replace("-", string.Empty).Replace("_", string.Empty).ToLowerInvariant();
         return normalised.EndsWith(SensitiveSuffix, StringComparison.Ordinal)
+            || normalised.EndsWith(SigSuffix, StringComparison.Ordinal)
             || SensitiveStems.Any(stem => normalised.Contains(stem, StringComparison.Ordinal));
     }
 

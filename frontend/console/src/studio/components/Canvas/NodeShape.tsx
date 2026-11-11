@@ -13,8 +13,12 @@
 // own node palette uses. Every color/spacing value here comes from a Tailwind utility backed by
 // frontend/design-tokens/tokens.css - never a literal hex/px value.
 //
-// Run badge removed (build-studio-run-polish): Studio no longer follows runs (they live in Runs), so the
-// per-node run status badge and its runVisual prop had no caller and were deleted.
+// Run overlay (build-run-visualizer, 2026-11-11): the run badge removed in build-studio-run-polish is back, as
+// the optional `runOverlay` prop, used only by the run detail page's read-only canvas. It draws a status ring
+// and corner badge for the eight overlay states of runOverlay.ts. No state relies on colour alone: each has
+// its own glyph and its own ring pattern (solid, dashed, dotted), and "not reached" is also faded. The optional
+// `readOnly` prop removes every editing affordance (drag, connection port, "+") and keeps click/Enter selection,
+// so Studio's editing behaviour is unchanged when neither prop is passed.
 //
 // Color-per-category (added 2026-11-01, "enterprise grade" polish pass): every category now gets
 // its own subtle, tasteful tint instead of only "human" having one - see pickNodeColors below for
@@ -49,6 +53,8 @@
 import { useRef } from 'react';
 import type { INodeTypeDefinition } from '../../domain/nodeTypes/INodeTypeDefinition';
 import type { GraphNode } from '../../domain/types';
+import { RUN_OVERLAY_LABEL, type RunNodeOverlay } from '../../domain/runs/runOverlay';
+import { RUN_BADGE } from './runBadgeStyle';
 import { NODE_HEIGHT, NODE_WIDTH, type LayoutDirection, type NodePosition } from './layout';
 import { categoryToShapeKind, computeOutPortOffset } from './nodeBoundary';
 import { clientToSvgPoint } from './svgCoordinates';
@@ -105,6 +111,10 @@ export interface NodeShapeProps {
    * click-vs-drag disambiguation and why there is no separate "commit" callback (the caller's own
    * override map already treats whatever this reports as the node's live position). */
   readonly onPositionChange: (nodeId: string, position: NodePosition) => void;
+  /** Read-only mode (run visualizer): no drag, no connection port, no "+" - selection by click or Enter still works. */
+  readonly readOnly?: boolean;
+  /** How this node is drawn for a run being watched; absent in Studio's editing canvas. */
+  readonly runOverlay?: RunNodeOverlay;
 }
 
 /**
@@ -182,6 +192,8 @@ export function NodeShape({
   onConnectStart,
   onRequestAddNext,
   onPositionChange,
+  readOnly = false,
+  runOverlay,
 }: NodeShapeProps) {
   const category = definition?.category ?? 'action';
   const isDecision = category === 'decision';
@@ -284,7 +296,7 @@ export function NodeShape({
     <g
       role="button"
       tabIndex={0}
-      aria-label={`${label} node (${definition?.displayName ?? node.nodeType})${isStart ? ', start node' : ''}`}
+      aria-label={`${label} node (${definition?.displayName ?? node.nodeType})${isStart ? ', start node' : ''}${runOverlay ? `, run status: ${RUN_OVERLAY_LABEL[runOverlay]}` : ''}`}
       aria-pressed={isSelected}
       data-node-id={node.nodeId}
       data-testid={`node-${node.nodeId}`}
@@ -295,11 +307,12 @@ export function NodeShape({
           handleActivate(e.shiftKey || e.ctrlKey || e.metaKey);
         }
       }}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
-      className="studio-node-enter group cursor-pointer focus:outline-none"
+      onPointerDown={readOnly ? undefined : handlePointerDown}
+      onPointerMove={readOnly ? undefined : handlePointerMove}
+      onPointerUp={readOnly ? undefined : handlePointerUp}
+      onPointerCancel={readOnly ? undefined : handlePointerUp}
+      className={`studio-node-enter group cursor-pointer focus:outline-none ${runOverlay === 'not-reached' ? 'opacity-60' : ''}`}
+      data-run-overlay={runOverlay}
       transform={`translate(${position.x}, ${position.y})`}
     >
       {isDecision ? (
@@ -359,6 +372,60 @@ export function NodeShape({
       {isConnectTarget && (
         <rect x={-4} y={-4} width={NODE_WIDTH + 8} height={NODE_HEIGHT + 8} rx={14} fill="none" className="stroke-success" strokeWidth={2} pointerEvents="none" />
       )}
+      {runOverlay && (
+        <g data-testid={`node-run-${node.nodeId}`} data-run-visual={runOverlay} pointerEvents="none">
+          <title>{RUN_OVERLAY_LABEL[runOverlay]}</title>
+          {/* The ring follows the node's own shape (card, diamond or circle) so it never floats around empty space. */}
+          {isDecision ? (
+            <polygon
+              points={`${NODE_WIDTH / 2},-5 ${NODE_WIDTH + 8},${NODE_HEIGHT / 2} ${NODE_WIDTH / 2},${NODE_HEIGHT + 5} -8,${NODE_HEIGHT / 2}`}
+              fill="none"
+              className={`${RUN_BADGE[runOverlay].ring} ${RUN_BADGE[runOverlay].pulse ? 'motion-safe:animate-pulse' : ''}`}
+              strokeWidth={runOverlay === 'failed' ? 3 : 2}
+              strokeDasharray={RUN_BADGE[runOverlay].dash}
+              strokeLinejoin="round"
+            />
+          ) : isTerminal ? (
+            <circle
+              cx={NODE_WIDTH / 2}
+              cy={NODE_HEIGHT / 2}
+              r={NODE_HEIGHT / 2 + 3}
+              fill="none"
+              className={`${RUN_BADGE[runOverlay].ring} ${RUN_BADGE[runOverlay].pulse ? 'motion-safe:animate-pulse' : ''}`}
+              strokeWidth={runOverlay === 'failed' ? 3 : 2}
+              strokeDasharray={RUN_BADGE[runOverlay].dash}
+            />
+          ) : (
+            <rect
+              x={-3}
+              y={-3}
+              width={NODE_WIDTH + 6}
+              height={NODE_HEIGHT + 6}
+              rx={13}
+              fill="none"
+              className={`${RUN_BADGE[runOverlay].ring} ${RUN_BADGE[runOverlay].pulse ? 'motion-safe:animate-pulse' : ''}`}
+              strokeWidth={runOverlay === 'failed' ? 3 : 2}
+              strokeDasharray={RUN_BADGE[runOverlay].dash}
+            />
+          )}
+          <g transform={`translate(${isDecision ? NODE_WIDTH * 0.75 + 2 : isTerminal ? NODE_WIDTH / 2 + 26 : NODE_WIDTH - 6}, ${isDecision ? NODE_HEIGHT * 0.25 - 4 : isTerminal ? NODE_HEIGHT / 2 - 26 : 6})`}>
+            <circle r={9} className={`${RUN_BADGE[runOverlay].fill} ${RUN_BADGE[runOverlay].pulse ? 'motion-safe:animate-pulse' : ''}`} />
+            <path
+              d={RUN_BADGE[runOverlay].glyph}
+              className={RUN_BADGE[runOverlay].filledGlyph ? 'fill-surface stroke-surface' : 'stroke-surface'}
+              fill={RUN_BADGE[runOverlay].filledGlyph ? undefined : 'none'}
+              strokeWidth={1.8}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </g>
+          {runOverlay === 'waiting-approval' && (
+            <text x={NODE_WIDTH / 2} y={NODE_HEIGHT + 16} textAnchor="middle" className="fill-warning text-xs font-sans font-semibold">
+              Waiting for approval
+            </text>
+          )}
+        </g>
+      )}
       <text x={NODE_WIDTH / 2} y={subLabel ? NODE_HEIGHT / 2 - 6 : NODE_HEIGHT / 2 + 4} textAnchor="middle" className="fill-ink text-sm font-sans">
         {label}
       </text>
@@ -373,6 +440,8 @@ export function NodeShape({
         </text>
       )}
 
+      {!readOnly && (
+        <>
       {/* Transparent hover bridge: keeps the group "hovered" while the pointer travels from the
           node's edge out to the port / "+" (otherwise the gap between them is unpainted and the
           affordances would blink out mid-reach). Sits behind them. */}
@@ -435,6 +504,8 @@ export function NodeShape({
         <circle r={9} className="fill-accent" />
         <path d="M-4,0 L4,0 M0,-4 L0,4" className="stroke-surface" strokeWidth={1.75} strokeLinecap="round" />
       </g>
+        </>
+      )}
     </g>
   );
 }

@@ -10,8 +10,9 @@
 // Two field-shape reconciliations, both one-way and lossless in the direction that matters:
 // 1. Harness's LlmRequest.NodeId is a plain workflow graph node id (string, e.g. "validate"); the
 //    Gateway's own LlmRequest.NodeId is a Guid (attached to its emitted telemetry span). Since
-//    there is no natural Guid for a graph node id, this adapter derives one deterministically (an
-//    MD5-based name-based Guid, RFC 4122 ยง4.3 style) so the SAME node id always maps to the SAME
+//    there is no natural Guid for a graph node id, this adapter derives one deterministically through the
+//    shared LlmGateway.Domain.NodeKey function (an MD5-based name-based Guid, never copied here, because the Web API Gateway
+//    must derive the identical key to find a step's cost ledger rows, RFC 4122 ยง4.3 style) so the SAME node id always maps to the SAME
 //    Guid across every call in a run - telemetry spans for the same node stay joinable - without
 //    ever needing a lookup table or a schema change to either component.
 // 2. Harness's LlmRequest carries a flat PromptText, not a role-tagged message list - it is
@@ -35,13 +36,11 @@
 // longer than one call.
 namespace AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 
-using System.Security.Cryptography;
-using System.Text;
-
 using HarnessModels = AgentPlatform.AgentHarness.Application.Models;
 using AgentPlatform.AgentHarness.Application.Interfaces;
 using GatewayDtos = AgentPlatform.LlmGateway.Application.Dtos;
 using AgentPlatform.LlmGateway.Application.Interfaces;
+using AgentPlatform.LlmGateway.Domain;
 using AgentPlatform.LlmGateway.Domain.Enums;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -81,7 +80,7 @@ public sealed class LlmGatewayClientAdapter : ILlmClient
         var gatewayRequest = new GatewayDtos.LlmRequest(
             RunId: request.RunId,
             TenantId: request.TenantId,
-            NodeId: DeriveDeterministicNodeGuid(request.NodeId),
+            NodeId: NodeKey.FromNodeId(request.NodeId),
             ComplexityHint: request.Metadata.TryGetValue("complexity", out var complexity) ? complexity : "classification",
             Messages: new[] { new GatewayDtos.LlmMessage("user", request.PromptText) });
 
@@ -92,14 +91,5 @@ public sealed class LlmGatewayClientAdapter : ILlmClient
             RawToolCallPayload: null,
             Usage: new HarnessModels.TokenUsage(gatewayResponse.PromptTokens, gatewayResponse.CompletionTokens),
             BudgetExceeded: gatewayResponse.BudgetStatus != BudgetStatus.Ok);
-    }
-
-    /// <summary>Derives a stable, name-based <see cref="Guid"/> from a graph node id, so the same node always maps to the same Gateway-side telemetry identity.</summary>
-    /// <param name="nodeId">The workflow graph node id.</param>
-    /// <returns>A deterministic <see cref="Guid"/> derived from <paramref name="nodeId"/>'s UTF-8 bytes.</returns>
-    private static Guid DeriveDeterministicNodeGuid(string nodeId)
-    {
-        var hash = MD5.HashData(Encoding.UTF8.GetBytes(nodeId));
-        return new Guid(hash);
     }
 }

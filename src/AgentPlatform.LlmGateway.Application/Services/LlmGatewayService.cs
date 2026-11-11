@@ -173,6 +173,7 @@ public sealed class LlmGatewayService : ILlmGateway
                 providerResponse.CompletionTokens,
                 providerResponse.CostUsd,
                 request.RunTokenBudgetTokens,
+                request.NodeId,
                 ct).ConfigureAwait(false);
 
             response = providerResponse with { Latency = stopwatch.Elapsed, BudgetStatus = budgetStatus };

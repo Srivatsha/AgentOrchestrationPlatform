@@ -363,6 +363,84 @@ public sealed class RunsController : ControllerBase
         }
     }
 
+    /// <summary>
+    /// Added 2026-11-11 (build-run-step-details): one step's own input, output, attempts and LLM usage,
+    /// fetched when a person opens the step in the run visualizer. Not part of the polled timeline.
+    /// </summary>
+    /// <param name="runId">The run.</param>
+    /// <param name="nodeId">The graph node id of the step.</param>
+    /// <param name="stepDetails">The step details service (resolved per request; only this action needs it).</param>
+    /// <param name="cancellationToken">Signaled if the caller goes away.</param>
+    /// <param name="visit">Which visit of the node, 1 for the first (a loop or for-each runs a node more than once). Defaults to 1.</param>
+    /// <returns>200 with the details, or 404 for an unknown run, another tenant's run, or a node or visit the run does not have (all identical).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Authorize with CanReadRun (runs.view), exactly like the timeline.
+    /// 2. Resolve the tenant from validated claims, never from the request.
+    /// 3. Build the details; an unknown run (or another tenant's), an unparseable run id, and an unknown node or visit all
+    ///    return the SAME 404 body, so the response never reveals whether a run exists in another tenant.
+    /// </remarks>
+    [HttpGet("{runId}/steps/{nodeId}")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanReadRun)]
+    public async Task<IActionResult> GetStepDetails(
+        string runId,
+        string nodeId,
+        [FromServices] IRunStepDetailsService stepDetails,
+        CancellationToken cancellationToken,
+        [FromQuery] int visit = 1)
+    {
+        var tenantId = ResolveTenantId();
+
+        if (!RunId.TryParse(runId, out var parsedRunId))
+        {
+            return StepNotFound();
+        }
+
+        try
+        {
+            var details = await stepDetails.GetStepDetailsAsync(parsedRunId, tenantId, nodeId, visit, cancellationToken).ConfigureAwait(false);
+            if (details is null)
+            {
+                return StepNotFound();
+            }
+
+            return Ok(new RunStepDetailsHttpResponse(
+                details.RunId,
+                details.NodeId,
+                details.Visit,
+                details.NodeType,
+                details.State,
+                details.StartedAt,
+                details.CompletedAt,
+                details.Input,
+                details.InputTruncated,
+                details.InputWithheld,
+                details.Output,
+                details.OutputTruncated,
+                details.OutputWithheld,
+                details.Attempts.Select(a => new RunStepAttemptHttpResponse(
+                    a.Attempt, a.MaxAttempts, a.StartedAt, a.CompletedAt, a.Outcome, a.ErrorCategory, a.ErrorMessage)).ToList(),
+                details.UsageRecorded,
+                details.Usage is null
+                    ? null
+                    : new RunStepUsageHttpResponse(
+                        details.Usage.Calls.Select(c => new RunStepUsageCallHttpResponse(
+                            c.Provider, c.Model, c.PromptTokens, c.CompletionTokens, c.CostUsd, c.RecordedAt)).ToList(),
+                        details.Usage.CallCount,
+                        details.Usage.TotalPromptTokens,
+                        details.Usage.TotalCompletionTokens,
+                        details.Usage.TotalCostUsd)));
+        }
+        catch (RunNotFoundException)
+        {
+            return StepNotFound();
+        }
+    }
+
+    /// <summary>The one 404 every unknown-step case returns, with fixed text, so another tenant's run, a missing run and a missing step cannot be told apart.</summary>
+    private ObjectResult StepNotFound() =>
+        Problem(statusCode: StatusCodes.Status404NotFound, title: "The step was not found.");
+
     /// <summary>Resolves the calling tenant from the ambient, claims-populated Multi-Tenancy accessor.</summary>
     /// <returns>This component's own local <see cref="TenantId"/>, converted from the real Multi-Tenancy library's value.</returns>
     private TenantId ResolveTenantId() =>
