@@ -9,6 +9,16 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-11: Tenant switcher
+`90fdff4` merges `feat/tenant-switcher`. Chunk `build-tenant-switcher`: Architect Nighthawk (approved after one revision cycle), security review by Northstar, built by Quasar (Gateway, seed) and Spider-Woman (Console).
+- **Gateway:** a memberships endpoint, plus a dev-only, membership-checked tenant switch and dev user listing, with real-database tests (477/477 Gateway).
+- **Header:** a tenant menu on the right, through a single `switchTenant` auth seam. `useProjects` refetches on tenant change (security finding F1).
+- **Owner changes:** the project selector moved into the Projects and Workflow Studio pages; the user menu holds Help, Theme and Sign out; System is the default theme (follow-up commit after the merge).
+- **Dev sign-in:** by name, with no IDs.
+- **Dev seed:** `DevSeed/0003` adds a second tenant and persona users. Apply it to AgentPlatformDev with `--seed`.
+- Console 810/810, and the build passes. Guide pages getting-started, dashboard, projects and updating-the-docs updated.
+- **Follow-ups for `build-console-sign-in`:** replace the dev switch with the OIDC acting-tenant mechanism, log successful switches, don't carry over the token-renewal pattern, and add a forged-bearer negative test.
+
 ## 2026-11-11: Code viewer
 `95b00d7` merges `feat/code-viewer`. Chunk `build-code-viewer`: Architect Blue Marvel, built by Ka-Zar, approved first time.
 - **Viewer:** a shared, syntax-coloured `CodeBlock` and `JsonView`, with token-based colours that are AA in both themes, on-demand languages and no new packages.

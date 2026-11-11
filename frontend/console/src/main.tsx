@@ -10,6 +10,10 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App.tsx';
+import { initTheme } from './theme/themePreference';
+
+// Idempotent with index.html's inline script, which applies the same choice before first paint.
+initTheme();
 
 /**
  * Starts the MSW mock worker when explicitly opted into via `VITE_USE_MOCKS=true`.

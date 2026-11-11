@@ -27,23 +27,26 @@ export const ALL_CODES: readonly string[] = Object.values(PERMISSIONS);
  * @param session The session, or null for signed out.
  * @param permissions The permission codes held (ready state), or an explicit state for loading/failed cases; defaults to none.
  * @param names The resolved display names, or nulls (the default) as while loading.
+ * @param switchTenant Optional stand-in for the tenant-switch seam; defaults to a no-op.
  * @param children The subtree.
  */
 export function AuthContextTestHarness({
   session,
   permissions = [],
   names = { tenantName: null, userDisplayName: null },
+  switchTenant = async () => {},
   children,
 }: {
   session: Session | null;
   permissions?: readonly string[] | PermissionState;
   names?: SessionNames;
+  switchTenant?: (tenantId: string) => Promise<void>;
   children: ReactNode;
 }) {
   const state: PermissionState = Array.isArray(permissions) ? { status: 'ready', codes: permissions } : (permissions as PermissionState);
   return (
     <AuthContext.Provider
-      value={{ session, permissions: state, names, signIn: async () => {}, signOut: () => {} }}
+      value={{ session, permissions: state, names, signIn: async () => {}, signOut: () => {}, switchTenant }}
     >
       {children}
     </AuthContext.Provider>

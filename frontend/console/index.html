@@ -5,12 +5,26 @@
   frontend/design-tokens/tokens.css's own header -- this is the one supported way to override
   the system-adaptive default (an explicit choice stamps data-theme on <html>; the absence of one
   is what lets prefers-color-scheme take over).
+
+  Updated 2026-11-11 (build-tenant-switcher): the user menu now offers System / Light / Dark. The inline script
+  below applies the remembered choice (localStorage 'console.theme') to <html> before first paint, so there is no
+  flash; 'system' removes data-theme. Same key and values as src/theme/themePreference.ts.
+
+  Updated 2026-11-11 (owner decision): the default is now System. <html> carries no data-theme, so with nothing
+  stored (or storage blocked) the tokens follow prefers-color-scheme.
 -->
-<html lang="en" data-theme="light">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      try {
+        var t = localStorage.getItem('console.theme');
+        if (t === 'system') document.documentElement.removeAttribute('data-theme');
+        else if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-theme', t);
+      } catch (e) {}
+    </script>
     <title>Agent Orchestration Console</title>
   </head>
   <body>

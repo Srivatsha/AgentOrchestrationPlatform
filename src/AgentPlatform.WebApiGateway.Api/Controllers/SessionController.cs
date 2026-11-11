@@ -25,14 +25,37 @@ public sealed class SessionController : ControllerBase
 {
     private readonly ISessionProfileReader _profileReader;
     private readonly ITenantContextAccessor _tenantContext;
+    private readonly ITenantMembershipReader _memberships;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="profileReader">Resolves the caller's own tenant/user ids into display names.</param>
     /// <param name="tenantContext">The ambient, claims-populated tenant accessor.</param>
-    public SessionController(ISessionProfileReader profileReader, ITenantContextAccessor tenantContext)
+    /// <param name="memberships">Reads the caller's own tenant memberships.</param>
+    public SessionController(ISessionProfileReader profileReader, ITenantContextAccessor tenantContext, ITenantMembershipReader memberships)
     {
         _profileReader = profileReader;
         _tenantContext = tenantContext;
+        _memberships = memberships;
+    }
+
+    /// <summary>Lists the tenants the CALLER belongs to, with the caller's personas in each.</summary>
+    /// <param name="ct">Propagates cancellation.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Take the user from the validated "sub" claim and the current tenant from the ambient accessor; no parameter is accepted.
+    /// 2. Read that user's memberships only.
+    /// 3. Mark the one matching the token's current tenant.
+    /// </remarks>
+    /// <returns>200 with the caller's memberships ordered by tenant name.</returns>
+    [HttpGet("tenants")]
+    public async Task<IActionResult> Tenants(CancellationToken ct)
+    {
+        var userId = ResolveUserId();
+        var currentTenantId = ResolveTenantId();
+        var memberships = await _memberships.ListMembershipsAsync(userId, ct).ConfigureAwait(false);
+        return Ok(new SessionTenantsHttpResponse(memberships
+            .Select(m => new SessionTenantHttpItem(m.TenantId, m.TenantName, m.Personas, m.TenantId == currentTenantId))
+            .ToList()));
     }
 
     /// <summary>

@@ -1,0 +1,260 @@
+// File: TenantSwitcherTests.cs
+// Real-host, real-database tests for the tenant switcher: GET /api/v1/session/tenants (only the
+// caller's own memberships), the dev-only POST /api/v1/dev-auth/switch-tenant (membership enforced,
+// identical 404 for a non-member and an unknown tenant, new token carries the new tenant and that
+// tenant's persona permissions, no membership ever created) and the dev-only GET
+// /api/v1/dev-auth/users listing. A second host in the Production environment proves the dev
+// endpoints do not exist outside Development.
+
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.IdentityModel.Tokens.Jwt;
+using AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection;
+using AgentPlatform.WebApiGateway.Api.Contracts;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Xunit;
+
+namespace AgentPlatform.WebApiGateway.Tests.Integration;
+
+/// <summary>Tenant switcher endpoint tests; see this file's header.</summary>
+public sealed class TenantSwitcherTests : IClassFixture<TenantSwitcherTests.DevFactory>, IClassFixture<TenantSwitcherTests.ProductionFactory>
+{
+    private readonly DevFactory _dev;
+    private readonly ProductionFactory _production;
+
+    /// <summary>Creates the test class over the Development and Production hosts.</summary>
+    /// <param name="dev">Host in the Development environment.</param>
+    /// <param name="production">Host in the Production environment.</param>
+    public TenantSwitcherTests(DevFactory dev, ProductionFactory production)
+    {
+        _dev = dev;
+        _production = production;
+    }
+
+    /// <summary>The real host in Development (the default environment).</summary>
+    public sealed class DevFactory : WebApplicationFactory<Program>
+    {
+        /// <inheritdoc />
+        protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder) => Configure(builder, "AgentPlatformGatewayTenantSwitcherDevTests");
+
+        /// <summary>Points the host at the test database and a private task hub / DTF schema.</summary>
+        /// <param name="builder">The host builder.</param>
+        /// <param name="hub">The task hub name.</param>
+        internal static void Configure(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder, string hub)
+        {
+            TestDatabase.ExportToHostEnvironment("Gateway", "WorkflowRegistry", "Tenancy", "AssetsDatabase", "AgentToolkitDatabase", "AgentRuntimeDatabase");
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:Gateway"] = TestSupport.ConnectionString,
+                    ["ConnectionStrings:WorkflowRegistry"] = TestSupport.ConnectionString,
+                    ["DurableTask:TaskHubName"] = hub,
+                    ["DurableTask:SchemaName"] = TestSupport.DtfSchemaName,
+                    ["Gateway:Environment"] = "Dev"
+                });
+            });
+            builder.ConfigureTestServices(services =>
+                services.AddTenantResolutionStrategy<TestSupport.FixedTenantResolutionStrategy>());
+        }
+    }
+
+    /// <summary>The real host in Production: appsettings.Development.json is not loaded, so the signing key is supplied here.</summary>
+    public sealed class ProductionFactory : WebApplicationFactory<Program>
+    {
+        /// <inheritdoc />
+        protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
+        {
+            // Program reads the key eagerly; the same public placeholder key the Development file carries.
+            Environment.SetEnvironmentVariable("Jwt__SigningKeyBase64", "PNPKtIDIVW23TIK+jLljecZBt5OAZ5I6OrY/OYwk9Ro=");
+            builder.UseEnvironment("Production");
+            DevFactory.Configure(builder, "AgentPlatformGatewayTenantSwitcherProdTests");
+        }
+    }
+
+    /// <summary>Issues a dev token through the existing dev issuer and returns a client carrying it.</summary>
+    private static async Task<HttpClient> ClientForAsync(WebApplicationFactory<Program> factory, Guid userId, Guid tenantId)
+    {
+        var client = factory.CreateClient();
+        var response = await client.PostAsJsonAsync("/api/v1/dev-auth/token", new DevTokenHttpRequest(userId, tenantId));
+        response.EnsureSuccessStatusCode();
+        var token = (await response.Content.ReadFromJsonAsync<DevTokenHttpResponse>())!.AccessToken;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
+
+    /// <summary>Creates tenant A (user Admin) and tenant B (same user Viewer), plus an unrelated tenant C.</summary>
+    private static async Task<(Guid TenantA, Guid TenantB, Guid TenantC, Guid UserId)> TwoTenantUserAsync()
+    {
+        var (tenantA, userId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
+        var (tenantB, _) = await TestSupport.CreateTestTenantAsync();
+        await TestSupport.GrantPersonaAsync(tenantB, userId, "Viewer");
+        var (tenantC, _) = await TestSupport.CreateTestTenantAsync();
+        return (tenantA, tenantB, tenantC, userId);
+    }
+
+    /// <summary>Reads a client's permission codes from /session/me.</summary>
+    private static async Task<IReadOnlyList<string>> PermissionCodesAsync(HttpClient client)
+    {
+        var response = await client.GetAsync("/api/v1/session/me");
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<SessionProfileHttpResponse>())!.PermissionCodes;
+    }
+
+    /// <summary>A member switch yields a token for the new tenant whose permissions are that tenant's persona's.</summary>
+    [Fact]
+    public async Task Switch_ToMemberTenant_IssuesTokenForNewTenantWithNewTenantsPermissions()
+    {
+        var (tenantA, tenantB, _, userId) = await TwoTenantUserAsync();
+        var client = await ClientForAsync(_dev, userId, tenantA);
+        var adminCodes = await PermissionCodesAsync(client);
+
+        var response = await client.PostAsJsonAsync("/api/v1/dev-auth/switch-tenant", new DevSwitchTenantHttpRequest(tenantB));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var token = (await response.Content.ReadFromJsonAsync<DevTokenHttpResponse>())!.AccessToken;
+        var jwt = new JwtSecurityTokenHandler().ReadJwtToken(token);
+        Assert.Equal(tenantB.ToString(), jwt.Claims.Single(c => c.Type == "tenant_id").Value);
+        Assert.Equal(userId.ToString(), jwt.Subject);
+
+        var switched = _dev.CreateClient();
+        switched.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var viewerCodes = await PermissionCodesAsync(switched);
+        var expectedViewer = await PersonaCodesAsync("Viewer");
+        Assert.Equal(expectedViewer, viewerCodes);
+        Assert.NotEqual(adminCodes, viewerCodes);
+    }
+
+    /// <summary>A non-member tenant and an unknown tenant get the identical 404, and no membership is created.</summary>
+    [Fact]
+    public async Task Switch_ToNonMemberOrUnknownTenant_IsIdentical404_AndCreatesNoMembership()
+    {
+        var (tenantA, _, tenantC, userId) = await TwoTenantUserAsync();
+        var client = await ClientForAsync(_dev, userId, tenantA);
+
+        var nonMember = await client.PostAsJsonAsync("/api/v1/dev-auth/switch-tenant", new DevSwitchTenantHttpRequest(tenantC));
+        var unknown = await client.PostAsJsonAsync("/api/v1/dev-auth/switch-tenant", new DevSwitchTenantHttpRequest(Guid.NewGuid()));
+
+        Assert.Equal(HttpStatusCode.NotFound, nonMember.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        // The framework's ProblemDetails body carries a per-request traceId; every other field must match.
+        Assert.Equal(await WithoutTraceIdAsync(unknown), await WithoutTraceIdAsync(nonMember));
+        Assert.Equal(unknown.Content.Headers.ContentType?.ToString(), nonMember.Content.Headers.ContentType?.ToString());
+        var memberships = await PersonaTenant.ScalarAsync(
+            "SELECT COUNT(*) FROM tenancy.TenantUsers WHERE UserId = @U AND TenantId = @T;", ("@U", userId), ("@T", tenantC));
+        Assert.Equal(0, memberships);
+    }
+
+    /// <summary>The switch requires a valid bearer token: none gives 401, never a token.</summary>
+    [Fact]
+    public async Task Switch_WithoutToken_Returns401()
+    {
+        var (_, tenantB, _, _) = await TwoTenantUserAsync();
+
+        var response = await _dev.CreateClient().PostAsJsonAsync("/api/v1/dev-auth/switch-tenant", new DevSwitchTenantHttpRequest(tenantB));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    /// <summary>GET /session/tenants lists exactly the caller's memberships with their personas, marking the current one.</summary>
+    [Fact]
+    public async Task SessionTenants_ReturnsOnlyCallersMemberships()
+    {
+        var (tenantA, tenantB, tenantC, userId) = await TwoTenantUserAsync();
+        var otherUser = await TestSupport.CreateUserWithPersonaAsync(tenantC, "Author");
+        var client = await ClientForAsync(_dev, userId, tenantA);
+
+        var response = await client.GetAsync("/api/v1/session/tenants");
+
+        response.EnsureSuccessStatusCode();
+        var body = (await response.Content.ReadFromJsonAsync<SessionTenantsHttpResponse>())!;
+        Assert.Equal(new[] { tenantA, tenantB }.OrderBy(i => i).ToArray(), body.Tenants.Select(t => t.TenantId).OrderBy(i => i).ToArray());
+        Assert.DoesNotContain(body.Tenants, t => t.TenantId == tenantC);
+        Assert.Equal(new[] { "Admin" }, body.Tenants.Single(t => t.TenantId == tenantA).Personas);
+        Assert.Equal(new[] { "Viewer" }, body.Tenants.Single(t => t.TenantId == tenantB).Personas);
+        Assert.True(body.Tenants.Single(t => t.TenantId == tenantA).IsCurrent);
+        Assert.False(body.Tenants.Single(t => t.TenantId == tenantB).IsCurrent);
+
+        // The other user's own call shows only tenant C, never the first user's tenants.
+        var otherClient = await ClientForAsync(_dev, otherUser, tenantC);
+        var other = (await (await otherClient.GetAsync("/api/v1/session/tenants")).Content.ReadFromJsonAsync<SessionTenantsHttpResponse>())!;
+        Assert.Equal(new[] { tenantC }, other.Tenants.Select(t => t.TenantId).ToArray());
+    }
+
+    /// <summary>GET /session/tenants without a token is 401.</summary>
+    [Fact]
+    public async Task SessionTenants_NoToken_Returns401()
+    {
+        var response = await _dev.CreateClient().GetAsync("/api/v1/session/tenants");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    /// <summary>The dev listing returns users with their tenants by name in Development.</summary>
+    [Fact]
+    public async Task DevUsers_InDevelopment_ListsUsersWithTheirTenants()
+    {
+        var (tenantA, tenantB, _, userId) = await TwoTenantUserAsync();
+
+        var response = await _dev.CreateClient().GetAsync("/api/v1/dev-auth/users");
+
+        response.EnsureSuccessStatusCode();
+        var body = (await response.Content.ReadFromJsonAsync<DevUsersHttpResponse>())!;
+        var user = body.Users.Single(u => u.UserId == userId);
+        Assert.Equal("WebApiGateway Test Author", user.DisplayName);
+        Assert.False(string.IsNullOrWhiteSpace(user.Email));
+        Assert.Equal(new[] { tenantA, tenantB }.OrderBy(i => i).ToArray(), user.Tenants.Select(t => t.TenantId).OrderBy(i => i).ToArray());
+        Assert.All(user.Tenants, t => Assert.StartsWith("WebApiGatewayTests ", t.TenantName));
+    }
+
+    /// <summary>Outside Development neither dev endpoint exists (404), even with a valid token for the switch.</summary>
+    [Fact]
+    public async Task DevEndpoints_OutsideDevelopment_DoNotExist()
+    {
+        var (_, tenantB, _, userId) = await TwoTenantUserAsync();
+        var client = _production.CreateClient();
+
+        var listing = await client.GetAsync("/api/v1/dev-auth/users");
+        var anonymousSwitch = await client.PostAsJsonAsync("/api/v1/dev-auth/switch-tenant", new DevSwitchTenantHttpRequest(tenantB));
+        var issuer = new AgentPlatform.WebApiGateway.Api.Auth.DevTokenIssuer(Microsoft.Extensions.Options.Options.Create(
+            new AgentPlatform.WebApiGateway.Api.Auth.JwtOptions { SigningKeyBase64 = "PNPKtIDIVW23TIK+jLljecZBt5OAZ5I6OrY/OYwk9Ro=" }));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", issuer.IssueToken(userId, tenantB).Token);
+        var authenticatedSwitch = await client.PostAsJsonAsync("/api/v1/dev-auth/switch-tenant", new DevSwitchTenantHttpRequest(tenantB));
+
+        Assert.Equal(HttpStatusCode.NotFound, listing.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, anonymousSwitch.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, authenticatedSwitch.StatusCode);
+    }
+
+    /// <summary>Reads a ProblemDetails body and drops its per-request traceId so two responses can be compared.</summary>
+    private static async Task<string> WithoutTraceIdAsync(HttpResponseMessage response)
+    {
+        var node = System.Text.Json.Nodes.JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
+        node.Remove("traceId");
+        return node.ToJsonString();
+    }
+
+    /// <summary>Reads a persona's permission codes straight from the database, ordered ordinally like the session endpoint.</summary>
+    private static async Task<IReadOnlyList<string>> PersonaCodesAsync(string persona)
+    {
+        await using var connection = new Microsoft.Data.SqlClient.SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = @"SELECT p.Code FROM tenancy.RolePermissions rp
+            JOIN tenancy.Roles r ON r.RoleId = rp.RoleId JOIN tenancy.Permissions p ON p.PermissionId = rp.PermissionId
+            WHERE r.Name = @Persona;";
+        command.Parameters.AddWithValue("@Persona", persona);
+        var codes = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            codes.Add(reader.GetString(0));
+        }
+
+        return codes.OrderBy(c => c, StringComparer.Ordinal).ToList();
+    }
+}

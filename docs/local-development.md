@@ -166,6 +166,23 @@ errors. These are not compile errors. Either re-run
 `scripts\dev-services-up.ps1`, which stops the services, builds and restarts them, or build a
 separate worktree to check compilation.
 
+Builds leave idle MSBuild worker processes behind by default, about 1.5 GB in total, and on a
+16 GB machine that starved SQL Server of memory. `dev-services-up` builds with
+`-nodeReuse:false`. For your own builds, set `$env:MSBUILDDISABLENODEREUSE = '1'` or pass
+`-nodeReuse:false`. If workers are already running, `dotnet build-server shutdown` stops them.
+
+## SQL Server settings for this dev machine
+
+These were set once on `.\SRI` on 2026-11-11. They are instance and database settings, not part
+of any migration, because Staging and Prod need FULL recovery with log backups.
+
+- **Memory floor and ceiling:** `min server memory` is 1024 MB and `max server memory` is
+  4096 MB, so Windows cannot squeeze SQL Server below 1 GB when the machine is busy. To undo:
+  `EXEC sp_configure 'min server memory (MB)', 0; EXEC sp_configure 'max server memory (MB)', 2147483647; RECONFIGURE;`
+- **SIMPLE recovery:** `AgentPlatformDev` uses SIMPLE recovery, so its log does not grow without
+  log backups. The instance's `model` database is SIMPLE too, so each chunk test database the
+  agents create starts as SIMPLE.
+
 ## Repairing stale run statuses
 
 Runs that finished before `4e160c6` may still show `Running` until someone opens them.

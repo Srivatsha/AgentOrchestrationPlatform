@@ -160,6 +160,35 @@ export interface DevTokenRequest {
   tenantId: string;
 }
 
+/** Request body for `POST /api/v1/dev-auth/switch-tenant`: the tenant to move to (membership is checked server-side). */
+export interface SwitchTenantRequest {
+  tenantId: string;
+}
+
+/** One tenant a dev sign-in user belongs to, from `GET /api/v1/dev-auth/users`. */
+export interface DevUserTenant {
+  tenantId: string;
+  tenantName: string;
+}
+
+/** One selectable dev sign-in user, from `GET /api/v1/dev-auth/users`. */
+export interface DevUser {
+  userId: string;
+  displayName: string;
+  email: string;
+  tenants: DevUserTenant[];
+}
+
+/** One of the caller's tenant memberships, from `GET /api/v1/session/tenants`. */
+export interface TenantMembership {
+  tenantId: string;
+  tenantName: string;
+  /** The caller's persona names in that tenant. */
+  personas: string[];
+  /** True for the tenant the current token acts in. */
+  isCurrent: boolean;
+}
+
 /** Response body for `POST /api/v1/dev-auth/token`, matching `DevTokenHttpResponse` exactly. */
 export interface DevTokenResponse {
   accessToken: string;

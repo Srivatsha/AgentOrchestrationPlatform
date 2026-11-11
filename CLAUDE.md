@@ -48,6 +48,7 @@ cd frontend/console; npm run build; npx vitest run
 2. Create your own database (`AgentPlatform<Chunk>`) by running `dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed` with the connection string pointed at it.
 3. Point tests at that database with one environment variable, no overlay: `$env:AGENTPLATFORM_TEST_DATABASE = 'AgentPlatform<Chunk>'` (PowerShell) or `export AGENTPLATFORM_TEST_DATABASE=AgentPlatform<Chunk>` (bash), then `dotnet test` from your own worktree. Every test project reads it through `tests/Shared/TestDatabase.cs` (letters, digits and underscores only), and web-host test factories point the host connection strings at it. It falls back to `AgentPlatformDev` only when unset, so never run tests in a build chunk without it. New test projects must link that file instead of writing a database name. To prove nothing leaks, sample `SELECT DISTINCT DB_NAME(dbid), hostprocess, program_name FROM sys.sysprocesses WHERE dbid = DB_ID('AgentPlatformDev')` during a long run: only the owner's service processes may appear.
 4. Use non-default ports, such as 61xx.
+   Set `MSBUILDDISABLENODEREUSE=1` (or pass `-nodeReuse:false`) for every build and test, and run `dotnet build-server shutdown` when you finish. Idle MSBuild workers left behind by agents starved SQL Server of memory on this machine.
 5. Never push and never merge to `master`; the owner approves merges.
 
 ## Rules that bite

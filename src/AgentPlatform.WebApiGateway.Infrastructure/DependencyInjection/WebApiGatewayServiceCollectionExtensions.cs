@@ -245,6 +245,11 @@ public static class WebApiGatewayServiceCollectionExtensions
         services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.ISessionProfileReader>(
             sp => new EfSessionProfileReader(connectionString, sp.GetRequiredService<AgentPlatform.IdentityAccess.Application.Interfaces.IPersonaDefinitionReader>()));
 
+        // Tenant switcher: the caller's own memberships and the dev-only sign-in directory (read-only
+        // tenancy.* reads over the shared connection string, same shape as the session reader above).
+        services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.ITenantMembershipReader>(
+            _ => new EfTenantMembershipReader(connectionString));
+
         // Interim trigger-caller check for run start (see ITriggerCallerVerifier.cs); removed when
         // build-identity-provider adds allow-listed service clients.
         services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.ITriggerCallerVerifier>(

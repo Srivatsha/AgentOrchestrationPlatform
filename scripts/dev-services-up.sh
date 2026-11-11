@@ -102,7 +102,8 @@ stop_recorded registry-worker
 
 if [ "$SKIP_BUILD" != "true" ]; then
     step "Building the solution"
-    (cd "$REPO_ROOT" && dotnet build AgentOrchestrationPlatform.sln -v quiet) || {
+    # -nodeReuse:false: do not leave idle MSBuild worker processes holding memory after the build.
+    (cd "$REPO_ROOT" && dotnet build AgentOrchestrationPlatform.sln -v quiet -nodeReuse:false) || {
         echo "dotnet build failed - fix the compile error above before starting services." >&2
         exit 1
     }

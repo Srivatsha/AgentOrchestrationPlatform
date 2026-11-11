@@ -1725,7 +1725,7 @@
 <script type="application/json" id="dashboard-data">
 {
   "meta": {
-    "snapshotAt": "2026-11-11T07:40:16.550Z",
+    "snapshotAt": "2026-11-11T08:07:17.653Z",
     "rosterLastUpdated": "2026-11-08T21:22:07.001Z",
     "sources": [
       ".claude/build-status.md",
@@ -2621,8 +2621,8 @@
       "name": "Nighthawk",
       "type": "architect",
       "chunk": "build-tenant-switcher",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-11T05:49:01.260Z"
     },
     {
@@ -2639,15 +2639,31 @@
       "chunk": "build-tenant-switcher",
       "status": "Completed",
       "presence": "Offline",
-      "startedAt": "2026-11-11T07:25:52.733Z"
+      "startedAt": "2026-11-11T07:42:16.461Z"
     },
     {
       "name": "Northstar",
       "type": "security-agent",
       "chunk": "build-tenant-switcher",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-11T07:38:03.882Z"
+    },
+    {
+      "name": "Songbird",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-run-visualizer",
       "status": "In Progress",
       "presence": "Online",
-      "startedAt": "2026-11-11T07:38:03.882Z"
+      "startedAt": "2026-11-11T07:50:00.000Z"
+    },
+    {
+      "name": "Architect-Viz",
+      "type": "architect",
+      "chunk": "build-run-visualizer",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-11T07:42:07.637Z"
     }
   ],
   "chunks": [
@@ -4000,9 +4016,9 @@
       "blocks": "nothing currently planned. `build-console-sign-in` later replaces the dev sign-in page entirely.",
       "precondition": null,
       "preStart": "Approved",
-      "postCompletion": "Not started",
-      "revisionCycles": 0,
-      "notes": "Added 2026-11-08 (owner request): header tenant menu listing only the caller's memberships, membership-checked switch with a fresh token (dev issuer now, OIDC seam later), dev sign-in picks user and tenant by name (no GUIDs), extra dev seed users and tenant. Queued after build-user-docs. **Pre-start review (Architect Nighthawk, 2026-11-11): Approved.** Dependencies checked in this ledger: `build-console-design-system`, `build-permission-enforcement`, `build-identity-access-service` all show Post-Completion: Approved; `build-user-docs` (guide page target) is Approved and merged at ee34fbf. Scope checked against spec §20 (acting-tenant rule, resolver step 4 membership confirmation, `IAuthClient` seam) and §18 personas: no drift; the dev switch endpoint is dev-issuer-only and the Console seam keeps the header provider-neutral for `build-console-sign-in`. Collision check: `build-code-viewer` (in flight, Console display components only) and the AgentCatalog coordinator fix do not overlap this chunk's files (Gateway session/dev-auth controllers, DevSeed scripts, Console auth/session, header chrome, LoginPage, getting-started guide page). Dev seed goes only in `Scripts/DevSeed`. Specialists in sequence: middleware-api-agent (Gateway endpoints + dev seed), then ui-ux-ax-agent (header menu + dev sign-in); security-agent mandatory post-completion reviewer. Isolation: branch `feat/tenant-switcher`, worktree `C:wt\tenant`, database `AgentPlatformTenant`, ports 74xx.",
+      "postCompletion": "Approved",
+      "revisionCycles": 1,
+      "notes": "Added 2026-11-08 (owner request): header tenant menu listing only the caller's memberships, membership-checked switch with a fresh token (dev issuer now, OIDC seam later), dev sign-in picks user and tenant by name (no GUIDs), extra dev seed users and tenant. Queued after build-user-docs. **Pre-start review (Architect Nighthawk, 2026-11-11): Approved.** Dependencies checked in this ledger: `build-console-design-system`, `build-permission-enforcement`, `build-identity-access-service` all show Post-Completion: Approved; `build-user-docs` (guide page target) is Approved and merged at ee34fbf. Scope checked against spec §20 (acting-tenant rule, resolver step 4 membership confirmation, `IAuthClient` seam) and §18 personas: no drift; the dev switch endpoint is dev-issuer-only and the Console seam keeps the header provider-neutral for `build-console-sign-in`. Collision check: `build-code-viewer` (in flight, Console display components only) and the AgentCatalog coordinator fix do not overlap this chunk's files (Gateway session/dev-auth controllers, DevSeed scripts, Console auth/session, header chrome, LoginPage, getting-started guide page). Dev seed goes only in `Scripts/DevSeed`. Specialists in sequence: middleware-api-agent (Gateway endpoints + dev seed), then ui-ux-ax-agent (header menu + dev sign-in); security-agent mandatory post-completion reviewer. Isolation: branch `feat/tenant-switcher`, worktree `C:wt\tenant`, database `AgentPlatformTenant`, ports 74xx. **Post-completion review 1 (Architect Nighthawk, 2026-11-11): Needs Revision.** Backend (Quasar, 79b1079/a1963a8/3261a8f) and Console (Spider-Woman, fe72204) delivered; security-agent Northstar signed off on security with one spec-conformance finding F1: the header `ProjectDropdown` sits outside the tenant-keyed Outlet and `useProjects` does not refetch on tenant change, so after a switch it still lists the old tenant's projects (breaks \"clears caches\"). Revision list to Spider-Woman: fix F1 with a refetch test; plus three owner header changes added 2026-11-11 (tenant menu on the right before Help and user menu; ProjectDropdown moved out of AppHeader into the PageHeader actions of Workflow Studio and Projects, header slot removed if unused; System/Light/Dark theme choice in the user menu, localStorage with try/catch, applied before first paint), each with component tests. master merged at e96db9a (code viewer).",
       "assignedAgent": "Spider-Woman",
       "deliverables": [
         "**Memberships endpoint:** `GET /api/v1/session/tenants` returns the caller's own memberships (tenant id and name, the caller's personas in each), from the validated caller only.",
@@ -4066,15 +4082,16 @@
       "dependsOn": "`build-console-design-system`, `build-execution-console`, `build-release-console`, `build-permission-enforcement`, `build-code-viewer`",
       "blocks": "nothing currently planned",
       "precondition": null,
-      "preStart": "Not started",
+      "preStart": "Approved",
       "postCompletion": "Not started",
       "revisionCycles": 0,
-      "notes": "Added 2026-11-07 (owner request): run detail shows the run's pinned-version graph with live node status beside the existing timeline, linked selection, and a step-details drawer (input, output, attempts, errors, approvals, model and cost). Service log lines are out of scope. Runs after build-console-design-system.",
-      "assignedAgent": null,
+      "notes": "Added 2026-11-07 (owner request): run detail shows the run's pinned-version graph with live node status beside the existing timeline, linked selection, and a step-details drawer (input, output, attempts, errors, approvals, model and cost). Service log lines are out of scope.  Runs after build-console-design-system.<br/>Architect Architect-Viz, pre-start 2026-11-11: **Approved**. All five dependencies show Post-Completion Approved (`build-console-design-system`, `build-execution-console`, `build-release-console`, `build-permission-enforcement`, `build-code-viewer`). Brief (corrected in f2b05e9) checked against the code: `versionsClient.getVersion(workflowId, versionId)`, `workflowLayoutClient` (layouts route), `workflowVersionId` on run summaries and the Canvas folder all exist; `GraphCanvas` has no `readOnly` prop yet, as the brief says. Scope collision: `build-tenant-switcher` (C:wt\tenant) owns header chrome, auth, session, LoginPage, user menu and ProjectDropdown placement; this chunk is fenced to run detail, optional canvas props, new files and `help/content/runs.md`. Isolation: branch `feat/run-visualizer`, worktree `C:wt\u000biz`, DB `AgentPlatformViz`, ports 76xx. Routed to `ui-ux-ax-agent`. Specialist assigned: Songbird. Dispatched.",
+      "assignedAgent": "Songbird",
       "deliverables": [
         "**Split layout:** the run detail page has the graph on the left and the existing timeline on the right. It uses the design-system `PageHeader`, `Toolbar` and tokens. The divider can be resized and the timeline can be collapsed, and the panes stack on narrow screens.",
-        "**Graph of the pinned version:** load the graph of the exact version the run executed, never the live or latest one. Add a Gateway read (`GET /api/v1/runs/{id}/graph`) only if no existing route can serve it under `runs.view` plus `workflows.view`, with tenant checks.",
-        "**Status overlay on `ReadOnlyGraphView`:** done, running, failed, waiting (approval or timer), retrying, cancelled and not reached, plus highlighted edges that were taken. Every state has a legend entry, and none relies on colour alone: each gets an icon or pattern too.",
+        "**Graph of the pinned version:** load the graph of the exact version the run executed, never the live or latest one. Use the Registry version read above. Add a Gateway route only if that proves impossible, and record why.",
+        "**Read-only canvas:** add a `readOnly` mode to `GraphCanvas`: no drag, no connect, no add-next or delete, no keyboard edits. Pan, zoom, minimap and selection still work. Use the workflow's saved layout, so the picture matches Studio, with auto layout as the fallback.",
+        "**Status overlay on the read-only canvas:** done, running, failed, waiting (approval or timer), retrying, cancelled and not reached, plus highlighted edges that were taken. Every state has a legend entry, and none relies on colour alone: each gets an icon or pattern too.",
         "**Live updates:** the overlay refreshes with the page's existing polling, which stops at a final state.",
         "**Linked selection:** clicking a node highlights and scrolls to its timeline entry, and clicking an entry highlights the node. The selection is held in the URL (`?step=`).",
         "**Sub-workflows:** a `workflow.call` node links to its child run.",
@@ -4091,7 +4108,7 @@
         "Do not render the canvas draft or the latest version for a run.",
         "Do not show unredacted payloads, or add a \"show raw\" control.",
         "Do not read `execution.NodeExecutionLog` or service log files.",
-        "Do not fork `ReadOnlyGraphView`. Extend it with an optional overlay prop."
+        "Do not fork `GraphCanvas` or `NodeShape`. Extend them with optional `readOnly` and overlay props, so Studio editing is unchanged (its existing tests must pass untouched)."
       ]
     },
     {
