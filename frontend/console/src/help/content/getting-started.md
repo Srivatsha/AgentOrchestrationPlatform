@@ -1,12 +1,12 @@
 # Getting started
 
-This guide explains the Console: where each area is, what you can do there, and what its statuses and messages mean. It describes what the Console does today. Anything not described here is not available yet.
+This guide explains Swyft, the agent orchestration console: where each area is, what you can do there, and what its statuses and messages mean. It describes what the Console does today. Anything not described here is not available yet.
 
 ## Sign in
 
 Today the Console uses a development sign-in. You pick a **User** by name and email, then one of that user's **Tenants** by name, and the Console asks the platform's development token service for a session. No ids are shown or typed. There is no password check, so this sign-in is for development environments only. A production sign-in through your organisation's identity provider is planned, but it is not built yet.
 
-1. Open the Console. If you are not signed in you land on the **Sign in** page.
+1. Open Swyft. If you are not signed in you land on the **Sign in** page, which opens with the Swyft logo and name.
 2. Choose a user from the **User** list. It shows each person's display name and email.
 3. Choose a tenant from the **Tenant** list. It offers only the tenants that user belongs to, and is chosen for you when there is just one.
 4. Select **Sign in**. You land on the Dashboard.
@@ -57,7 +57,7 @@ The left navigation has five groups.
 
 Each page has a small **?** beside its title. It opens the part of this guide that explains that page. **Help** in the user menu and the footer **Docs** link open this guide too.
 
-The header also shows the environment name (for example Dev) and the tenant menu, both at the top right. The footer shows the Console's version and build.
+The header is a red band with a gold line beneath it, the same in light and dark. It shows the Swyft logo and name on the left (select it to go to the Dashboard). The header also shows the environment name (for example Dev) and the tenant menu, both at the top right. The footer shows the Console's version and build.
 
 ## Using this guide
 

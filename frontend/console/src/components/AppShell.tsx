@@ -57,7 +57,7 @@ function NavItem({ to, label, icon, collapsed }: { to: string; label: string; ic
       className={({ isActive }) =>
         `group flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
           isActive
-            ? 'bg-accent-tint text-accent'
+            ? 'bg-accent-wash text-accent-text'
             : 'text-ink-soft hover:bg-surface-2 hover:text-ink'
         }`
       }

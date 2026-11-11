@@ -4,6 +4,8 @@
  * (a link to the Dashboard), the environment badge, the tenant menu and the user menu (which holds Help, Theme and Sign out). `AppHeaderView` is purely presentational (props
  * in, markup out) so the style guide and tests can render it without a session; `AppHeader` is the
  * container that feeds it the tenant, user and environment from the auth context and build config.
+ * Updated 2026-11-11 (build-console-brand): the bar is the red Swyft band with a 3px gold rule; the brand is the chip mark, a divider and the name (plus the tagline on wide screens); all on header tokens, identical in light and dark.
+ * Updated 2026-11-11 (build-console-brand): the bar is the red Swyft band with a 3px gold rule; the brand is the chip mark, a divider and the name (plus the tagline on wide screens); all on header tokens, identical in light and dark.
  * Updated 2026-11-11 (build-tenant-switcher): the project selector left the header (pages render it), and the tenant menu sits on the right after the environment badge. The tenant badge is a menu of the caller's memberships (`TenantMenu`); the
  * container switches only through the `useAuth().switchTenant` seam, then clears per-tenant client state and returns to the Dashboard.
  * Updated 2026-11-08 (build-user-docs): Help is always a link (the in-app guide, or the VITE_DOCS_URL override).
@@ -16,6 +18,7 @@ import { useTenantId } from '../../auth/TenantContext';
 import { getTenantMemberships } from '../../api/sessionClient';
 import type { TenantMembership } from '../../api/types';
 import { useSelectedProject } from '../../projects/ProjectContext';
+import { BrandLockup } from './BrandLockup';
 import { readAppInfo, type AppInfo } from './appInfo';
 import { TenantMenu } from './TenantMenu';
 import { UserMenu } from './UserMenu';
@@ -52,21 +55,15 @@ export interface AppHeaderViewProps {
  */
 export function AppHeaderView({ info, tenant, tenantId, user, userId, onSignOut, permissionsFailed, memberships = [], onSwitchTenant = () => {}, switchingTenant, switchError }: AppHeaderViewProps) {
   return (
-    <header className="flex print:hidden h-header flex-none items-center gap-3 border-b border-line bg-surface px-4">
-      <Link to="/dashboard" className="flex items-center gap-2 rounded-md pr-1" aria-label={`${info.productName} home`}>
-        <span
-          className="flex h-7 w-7 flex-none items-center justify-center rounded-md bg-accent font-display text-sm font-bold text-accent-ink"
-          aria-hidden="true"
-        >
-          A
-        </span>
-        <span className="hidden truncate font-display text-sm font-semibold text-ink sm:inline">{info.productName}</span>
+    <header className="flex print:hidden h-header flex-none items-center gap-3 border-b-[3px] border-header-rule bg-header-bg px-4 text-header-ink">
+      <Link to="/dashboard" className="header-control flex items-center px-1.5 py-1" aria-label={`${info.productName} home`}>
+        <BrandLockup info={info} />
       </Link>
 
       <div className="ml-auto flex items-center gap-3">
         <span
           className={`rounded-sm px-2 py-0.5 text-xs font-semibold uppercase tracking-wide ${
-            info.isProduction ? 'bg-warning-tint text-warning' : 'bg-accent-tint text-accent'
+            info.isProduction ? 'bg-header-badge-prod-bg text-header-badge-prod-ink' : 'bg-header-badge-bg text-header-badge-ink'
           }`}
           title="Environment"
         >
@@ -76,12 +73,12 @@ export function AppHeaderView({ info, tenant, tenantId, user, userId, onSignOut,
           <TenantMenu label={tenant} tenantId={tenantId} memberships={memberships} onSwitch={onSwitchTenant} switching={switchingTenant} />
         )}
         {switchError && (
-          <span className="text-xs text-danger" role="alert">
+          <span className="rounded-sm bg-header-badge-prod-bg px-1.5 py-0.5 text-xs text-header-badge-prod-ink" role="alert">
             {switchError}
           </span>
         )}
         {permissionsFailed && (
-          <span className="hidden text-xs text-danger md:inline" role="alert" title="GET /api/v1/session/me failed, so actions are hidden. Reload or sign in again.">
+          <span className="hidden rounded-sm bg-header-badge-prod-bg px-1.5 py-0.5 text-xs text-header-badge-prod-ink md:inline" role="alert" title="GET /api/v1/session/me failed, so actions are hidden. Reload or sign in again.">
             Permissions unavailable
           </span>
         )}

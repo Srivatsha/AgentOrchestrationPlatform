@@ -30,7 +30,7 @@ describe('AppFooter', () => {
       </MemoryRouter>,
     );
     const footer = screen.getByRole('contentinfo');
-    expect(footer).toHaveTextContent('Agent Orchestration');
+    expect(footer).toHaveTextContent('Swyft');
     expect(footer).toHaveTextContent('v2.0.1');
     expect(footer).toHaveTextContent('(b42)');
     expect(footer).toHaveTextContent('Dev');

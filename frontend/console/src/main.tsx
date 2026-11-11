@@ -5,9 +5,18 @@
  * `VITE_USE_MOCKS`, off by default, never started in a real/production build -- before rendering
  * the app, so the two mocked routes (`GET /api/v1/runs`, `GET /api/v1/approvals`) are intercepted
  * from the very first request rather than racing the app's own initial fetches.
+ * Updated 2026-11-11 (build-console-brand): imports the bundled Public Sans and IBM Plex Mono font files.
  */
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+// Bundled fonts (no outside font service at run time): Public Sans for UI and headings, IBM Plex Mono for code.
+// Latin subsets only; the --font-* tokens in tokens.css fall back to system stacks for other scripts.
+import '@fontsource/public-sans/latin-400.css';
+import '@fontsource/public-sans/latin-500.css';
+import '@fontsource/public-sans/latin-600.css';
+import '@fontsource/public-sans/latin-700.css';
+import '@fontsource/ibm-plex-mono/latin-400.css';
+import '@fontsource/ibm-plex-mono/latin-500.css';
 import './index.css';
 import App from './App.tsx';
 import { initTheme } from './theme/themePreference';

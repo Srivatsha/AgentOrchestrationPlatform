@@ -2,6 +2,9 @@
   File: index.css
   (Button, toolbar and tab classes reworked in build-console-design-system: one shared look,
   edited here and in tokens.css only.)
+  Updated 2026-11-11 (build-console-brand): the danger button is an outline so it cannot be mistaken
+  for the red primary button; tabs use the accent-text colour; .header-control gives controls on the
+  red header band a hover fill and a white focus ring.
   App entry stylesheet. Imports the one shared token source (frontend/design-tokens/tokens.css)
   before Tailwind's own layers, per that file's README ("Import tokens.css once at the app's
   entry point, before any component styles"), then the three Tailwind layers. No literal color/
@@ -87,7 +90,7 @@
   }
 
   .btn-danger {
-    @apply bg-danger text-danger-ink hover:bg-danger-hover;
+    @apply border border-danger bg-surface text-danger hover:bg-danger-tint;
   }
 
   .btn-danger-text {
@@ -132,7 +135,25 @@
   }
 
   .tab {
-    @apply -mb-px inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 py-2 text-sm font-medium text-ink-soft transition-colors hover:text-ink aria-selected:border-accent aria-selected:text-accent;
+    @apply -mb-px inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 py-2 text-sm font-medium text-ink-soft transition-colors hover:text-ink aria-selected:border-accent aria-selected:text-accent-text;
+  }
+
+  /*
+    Controls on the red header band (brand link, tenant and user menu buttons): header ink, a darker
+    red on hover and when pressed, and a white focus ring offset by the band colour so it stays visible
+    on red (the global ring is accent-coloured and offset by the page background).
+  */
+  .header-control {
+    @apply rounded-md text-header-ink transition-colors hover:bg-header-hover active:bg-header-active focus-visible:ring-header-focus focus-visible:ring-offset-header-bg;
+  }
+
+  /*
+    Controls on the red header band (brand link, tenant and user menu buttons): header ink, a darker
+    red on hover and when pressed, and a white focus ring offset by the band colour so it stays visible
+    on red (the global ring is accent-coloured and offset by the page background).
+  */
+  .header-control {
+    @apply rounded-md text-header-ink transition-colors hover:bg-header-hover active:bg-header-active focus-visible:ring-header-focus focus-visible:ring-offset-header-bg;
   }
 
   .field-label {
