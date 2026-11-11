@@ -6,7 +6,7 @@ The Dashboard is the first page after sign-in. It shows live totals for runs, ap
 
 - Choose **24 hours**, **7 days**, **30 days** or **90 days** to set the window. The default is 7 days.
 - Select **Refresh** to reload the numbers.
-- When a project is selected with the header's project picker (shown on the Projects and Workflow Studio pages), only the run cards follow it. Every other card covers all projects and is labelled **All projects**. The run cards are labelled **Selected project**.
+- When a project is selected with the project picker (shown on the Projects page and in the Workflow Studio toolbar), only the run cards follow it. Every other card covers all projects and is labelled **All projects**. The run cards are labelled **Selected project**.
 
 ## What each card counts
 

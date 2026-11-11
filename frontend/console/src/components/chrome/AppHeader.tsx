@@ -1,22 +1,20 @@
 /**
  * File: AppHeader.tsx
  * The application header bar across the top of every authenticated page: product mark and name
- * (a link to the Dashboard), the current tenant, an optional slot for the project selector, the
- * environment badge, a Help link and the user menu. `AppHeaderView` is purely presentational (props
+ * (a link to the Dashboard), the environment badge, the tenant menu, a Help link and the user menu. `AppHeaderView` is purely presentational (props
  * in, markup out) so the style guide and tests can render it without a session; `AppHeader` is the
  * container that feeds it the tenant, user and environment from the auth context and build config.
- * Updated 2026-11-11 (build-tenant-switcher): the tenant badge is a menu of the caller's memberships (`TenantMenu`); the
+ * Updated 2026-11-11 (build-tenant-switcher): the project selector left the header (pages render it), and the tenant menu sits on the right after the environment badge. The tenant badge is a menu of the caller's memberships (`TenantMenu`); the
  * container switches only through the `useAuth().switchTenant` seam, then clears per-tenant client state and returns to the Dashboard.
  * Updated 2026-11-08 (build-user-docs): Help is always a link (the in-app guide, or the VITE_DOCS_URL override).
  */
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
 import { useTenantId } from '../../auth/TenantContext';
 import { getTenantMemberships } from '../../api/sessionClient';
 import type { TenantMembership } from '../../api/types';
 import { useSelectedProject } from '../../projects/ProjectContext';
-import { ProjectDropdown } from '../ProjectDropdown';
 import { readAppInfo, type AppInfo } from './appInfo';
 import { DocsLink } from './DocsLink';
 import { TenantMenu } from './TenantMenu';
@@ -46,15 +44,13 @@ export interface AppHeaderViewProps {
   switchingTenant?: boolean;
   /** A short message when the last switch failed, or null. */
   switchError?: string | null;
-  /** Optional slot between tenant and environment, used for the project selector. */
-  projectSlot?: ReactNode;
 }
 
 /**
  * Renders the header from props alone.
  * @param props See {@link AppHeaderViewProps}.
  */
-export function AppHeaderView({ info, tenant, tenantId, user, userId, onSignOut, permissionsFailed, projectSlot, memberships = [], onSwitchTenant = () => {}, switchingTenant, switchError }: AppHeaderViewProps) {
+export function AppHeaderView({ info, tenant, tenantId, user, userId, onSignOut, permissionsFailed, memberships = [], onSwitchTenant = () => {}, switchingTenant, switchError }: AppHeaderViewProps) {
   return (
     <header className="flex print:hidden h-header flex-none items-center gap-3 border-b border-line bg-surface px-4">
       <Link to="/dashboard" className="flex items-center gap-2 rounded-md pr-1" aria-label={`${info.productName} home`}>
@@ -67,17 +63,7 @@ export function AppHeaderView({ info, tenant, tenantId, user, userId, onSignOut,
         <span className="hidden truncate font-display text-sm font-semibold text-ink sm:inline">{info.productName}</span>
       </Link>
 
-      {tenant && (
-        <TenantMenu label={tenant} tenantId={tenantId} memberships={memberships} onSwitch={onSwitchTenant} switching={switchingTenant} />
-      )}
-      {switchError && (
-        <span className="text-xs text-danger" role="alert">
-          {switchError}
-        </span>
-      )}
-
       <div className="ml-auto flex items-center gap-3">
-        {projectSlot}
         <span
           className={`rounded-sm px-2 py-0.5 text-xs font-semibold uppercase tracking-wide ${
             info.isProduction ? 'bg-warning-tint text-warning' : 'bg-accent-tint text-accent'
@@ -86,6 +72,14 @@ export function AppHeaderView({ info, tenant, tenantId, user, userId, onSignOut,
         >
           {info.environment}
         </span>
+        {tenant && (
+          <TenantMenu label={tenant} tenantId={tenantId} memberships={memberships} onSwitch={onSwitchTenant} switching={switchingTenant} />
+        )}
+        {switchError && (
+          <span className="text-xs text-danger" role="alert">
+            {switchError}
+          </span>
+        )}
         <DocsLink info={info} className="btn-ghost btn-sm">
           Help
         </DocsLink>
@@ -174,7 +168,6 @@ export function AppHeader() {
       onSwitchTenant={(id) => void handleSwitch(id)}
       switchingTenant={switching}
       switchError={switchError}
-      projectSlot={<ProjectDropdown />}
     />
   );
 }

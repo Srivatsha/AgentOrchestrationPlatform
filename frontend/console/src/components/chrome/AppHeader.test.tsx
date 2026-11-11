@@ -28,6 +28,21 @@ function renderHeader(overrides: Partial<AppHeaderViewProps> = {}) {
 }
 
 describe('AppHeader', () => {
+  it('puts the tenant on the right after the environment badge and before Help and the user menu, not beside the brand', () => {
+    renderHeader();
+    const brand = screen.getByRole('link', { name: 'Agent Orchestration home' });
+    const env = screen.getByTitle('Environment');
+    const tenant = screen.getByText('Acme Corp');
+    const help = screen.getByRole('link', { name: 'Help' });
+    const userMenu = screen.getByRole('button', { name: /jane operator/i });
+    const follows = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(brand, env)).toBe(true);
+    expect(follows(env, tenant)).toBe(true);
+    expect(follows(tenant, help)).toBe(true);
+    expect(follows(help, userMenu)).toBe(true);
+    expect(tenant.closest('div.ml-auto')).toBe(env.closest('div.ml-auto'));
+  });
+
   it('shows the brand linked to the dashboard, the tenant, the environment and a Help link', () => {
     renderHeader();
     expect(screen.getByRole('link', { name: 'Agent Orchestration home' })).toHaveAttribute('href', '/dashboard');
@@ -65,7 +80,7 @@ describe('AppHeader', () => {
 
     await user.click(button);
     expect(screen.getByRole('menu', { name: 'User menu' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Sign out' })).toHaveFocus();
+    expect(screen.getByRole('menuitemradio', { name: 'System' })).toHaveFocus();
 
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();

@@ -25,6 +25,7 @@
  *
  * The active tab is held in the URL (`?tab=`), so Back from a run opened in the Runs tab returns there.
  *
+ * Updated 2026-11-11 (build-tenant-switcher): the project selector (ProjectDropdown) now sits in this page's header actions, not the application header.
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar, EmptyState and the shared Tabs (still `?tab=`, same URL rules); the archive confirm uses the danger tone.
  *
  * Updated 2026-11-08 (build-console-permission-gating): New project, Edit and Archive project each show only when the permission matrix allows `project.create` / `project.edit` / `project.archive`; with none allowed, a read-only note shows.
@@ -36,6 +37,7 @@ import { useProjects } from '../hooks/useProjects';
 import { useProjectMetrics } from '../hooks/useProjectMetrics';
 import { useClients } from '../clients/ClientProvider';
 import { useSelectedProject } from '../projects/ProjectContext';
+import { ProjectDropdown } from '../components/ProjectDropdown';
 import { Button, EmptyState, PageHeader, ReadOnlyNote, Tabs, Toolbar } from '../components/ui';
 import { Dialog } from '../components/Dialog';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -219,14 +221,17 @@ export function ProjectsPage() {
         subtitle="Group workflows, queues, and assets under a project."
         className="mb-0"
         actions={
-          canCreate ? (
-            <Toolbar label="Project actions">
-              <Button variant="primary" onClick={() => setShowCreate(true)}>
-                <IconPlus size={16} />
-                New project
-              </Button>
-            </Toolbar>
-          ) : undefined
+          <>
+            <ProjectDropdown />
+            {canCreate && (
+              <Toolbar label="Project actions">
+                <Button variant="primary" onClick={() => setShowCreate(true)}>
+                  <IconPlus size={16} />
+                  New project
+                </Button>
+              </Toolbar>
+            )}
+          </>
         }
       />
 
