@@ -207,8 +207,11 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
     {
         var tenant = await PersonaTenant.CreateAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
+        // A Draft tool version for its own ETag, and a separate Published one for the agent to pin
+        // (an agent draft may only pin Published tool versions).
         var toolVersion = await CreateToolVersionAsync(admin, write: false, scope: null, publish: false);
-        var (_, agentVersion) = await CreateAgentDraftAsync(admin, toolVersion);
+        var pinnedTool = await CreateToolVersionAsync(admin, write: false, scope: null, publish: true);
+        var (_, agentVersion) = await CreateAgentDraftAsync(admin, pinnedTool);
 
         foreach (var (kind, id) in new[] { ("agents", agentVersion), ("tools", toolVersion) })
         {

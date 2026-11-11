@@ -11,6 +11,8 @@
 // (409) and nothing is written.
 // A Published version is also protected by SQL triggers (0033_Agents_SchemaAndTables.sql), so nothing
 // that bypasses this class can change one.
+// An agent draft may only pin Published tool versions (owner decision 2026-11-11), so what an agent's
+// reviewer sees cannot change underneath them; SQL still refuses publishing an agent with a Draft pin.
 
 using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.AgentCatalog.Application.Models;
@@ -91,7 +93,9 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
     /// <remarks>
     /// Steps:
     /// 1. Lock the agent row (UPDLOCK, HOLDLOCK), filtered by tenant: none means not found; archived is a conflict.
-    /// 2. Require every pinned tool version to exist in the tenant and to be tenant-wide or in the agent's own project.
+    /// 2. Require every pinned tool version to exist in the tenant, to be tenant-wide or in the agent's own project,
+    ///    and to be Published (owner decision 2026-11-11): a Draft tool's content could change after the agent's
+    ///    reviewer has seen it, so an agent may only pin immutable tool versions.
     /// 3. If a Draft exists, update it in place and set AuthoredBy to the caller (the LAST saver is the author);
     ///    otherwise insert the next version number as a new Draft.
     /// 4. Replace the draft's tool links.
@@ -127,6 +131,11 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
             if (tools.Any(t => t.ProjectId is not null && t.ProjectId != agentProjectId))
             {
                 throw new AgentCatalogValidationException("A tool scoped to another project cannot be used by this agent.");
+            }
+
+            if (tools.Any(t => t.Status != DefinitionStatus.Published))
+            {
+                throw new AgentCatalogValidationException("An agent can only use published tool versions. Publish the tool first.");
             }
 
             Guid? draftId;
