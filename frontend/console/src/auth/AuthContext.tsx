@@ -10,7 +10,7 @@
  * clearly-labelled stand-in for a real login screen, not a production auth flow.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { issueDevToken } from '../api/devAuthClient';
+import { issueDevToken, switchDevTenant } from '../api/devAuthClient';
 import { getSessionProfile } from '../api/sessionClient';
 import { decodeJwtPayload } from './jwt';
 import { clearToken, setToken } from './tokenStore';
@@ -41,6 +41,13 @@ export interface AuthContextValue {
   names: SessionNames;
   signIn(request: DevTokenRequest): Promise<void>;
   signOut(): void;
+  /**
+   * THE seam for acting in another tenant the caller belongs to. The header calls only this; today it is
+   * backed by the dev issuer's switch endpoint, and `build-console-sign-in` replaces the body with the
+   * OIDC acting-tenant mechanism. Resolves once the new session is installed; rejects (session unchanged)
+   * when the server refuses, e.g. a tenant the caller is not a member of.
+   */
+  switchTenant(tenantId: string): Promise<void>;
 }
 
 /** Exported (only) so `src/auth/testHarness.tsx` can supply a pre-built session without going
@@ -95,12 +102,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  /**
+   * Switches the acting tenant through the dev issuer.
+   * @param tenantId The tenant to act in (membership is enforced by the server, never trusted here).
+   * @remarks
+   * Steps:
+   * 1. POST the target tenant with the current bearer token; a refusal throws and leaves the session untouched.
+   * 2. Replace the in-memory token with the fresh one (still memory only, never storage).
+   * 3. Decode its claims and install the new session, which re-runs the permission and name lookup.
+   */
+  const switchTenant = useCallback(async (tenantId: string) => {
+    const response = await switchDevTenant({ tenantId });
+    setToken(response.accessToken);
+    const claims = decodeJwtPayload(response.accessToken);
+    setSession({
+      userId: claims.sub,
+      tenantId: claims.tenant_id,
+      expiresAtUtc: new Date(response.expiresAtUtc),
+    });
+  }, []);
+
   const signOut = useCallback(() => {
     clearToken();
     setSession(null);
   }, []);
 
-  const value = useMemo(() => ({ session, permissions, names, signIn, signOut }), [session, permissions, names, signIn, signOut]);
+  const value = useMemo(
+    () => ({ session, permissions, names, signIn, signOut, switchTenant }),
+    [session, permissions, names, signIn, signOut, switchTenant],
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

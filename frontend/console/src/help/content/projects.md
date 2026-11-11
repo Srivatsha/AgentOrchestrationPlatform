@@ -4,7 +4,7 @@ A **project** groups related workflows, assets, queues and runs, so a team can s
 
 ## The Projects page
 
-Pick a project with the project picker in the header. The page then shows the selected project: its name and description, a row of totals, and four tabs. The tab is held in the page address (`?tab=`).
+Pick a project with the project picker at the top right of the page. The page then shows the selected project: its name and description, a row of totals, and four tabs. The tab is held in the page address (`?tab=`).
 
 ### Totals
 

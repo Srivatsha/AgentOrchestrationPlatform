@@ -4,13 +4,16 @@ This guide explains the Console: where each area is, what you can do there, and 
 
 ## Sign in
 
-Today the Console uses a development sign-in. You enter a **User ID** and a **Tenant ID** and the Console asks the platform's development token service for a session. There is no password check, so this sign-in is for development environments only. A production sign-in through your organisation's identity provider is planned, but it is not built yet.
+Today the Console uses a development sign-in. You pick a **User** by name and email, then one of that user's **Tenants** by name, and the Console asks the platform's development token service for a session. No ids are shown or typed. There is no password check, so this sign-in is for development environments only. A production sign-in through your organisation's identity provider is planned, but it is not built yet.
 
 1. Open the Console. If you are not signed in you land on the **Sign in** page.
-2. Enter the user ID and tenant ID your administrator gave you.
-3. Select **Sign in**. You land on the Dashboard.
+2. Choose a user from the **User** list. It shows each person's display name and email.
+3. Choose a tenant from the **Tenant** list. It offers only the tenants that user belongs to, and is chosen for you when there is just one.
+4. Select **Sign in**. You land on the Dashboard.
 
-Use **Sign out** in the user menu at the top right to end the session. Your session lives in the browser tab's memory, so reloading the page signs you out.
+If the page says the dev sign-in is not available, this environment has turned the development token service off.
+
+Use **Sign out** in the user menu at the top right to end the session. The same menu has a **Theme** choice: **System** (follow your device's light or dark setting), **Light** or **Dark**. Your choice is remembered in this browser, and it applies as the page loads. Your session lives in the browser tab's memory, so reloading the page signs you out.
 
 ## Personas and what each can do
 
@@ -28,11 +31,15 @@ If a whole page has nothing you are allowed to do, it says so with a short read-
 
 ## Tenants and projects
 
-A **tenant** is your organisation's private space on the platform. You only ever see your own tenant's data, and its name is shown in the header.
+A **tenant** is your organisation's private space on the platform. You only ever see the data of the tenant you are acting in, and its name is shown in the header.
+
+### Switching tenant
+
+If you belong to more than one tenant, the tenant name at the top right of the header, next to the environment name, is a menu. It lists only the tenants you belong to, with your personas in each, and marks the current one. Choose another tenant to act in it. The Console then forgets the selected project and anything loaded for the previous tenant, and takes you to the Dashboard. What you can see and do follows your personas in the tenant you chose, so a link or button you had in one tenant may be missing in another. Your session stays signed in; only a page reload signs you out. If you belong to just one tenant, the header shows its name and no menu.
 
 A **project** groups related workflows, assets, queues and runs.
 
-- The **project picker** in the header appears on the Projects and Workflow Studio pages. The project you pick there is remembered in your browser, and the Dashboard's run cards follow it.
+- The **project picker** appears on the Projects page (in the page's top right actions) and in the Workflow Studio toolbar. It is not in the header. The project you pick there is remembered in your browser, and the Dashboard's run cards follow it.
 - Pages such as Runs and Environments have their own **Project** filter with an explicit **All projects** choice. That choice is held in the page address, so you can share the link.
 - **All projects** shows everything in your tenant.
 
@@ -50,7 +57,7 @@ The left navigation has five groups.
 
 Each page has a small **?** beside its title. It opens the part of this guide that explains that page. The header **Help** link and the footer **Docs** link open this guide too.
 
-The header also shows the environment name (for example Dev). The footer shows the Console's version and build.
+The header also shows the environment name (for example Dev) and the tenant menu, both at the top right. The footer shows the Console's version and build.
 
 ## Using this guide
 

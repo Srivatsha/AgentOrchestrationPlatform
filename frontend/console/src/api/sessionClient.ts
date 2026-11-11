@@ -7,6 +7,7 @@
  * `devAuthClient.ts`.
  */
 import { apiFetch } from './httpClient';
+import type { TenantMembership } from './types';
 
 /** Response body for `GET /api/v1/session/me`, matching `SessionProfileHttpResponse` exactly. */
 export interface SessionProfileResponse {
@@ -29,4 +30,13 @@ export async function getSessionProfile(): Promise<SessionProfileResponse> {
     userDisplayName: body.userDisplayName ?? null,
     permissionCodes: Array.isArray(body.permissionCodes) ? body.permissionCodes : [],
   };
+}
+
+/**
+ * Lists the tenants the signed-in caller belongs to, with their personas in each.
+ * @returns The memberships ordered by tenant name (the current one flagged `isCurrent`); an absent list yields an empty array.
+ */
+export async function getTenantMemberships(): Promise<TenantMembership[]> {
+  const body = await apiFetch<{ tenants?: TenantMembership[] }>('/api/v1/session/tenants');
+  return Array.isArray(body.tenants) ? body.tenants : [];
 }
