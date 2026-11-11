@@ -29,7 +29,7 @@
 import { useState } from 'react';
 import { useAssets } from '../hooks/useAssets';
 import { useClients } from '../clients/ClientProvider';
-import { Button, EmptyState, PageHeader, ReadOnlyNote, Toolbar } from '../components/ui';
+import { Button, EmptyState, JsonInline, PageHeader, ReadOnlyNote, Toolbar } from '../components/ui';
 import { Dialog } from '../components/Dialog';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { IconAssets, IconEdit, IconLock, IconPlus, IconTrash } from '../components/icons';
@@ -232,7 +232,7 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
                     {a.assetTypeName === 'Credential' ? (
                       <span className="italic text-ink-muted">{a.credentialTargetType}/{a.credentialScopeName} (never shown)</span>
                     ) : (
-                      a.valuePreview ?? '—'
+                      a.valuePreview === null || a.valuePreview === undefined ? '—' : a.assetTypeName === 'Json' ? <JsonInline text={a.valuePreview} /> : a.valuePreview
                     )}
                   </td>
                   <td className="text-ink-soft">{new Date(a.updatedAt).toLocaleString()}</td>

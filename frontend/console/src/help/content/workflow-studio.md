@@ -19,7 +19,7 @@ The open workflow is held in the page address, so refreshing keeps you on it.
 - Select a connection to set when it is followed.
 - **Undo** and **Redo** step through your edits. **Layout** tidies the graph. **Zoom** controls are on the canvas.
 - Set one step as the **start** step.
-- Comments, activity, templates and **View config** are under **More**.
+- Comments, activity, templates and **View config** are under **More**. **View config** shows the workflow's JSON with colour, line numbers and collapsible objects and lists.
 
 ## Validate
 

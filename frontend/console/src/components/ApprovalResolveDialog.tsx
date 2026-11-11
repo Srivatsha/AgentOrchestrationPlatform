@@ -7,10 +7,12 @@
  * Submit controls lock for the rest of the task's resolution once a decision was sent, which together
  * with the per-tab idempotency key stops a double-click firing a second resolve.
  *
+ * Updated (build-code-viewer): run input and preceding output are shown in the shared JsonView (whitespace-only formatting, invalid text shown as received).
  * Updated 2026-11-08 (build-console-design-system review): Submit is btn-danger when Reject is selected, btn-primary otherwise; Close is btn-ghost.
  */
 import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { JsonView } from './ui/JsonView';
 import { assigneeLabel, formatDueIn, workflowLabel } from './approvalFormat';
 import { useApprovalTaskDetail } from '../hooks/useApprovalTaskDetail';
 import type { ApprovalDecision, ApprovalTask } from '../api/types';
@@ -34,12 +36,7 @@ function ContextBlock({ label, value, testId }: { label: string; value: string |
     <div className="mb-3">
       <h3 className="text-xs font-medium uppercase tracking-wide text-ink-soft mb-1">{label}</h3>
       {value ? (
-        <pre
-          data-testid={testId}
-          className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-sm border border-line bg-surface-2 p-2 font-mono text-xs text-ink"
-        >
-          {value}
-        </pre>
+        <JsonView value={value} label={label} testId={testId} lineNumbers={false} maxHeightClass="max-h-40" />
       ) : (
         <p className="text-xs text-ink-muted" data-testid={testId}>
           Not available.

@@ -20,6 +20,10 @@ The release page has four tabs. The tab is held in the page address (`?tab=`), s
 
 Shows, per environment, the graph and the JSON that is live. It is read-only.
 
+- **Structure** shows each step as a card. A coloured badge names the step type (for example `toolkit.http` or `approval.human`), the start step is marked **Start** and an end step **End**. Settings are coloured by kind: names, text, numbers, true or false, and empty values. A web address is a link that opens in a new tab. Expressions such as `{{nodes.fetch.output.body}}`, code and JSON settings appear in a boxed, coloured viewer. Connections are listed as `from → to (condition)`.
+- **JSON** shows the whole definition with colour and line numbers. Select the arrow beside a line to collapse an object or list, or use **Collapse all** and **Expand all**. **Wrap** wraps long lines and **Copy** copies the whole text. A very long definition shows its first lines with a **Show more** button.
+- The viewer shows exactly what the server returned. Only spacing is added to make JSON readable, and sensitive values stay as `[REDACTED]`. Colours follow your light or dark theme.
+
 ### Versions
 
 The history of saved versions, with who saved each one and when.
