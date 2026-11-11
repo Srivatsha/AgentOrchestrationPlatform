@@ -80,6 +80,18 @@
   --color-danger-hover: #9C1F18;
   --color-focus-ring: var(--color-accent);
 
+  /* Syntax tokens (build-code-viewer): the colours CodeBlock and JsonView paint code and data with.
+     Each is tuned to at least 4.5:1 (AA) on bg, surface and surface-2 in its theme; measure with
+     `node frontend/console/scripts/syntax-contrast.mjs`. Decorative use elsewhere is not intended. */
+  --color-syn-key: #0550AE;
+  --color-syn-string: #0B6B3A;
+  --color-syn-number: #8A4600;
+  --color-syn-boolean: #6B3FB8;
+  --color-syn-null: #B3261E;
+  --color-syn-punct: #4F5F72;
+  --color-syn-keyword: #9B1F8F;
+  --color-syn-comment: #5C6B7A;
+
   /* Elevation scale: cards use sm, menus and popovers md, dialogs lg. */
   --shadow-sm: 0 1px 2px 0 rgb(22 32 43 / 0.06);
   --shadow-md: 0 4px 12px -2px rgb(22 32 43 / 0.12);
@@ -138,6 +150,14 @@
     --color-accent-hover: #8CC4EA;
     --color-danger-ink: #2A0F0D;
     --color-danger-hover: #EB908A;
+    --color-syn-key: #7CC0F0;
+    --color-syn-string: #7FD6A0;
+    --color-syn-number: #E8A76A;
+    --color-syn-boolean: #C3A1F5;
+    --color-syn-null: #F08A84;
+    --color-syn-punct: #9AA7B4;
+    --color-syn-keyword: #E58FDD;
+    --color-syn-comment: #8A98A6;
 
     --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.4);
     --shadow-md: 0 4px 12px -2px rgb(0 0 0 / 0.5);
@@ -172,6 +192,14 @@
   --color-accent-hover: #8CC4EA;
   --color-danger-ink: #2A0F0D;
   --color-danger-hover: #EB908A;
+  --color-syn-key: #7CC0F0;
+  --color-syn-string: #7FD6A0;
+  --color-syn-number: #E8A76A;
+  --color-syn-boolean: #C3A1F5;
+  --color-syn-null: #F08A84;
+  --color-syn-punct: #9AA7B4;
+  --color-syn-keyword: #E58FDD;
+  --color-syn-comment: #8A98A6;
 
   --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.4);
   --shadow-md: 0 4px 12px -2px rgb(0 0 0 / 0.5);
