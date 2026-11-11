@@ -3,6 +3,7 @@
  * Added 2026-11-08 (build-queue-operations). Component tests for the Queues page with `IQueueClient`
  * faked: loading, empty, error and 403 states for the queue list, and the abandoned count beside the
  * other per-status counts.
+ * Updated 2026-11-11 (build-user-docs): the page's "?" link points at its guide page.
  */
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -45,6 +46,11 @@ function renderPage(listQueues: IQueueClient['listQueues'], codes: readonly stri
 }
 
 describe('QueuesPage', () => {
+  it('has a "?" help link to the queues guide page', () => {
+    renderPage(async () => []);
+    expect(screen.getByRole('link', { name: 'Help for this page' })).toHaveAttribute('href', '/help/queues');
+  });
+
   it('shows loading then the empty state', async () => {
     renderPage(async () => []);
     expect(screen.getByText('Loading queues…')).toBeInTheDocument();

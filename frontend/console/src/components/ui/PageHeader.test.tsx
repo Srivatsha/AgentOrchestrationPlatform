@@ -2,6 +2,7 @@
  * File: PageHeader.test.tsx
  * Proves the shared PageHeader: one h1 title, optional subtitle and actions, and breadcrumbs that
  * link every crumb except the last, which is marked as the current page.
+ * Updated 2026-11-11 (build-user-docs): the optional `help` "?" link points into the guide, and is absent without it.
  */
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
@@ -31,5 +32,23 @@ describe('PageHeader', () => {
     expect(screen.getByRole('link', { name: 'Execution' })).toHaveAttribute('href', '/runs');
     expect(screen.queryByRole('link', { name: 'Run 7' })).not.toBeInTheDocument();
     expect(nav.querySelector('[aria-current="page"]')).toHaveTextContent('Run 7');
+  });
+
+  it('links a "Help for this page" "?" to the guide section when `help` is given', () => {
+    render(
+      <MemoryRouter>
+        <PageHeader title="Runs" help="runs#cancel" />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: 'Help for this page' })).toHaveAttribute('href', '/help/runs#cancel');
+  });
+
+  it('renders no help link without the `help` prop', () => {
+    render(
+      <MemoryRouter>
+        <PageHeader title="Runs" />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole('link', { name: 'Help for this page' })).not.toBeInTheDocument();
   });
 });
