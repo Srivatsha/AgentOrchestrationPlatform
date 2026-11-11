@@ -5,7 +5,50 @@
  * Test-only; lives beside `fakeClients.ts`.
  */
 import type { RunSummary } from '../api/types';
-import type { RunTimelineDto } from '../studio/domain/runs/runView';
+import type { RunNodeStepDto, RunTimelineDto } from '../studio/domain/runs/runView';
+import type { WorkflowGraph } from '../studio/domain/types';
+
+/** An approval workflow graph used by the run visualizer tests: intake, check (a decision), fix (loops back), approve (a person), done. */
+export const VIZ_GRAPH: WorkflowGraph = {
+  startNodeId: 'intake',
+  nodes: [
+    { nodeId: 'intake', nodeType: 'toolkit.http', displayName: 'Intake', properties: {} },
+    { nodeId: 'check', nodeType: 'decision', displayName: 'Check', properties: {} },
+    { nodeId: 'fix', nodeType: 'transform.set', displayName: 'Fix', properties: {} },
+    { nodeId: 'approve', nodeType: 'approval.human', displayName: 'Approve', properties: {} },
+    { nodeId: 'done', nodeType: 'terminal', displayName: 'Done', properties: {} },
+  ],
+  edges: [
+    { edgeId: 'e-intake-check', fromNodeId: 'intake', toNodeId: 'check', conditionType: 'Always' },
+    { edgeId: 'e-check-fix', fromNodeId: 'check', toNodeId: 'fix', conditionType: 'OnFailure' },
+    { edgeId: 'e-fix-check', fromNodeId: 'fix', toNodeId: 'check', conditionType: 'Always' },
+    { edgeId: 'e-check-approve', fromNodeId: 'check', toNodeId: 'approve', conditionType: 'OnSuccess' },
+    { edgeId: 'e-approve-done', fromNodeId: 'approve', toNodeId: 'done', conditionType: 'Always' },
+  ],
+};
+
+/**
+ * Builds one timeline step.
+ * @param nodeId The node.
+ * @param state The step's state.
+ * @param offsetSeconds Seconds after a fixed start, so steps order by start time.
+ * @param over Fields to replace.
+ */
+export function makeStep(nodeId: string, state: RunNodeStepDto['state'], offsetSeconds: number, over: Partial<RunNodeStepDto> = {}): RunNodeStepDto {
+  const base = Date.parse('2026-01-01T00:00:00Z');
+  return {
+    nodeId,
+    nodeType: nodeId === 'approve' ? 'approval.human' : 'toolkit.http',
+    visit: 1,
+    state,
+    startedAt: new Date(base + offsetSeconds * 1000).toISOString(),
+    completedAt: state === 'Succeeded' || state === 'Failed' ? new Date(base + offsetSeconds * 1000 + 800).toISOString() : null,
+    summary: null,
+    errorCategory: null,
+    errorMessage: null,
+    ...over,
+  };
+}
 
 /**
  * Builds a run summary.
