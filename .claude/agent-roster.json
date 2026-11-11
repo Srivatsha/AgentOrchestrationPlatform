@@ -280,7 +280,7 @@
     {
       "id": "build-run-visualizer",
       "tier": "8.5",
-      "status": "In Progress",
+      "status": "Completed",
       "assignedAgent": "Songbird"
     },
     {
@@ -1294,17 +1294,19 @@
       "name": "Songbird",
       "type": "ui-ux-ax-agent",
       "chunk": "build-run-visualizer",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-11T07:50:00.000Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-11T07:50:00.000Z",
+      "completedAt": "2026-11-11T08:30:00.000Z"
     },
     {
       "name": "Architect-Viz",
       "type": "architect",
       "chunk": "build-run-visualizer",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-11T07:42:07.637Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-11T07:42:07.637Z",
+      "completedAt": "2026-11-11T08:30:00.000Z"
     }
   ]
 }
