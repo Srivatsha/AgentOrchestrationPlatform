@@ -68,9 +68,12 @@ If you do not have the permission to view workflows, the graph pane says so and 
 - The result summary the step gave, and the error category and message if it failed.
 - For an approval step: who it is assigned to, the deadline, and, once decided, the decision, who decided and their comment. The input to an approval is what the step before it produced.
 - The run's input on its first step, and its output on its final step.
+- **Input** and **Output** of the step itself, the data this one step received and produced. They are read when you open the step, and refreshed every few seconds only while the step is still running or waiting. They are formatted like the run's own input and output. Sensitive values are shown as `[REDACTED]`. A value longer than 8,000 characters is cut: the panel says it is **shortened** and shows the start as plain text, not formatted JSON. If the platform could not redact a value safely it says **Withheld for safety** instead of showing it, and a step with no input or output says **None**.
+- **Attempts**, one entry per try with its outcome, times and any error, for example "Attempt 2 of 3". Where the maximum number of tries was not recorded it says just "Attempt 2".
+- **Model, tokens and cost**, the language model calls the step made: the model and provider, prompt and completion tokens, and cost in US dollars, with totals. If a step made many calls only the first are listed (it says "showing first 10 of 25") and the totals cover all of them. **No LLM calls** means the step made none. **Not recorded for this run** means the run is from before usage was tied to steps, so nothing can be said either way.
 - For a workflow call, the workflow it called. It runs inside this run and has no run of its own.
 
-Values are redacted and shortened exactly as elsewhere in Runs, and there is no way to show the raw value. The panel does not show service log lines. Where the platform records nothing, it says so: the input and output of an individual step, each retry of a step, and the model, tokens and cost of an agent step are not recorded yet.
+Values are redacted and shortened exactly as elsewhere in Runs, and there is no way to show the raw value. The panel does not show service log lines. Where the platform records nothing, it says so in words rather than leaving a blank. If the step details cannot be loaded, the panel says why: you may lack the permission to view runs, the step may not exist, or the read failed, in which case **Try again** reads it again. The rest of the panel still shows.
 
 ## Cancel
 

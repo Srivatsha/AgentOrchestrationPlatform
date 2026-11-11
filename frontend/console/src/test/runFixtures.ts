@@ -5,6 +5,7 @@
  * Test-only; lives beside `fakeClients.ts`.
  */
 import type { RunSummary } from '../api/types';
+import type { RunStepDetailsDto } from '../api/IRunStepDetailsClient';
 import type { RunNodeStepDto, RunTimelineDto } from '../studio/domain/runs/runView';
 import type { WorkflowGraph } from '../studio/domain/types';
 
@@ -97,6 +98,33 @@ export function makeTimeline(over: Partial<RunTimelineDto> = {}): RunTimelineDto
     historyAvailable: true,
     cancellationRequested: false,
     inputPayloadJson: '{"claim":48213}',
+    ...over,
+  };
+}
+
+/**
+ * Builds a step details response (a finished step that retried nothing and made no LLM calls by default).
+ * @param over Fields to replace.
+ * @returns The details DTO.
+ */
+export function makeStepDetails(over: Partial<RunStepDetailsDto> = {}): RunStepDetailsDto {
+  return {
+    runId: '0f420654-ddab-4ae9-b7af-233099a94048',
+    nodeId: 'check',
+    visit: 1,
+    nodeType: 'toolkit.http',
+    state: 'Succeeded',
+    startedAt: '2026-01-01T00:00:01Z',
+    completedAt: '2026-01-01T00:00:02Z',
+    input: '{"claimId":"c-1"}',
+    inputTruncated: false,
+    inputWithheld: false,
+    output: '{"ok":true}',
+    outputTruncated: false,
+    outputWithheld: false,
+    attempts: [{ attempt: 1, maxAttempts: null, startedAt: '2026-01-01T00:00:01Z', completedAt: '2026-01-01T00:00:02Z', outcome: 'Succeeded', errorCategory: null, errorMessage: null }],
+    usageRecorded: true,
+    usage: null,
     ...over,
   };
 }

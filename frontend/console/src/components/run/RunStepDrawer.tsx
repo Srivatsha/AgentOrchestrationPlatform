@@ -11,8 +11,10 @@
  * - for an approval step: assignee, SLA, and once decided the decision, resolver and comment;
  * - for the first and final steps, the run's input and output; for an approval, what the preceding step produced;
  * - for a workflow call: the called workflow, with the plain fact that it runs inside this run.
- * Where the Gateway records nothing (per-step payloads, attempts, model, tokens and cost) the drawer says so in
- * words rather than leaving a blank, so nobody mistakes a gap for an empty value.
+ * - for any recorded step, read from the step details route when the step is opened (see `StepDetailsSections`):
+ *   its own input and output, each attempt, and LLM usage (model, tokens, cost), with loading, error, 403 and 404 states.
+ * Where nothing was recorded the drawer says so in words rather than leaving a blank, so nobody mistakes a gap
+ * for an empty value.
  */
 import { useEffect, useRef, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
@@ -25,6 +27,7 @@ import { Button, JsonView } from '../ui';
 import { IconX } from '../icons';
 import { RUN_BADGE } from '../../studio/components/Canvas/runBadgeStyle';
 import { formatDueIn } from '../approvalFormat';
+import { StepDetailsSections } from './StepDetailsSections';
 
 /** Props for {@link RunStepDrawer}. */
 export interface RunStepDrawerProps {
@@ -194,10 +197,8 @@ export function RunStepDrawer({ run, timeline, steps, step, nodeId, node, overla
               <dd className="text-ink">{step.completedAt ? when(step.completedAt) : 'Not finished'}</dd>
               <dt className="text-ink-soft">{step.completedAt ? 'Took' : 'Running for'}</dt>
               <dd className="text-ink">{duration !== null ? formatDuration(duration) : '—'}</dd>
-              <dt className="text-ink-soft">Attempts</dt>
-              <dd className="text-ink">
-                {step.visit > 1 ? `Visit ${step.visit} of this step (a loop revisited it).` : 'First visit.'} The Gateway does not record each retry of a step.
-              </dd>
+              <dt className="text-ink-soft">Visit</dt>
+              <dd className="text-ink">{step.visit > 1 ? `Visit ${step.visit} of this step (a loop revisited it).` : 'First visit.'}</dd>
             </dl>
           </Section>
         )}
@@ -287,17 +288,7 @@ export function RunStepDrawer({ run, timeline, steps, step, nodeId, node, overla
           </Section>
         )}
 
-        {step && !isApproval && !isFirstStep && !isFinalStep && (
-          <Section title="Input and output" testId="drawer-payload-note">
-            <p className="text-ink-soft">The Gateway does not record the input and output of an individual step yet, so there is nothing to show here. The run&apos;s own input and output appear on its first and final steps.</p>
-          </Section>
-        )}
-
-        {nodeType && (nodeType.startsWith('harness.') || nodeType.startsWith('agent.')) && (
-          <Section title="Model, tokens and cost" testId="drawer-agent">
-            <p className="text-ink-soft">Not recorded for this step. Model, token counts and cost appear here once the Gateway reports them.</p>
-          </Section>
-        )}
+        {step && <StepDetailsSections key={`${step.nodeId}#${step.visit}`} runId={run.runId} nodeId={step.nodeId} visit={step.visit} />}
 
         {node?.nodeType === 'workflow.call' && (
           <Section title="Called workflow" testId="drawer-call">

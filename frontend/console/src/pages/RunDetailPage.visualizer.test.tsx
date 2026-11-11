@@ -16,7 +16,7 @@ import { AuthContextTestHarness } from '../auth/testHarness';
 import { PERMISSIONS } from '../auth/permissions';
 import { FakeApprovalClient } from '../test/fakeClients';
 import { makeApprovalDetail, makeApprovalTask } from '../test/approvalFixtures';
-import { makeRun, makeStep, makeTimeline, VIZ_GRAPH } from '../test/runFixtures';
+import { makeRun, makeStep, makeStepDetails, makeTimeline, VIZ_GRAPH } from '../test/runFixtures';
 import type { IVersionsClient, VersionDetail } from '../studio/api/versionsClient';
 import type { IWorkflowLayoutClient } from '../studio/api/workflowLayoutClient';
 import type { IApprovalClient } from '../api/IApprovalClient';
@@ -68,6 +68,7 @@ function renderPage({ versions = {}, timeline = makeTimeline(), runOver = {}, in
         clients={{
           workflowRunReadClient: { listRuns: vi.fn(), getRunDetail: vi.fn(async () => makeRun({ workflowVersionId: 'ver-1', workflowVersionNumber: 1, ...runOver })) },
           runTimelineClient: { getTimeline: vi.fn(async () => timeline) },
+          runStepDetailsClient: { getStepDetails: vi.fn(async (_r: string, nodeId: string, visit: number) => makeStepDetails({ nodeId, visit })) },
           versionsClient,
           workflowLayoutClient: layoutClient,
           ...(approvalClient ? { approvalClient } : {}),
@@ -276,7 +277,7 @@ describe('Run visualizer: step details drawer', () => {
     expect(button).toHaveFocus();
   });
 
-  it('shows timing, the result summary and a failed step error, and says what the Gateway does not record', async () => {
+  it('shows timing, the result summary and a failed step error, and the step own input', async () => {
     const timeline = makeTimeline({
       isTerminal: true,
       status: 'Failed',
@@ -292,7 +293,7 @@ describe('Run visualizer: step details drawer', () => {
     fireEvent.click(screen.getByTestId('node-check'));
     expect(await screen.findByTestId('drawer-summary')).toHaveTextContent('Matched rule 2');
     expect(screen.getByTestId('drawer-timing')).toHaveTextContent('Took');
-    expect(screen.getByTestId('drawer-payload-note')).toHaveTextContent('does not record the input and output of an individual step');
+    expect(await screen.findByTestId('drawer-step-input-json')).toHaveTextContent('claimId');
     fireEvent.click(screen.getByTestId('node-fix'));
     expect(await screen.findByTestId('drawer-error')).toHaveTextContent('ToolFailure');
     expect(screen.getByTestId('drawer-error')).toHaveTextContent('HTTP 502 from claims-api');
