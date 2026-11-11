@@ -375,18 +375,40 @@ export function NodeShape({
       {runOverlay && (
         <g data-testid={`node-run-${node.nodeId}`} data-run-visual={runOverlay} pointerEvents="none">
           <title>{RUN_OVERLAY_LABEL[runOverlay]}</title>
-          <rect
-            x={-3}
-            y={-3}
-            width={NODE_WIDTH + 6}
-            height={NODE_HEIGHT + 6}
-            rx={13}
-            fill="none"
-            className={`${RUN_BADGE[runOverlay].ring} ${RUN_BADGE[runOverlay].pulse ? 'motion-safe:animate-pulse' : ''}`}
-            strokeWidth={runOverlay === 'failed' ? 3 : 2}
-            strokeDasharray={RUN_BADGE[runOverlay].dash}
-          />
-          <g transform={`translate(${NODE_WIDTH - 6}, 6)`}>
+          {/* The ring follows the node's own shape (card, diamond or circle) so it never floats around empty space. */}
+          {isDecision ? (
+            <polygon
+              points={`${NODE_WIDTH / 2},-5 ${NODE_WIDTH + 8},${NODE_HEIGHT / 2} ${NODE_WIDTH / 2},${NODE_HEIGHT + 5} -8,${NODE_HEIGHT / 2}`}
+              fill="none"
+              className={`${RUN_BADGE[runOverlay].ring} ${RUN_BADGE[runOverlay].pulse ? 'motion-safe:animate-pulse' : ''}`}
+              strokeWidth={runOverlay === 'failed' ? 3 : 2}
+              strokeDasharray={RUN_BADGE[runOverlay].dash}
+              strokeLinejoin="round"
+            />
+          ) : isTerminal ? (
+            <circle
+              cx={NODE_WIDTH / 2}
+              cy={NODE_HEIGHT / 2}
+              r={NODE_HEIGHT / 2 + 3}
+              fill="none"
+              className={`${RUN_BADGE[runOverlay].ring} ${RUN_BADGE[runOverlay].pulse ? 'motion-safe:animate-pulse' : ''}`}
+              strokeWidth={runOverlay === 'failed' ? 3 : 2}
+              strokeDasharray={RUN_BADGE[runOverlay].dash}
+            />
+          ) : (
+            <rect
+              x={-3}
+              y={-3}
+              width={NODE_WIDTH + 6}
+              height={NODE_HEIGHT + 6}
+              rx={13}
+              fill="none"
+              className={`${RUN_BADGE[runOverlay].ring} ${RUN_BADGE[runOverlay].pulse ? 'motion-safe:animate-pulse' : ''}`}
+              strokeWidth={runOverlay === 'failed' ? 3 : 2}
+              strokeDasharray={RUN_BADGE[runOverlay].dash}
+            />
+          )}
+          <g transform={`translate(${isDecision ? NODE_WIDTH * 0.75 + 2 : isTerminal ? NODE_WIDTH / 2 + 26 : NODE_WIDTH - 6}, ${isDecision ? NODE_HEIGHT * 0.25 - 4 : isTerminal ? NODE_HEIGHT / 2 - 26 : 6})`}>
             <circle r={9} className={`${RUN_BADGE[runOverlay].fill} ${RUN_BADGE[runOverlay].pulse ? 'motion-safe:animate-pulse' : ''}`} />
             <path
               d={RUN_BADGE[runOverlay].glyph}

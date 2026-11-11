@@ -37,7 +37,10 @@ export async function signIn(browser: Browser, role: 'Admin' | 'Approver' | 'Ope
   if (userId) {
     await page.fill('#userId', userId);
   }
-  await page.selectOption('#role', role);
+  // The sign-in form no longer has a role picker (personas come from the database), so choose a role only when one is offered.
+  if ((await page.locator('#role').count()) > 0) {
+    await page.selectOption('#role', role);
+  }
   await page.click('button[type=submit]');
   await expect(page.locator('nav').getByText('Execution', { exact: true })).toBeVisible();
   return { context, page };
