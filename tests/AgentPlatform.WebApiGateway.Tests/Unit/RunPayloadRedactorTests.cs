@@ -389,7 +389,7 @@ public sealed class RunPayloadRedactorTests
         }
 
         var trace = new FakeRunTraceSource { Trace = new RunTrace(history, null) };
-        var inbox = new ApprovalInbox(service, reader, trace, redactor);
+        var inbox = new ApprovalInbox(service, reader, trace, redactor, new NoSecretsMaskerFactory());
         return await inbox.GetAsync(new TenantId(Guid.NewGuid()), taskId);
     }
 }

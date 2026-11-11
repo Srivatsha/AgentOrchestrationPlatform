@@ -61,6 +61,7 @@ public sealed record RunStepUsageHttpResponse(
 /// <param name="Attempts">One entry per attempt, in order; never empty.</param>
 /// <param name="UsageRecorded">False only when usage cannot be known (the run has cost ledger rows from before nodes were recorded). When true and Usage is null, the step made no LLM calls.</param>
 /// <param name="Usage">The step's LLM calls and totals; null when there were none or usage was not recorded.</param>
+/// <param name="WithheldProperties">Names of the input's top-level properties whose whole value was a secret asset value. In <c>input</c> each of them reads "[secret withheld]"; the Console shows them as hidden. Always present, empty when none (build-asset-secrets).</param>
 public sealed record RunStepDetailsHttpResponse(
     string RunId,
     string NodeId,
@@ -77,4 +78,5 @@ public sealed record RunStepDetailsHttpResponse(
     bool OutputWithheld,
     IReadOnlyList<RunStepAttemptHttpResponse> Attempts,
     bool UsageRecorded,
-    RunStepUsageHttpResponse? Usage);
+    RunStepUsageHttpResponse? Usage,
+    IReadOnlyList<string> WithheldProperties);

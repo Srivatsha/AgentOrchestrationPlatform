@@ -37,6 +37,23 @@ public sealed class AssetsControllerTests
             return Throw is null ? Task.CompletedTask : Task.FromException(Throw);
         }
 
+        /// <summary>The isSecret and value of the most recent secret-aware Text call.</summary>
+        public (bool IsSecret, string? Value)? LastText { get; private set; }
+
+        /// <summary>Records an UpsertText call with the secret flag.</summary>
+        public Task UpsertTextAsync(string name, Guid? projectId, string? value, bool isSecret)
+        {
+            LastText = (isSecret, value);
+            return Record("UpsertText");
+        }
+
+        /// <summary>Records a CreateText call with the secret flag.</summary>
+        public Task CreateTextAsync(string name, Guid? projectId, string? value, bool isSecret)
+        {
+            LastText = (isSecret, value);
+            return Record("CreateText");
+        }
+
         /// <summary>Records an UpsertText call.</summary>
         public Task UpsertTextAsync(string name, Guid? projectId, string value) => Record("UpsertText");
 

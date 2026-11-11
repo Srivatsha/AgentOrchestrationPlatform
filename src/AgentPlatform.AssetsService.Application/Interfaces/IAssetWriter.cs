@@ -16,6 +16,12 @@ public interface IAssetWriter
     /// <summary>Upserts a <c>Text</c>-typed asset.</summary>
     Task UpsertTextAsync(string name, Guid? projectId, string value);
 
+    /// <summary>Upserts a <c>Text</c>-typed asset with the secret option (build-asset-secrets).
+    /// <paramref name="value"/> null means "keep the stored value" and is allowed only when the asset is
+    /// already secret and stays secret; turning the flag off needs a new value
+    /// (<c>AssetInvalidInputException</c>). A secret value is write-only: no read ever returns it.</summary>
+    Task UpsertTextAsync(string name, Guid? projectId, string? value, bool isSecret);
+
     /// <summary>Upserts an <c>Integer</c>-typed asset.</summary>
     Task UpsertIntegerAsync(string name, Guid? projectId, long value);
 

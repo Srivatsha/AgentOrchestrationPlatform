@@ -13,6 +13,9 @@ public interface IAssetCreator
     /// <summary>Creates a <c>Text</c> asset.</summary>
     Task CreateTextAsync(string name, Guid? projectId, string value);
 
+    /// <summary>Creates a <c>Text</c> asset with the secret option (build-asset-secrets). A secret asset needs a value at creation.</summary>
+    Task CreateTextAsync(string name, Guid? projectId, string? value, bool isSecret);
+
     /// <summary>Creates an <c>Integer</c> asset.</summary>
     Task CreateIntegerAsync(string name, Guid? projectId, long value);
 

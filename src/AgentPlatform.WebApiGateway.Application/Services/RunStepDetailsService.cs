@@ -7,6 +7,8 @@
 // integration tests.
 //
 // Safety rules enforced here, because this is the one place that puts whole payloads on screen:
+//   * secret asset values are masked out first (IRunSecretMasker), and web address query strings are removed
+//     after redaction (RunUrlQueryRemover) - see build-asset-secrets;
 //   * every payload and error message goes through IRunPayloadRedactor BEFORE it is cut (so a secret
 //     is never split by the cut into something no pattern recognises), and a field the redactor
 //     cannot handle is withheld, never shown raw (fail closed);
@@ -42,14 +44,17 @@ public sealed class RunStepDetailsService : IRunStepDetailsService
     private readonly IRunTraceSource _traceSource;
     private readonly IRunStepUsageReader _usageReader;
     private readonly IRunPayloadRedactor _redactor;
+    private readonly IRunSecretMaskerFactory _maskerFactory;
 
     /// <summary>Creates the service over its ports.</summary>
     /// <param name="runReader">Reads the run (tenant-checked).</param>
     /// <param name="traceSource">Engine history.</param>
     /// <param name="usageReader">The cost ledger rows of a step.</param>
     /// <param name="redactor">Redacts payloads and error messages (spec section 22, "Redaction").</param>
-    public RunStepDetailsService(IWorkflowRunReader runReader, IRunTraceSource traceSource, IRunStepUsageReader usageReader, IRunPayloadRedactor redactor)
+    /// <param name="maskerFactory">Builds the per-run secret masker (build-asset-secrets).</param>
+    public RunStepDetailsService(IWorkflowRunReader runReader, IRunTraceSource traceSource, IRunStepUsageReader usageReader, IRunPayloadRedactor redactor, IRunSecretMaskerFactory maskerFactory)
     {
+        _maskerFactory = maskerFactory;
         _runReader = runReader;
         _traceSource = traceSource;
         _usageReader = usageReader;
@@ -64,7 +69,9 @@ public sealed class RunStepDetailsService : IRunStepDetailsService
     /// 3. Read the history and extract the step visit. When history has no activity for it, fall back to a step the run's
     ///    own output reports (orchestration-level nodes such as a wait or for-each leave no activity): it has timing
     ///    and outcome but no payloads. When neither knows the step, return null.
-    /// 4. Redact the input and output, then cut them; redact each attempt's error message.
+    /// 4. Build the run's secret masker from the history (the recorded asset snapshot plus the names secret now). Then, for the input and
+    ///    output: mask secret values, redact, remove URL query strings, cut; each attempt's error message goes through the same chain
+    ///    (without the cut). The input's top-level properties that are wholly a secret value are listed in WithheldProperties.
     /// 5. Ask the ledger for the step's calls in its time window and decide between "no LLM calls" and "not recorded".
     /// </remarks>
     public async Task<RunStepDetails?> GetStepDetailsAsync(RunId runId, TenantId tenantId, string nodeId, int visit, CancellationToken cancellationToken = default)
@@ -88,8 +95,10 @@ public sealed class RunStepDetailsService : IRunStepDetailsService
         var finished = last.State is RunNodeState.Succeeded or RunNodeState.Failed;
         var completedAt = finished ? last.CompletedAt : null;
 
-        var (input, inputTruncated, inputWithheld) = Prepare(parsed.InputJson);
-        var (output, outputTruncated, outputWithheld) = Prepare(parsed.OutputJson);
+        var masker = await _maskerFactory.CreateAsync(trace.HistoryJson, tenantId, cancellationToken).ConfigureAwait(false);
+        var withheldProperties = masker.FindWithheldProperties(parsed.InputJson);
+        var (input, inputTruncated, inputWithheld) = Prepare(parsed.InputJson, masker);
+        var (output, outputTruncated, outputWithheld) = Prepare(parsed.OutputJson, masker);
 
         var ledger = await _usageReader.ReadAsync(runId, tenantId, nodeId, first.StartedAt, completedAt, cancellationToken).ConfigureAwait(false);
         var (usageRecorded, usage) = DescribeUsage(ledger);
@@ -109,9 +118,10 @@ public sealed class RunStepDetailsService : IRunStepDetailsService
             outputTruncated,
             outputWithheld,
             parsed.Attempts.Select(a => new StepAttempt(
-                a.Attempt, a.MaxAttempts, a.StartedAt, a.CompletedAt, a.State.ToString(), a.ErrorCategory, CutError(_redactor.Redact(a.ErrorMessage)))).ToList(),
+                a.Attempt, a.MaxAttempts, a.StartedAt, a.CompletedAt, a.State.ToString(), a.ErrorCategory, CutError(Clean(a.ErrorMessage, masker)))).ToList(),
             usageRecorded,
-            usage);
+            usage,
+            withheldProperties);
     }
 
     /// <summary>
@@ -141,23 +151,39 @@ public sealed class RunStepDetailsService : IRunStepDetailsService
     /// <remarks>
     /// Steps:
     /// 1. Nothing to show for a null or empty payload.
-    /// 2. Redact first (key based, then the shared text filter). A null result for a non-empty payload means redaction failed: withhold it.
-    /// 3. Cut the redacted text at MaxPayloadLength and flag it.
+    /// 2. Mask secret asset values, redact (key based, then the shared text filter), then remove URL query strings.
+    ///    A null result at any stage for a non-empty payload means that stage failed: withhold it.
+    /// 3. Cut the cleaned text at MaxPayloadLength and flag it.
     /// </remarks>
-    private (string? Text, bool Truncated, bool Withheld) Prepare(string? payloadJson)
+    private (string? Text, bool Truncated, bool Withheld) Prepare(string? payloadJson, IRunSecretMasker masker)
     {
         if (string.IsNullOrEmpty(payloadJson))
         {
             return (null, false, false);
         }
 
-        var redacted = _redactor.Redact(payloadJson);
+        var redacted = Clean(payloadJson, masker);
         if (redacted is null)
         {
             return (null, false, true);
         }
 
         return redacted.Length > MaxPayloadLength ? (redacted[..MaxPayloadLength], true, false) : (redacted, false, false);
+    }
+
+    /// <summary>The cleaning chain every shown string goes through, in this order: secret masking, redaction, URL query removal. Null means a stage failed (withhold).</summary>
+    /// <param name="text">The raw text, or null.</param>
+    /// <param name="masker">The run's secret masker.</param>
+    private string? Clean(string? text, IRunSecretMasker masker)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return text;
+        }
+
+        var masked = masker.Mask(text);
+        var redacted = masked is null ? null : _redactor.Redact(masked);
+        return redacted is null ? null : RunUrlQueryRemover.Strip(redacted);
     }
 
     /// <summary>Caps an error message after redaction.</summary>

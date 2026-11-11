@@ -429,7 +429,8 @@ public sealed class RunsController : ControllerBase
                         details.Usage.CallCount,
                         details.Usage.TotalPromptTokens,
                         details.Usage.TotalCompletionTokens,
-                        details.Usage.TotalCostUsd)));
+                        details.Usage.TotalCostUsd),
+                details.WithheldProperties));
         }
         catch (RunNotFoundException)
         {

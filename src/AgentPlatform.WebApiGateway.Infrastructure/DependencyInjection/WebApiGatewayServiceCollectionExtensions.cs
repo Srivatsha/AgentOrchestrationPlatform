@@ -192,6 +192,8 @@ public static class WebApiGatewayServiceCollectionExtensions
         services.AddScoped<IRunTimelineService, RunTimelineService>();
         // Step details (GET /api/v1/runs/{id}/steps/{nodeId}): the same history plus the step cost ledger rows.
         services.AddScoped<IRunStepUsageReader>(_ => new SqlRunStepUsageReader(connectionString));
+        services.AddScoped<ISecretAssetNameReader>(_ => new SqlSecretAssetNameReader(connectionString));
+        services.AddScoped<IRunSecretMaskerFactory, RunSecretMaskerFactory>();
         services.AddScoped<IRunStepDetailsService, RunStepDetailsService>();
 
         // EnvironmentName is a struct, so the generic AddSingleton<TService> overloads (which

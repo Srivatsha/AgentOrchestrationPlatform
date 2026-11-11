@@ -16,6 +16,10 @@
 // CREATE-ONLY (2026-11-07, G11): a createOnly write skips the find and INSERTs; the unique constraint
 // decides atomically and a violation surfaces as AssetAlreadyExistsException (never an overwrite).
 //
+// SECRET ASSETS (2026-11-11, build-asset-secrets): IsSecret is stored with the row and is true only for Text.
+// A write that carries a value replaces the stored one without ever reading it; a write that omits the
+// value keeps it (secret staying secret), and turning the flag off needs a new value in the same write.
+//
 // WRITING ONLY THE RELEVANT COLUMN, PER TYPE. Every Upsert* method below sets exactly the one value
 // column (or the two credential columns together) matching its own AssetType and explicitly nulls
 // every other value column - the same "exactly one slot populated" invariant Domain's Asset
@@ -73,7 +77,59 @@ public sealed class EfAssetStore : IAssetStore
 
     /// <inheritdoc />
     public Task UpsertTextAsync(Guid? projectId, string name, string value, DateTimeOffset now, bool createOnly = false) =>
-        UpsertAsync(projectId, name, AssetType.Text, textValue: value, integerValue: null, boolValue: null, jsonValue: null, credentialTargetType: null, credentialScopeName: null, now, createOnly);
+        UpsertTextAsync(projectId, name, value, isSecret: false, now, createOnly);
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. A write that carries a value is a plain upsert with the flag set (the value replaces the old one;
+    ///    the old value is never read).
+    /// 2. A write with no value reads only the stored row's flag and type, never returns anything, and:
+    ///    secret row staying secret keeps its value (only UpdatedAt moves); secret row turned off throws
+    ///    (the flag cannot reveal the old value); non-secret Text row turned on keeps its value and becomes
+    ///    secret; a non-secret write with no value keeps the historical empty-string behaviour;
+    ///    any other secret write without a value throws.
+    /// </remarks>
+    public async Task UpsertTextAsync(Guid? projectId, string name, string? value, bool isSecret, DateTimeOffset now, bool createOnly = false)
+    {
+        if (value is not null)
+        {
+            await UpsertAsync(projectId, name, AssetType.Text, textValue: value, integerValue: null, boolValue: null, jsonValue: null, credentialTargetType: null, credentialScopeName: null, now, createOnly, isSecret).ConfigureAwait(false);
+            return;
+        }
+
+        var existing = createOnly ? null : await _db.Assets
+            .SingleOrDefaultAsync(a => a.ProjectId == projectId && a.Name == name)
+            .ConfigureAwait(false);
+
+        var existingIsText = existing is not null && existing.AssetTypeId == AssetType.Text.ToTypeId();
+        if (existing is not null && existing.IsSecret && isSecret && existingIsText)
+        {
+            existing.UpdatedAt = now.UtcDateTime;
+            await _db.SaveChangesAsync().ConfigureAwait(false);
+            return;
+        }
+
+        if (existing is not null && existing.IsSecret && !isSecret)
+        {
+            throw new AssetInvalidInputException("A secret asset needs a new value before it can stop being secret.");
+        }
+
+        if (isSecret)
+        {
+            if (existing is not null && existingIsText)
+            {
+                existing.IsSecret = true;
+                existing.UpdatedAt = now.UtcDateTime;
+                await _db.SaveChangesAsync().ConfigureAwait(false);
+                return;
+            }
+
+            throw new AssetInvalidInputException("A secret asset needs a value.");
+        }
+
+        await UpsertAsync(projectId, name, AssetType.Text, textValue: string.Empty, integerValue: null, boolValue: null, jsonValue: null, credentialTargetType: null, credentialScopeName: null, now, createOnly, isSecret: false).ConfigureAwait(false);
+    }
 
     /// <inheritdoc />
     public Task UpsertIntegerAsync(Guid? projectId, string name, long value, DateTimeOffset now, bool createOnly = false) =>
@@ -116,7 +172,8 @@ public sealed class EfAssetStore : IAssetStore
         string? credentialTargetType,
         string? credentialScopeName,
         DateTimeOffset now,
-        bool createOnly)
+        bool createOnly,
+        bool isSecret = false)
     {
         // Create-only: no read-then-write. A plain INSERT; the unique constraint is the arbiter.
         var existing = createOnly ? null : await _db.Assets
@@ -125,7 +182,7 @@ public sealed class EfAssetStore : IAssetStore
 
         if (existing is not null)
         {
-            ApplyValue(existing, type, textValue, integerValue, boolValue, jsonValue, credentialTargetType, credentialScopeName, now);
+            ApplyValue(existing, type, textValue, integerValue, boolValue, jsonValue, credentialTargetType, credentialScopeName, now, isSecret);
             await _db.SaveChangesAsync().ConfigureAwait(false);
             return;
         }
@@ -139,7 +196,7 @@ public sealed class EfAssetStore : IAssetStore
             Name = name,
             CreatedAt = now.UtcDateTime,
         };
-        ApplyValue(record, type, textValue, integerValue, boolValue, jsonValue, credentialTargetType, credentialScopeName, now);
+        ApplyValue(record, type, textValue, integerValue, boolValue, jsonValue, credentialTargetType, credentialScopeName, now, isSecret);
 
         _db.Assets.Add(record);
 
@@ -162,7 +219,7 @@ public sealed class EfAssetStore : IAssetStore
             var winner = await _db.Assets
                 .SingleAsync(a => a.ProjectId == projectId && a.Name == name)
                 .ConfigureAwait(false);
-            ApplyValue(winner, type, textValue, integerValue, boolValue, jsonValue, credentialTargetType, credentialScopeName, now);
+            ApplyValue(winner, type, textValue, integerValue, boolValue, jsonValue, credentialTargetType, credentialScopeName, now, isSecret);
             await _db.SaveChangesAsync().ConfigureAwait(false);
         }
     }
@@ -177,9 +234,11 @@ public sealed class EfAssetStore : IAssetStore
         string? jsonValue,
         string? credentialTargetType,
         string? credentialScopeName,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        bool isSecret = false)
     {
         record.AssetTypeId = type.ToTypeId();
+        record.IsSecret = isSecret && type == AssetType.Text;
         record.TextValue = textValue;
         record.IntegerValue = integerValue;
         record.BoolValue = boolValue;
@@ -203,5 +262,6 @@ public sealed class EfAssetStore : IAssetStore
         record.CredentialTargetType,
         record.CredentialScopeName,
         record.CreatedAt,
-        record.UpdatedAt);
+        record.UpdatedAt,
+        record.IsSecret);
 }

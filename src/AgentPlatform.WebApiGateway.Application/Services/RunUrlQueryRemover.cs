@@ -1,0 +1,152 @@
+// File: RunUrlQueryRemover.cs
+// build-asset-secrets: removes query strings, fragments and userinfo from web addresses in step payloads.
+// Capability URLs and keys travel in query strings (?sig=, ?appid=, Slack webhook links); the redactor
+// only partly hides them, so any absolute http or https address keeps its scheme, host, port and path and
+// loses everything after: "https://host/path?x=1#frag" becomes "https://host/path?[query removed]".
+// A "user:pass@" before the host is dropped too.
+//
+// Works on every string of a JSON payload (the shared JsonStringRewriter, so JSON held in strings is
+// covered) and on plain text, and finds addresses embedded in longer text ("call https://x/y?sig=abc now").
+// ReDoS-safe: a single hand-written left-to-right scan, no regular expression, so time is linear in the
+// text length. Fail closed: any exception returns null.
+//
+// What ends an address while scanning: whitespace, control characters, a double or single quote, backtick,
+// angle brackets and a backslash. Everything else, including ")" and ",", stays part of it, which can
+// swallow a trailing punctuation mark after a query but can never leave query text behind.
+
+using System.Text;
+
+namespace AgentPlatform.WebApiGateway.Application.Services;
+
+/// <summary>Removes query strings, fragments and userinfo from web addresses in payload text.</summary>
+public static class RunUrlQueryRemover
+{
+    /// <summary>What replaces a removed query string and fragment.</summary>
+    public const string QueryMarker = "?[query removed]";
+
+    /// <summary>
+    /// Removes the query, fragment and userinfo of every http or https address in a payload.
+    /// </summary>
+    /// <param name="payload">A payload or message, or null.</param>
+    /// <returns>The cleaned text; null when it could not be processed (withhold). Null or empty input is returned unchanged.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Rewrite the payload with the shared JSON-aware rewriter, applying <see cref="StripText"/> to every string.
+    /// 2. Any exception returns null.
+    /// </remarks>
+    public static string? Strip(string? payload)
+    {
+        if (string.IsNullOrEmpty(payload))
+        {
+            return payload;
+        }
+
+        try
+        {
+            return JsonStringRewriter.Rewrite(payload, StripText, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Cleans every web address inside one plain string.
+    /// </summary>
+    /// <param name="text">The string.</param>
+    /// <returns>The string with each address reduced to scheme, host, port and path.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Scan left to right for "http" (case-insensitive) followed by an optional "s" and "://".
+    /// 2. The address runs to the next terminator (see this file's header).
+    /// 3. Split it into authority (up to the first '/', '?' or '#'), path (up to the first '?' or '#') and the rest.
+    ///    Drop everything up to the last '@' of the authority; keep the path; if there was a rest, append the marker.
+    /// 4. Continue after the address, so each character is visited once.
+    /// </remarks>
+    internal static string StripText(string text)
+    {
+        if (text.Length < 8)
+        {
+            return text;
+        }
+
+        StringBuilder? result = null;
+        var copiedUpTo = 0;
+        var i = 0;
+        while (i < text.Length)
+        {
+            var start = text.IndexOf("http", i, StringComparison.OrdinalIgnoreCase);
+            if (start < 0)
+            {
+                break;
+            }
+
+            var schemeEnd = start + 4;
+            if (schemeEnd < text.Length && (text[schemeEnd] == 's' || text[schemeEnd] == 'S'))
+            {
+                schemeEnd++;
+            }
+
+            if (schemeEnd + 3 > text.Length || string.CompareOrdinal(text, schemeEnd, "://", 0, 3) != 0)
+            {
+                i = start + 4;
+                continue;
+            }
+
+            var bodyStart = schemeEnd + 3;
+            var end = bodyStart;
+            while (end < text.Length && !IsTerminator(text[end]))
+            {
+                end++;
+            }
+
+            var authorityEnd = bodyStart;
+            while (authorityEnd < end && text[authorityEnd] is not ('/' or '?' or '#'))
+            {
+                authorityEnd++;
+            }
+
+            var pathEnd = authorityEnd;
+            while (pathEnd < end && text[pathEnd] is not ('?' or '#'))
+            {
+                pathEnd++;
+            }
+
+            var authorityStart = bodyStart;
+            var at = authorityEnd > bodyStart ? text.LastIndexOf('@', authorityEnd - 1, authorityEnd - bodyStart) : -1;
+            if (at >= bodyStart)
+            {
+                authorityStart = at + 1;
+            }
+
+            var hasRest = pathEnd < end;
+            if (authorityStart != bodyStart || hasRest)
+            {
+                result ??= new StringBuilder(text.Length);
+                result.Append(text, copiedUpTo, bodyStart - copiedUpTo);
+                result.Append(text, authorityStart, pathEnd - authorityStart);
+                if (hasRest)
+                {
+                    result.Append(QueryMarker);
+                }
+
+                copiedUpTo = end;
+            }
+
+            i = end > start ? end : start + 4;
+        }
+
+        if (result is null)
+        {
+            return text;
+        }
+
+        result.Append(text, copiedUpTo, text.Length - copiedUpTo);
+        return result.ToString();
+    }
+
+    /// <summary>True for a character that ends a web address while scanning.</summary>
+    private static bool IsTerminator(char c) =>
+        char.IsWhiteSpace(c) || char.IsControl(c) || c is '"' or '\'' or '`' or '<' or '>' or '\\';
+}

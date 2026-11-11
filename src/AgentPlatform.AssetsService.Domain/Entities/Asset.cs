@@ -54,6 +54,10 @@ public sealed class Asset
     /// <summary>When this row was last written.</summary>
     public DateTimeOffset UpdatedAt { get; }
 
+    /// <summary>True for a secret Text asset (build-asset-secrets): its value is write-only and every
+    /// management read withholds it. Always false for any other type.</summary>
+    public bool IsSecret { get; }
+
     private readonly string? _textValue;
     private readonly long? _integerValue;
     private readonly bool? _boolValue;
@@ -80,6 +84,7 @@ public sealed class Asset
     /// <param name="credentialScopeName">Populated together with <paramref name="credentialTargetType"/> iff <paramref name="type"/> is <see cref="AssetType.Credential"/>.</param>
     /// <param name="createdAt">Creation timestamp.</param>
     /// <param name="updatedAt">Last-write timestamp.</param>
+    /// <param name="isSecret">True for a secret Text asset; a secret asset of any other type is rejected.</param>
     /// <exception cref="ArgumentException">Thrown when <paramref name="tenantId"/> is
     /// <see cref="Guid.Empty"/>, <paramref name="name"/> is null/blank, or the populated value
     /// slot(s) do not match <paramref name="type"/> exactly.</exception>
@@ -96,7 +101,8 @@ public sealed class Asset
         string? credentialTargetType,
         string? credentialScopeName,
         DateTimeOffset createdAt,
-        DateTimeOffset updatedAt)
+        DateTimeOffset updatedAt,
+        bool isSecret = false)
     {
         if (tenantId == Guid.Empty)
         {
@@ -109,6 +115,11 @@ public sealed class Asset
         }
 
         ValidateShape(type, textValue, integerValue, boolValue, jsonValue, credentialTargetType, credentialScopeName);
+
+        if (isSecret && type != AssetType.Text)
+        {
+            throw new ArgumentException("Only a Text asset can be secret.", nameof(isSecret));
+        }
 
         AssetId = assetId;
         TenantId = tenantId;
@@ -123,6 +134,7 @@ public sealed class Asset
         _credentialScopeName = credentialScopeName;
         CreatedAt = createdAt;
         UpdatedAt = updatedAt;
+        IsSecret = isSecret;
     }
 
     /// <summary>Returns the stored text value.</summary>

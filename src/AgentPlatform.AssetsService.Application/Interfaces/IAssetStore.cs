@@ -37,6 +37,12 @@ public interface IAssetStore
     /// <summary>Inserts or updates a <c>Text</c>-typed row at the given scope.</summary>
     Task UpsertTextAsync(Guid? projectId, string name, string value, DateTimeOffset now, bool createOnly = false);
 
+    /// <summary>Inserts or updates a <c>Text</c>-typed row with the secret flag (build-asset-secrets).
+    /// <paramref name="value"/> null keeps the stored value, allowed only for an existing secret row that
+    /// stays secret; any other null, and turning the flag off without a value, throw
+    /// <c>AssetInvalidInputException</c>. The rule is decided against the stored row inside the write.</summary>
+    Task UpsertTextAsync(Guid? projectId, string name, string? value, bool isSecret, DateTimeOffset now, bool createOnly = false);
+
     /// <summary>Inserts or updates an <c>Integer</c>-typed row at the given scope.</summary>
     Task UpsertIntegerAsync(Guid? projectId, string name, long value, DateTimeOffset now, bool createOnly = false);
 

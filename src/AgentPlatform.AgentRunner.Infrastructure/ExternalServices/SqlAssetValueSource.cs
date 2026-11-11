@@ -8,6 +8,9 @@
 // only (TargetType, ScopeName) pointers and this query does not even select those. A credential row
 // is reported as AssetBindingKind.Credential with no value, full stop.
 //
+// IsSecret (build-asset-secrets): carried on a Text row's AssetBindingValue so the Gateway can withhold the
+// value in step details. It is informational only; the runner never branches on it.
+//
 // A03: asset names reach SQL only as SqlParameters (@n0, @n1, ...); the IN-list is built from
 // parameter NAMES, never from the names themselves.
 
@@ -74,7 +77,7 @@ public sealed class SqlAssetValueSource : IAssetValueSource
         }
 
         command.CommandText =
-            "SELECT a.Name, a.ProjectId, a.AssetTypeId, a.TextValue, a.IntegerValue, a.BoolValue, a.JsonValue " +
+            "SELECT a.Name, a.ProjectId, a.AssetTypeId, a.TextValue, a.IntegerValue, a.BoolValue, a.JsonValue, a.IsSecret " +
             "FROM assets.Assets a " +
             "WHERE a.TenantId = @TenantId AND a.Name IN (" + parameterNames + ") " +
             "AND (a.ProjectId IS NULL OR a.ProjectId = (SELECT wd.ProjectId FROM registry.WorkflowDefinitions wd WHERE wd.WorkflowId = @WorkflowId AND wd.TenantId = @TenantId));";
@@ -91,7 +94,7 @@ public sealed class SqlAssetValueSource : IAssetValueSource
 
             var value = typeId switch
             {
-                TextType => new AssetBindingValue(AssetBindingKind.Value, JsonSerializer.Serialize(reader.IsDBNull(3) ? string.Empty : reader.GetString(3))),
+                TextType => new AssetBindingValue(AssetBindingKind.Value, JsonSerializer.Serialize(reader.IsDBNull(3) ? string.Empty : reader.GetString(3)), reader.GetBoolean(7)),
                 IntegerType => new AssetBindingValue(AssetBindingKind.Value, reader.GetInt64(4).ToString(CultureInfo.InvariantCulture)),
                 BoolType => new AssetBindingValue(AssetBindingKind.Value, reader.GetBoolean(5) ? "true" : "false"),
                 JsonType => new AssetBindingValue(AssetBindingKind.Value, reader.GetString(6)),
