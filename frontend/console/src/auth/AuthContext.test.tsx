@@ -107,3 +107,68 @@ describe('AuthProvider permissions', () => {
     expect(screen.getByTestId('start')).toHaveTextContent('false');
   });
 });
+
+/** Shows the acting tenant and permission codes, with a sign-in button and a switch button. */
+function SwitchProbe() {
+  const { session, permissions, signIn, switchTenant } = useAuth();
+  return (
+    <div>
+      <output data-testid="tenant">{session?.tenantId ?? 'none'}</output>
+      <output data-testid="codes">{permissions.status === 'ready' ? permissions.codes.join(',') : permissions.status}</output>
+      <button onClick={() => void signIn({ userId: 'u-1', tenantId: 't-1' })}>sign in</button>
+      <button onClick={() => void switchTenant('t-2').catch(() => {})}>switch</button>
+    </div>
+  );
+}
+
+describe('AuthProvider switchTenant seam', () => {
+  it('installs the new token, tenant and permissions, sending the old bearer token', async () => {
+    serveToken();
+    let seenAuth: string | null = null;
+    mockServer.use(
+      http.post('/api/v1/dev-auth/switch-tenant', ({ request }) => {
+        seenAuth = request.headers.get('authorization');
+        return HttpResponse.json({ accessToken: fakeToken({ sub: 'u-1', tenant_id: 't-2', exp: 4102444800 }), expiresAtUtc: '2099-01-01T00:00:00Z' });
+      }),
+      http.get('/api/v1/session/me', ({ request }) =>
+        HttpResponse.json({
+          tenantName: 'x',
+          userDisplayName: 'y',
+          permissionCodes: request.headers.get('authorization')?.endsWith('sig') && seenAuth ? [PERMISSIONS.runsStart] : [],
+        }),
+      ),
+    );
+    render(
+      <AuthProvider>
+        <SwitchProbe />
+      </AuthProvider>,
+    );
+    act(() => screen.getByText('sign in').click());
+    await waitFor(() => expect(screen.getByTestId('tenant')).toHaveTextContent('t-1'));
+    await waitFor(() => expect(screen.getByTestId('codes')).not.toHaveTextContent('loading'));
+    expect(screen.getByTestId('codes')).toBeEmptyDOMElement();
+
+    act(() => screen.getByText('switch').click());
+    await waitFor(() => expect(screen.getByTestId('tenant')).toHaveTextContent('t-2'));
+    expect(seenAuth).toMatch(/^Bearer /);
+    await waitFor(() => expect(screen.getByTestId('codes')).toHaveTextContent(PERMISSIONS.runsStart));
+  });
+
+  it('leaves the session unchanged when the server refuses the switch', async () => {
+    serveToken();
+    mockServer.use(
+      http.post('/api/v1/dev-auth/switch-tenant', () => new HttpResponse(null, { status: 404 })),
+      http.get('/api/v1/session/me', () => HttpResponse.json({ tenantName: 'x', userDisplayName: 'y', permissionCodes: [] })),
+    );
+    render(
+      <AuthProvider>
+        <SwitchProbe />
+      </AuthProvider>,
+    );
+    act(() => screen.getByText('sign in').click());
+    await waitFor(() => expect(screen.getByTestId('tenant')).toHaveTextContent('t-1'));
+    act(() => screen.getByText('switch').click());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByTestId('tenant')).toHaveTextContent('t-1');
+  });
+});

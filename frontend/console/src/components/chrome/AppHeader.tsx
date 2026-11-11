@@ -5,15 +5,21 @@
  * environment badge, a Help link and the user menu. `AppHeaderView` is purely presentational (props
  * in, markup out) so the style guide and tests can render it without a session; `AppHeader` is the
  * container that feeds it the tenant, user and environment from the auth context and build config.
+ * Updated 2026-11-11 (build-tenant-switcher): the tenant badge is a menu of the caller's memberships (`TenantMenu`); the
+ * container switches only through the `useAuth().switchTenant` seam, then clears per-tenant client state and returns to the Dashboard.
  * Updated 2026-11-08 (build-user-docs): Help is always a link (the in-app guide, or the VITE_DOCS_URL override).
  */
-import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
 import { useTenantId } from '../../auth/TenantContext';
+import { getTenantMemberships } from '../../api/sessionClient';
+import type { TenantMembership } from '../../api/types';
+import { useSelectedProject } from '../../projects/ProjectContext';
 import { ProjectDropdown } from '../ProjectDropdown';
 import { readAppInfo, type AppInfo } from './appInfo';
 import { DocsLink } from './DocsLink';
+import { TenantMenu } from './TenantMenu';
 import { UserMenu } from './UserMenu';
 
 /** Props of the presentational header. */
@@ -32,6 +38,14 @@ export interface AppHeaderViewProps {
   onSignOut(): void;
   /** True to show a "Permissions unavailable" alert next to the user menu. */
   permissionsFailed?: boolean;
+  /** The caller's tenant memberships; fewer than two shows the plain badge. */
+  memberships?: readonly TenantMembership[];
+  /** Called with the tenant id chosen in the tenant menu. */
+  onSwitchTenant?(tenantId: string): void;
+  /** True while a tenant switch is in flight. */
+  switchingTenant?: boolean;
+  /** A short message when the last switch failed, or null. */
+  switchError?: string | null;
   /** Optional slot between tenant and environment, used for the project selector. */
   projectSlot?: ReactNode;
 }
@@ -40,7 +54,7 @@ export interface AppHeaderViewProps {
  * Renders the header from props alone.
  * @param props See {@link AppHeaderViewProps}.
  */
-export function AppHeaderView({ info, tenant, tenantId, user, userId, onSignOut, permissionsFailed, projectSlot }: AppHeaderViewProps) {
+export function AppHeaderView({ info, tenant, tenantId, user, userId, onSignOut, permissionsFailed, projectSlot, memberships = [], onSwitchTenant = () => {}, switchingTenant, switchError }: AppHeaderViewProps) {
   return (
     <header className="flex print:hidden h-header flex-none items-center gap-3 border-b border-line bg-surface px-4">
       <Link to="/dashboard" className="flex items-center gap-2 rounded-md pr-1" aria-label={`${info.productName} home`}>
@@ -54,12 +68,11 @@ export function AppHeaderView({ info, tenant, tenantId, user, userId, onSignOut,
       </Link>
 
       {tenant && (
-        <span
-          className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2.5 py-1 text-xs text-ink-soft"
-          title={tenantId ? `Current tenant (${tenantId})` : 'Current tenant'}
-        >
-          <span className="h-1.5 w-1.5 flex-none rounded-full bg-success" aria-hidden="true" />
-          <span className="truncate">{tenant}</span>
+        <TenantMenu label={tenant} tenantId={tenantId} memberships={memberships} onSwitch={onSwitchTenant} switching={switchingTenant} />
+      )}
+      {switchError && (
+        <span className="text-xs text-danger" role="alert">
+          {switchError}
         </span>
       )}
 
@@ -92,8 +105,62 @@ export function AppHeaderView({ info, tenant, tenantId, user, userId, onSignOut,
  * Falls back to the raw ids while the `session/me` names are unresolved, never a blank chrome.
  */
 export function AppHeader() {
-  const { session, permissions, names, signOut } = useAuth();
+  const { session, permissions, names, signOut, switchTenant } = useAuth();
   const tenantId = useTenantId();
+  const navigate = useNavigate();
+  const { setSelectedProjectId } = useSelectedProject();
+  const [memberships, setMemberships] = useState<TenantMembership[]>([]);
+  const [switching, setSwitching] = useState(false);
+  const [switchError, setSwitchError] = useState<string | null>(null);
+
+  // The memberships belong to the signed-in user and are re-read whenever the acting tenant changes.
+  useEffect(() => {
+    if (!tenantId) {
+      setMemberships([]);
+      return;
+    }
+    let cancelled = false;
+    getTenantMemberships()
+      .then((list) => {
+        if (!cancelled) setMemberships(list);
+      })
+      .catch(() => {
+        // No list means no menu: the plain badge stays and the server remains the authority.
+        if (!cancelled) setMemberships([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tenantId]);
+
+  /**
+   * Switches tenant through the auth seam and resets everything that was per-tenant.
+   * @param targetTenantId The tenant chosen in the menu.
+   * @remarks
+   * Steps:
+   * 1. Call `switchTenant` (the seam); on refusal show a short message and keep the current tenant.
+   * 2. Clear the selected project (state and its stored copy), which belongs to the old tenant.
+   * 3. Navigate to the Dashboard; the shell re-keys its page outlet on the tenant id, so every page
+   *    remounts and refetches under the new token (an in-app reset, not a browser reload, so the
+   *    in-memory session survives).
+   */
+  const handleSwitch = useCallback(
+    async (targetTenantId: string) => {
+      setSwitchError(null);
+      setSwitching(true);
+      try {
+        await switchTenant(targetTenantId);
+        setSelectedProjectId(null);
+        navigate('/dashboard');
+      } catch {
+        setSwitchError('Could not switch tenant.');
+      } finally {
+        setSwitching(false);
+      }
+    },
+    [switchTenant, setSelectedProjectId, navigate],
+  );
+
   return (
     <AppHeaderView
       info={readAppInfo()}
@@ -103,6 +170,10 @@ export function AppHeader() {
       userId={session?.userId}
       onSignOut={signOut}
       permissionsFailed={permissions.status === 'failed'}
+      memberships={memberships}
+      onSwitchTenant={(id) => void handleSwitch(id)}
+      switchingTenant={switching}
+      switchError={switchError}
       projectSlot={<ProjectDropdown />}
     />
   );

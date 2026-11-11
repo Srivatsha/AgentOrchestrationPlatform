@@ -11,12 +11,14 @@
  * that needs to be shared or read back by anything else, per this app's own browser-storage
  * discipline (tokens stay in-memory; this is purely "which way did I leave the sidebar").
  *
+ * Updated 2026-11-11 (build-tenant-switcher): the page outlet is keyed by tenant id, so a tenant switch remounts the page.
  * Updated 2026-11-08 (build-user-docs): the header, nav and footer carry `print:hidden` and the scroll
  * containers become `print:overflow-visible`, so a guide page prints as its content alone.
  */
 import { useState, type ReactNode } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
+import { useTenantId } from '../auth/TenantContext';
 import { AppHeader } from './chrome/AppHeader';
 import { AppFooter } from './chrome/AppFooter';
 import { NAV_GROUPS } from './navConfig';
@@ -83,6 +85,7 @@ function NavGroup({ label, collapsed, children }: { label: string; collapsed: bo
 /** Renders the authenticated shell around whatever route is active (`<Outlet />`). */
 export function AppShell() {
   const { permissions } = useAuth();
+  const tenantId = useTenantId();
   const [collapsed, setCollapsed] = useState(readPersistedCollapsed);
 
   /**
@@ -157,7 +160,8 @@ export function AppShell() {
 
         <div className="flex flex-1 min-h-0 flex-col print:block">
           <main id="main-content" className="flex-1 min-h-0 overflow-y-auto p-6 print:overflow-visible print:p-0">
-            <Outlet />
+            {/* Keyed by tenant: switching tenant remounts the page, dropping every per-tenant fetch and local state. */}
+            <Outlet key={tenantId ?? 'none'} />
           </main>
         </div>
       </div>
