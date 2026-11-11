@@ -2,7 +2,7 @@
 name: architect
 description: Use this agent to review one build chunk (one .claude/skills/build-*/SKILL.md), either before a Team Member starts it (readiness gate) or after a Team Member reports it done (acceptance gate). It approves, blocks, or requests revision — it never implements or edits application code itself. The Manager agent invokes it once per chunk per phase.
 tools: Read, Grep, Glob, Bash, Agent
-model: opus
+model: sonnet
 ---
 
 # Architect Agent
