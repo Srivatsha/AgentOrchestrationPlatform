@@ -242,6 +242,37 @@ public sealed class RunStepDetailsIntegrationTests : IClassFixture<AuthAndHealth
         Assert.Contains("visible", details.Output);
     }
 
+    /// <summary>A connector body held as a JSON string (output) and a JSON-string property (input) are redacted inside the string.</summary>
+    [Fact]
+    public async Task StepDetails_RedactsSecretsInsideJsonStrings_InInputAndOutput()
+    {
+        var runId = await SeedRunAsync(_tenantId, _userId);
+        const string jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
+        var props = new Dictionary<string, string>
+        {
+            ["Url"] = "https://api.example.test/x",
+            ["Body"] = "{\"user\":\"sam\",\"password\":\"hunter2hunter2\"}",
+        };
+        var output = JsonSerializer.Serialize(new { statusCode = 200, body = "{\"access_token\":\"" + jwt + "\",\"note\":\"{\\\"apiKey\\\":\\\"sk-abcdefgh12345\\\"}\"}" });
+        var history = History(
+            Scheduled("call", 1, "2026-11-03T10:00:00Z", props: props),
+            Done(1, "2026-11-03T10:00:01Z", 0, output: output));
+        using var client = await ClientAsync(Host(history));
+
+        var response = await client.GetAsync($"/api/v1/runs/{runId}/steps/call?visit=1");
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        foreach (var secret in new[] { "hunter2hunter2", "eyJhbGci", "dozjgNryP4J3", "sk-abcdefgh12345" })
+        {
+            Assert.DoesNotContain(secret, body);
+        }
+
+        var details = JsonSerializer.Deserialize<RunStepDetailsHttpResponse>(body, Web)!;
+        Assert.Contains("sam", details.Input);
+        Assert.Contains("200", details.Output);
+    }
+
     /// <summary>When the redaction filter throws, the real redactor fails closed: the payload fields are withheld and flagged, never shown raw.</summary>
     [Fact]
     public async Task StepDetails_WhenRedactionFails_WithholdsPayloads()

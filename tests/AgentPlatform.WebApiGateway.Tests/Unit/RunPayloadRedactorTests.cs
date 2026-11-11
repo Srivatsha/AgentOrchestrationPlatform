@@ -313,6 +313,67 @@ public sealed class RunPayloadRedactorTests
         Assert.Null(detail.PrecedingOutputJson);
     }
 
+
+    /// <summary>A string value that is itself JSON is redacted recursively: key-based and pattern-based, in objects and arrays.</summary>
+    [Theory]
+    [InlineData("{\"statusCode\":200,\"body\":\"{\\\"apiKey\\\":\\\"sk-abcdefgh12345\\\"}\"}", "sk-abcdefgh12345")]
+    [InlineData("{\"body\":\"{\\\"password\\\": \\\"hunter2hunter2\\\"}\"}", "hunter2hunter2")]
+    [InlineData("{\"body\":\"[{\\\"signature\\\":\\\"abcdefghij123\\\"}]\"}", "abcdefghij123")]
+    [InlineData("{\"body\":\"  {\\\"webhookUrl\\\":\\\"https://hooks.example.test/T123/B456\\\"}\"}", "T123/B456")]
+    [InlineData("{\"body\":\"{\\\"inner\\\":\\\"{\\\\\\\"sig\\\\\\\":\\\\\\\"abcdefghij123\\\\\\\"}\\\"}\"}", "abcdefghij123")]
+    [InlineData("{\"body\":\"{\\\"access_token\\\":\\\"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w\\\"}\"}", "eyJhbGci")]
+    public void StringValueHoldingJson_IsRedactedRecursively(string json, string secret)
+    {
+        var result = Real().Redact(json);
+
+        Assert.NotNull(result);
+        Assert.DoesNotContain(secret, result);
+        Assert.DoesNotContain("T123", result ?? string.Empty);
+        using var _ = JsonDocument.Parse(result!);
+    }
+
+    /// <summary>A non-JSON string, or one that starts with a brace but does not parse (truncated), still goes through the text filter.</summary>
+    [Fact]
+    public void StringValue_TruncatedJson_FallsBackToQuoteTolerantTextFilter()
+    {
+        var result = Real().Redact("{\"body\":\"{\\\"apiKey\\\":\\\"sk-abcdefgh12345\\\",\\\"x\\\":\\\"cut off here\"}");
+
+        Assert.DoesNotContain("sk-abcdefgh12345", result);
+    }
+
+    /// <summary>Ordinary prose and benign JSON strings are not mangled by the new rules.</summary>
+    [Fact]
+    public void StringValue_BenignContent_IsUnchanged()
+    {
+        const string json = "{\"note\":\"a basic understanding of design and signal\",\"body\":\"{\\\"design\\\":\\\"ok\\\",\\\"signal\\\":1}\"}";
+
+        Assert.Equal(json, Real().Redact(json));
+    }
+
+    /// <summary>JSON strings nested beyond the unwrap limit fail closed (the field is withheld).</summary>
+    [Fact]
+    public void StringValue_JsonNestedTooManyLayers_FailsClosed()
+    {
+        var value = "{\"a\":1}";
+        for (var i = 0; i < 12; i++)
+        {
+            value = JsonSerializer.Serialize(new { v = value });
+        }
+
+        Assert.Null(Real().Redact(value));
+    }
+
+    /// <summary>The new sensitive key stems redact, and near-misses do not.</summary>
+    [Theory]
+    [InlineData("webhookUrl", true)]
+    [InlineData("webhook_url", true)]
+    [InlineData("signature", true)]
+    [InlineData("X-Hub-Signature", true)]
+    [InlineData("sig", true)]
+    [InlineData("signal", false)]
+    [InlineData("design", false)]
+    public void IsSensitiveKey_NewStems(string name, bool expected) =>
+        Assert.Equal(expected, RunPayloadRedactor.IsSensitiveKey(name));
     private static async Task<ApprovalTaskDetailView> DetailAsync(string? input, string? preceding, IRunPayloadRedactor redactor)
     {
         var taskId = Guid.NewGuid();
