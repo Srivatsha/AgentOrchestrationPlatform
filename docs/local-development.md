@@ -194,12 +194,33 @@ dotnet run --project src/AgentPlatform.WebApiGateway.RunStatusRepair -- --connec
 #   ... --apply --confirm-database AgentPlatformDev --allow-shared-database
 ```
 
+## Running the tests yourself
+
+Integration tests need a database of their own. They refuse to run unless `AGENTPLATFORM_TEST_DATABASE`
+names one, and they always refuse `AgentPlatformDev`, the database your running services use. (Test runs that
+used to fall back to it had filled it with about 4,000 test tenants, cleaned up on 2026-11-11.)
+
+Create the test database once:
+
+```powershell
+$env:AGENTPLATFORM_DATAMODEL_CONNECTIONSTRING='Server=.\SRI;Database=AgentPlatformTest;Trusted_Connection=True;TrustServerCertificate=True;'
+dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed
+```
+
+Then, in each terminal where you run tests:
+
+```powershell
+$env:AGENTPLATFORM_TEST_DATABASE='AgentPlatformTest'
+dotnet test tests/AgentPlatform.<Component>.Tests
+```
+
+Re-run the migration command after pulling new migrations, the same as for `AgentPlatformDev`.
+
 ## Isolated databases for build chunks and agents
 
 Build agents never use `AgentPlatformDev` or the default ports. Each chunk creates its own
-database, such as `AgentPlatformSync`, by running the migration tool with its connection string pointed there. It then
-runs tests through an uncommitted find-and-replace of `AgentPlatformDev` in
-connection strings, done in a throwaway copy of the worktree. Use ports in the 61xx
+database, such as `AgentPlatformSync`, by running the migration tool with its connection string pointed there, and
+points the tests at it with `AGENTPLATFORM_TEST_DATABASE`. Use ports in the 61xx
 range for any services it starts. The full recipe is in the repo root `CLAUDE.md`.
 
 ### Test isolation from the dev worker
