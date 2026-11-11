@@ -9,6 +9,14 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-11: Swyft brand
+`ec86101` merges `feat/console-brand`. Chunk `build-console-brand`: Architect-Brand, approved first time, built by Black Knight.
+- **Name and logo:** Swyft with the chip logo, a divider and the name in the header; title, favicon, sign-in page and guide renamed.
+- **Theme:** Red & Gold tokens for light; graphite with a gold accent for dark; the same red band with a gold rule in both. Fonts bundled from pinned `@fontsource` packages.
+- **Owner follow-ups, applied on master straight after the merge:** blue info tone for Running badges, the run graph's running state and informational alerts; gold for the Studio approval step; woff2-only fonts (6 files, about 88 kB, instead of 12).
+- Contrast: every pair passes AA in both modes. Console 875/875; the build passes.
+- Open: Studio's right panel may clip at 1440 px (not checked on master before the brand).
+
 ## 2026-11-11: Run visualizer and run step details
 `cddd533` merges `feat/run-step-details`, which contains `feat/run-visualizer`; the owner asked for both to land together.
 - **Run visualizer** (`build-run-visualizer`, Architect-Viz, approved first time, built by Songbird): run detail draws the run on the read-only canvas of its pinned version, with an eight-state overlay, taken edges, linked selection and a step details drawer. Studio editing is unchanged.
