@@ -166,7 +166,7 @@
     {
       "id": "build-agent-catalog-hardening",
       "tier": "10",
-      "status": "In Progress",
+      "status": "Completed",
       "assignedAgent": "Iron Lad"
     },
     {
@@ -255,6 +255,24 @@
     },
     {
       "id": "build-console-permission-gating",
+      "tier": "8",
+      "status": "Not started",
+      "assignedAgent": null
+    },
+    {
+      "id": "build-user-docs",
+      "tier": "8",
+      "status": "Completed",
+      "assignedAgent": "Silk"
+    },
+    {
+      "id": "build-tenant-switcher",
+      "tier": "8",
+      "status": "In Progress",
+      "assignedAgent": "Quasar"
+    },
+    {
+      "id": "build-code-viewer",
       "tier": "8",
       "status": "Not started",
       "assignedAgent": null
@@ -1177,17 +1195,78 @@
       "name": "Archangel",
       "type": "architect",
       "chunk": "build-agent-catalog-hardening",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-08T21:52:18.596Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-08T21:52:18.596Z",
+      "completedAt": "2026-11-11T05:40:24.627Z"
     },
     {
       "name": "Iron Lad",
       "type": "middleware-api-agent",
       "chunk": "build-agent-catalog-hardening",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-08T21:53:37.635Z",
+      "completedAt": "2026-11-11T05:40:24.627Z"
+    },
+    {
+      "name": "Black Cat",
+      "type": "architect",
+      "chunk": "build-user-docs",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-08T22:33:51.638Z",
+      "completedAt": "2026-11-11T05:42:53.326Z"
+    },
+    {
+      "name": "Silk",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-user-docs",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-08T22:40:00.000Z",
+      "completedAt": "2026-11-11T05:42:53.326Z"
+    },
+    {
+      "name": "Hyperion",
+      "type": "security-agent",
+      "chunk": "build-agent-catalog-hardening",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-11T05:15:57.309Z",
+      "completedAt": "2026-11-11T05:40:24.627Z"
+    },
+    {
+      "name": "Blue Marvel",
+      "type": "architect",
+      "chunk": "build-code-viewer",
       "presence": "Online",
       "status": "In Progress",
-      "startedAt": "2026-11-08T21:53:37.635Z"
+      "startedAt": "2026-11-11T05:48:45.603Z"
+    },
+    {
+      "name": "Ka-Zar",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-code-viewer",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-11T05:48:45.603Z"
+    },
+    {
+      "name": "Nighthawk",
+      "type": "architect",
+      "chunk": "build-tenant-switcher",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-11T05:49:01.260Z"
+    },
+    {
+      "name": "Quasar",
+      "type": "middleware-api-agent",
+      "chunk": "build-tenant-switcher",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-11T05:49:01.260Z"
     }
   ]
 }

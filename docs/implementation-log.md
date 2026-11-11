@@ -9,6 +9,33 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-11: Agents pin only published tools
+`6b1a3ac` merges `fix/refuse-draft-tool-pins` (owner decision 2026-11-11). The change was made by the coordinator, not through an Architect gate.
+- **Rule:** saving an agent draft is refused when any pinned tool version is not Published, so the content an agent's reviewer approves cannot change underneath them. SQL already refused publishing an agent with a Draft pin.
+- **Tests:** AgentCatalog 134 of 134 and Gateway agent catalog tests 53 of 53, on an isolated database through `AGENTPLATFORM_TEST_DATABASE`. One Gateway test that pinned a Draft tool was updated.
+
+## 2026-11-11: In-app user guide
+`ee34fbf` merges `feat/user-docs`. Chunk `build-user-docs`: Architect Black Cat, built by Silk, approved after 1 revision.
+- **Guide:** `/help` with a table of contents, search, deep links, print styles and 12 Markdown pages. Raw HTML is not rendered.
+- **Links:** a "?" link on every page and the Studio toolbar. Help and Docs go to `/help`, with `VITE_DOCS_URL` as an optional override.
+- **Rule:** `CLAUDE.md` now asks every user-visible change to update its guide page.
+- **Tests:** Console 761 of 761. Ten guide claims were checked against code.
+- **Follow-ups:** check the remaining guide sentences as each area changes.
+
+## 2026-11-11: Agent catalog hardening
+`894d497` merges `fix/agent-catalog-hardening`. Chunk `build-agent-catalog-hardening`: Architect Archangel, built by Iron Lad, reviewed by Hyperion (security). Approved with no revision.
+- **Tool maker-checker:** `tools.publish` (Admin, Project Owner, Approver). The author of a writing or credentialed tool version cannot publish it, or an agent pinning it.
+- **Publish what was reviewed:** an `ETag` and `If-Match` on both publish routes (428, 400, 409).
+- **Frozen tool identity:** the tool name and description are captured at publish (migration 0034, with a backfill).
+- **Tests on any database:** `AGENTPLATFORM_TEST_DATABASE`, read by every test project through `tests/Shared/TestDatabase.cs`; the overlay recipe is retired. The persona tests look up roles by name, so the backend suite has no known failures.
+- **Tests:** the full backend suite on an isolated database. Three kill-and-restart timing tests failed under SQL login stalls and passed when re-run alone.
+- **Follow-ups:**
+  - connector-declared side effects (tier 12);
+  - a publish UPDATE predicate on the row version;
+  - archived-tool publish;
+  - a rename path must bump the version token;
+  - `tools.publish` in the Console matrix when Library ships.
+
 ## 2026-11-08: Console permission gating
 `6421b0c` merges `feat/console-permission-gating`. Chunk `build-console-permission-gating`: Architect Iceman, built by Spectrum, approved first time.
 - **Permission matrix:** one file maps every Console action to its permission code, and every gate uses `useCanDo`.
