@@ -75,7 +75,7 @@ describe('AppHeader', () => {
 
   it('gives a production environment the warning tone', () => {
     renderHeader({ info: readAppInfo({ VITE_ENVIRONMENT_NAME: 'Production' }) });
-    expect(screen.getByText('Production')).toHaveClass('text-warning');
+    expect(screen.getByText('Production')).toHaveClass('text-header-badge-prod-ink');
   });
 
   it('opens the user menu, closes it with Escape, and signs out', async () => {
