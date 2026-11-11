@@ -179,7 +179,7 @@ describe('Run visualizer: graph pane states', () => {
   });
 
   it('shows an error state for a failed read, and keeps the timeline', async () => {
-    renderPage({ versions: { getVersion: vi.fn(async () => { throw new ApiError('Registry unavailable', 500, 'server'); }) }, timeline: pausedTimeline() });
+    renderPage({ versions: { getVersion: vi.fn(async () => { throw new ApiError('Registry unavailable', 500, 'unknown'); }) }, timeline: pausedTimeline() });
     const pane = await screen.findByTestId('run-graph-error');
     expect(pane).toHaveTextContent('The graph could not be loaded');
     expect(pane).toHaveTextContent('Registry unavailable');
@@ -333,7 +333,7 @@ describe('Run visualizer: step details drawer', () => {
       taskId: 'task-9',
       runId: RUN_ID,
       nodeId: 'approve',
-      status: 'Approved',
+      status: 'Resolved',
       decision: 'Approved',
       resolvedBy: 'u-2',
       resolvedByName: 'Jordan Lee',
