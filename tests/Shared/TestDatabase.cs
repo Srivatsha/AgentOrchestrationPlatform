@@ -1,9 +1,11 @@
 // File: TestDatabase.cs
 // The one place the integration tests learn which database to use. Every test project that touches the
 // real SQL Server links this file (see its csproj) instead of writing the database name in code.
-// The database name comes from the AGENTPLATFORM_TEST_DATABASE environment variable and falls back to
-// the shared development database only when the variable is unset or empty, so a build chunk can run
+// The database name comes from the AGENTPLATFORM_TEST_DATABASE environment variable, so a build chunk can run
 // the whole suite against its own database without editing a single file.
+// Updated 2026-11-11 (owner decision): there is no default. An unset variable, or one naming the shared
+// development database AgentPlatformDev, stops the tests with a message instead. Test runs that silently fell
+// back to AgentPlatformDev had filled it with about 4,000 test tenants.
 // The value is allowlisted (letters, digits, underscore) because it is placed into a connection string.
 
 using System.Text.RegularExpressions;
@@ -14,15 +16,16 @@ internal static class TestDatabase
     /// <summary>The environment variable that names the test database.</summary>
     public const string EnvironmentVariable = "AGENTPLATFORM_TEST_DATABASE";
 
-    /// <summary>The per-project default, used only when the variable is unset or empty.</summary>
-    private const string DefaultName = "AgentPlatformDev";
+    /// <summary>The shared development database the owner's running services use; tests must never run against it.</summary>
+    private const string SharedDevelopmentDatabase = "AgentPlatformDev";
 
     /// <summary>The database name in force for this test run.</summary>
     /// <remarks>
     /// Steps:
     /// 1. Read the environment variable.
-    /// 2. When it is unset or blank, use the default.
-    /// 3. Otherwise require letters, digits and underscores only (it goes into a connection string) and use it.
+    /// 2. When it is unset or blank, stop with a message saying how to set it.
+    /// 3. Require letters, digits and underscores only (it goes into a connection string).
+    /// 4. Refuse the shared development database, then use the name.
     /// </remarks>
     public static string Name { get; } = Resolve(Environment.GetEnvironmentVariable(EnvironmentVariable));
 
@@ -49,20 +52,31 @@ internal static class TestDatabase
         }
     }
 
-    /// <summary>Validates and returns the configured database name, or the default.</summary>
+    /// <summary>Validates and returns the configured database name.</summary>
     /// <param name="configured">The raw environment value.</param>
     /// <returns>The database name to use.</returns>
+    /// <exception cref="InvalidOperationException">The variable is unset, malformed, or names the shared development database.</exception>
     private static string Resolve(string? configured)
     {
         if (string.IsNullOrWhiteSpace(configured))
         {
-            return DefaultName;
+            throw new InvalidOperationException(
+                $"Set {EnvironmentVariable} to a test database before running integration tests, for example " +
+                $"$env:{EnvironmentVariable}='AgentPlatformTest' (PowerShell) or export {EnvironmentVariable}=AgentPlatformTest (bash). " +
+                $"Tests never run against {SharedDevelopmentDatabase}. See docs/local-development.md.");
         }
 
         var name = configured.Trim();
         if (!Regex.IsMatch(name, "^[A-Za-z0-9_]{1,128}$"))
         {
             throw new InvalidOperationException($"{EnvironmentVariable} must be a database name of letters, digits and underscores.");
+        }
+
+        if (name.Equals(SharedDevelopmentDatabase, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"{SharedDevelopmentDatabase} is the shared development database used by the running services. " +
+                $"Point {EnvironmentVariable} at a test database such as AgentPlatformTest.");
         }
 
         return name;
