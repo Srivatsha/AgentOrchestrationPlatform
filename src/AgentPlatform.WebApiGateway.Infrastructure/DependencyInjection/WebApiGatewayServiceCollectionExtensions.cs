@@ -190,6 +190,9 @@ public static class WebApiGatewayServiceCollectionExtensions
         services.AddScoped<IRunTraceSource, DurableTaskRunTraceSource>();
         services.AddScoped<IRunApprovalWaitReader>(_ => new EfRunApprovalWaitReader(connectionString));
         services.AddScoped<IRunTimelineService, RunTimelineService>();
+        // Step details (GET /api/v1/runs/{id}/steps/{nodeId}): the same history plus the step cost ledger rows.
+        services.AddScoped<IRunStepUsageReader>(_ => new SqlRunStepUsageReader(connectionString));
+        services.AddScoped<IRunStepDetailsService, RunStepDetailsService>();
 
         // EnvironmentName is a struct, so the generic AddSingleton<TService> overloads (which
         // require a reference type) don't apply - the non-generic, Type+object overload accepts

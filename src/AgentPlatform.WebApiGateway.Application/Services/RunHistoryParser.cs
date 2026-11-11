@@ -26,7 +26,7 @@ using AgentPlatform.WebApiGateway.Application.Models;
 namespace AgentPlatform.WebApiGateway.Application.Services;
 
 /// <summary>Parses a Durable Task history into <see cref="RunNodeStep"/>s.</summary>
-public static class RunHistoryParser
+public static partial class RunHistoryParser
 {
     // DurableTask.Core.History.EventType numeric values (stable, serialized by number in the history JSON).
     private const int EventTaskScheduled = 4;
