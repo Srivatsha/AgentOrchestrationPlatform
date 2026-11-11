@@ -8,6 +8,7 @@
  * upserts the row's own scope with name and type fixed (G11); credential rows and the credential edit
  * form expose no value and no reveal control.
  */
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AssetsPage } from './AssetsPage';
@@ -43,11 +44,13 @@ function renderPage(rows: AssetSummary[], over: Partial<IAssetClient> = {}, proj
     ...over,
   } as unknown as IAssetClient & Record<string, ReturnType<typeof vi.fn>>;
   render(
-    <AuthContextTestHarness session={null} permissions={codes}>
-      <ClientProvider clients={{ assetClient: client }}>
-        <AssetsPage projectId={projectId} />
-      </ClientProvider>
-    </AuthContextTestHarness>,
+    <MemoryRouter>
+      <AuthContextTestHarness session={null} permissions={codes}>
+        <ClientProvider clients={{ assetClient: client }}>
+          <AssetsPage projectId={projectId} />
+        </ClientProvider>
+      </AuthContextTestHarness>
+    </MemoryRouter>,
   );
   return client;
 }

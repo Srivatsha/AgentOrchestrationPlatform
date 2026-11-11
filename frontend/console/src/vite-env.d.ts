@@ -12,7 +12,7 @@ interface ImportMetaEnv {
   readonly VITE_APP_VERSION?: string;
   /** Build identifier (commit or build number) shown in the footer. */
   readonly VITE_APP_BUILD?: string;
-  /** Documentation site URL for the header Help link and the footer Docs link. */
+  /** Optional external documentation URL for the header Help and footer Docs links; empty or unset means the in-app guide at /help. */
   readonly VITE_DOCS_URL?: string;
 }
 

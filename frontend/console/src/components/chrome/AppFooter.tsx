@@ -5,8 +5,10 @@
  * `readAppInfo` (build-time env), never literals. The status indicator is deliberately a neutral
  * placeholder, not a green "healthy" claim: `build-operations-console` will wire real service health
  * into it later, and until then the UI must not assert health it does not know.
+ * Updated 2026-11-08 (build-user-docs): Docs is always a link (the in-app guide, or the VITE_DOCS_URL override), so needs a Router.
  */
 import { readAppInfo, type AppInfo } from './appInfo';
+import { DocsLink } from './DocsLink';
 
 /**
  * Renders the footer.
@@ -14,7 +16,7 @@ import { readAppInfo, type AppInfo } from './appInfo';
  */
 export function AppFooter({ info = readAppInfo() }: { info?: AppInfo }) {
   return (
-    <footer className="flex h-footer flex-none items-center gap-4 border-t border-line bg-surface px-4 text-xs text-ink-soft">
+    <footer className="flex print:hidden h-footer flex-none items-center gap-4 border-t border-line bg-surface px-4 text-xs text-ink-soft">
       <span className="truncate">
         {info.productName} <span title="Version">{/^\d/.test(info.version) ? `v${info.version}` : info.version}</span>
         {info.build && <span className="hidden sm:inline" title="Build"> ({info.build})</span>}
@@ -30,15 +32,9 @@ export function AppFooter({ info = readAppInfo() }: { info?: AppInfo }) {
         All systems
         <span className="sr-only"> (status not connected yet)</span>
       </span>
-      {info.docsUrl ? (
-        <a href={info.docsUrl} target="_blank" rel="noreferrer" className="rounded-sm hover:text-ink hover:underline">
-          Docs
-        </a>
-      ) : (
-        <span className="text-ink-muted" title="No documentation link is configured for this build">
-          Docs
-        </span>
-      )}
+      <DocsLink info={info} className="rounded-sm hover:text-ink hover:underline">
+        Docs
+      </DocsLink>
     </footer>
   );
 }

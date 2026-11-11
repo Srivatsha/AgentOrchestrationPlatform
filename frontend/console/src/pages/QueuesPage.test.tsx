@@ -4,6 +4,7 @@
  * faked: loading, empty, error and 403 states for the queue list, and the abandoned count beside the
  * other per-status counts.
  */
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { ALL_CODES, AuthContextTestHarness, codesFor } from '../auth/testHarness';
@@ -33,11 +34,13 @@ function queue(over: Partial<WorkQueueSummary>): WorkQueueSummary {
 function renderPage(listQueues: IQueueClient['listQueues'], codes: readonly string[] = ALL_CODES) {
   const client = { listQueues, createQueue: vi.fn(), listItems: vi.fn(), requeueItem: vi.fn(), addItem: vi.fn() } as IQueueClient;
   render(
-    <AuthContextTestHarness session={null} permissions={codes}>
-      <ClientProvider clients={{ queueClient: client }}>
-        <QueuesPage />
-      </ClientProvider>
-    </AuthContextTestHarness>,
+    <MemoryRouter>
+      <AuthContextTestHarness session={null} permissions={codes}>
+        <ClientProvider clients={{ queueClient: client }}>
+          <QueuesPage />
+        </ClientProvider>
+      </AuthContextTestHarness>
+    </MemoryRouter>,
   );
 }
 

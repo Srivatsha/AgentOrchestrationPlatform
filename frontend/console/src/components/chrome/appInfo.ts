@@ -6,7 +6,12 @@
  * "unversioned" as version, no docs link) instead of claiming something it does not know.
  *
  * Updated 2026-11-08 (build-console-design-system review): pick has a doc comment.
+ * Updated 2026-11-08 (build-user-docs): the docs link always exists. It is the in-app guide
+ * (`/help`) unless `VITE_DOCS_URL` is set to something else, so no build shows a dead Help link.
  */
+
+/** The in-app user guide's route; the default target of the header Help and footer Docs links. */
+export const HELP_ROUTE = '/help';
 
 /** What the chrome shows about this running build. */
 export interface AppInfo {
@@ -20,8 +25,10 @@ export interface AppInfo {
   readonly version: string;
   /** Build identifier (from `VITE_APP_BUILD`), or null when none was injected. */
   readonly build: string | null;
-  /** Documentation URL (from `VITE_DOCS_URL`), or null when not configured. */
-  readonly docsUrl: string | null;
+  /** Where Help and Docs go: `VITE_DOCS_URL` when set and non-blank, else the in-app guide route `/help`. */
+  readonly docsUrl: string;
+  /** True when `docsUrl` is an override outside the app (open in a new tab), false for the in-app guide. */
+  readonly docsIsExternal: boolean;
 }
 
 /** The subset of `import.meta.env` this reads, so tests can pass a plain object. */
@@ -41,19 +48,22 @@ export interface AppInfoEnv {
  * Steps:
  * 1. Trim each variable; treat empty as unset.
  * 2. Environment: configured name, else the capitalised Vite mode, else "Local".
- * 3. Version falls back to "unversioned"; build and docs URL fall back to null.
+ * 3. Version falls back to "unversioned"; build falls back to null.
+ * 4. Docs: the configured `VITE_DOCS_URL` when present (external), otherwise `/help` (in-app).
  */
 export function readAppInfo(env: AppInfoEnv = import.meta.env): AppInfo {
   /** Trims a build variable; returns null when it is missing or blank. */
   const pick = (v: string | undefined) => (v && v.trim() !== '' ? v.trim() : null);
   const mode = pick(env.MODE);
   const environment = pick(env.VITE_ENVIRONMENT_NAME) ?? (mode ? mode.charAt(0).toUpperCase() + mode.slice(1) : 'Local');
+  const docsOverride = pick(env.VITE_DOCS_URL);
   return {
     productName: 'Agent Orchestration',
     environment,
     isProduction: /^prod/i.test(environment),
     version: pick(env.VITE_APP_VERSION) ?? 'unversioned',
     build: pick(env.VITE_APP_BUILD),
-    docsUrl: pick(env.VITE_DOCS_URL),
+    docsUrl: docsOverride ?? HELP_ROUTE,
+    docsIsExternal: docsOverride !== null,
   };
 }

@@ -10,6 +10,7 @@
  *
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar and the shared Button.
  * Updated 2026-11-08 (build-console-design-system review): Clear filters is a ghost small button.
+ * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/runs`).
  */
 import { useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -78,6 +79,7 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
+        help="runs"
         title="Runs"
         className="mb-0"
         actions={

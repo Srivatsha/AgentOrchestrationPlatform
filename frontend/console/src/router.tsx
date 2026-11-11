@@ -2,6 +2,7 @@
  * File: router.tsx
  * The app's route table. RBAC route guards are declared here, once, rather than inline inside
  * each page -- a page component never has to know which permissions are needed to reach it.
+ * Updated 2026-11-08 (build-user-docs): `/help` and `/help/:slug` (the user guide), open to any signed-in user.
  */
 import { lazy, Suspense } from 'react';
 import { createBrowserRouter, Navigate, type RouteObject } from 'react-router-dom';
@@ -16,6 +17,7 @@ import { ProjectsPage } from './pages/ProjectsPage';
 import { QueuesPage } from './pages/QueuesPage';
 import { AssetsPage } from './pages/AssetsPage';
 import { PersonasPage } from './pages/PersonasPage';
+import { HelpPage } from './pages/HelpPage';
 import { EnvironmentsPage } from './release/pages/EnvironmentsPage';
 import { WorkflowReleasePage } from './release/pages/WorkflowReleasePage';
 import { WorkflowStudioPage } from './studio/pages/WorkflowStudioPage';
@@ -147,6 +149,24 @@ export const router = createBrowserRouter([
         element: (
           <RouteGuard>
             <AssetsPage />
+          </RouteGuard>
+        ),
+      },
+      {
+        // Added 2026-11-08 (build-user-docs): the in-app user guide. Any signed-in user may read it, so the
+        // guard names no permission; `/help/:slug` is one page, and `#section` deep-links within it.
+        path: 'help',
+        element: (
+          <RouteGuard>
+            <HelpPage />
+          </RouteGuard>
+        ),
+      },
+      {
+        path: 'help/:slug',
+        element: (
+          <RouteGuard>
+            <HelpPage />
           </RouteGuard>
         ),
       },

@@ -10,6 +10,9 @@
  * The collapse state is a per-viewer convenience persisted to `localStorage` only -- never state
  * that needs to be shared or read back by anything else, per this app's own browser-storage
  * discipline (tokens stay in-memory; this is purely "which way did I leave the sidebar").
+ *
+ * Updated 2026-11-08 (build-user-docs): the header, nav and footer carry `print:hidden` and the scroll
+ * containers become `print:overflow-visible`, so a guide page prints as its content alone.
  */
 import { useState, type ReactNode } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
@@ -114,7 +117,7 @@ export function AppShell() {
     // otherwise refuses to shrink a flex-grow child below its content's size), <main> becomes the
     // one real scrolling region for every page: the left nav and top header now stay pinned while
     // only page content scrolls, instead of the whole document (nav included) scrolling away.
-    <div className="h-screen overflow-hidden flex flex-col bg-bg">
+    <div className="h-screen overflow-hidden flex flex-col bg-bg print:h-auto print:overflow-visible">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:m-2 focus:rounded-sm focus:bg-accent focus:px-3 focus:py-2 focus:text-accent-ink"
@@ -124,9 +127,9 @@ export function AppShell() {
 
       <AppHeader />
 
-      <div className="flex flex-1 min-h-0">
+      <div className="flex flex-1 min-h-0 print:block">
         <aside
-          className={`flex flex-none flex-col border-r border-line bg-surface transition-[width] duration-150 ${
+          className={`flex flex-none flex-col print:hidden border-r border-line bg-surface transition-[width] duration-150 ${
             collapsed ? 'w-16' : 'w-60'
           }`}
         >
@@ -152,8 +155,8 @@ export function AppShell() {
           </button>
         </aside>
 
-        <div className="flex flex-1 min-h-0 flex-col">
-          <main id="main-content" className="flex-1 min-h-0 overflow-y-auto p-6">
+        <div className="flex flex-1 min-h-0 flex-col print:block">
+          <main id="main-content" className="flex-1 min-h-0 overflow-y-auto p-6 print:overflow-visible print:p-0">
             <Outlet />
           </main>
         </div>

@@ -3,6 +3,9 @@
  * The title block at the top of every page: optional breadcrumbs, the page's one `<h1>`, an
  * optional subtitle, and right-aligned actions (usually buttons). One component so every page
  * has the same spacing, type scale and heading level.
+ *
+ * Updated 2026-11-08 (build-user-docs): an optional `help` guide section renders a small "?" link
+ * beside the title that opens that section of the in-app guide (`/help/<section>`).
  */
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
@@ -22,23 +25,27 @@ export interface Crumb {
  * @param subtitle Optional one-line description under the title.
  * @param breadcrumbs Optional trail above the title; needs a Router (uses `Link`).
  * @param actions Optional right-side controls, e.g. a primary `Button` or a `Toolbar`.
+ * @param help Optional guide location for this page's "?" link: a page slug such as `runs`, or `runs#cancel` for a section.
  * @param className Extra layout classes (margins).
  * @remarks
  * Steps:
  * 1. Render the breadcrumb `<nav>` only when crumbs are given; the last crumb gets `aria-current="page"`.
- * 2. Render title and subtitle on the left and `actions` on the right, wrapping on narrow screens.
+ * 2. When `help` is given, render a "?" link after the title; it needs a Router and has an accessible name.
+ * 3. Render title and subtitle on the left and `actions` on the right, wrapping on narrow screens.
  */
 export function PageHeader({
   title,
   subtitle,
   breadcrumbs,
   actions,
+  help,
   className = '',
 }: {
   title: ReactNode;
   subtitle?: ReactNode;
   breadcrumbs?: readonly Crumb[];
   actions?: ReactNode;
+  help?: string;
   className?: string;
 }) {
   return (
@@ -66,7 +73,19 @@ export function PageHeader({
       )}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="font-display text-xl font-semibold text-ink">{title}</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="font-display text-xl font-semibold text-ink">{title}</h1>
+            {help && (
+              <Link
+                to={`/help/${help}`}
+                className="btn-ghost btn-sm btn-icon print:hidden"
+                aria-label="Help for this page"
+                title="Help for this page"
+              >
+                ?
+              </Link>
+            )}
+          </div>
           {subtitle && <p className="mt-0.5 text-sm text-ink-soft">{subtitle}</p>}
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}

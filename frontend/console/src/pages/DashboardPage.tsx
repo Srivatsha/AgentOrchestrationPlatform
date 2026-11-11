@@ -6,6 +6,7 @@
  * tenant-wide and says so; "Recorded sessions" counts recorded agent sessions, not live agent work.
  *
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader and a Toolbar for the time window and Refresh.
+ * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/dashboard`).
  */
 import { useState } from 'react';
 import { useSelectedProject } from '../projects/ProjectContext';
@@ -43,6 +44,7 @@ export function DashboardPage() {
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
+        help="dashboard"
         title="Dashboard"
         subtitle="Live rollups across runs, approvals, queues, cost, and recorded sessions."
         className="mb-0"

@@ -12,6 +12,7 @@
  * rule), at which step, and the SLA deadline.
  *
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader and Toolbar; the cancel-run confirm is the danger button.
+ * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/runs`).
  */
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -190,6 +191,7 @@ export function RunDetailPage() {
       </Link>
 
       <PageHeader
+        help="runs"
         className="mb-0"
         title={
           <>

@@ -5,6 +5,7 @@
  * environment badge, a Help link and the user menu. `AppHeaderView` is purely presentational (props
  * in, markup out) so the style guide and tests can render it without a session; `AppHeader` is the
  * container that feeds it the tenant, user and environment from the auth context and build config.
+ * Updated 2026-11-08 (build-user-docs): Help is always a link (the in-app guide, or the VITE_DOCS_URL override).
  */
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
@@ -12,6 +13,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { useTenantId } from '../../auth/TenantContext';
 import { ProjectDropdown } from '../ProjectDropdown';
 import { readAppInfo, type AppInfo } from './appInfo';
+import { DocsLink } from './DocsLink';
 import { UserMenu } from './UserMenu';
 
 /** Props of the presentational header. */
@@ -40,7 +42,7 @@ export interface AppHeaderViewProps {
  */
 export function AppHeaderView({ info, tenant, tenantId, user, userId, onSignOut, permissionsFailed, projectSlot }: AppHeaderViewProps) {
   return (
-    <header className="flex h-header flex-none items-center gap-3 border-b border-line bg-surface px-4">
+    <header className="flex print:hidden h-header flex-none items-center gap-3 border-b border-line bg-surface px-4">
       <Link to="/dashboard" className="flex items-center gap-2 rounded-md pr-1" aria-label={`${info.productName} home`}>
         <span
           className="flex h-7 w-7 flex-none items-center justify-center rounded-md bg-accent font-display text-sm font-bold text-accent-ink"
@@ -71,15 +73,9 @@ export function AppHeaderView({ info, tenant, tenantId, user, userId, onSignOut,
         >
           {info.environment}
         </span>
-        {info.docsUrl ? (
-          <a href={info.docsUrl} target="_blank" rel="noreferrer" className="btn-ghost btn-sm">
-            Help
-          </a>
-        ) : (
-          <span className="px-2 text-xs text-ink-muted" title="No documentation link is configured for this build">
-            Help
-          </span>
-        )}
+        <DocsLink info={info} className="btn-ghost btn-sm">
+          Help
+        </DocsLink>
         {permissionsFailed && (
           <span className="hidden text-xs text-danger md:inline" role="alert" title="GET /api/v1/session/me failed, so actions are hidden. Reload or sign in again.">
             Permissions unavailable

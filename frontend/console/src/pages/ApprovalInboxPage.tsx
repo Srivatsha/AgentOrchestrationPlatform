@@ -9,6 +9,7 @@
  *
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar and the shared Tabs (still `?view=`).
  * Updated 2026-11-08 (build-console-design-system review): Tabs are controlled so the URL matches the old behaviour: Pending clears all params, Resolved sets only ?view=resolved.
+ * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/approvals`).
  */
 import { useSearchParams } from 'react-router-dom';
 import { Button, PageHeader, Tabs, Toolbar } from '../components/ui';
@@ -62,6 +63,7 @@ export function ApprovalInboxPage() {
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
+        help="approvals"
         title="Approval inbox"
         className="mb-0"
         actions={

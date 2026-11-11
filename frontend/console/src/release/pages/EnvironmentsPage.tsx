@@ -11,6 +11,7 @@
  * and never "Pending approval".
  *
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar and the shared Button.
+ * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/environments`).
  */
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button, PageHeader, Toolbar } from '../../components/ui';
@@ -124,6 +125,7 @@ export function EnvironmentsPage() {
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
+        help="environments"
         title="Environments"
         className="mb-0"
         actions={
