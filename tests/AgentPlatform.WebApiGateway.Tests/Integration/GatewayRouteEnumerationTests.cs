@@ -26,6 +26,9 @@ public sealed class GatewayRouteEnumerationTests : IClassFixture<AuthAndHealthIn
     private static readonly Dictionary<string, string> AllowList = new()
     {
         ["POST api/v1/dev-auth/token"] = "Development token issuer: anonymous by design, mints identity-only tokens, only mapped for the dev issuer.",
+        ["GET api/v1/dev-auth/users"] = "Development sign-in directory: anonymous by design, answers 404 outside Development; tested in TenantSwitcherTests.",
+        ["POST api/v1/dev-auth/switch-tenant"] = "Development tenant switch: needs a valid bearer token and tenancy.TenantUsers membership, 404 outside Development; tested in TenantSwitcherTests.",
+        ["GET api/v1/session/tenants"] = "The caller's own tenant memberships: any authenticated user, derived from the validated sub claim only; tested in TenantSwitcherTests.",
         ["ANY health"] = "Health check for the orchestrator and load balancer: anonymous, returns no tenant data.",
         ["GET api/v1/session/me"] = "The caller's own profile and permission codes: any authenticated member; tested in RunOperationsPermissionTests.",
         ["GET api/v1/projects"] = Open,
