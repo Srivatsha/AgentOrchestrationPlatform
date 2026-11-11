@@ -1725,13 +1725,13 @@
 <script type="application/json" id="dashboard-data">
 {
   "meta": {
-    "snapshotAt": "2026-11-08T22:31:09.979Z",
+    "snapshotAt": "2026-11-11T05:59:02.527Z",
     "rosterLastUpdated": "2026-11-08T21:22:07.001Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
       ".claude/skills/master-build-orchestrator/SKILL.md",
-      "all 58 chunk .claude/skills/build-*/SKILL.md files"
+      "all 61 chunk .claude/skills/build-*/SKILL.md files"
     ]
   },
   "agentTypes": [
@@ -2565,17 +2565,73 @@
       "name": "Archangel",
       "type": "architect",
       "chunk": "build-agent-catalog-hardening",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-08T21:52:18.596Z"
     },
     {
       "name": "Iron Lad",
       "type": "middleware-api-agent",
       "chunk": "build-agent-catalog-hardening",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-08T21:53:37.635Z"
+    },
+    {
+      "name": "Black Cat",
+      "type": "architect",
+      "chunk": "build-user-docs",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-08T22:33:51.638Z"
+    },
+    {
+      "name": "Silk",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-user-docs",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-08T22:40:00.000Z"
+    },
+    {
+      "name": "Hyperion",
+      "type": "security-agent",
+      "chunk": "build-agent-catalog-hardening",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-11T05:15:57.309Z"
+    },
+    {
+      "name": "Blue Marvel",
+      "type": "architect",
+      "chunk": "build-code-viewer",
       "status": "In Progress",
       "presence": "Online",
-      "startedAt": "2026-11-08T21:53:37.635Z"
+      "startedAt": "2026-11-11T05:48:45.603Z"
+    },
+    {
+      "name": "Ka-Zar",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-code-viewer",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-11T05:48:45.603Z"
+    },
+    {
+      "name": "Nighthawk",
+      "type": "architect",
+      "chunk": "build-tenant-switcher",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-11T05:49:01.260Z"
+    },
+    {
+      "name": "Quasar",
+      "type": "middleware-api-agent",
+      "chunk": "build-tenant-switcher",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-11T05:49:01.260Z"
     }
   ],
   "chunks": [
@@ -3888,10 +3944,110 @@
       ]
     },
     {
+      "id": "build-user-docs",
+      "tier": "8",
+      "description": "Tier 8 — an in-app documentation section (/help) with a user guide for every Console area, written as Markdown in the repo, and the header Help and footer Docs links pointed at it.",
+      "dependsOn": "`build-console-design-system`, `build-console-permission-gating`",
+      "blocks": "nothing currently planned",
+      "precondition": null,
+      "preStart": "Approved",
+      "postCompletion": "Approved",
+      "revisionCycles": 1,
+      "notes": "Added 2026-11-08 (owner: no docs URL exists, create one). In-app docs at /help: Markdown user guide for every Console area, table of contents, search, deep links, contextual \"?\" links; header Help and footer Docs point at /help, with VITE_DOCS_URL as an optional override. No separate hosting.<br/>**Pre-Start: Approved with conditions, Architect Black Cat, 2026-11-08, judged at master `e603824`** (branch `feat/user-docs`, worktree `C:\\wt\\docs`, no database, ports 73xx). Dependencies `build-console-design-system` and `build-console-permission-gating` are Post-Completion: Approved and both merged to master. Brief checked against spec §1 and the `CLAUDE.md` nav decision: the spec says nothing about in-app docs, so no drift; the brief's nav groups match `navConfig.tsx`. Current docs link: `appInfo.ts` `docsUrl` from `VITE_DOCS_URL`, placeholder `https://docs.example.com/...` in `.env.development` and `.env.example`, CI var `CONSOLE_DOCS_URL`. Only other in-flight chunk is `build-agent-catalog-hardening` (backend only, `C:\\wt\\harden`, 71xx); the only shared file is `CLAUDE.md` (its isolation recipe, this chunk's one status-docs line): expect a trivial merge. Specialist: `ui-ux-ax-agent` Silk. Conditions: (C1) Console only, plus one line in `CLAUDE.md`'s status-docs rule; no backend, no new endpoint. (C2) One small, well-known Markdown renderer with raw HTML off (no `rehype-raw`, no `dangerouslySetInnerHTML`), with a test. (C3) Every guide claim checked against `docs/platform-status.md` and the code; nothing planned described as available (Library, run visualizer, agent catalog UI, admin users). (C4) Design-system components and tokens only; no raw colours. (C5) `/help` open to any signed-in user, no permission gate; empty or unset `VITE_DOCS_URL` means `/help`. (C6) Documentation convention on every added or touched file. (C7) Status docs not edited on the branch; blocks go in the report. (C8) Tests from `frontend/console` with `npx vitest run --root .`; `npm run build` clean.<br/>**Post-Completion review 1: Needs Revision, Architect Black Cat, 2026-11-11** (branch `feat/user-docs` at `0f051e0`, from `e603824`; specialist `ui-ux-ax-agent` Silk, two sessions because of a rate limit). Verified myself: `npm run build` (`tsc -b` and vite) clean; full suite run twice: 757/757 on the second run, one timeout on the first (`HelpPage.test.tsx` first test, 5.5 s under load, passes alone); scope is `frontend/console` plus one sentence in `CLAUDE.md`'s status-docs rule; no `rehype-raw` or `dangerouslySetInnerHTML`, raw-HTML and `javascript:` link tests present; `/help` and `/help/:slug` behind a `RouteGuard` with no permission; Help and Docs go to `/help` when `VITE_DOCS_URL` is empty or unset, override tested for both; no raw colours in the new files; header and doc comments present. Spot-checked claims against code, all true: in-memory token, so a reload signs out (`tokenStore.ts`); header project picker only on `/workflow-studio` and `/projects` (`ProjectDropdown.tsx`); Run again only on final runs and Cancel only on unfinished runs with no cancel already requested (`runView.ts`); a reject needs a comment (`ApprovalResolveDialog.tsx`); the approval error messages match `useResolveApproval.ts`; queue items poll every 5 s (`useQueueItems.ts`); schedules about every 15 s (`TriggerSchedulerHostedService.cs`); dashboard windows 24 h to 90 days. Gaps: (R1) the DoD's component test for the \"?\" links is missing: no test covers the `PageHeader` `help` prop or a page's \"?\" target. (R2) Workflow Studio has no \"?\" link because it has no `PageHeader`. (R3) `workflow-studio.md` says a workflow is created only from a project's Workflows tab, but Studio's resources panel also has \"+ New workflow\" for authors.<br/>**Post-Completion review 2: Approved, Architect Black Cat, 2026-11-11** (branch `feat/user-docs` at `27d0cb0`: `0f051e0`, `27d0cb0`; not pushed or merged). R1-R3 verified: `PageHeader.test.tsx` covers the \"?\" link with and without `help`, `QueuesPage.test.tsx` checks its \"?\" goes to `/help/queues`, and `StudioToolbar.test.tsx` checks `/help/workflow-studio`; Studio's toolbar ends with a \"?\" `Link` (`btn-ghost btn-sm btn-icon print:hidden`, no new `role=\"toolbar\"`) passed from `WorkflowStudioPage`; `workflow-studio.md` names both create paths, which matches `StudioResourcesPanel.tsx` (author only). Re-verified: `npm run build` clean (only the existing chunk-size warning); full suite 86/86 files, 761/761 tests; scope is still `frontend/console` plus one sentence in `CLAUDE.md`. Not verified: no browser pass of `/help` (print layout and real scroll-to-anchor checked only through markup and jsdom tests). Not every sentence of the guide was checked; the specialist rechecked the persona and sign-in claims, and I spot-checked ten others (see review 1). Owner follow-ups: the `CONSOLE_DOCS_URL` repo variable can stay unset; the status-doc blocks are pasted at merge; `CLAUDE.md` merge with `build-agent-catalog-hardening` expected trivial.",
+      "assignedAgent": "Silk",
+      "deliverables": [
+        "**Docs section:** a `/help` route, available to any signed-in user. It has a left table of contents that follows the nav groups, a search over titles and headings, deep links to sections (`/help/runs#cancel`), and print-friendly styling. Use the design-system components and tokens.",
+        "**Content as Markdown:** files in `frontend/console/src/help/` (or `docs/user-guide/`, with the build copying them), rendered with one small, well-known Markdown renderer. Raw HTML in content is not rendered.",
+        "**User guide pages**, each written for the person using that area, with what it is for, step-by-step tasks, and what each status or message means: - Getting started: sign-in, personas and what each can do, tenants and projects. - Workflow Studio: build, validate, simulate, AI chat, Test run, Save version. - Release > Environments: what is live, versions, promote, roll back, triggers, maker-checker. - Execution > Runs: list, filters, run detail, cancel, run again. - Execution > Approvals: inbox, review, approve or reject (reject ends the run Cancelled), already resolved. - Execution > Queues: add items, statuses, retries, Abandoned, re-queue. - Configure > Projects, Assets (credential assets hold pointers, never secrets) and Personas. - Dashboard: what each card counts and over which window. - Glossary: run statuses, approval statuses, queue statuses and permissions.",
+        "**Contextual help:** each page header gets a small \"?\" link to its guide section.",
+        "**Links:** the header Help, footer Docs and `.env.development` default point at `/help`. `VITE_DOCS_URL` overrides the link only when set.",
+        "**Contributor note:** a short \"How to update the docs\" page, and a line in `CLAUDE.md`'s status-docs rule: a chunk that changes user-visible behaviour updates its guide page.",
+        "**Status docs:** update the Console section of `docs/platform-status.md`, and add an entry to `docs/implementation-log.md`."
+      ],
+      "definitionOfDone": [
+        "**Guide matches the product:** every guide page is checked against `docs/platform-status.md`, with no feature described that does not exist. The Architect spot-checks five claims against the code.",
+        "**Component tests:** table of contents, search, deep link, the \"?\" links, and raw HTML in Markdown not being rendered.",
+        "**Link test:** the Help and Docs links resolve to `/help` with no `VITE_DOCS_URL`, and to the override when it is set.",
+        "**Builds and tests pass:** `npm run build` and the full Console suite, run from `frontend/console`."
+      ],
+      "doNot": [
+        "Do not document planned features as available. Mark \"coming later\" only where the owner has approved the chunk.",
+        "Do not put secrets, real tenant IDs or internal hostnames in examples.",
+        "Do not add a separate docs site or hosting."
+      ]
+    },
+    {
+      "id": "build-tenant-switcher",
+      "tier": "8",
+      "description": "Tier 8 — lets a signed-in user switch between the tenants they belong to from the header, and replaces the dev sign-in's ID fields with pickers by name.",
+      "dependsOn": "`build-console-design-system`, `build-permission-enforcement`, `build-identity-access-service`",
+      "blocks": "nothing currently planned. `build-console-sign-in` later replaces the dev sign-in page entirely.",
+      "precondition": null,
+      "preStart": "Approved",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "Added 2026-11-08 (owner request): header tenant menu listing only the caller's memberships, membership-checked switch with a fresh token (dev issuer now, OIDC seam later), dev sign-in picks user and tenant by name (no GUIDs), extra dev seed users and tenant. Queued after build-user-docs. **Pre-start review (Architect Nighthawk, 2026-11-11): Approved.** Dependencies checked in this ledger: `build-console-design-system`, `build-permission-enforcement`, `build-identity-access-service` all show Post-Completion: Approved; `build-user-docs` (guide page target) is Approved and merged at ee34fbf. Scope checked against spec §20 (acting-tenant rule, resolver step 4 membership confirmation, `IAuthClient` seam) and §18 personas: no drift; the dev switch endpoint is dev-issuer-only and the Console seam keeps the header provider-neutral for `build-console-sign-in`. Collision check: `build-code-viewer` (in flight, Console display components only) and the AgentCatalog coordinator fix do not overlap this chunk's files (Gateway session/dev-auth controllers, DevSeed scripts, Console auth/session, header chrome, LoginPage, getting-started guide page). Dev seed goes only in `Scripts/DevSeed`. Specialists in sequence: middleware-api-agent (Gateway endpoints + dev seed), then ui-ux-ax-agent (header menu + dev sign-in); security-agent mandatory post-completion reviewer. Isolation: branch `feat/tenant-switcher`, worktree `C:wt\tenant`, database `AgentPlatformTenant`, ports 74xx.",
+      "assignedAgent": "Quasar",
+      "deliverables": [
+        "**Memberships endpoint:** `GET /api/v1/session/tenants` returns the caller's own memberships (tenant id and name, the caller's personas in each), from the validated caller only.",
+        "**Switching:** - **Dev:** a dev-only endpoint issues a fresh token for a chosen tenant, but only when the caller is a member. Non-members get the same 404 as an unknown tenant. Like the dev issuer, it is registered only in Development. - **Seam:** the switch goes through one Console auth seam, so `build-console-sign-in` can swap it for the OIDC acting-tenant mechanism without touching the header.",
+        "**Header tenant menu:** the tenant badge becomes a menu of the caller's tenants, marking the current one. Choosing one switches tenant, clears per-tenant client state (selected project, caches) and reloads to the Dashboard. With a single membership, it shows the name with no menu.",
+        "**Dev sign-in by name:** a user picker showing display name and email, then that user's tenants by name, from a dev-only listing endpoint. No GUIDs are visible, and the page stays clearly labelled dev-only.",
+        "**Dev seed data** (dev seed scripts only, never the schema migrations): - a second tenant; - named users covering each persona (Admin, Project Owner, Author, Approver, Viewer); - at least one user in both tenants with different personas; so that switching, maker-checker and permission-based hiding can be tried locally.",
+        "**Status docs and guide:** update `docs/platform-status.md`, `docs/implementation-log.md`, and the user guide's getting-started page (if `build-user-docs` has merged)."
+      ],
+      "definitionOfDone": [
+        "**Membership enforced:** a real-database test proves switching to a tenant the caller is not a member of is refused, and that a switch issues a token whose tenant and permissions are the new tenant's.",
+        "**Dev-only endpoints:** a test proves the listing and switch endpoints do not exist outside Development.",
+        "**Console tests:** the menu lists only memberships, switching clears the project selection and reloads, the single-membership case shows no menu, and the dev sign-in shows no GUID.",
+        "**Browser test:** sign in as a two-tenant user, switch tenant, and see a different project list and different hidden actions. Use an isolated database.",
+        "**Builds and tests pass:** `npm run build`, the full Console suite and the Gateway tests."
+      ],
+      "doNot": [
+        "Do not trust a client-supplied tenant without checking membership.",
+        "Do not create a membership on switch or sign-in.",
+        "Do not add tenant creation here."
+      ]
+    },
+    {
+      "id": "build-code-viewer",
+      "tier": "8",
+      "description": "Tier 8 — one shared, syntax-highlighted code and JSON viewer used everywhere the Console shows code or data, plus a richer Live config structure view.",
+      "dependsOn": "`build-console-design-system`, `build-release-console`",
+      "blocks": "`build-run-visualizer`, whose step-details drawer should use it",
+      "precondition": null,
+      "preStart": "Approved",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "Added 2026-11-08 (owner request): one shared syntax-highlighted CodeBlock and JsonView with token-based colours, used for Live config, Studio View config, run input and output, approval payloads and JSON assets; richer Live config structure view. Queued after build-user-docs; blocks build-run-visualizer.<br/>Architect Blue Marvel, pre-start 2026-11-11: both dependencies show Post-Completion Approved (`build-console-design-system`, `build-release-console`); `build-user-docs` also Approved, so guide pages in `frontend/console/src/help/content/` are in scope. Brief checked against the Console section of `docs/platform-status.md` (Live config, run detail, approval dialog, Studio View config, Assets all exist as described); the planning specs say nothing about syntax highlighting, so no drift. Scope collision: `build-tenant-switcher` (parallel, C:wt\tenant) owns auth, session, header chrome, LoginPage and Gateway session code and claims none of `components/ui`, `tokens.css`, `src/release/**` or the style guide; this chunk is fenced to those plus the payload displays and new files. Manager override: status docs are not edited on the branch; ready-to-paste blocks go in the report. Isolation: branch `feat/code-viewer`, worktree `C:wtcode`, ports 75xx, no database. Routed to `ui-ux-ax-agent` (no mandatory reviewer). Specialist assigned: Ka-Zar. Dispatched.",
+      "assignedAgent": null,
+      "deliverables": [
+        "**Syntax tokens:** add syntax-highlighting tokens to `tokens.css` (key, string, number, boolean, null, punctuation, keyword, comment), tuned for AA contrast in light and dark, and documented in the README.",
+        "**`CodeBlock` component** in `components/ui/`, built on one small, well-known highlighter that loads only the languages used (JSON, plus whatever node settings contain: URLs and expressions, and JavaScript, SQL or C# if present). It provides: - line numbers; - copy and wrap toggles; - collapsible JSON objects and arrays; - large values shortened, with \"show more\"; - a read-only, accessible label.",
+        "**`JsonView`:** pretty-prints any JSON value or string, and shows a clear \"not valid JSON\" fallback.",
+        "**Live config Structure view:** - node cards with coloured type badges, using a single mapping from node type to token; - field and value rows using the syntax tokens; - URLs shown as links (opening in a new tab, `rel=\"noopener noreferrer\"`); - expressions and code in node settings rendered with `CodeBlock`; - the start node and terminal nodes marked; - edges listed as \"from → to (condition)\".",
+        "**Adopt everywhere code or data is shown:** Live config JSON, Studio View config, run detail input and output, the approval review dialog, and asset JSON values. Redaction is unchanged: show exactly what the Gateway returns.",
+        "**Style guide:** add `CodeBlock` and `JsonView` to `/dev/ui` in both themes.",
+        "**Status docs and guide:** update `docs/platform-status.md`, `docs/implementation-log.md`, and the user guide (if `build-user-docs` has merged)."
+      ],
+      "definitionOfDone": [
+        "**Component tests:** highlighting classes for each JSON token type, collapse and expand, copy, the invalid-JSON fallback, long-value shortening, and URL links with safe `rel`.",
+        "**No raw colours:** grep finds no raw colours in the new components. Syntax colours come only from tokens.",
+        "**Bundle size:** a production build check shows the highlighter adds no more than an agreed size (report it), with languages loaded on demand.",
+        "**Contrast:** AA for every syntax colour on its background in both themes, measured on `/dev/ui`.",
+        "**Builds and tests pass:** `npm run build` and the full Console suite, run from `frontend/console`."
+      ],
+      "doNot": [
+        "Do not add a full code editor (Monaco or CodeMirror) for read-only views.",
+        "Do not render values as HTML. Highlighting must escape content.",
+        "Do not un-redact or reformat values in a way that changes their meaning."
+      ]
+    },
+    {
       "id": "build-run-visualizer",
       "tier": "8.5",
       "description": "Tier 8.5 — the run detail page shows the run's workflow graph with live node status beside the existing timeline, plus a step-by-step details drawer.",
-      "dependsOn": "`build-console-design-system`, `build-execution-console`, `build-release-console`, `build-permission-enforcement`",
+      "dependsOn": "`build-console-design-system`, `build-execution-console`, `build-release-console`, `build-permission-enforcement`, `build-code-viewer`",
       "blocks": "nothing currently planned",
       "precondition": null,
       "preStart": "Not started",
@@ -4115,9 +4271,9 @@
       "blocks": "`build-agent-invoke`, `build-library-console`. Both must build on the hardened publish contract.",
       "precondition": null,
       "preStart": "Approved",
-      "postCompletion": "In progress",
+      "postCompletion": "Approved",
       "revisionCycles": 0,
-      "notes": "Added 2026-11-08 (owner: merge the catalog, fix gaps as follow-ups). E1 tool maker-checker (`tools.publish`, author of a writing or credentialed tool cannot self-publish), E2 publish with a row version or hash, frozen tool identity per version, IdentityAccess persona tests by role name, test database from an environment variable. Blocks build-agent-invoke and build-library-console.<br/>**Pre-Start: Approved with conditions, Architect Archangel, 2026-11-08, judged at master `7ec5bcd`** (branch `fix/agent-catalog-hardening`, worktree `C:\\wt\\harden`, database `AgentPlatformHarden` on `localhost\\SRI` created with the migrations tool, ports 71xx). Dependency `build-agent-catalog` is Post-Completion: Approved. Brief checked against spec §21 and this ledger's `build-agent-catalog` row (E1, E2, notes for `build-agent-invoke`): consistent, no drift. The brief's status-doc edits are replaced by blocks in the report (Manager rule). Parallel chunk `build-console-permission-gating` is Console only (`C:\\wt\\gating`, 72xx): no file, table or interface collision. Specialist: `middleware-api-agent` Iron Lad; mandatory reviewer `security-agent`. Conditions: (C1) new code `tools.publish`, seeded idempotently by role name for Admin, Project Owner and Approver, in the migration and wherever code seeds personas for new tenants; the tool publish route and the service both require it, and `tools.manage` alone no longer publishes. (C2) The author of a tool version that is not ReadOnly, or that has a credential scope, cannot publish it; ReadOnly with no credential may still self-publish. The check is repeated in the publish transaction under the existing UPDLOCK, with the same error shape as agent maker-checker. (C3) Agent publish is also refused when the publisher is the `AuthoredBy` of any pinned tool version that writes or has a credential scope, checked under the same lock. (C4) E2: a `rowversion` on `AgentVersions` and `ToolVersions`. GET version returns it as an `ETag` header and a body field, and both publish routes require `If-Match`: missing gives 428, malformed gives 400, mismatch gives 409 and changes nothing. It is compared inside the transaction after the server's own lock; the token can only add a refusal, never skip a check. §21 publish signatures carry the expected version. (C5) Frozen identity: the tool name and description the model sees are captured on `ToolVersions` at publish in the same transaction, existing Published rows are backfilled, Published rows must carry them, the immutability triggers cover them, and readers of a version return the captured values. (C6) `GET agents/versions/{id}` returning drafts stays as is; that belongs to `build-agent-invoke`. (C7) `PersonaSeedDataIntegrationTests` look up role IDs by name; IdentityAccess passes 30 of 30 on `AgentPlatformHarden`. (C8) One environment variable, `AGENTPLATFORM_TEST_DATABASE` (database name), used by every test project that hard-codes `AgentPlatformDev`, including tests outside `TestSupport` and test hosts that read service `appsettings`. It falls back to `AgentPlatformDev` only when unset. Afterwards no test `.cs` file outside the per-project default holds the literal. Runtime defaults in `src` are unchanged. The `CLAUDE.md` isolation recipe, the expected-failures line and the last-migration line are updated. (C9) Real-SQL tests (architect.md 6a): self-publish refused for a writing tool and for an agent pinning it, a different Approver succeeds at both, stale `If-Match` gives 409 on both routes with the draft left unpublished, and frozen name after a tool rename. (C10) Clean Architecture, documentation and NLog conventions; data-model spec `.md` and `.html` cover the new columns; §21 corrections written (tool maker-checker and `tools.publish`, publisher-authored-tool rule, publish concurrency token, captured tool identity, the implemented `GetAgentAsync`/`GetToolAsync`, and the drafts note for invoke). (C11) No `frontend/`, Runner, Harness or Queues changes, and no loosening of any catalog rule. The migration takes the next free number at finish (likely `0034`). Status docs are not edited on the branch. (C12) Use the overlay until C8 lands, then the variable only; check `sys.sysprocesses` shows nothing on `AgentPlatformDev`.",
+      "notes": "Added 2026-11-08 (owner: merge the catalog, fix gaps as follow-ups). E1 tool maker-checker (`tools.publish`, author of a writing or credentialed tool cannot self-publish), E2 publish with a row version or hash, frozen tool identity per version, IdentityAccess persona tests by role name, test database from an environment variable. Blocks build-agent-invoke and build-library-console.<br/>**Pre-Start: Approved with conditions, Architect Archangel, 2026-11-08, judged at master `7ec5bcd`** (branch `fix/agent-catalog-hardening`, worktree `C:\\wt\\harden`, database `AgentPlatformHarden` on `localhost\\SRI` created with the migrations tool, ports 71xx). Dependency `build-agent-catalog` is Post-Completion: Approved. Brief checked against spec §21 and this ledger's `build-agent-catalog` row (E1, E2, notes for `build-agent-invoke`): consistent, no drift. The brief's status-doc edits are replaced by blocks in the report (Manager rule). Parallel chunk `build-console-permission-gating` is Console only (`C:\\wt\\gating`, 72xx): no file, table or interface collision. Specialist: `middleware-api-agent` Iron Lad; mandatory reviewer `security-agent`. Conditions: (C1) new code `tools.publish`, seeded idempotently by role name for Admin, Project Owner and Approver, in the migration and wherever code seeds personas for new tenants; the tool publish route and the service both require it, and `tools.manage` alone no longer publishes. (C2) The author of a tool version that is not ReadOnly, or that has a credential scope, cannot publish it; ReadOnly with no credential may still self-publish. The check is repeated in the publish transaction under the existing UPDLOCK, with the same error shape as agent maker-checker. (C3) Agent publish is also refused when the publisher is the `AuthoredBy` of any pinned tool version that writes or has a credential scope, checked under the same lock. (C4) E2: a `rowversion` on `AgentVersions` and `ToolVersions`. GET version returns it as an `ETag` header and a body field, and both publish routes require `If-Match`: missing gives 428, malformed gives 400, mismatch gives 409 and changes nothing. It is compared inside the transaction after the server's own lock; the token can only add a refusal, never skip a check. §21 publish signatures carry the expected version. (C5) Frozen identity: the tool name and description the model sees are captured on `ToolVersions` at publish in the same transaction, existing Published rows are backfilled, Published rows must carry them, the immutability triggers cover them, and readers of a version return the captured values. (C6) `GET agents/versions/{id}` returning drafts stays as is; that belongs to `build-agent-invoke`. (C7) `PersonaSeedDataIntegrationTests` look up role IDs by name; IdentityAccess passes 30 of 30 on `AgentPlatformHarden`. (C8) One environment variable, `AGENTPLATFORM_TEST_DATABASE` (database name), used by every test project that hard-codes `AgentPlatformDev`, including tests outside `TestSupport` and test hosts that read service `appsettings`. It falls back to `AgentPlatformDev` only when unset. Afterwards no test `.cs` file outside the per-project default holds the literal. Runtime defaults in `src` are unchanged. The `CLAUDE.md` isolation recipe, the expected-failures line and the last-migration line are updated. (C9) Real-SQL tests (architect.md 6a): self-publish refused for a writing tool and for an agent pinning it, a different Approver succeeds at both, stale `If-Match` gives 409 on both routes with the draft left unpublished, and frozen name after a tool rename. (C10) Clean Architecture, documentation and NLog conventions; data-model spec `.md` and `.html` cover the new columns; §21 corrections written (tool maker-checker and `tools.publish`, publisher-authored-tool rule, publish concurrency token, captured tool identity, the implemented `GetAgentAsync`/`GetToolAsync`, and the drafts note for invoke). (C11) No `frontend/`, Runner, Harness or Queues changes, and no loosening of any catalog rule. The migration takes the next free number at finish (likely `0034`). Status docs are not edited on the branch. (C12) Use the overlay until C8 lands, then the variable only; check `sys.sysprocesses` shows nothing on `AgentPlatformDev`.<br/>**Post-Completion: Approved, Architect Archangel, 2026-11-11** (branch `fix/agent-catalog-hardening` at `8739376`, master `c688825` merged in, not pushed or merged; migration `0034`: `0034_Agents_HardeningColumns.sql`, `0034_Agents_SeedToolsPublish.sql`). Built by `middleware-api-agent` Iron Lad across two sessions cut off by spend limits (`3b5d9ea`, `78e6c96`, `0527d59`, `19ef651`); no completion report was delivered, so every claim was verified directly. C1-C12 verified: `tools.publish` seeded by role name for Admin, Project Owner, Approver; tool publish route `CanPublishTool` and service re-check; tool maker-checker and publisher-authored-tool rule in the service under UPDLOCK and in SQL (triggers 50336, 50327, author rule ordered first); `rowversion` on both version tables, ETag on GET (new `GET tools/versions/{id}`, tenant-scoped 404), If-Match required (428 missing, 400 for `*`/`W/`/lists/malformed, 409 stale, compared after the lock, before any write); captured tool name and description at publish with backfill, CHECK, trigger 50335, frozen by 50331; persona tests by role name; one `tests/Shared/TestDatabase.cs` reading `AGENTPLATFORM_TEST_DATABASE` (allowlisted), linked by every test project, exported to web hosts and child Broker/Worker processes; no test `.cs` outside it holds `AgentPlatformDev`; no `src` runtime default changed; `CLAUDE.md` recipe, expected-failures and last-migration lines updated; §21 and data-model spec `.md`/`.html` updated. No frontend, Runner, Harness or Queues source touched; no Console logging; reference graph unchanged; added code documented. Architect test runs on `AgentPlatformHarden` through the variable, no overlay: AgentCatalog 134/134, IdentityAccess 30/30, WebApiGateway 470/470, ApprovalsHitl 82/82, WorkflowRegistry 191/191, AgentToolkit 103/103, AssetsService 68/68, ProjectsService 49/49, QueuesService 39/39, LlmGateway 52/52, MultiTenancy 27/27, CredentialBroker 25/25, AgentHarness 28/28, Observability 10/10, AgentRunner 262/264 and AgentRuntime 20/21 with the failures (`WorkflowReplayTests.ApprovedPath_SurvivesHardKillAndRestart`, `CancelRestartReplayTests.CancelRaisedWhileWorkerIsDead...`, `CredentialRevocationChaosTests.ProcessKilledAfterOpenAsync...`) passing when re-run alone; they coincided with SQL Server login stalls on `.SRI` (sqlcmd itself timed out), and a first AgentCatalog/Gateway pass failed on pre-login handshake timeouts and passed clean on re-run. sysprocesses sampled every 15-20 s across all runs: only the owner's SSMS (PID 15476) on AgentPlatformDev. Security reviewer Hyperion: sign-off, no blocking findings. Owner decision S1: SideEffect is still self-declared, so a ReadOnly-declared tool that writes to an unauthenticated target can be self-shipped; and an agent draft may pin a Draft tool version whose content can change after the agent was reviewed (options: connector-derived side effect, composite agent ETag over pinned tool rowversions, or refuse Draft pins at save). Follow-ups: N1 the tool token does not cover `agents.Tools` name/description (safe only while no rename path exists); N2 add `AND [RowVersion] = @Expected` to both publish UPDATEs; N3 rowversion is database-wide (HMAC ETag if that matters); N5 tool publish does not refuse an archived tool (pre-existing); chaos test 20 s marker window flakes under SQL load; pre-existing undocumented helpers in touched test files (e.g. WorkflowRegistry `PermissionEnforcementIntegrationTests`). Database `AgentPlatformHarden` dropped. Status-doc blocks in the Architect report.",
       "assignedAgent": "Iron Lad",
       "deliverables": [
         "**E1, tool maker-checker:** a new `tools.publish` permission, seeded for Admin, Project Owner and Approver. Tool publish requires it, not `tools.manage`. - The author of a tool version whose declared side effect is not ReadOnly, or that has a credential scope, cannot publish it. - The check is repeated inside the publish transaction under a lock, the same as for agent publish. - Agent publish is also refused when the publisher authored any pinned tool version that writes or has a credential scope.",

@@ -2,7 +2,7 @@
 
 The current state of `master`, written so an agent or engineer doesn't have to rediscover it.
 
-- **Last updated:** 2026-11-07, at `master` `6421b0c`.
+- **Last updated:** 2026-11-07, at `master` `6b1a3ac`.
 - **Target design:** `planning/component-technical-specification.md`.
 - **History:** `docs/implementation-log.md`.
 - **Review verdicts:** `.claude/build-status.md`.
@@ -27,7 +27,7 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 
 ## Database
 - **Shared dev database:** `.\SRI` / `AgentPlatformDev`, using Windows auth and `TrustServerCertificate=True`. It is set in each host's `appsettings.Development.json` under `ConnectionStrings`; for example, the Gateway's keys are `Gateway` and `WorkflowRegistry`. The base `appsettings.json` files deliberately have no connection string.
-- **Migrations:** DbUp scripts in `src/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0033`. Apply them with `dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
+- **Migrations:** DbUp scripts in `src/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0034`. Apply them with `dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
 - **Schemas:**
   - `ref`: codes, including run status, approval status and environments
   - `tenancy`: tenants, users, roles, permissions and role-permission mappings
@@ -79,6 +79,12 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - **Configuration:** `VITE_ENVIRONMENT_NAME`, `VITE_APP_VERSION`, `VITE_APP_BUILD` and `VITE_DOCS_URL`.
   - **Style guide:** `/dev/ui`, dev builds only, shows every token and component in light and dark.
   - **Hidden by permission:** every Console action, through `src/auth/permissionMatrix.ts` (see Permission gating).
+- **In-app user guide (since `ee34fbf`):**
+  - **Route:** `/help` and `/help/:slug`, open to any signed-in user.
+  - **Navigation:** a table of contents by nav group, search over titles and headings, deep links (`/help/runs#cancel`) and print styling.
+  - **Content:** 12 Markdown pages in `frontend/console/src/help/content/`, rendered by react-markdown with raw HTML not rendered.
+  - **Links:** every page header and the Studio toolbar have a "?" link. Header Help and footer Docs go to `/help`, and `VITE_DOCS_URL` overrides them only when set.
+  - **Rule:** a chunk that changes user-visible behaviour updates its guide page (`CLAUDE.md`).
 - **Permission gating (since `6421b0c`):**
   - **One matrix:** `src/auth/permissionMatrix.ts` maps every Console action to its permission code, and components call `useCanDo(action)`. A grep check keeps code strings out of every other file. Navigation and route guards use `PERMISSIONS` because they gate pages. This is UX only; the server still decides.
   - **Hidden when not allowed:** New queue; asset create, edit and delete; project create, edit and archive; persona assign and revoke; queue Add item and Re-queue; Studio chat; Promote. A page with nothing allowed shows `ReadOnlyNote`.
@@ -145,28 +151,34 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 - **Interim trigger caller:** a trigger may start only its own workflow, never a soft-deleted one, and never rerun, read or cancel. `build-identity-provider` removes it.
 - **Limits:**
   - the shared redaction filter misses `Bearer <token>` with a space;
-  - Gateway integration tests hard-code `AgentPlatformDev` in `TestSupport.cs`, so running them without an overlay writes test tenants into the shared database;
   - dashboard queries have no per-family timing log and no cancellation;
   - `EfChatSessionStore.CreateSessionAsync` does not validate the project ID.
 
-### Agent Catalog (since `7ffd8b7`)
+### Agent Catalog (since `7ffd8b7`, hardened in `894d497` and `6b1a3ac`)
 - **What it is:** reusable, versioned agent and tool definitions (spec §21) in `AgentPlatform.AgentCatalog.{Domain,Application,Infrastructure}`, hosted by the Gateway. Nothing runs an agent yet.
 - **Endpoints:**
   - `/api/v1/agents`: list, get and get version need `agents.view`. Create, save draft and archive need `agents.manage`. `POST versions/{id}/publish` needs `agents.publish`.
-  - `/api/v1/tools`: list and get need `agents.view`. Create, save draft and publish need `tools.manage`.
-- **Permissions:** `agents.view` for all personas; `agents.manage` and `tools.manage` for Admin, Project Owner and Author; `agents.publish` for Admin, Project Owner and Approver.
+  - `/api/v1/tools`: list, get and `GET versions/{id}` need `agents.view`. Create and save draft need `tools.manage`. `POST versions/{id}/publish` needs `tools.publish`.
+  - Version reads return an `ETag` (the row version). Both publish routes require it as `If-Match`: missing gives 428, malformed 400, and stale 409 with nothing changed.
+- **Permissions:** `agents.view` for all personas; `agents.manage` and `tools.manage` for Admin, Project Owner and Author; `agents.publish` and `tools.publish` for Admin, Project Owner and Approver.
+- **Tables:** the `agents` schema (migrations 0033 and 0034). `AgentVersions` and `ToolVersions` carry `[RowVersion]`, and `ToolVersions` captures the tool name and description at publish.
 - **Rules:**
   - Published versions are immutable, enforced by SQL triggers. Editing one creates the next draft, with one draft per definition.
-  - An author cannot publish their own agent when a pinned tool writes or has a credential scope.
-  - Pinned tools must be Published in the same tenant.
-  - Tool connector types are checked against `connectors.ConnectorRegistry`.
-  - Tools hold only a credential target and scope, never a secret; secret-looking JSON is refused.
-  - Foreign IDs get the same 404 as missing ones.
-- **Limits:** these are fixed by `build-agent-catalog-hardening`.
-  - Tool publish needs no second person, and its side effect is declared by its author.
-  - Publish has no check against what the reviewer saw.
-  - `GET agents/versions/{id}` also returns drafts.
-  - A tool's name is editable after publish.
+  - **An agent draft may pin only Published tool versions** (owner decision 2026-11-11), so a reviewer's view cannot change underneath them. SQL also refuses publishing an agent with a Draft pin.
+  - **Maker-checker:**
+    - The author of a tool version that writes or has a credential scope cannot publish it.
+    - An agent version cannot be published by its author when a pinned tool writes or has a credential scope, nor by the author of any such pinned tool.
+    - These checks run under the row lock, and triggers repeat them.
+  - **Publish takes the row version the reviewer saw**, compared after the server's lock, so exactly the reviewed content is published.
+  - **Other rules:**
+    - The tool name and description the model sees are frozen at publish.
+    - Pinned tools must be in the same tenant, and connector types are checked against `connectors.ConnectorRegistry`.
+    - Tools hold only a credential target and scope, never a secret; secret-looking JSON is refused.
+    - Foreign IDs get the same 404 as missing ones.
+- **Limits:**
+  - A tool's side effect is still declared by its author; connector-declared side effects are planned with connector expansion (tier 12).
+  - `GET agents/versions/{id}` also returns drafts, so `build-agent-invoke` must refuse a Draft at run time.
+  - Tool publish does not refuse an archived tool.
   - The model-alias list and limits in Gateway `appsettings.json` are placeholders.
 
 ### Projects, Queues, Assets, Identity and Access
@@ -234,7 +246,6 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - the Test run unsaved-edits check compares graph JSON, so edits that only move nodes are not flagged; Test run always targets Dev;
   - the full Console suite is flaky under load: 7–17 different files fail in full runs and pass alone (`build-console-module-tests` fixes this);
   - only one dev user is seeded, so a separate-approver promotion can't be exercised locally;
-  - the docs URL in `.env.development` is a placeholder;
   - "All systems" in the footer is a placeholder (`build-operations-console`);
   - browser specs were not re-run after the design system markup changes.
 
