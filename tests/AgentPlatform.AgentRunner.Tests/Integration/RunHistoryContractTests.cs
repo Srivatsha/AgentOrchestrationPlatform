@@ -55,6 +55,38 @@ public sealed class RunHistoryContractTests : IClassFixture<ControlFlowHostFixtu
         Assert.True(scheduled[0].TryGetProperty("Timestamp", out _));
     }
 
+    /// <summary>
+    /// The properties the Gateway's step details endpoint (RunHistoryParser.ExtractStep) reads are all present in a real
+    /// run's history: the NodeContext's Properties, PreviousOutputPayloadJson, Attempt and MaxAttempts, and the NodeResult's
+    /// OutputPayloadJson. The second node receives the first node's output as its previous output.
+    /// </summary>
+    [Fact]
+    public async Task NodeActivities_CarryTheStepDetailFieldsTheGatewayReads()
+    {
+        await using var connection = await SqlTestSupport.OpenConnectionAsync();
+        var (_, version) = await SeedWorkflowAsync(connection, _fx.TenantId, Guid.NewGuid(), "first",
+            new[] { N("first", "test.echo"), N("second", "test.echo"), N("end", "terminal") },
+            new[] { E("first", "second"), E("second", "end") });
+        var runId = Guid.NewGuid();
+
+        await _fx.Host.RunAsync(runId, version, "{}", TimeSpan.FromSeconds(60));
+        var history = JsonDocument.Parse(await _fx.Host.GetHistoryJsonAsync(runId)).RootElement;
+
+        var scheduled = history.EnumerateArray()
+            .Where(e => e.GetProperty("EventType").GetInt32() == 4 && e.GetProperty("Name").GetString()!.EndsWith("NodeExecutionActivity", StringComparison.Ordinal))
+            .ToList();
+        var second = NodeContext(scheduled[1]);
+        Assert.Equal(JsonValueKind.Object, second.GetProperty("Properties").ValueKind);
+        Assert.Equal(1, second.GetProperty("Attempt").GetInt32());
+        Assert.Equal(1, second.GetProperty("MaxAttempts").GetInt32());
+        Assert.Equal("{\"node\":\"first\"}", second.GetProperty("PreviousOutputPayloadJson").GetString());
+
+        var firstTaskId = scheduled[0].GetProperty("EventId").GetInt32();
+        var result = history.EnumerateArray().Single(e => e.GetProperty("EventType").GetInt32() == 5 && e.GetProperty("TaskScheduledId").GetInt32() == firstTaskId);
+        var output = JsonDocument.Parse(result.GetProperty("Result").GetString()!).RootElement;
+        Assert.Equal("{\"node\":\"first\"}", output.GetProperty("OutputPayloadJson").GetString());
+    }
+
     /// <summary>Reads the NodeContext out of a scheduled activity event, the same way the Gateway's parser does.</summary>
     private static JsonElement NodeContext(JsonElement scheduled) =>
         JsonDocument.Parse(scheduled.GetProperty("Input").GetString()!).RootElement[0];
