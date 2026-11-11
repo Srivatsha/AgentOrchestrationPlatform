@@ -27,7 +27,7 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 
 ## Database
 - **Shared dev database:** `.\SRI` / `AgentPlatformDev`, using Windows auth and `TrustServerCertificate=True`. It is set in each host's `appsettings.Development.json` under `ConnectionStrings`; for example, the Gateway's keys are `Gateway` and `WorkflowRegistry`. The base `appsettings.json` files deliberately have no connection string.
-- **Migrations:** DbUp scripts in `src/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0034`. Apply them with `dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
+- **Migrations:** DbUp scripts in `src/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0035`. Apply them with `dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
 - **Schemas:**
   - `ref`: codes, including run status, approval status and environments
   - `tenancy`: tenants, users, roles, permissions and role-permission mappings
@@ -157,6 +157,11 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - **Cost:** 64-bit token sums from `observability.CostLedger`.
   - **"Recorded sessions":** from `security.SessionRecordingIndex`.
   - **SQL guard:** the service runs read-only, tenant-scoped SQL, guarded by a no-writes test and a two-tenant test.
+- **Run step details (since `cddd533`):** `GET /api/v1/runs/{runId}/steps/{nodeId}?visit=N` under `CanReadRun`, tenant from claims, read on demand (not part of the polled timeline).
+  - Returns the step's input (`{"properties":{...},"previousOutput":...}`), output, `attempts[]` (attempt, maxAttempts or null for old history, times, outcome, error) and LLM usage (provider, model, tokens, cost, totals). `usageRecorded:true` with `usage:null` means no LLM calls; `usageRecorded:false` means "Not recorded for this run".
+  - Payloads and attempts come from the existing DTF history (`RunHistoryParser.ExtractStep`); usage comes from `observability.CostLedger.NodeKey` (migration 0035, nullable, no backfill), written by the LLM Gateway. `NodeKey.FromNodeId` in `LlmGateway.Domain` is the one node-id-to-Guid function. A visit owns the ledger rows between its first attempt's start and last attempt's end.
+  - Redaction runs before the 8,000-character cut and fails closed (`inputWithheld`/`outputWithheld`); JSON held inside string values is redacted recursively; the shared filter now catches `Bearer`, `Basic` and JWT tokens and quoted assignments, plus webhookUrl, signature and `sig` keys. Errors are cut at 500 characters, at most 100 calls are listed, and one identical 404 covers a foreign run and an unknown run, node or visit. A non-numeric `visit` gives 400.
+  - Limits: capability URLs and query-string keys in Url properties are only partly redacted; Text assets have no secret flag; a purely alphabetic `Basic` token is missed; each request parses the full history.
 - **Tenant switching (since `90fdff4`):**
   - `GET /api/v1/session/tenants` returns the caller's own memberships (tenantId, tenantName, personas, isCurrent), from validated claims only, ordered by name.
   - Dev only, behind the same gate as the dev issuer (Development or `Auth:EnableDevTokenIssuer=true`), and 404 elsewhere:
@@ -246,6 +251,10 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - **Moved panels:** `VersionHistoryPanel`, `PromotionPanel`, `GraphDiffView`, `ReadOnlyGraphView` and `TriggersPanel` live in `src/release/components`, one copy each.
   - **Browser test:** `e2e/release-console.spec.ts`, with `E2E_REAL_STACK=1`, `E2E_WORKFLOW_ID` and `E2E_WORKFLOW_NAME`. The preview origin must be allowed through `Cors:AdditionalOrigins`.
   - **Gitignore:** `.gitignore` ignores `[Rr]elease/` build folders, with a negation for `src/release`. Check that new files there are tracked.
+- **Run detail (since `cddd533`):** the workflow graph of the exact version the run used (Studio's `GraphCanvas` in read-only mode) on the left, details and timeline on the right, with a resizable divider and a collapsible timeline.
+  - Overlay: done, running, failed, waiting for approval, waiting on a timer, retrying, cancelled and not reached, each with an icon and outline as well as colour, plus taken edges and a legend. Selection is held in `?step=` and linked to the timeline.
+  - Step details drawer: Previous/Next and arrow keys; status, timing, input, output, attempts ("Attempt 2 of 3"), model, tokens and cost, errors and approval details. It reads when opened and refreshes every 5 seconds only while the step is live and the tab is visible. No raw view.
+  - Limits: a `workflow.call` links to the called workflow because sub-workflows share the parent's run ID; taken edges and timer waits are inferred from the timeline; node positions use the workflow's current saved layout. Browser test `e2e/run-visualizer.spec.ts` (real stack only).
 - **Header (since `90fdff4`):** brand on the left; on the right the environment badge, the tenant menu and the user menu.
   - **Tenant menu:** lists only the caller's memberships, and with one membership shows just the name. Switching goes through `useAuth().switchTenant` (the seam `build-console-sign-in` replaces), clears the selected project, remounts pages and lands on the Dashboard. The token stays in memory.
   - **User menu:** Profile (placeholder), Help (the in-app guide, or the `VITE_DOCS_URL` override), Theme (System / Light / Dark, stored in localStorage `console.theme` and applied before first paint; System is the default) and Sign out.

@@ -1307,6 +1307,51 @@
       "status": "Completed",
       "startedAt": "2026-11-11T07:42:07.637Z",
       "completedAt": "2026-11-11T08:30:00.000Z"
+    },
+    {
+      "name": "Architect-Steps",
+      "type": "architect",
+      "chunk": "build-run-step-details",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-11T08:30:00.000Z",
+      "completedAt": "2026-11-11T12:00:00.000Z"
+    },
+    {
+      "name": "Rick Jones",
+      "type": "middleware-api-agent",
+      "chunk": "build-run-step-details",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-11T08:30:00.000Z",
+      "completedAt": "2026-11-11T09:00:00.000Z"
+    },
+    {
+      "name": "Misty Knight",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-run-step-details",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-11T09:00:00.000Z",
+      "completedAt": "2026-11-11T12:00:00.000Z"
+    },
+    {
+      "name": "Architect-Brand",
+      "type": "architect",
+      "chunk": "build-console-brand",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-11T09:10:00.000Z",
+      "completedAt": "2026-11-11T11:30:00.000Z"
+    },
+    {
+      "name": "Black Knight",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-console-brand",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-11T09:10:00.000Z",
+      "completedAt": "2026-11-11T11:30:00.000Z"
     }
   ]
 }

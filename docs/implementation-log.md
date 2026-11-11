@@ -9,6 +9,14 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-11: Run visualizer and run step details
+`cddd533` merges `feat/run-step-details`, which contains `feat/run-visualizer`; the owner asked for both to land together.
+- **Run visualizer** (`build-run-visualizer`, Architect-Viz, approved first time, built by Songbird): run detail draws the run on the read-only canvas of its pinned version, with an eight-state overlay, taken edges, linked selection and a step details drawer. Studio editing is unchanged.
+- **Run step details** (`build-run-step-details`, Architect-Steps, 1 revision cycle, built by Rick Jones and Misty Knight, security review by Sentinel-Steps): a new on-demand route serves each step's input, output, attempts and LLM usage, redacted. Migration 0035 adds a nullable `NodeKey` to `observability.CostLedger`. The security review found that secrets inside JSON held in string values passed redaction (B1); fixed in `a19c16e`, verified by tests, not re-reviewed by the security agent.
+- Tests: Gateway 540/540, LLM Gateway 58/58, Agent Runner 265/265, Observability 31/31, Console 874/875 on master with the known `TestRunDialog` flake (passes alone).
+- **Apply:** run the migration tool with `--seed` (0035), then restart the services.
+- **Follow-ups (owner decisions):** a secret flag for Text assets; mask asset values or drop query strings in step input Url properties; looser `Basic` matching; 400 versus 404 for a non-numeric `visit`; a browser test of the drawer against the real route; whether sub-workflows get their own run identity.
+
 ## 2026-11-11: Tenant switcher
 `90fdff4` merges `feat/tenant-switcher`. Chunk `build-tenant-switcher`: Architect Nighthawk (approved after one revision cycle), security review by Northstar, built by Quasar (Gateway, seed) and Spider-Woman (Console).
 - **Gateway:** a memberships endpoint, plus a dev-only, membership-checked tenant switch and dev user listing, with real-database tests (477/477 Gateway).
