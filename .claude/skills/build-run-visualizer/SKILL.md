@@ -23,14 +23,17 @@ description: Tier 8.5 — the run detail page shows the run's workflow graph wit
 
 ## Current state (2026-11-07)
 - **Run detail:** `RunDetailPage` renders the timeline from `GET /api/v1/runs/{id}/timeline`. That response carries node steps, statuses, errors, input and output, and every run records its pinned version.
-- **Graph component:** `ReadOnlyGraphView` (`src/release/components`) renders a version's graph read-only.
+- **Graph component (corrected 2026-11-11 by the coordinator):** `ReadOnlyGraphView` is a structured LIST of nodes, not a drawn diagram, so it is not the visual the owner asked for. The visual is Studio's `GraphCanvas` (`src/studio/components/Canvas/GraphCanvas.tsx`, with `NodeShape`, `EdgeLine` and `layout.ts`). It needs `positions`, from auto layout plus the saved layout at `GET /api/v1/workflow-studio/layouts/{workflowId}` (`studio/api/workflowLayoutClient.ts`), and it has no read-only mode yet.
+- **Run badges in history:** Studio's old run-status node badge and `GraphCanvas` `runVisuals` prop were removed in `62de08b`. `git show 62de08b^:frontend/console/src/studio/components/Canvas/NodeShape.tsx` and `GraphCanvas.tsx` show the previous overlay, which can be revived.
+- **Version graph source:** the run summary carries `workflowVersionId` (`api/types.ts`). The Registry already serves `GET /api/v1/workflows/{workflowId}/versions/{versionId}` under `workflows.view`, which the Console already calls for Studio, so no new Gateway route should be needed.
 - **Status badges:** Studio's run-status node badges were removed in `build-studio-run-polish` as unused.
 - **Redaction and permissions:** Gateway run data is redacted (`build-permission-enforcement`). Graph reads need `workflows.view`.
 
 ## Deliverables
 - [ ] **Split layout:** the run detail page has the graph on the left and the existing timeline on the right. It uses the design-system `PageHeader`, `Toolbar` and tokens. The divider can be resized and the timeline can be collapsed, and the panes stack on narrow screens.
-- [ ] **Graph of the pinned version:** load the graph of the exact version the run executed, never the live or latest one. Add a Gateway read (`GET /api/v1/runs/{id}/graph`) only if no existing route can serve it under `runs.view` plus `workflows.view`, with tenant checks.
-- [ ] **Status overlay on `ReadOnlyGraphView`:** done, running, failed, waiting (approval or timer), retrying, cancelled and not reached, plus highlighted edges that were taken. Every state has a legend entry, and none relies on colour alone: each gets an icon or pattern too.
+- [ ] **Graph of the pinned version:** load the graph of the exact version the run executed, never the live or latest one. Use the Registry version read above. Add a Gateway route only if that proves impossible, and record why.
+- [ ] **Read-only canvas:** add a `readOnly` mode to `GraphCanvas`: no drag, no connect, no add-next or delete, no keyboard edits. Pan, zoom, minimap and selection still work. Use the workflow's saved layout, so the picture matches Studio, with auto layout as the fallback.
+- [ ] **Status overlay on the read-only canvas:** done, running, failed, waiting (approval or timer), retrying, cancelled and not reached, plus highlighted edges that were taken. Every state has a legend entry, and none relies on colour alone: each gets an icon or pattern too.
 - [ ] **Live updates:** the overlay refreshes with the page's existing polling, which stops at a final state.
 - [ ] **Linked selection:** clicking a node highlights and scrolls to its timeline entry, and clicking an entry highlights the node. The selection is held in the URL (`?step=`).
 - [ ] **Sub-workflows:** a `workflow.call` node links to its child run.
@@ -51,4 +54,4 @@ description: Tier 8.5 — the run detail page shows the run's workflow graph wit
 - Do not render the canvas draft or the latest version for a run.
 - Do not show unredacted payloads, or add a "show raw" control.
 - Do not read `execution.NodeExecutionLog` or service log files.
-- Do not fork `ReadOnlyGraphView`. Extend it with an optional overlay prop.
+- Do not fork `GraphCanvas` or `NodeShape`. Extend them with optional `readOnly` and overlay props, so Studio editing is unchanged (its existing tests must pass untouched).
