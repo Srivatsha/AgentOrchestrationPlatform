@@ -25,6 +25,8 @@
  *
  * Updated 2026-11-08 (build-console-permission-gating): New asset, Edit and Delete each show only when the permission matrix allows `asset.create` / `asset.edit` / `asset.delete`; the row Actions column disappears when neither row action is allowed, and with none allowed a read-only note shows.
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/assets`).
+ * Updated 2026-11-11 (build-asset-secrets): Text assets get a write-only "Secret" checkbox; a secret row shows "Secret value hidden"
+ * and the edit form never prefills it (empty value keeps it). There is no reveal or copy-value control anywhere.
  */
 import { useState } from 'react';
 import { useAssets } from '../hooks/useAssets';
@@ -63,6 +65,7 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
   const [name, setName] = useState('');
   const [assetType, setAssetType] = useState<AssetTypeName>('Text');
   const [value, setValue] = useState('');
+  const [isSecret, setIsSecret] = useState(false);
   const [credentialTargetType, setCredentialTargetType] = useState('');
   const [credentialScopeName, setCredentialScopeName] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
@@ -77,6 +80,7 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
     setName('');
     setAssetType('Text');
     setValue(defaultValueFor('Text'));
+    setIsSecret(false);
     setCredentialTargetType('');
     setCredentialScopeName('');
     setFormError(null);
@@ -91,7 +95,10 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
     setEditing(a);
     setName(a.name);
     setAssetType(a.assetTypeName);
-    setValue(a.assetTypeName === 'Bool' ? (a.valuePreview ?? 'true').toLowerCase() : (a.valuePreview ?? ''));
+    // A secret's value is never prefilled (the server does not send it); empty means keep.
+    const secret = a.assetTypeName === 'Text' && a.isSecret === true;
+    setIsSecret(secret);
+    setValue(secret ? '' : a.assetTypeName === 'Bool' ? (a.valuePreview ?? 'true').toLowerCase() : (a.valuePreview ?? ''));
     setCredentialTargetType(a.credentialTargetType ?? '');
     setCredentialScopeName(a.credentialScopeName ?? '');
     setFormError(null);
@@ -114,7 +121,16 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
    */
   async function handleSave() {
     setFormError(null);
-    const problem = validateAssetForm({ name, type: assetType, value, credentialTargetType, credentialScopeName });
+    const problem = validateAssetForm({
+      name,
+      type: assetType,
+      value,
+      credentialTargetType,
+      credentialScopeName,
+      isSecret: assetType === 'Text' && isSecret,
+      wasSecret: editing?.isSecret === true,
+      isEdit: editing !== null,
+    });
     if (problem) {
       setFormError(problem);
       return;
@@ -126,7 +142,12 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
       if (assetType === 'Credential') {
         await assetClient.upsertCredentialPointer(name.trim(), scope, credentialTargetType.trim(), credentialScopeName.trim(), createOnly);
       } else {
-        await assetClient.upsertValue(name.trim(), scope, assetType, value, createOnly);
+        if (assetType === 'Text' && (isSecret || editing?.isSecret)) {
+          // A secret edit with an empty value sends no textValue (keeps the stored one).
+          await assetClient.upsertValue(name.trim(), scope, assetType, isSecret && value === '' ? null : value, createOnly, isSecret);
+        } else {
+          await assetClient.upsertValue(name.trim(), scope, assetType, value, createOnly);
+        }
       }
       closeForm();
       refresh();
@@ -229,7 +250,12 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
                     </span>
                   </td>
                   <td className="font-mono text-xs text-ink-soft">
-                    {a.assetTypeName === 'Credential' ? (
+                    {a.isSecret || a.valueWithheld ? (
+                      <span className="inline-flex items-center gap-1 italic text-ink-muted" data-testid="asset-secret-hidden">
+                        <IconLock size={11} />
+                        Secret value hidden
+                      </span>
+                    ) : a.assetTypeName === 'Credential' ? (
                       <span className="italic text-ink-muted">{a.credentialTargetType}/{a.credentialScopeName} (never shown)</span>
                     ) : (
                       a.valuePreview === null || a.valuePreview === undefined ? '—' : a.assetTypeName === 'Json' ? <JsonInline text={a.valuePreview} /> : a.valuePreview
@@ -304,6 +330,7 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
                   const t = e.target.value as AssetTypeName;
                   setAssetType(t);
                   setValue(defaultValueFor(t));
+                  setIsSecret(false);
                 }}
               >
                 {TYPE_OPTIONS.map((t) => (
@@ -356,7 +383,26 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
                     <option value="false">false</option>
                   </select>
                 ) : (
-                  <input id="asset-value" className="field-input" value={value} onChange={(e) => setValue(e.target.value)} autoFocus={editing !== null} />
+                  <input
+                    id="asset-value"
+                    className="field-input"
+                    value={value}
+                    onChange={(e) => setValue(e.target.value)}
+                    autoFocus={editing !== null}
+                    autoComplete="off"
+                    placeholder={editing?.isSecret ? 'Secret value hidden — enter a new value to replace it' : undefined}
+                  />
+                )}
+                {assetType === 'Text' && (
+                  <div className="mt-2">
+                    <label className="inline-flex items-center gap-2 text-sm text-ink" htmlFor="asset-secret">
+                      <input id="asset-secret" type="checkbox" checked={isSecret} onChange={(e) => setIsSecret(e.target.checked)} />
+                      Secret
+                    </label>
+                    <p className="text-xs text-ink-muted">
+                      The value is write-only: it is never shown again, including in run step details. For passwords and API keys, use a Credential asset instead.
+                    </p>
+                  </div>
                 )}
               </div>
             )}

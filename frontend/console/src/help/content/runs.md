@@ -73,6 +73,8 @@ If you do not have the permission to view workflows, the graph pane says so and 
 - **Model, tokens and cost**, the language model calls the step made: the model and provider, prompt and completion tokens, and cost in US dollars, with totals. If a step made many calls only the first are listed (it says "showing first 10 of 25") and the totals cover all of them. **No LLM calls** means the step made none. **Not recorded for this run** means the run is from before usage was tied to steps, so nothing can be said either way.
 - For a workflow call, the workflow it called. It runs inside this run and has no run of its own.
 
+Values from secret Text assets are never shown: an input property bound to one reads `[secret withheld]` and is marked **Secret withheld**, and the value is hidden wherever else it appears. In any web address, the part after the `?` is removed and replaced with `?[query removed]`, because it can carry keys or signatures. The scheme, host and path are kept.
+
 Values are redacted and shortened exactly as elsewhere in Runs, and there is no way to show the raw value. The panel does not show service log lines. Where the platform records nothing, it says so in words rather than leaving a blank. If the step details cannot be loaded, the panel says why: you may lack the permission to view runs, the step may not exist, or the read failed, in which case **Try again** reads it again. The rest of the panel still shows.
 
 ## Cancel
