@@ -18,6 +18,10 @@
 // endpoints, so the curve still renders perfectly straight - only a branch that actually changes
 // row/column (e.g. a decision's OnFailure branch into a different row) bows into a visible S-curve.
 //
+// Run overlay (build-run-visualizer, 2026-11-11): the optional `runState` prop marks an edge the run travelled
+// ('taken': solid, thick, accent, accent arrowhead) or did not ('untaken': thin, dashed, muted), so the path a run
+// took reads without colour (thickness and dash carry it too). Studio passes neither prop and is unchanged.
+//
 // Reconnect handles (added 2026-11-01): a SELECTED edge shows a draggable handle on each end; the
 // author drags one onto a different node to re-attach that end. This file only reports the press
 // (onReconnectStart) - GraphCanvas owns the rubber-band line, drop detection, and the single
@@ -108,6 +112,8 @@ export interface EdgeLineProps {
   readonly onReconnectStart?: (edgeId: string, end: 'from' | 'to', e: React.PointerEvent<SVGGElement>) => void;
   /** True while one of this edge's ends is being dragged: the edge fades so the rubber band reads as its replacement. */
   readonly isBeingReconnected?: boolean;
+  /** Run visualizer only: whether the watched run travelled this edge. Absent in Studio's editing canvas. */
+  readonly runState?: 'taken' | 'untaken';
 }
 
 /**
@@ -140,6 +146,7 @@ export function EdgeLine({
   onSelect,
   onReconnectStart,
   isBeingReconnected = false,
+  runState,
 }: EdgeLineProps) {
   // Each endpoint's true connection point is where a line toward the OTHER node's center crosses
   // THIS node's own real shape boundary - see nodeBoundary.ts's own header for why this replaced a
@@ -153,8 +160,9 @@ export function EdgeLine({
   const toX = toPoint.x;
   const toY = toPoint.y;
 
-  const colorClass = isCycleMember ? 'stroke-accent' : isSelected ? 'stroke-accent' : 'stroke-ink-soft';
-  const labelColorClass = isCycleMember ? 'fill-accent' : 'fill-ink-soft';
+  const colorClass = runState === 'taken' ? 'stroke-accent' : runState === 'untaken' ? 'stroke-ink-muted' : isCycleMember ? 'stroke-accent' : isSelected ? 'stroke-accent' : 'stroke-ink-soft';
+  const labelColorClass = runState === 'untaken' ? 'fill-ink-muted' : isCycleMember || runState === 'taken' ? 'fill-accent' : 'fill-ink-soft';
+  const strokeWidth = runState === 'taken' ? 3 : runState === 'untaken' ? 1.25 : isSelected ? 3 : 1.5;
 
   // The loop-closing curve bows OUT of the way of the main flow axis: upward (off Y) when the flow
   // itself reads left-to-right, leftward (off X) when it reads top-to-bottom - either way, off to
@@ -195,9 +203,17 @@ export function EdgeLine({
           onSelect(edgeId);
         }
       }}
+      data-run-edge={runState}
       className={`studio-edge-enter cursor-pointer focus:outline-none ${isBeingReconnected ? 'opacity-30' : ''}`}
     >
-      <path d={path} fill="none" className={colorClass} strokeWidth={isSelected ? 3 : 1.5} markerEnd="url(#studio-arrowhead)" />
+      <path
+        d={path}
+        fill="none"
+        className={colorClass}
+        strokeWidth={strokeWidth}
+        strokeDasharray={runState === 'untaken' ? '5 4' : undefined}
+        markerEnd={runState === 'taken' ? 'url(#studio-arrowhead-accent)' : 'url(#studio-arrowhead)'}
+      />
       {labelText && (
         <text x={labelX} y={labelY} textAnchor="middle" className={`${labelColorClass} text-xs font-sans`}>
           {labelText}

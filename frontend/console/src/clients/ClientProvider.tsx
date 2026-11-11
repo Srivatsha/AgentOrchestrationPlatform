@@ -18,6 +18,7 @@ import { HttpPersonaClient } from '../api/HttpPersonaClient';
 import { HttpRunsClient, type IRunTimelineReadClient, type IWorkflowRunControlClient } from '../studio/api/runsClient';
 import { HttpWorkflowDefinitionClient, type IWorkflowDefinitionClient } from '../studio/api/workflowDefinitionClient';
 import { HttpVersionsClient, type IVersionsClient } from '../studio/api/versionsClient';
+import { HttpWorkflowLayoutClient, type IWorkflowLayoutClient } from '../studio/api/workflowLayoutClient';
 import { HttpPromotionClient, type IPromotionClient } from '../studio/api/promotionClient';
 import { HttpTriggersClient, type ITriggersClient } from '../studio/api/triggersClient';
 import { HttpReleaseOverviewClient, type IReleaseOverviewClient } from '../release/api/releaseOverviewClient';
@@ -46,6 +47,8 @@ export interface Clients {
   workflowDefinitionClient: IWorkflowDefinitionClient;
   /** Which version is promoted, for the Start-a-run dialog (Studio's client). */
   versionsClient: IVersionsClient;
+  /** A workflow's saved canvas layout, so the run visualizer draws the graph as Studio does (read only). */
+  workflowLayoutClient: IWorkflowLayoutClient;
   /** The release console's tenant-wide overview (read-only, separate from the write clients). */
   releaseOverviewClient: IReleaseOverviewClient;
   /** Promote and roll back, for the release page's Promotions tab (the write side). */
@@ -72,6 +75,7 @@ function defaultClients(): Clients {
     runTimelineClient: runsClient,
     workflowDefinitionClient: new HttpWorkflowDefinitionClient(),
     versionsClient: new HttpVersionsClient(),
+    workflowLayoutClient: new HttpWorkflowLayoutClient(),
     releaseOverviewClient: new HttpReleaseOverviewClient(),
     promotionClient: new HttpPromotionClient(),
     triggersClient: new HttpTriggersClient(),
