@@ -105,15 +105,15 @@ describe('ApprovalInboxPage decision dialog', () => {
     return screen.findByRole('dialog');
   }
 
-  it('shows run input and preceding output exactly as returned, with the truncated notice', async () => {
+  it('shows run input and preceding output as returned (formatted with whitespace only), with the truncated notice', async () => {
     const task = makeApprovalTask();
     const dialog = await openDialog(
       fakeWith([task], undefined, {
         details: { [task.taskId]: makeApprovalDetail(task, { runInputJson: '{"claimId":"C-1"}', precedingOutputJson: '{"score":1}', truncated: true }) },
       }),
     );
-    expect(await within(dialog).findByTestId('approval-run-input')).toHaveTextContent('{"claimId":"C-1"}');
-    expect(within(dialog).getByTestId('approval-preceding-output')).toHaveTextContent('{"score":1}');
+    expect(await within(dialog).findByTestId('approval-run-input')).toHaveTextContent('"claimId": "C-1"');
+    expect(within(dialog).getByTestId('approval-preceding-output')).toHaveTextContent('"score": 1');
     expect(within(dialog).getByTestId('approval-truncated')).toBeInTheDocument();
     expect(within(dialog).getByRole('link', { name: task.runId })).toHaveAttribute('href', `/runs/${task.runId}`);
   });

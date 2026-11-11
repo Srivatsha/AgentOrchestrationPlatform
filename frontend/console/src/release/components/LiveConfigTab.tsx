@@ -6,6 +6,7 @@
  * (ReadOnlyGraphView) or as its JSON. Nothing here can edit or promote anything.
  *
  * Updated 2026-11-08 (build-console-design-system): the environment and view pickers are a shared Toolbar of Buttons.
+ * Updated (build-code-viewer): the JSON view is the shared coloured, collapsible JsonView.
  */
 import { useEffect, useState } from 'react';
 import { ApiError } from '../../api/errors';
@@ -14,7 +15,7 @@ import { toSaveDraftHttpRequest } from '../../studio/domain/serialization/graphD
 import type { WorkflowGraph } from '../../studio/domain/types';
 import { formatWhen } from './versionFormat';
 import { ReadOnlyGraphView } from './ReadOnlyGraphView';
-import { Button, Toolbar, ToolbarGroup } from '../../components/ui';
+import { Button, JsonView, Toolbar, ToolbarGroup } from '../../components/ui';
 
 /** Props for {@link LiveConfigTab}. */
 export interface LiveConfigTabProps {
@@ -148,9 +149,7 @@ export function LiveConfigTab({ workflowId, versionsClient, environment, onEnvir
           {!detail && !detailError && <p className="text-sm text-ink-soft">Loading the live version…</p>}
           {detail && mode === 'graph' && <ReadOnlyGraphView graph={detail.graph} />}
           {detail && mode === 'json' && (
-            <pre className="max-h-[28rem] overflow-auto rounded-md border border-line bg-surface p-3 text-xs text-ink" data-testid="live-config-json" aria-label="Live configuration JSON">
-              {liveConfigJson(detail.graph)}
-            </pre>
+            <JsonView value={liveConfigJson(detail.graph)} label="Live configuration JSON" testId="live-config-json" />
           )}
         </>
       )}

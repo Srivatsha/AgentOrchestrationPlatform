@@ -6,8 +6,9 @@
  * using the scoped `[data-theme]` selectors in `tokens.css`. To prove the one-file rule, edit one
  * token (for example `--color-accent`) and watch buttons, tabs, the header mark and the focus ring
  * change together with no other edit. It needs no session, API or database.
+ * Updated (build-code-viewer): a Syntax tokens section measures each syntax colour's live contrast in each theme, and a Code viewer section shows JsonView and CodeBlock in every language.
  */
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { AppFooter } from '../../components/chrome/AppFooter';
 import { AppHeaderView } from '../../components/chrome/AppHeader';
@@ -15,6 +16,12 @@ import { readAppInfo } from '../../components/chrome/appInfo';
 import { IconInbox, IconPlus, IconTrash } from '../../components/icons';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
+import { CodeBlock } from '../../components/ui/CodeBlock';
+import { contrastRatio, parseRgb } from '../../components/ui/code/contrastRatio';
+import { TOKEN_CLASS, type TokenKind } from '../../components/ui/code/tokens';
+import { JsonView } from '../../components/ui/JsonView';
+import { ReadOnlyGraphView } from '../../release/components/ReadOnlyGraphView';
+import type { WorkflowGraph } from '../../studio/domain/types';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Tabs } from '../../components/ui/Tabs';
@@ -42,6 +49,74 @@ const COLOR_TOKENS: ReadonlyArray<{ name: string; swatch: string }> = [
   { name: 'danger-hover', swatch: 'bg-danger-hover' },
   { name: 'danger-tint', swatch: 'bg-danger-tint' },
 ];
+
+/** Sample payload for the code viewer: every JSON token type, nesting to fold, and a long string. */
+const SAMPLE_JSON = '{"claimId":"C-48213","amount":1249.5,"approved":true,"reviewer":null,"lines":[{"sku":"A-1","qty":2},{"sku":"B-7","qty":1}],"note":"Shown exactly as the Gateway returned it"}';
+
+/** Short snippets in each on-demand language, written as template literals so the line breaks are real. */
+const CODE_SAMPLES = {
+  expression: `# totals
+total = {{nodes.fetch.output.amount}} * 2
+label = "Claim " + {{input.claimId}}`,
+  sql: `SELECT id, amount -- open claims
+FROM claims
+WHERE status = 'Open' AND amount > 100;`,
+  javascript: `const total = items.reduce((n, i) => n + i.qty, 0);
+return { total, ok: true, note: null }; // done`,
+  csharp: `public record Claim(string Id, decimal Amount)
+{
+    public bool IsLarge => Amount > 1000m; // review
+}`,
+};
+
+/** A small graph for the Live config Structure view sample: one node of several types, a link, an expression and JSON. */
+const SAMPLE_GRAPH: WorkflowGraph = {
+  startNodeId: 'fetch',
+  nodes: [
+    { nodeId: 'fetch', nodeType: 'toolkit.http', displayName: 'Fetch claim', properties: { Url: 'https://example.test/claims/48213', Method: 'GET', Timeout: '30' } },
+    { nodeId: 'shape', nodeType: 'transform.set', properties: { Fields: CODE_SAMPLES.expression, Mode: 'replace' } },
+    { nodeId: 'review', nodeType: 'approval.human', properties: { AssigneeRule: 'role:Approver', SlaWindowMinutes: '120', Context: '{"queue":"claims","priority":2}' } },
+    { nodeId: 'done', nodeType: 'terminal', properties: {} },
+  ],
+  edges: [
+    { edgeId: 'e1', fromNodeId: 'fetch', toNodeId: 'shape', conditionType: 'OnSuccess' },
+    { edgeId: 'e2', fromNodeId: 'shape', toNodeId: 'review', conditionType: 'Always' },
+    { edgeId: 'e3', fromNodeId: 'review', toNodeId: 'done', conditionType: 'OnSuccess' },
+  ],
+};
+
+/** The syntax token kinds measured on the style guide, in display order. */
+const SYNTAX_KINDS: readonly TokenKind[] = ['key', 'string', 'number', 'boolean', 'null', 'punct', 'keyword', 'comment'];
+
+/**
+ * One syntax token's live contrast on the code background of the region it is rendered in.
+ * @param props The token kind.
+ * @remarks
+ * Steps: after layout, read the sample's computed text colour and its code box's computed background
+ * from the browser, compute the WCAG ratio, and show it with a pass or fail against AA (4.5:1).
+ */
+function SyntaxSwatch({ kind }: { kind: TokenKind }) {
+  const ref = useRef<HTMLLIElement>(null);
+  const [ratio, setRatio] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const sample = el?.querySelector('[data-sample]');
+    if (!el || !sample) return;
+    const fg = parseRgb(getComputedStyle(sample).color);
+    const bg = parseRgb(getComputedStyle(el).backgroundColor);
+    if (fg && bg) setRatio(contrastRatio(fg, bg));
+  }, []);
+  return (
+    <li ref={ref} className="flex items-center justify-between gap-2 rounded-sm bg-surface-2 px-2 py-1 font-mono text-xs">
+      <span data-sample className={TOKEN_CLASS[kind]}>
+        {kind}
+      </span>
+      <span className="text-ink-soft" data-testid={`contrast-${kind}`}>
+        {ratio === null ? '...' : `${ratio.toFixed(2)}:1 ${ratio >= 4.5 ? 'AA pass' : 'AA FAIL'}`}
+      </span>
+    </li>
+  );
+}
 
 /** A titled block inside a themed region. */
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -181,6 +256,27 @@ function Samples() {
             {dialog === 'danger' ? 'This removes the asset. Runs already using it are not affected.' : 'This makes the version available to promote.'}
           </ConfirmDialog>
         )}
+      </Section>
+
+      <Section title="Syntax tokens (live contrast on surface-2)">
+        <ul className="grid grid-cols-2 gap-2">
+          {SYNTAX_KINDS.map((k) => (
+            <SyntaxSwatch key={k} kind={k} />
+          ))}
+        </ul>
+      </Section>
+
+      <Section title="Code viewer: JsonView and CodeBlock">
+        <JsonView value={SAMPLE_JSON} label="Sample payload" maxHeightClass="max-h-72" />
+        <JsonView value={'{"truncated": "this was cut off'} label="Invalid JSON sample" />
+        <CodeBlock code={CODE_SAMPLES.expression} language="expression" label="Expression sample" lineNumbers={false} />
+        <CodeBlock code={CODE_SAMPLES.sql} language="sql" label="SQL sample" />
+        <CodeBlock code={CODE_SAMPLES.javascript} language="javascript" label="JavaScript sample" />
+        <CodeBlock code={CODE_SAMPLES.csharp} language="csharp" label="C# sample" />
+      </Section>
+
+      <Section title="Live config Structure view">
+        <ReadOnlyGraphView graph={SAMPLE_GRAPH} />
       </Section>
 
       <Section title="Application header and footer">

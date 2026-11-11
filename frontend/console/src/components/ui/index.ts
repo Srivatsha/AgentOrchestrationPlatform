@@ -5,6 +5,8 @@
  */
 export { Alert, type AlertTone } from './Alert';
 export { Button, buttonClass, type ButtonProps, type ButtonSize, type ButtonVariant } from './Button';
+export { CodeBlock, type CodeBlockProps } from './CodeBlock';
+export { JsonInline, JsonView, type JsonViewProps } from './JsonView';
 export { EmptyState } from './EmptyState';
 export { ReadOnlyNote } from './ReadOnlyNote';
 export { PageHeader, type Crumb } from './PageHeader';

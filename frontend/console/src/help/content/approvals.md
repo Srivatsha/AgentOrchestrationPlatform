@@ -22,7 +22,7 @@ Closed tasks show the decision, who made it, their comment and when.
 ## Review and decide
 
 1. In **Pending**, open a task to review it.
-2. Read the run input and the output of the step before the approval. The page shows them as the server returns them, with sensitive values hidden. If a long payload was shortened, a notice says so.
+2. Read the run input and the output of the step before the approval. The page shows them as the server returns them, with sensitive values hidden. If a long payload was shortened, a notice says so. They appear as formatted, coloured JSON that you can collapse and copy; only spacing is added, and text that is not valid JSON is shown exactly as received with a note.
 3. Choose **Approve** or **Reject**.
 4. A rejection needs a comment. Approving may have one.
 5. Submit your decision. A message confirms **Decision recorded**, and the task leaves the Pending tab.
