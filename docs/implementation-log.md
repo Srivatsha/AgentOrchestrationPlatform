@@ -9,6 +9,9 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-11: Integration tests need their own database
+`631e1e4`: `tests/Shared/TestDatabase.cs` no longer falls back to `AgentPlatformDev`. Integration tests stop with a message unless `AGENTPLATFORM_TEST_DATABASE` names a test database, and they always refuse `AgentPlatformDev`. Test runs that fell back to it had created about 4,000 test tenants, cleaned up the same day (backup `AgentPlatformDev_before_user_cleanup_20261111.bak`). For your own runs, `AgentPlatformTest` exists and is migrated; see docs/local-development.md.
+
 ## 2026-11-11: Swyft brand
 `ec86101` merges `feat/console-brand`. Chunk `build-console-brand`: Architect-Brand, approved first time, built by Black Knight.
 - **Name and logo:** Swyft with the chip logo, a divider and the name in the header; title, favicon, sign-in page and guide renamed.
