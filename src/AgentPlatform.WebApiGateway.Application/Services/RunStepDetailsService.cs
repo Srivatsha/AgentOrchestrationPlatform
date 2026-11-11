@@ -151,7 +151,8 @@ public sealed class RunStepDetailsService : IRunStepDetailsService
     /// <remarks>
     /// Steps:
     /// 1. Nothing to show for a null or empty payload.
-    /// 2. Mask secret asset values, redact (key based, then the shared text filter), then remove URL query strings.
+    /// 2. Mask secret asset values, redact (key based, then the shared text filter), then remove URL query strings
+    ///    (also once before redaction, see Clean).
     ///    A null result at any stage for a non-empty payload means that stage failed: withhold it.
     /// 3. Cut the cleaned text at MaxPayloadLength and flag it.
     /// </remarks>
@@ -171,7 +172,7 @@ public sealed class RunStepDetailsService : IRunStepDetailsService
         return redacted.Length > MaxPayloadLength ? (redacted[..MaxPayloadLength], true, false) : (redacted, false, false);
     }
 
-    /// <summary>The cleaning chain every shown string goes through, in this order: secret masking, redaction, URL query removal. Null means a stage failed (withhold).</summary>
+    /// <summary>The cleaning chain every shown string goes through, in this order: secret masking, redaction, URL query removal (plus an early URL pass, below). Null means a stage failed (withhold).</summary>
     /// <param name="text">The raw text, or null.</param>
     /// <param name="masker">The run's secret masker.</param>
     private string? Clean(string? text, IRunSecretMasker masker)
@@ -181,8 +182,12 @@ public sealed class RunStepDetailsService : IRunStepDetailsService
             return text;
         }
 
+        // URL removal runs once before the redactor as well as after it: the redactor's email pattern would otherwise
+        // turn "https://user:pass@host/p" into "https://user:[REDACTED_EMAIL]/p" and leave the user name behind. It is
+        // idempotent, so the required final pass (after redaction, before the cut) is unchanged.
         var masked = masker.Mask(text);
-        var redacted = masked is null ? null : _redactor.Redact(masked);
+        var stripped = masked is null ? null : RunUrlQueryRemover.Strip(masked);
+        var redacted = stripped is null ? null : _redactor.Redact(stripped);
         return redacted is null ? null : RunUrlQueryRemover.Strip(redacted);
     }
 

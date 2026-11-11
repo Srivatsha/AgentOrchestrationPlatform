@@ -331,6 +331,18 @@ public sealed class RunSecretMaskingTests
         Assert.Equal(1, document.RootElement.GetProperty("n").GetInt32());
     }
 
+    /// <summary>Running the remover twice equals running it once, and a literal marker cannot hide a query glued after it.</summary>
+    [Fact]
+    public void Url_IsIdempotent_AndALiteralMarkerCannotHideAQuery()
+    {
+        var once = RunUrlQueryRemover.StripText("a https://h/p?sig=1 b https://u:p@h2/x#f c");
+        Assert.Equal("a https://h/p?[query removed] b https://h2/x?[query removed] c", once);
+        Assert.Equal(once, RunUrlQueryRemover.StripText(once));
+
+        Assert.Equal("https://h/p?[query removed]", RunUrlQueryRemover.StripText("https://h/p?[query removed]&sig=abc"));
+        Assert.Equal("https://h/p?[query removed] tail", RunUrlQueryRemover.StripText("https://h/p?[query removed] tail"));
+    }
+
     /// <summary>Null and empty pass through; over-deep JSON is withheld.</summary>
     [Fact]
     public void Url_NullEmptyAndOverDeep()

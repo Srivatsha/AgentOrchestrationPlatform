@@ -117,6 +117,48 @@ public sealed class AssetsControllerTests
         Assert.Equal(status, obj.StatusCode);
     }
 
+    /// <summary>isSecret on a non-Text type is a 400 in the standard problem shape, and never reaches a writer.</summary>
+    [Theory]
+    [InlineData("Integer")]
+    [InlineData("Bool")]
+    [InlineData("Json")]
+    [InlineData("Credential")]
+    public async Task Upsert_IsSecretOnANonTextType_Returns400_AndNeverWrites(string type)
+    {
+        var (controller, assets) = Build();
+
+        var result = await controller.Upsert(new UpsertAssetRequest("n", null, type, null, 1, true, "{}", "t", "s", IsSecret: true));
+
+        AssertStatus(result, 400);
+        Assert.Empty(assets.Calls);
+    }
+
+    /// <summary>A secret Text request passes the flag and the value through exactly as sent, and an omitted value stays null (keep the stored one).</summary>
+    [Fact]
+    public async Task Upsert_SecretText_PassesTheFlagAndAnOmittedValueAsNull()
+    {
+        var (controller, assets) = Build();
+
+        Assert.IsType<NoContentResult>(await controller.Upsert(new UpsertAssetRequest("n", null, "Text", "v", null, null, null, null, null, IsSecret: true)));
+        Assert.Equal((true, "v"), assets.LastText);
+
+        Assert.IsType<NoContentResult>(await controller.Upsert(new UpsertAssetRequest("n", null, "Text", null, null, null, null, null, null, IsSecret: true)));
+        Assert.Equal((true, (string?)null), assets.LastText);
+
+        Assert.IsType<NoContentResult>(await controller.Upsert(new UpsertAssetRequest("n", null, "Text", null, null, null, null, null, null)));
+        Assert.Equal((false, (string?)null), assets.LastText);
+    }
+
+    /// <summary>A refusal from the store (flag off without a value) is the standard 400.</summary>
+    [Fact]
+    public async Task Upsert_SecretRuleViolation_Maps400()
+    {
+        var (controller, assets) = Build();
+        assets.Throw = new AssetInvalidInputException("A secret asset needs a new value before it can stop being secret.");
+
+        AssertStatus(await controller.Upsert(new UpsertAssetRequest("n", null, "Text", null, null, null, null, null, null, IsSecret: false)), 400);
+    }
+
     /// <summary>A missing Integer value is a 400, not a saved 0.</summary>
     [Fact]
     public async Task Upsert_IntegerWithoutValue_Returns400_AndNeverWrites()

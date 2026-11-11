@@ -62,7 +62,8 @@ public static class RunUrlQueryRemover
     /// 2. The address runs to the next terminator (see this file's header).
     /// 3. Split it into authority (up to the first '/', '?' or '#'), path (up to the first '?' or '#') and the rest.
     ///    Drop everything up to the last '@' of the authority; keep the path; if there was a rest, append the marker.
-    /// 4. Continue after the address, so each character is visited once.
+    /// 4. An address that already ends in the marker is left as it is (so running this twice is the same as once).
+    /// 5. Continue after the address, so each character is visited once.
     /// </remarks>
     internal static string StripText(string text)
     {
@@ -113,6 +114,23 @@ public static class RunUrlQueryRemover
                 pathEnd++;
             }
 
+            // Idempotence: an address already reduced ("...path?[query removed]") has a space inside the marker, so
+            // the scan above stopped in the middle of it. Step over the marker; only text glued to it counts as a
+            // real query, so a second pass changes nothing and a literal marker cannot hide a query after it.
+            var markerAt = pathEnd < text.Length && string.CompareOrdinal(text, pathEnd, QueryMarker, 0, QueryMarker.Length) == 0;
+            var alreadyMarked = false;
+            if (markerAt)
+            {
+                var afterMarker = pathEnd + QueryMarker.Length;
+                end = afterMarker;
+                while (end < text.Length && !IsTerminator(text[end]))
+                {
+                    end++;
+                }
+
+                alreadyMarked = end == afterMarker;
+            }
+
             var authorityStart = bodyStart;
             var at = authorityEnd > bodyStart ? text.LastIndexOf('@', authorityEnd - 1, authorityEnd - bodyStart) : -1;
             if (at >= bodyStart)
@@ -121,7 +139,7 @@ public static class RunUrlQueryRemover
             }
 
             var hasRest = pathEnd < end;
-            if (authorityStart != bodyStart || hasRest)
+            if (authorityStart != bodyStart || (hasRest && !alreadyMarked))
             {
                 result ??= new StringBuilder(text.Length);
                 result.Append(text, copiedUpTo, bodyStart - copiedUpTo);
