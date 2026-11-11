@@ -20,7 +20,7 @@ description: Tier 10 — runs a pinned agent version in a workflow: the agent.in
 - **Promotion gate:** `WorkflowRegistry.Application/Validation/PromotionGraphValidator.cs` and `WorkflowRegistry.Infrastructure/Persistence/PromotionReadiness.cs`, with `registry.AllowedCredentialScopes`.
 - **Per-step LLM usage (merged `cddd533`):** `observability.CostLedger.NodeKey` (migration 0035) is written from `LlmRequest.NodeId`, derived by `NodeKey.FromNodeId` in `LlmGateway.Domain`. Keep passing the graph node id through so the run step drawer shows the agent step's model, tokens and cost.
 - **Step details:** the run visualizer drawer serves each step's input and output, redacted, from DTF history. Tool calls and results recorded by this chunk show up there, so they must be safe to show after redaction (no credentials in tool arguments or results recorded to history).
-- **Parallel chunk:** `build-asset-secrets` (worktree `C:wtsecret`) may touch `BindingResolver`, `ResolveAssetsActivity` and the Runner DI file. Coordinate by keeping your Runner edits to new files plus the one registration line, and merge master before finishing.
+- **Parallel chunk:** `build-asset-secrets` (worktree `C:\wt\secret`) may touch `BindingResolver`, `ResolveAssetsActivity` and the Runner DI file. Coordinate by keeping your Runner edits to new files plus the one registration line, and merge master before finishing.
 
 ## Deliverables
 - [ ] `AgentInvokeNodeExecutor`, registered without a node-type switch
