@@ -2281,6 +2281,12 @@ public interface IAgentCatalogReader
     /// never changes, so the Runner can read it safely inside a DTF activity.</remarks>
     Task<AgentVersionDefinition?> GetVersionAsync(Guid tenantId, Guid agentVersionId, CancellationToken cancellationToken);
     Task<IReadOnlyList<AgentSummary>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken cancellationToken);
+
+    /// <remarks>Amended 2026-11-08 (matches the shipped code): the agent with all its versions, drafts
+    /// included, or null for a missing or other-tenant agent. Each version carries its row version.
+    /// Reading a draft by version id (GET agents/versions/{id}) also returns drafts today; that is
+    /// left to `build-agent-invoke`, which must refuse a Draft pin at run time.</remarks>
+    Task<AgentDetail?> GetAgentAsync(Guid tenantId, Guid agentId, CancellationToken cancellationToken);
 }
 
 public interface IAgentCatalogWriter
@@ -2292,10 +2298,16 @@ public interface IAgentCatalogWriter
     /// Steps:
     /// 1. Require agents.publish for the validated caller.
     /// 2. Validate limits, the model alias, and that every tool version is Published in this tenant.
-    /// 3. If any tool writes or needs a credential scope, refuse when the caller authored the draft.
-    /// 4. Set Published; the row's content is immutable from here.
+    /// 3. If any tool writes or needs a credential scope, refuse when the caller authored the draft,
+    ///    and (amended 2026-11-08) refuse when the caller authored any pinned tool version that
+    ///    writes or has a credential scope.
+    /// 4. Lock the row (UPDLOCK), then compare expectedRowVersion with the row's current version;
+    ///    a mismatch is a conflict (409) and nothing changes. Null or empty is refused (428), a
+    ///    malformed token is refused (400). The token only ever adds a refusal; every check above
+    ///    still runs.
+    /// 5. Set Published; the row's content is immutable from here.
     /// </remarks>
-    Task PublishVersionAsync(Guid agentVersionId, CancellationToken cancellationToken);
+    Task PublishVersionAsync(Guid agentVersionId, string? expectedRowVersion, CancellationToken cancellationToken);
     Task ArchiveAgentAsync(Guid agentId, CancellationToken cancellationToken);
 }
 
@@ -2303,13 +2315,32 @@ public interface IToolCatalogReader
 {
     Task<IReadOnlyList<ToolVersionDefinition>> GetVersionsAsync(Guid tenantId, IReadOnlyCollection<Guid> toolVersionIds, CancellationToken cancellationToken);
     Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken cancellationToken);
+
+    /// <remarks>Amended 2026-11-08 (matches the shipped code): the tool with all its versions, or null
+    /// for a missing or other-tenant tool. A Published version reports the name and description
+    /// captured when it was published, never the tool's current ones.</remarks>
+    Task<ToolDetail?> GetToolAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken);
 }
 
 public interface IToolCatalogWriter
 {
     Task<Guid> CreateToolAsync(CreateToolRequest request, CancellationToken cancellationToken);
     Task<Guid> SaveDraftVersionAsync(Guid toolId, ToolDraft draft, CancellationToken cancellationToken);
-    Task PublishVersionAsync(Guid toolVersionId, CancellationToken cancellationToken);
+
+    /// <remarks>
+    /// Amended 2026-11-08 (`build-agent-catalog-hardening`).
+    ///
+    /// Steps:
+    /// 1. Require tools.publish for the validated caller (tools.manage alone no longer publishes).
+    /// 2. Lock the draft row (UPDLOCK) in the publish transaction.
+    /// 3. If the version writes or has a credential scope, refuse when the caller authored it
+    ///    (maker-checker, same error shape as agent publish). A ReadOnly version with no credential
+    ///    scope may be self-published.
+    /// 4. Compare expectedRowVersion with the locked row's version: missing 428, malformed 400,
+    ///    stale 409, nothing changed.
+    /// 5. Capture the tool's current name and description onto the version, set Published.
+    /// </remarks>
+    Task PublishVersionAsync(Guid toolVersionId, string? expectedRowVersion, CancellationToken cancellationToken);
 }
 ```
 
@@ -2330,6 +2361,7 @@ CREATE TABLE agents.Agents (
 
 CREATE TABLE agents.AgentVersions (
     AgentVersionId      UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+    [RowVersion]        ROWVERSION       NOT NULL, -- added 2026-11-08: the publish concurrency token
     AgentId             UNIQUEIDENTIFIER NOT NULL REFERENCES agents.Agents(AgentId),
     VersionNumber       INT              NOT NULL,
     Status              NVARCHAR(20)     NOT NULL CHECK (Status IN ('Draft', 'Published')),
@@ -2367,6 +2399,9 @@ CREATE TABLE agents.ToolVersions (
     CredentialTargetType  NVARCHAR(50)     NULL, -- a pointer only, never a secret
     CredentialScopeName   NVARCHAR(100)    NULL,
     AuthoredBy            UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
+    [RowVersion]               ROWVERSION     NOT NULL,  -- added 2026-11-08: the publish concurrency token
+    CapturedToolName           NVARCHAR(100)  NULL,      -- added 2026-11-08: set at publish, what the model sees
+    CapturedToolDescription    NVARCHAR(1000) NULL,      -- added 2026-11-08: set at publish; Published rows require both
     CreatedAt             DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
     PublishedAt           DATETIME2        NULL,
     CONSTRAINT UQ_ToolVersions_Number UNIQUE (ToolId, VersionNumber)
@@ -2384,13 +2419,31 @@ CREATE TABLE agents.AgentVersionTools (
   time, so editing an agent never changes a promoted workflow and DTF replay stays deterministic.
 - **Maker-checker:** an agent version with any `Write` tool or credential scope cannot be published
   by its author. Read-only, no-credential versions may be self-published.
+- **Tool maker-checker (2026-11-08):** publishing a tool version needs `tools.publish`. The author of
+  a tool version that is `Write` or has a credential scope cannot publish it; a ReadOnly version with
+  no credential scope may be self-published. The check repeats in the publish transaction under the
+  row lock, and a database trigger repeats it for anything that bypasses the service.
+- **Publisher-authored tools (2026-11-08):** an agent publish is also refused when the publisher
+  authored any pinned tool version that writes or has a credential scope, checked under the same lock.
+- **Publish concurrency token (2026-11-08):** `AgentVersions` and `ToolVersions` carry a SQL
+  `rowversion`. The version read returns it as an `ETag` header and a body field, and both publish
+  routes require it as `If-Match`: missing is 428, malformed is 400, stale is 409 with nothing
+  changed. It is compared inside the transaction after the server's own lock, so it can only add a
+  refusal and never skips a check. A reviewer therefore publishes exactly what was reviewed.
+- **Captured tool identity (2026-11-08):** the tool name and description the model sees are copied
+  onto the `ToolVersions` row in the publish transaction (`CapturedToolName`,
+  `CapturedToolDescription`). Later edits to `agents.Tools` cannot change a published version. A
+  Draft carries NULL, a Published row must carry both, and the immutability trigger freezes them.
+- **Drafts and invoke (2026-11-08):** `GET agents/versions/{id}` still returns drafts of the caller's
+  tenant. `build-agent-invoke` must refuse a Draft pin when it loads a definition at run time.
 - **Promotion gate:** a workflow version can only be promoted if every pinned version is `Published`
   and every tool credential scope is declared in `registry.CredentialScopeDeclarations`, so the
   Credential Broker's existing per-run check still decides access.
 - **Models:** the alias is a logical name such as `standard` or `high-accuracy`, resolved by LLM
   Gateway routing. Provider keys and real model IDs never appear in an agent definition.
 - **Permissions:** `agents.view` (all personas), `agents.manage` (Admin, Project Owner, Author),
-  `agents.publish` (Admin, Project Owner, Approver), `tools.manage` (Admin, Project Owner, Author).
+  `agents.publish` (Admin, Project Owner, Approver), `tools.manage` (Admin, Project Owner, Author),
+  `tools.publish` (Admin, Project Owner, Approver; added 2026-11-08, migration `0034`).
 - **Deferred:** knowledge and retrieval until a runtime exists; approval of individual tool calls.
   Use a workflow `approval.human` node before a sensitive agent step until then.
 

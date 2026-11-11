@@ -23,7 +23,7 @@ using Xunit;
 public sealed class CostLedgerIntegrationFixture : IAsyncLifetime
 {
     /// <summary>Connection string to the real, shared local SQL Server database - matching every other real-schema test in this solution (e.g. TenantQuotaServiceRealSchemaTests, CredentialBrokerRealDbIntegrationTests).</summary>
-    public const string ConnectionString = @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;";
+    public static readonly string ConnectionString = TestDatabase.ConnectionString();
 
     /// <summary>The pre-existing dev user seeded by build-data-model-migrations' own DevSeed fixture, reused as WorkflowDefinitions.CreatedBy / WorkflowVersions.AuthorId.</summary>
     private static readonly Guid DevUserId = Guid.Parse("22222222-2222-2222-2222-222222222222");

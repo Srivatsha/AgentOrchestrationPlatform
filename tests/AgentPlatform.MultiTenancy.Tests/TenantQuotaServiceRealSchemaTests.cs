@@ -1,7 +1,7 @@
 // File: TenantQuotaServiceRealSchemaTests.cs
 // The real cross-chunk integration check: does this library's TenantQuotaService actually read
 // the tenancy.TenantQuotas table as build-data-model-migrations (a separate, concurrently
-// running Tier 1 chunk) defines it in the shared AgentPlatformDev database? At the time this
+// running Tier 1 chunk) defines it in the shared the test database database? At the time this
 // chunk was built, that chunk had not yet created the tenancy schema there (confirmed by
 // querying sys.tables/sys.schemas directly). Per this chunk's own instructions, this test is
 // written to run for real against the shared database and schema, but skips itself with an
@@ -19,13 +19,13 @@ using Xunit;
 namespace AgentPlatform.MultiTenancy.Tests;
 
 /// <summary>
-/// Targets the real, shared <c>AgentPlatformDev</c> database's <c>tenancy.TenantQuotas</c>
+/// Targets the real, shared <c>the test database</c> database's <c>tenancy.TenantQuotas</c>
 /// table - skips with an explicit message if that schema has not been migrated in yet.
 /// </summary>
 public sealed class TenantQuotaServiceRealSchemaTests
 {
-    private const string SharedConnectionString =
-        @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;";
+    private static readonly string SharedConnectionString =
+        TestDatabase.ConnectionString();
 
     /// <summary>
     /// If <c>tenancy.TenantQuotas</c> exists in the shared database, reading through
@@ -37,7 +37,7 @@ public sealed class TenantQuotaServiceRealSchemaTests
     public async Task TenantQuotasTable_WhenMigrated_IsReadableWithExpectedShape()
     {
         Skip.IfNot(await TenancyTenantQuotasTableExistsAsync(),
-            "tenancy.TenantQuotas does not exist yet in AgentPlatformDev - build-data-model-migrations " +
+            "tenancy.TenantQuotas does not exist yet in the test database - build-data-model-migrations " +
             "had not landed it at the time this chunk was built. Re-run this test once that chunk " +
             "reaches Post-Completion: Approved.");
 
@@ -56,7 +56,7 @@ public sealed class TenantQuotaServiceRealSchemaTests
     /// <returns><c>true</c> if the table exists; <c>false</c> otherwise.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Open a real connection to the shared AgentPlatformDev database.
+    /// 1. Open a real connection to the shared the test database database.
     /// 2. Query sys.tables joined to sys.schemas for tenancy.TenantQuotas by name.
     /// 3. Return whether a matching row was found.
     /// </remarks>

@@ -41,14 +41,21 @@ public interface IAgentCatalogWriter
     /// author. Requires agents.manage.</summary>
     Task<Guid> SaveDraftVersionAsync(Guid agentId, AgentDraft draft, CancellationToken cancellationToken);
 
+    /// <param name="agentVersionId">The draft version to publish.</param>
+    /// <param name="expectedRowVersion">The version's RowVersion token the reviewer saw (the If-Match value). Null or empty is
+    /// refused as precondition required; a malformed token is a validation error; a token that no longer matches is a conflict
+    /// and changes nothing. The token only adds a refusal: every other rule still runs.</param>
+    /// <param name="cancellationToken">Cancels the publish.</param>
     /// <remarks>
     /// Steps:
-    /// 1. Require agents.publish for the validated caller.
-    /// 2. Validate limits, the model alias, and that every tool version is Published in this tenant.
-    /// 3. If any tool writes or needs a credential scope, refuse when the caller authored the draft.
-    /// 4. Set Published; the row's content is immutable from here.
+    /// 1. Require agents.publish for the validated caller; parse the expected row version.
+    /// 2. Under the store's lock, compare the expected row version with the draft's current one.
+    /// 3. Validate limits, the model alias, and that every tool version is Published in this tenant.
+    /// 4. Refuse when the caller authored the draft and any tool writes or needs a credential scope, and also when the
+    ///    caller authored any pinned tool version that writes or needs a credential scope.
+    /// 5. Set Published; the row's content is immutable from here.
     /// </remarks>
-    Task PublishVersionAsync(Guid agentVersionId, CancellationToken cancellationToken);
+    Task PublishVersionAsync(Guid agentVersionId, string? expectedRowVersion, CancellationToken cancellationToken);
 
     /// <summary>Archives an agent (idempotent). Requires agents.manage.</summary>
     Task ArchiveAgentAsync(Guid agentId, CancellationToken cancellationToken);
@@ -69,7 +76,7 @@ public interface IToolCatalogReader
     Task<ToolDetail?> GetToolAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken);
 }
 
-/// <summary>Write side of the tool catalog. Every method requires tools.manage.</summary>
+/// <summary>Write side of the tool catalog. Create and save draft require tools.manage; publish requires tools.publish.</summary>
 public interface IToolCatalogWriter
 {
     /// <summary>Creates a tool. A taken name in the tenant is a conflict.</summary>
@@ -78,6 +85,16 @@ public interface IToolCatalogWriter
     /// <summary>Saves the tool's draft, as for agents. The connector type must be registered.</summary>
     Task<Guid> SaveDraftVersionAsync(Guid toolId, ToolDraft draft, CancellationToken cancellationToken);
 
-    /// <summary>Publishes a tool version. Section 21 gives tools no maker-checker (flagged as an owner decision).</summary>
-    Task PublishVersionAsync(Guid toolVersionId, CancellationToken cancellationToken);
+    /// <param name="toolVersionId">The draft tool version to publish.</param>
+    /// <param name="expectedRowVersion">The version's RowVersion token the reviewer saw (the If-Match value); see
+    /// <see cref="IAgentCatalogWriter.PublishVersionAsync"/> for how null, malformed and stale values are treated.</param>
+    /// <param name="cancellationToken">Cancels the publish.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Require tools.publish (tools.manage alone no longer publishes); parse the expected row version.
+    /// 2. Under the store's lock, compare the expected row version with the draft's current one.
+    /// 3. Re-validate the content; refuse when the caller authored the version and it writes or has a credential scope.
+    /// 4. Capture the tool's name and description onto the version and set Published; both are immutable from here.
+    /// </remarks>
+    Task PublishVersionAsync(Guid toolVersionId, string? expectedRowVersion, CancellationToken cancellationToken);
 }

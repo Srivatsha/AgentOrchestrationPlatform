@@ -2,7 +2,7 @@
 // Real, end-to-end HTTP tests via WebApplicationFactory<Program> for GET /api/v1/session/me - see
 // SessionController.cs's own header for the real UX bug this endpoint fixes. Follows
 // AuthAndHealthIntegrationTests.cs's exact pattern (a real running host, a real JWT, the real
-// local SQL Server at .\SRI / AgentPlatformDev) rather than resolving ISessionProfileReader from a
+// local SQL Server at .\SRI / the test database) rather than resolving ISessionProfileReader from a
 // hand-built container, so the whole path - JWT -> ClaimBasedTenantResolutionStrategy ->
 // SessionController.ResolveTenantId/ResolveUserId -> EfSessionProfileReader -> real
 // tenancy.Tenants/tenancy.Users rows - is proven together, not piecemeal.
@@ -38,6 +38,10 @@ public sealed class SessionIntegrationTests : IClassFixture<SessionIntegrationTe
         /// <inheritdoc />
         protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
         {
+            // The host reads its connection strings eagerly in Program, before test-supplied configuration is
+            // applied, and its Development appsettings name the shared development database; environment
+            // variables are added after that file, so this is what points the host at the test database.
+            TestDatabase.ExportToHostEnvironment("Gateway", "WorkflowRegistry", "Tenancy", "AssetsDatabase", "AgentToolkitDatabase", "AgentRuntimeDatabase");
             builder.ConfigureAppConfiguration((_, config) =>
             {
                 config.AddInMemoryCollection(new Dictionary<string, string?>

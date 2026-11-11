@@ -46,6 +46,8 @@ public sealed record AgentSummary(
     int? LatestPublishedVersionNumber);
 
 /// <summary>One agent version with all of its content and pinned tool versions.</summary>
+/// <remarks>RowVersion is the publish concurrency token (16 hex characters): the ETag of the version.
+/// A publish must send the value the reviewer saw; any later save of the draft changes it.</remarks>
 public sealed record AgentVersionDefinition(
     Guid AgentVersionId,
     Guid AgentId,
@@ -61,7 +63,8 @@ public sealed record AgentVersionDefinition(
     Guid? PublishedBy,
     DateTime CreatedAt,
     DateTime? PublishedAt,
-    IReadOnlyList<Guid> ToolVersionIds);
+    IReadOnlyList<Guid> ToolVersionIds,
+    string RowVersion);
 
 /// <summary>One agent with every version. An addition beyond section 21.</summary>
 public sealed record AgentDetail(AgentSummary Agent, IReadOnlyList<AgentVersionDefinition> Versions);
@@ -100,6 +103,9 @@ public sealed record ToolSummary(
     int? LatestPublishedVersionNumber);
 
 /// <summary>One tool version with all of its content.</summary>
+/// <remarks>ToolName and ToolDescription are what the model sees. For a Published version they are the values
+/// captured at publish and never change; for a Draft they are the tool's current values. RowVersion is the
+/// publish concurrency token, as for agent versions.</remarks>
 public sealed record ToolVersionDefinition(
     Guid ToolVersionId,
     Guid ToolId,
@@ -117,7 +123,8 @@ public sealed record ToolVersionDefinition(
     Guid AuthoredBy,
     Guid? PublishedBy,
     DateTime CreatedAt,
-    DateTime? PublishedAt);
+    DateTime? PublishedAt,
+    string RowVersion);
 
 /// <summary>One tool with every version. An addition beyond section 21.</summary>
 public sealed record ToolDetail(ToolSummary Tool, IReadOnlyList<ToolVersionDefinition> Versions);

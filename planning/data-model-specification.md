@@ -916,6 +916,11 @@ Differences from the §21 sketch (all additive; the migration is authoritative):
   (that column is already `UNIQUE`), `OperationConfigJson`/`InputSchemaJson` are `ISJSON` checked, and
   the limits are positive (`CHECK`).
 - `AgentVersions.AuthoredBy` means the **last user to save the draft's content** (maker-checker).
+- Migration `0034` (`build-agent-catalog-hardening`, 2026-11-08) adds `[RowVersion] ROWVERSION NOT NULL` to
+  `AgentVersions` and `ToolVersions` (the publish `If-Match` token), and `CapturedToolName` and
+  `CapturedToolDescription` to `ToolVersions` (the identity the model sees, copied from `agents.Tools` at
+  publish; existing Published rows are backfilled; `CK_ToolVersions_CapturedIdentity` requires both on a
+  `Published` row and NULL on a `Draft`).
 
 ```sql
 CREATE TABLE agents.Agents (
@@ -941,6 +946,7 @@ CREATE TABLE agents.AgentVersions (
     MaxContextTokens    INT              NOT NULL CHECK (MaxContextTokens > 0),
     AuthoredBy          UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId), -- the LAST user to save the content
     PublishedBy         UNIQUEIDENTIFIER NULL REFERENCES tenancy.Users(UserId),
+    [RowVersion]        ROWVERSION       NOT NULL, -- 0034: publish concurrency token
     CreatedAt           DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
     PublishedAt         DATETIME2        NULL,
     CONSTRAINT UQ_AgentVersions_Number UNIQUE (AgentId, VersionNumber),
@@ -976,6 +982,9 @@ CREATE TABLE agents.ToolVersions (
     CredentialScopeName   NVARCHAR(100)    NULL,
     AuthoredBy            UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
     PublishedBy           UNIQUEIDENTIFIER NULL REFERENCES tenancy.Users(UserId), -- added beyond section 21
+    [RowVersion]               ROWVERSION     NOT NULL,  -- 0034: publish concurrency token
+    CapturedToolName           NVARCHAR(100)  NULL,      -- 0034: set at publish
+    CapturedToolDescription    NVARCHAR(1000) NULL,      -- 0034: set at publish
     CreatedAt             DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
     PublishedAt           DATETIME2        NULL,
     CONSTRAINT UQ_ToolVersions_Number UNIQUE (ToolId, VersionNumber),
@@ -1005,11 +1014,14 @@ granted `UPDATE` per row, so immutability is a trigger, not a grant):
 | `agents.TR_AgentVersions_PublishedNotDeletable` | A `Published` agent version cannot be deleted (50325). |
 | `agents.TR_ToolVersions_PublishedImmutable` | A `Published` tool version is never updated (50331); publishing leaves content unchanged (50332). |
 | `agents.TR_ToolVersions_PublishedNotDeletable` | A `Published` tool version cannot be deleted (50333). |
+| `agents.TR_ToolVersions_PublishGuard` (0034, `AFTER UPDATE`) | On Draft to Published, the captured name and description must equal the tool's current ones (50335), and the author cannot publish a version that is `Write` or has a credential scope (50336). |
+| `agents.TR_AgentVersions_PublisherAuthoredTool` (0034, `AFTER UPDATE`) | An agent version cannot be published by the author of a pinned tool version that is `Write` or has a credential scope (50327). The original author rule (50324) is ordered first. |
 | `agents.TR_AgentVersionTools_Guard` | The links of a `Published` agent version cannot be added or removed (50341, 50342), and a link cannot join an agent and a tool of different tenants (50343). |
 
 Grants: `0033_Agents_SecurityGrants.sql` gives `app_role` CRUD on the schema. Permissions
 `agents.view`, `agents.manage`, `agents.publish` and `tools.manage` are seeded by
-`0033_Agents_SeedPermissions.sql`, attached to the existing personas by role name:
+`0033_Agents_SeedPermissions.sql`, and `tools.publish` by `0034_Agents_SeedToolsPublish.sql`, attached to
+the existing personas by role name:
 
 | Code | Admin | Project Owner | Author | Approver | Viewer |
 |---|---|---|---|---|---|
@@ -1017,6 +1029,7 @@ Grants: `0033_Agents_SecurityGrants.sql` gives `app_role` CRUD on the schema. Pe
 | `agents.manage` | yes | yes | yes | no | no |
 | `agents.publish` | yes | yes | no | yes | no |
 | `tools.manage` | yes | yes | yes | no | no |
+| `tools.publish` | yes | yes | no | yes | no |
 
 ---
 

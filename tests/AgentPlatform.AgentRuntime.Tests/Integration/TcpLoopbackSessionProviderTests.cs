@@ -2,7 +2,7 @@
 // The end-to-end integration suite for this chunk's real ISessionProvider implementation,
 // exercising every real system this component actually depends on: the real, separately-running
 // AgentPlatform.CredentialBroker.Api (via CredentialBrokerProcessFixture), the real
-// .\SRI/AgentPlatformDev database (execution.RunHistory/registry.* via RealRunFixture,
+// .\SRI/the test database database (execution.RunHistory/registry.* via RealRunFixture,
 // security.SessionRecordingIndex via the real AgentRuntimeDbContext), and a real TCP connection
 // to a real, standalone listener (LoopbackTcpTestServer). No fakes/mocks stand in for any of
 // these three - see this chunk's dispatch brief's instruction to verify against real

@@ -2,7 +2,7 @@
 // Real-SQL-Server tests for TenantQuotaService, using the library's own TenantQuotaDbContext
 // (not a fake) against a throwaway database on .\SRI whose schema/table EF Core creates from
 // TenantQuotaDbContext's own OnModelCreating - i.e. the real tenancy.TenantQuotas shape, just in
-// an isolated database rather than the shared AgentPlatformDev, since build-data-model-migrations
+// an isolated database rather than the shared the test database, since build-data-model-migrations
 // (a separate, concurrently running chunk) may not have created the real tenancy schema there
 // yet. TenantQuotaServiceRealSchemaTests (below) separately targets the actual shared database
 // and tenancy.TenantQuotas table, skipping itself with a clear message if that schema is not yet

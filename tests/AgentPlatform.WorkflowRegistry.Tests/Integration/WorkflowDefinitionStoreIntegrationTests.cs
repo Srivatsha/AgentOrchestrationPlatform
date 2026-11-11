@@ -1,6 +1,6 @@
 // File: WorkflowDefinitionStoreIntegrationTests.cs
 // Real-database integration tests for EfWorkflowDefinitionStore against the actual
-// .\SRI/AgentPlatformDev registry.* tables build-data-model-migrations created for real. Covers
+// .\SRI/the test database registry.* tables build-data-model-migrations created for real. Covers
 // this chunk's Deliverables directly: server-side structural validation (never trust the client
 // alone) and the content-hash no-op check.
 

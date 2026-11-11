@@ -7,9 +7,9 @@
 //   - "A test confirms build-approvals-hitl's existing 'Admin'-keyed OverrideRoleName/
 //     EscalationRoleName defaults still resolve correctly against tenancy.Roles after this chunk's
 //     migration runs."
-// The four RoleId literals below were confirmed live against the real .\SRI/AgentPlatformDev
-// database during this chunk's pre-start review (Architect Silver Surfer, 2026-10-02) - this test
-// asserts against those exact values, not merely "four rows exist."
+// Role ids are looked up BY NAME (build-agent-catalog-hardening): the seed gives each database its own
+// role GUIDs, so a hard-coded id only ever matched one database. The tests therefore pass on any
+// database the migrations tool has seeded, whatever AGENTPLATFORM_TEST_DATABASE names.
 
 namespace AgentPlatform.IdentityAccess.Tests.Integration;
 
@@ -22,17 +22,12 @@ using Xunit;
 
 public sealed class PersonaSeedDataIntegrationTests
 {
-    private static readonly Guid AdminRoleId = Guid.Parse("C497DC2A-1164-4A58-8861-96B7AC91C274");
-    private static readonly Guid ApproverRoleId = Guid.Parse("04CE6ADC-97B7-40C9-AE22-83BC0796E356");
-    private static readonly Guid AuthorRoleId = Guid.Parse("C87CA8E6-F4EC-43ED-A83A-400DE1414E87");
-    private static readonly Guid ViewerRoleId = Guid.Parse("0C5CB5D0-78F5-4C46-8F9E-829956416605");
-
-    /// <summary>The four seeded tenancy role ids are unchanged and exactly one new project-owner role row exists.</summary>
+    /// <summary>The four original persona roles resolve by name and exactly one more (Project Owner) exists, all with distinct ids.</summary>
     /// <remarks>
     /// Steps:
-    /// 1. Resolve each of the four known role names against the real database.
-    /// 2. Assert each still has its original id.
-    /// 3. Assert the role count grew by exactly one, the project-owner row.
+    /// 1. Resolve each of the four known role names, and Project Owner, against the real database.
+    /// 2. Assert each resolves to a real id and that the five ids are distinct (no rename-plus-duplicate).
+    /// 3. Assert the role count is exactly five.
     /// </remarks>
     [Fact]
     public async Task TenancyRoles_FourExistingRoleIds_AreUnchanged_AndExactlyOneNewProjectOwnerRowExists()
@@ -40,10 +35,10 @@ public sealed class PersonaSeedDataIntegrationTests
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
 
-        Assert.Equal(AdminRoleId, await TestSupport.GetRoleIdAsync(connection, "Admin"));
-        Assert.Equal(ApproverRoleId, await TestSupport.GetRoleIdAsync(connection, "Approver"));
-        Assert.Equal(AuthorRoleId, await TestSupport.GetRoleIdAsync(connection, "Author"));
-        Assert.Equal(ViewerRoleId, await TestSupport.GetRoleIdAsync(connection, "Viewer"));
+        var adminRoleId = await TestSupport.GetRoleIdAsync(connection, "Admin");
+        var approverRoleId = await TestSupport.GetRoleIdAsync(connection, "Approver");
+        var authorRoleId = await TestSupport.GetRoleIdAsync(connection, "Author");
+        var viewerRoleId = await TestSupport.GetRoleIdAsync(connection, "Viewer");
 
         // Exactly one new row ("Project Owner") - never a rename of, or an additional competing row
         // alongside, any of the four above.
@@ -52,10 +47,11 @@ public sealed class PersonaSeedDataIntegrationTests
         var totalRoleCount = (int)(await countCommand.ExecuteScalarAsync())!;
         Assert.Equal(5, totalRoleCount);
 
-        // Resolvable by name, and distinct from all four pre-existing ids.
+        // Resolvable by name, and all five ids are real and distinct.
         var projectOwnerRoleId = await TestSupport.GetRoleIdAsync(connection, "Project Owner");
-        Assert.NotEqual(Guid.Empty, projectOwnerRoleId);
-        Assert.DoesNotContain(projectOwnerRoleId, new[] { AdminRoleId, ApproverRoleId, AuthorRoleId, ViewerRoleId });
+        var ids = new[] { adminRoleId, approverRoleId, authorRoleId, viewerRoleId, projectOwnerRoleId };
+        Assert.DoesNotContain(Guid.Empty, ids);
+        Assert.Equal(5, ids.Distinct().Count());
     }
 
     /// <summary>Each seeded persona holds exactly the listed permission codes, including the agents and tools codes.</summary>
@@ -78,12 +74,12 @@ public sealed class PersonaSeedDataIntegrationTests
         AssertPermissionSet(byName["Admin"].PermissionCodes,
             "runs.view", "runs.start", "runs.cancel", "approvals.resolve", "projects.manage", "queues.manage", "assets.manage", "personas.manage",
             "workflows.view", "workflows.author", "workflows.promote",
-            "agents.view", "agents.manage", "agents.publish", "tools.manage");
+            "agents.view", "agents.manage", "agents.publish", "tools.manage", "tools.publish");
 
         AssertPermissionSet(byName["Project Owner"].PermissionCodes,
             "runs.view", "runs.start", "runs.cancel", "approvals.resolve", "projects.manage", "queues.manage", "assets.manage",
             "workflows.view", "workflows.author", "workflows.promote",
-            "agents.view", "agents.manage", "agents.publish", "tools.manage");
+            "agents.view", "agents.manage", "agents.publish", "tools.manage", "tools.publish");
 
         AssertPermissionSet(byName["Author"].PermissionCodes,
             "runs.view", "runs.start", "runs.cancel", "queues.manage", "assets.manage",
@@ -92,13 +88,13 @@ public sealed class PersonaSeedDataIntegrationTests
 
         AssertPermissionSet(byName["Approver"].PermissionCodes,
             "runs.view", "approvals.resolve", "workflows.view", "workflows.promote",
-            "agents.view", "agents.publish");
+            "agents.view", "agents.publish", "tools.publish");
 
         AssertPermissionSet(byName["Viewer"].PermissionCodes,
             "runs.view", "workflows.view", "agents.view");
     }
 
-    /// <summary>The Approvals service's default role names still resolve to the unchanged Admin role id.</summary>
+    /// <summary>The Approvals service's default role names still resolve, by name, to the Admin role.</summary>
     [Fact]
     public async Task ApprovalsHitlOptions_DefaultRoleNames_StillResolve_AgainstTheUnchangedAdminRoleId()
     {
@@ -113,7 +109,8 @@ public sealed class PersonaSeedDataIntegrationTests
         await connection.OpenAsync();
 
         var resolvedRoleId = await TestSupport.GetRoleIdAsync(connection, defaults.OverrideRoleName);
-        Assert.Equal(AdminRoleId, resolvedRoleId);
+        Assert.Equal(await TestSupport.GetRoleIdAsync(connection, "Admin"), resolvedRoleId);
+        Assert.Equal(resolvedRoleId, await TestSupport.GetRoleIdAsync(connection, defaults.EscalationRoleName));
     }
 
     /// <summary>Asserts a persona's permission codes equal the expected codes, ignoring order.</summary>

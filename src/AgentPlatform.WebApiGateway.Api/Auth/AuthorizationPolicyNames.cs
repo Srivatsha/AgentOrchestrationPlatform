@@ -48,6 +48,9 @@ public static class AuthorizationPolicyNames
     /// <summary>Publishing an agent version (section 21): <c>agents.publish</c>. The service re-checks it and applies maker-checker.</summary>
     public const string CanPublishAgent = "CanPublishAgent";
 
-    /// <summary>Creating, editing and publishing tools (section 21): <c>tools.manage</c>.</summary>
+    /// <summary>Creating and editing tools and saving drafts (section 21): <c>tools.manage</c>.</summary>
     public const string CanManageTool = "CanManageTool";
+
+    /// <summary>Publishing a tool version (section 21): <c>tools.publish</c>. The service re-checks it and applies maker-checker.</summary>
+    public const string CanPublishTool = "CanPublishTool";
 }

@@ -93,18 +93,22 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
-    /// 1. Require agents.publish for the validated caller.
-    /// 2. The store locks the draft in the caller's tenant (missing or foreign = not found; not a draft = conflict).
+    /// 1. Require agents.publish for the validated caller, then parse the expected row version (missing = precondition
+    ///    required, malformed = validation error).
+    /// 2. The store locks the draft in the caller's tenant (missing or foreign = not found; not a draft = conflict) and
+    ///    compares the row version under that lock (a stale token = conflict, nothing changed).
     /// 3. Inside that transaction: re-validate limits and alias, require every pinned tool version Published,
-    ///    and refuse the author when any tool writes or needs a credential scope (maker-checker).
+    ///    refuse the author when any tool writes or needs a credential scope (maker-checker), and refuse the publisher
+    ///    when they authored any pinned tool version that writes or needs a credential scope.
     /// 4. The store sets Published, PublishedBy and PublishedAt; a SQL trigger repeats these rules.
     /// </remarks>
-    public async Task PublishVersionAsync(Guid agentVersionId, CancellationToken cancellationToken)
+    public async Task PublishVersionAsync(Guid agentVersionId, string? expectedRowVersion, CancellationToken cancellationToken)
     {
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.AgentsPublish).ConfigureAwait(false);
+        var expected = RowVersionToken.Parse(expectedRowVersion);
         try
         {
-            await _store.PublishAsync(tenantId, agentVersionId, userId, (version, tools) =>
+            await _store.PublishAsync(tenantId, agentVersionId, userId, expected, (version, tools) =>
             {
                 _validation.ValidateAgentDraft(new AgentDraft(
                     version.SystemInstructions, version.ModelAlias, version.MaxIterations, version.MaxContextTokens, version.ToolVersionIds));
@@ -121,12 +125,26 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
                 {
                     throw new AgentCatalogMakerCheckerException();
                 }
+
+                if (tools.Any(t => MakerCheckerRule.IsPublisherAuthoredToolViolation(
+                        userId, t.AuthoredBy, t.SideEffect == ToolSideEffect.Write, t.CredentialScopeName)))
+                {
+                    throw new AgentCatalogMakerCheckerException(
+                        "You authored a pinned tool version that writes or needs a credential scope, so a different person must publish this agent version.");
+                }
             }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (AgentCatalogConflictException ex)
+        {
+            _logger.LogWarning(
+                "Agent catalog: publish of agent version {AgentVersionId} by {UserId} in tenant {TenantId} refused: {Reason}",
+                agentVersionId, userId, tenantId, ex.Message);
+            throw;
         }
         catch (AgentCatalogMakerCheckerException)
         {
             _logger.LogWarning(
-                "Agent catalog: maker-checker refused publish of agent version {AgentVersionId} by its author {UserId} in tenant {TenantId}.",
+                "Agent catalog: maker-checker refused publish of agent version {AgentVersionId} by {UserId} (author of the version or of a pinned tool) in tenant {TenantId}.",
                 agentVersionId, userId, tenantId);
             throw;
         }

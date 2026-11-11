@@ -1,6 +1,6 @@
 // File: TestSupport.cs
 // Shared helpers for the Integration/ test suite - every test in this folder runs against the real
-// local SQL Server instance at .\SRI, database AgentPlatformDev (the same database every other Tier
+// local SQL Server instance at .\SRI, database the test database (the same database every other Tier
 // 1-4 chunk's own real-infrastructure tests use), never a mock or an EnsureCreated throwaway
 // schema - this component maps onto tables build-data-model-migrations' own DbUp runner creates for
 // real (0016_Queues_SchemaAndTables.sql / 0016_Queues_SecurityGrants.sql), and this chunk's own
@@ -31,7 +31,7 @@ public static class TestSupport
     public const string QueueSweepCollection = "QueueSweep";
 
     /// <summary>The real local SQL Server instance/database every Tier 1-4 chunk's own tests already run against.</summary>
-    public const string ConnectionString = @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;";
+    public static readonly string ConnectionString = TestDatabase.ConnectionString();
 
     /// <summary>
     /// Builds a <see cref="QueuesDbContext"/> whose ambient tenant is fixed to

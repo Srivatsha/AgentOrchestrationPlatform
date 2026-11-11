@@ -121,7 +121,8 @@ builder.Services.AddAuthorizationBuilder()
     .AddPolicy(AuthorizationPolicyNames.CanViewAgent, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.AgentsView)))
     .AddPolicy(AuthorizationPolicyNames.CanManageAgent, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.AgentsManage)))
     .AddPolicy(AuthorizationPolicyNames.CanPublishAgent, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.AgentsPublish)))
-    .AddPolicy(AuthorizationPolicyNames.CanManageTool, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.ToolsManage)));
+    .AddPolicy(AuthorizationPolicyNames.CanManageTool, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.ToolsManage)))
+    .AddPolicy(AuthorizationPolicyNames.CanPublishTool, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.ToolsPublish)));
 
 // --- CORS: Console and Studio are both browser SPAs served from a different origin than this
 // Api (Vite dev servers on their own localhost ports; a real deployment would serve them from a

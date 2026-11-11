@@ -72,6 +72,10 @@ public sealed class CredentialBrokerProcessFixture : IAsyncLifetime
             UseShellExecute = false,
         };
 
+        // The child Broker reads its own appsettings.json, which names the shared development database; the environment
+        // variable (read after the appsettings files) points it at this run's test database instead.
+        startInfo.Environment["ConnectionStrings__CredentialBrokerDatabase"] = TestDatabase.ConnectionString();
+
         _process = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start the Credential Broker Api process.");
 
         _process.OutputDataReceived += (_, _) => { };

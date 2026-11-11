@@ -16,6 +16,10 @@ namespace AgentPlatform.AgentCatalog.Tests.Integration;
 /// <summary>Direct-SQL tests of the catalog's triggers and constraints; see the file header.</summary>
 public sealed class AgentCatalogSqlGuardTests
 {
+    /// <summary>Publishes a tool version the way the store does: status fields plus the captured name and description.</summary>
+    private const string PublishToolSql =
+        "UPDATE tv SET Status = 'Published', PublishedBy = @U, PublishedAt = SYSUTCDATETIME(), CapturedToolName = t.Name, CapturedToolDescription = t.Description FROM agents.ToolVersions tv INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId WHERE tv.ToolVersionId = @V;";
+
     /// <summary>The rows a guard test needs: a tenant, two users and an agent in that tenant.</summary>
     private sealed record Seed(Guid TenantId, Guid UserId, Guid OtherUserId, Guid AgentId);
 
@@ -39,14 +43,15 @@ public sealed class AgentCatalogSqlGuardTests
     /// <param name="status">"Draft" or "Published".</param>
     /// <param name="sideEffect">"ReadOnly" or "Write".</param>
     /// <param name="scope">Credential scope name, or null for none (a target type is set when a scope is).</param>
+    /// <param name="publishedBy">Who publishes when promoted; defaults to <paramref name="user"/>.</param>
     /// <returns>The new tool version id.</returns>
     /// <remarks>
     /// Steps:
     /// 1. Insert the tool row with a unique name.
     /// 2. Insert the version as a Draft with no published fields.
-    /// 3. When Published was asked for, flip it with the content untouched.
+    /// 3. When Published was asked for, flip it with the content untouched, copying the tool's name and description onto it as the service does.
     /// </remarks>
-    private static async Task<Guid> InsertToolVersionAsync(Guid tenantId, Guid user, string status = "Published", string sideEffect = "ReadOnly", string? scope = null)
+    private static async Task<Guid> InsertToolVersionAsync(Guid tenantId, Guid user, string status = "Published", string sideEffect = "ReadOnly", string? scope = null, Guid? publishedBy = null)
     {
         var toolId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
@@ -59,7 +64,7 @@ public sealed class AgentCatalogSqlGuardTests
             ("@CT", scope is null ? null : "HttpApi"), ("@CS", scope), ("@U", user));
         if (status == "Published")
         {
-            await ExecAsync("UPDATE agents.ToolVersions SET Status = 'Published', PublishedBy = @U, PublishedAt = SYSUTCDATETIME() WHERE ToolVersionId = @V;", ("@U", user), ("@V", versionId));
+            await ExecAsync(PublishToolSql, ("@U", publishedBy ?? user), ("@V", versionId));
         }
 
         return versionId;
@@ -183,7 +188,7 @@ public sealed class AgentCatalogSqlGuardTests
     public async Task SelfPublishWithWriteOrCredentialTool_IsRefusedInSql(string sideEffect, string? scope)
     {
         var seed = await SeedAsync();
-        var tool = await InsertToolVersionAsync(seed.TenantId, seed.UserId, sideEffect: sideEffect, scope: scope);
+        var tool = await InsertToolVersionAsync(seed.TenantId, seed.UserId, sideEffect: sideEffect, scope: scope, publishedBy: seed.OtherUserId);
         var draft = await InsertAgentVersionAsync(seed);
         await ExecAsync("INSERT INTO agents.AgentVersionTools (AgentVersionId, ToolVersionId) VALUES (@V, @T);", ("@V", draft), ("@T", tool));
         const string publish = "UPDATE agents.AgentVersions SET Status = 'Published', PublishedBy = @P, PublishedAt = SYSUTCDATETIME() WHERE AgentVersionId = @V;";
@@ -216,7 +221,7 @@ public sealed class AgentCatalogSqlGuardTests
         var tool = await InsertToolVersionAsync(seed.TenantId, seed.UserId, status: "Draft");
 
         var ex = await FailsAsync(
-            "UPDATE agents.ToolVersions SET Status = 'Published', PublishedBy = @U, PublishedAt = SYSUTCDATETIME(), OperationConfigJson = '{\"a\":1}' WHERE ToolVersionId = @V;",
+            "UPDATE tv SET Status = 'Published', PublishedBy = @U, PublishedAt = SYSUTCDATETIME(), CapturedToolName = t.Name, CapturedToolDescription = t.Description, OperationConfigJson = '{\"a\":1}' FROM agents.ToolVersions tv INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId WHERE tv.ToolVersionId = @V;",
             ("@U", seed.UserId), ("@V", tool));
 
         Assert.Equal(50332, ex.Number);
@@ -272,8 +277,8 @@ public sealed class AgentCatalogSqlGuardTests
             @"INSERT INTO agents.AgentVersions (AgentVersionId, AgentId, VersionNumber, Status, SystemInstructions, MaxIterations, MaxContextTokens, AuthoredBy, PublishedBy, PublishedAt)
               VALUES (NEWID(), @A, 1, 'Published', 'hello', 5, 1000, @U, @U, SYSUTCDATETIME());", ("@A", seed.AgentId), ("@U", seed.UserId));
         var tool = await FailsAsync(
-            @"INSERT INTO agents.ToolVersions (ToolVersionId, ToolId, VersionNumber, Status, ConnectorType, OperationConfigJson, InputSchemaJson, SideEffect, AuthoredBy, PublishedBy, PublishedAt)
-              VALUES (NEWID(), @Id, 1, 'Published', @C, '{}', '{}', 'ReadOnly', @U, @U, SYSUTCDATETIME());", ("@Id", toolId), ("@C", Connector), ("@U", seed.UserId));
+            @"INSERT INTO agents.ToolVersions (ToolVersionId, ToolId, VersionNumber, Status, ConnectorType, OperationConfigJson, InputSchemaJson, SideEffect, AuthoredBy, PublishedBy, PublishedAt, CapturedToolName, CapturedToolDescription)
+              VALUES (NEWID(), @Id, 1, 'Published', @C, '{}', '{}', 'ReadOnly', @U, @U, SYSUTCDATETIME(), 'n', 'd');", ("@Id", toolId), ("@C", Connector), ("@U", seed.UserId));
 
         Assert.Equal(50326, agent.Number);
         Assert.Equal(50334, tool.Number);
@@ -311,7 +316,7 @@ public sealed class AgentCatalogSqlGuardTests
         var tool = await InsertToolVersionAsync(seed.TenantId, seed.UserId, status: "Draft");
 
         var ex = await FailsAsync(
-            $"UPDATE agents.ToolVersions SET Status = 'Published', PublishedBy = @U, PublishedAt = SYSUTCDATETIME(), {column} = @X WHERE ToolVersionId = @V;",
+            $"UPDATE tv SET Status = 'Published', PublishedBy = @U, PublishedAt = SYSUTCDATETIME(), CapturedToolName = t.Name, CapturedToolDescription = t.Description, {column} = @X FROM agents.ToolVersions tv INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId WHERE tv.ToolVersionId = @V;",
             ("@U", seed.UserId), ("@V", tool), ("@X", value));
 
         Assert.Equal(50332, ex.Number);

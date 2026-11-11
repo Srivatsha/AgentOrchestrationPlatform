@@ -23,8 +23,11 @@ public sealed class CatalogCallerGuard
     /// <summary>Permission code: publish an agent version.</summary>
     public const string AgentsPublish = "agents.publish";
 
-    /// <summary>Permission code: create, edit and publish tools.</summary>
+    /// <summary>Permission code: create and edit tools (not publish).</summary>
     public const string ToolsManage = "tools.manage";
+
+    /// <summary>Permission code: publish a tool version.</summary>
+    public const string ToolsPublish = "tools.publish";
 
     private readonly ITenantContextAccessor _tenant;
     private readonly ICallerContextAccessor _caller;

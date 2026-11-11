@@ -1,5 +1,5 @@
 // File: WorkflowVersionHistoryIntegrationTests.cs
-// Real-database tests (.\SRI / AgentPlatformDev, no mocks) for the Studio version-lifecycle
+// Real-database tests (.\SRI / the test database, no mocks) for the Studio version-lifecycle
 // features: optimistic-concurrency on SaveDraftAsync (happy path + 409 path + the race the unique
 // version number guards), version listing / fetching / head, restore-as-new-version, the
 // promotion overview, and the maker-checker rejection on both promote and rollback. A second real

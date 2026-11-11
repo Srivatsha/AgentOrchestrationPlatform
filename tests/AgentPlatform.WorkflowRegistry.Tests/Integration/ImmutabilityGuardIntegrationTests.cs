@@ -4,7 +4,7 @@
 // request itself, first." Tests WorkflowRegistryDbContext.SaveChangesAsync's own pre-commit guard
 // directly (by attempting the exact mutation this component's own API structurally has no method
 // to perform) and confirms the database trigger from build-data-model-migrations is still there
-// as the independent backstop, both against the real .\SRI/AgentPlatformDev database.
+// as the independent backstop, both against the real .\SRI/the test database database.
 
 using AgentPlatform.WorkflowRegistry.Application.Validation;
 using AgentPlatform.WorkflowRegistry.Domain.Entities;

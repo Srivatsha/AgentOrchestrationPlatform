@@ -7,6 +7,7 @@
 // fragment chosen by this code or a generated parameter NAME list (@p0, @p1, ...), never a value.
 
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
+using AgentPlatform.AgentCatalog.Domain.Rules;
 using Microsoft.Data.SqlClient;
 
 namespace AgentPlatform.AgentCatalog.Infrastructure.Persistence;
@@ -90,6 +91,11 @@ internal static class SqlCatalogSupport
     public static Exception? Translate(SqlException ex) => ex.Number switch
     {
         50324 => new AgentCatalogMakerCheckerException(),
+        50327 => new AgentCatalogMakerCheckerException(
+            "You authored a pinned tool version that writes or needs a credential scope, so a different person must publish this agent version."),
+        50336 => new AgentCatalogMakerCheckerException(
+            "The author of this tool version cannot publish it: it writes or needs a credential scope, so a different person must publish it."),
+        50335 => new AgentCatalogConflictException("The tool's name or description changed during publish; review it and publish again."),
         50323 => new AgentCatalogValidationException("Every pinned tool version must be Published before the agent version can be published."),
         50321 or 50331 or 50341 or 50342 => new AgentCatalogConflictException("A published version cannot be changed."),
         50322 or 50332 => new AgentCatalogConflictException("Content cannot change while publishing."),
@@ -100,6 +106,16 @@ internal static class SqlCatalogSupport
             new AgentCatalogValidationException("ConnectorType is not registered in the connector registry."),
         _ => null,
     };
+
+    /// <summary>The 409 message for a publish whose expected row version no longer matches the draft.</summary>
+    public const string StaleVersionMessage = "The version changed after it was reviewed; reload it, review the current content, and publish again.";
+
+    /// <summary>True when the locked row's token equals the client's expected row version.</summary>
+    /// <param name="currentToken">The row's current token (16 hex characters).</param>
+    /// <param name="expected">The client's expected 8 bytes, already parsed.</param>
+    /// <returns>True only for an exact match.</returns>
+    public static bool RowVersionMatches(string currentToken, byte[] expected) =>
+        string.Equals(currentToken, RowVersionToken.Format(expected), StringComparison.Ordinal);
 
     /// <summary>Builds a parameter-name list such as "@p0, @p1" and its values for an IN clause.</summary>
     /// <param name="prefix">Parameter name prefix.</param>

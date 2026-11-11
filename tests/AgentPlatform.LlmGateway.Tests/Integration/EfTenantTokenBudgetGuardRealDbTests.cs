@@ -1,7 +1,7 @@
 // File: EfTenantTokenBudgetGuardRealDbTests.cs
 // Real, end-to-end verification of this chunk's core Deliverable ("Per-run and per-tenant token
 // budget enforcement against tenancy.TenantQuotas, writing to observability.CostLedger after every
-// call") against the real, shared .\SRI/AgentPlatformDev database - no mocks, no fakes, for either
+// call") against the real, shared .\SRI/the test database database - no mocks, no fakes, for either
 // side of EfTenantTokenBudgetGuard's two real dependencies (CostLedgerDbContext and the real
 // AgentPlatform.MultiTenancy TenantQuotaService/TenantQuotaDbContext). See
 // CostLedgerIntegrationFixture for the seeded tenant/run rows every test below reads, and

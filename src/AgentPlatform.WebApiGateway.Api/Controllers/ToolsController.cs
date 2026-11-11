@@ -1,8 +1,8 @@
 // File: ToolsController.cs
 // HTTP entry point for reusable Tool definitions (spec section 21). No business logic here; see
 // AgentsController for the shared shape. Permissions: reads need agents.view (the Library shows tools
-// to everyone who sees agents); create, save draft and publish need tools.manage, re-checked by the
-// writer. A tool version in a response holds a credential target type and scope NAME only: no secret
+// to everyone who sees agents); create and save draft need tools.manage; publish needs tools.publish
+// and an If-Match header with the version's ETag; each is re-checked by the writer. A tool version in a response holds a credential target type and scope NAME only: no secret
 // is ever stored, so none can be returned. A missing tool and another tenant's tool return the same 404.
 
 using AgentPlatform.AgentCatalog.Application.Interfaces;
@@ -67,6 +67,23 @@ public sealed class ToolsController : CatalogControllerBase
         return detail is null ? NotFoundProblem() : Ok(detail);
     });
 
+    /// <summary>Gets one tool version (any status) with its ETag, the token a publish must send as If-Match.</summary>
+    /// <param name="toolVersionId">The tool version id.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    [HttpGet("versions/{toolVersionId:guid}")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanViewAgent)]
+    public Task<IActionResult> GetVersion(Guid toolVersionId, CancellationToken cancellationToken) => RunAsync(async () =>
+    {
+        var versions = await _reader.GetVersionsAsync(_tenant.Current.Value, new[] { toolVersionId }, cancellationToken).ConfigureAwait(false);
+        if (versions.Count == 0)
+        {
+            return NotFoundProblem();
+        }
+
+        SetVersionETag(versions[0].RowVersion);
+        return Ok(versions[0]);
+    });
+
     /// <summary>Creates a tool. A name already used in the tenant is 409.</summary>
     /// <param name="request">The tool's project, name and description.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
@@ -102,14 +119,16 @@ public sealed class ToolsController : CatalogControllerBase
         return Ok(new { toolVersionId });
     });
 
-    /// <summary>Publishes a draft tool version. Its content is immutable from then on.</summary>
+    /// <summary>Publishes a draft tool version. Its content, name and description are immutable from then on. The author
+    /// cannot publish a version that writes or has a credential scope.</summary>
+    /// <remarks>Requires an If-Match header with the version's ETag: missing is 428, malformed 400, stale 409 (nothing changes).</remarks>
     /// <param name="toolVersionId">The draft version id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
     [HttpPost("versions/{toolVersionId:guid}/publish")]
-    [Authorize(Policy = AuthorizationPolicyNames.CanManageTool)]
+    [Authorize(Policy = AuthorizationPolicyNames.CanPublishTool)]
     public Task<IActionResult> Publish(Guid toolVersionId, CancellationToken cancellationToken) => RunAsync(async () =>
     {
-        await _writer.PublishVersionAsync(toolVersionId, cancellationToken).ConfigureAwait(false);
+        await _writer.PublishVersionAsync(toolVersionId, ReadIfMatchToken(), cancellationToken).ConfigureAwait(false);
         return NoContent();
     });
 }

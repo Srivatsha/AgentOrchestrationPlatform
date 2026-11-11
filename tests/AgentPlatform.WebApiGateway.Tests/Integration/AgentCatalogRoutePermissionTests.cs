@@ -1,11 +1,13 @@
 // File: AgentCatalogRoutePermissionTests.cs
 // Persona matrix for every Agent Catalog route (spec section 21), against the real Gateway host, real
 // JWT validation, the real PermissionAuthorizationHandler and the real personas in SQL Server (the
-// seeded agents.view / agents.manage / agents.publish / tools.manage grants, migration 0033).
+// seeded agents.view / agents.manage / agents.publish / tools.manage grants of migration 0033 and the
+// tools.publish grant of migration 0034).
 // Rules under test: reads need agents.view (every persona, but not a member holding no persona);
 // create, save-draft and archive of an agent need agents.manage (Admin, Project Owner, Author); publish
-// needs agents.publish (Admin, Project Owner, Approver); tool create, draft and publish need
-// tools.manage (Admin, Project Owner, Author). For every route: no token is 401, a refused persona is
+// needs agents.publish (Admin, Project Owner, Approver); tool create and draft need tools.manage
+// (Admin, Project Owner, Author); tool publish needs tools.publish (Admin, Project Owner, Approver).
+// A publish without If-Match reaches the controller and is answered 428. For every route: no token is 401, a refused persona is
 // 403, an admitted persona is neither. Refused writes are proven to persist nothing.
 // GatewayRouteEnumerationTests reads Routes() to prove every policy route has a matrix entry.
 
@@ -66,9 +68,10 @@ public sealed class AgentCatalogRoutePermissionTests : IClassFixture<AuthAndHeal
         yield return new object[] { "POST", "/api/v1/agents/{AGENT}/archive", Managers, NotManagers };
         yield return new object[] { "GET", "/api/v1/tools", Everyone, NoneOnly };
         yield return new object[] { "GET", "/api/v1/tools/{TOOL}", Everyone, NoneOnly };
+        yield return new object[] { "GET", "/api/v1/tools/versions/{RANDOM}", Everyone, NoneOnly };
         yield return new object[] { "POST", "/api/v1/tools", Managers, NotManagers };
         yield return new object[] { "PUT", "/api/v1/tools/{TOOL}/draft", Managers, NotManagers };
-        yield return new object[] { "POST", "/api/v1/tools/versions/{RANDOM}/publish", Managers, NotManagers };
+        yield return new object[] { "POST", "/api/v1/tools/versions/{RANDOM}/publish", Publishers, NotPublishers };
     }
 
     /// <summary>Sends one request with a body suited to the route and returns the status.</summary>
@@ -179,7 +182,7 @@ public sealed class AgentCatalogRoutePermissionTests : IClassFixture<AuthAndHeal
         Assert.Equal(toolVersions, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.ToolVersions WHERE ToolId = @A", ("@A", _toolId)));
     }
 
-    /// <summary>The seeded grants match the section 21 decision exactly, per persona.</summary>
+    /// <summary>The seeded grants match the section 21 decision (as hardened by tools.publish) exactly, per persona.</summary>
     [Fact]
     public async Task SeededGrants_MatchSection21()
     {
@@ -189,6 +192,7 @@ public sealed class AgentCatalogRoutePermissionTests : IClassFixture<AuthAndHeal
             ["agents.manage"] = new[] { "Admin", "Author", "Project Owner" },
             ["agents.publish"] = new[] { "Admin", "Approver", "Project Owner" },
             ["tools.manage"] = new[] { "Admin", "Author", "Project Owner" },
+            ["tools.publish"] = new[] { "Admin", "Approver", "Project Owner" },
         };
         foreach (var (code, roles) in expected)
         {
