@@ -27,13 +27,50 @@ Select a run to see:
 
 - The status, workflow, version, project, trigger, start and end times, and how long it took (or how long it has been running).
 - **Input** and **Output**, the data the run started with and produced. Sensitive values, such as anything named like a password, secret, token or key, are shown as `[REDACTED]`. Long payloads are shortened. Both are shown as formatted, coloured JSON with line numbers, collapsible objects and lists, **Wrap** and **Copy**. Only spacing is added; if the text is not valid JSON, a note says so and it is shown exactly as received.
-- A timeline of the **node steps** the run went through, each with its own status, the failure reason where one was recorded, and any waits.
+- The **workflow graph** and a timeline of the **node steps** the run went through, each with its own status, the failure reason where one was recorded, and any waits.
 - **Run again of**, a link to the earlier run when this run was started with Run again.
 - A banner when the run is waiting. A paused run names the person or role it is waiting on, the step, and the deadline. See [Approvals](/help/approvals). A run waiting on a timer says when it resumes.
 
 While a run is not finished the page refreshes itself. It stops refreshing once the run reaches a final status, and pauses while the browser tab is hidden. **Back** returns you to the list with your filters.
 
 When a run has failed or was cancelled, a red message at the top gives the reason that was recorded, or says none was.
+
+## The run on the workflow graph
+
+The run detail page is split in two. On the left is the **workflow graph** of the exact version the run executed, drawn the way it looks in Workflow Studio, with its saved layout. It is read only: you cannot move, connect or delete anything. On the right are the run's details and its timeline. Drag the divider, or focus it and use the Left and Right arrow keys, to change the widths. **Collapse timeline** gives the graph the whole width, and on a narrow screen the two panes stack.
+
+The graph is always the version the run used. If a newer version has been promoted since, the run still shows the old graph. Use the zoom buttons, **Fit**, the scroll bars or the small map to move around.
+
+Each step is marked with a badge and a ring, and the legend below the graph explains them. No state depends on colour alone: each has its own icon and its own ring pattern.
+
+| State | Marked with |
+| --- | --- |
+| Done | solid ring, tick |
+| Running | solid ring, play arrow, pulsing |
+| Waiting for approval | long dashes, person, pulsing, with the words "Waiting for approval" |
+| Waiting (timer or event) | short dashes, clock |
+| Retrying | dash and dot ring, circular arrow |
+| Failed | thick ring, cross |
+| Cancelled | dotted ring, stop square |
+| Not reached | faded, dashed ring, dash |
+
+Connections the run actually travelled are drawn thick and blue, and the ones it did not use are thin and dashed. A loop that ran again shows its loop-back connection as taken. The graph updates with the timeline and stops updating when the run ends.
+
+**Selecting a step.** Select a step on the graph and its entry in the timeline is highlighted and scrolled into view. Select an entry in the timeline and the step is highlighted on the graph. The selection is held in the page address (`?step=`), so a link opens the run with that step selected.
+
+If you do not have the permission to view workflows, the graph pane says so and the timeline still works.
+
+## Step details
+
+**Step details** (or selecting a step on the graph) opens a panel over the graph. Use **Previous** and **Next**, or the Left and Right arrow keys, to move through the steps in the order they ran. **Esc** or the close button closes it. It shows what the platform recorded for the step:
+
+- Its status, when it started and finished, and how long it took. If a loop ran the step more than once, the visit number.
+- The result summary the step gave, and the error category and message if it failed.
+- For an approval step: who it is assigned to, the deadline, and, once decided, the decision, who decided and their comment. The input to an approval is what the step before it produced.
+- The run's input on its first step, and its output on its final step.
+- For a workflow call, the workflow it called. It runs inside this run and has no run of its own.
+
+Values are redacted and shortened exactly as elsewhere in Runs, and there is no way to show the raw value. The panel does not show service log lines. Where the platform records nothing, it says so: the input and output of an individual step, each retry of a step, and the model, tokens and cost of an agent step are not recorded yet.
 
 ## Cancel
 
