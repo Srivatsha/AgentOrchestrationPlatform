@@ -19,7 +19,7 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 | Human approvals | Working end to end: authenticated APIs since `3dd613c`, plus the Console inbox (pending with decision context, resolved history) since `b77aee6` |
 | Cancel and run again | Working in the Console's Execution > Runs (since `8ab63b8`) |
 | Run status in lists and metrics | Accurate since `4e160c6`. The Runner records status as it happens |
-| Sign-in | A dev token issuer only (`DevAuthController`). Real OIDC needs `build-identity-provider` and `build-console-sign-in` |
+| Sign-in | A dev token issuer only (`DevAuthController`), with sign-in by name and a header tenant switch (since `90fdff4`). Real OIDC needs `build-identity-provider` and `build-console-sign-in` |
 | Authorization | Database personas decide every Gateway and Registry route through `IPermissionChecker` (since `2f15809`). Tokens carry identity only (`sub`, `tenant_id`). The Console gates on `permissionCodes` from `session/me` |
 | Agents as reusable objects | Definitions and API built (since `7ffd8b7`, migration 0033). Running them in a workflow needs `build-agent-invoke`; the Library UI needs `build-library-console` |
 | Queue processing | Queues store items, but nothing consumes them (`build-queue-consumer`) |
@@ -157,6 +157,12 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - **Cost:** 64-bit token sums from `observability.CostLedger`.
   - **"Recorded sessions":** from `security.SessionRecordingIndex`.
   - **SQL guard:** the service runs read-only, tenant-scoped SQL, guarded by a no-writes test and a two-tenant test.
+- **Tenant switching (since `90fdff4`):**
+  - `GET /api/v1/session/tenants` returns the caller's own memberships (tenantId, tenantName, personas, isCurrent), from validated claims only, ordered by name.
+  - Dev only, behind the same gate as the dev issuer (Development or `Auth:EnableDevTokenIssuer=true`), and 404 elsewhere:
+    - `POST /api/v1/dev-auth/switch-tenant` `{tenantId}` issues a fresh 15-minute dev token for a tenant the caller belongs to. A non-member or unknown tenant gets the same 404, and no membership is ever created.
+    - `GET /api/v1/dev-auth/users` lists users and their tenants by name for the dev sign-in page.
+  - Limits: the dev switch also acts as token renewal and successful switches are not logged. `build-console-sign-in` replaces it.
 - **Interim trigger caller:** a trigger may start only its own workflow, never a soft-deleted one, and never rerun, read or cancel. `build-identity-provider` removes it.
 - **Limits:**
   - the shared redaction filter misses `Bearer <token>` with a space;
@@ -240,6 +246,11 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - **Moved panels:** `VersionHistoryPanel`, `PromotionPanel`, `GraphDiffView`, `ReadOnlyGraphView` and `TriggersPanel` live in `src/release/components`, one copy each.
   - **Browser test:** `e2e/release-console.spec.ts`, with `E2E_REAL_STACK=1`, `E2E_WORKFLOW_ID` and `E2E_WORKFLOW_NAME`. The preview origin must be allowed through `Cors:AdditionalOrigins`.
   - **Gitignore:** `.gitignore` ignores `[Rr]elease/` build folders, with a negation for `src/release`. Check that new files there are tracked.
+- **Header (since `90fdff4`):** brand on the left; on the right the environment badge, the tenant menu and the user menu.
+  - **Tenant menu:** lists only the caller's memberships, and with one membership shows just the name. Switching goes through `useAuth().switchTenant` (the seam `build-console-sign-in` replaces), clears the selected project, remounts pages and lands on the Dashboard. The token stays in memory.
+  - **User menu:** Profile (placeholder), Help (the in-app guide, or the `VITE_DOCS_URL` override), Theme (System / Light / Dark, stored in localStorage `console.theme` and applied before first paint; System is the default) and Sign out.
+  - **Project selector:** in the Projects page header and the Workflow Studio toolbar's Project group, not the header.
+  - **Dev sign-in:** pick a user by name and email, then a tenant by name. No IDs are shown.
 - **Permissions (since `2f15809`):** guards, nav and action buttons use `permissionCodes` through `auth/permissions.ts` (`useHasPermission`). Nothing reads a token role, and `noRoleClaim.test.ts` enforces that. While the codes load, nothing is offered; a failed lookup fails closed with a message. The dev sign-in has no role picker. This is UX only, and the server re-checks every call.
 - **Assets and Projects (since `ee59b27`):**
   - Assets: Edit, with name, type and scope fixed. New asset never overwrites, and a taken name gives 409. A Scope column shows each row's scope.
@@ -254,7 +265,8 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 - **Limits:**
   - the Test run unsaved-edits check compares graph JSON, so edits that only move nodes are not flagged; Test run always targets Dev;
   - the full Console suite is flaky under load: 7–17 different files fail in full runs and pass alone (`build-console-module-tests` fixes this);
-  - only one dev user is seeded, so a separate-approver promotion can't be exercised locally;
+  - dev seed `DevSeed/0003` adds a second tenant (Acme Corp) and one user per persona (Alice Admin, Aaron Author, Priya Owner, Maya Approver, Victor Viewer, Olivia Owner, Grace Admin, all @agentplatform.local); apply it with `--seed`;
+  - the Studio Project group renders empty when the user has no projects, and the tenant badge briefly shows the raw tenant ID while the session loads;
   - "All systems" in the footer is a placeholder (`build-operations-console`);
   - browser specs were not re-run after the design system markup changes.
 

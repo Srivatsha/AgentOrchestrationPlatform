@@ -268,7 +268,7 @@
     {
       "id": "build-tenant-switcher",
       "tier": "8",
-      "status": "In Progress",
+      "status": "Completed",
       "assignedAgent": "Spider-Woman"
     },
     {
@@ -280,8 +280,8 @@
     {
       "id": "build-run-visualizer",
       "tier": "8.5",
-      "status": "Not started",
-      "assignedAgent": null
+      "status": "In Progress",
+      "assignedAgent": "Songbird"
     },
     {
       "id": "build-admin-users",
@@ -1258,9 +1258,10 @@
       "name": "Nighthawk",
       "type": "architect",
       "chunk": "build-tenant-switcher",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-11T05:49:01.260Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-11T05:49:01.260Z",
+      "completedAt": "2026-11-11T07:52:13.701Z"
     },
     {
       "name": "Quasar",
@@ -1277,16 +1278,33 @@
       "chunk": "build-tenant-switcher",
       "presence": "Offline",
       "status": "Completed",
-      "startedAt": "2026-11-11T07:25:52.733Z",
-      "completedAt": "2026-11-11T07:38:03.882Z"
+      "startedAt": "2026-11-11T07:42:16.461Z",
+      "completedAt": "2026-11-11T07:52:13.701Z"
     },
     {
       "name": "Northstar",
       "type": "security-agent",
       "chunk": "build-tenant-switcher",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-11T07:38:03.882Z",
+      "completedAt": "2026-11-11T07:42:16.461Z"
+    },
+    {
+      "name": "Songbird",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-run-visualizer",
       "presence": "Online",
       "status": "In Progress",
-      "startedAt": "2026-11-11T07:38:03.882Z"
+      "startedAt": "2026-11-11T07:50:00.000Z"
+    },
+    {
+      "name": "Architect-Viz",
+      "type": "architect",
+      "chunk": "build-run-visualizer",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-11T07:42:07.637Z"
     }
   ]
 }
