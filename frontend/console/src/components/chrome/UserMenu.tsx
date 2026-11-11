@@ -6,10 +6,14 @@
  * between items, and a click outside closes it.
  * Updated 2026-11-11 (build-tenant-switcher): a Theme group (System / Light / Dark, radio items) sets the colour theme
  * through `theme/themePreference`, remembered in the browser.
+ * Updated 2026-11-11 (owner direction): Help moved here from the header bar, as the first item after Profile. It
+ * opens the in-app guide, or the `VITE_DOCS_URL` override, through the shared `DocsLink`.
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { readThemePreference, saveAndApplyTheme, type ThemePreference } from '../../theme/themePreference';
 import { IconChevronDown, IconSignOut } from '../icons';
+import type { AppInfo } from './appInfo';
+import { DocsLink } from './DocsLink';
 
 /** The theme choices, in menu order. */
 const THEME_CHOICES: ReadonlyArray<{ value: ThemePreference; label: string }> = [
@@ -26,15 +30,26 @@ const ENABLED_ITEMS = '[role="menuitem"]:not([aria-disabled="true"]), [role="men
  * @param name The label to show (display name, or the raw user id as a fallback).
  * @param fullId Full user id, shown as a tooltip.
  * @param onSignOut Called when Sign out is chosen.
+ * @param docs Where Help points (`readAppInfo().docsUrl`); omitted, the menu has no Help item.
  * @remarks
  * Steps:
  * 1. The button toggles the menu; opening focuses the first item.
  * 2. Escape closes and refocuses the button; Up/Down/Home/End move between enabled items.
  * 3. A pointer-down outside the component closes it.
- * 4. Profile is a placeholder (disabled) until a profile page exists.
+ * 4. Profile is a placeholder (disabled) until a profile page exists. Help follows it and closes the menu when chosen.
  * 5. The Theme group reads the remembered choice on mount; choosing one applies and stores it and keeps the menu open.
  */
-export function UserMenu({ name, fullId, onSignOut }: { name: string; fullId?: string; onSignOut(): void }) {
+export function UserMenu({
+  name,
+  fullId,
+  onSignOut,
+  docs,
+}: {
+  name: string;
+  fullId?: string;
+  onSignOut(): void;
+  docs?: Pick<AppInfo, 'docsUrl' | 'docsIsExternal'>;
+}) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -120,6 +135,16 @@ export function UserMenu({ name, fullId, onSignOut }: { name: string; fullId?: s
           >
             Profile
           </button>
+          {docs && (
+            <DocsLink
+              info={docs}
+              role="menuitem"
+              onClick={() => setOpen(false)}
+              className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm text-ink hover:bg-surface-2"
+            >
+              Help
+            </DocsLink>
+          )}
           <div role="group" aria-label="Theme" className="my-1 border-y border-line py-1">
             <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-muted" aria-hidden="true">
               Theme

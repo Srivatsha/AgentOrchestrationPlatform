@@ -1,12 +1,13 @@
 /**
  * File: AppHeader.tsx
  * The application header bar across the top of every authenticated page: product mark and name
- * (a link to the Dashboard), the environment badge, the tenant menu, a Help link and the user menu. `AppHeaderView` is purely presentational (props
+ * (a link to the Dashboard), the environment badge, the tenant menu and the user menu (which holds Help, Theme and Sign out). `AppHeaderView` is purely presentational (props
  * in, markup out) so the style guide and tests can render it without a session; `AppHeader` is the
  * container that feeds it the tenant, user and environment from the auth context and build config.
  * Updated 2026-11-11 (build-tenant-switcher): the project selector left the header (pages render it), and the tenant menu sits on the right after the environment badge. The tenant badge is a menu of the caller's memberships (`TenantMenu`); the
  * container switches only through the `useAuth().switchTenant` seam, then clears per-tenant client state and returns to the Dashboard.
  * Updated 2026-11-08 (build-user-docs): Help is always a link (the in-app guide, or the VITE_DOCS_URL override).
+ * Updated 2026-11-11 (owner direction): Help moved from the header bar into the user menu.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -16,7 +17,6 @@ import { getTenantMemberships } from '../../api/sessionClient';
 import type { TenantMembership } from '../../api/types';
 import { useSelectedProject } from '../../projects/ProjectContext';
 import { readAppInfo, type AppInfo } from './appInfo';
-import { DocsLink } from './DocsLink';
 import { TenantMenu } from './TenantMenu';
 import { UserMenu } from './UserMenu';
 
@@ -80,15 +80,12 @@ export function AppHeaderView({ info, tenant, tenantId, user, userId, onSignOut,
             {switchError}
           </span>
         )}
-        <DocsLink info={info} className="btn-ghost btn-sm">
-          Help
-        </DocsLink>
         {permissionsFailed && (
           <span className="hidden text-xs text-danger md:inline" role="alert" title="GET /api/v1/session/me failed, so actions are hidden. Reload or sign in again.">
             Permissions unavailable
           </span>
         )}
-        {user && <UserMenu name={user} fullId={userId} onSignOut={onSignOut} />}
+        {user && <UserMenu name={user} fullId={userId} onSignOut={onSignOut} docs={info} />}
       </div>
     </header>
   );

@@ -37,10 +37,10 @@ describe('themePreference', () => {
     expect(document.documentElement).not.toHaveAttribute('data-theme');
   });
 
-  it('defaults to Light when nothing valid is stored', () => {
-    expect(readThemePreference()).toBe('light');
+  it('defaults to System when nothing valid is stored', () => {
+    expect(readThemePreference()).toBe('system');
     localStorage.setItem(THEME_STORAGE_KEY, 'purple');
-    expect(readThemePreference()).toBe('light');
+    expect(readThemePreference()).toBe('system');
   });
 
   it('does not throw when storage is blocked, and still applies the choice', () => {
@@ -66,12 +66,12 @@ describe('UserMenu theme choice', () => {
       </MemoryRouter>,
     );
     await user.click(screen.getByRole('button', { name: /jane/i }));
-    expect(screen.getByRole('menuitemradio', { name: /light/i })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('menuitemradio', { name: /system/i })).toHaveAttribute('aria-checked', 'true');
     await user.click(screen.getByRole('menuitemradio', { name: /dark/i }));
     expect(document.documentElement).toHaveAttribute('data-theme', 'dark');
     expect(screen.getByRole('menuitemradio', { name: /dark/i })).toHaveAttribute('aria-checked', 'true');
-    await user.click(screen.getByRole('menuitemradio', { name: /system/i }));
-    expect(document.documentElement).not.toHaveAttribute('data-theme');
-    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('system');
+    await user.click(screen.getByRole('menuitemradio', { name: /light/i }));
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light');
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
   });
 });

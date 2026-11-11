@@ -7,7 +7,8 @@
  * choice then lasts until reload). `index.html` carries a tiny inline script that applies the stored
  * choice before first paint, using the same key and values as this module.
  *
- * With no stored choice the default is Light, the standing product default (owner direction, 2026-10-30).
+ * With no stored choice the default is System, so the Console follows the operating system's light or dark setting
+ * (owner decision 2026-11-11, replacing the Light-only direction of 2026-10-30).
  */
 
 /** The three choices offered in the user menu. */
@@ -17,7 +18,7 @@ export type ThemePreference = 'system' | 'light' | 'dark';
 export const THEME_STORAGE_KEY = 'console.theme';
 
 /** The choice used when nothing valid is stored. */
-export const DEFAULT_THEME: ThemePreference = 'light';
+export const DEFAULT_THEME: ThemePreference = 'system';
 
 /**
  * Narrows an unknown stored string to a theme choice.

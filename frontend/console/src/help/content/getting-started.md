@@ -13,7 +13,7 @@ Today the Console uses a development sign-in. You pick a **User** by name and em
 
 If the page says the dev sign-in is not available, this environment has turned the development token service off.
 
-Use **Sign out** in the user menu at the top right to end the session. The same menu has a **Theme** choice: **System** (follow your device's light or dark setting), **Light** or **Dark**. Your choice is remembered in this browser, and it applies as the page loads. Your session lives in the browser tab's memory, so reloading the page signs you out.
+The user menu at the top right holds **Help**, the **Theme** choice and **Sign out**. Theme offers **System** (follow your device's light or dark setting, the default), **Light** or **Dark**. Your choice is remembered in this browser, and it applies as the page loads. Your session lives in the browser tab's memory, so reloading the page signs you out.
 
 ## Personas and what each can do
 
@@ -55,7 +55,7 @@ The left navigation has five groups.
 - **Execution:** [Runs](/help/runs), [Approvals](/help/approvals) and [Queues](/help/queues).
 - **Configure:** [Projects](/help/projects), [Assets](/help/assets) and [Personas](/help/personas).
 
-Each page has a small **?** beside its title. It opens the part of this guide that explains that page. The header **Help** link and the footer **Docs** link open this guide too.
+Each page has a small **?** beside its title. It opens the part of this guide that explains that page. **Help** in the user menu and the footer **Docs** link open this guide too.
 
 The header also shows the environment name (for example Dev) and the tenant menu, both at the top right. The footer shows the Console's version and build.
 

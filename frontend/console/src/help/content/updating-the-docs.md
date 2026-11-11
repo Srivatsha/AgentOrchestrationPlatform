@@ -33,4 +33,4 @@ A change that alters what a user sees or can do updates its guide page in the sa
 
 ## Pointing Help at another site
 
-By default the header Help link and footer Docs link open this guide. To send both to an external site instead, set `VITE_DOCS_URL` in the build environment. Leave it empty or unset to use the guide.
+By default the user menu's Help item and the footer Docs link open this guide. To send both to an external site instead, set `VITE_DOCS_URL` in the build environment. Leave it empty or unset to use the guide.
