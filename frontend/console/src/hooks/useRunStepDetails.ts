@@ -43,7 +43,8 @@ export function isLiveStepState(state: StepDetailState): boolean {
  * 2. On success, show the details; if the step is live, schedule one more read after the interval.
  * 3. A later read replaces the details without flashing loading; a failed later read is ignored and tried again.
  * 4. A failed first read is an error; 401/403/404 stop for good.
- * 5. On a new step, retry, or unmount: cancel the timer and abort the request, so a late reply cannot land on another step.
+ * 5. The interval pauses while the tab is hidden (document.hidden) and reads once when it is visible again.
+ * 6. On a new step, retry, or unmount: cancel the timer and abort the request, so a late reply cannot land on another step.
  */
 export function useRunStepDetails(runId: string, nodeId: string | null, visit: number): StepDetailsState & { retry: () => void } {
   const { runStepDetailsClient } = useClients();
@@ -59,7 +60,33 @@ export function useRunStepDetails(runId: string, nodeId: string | null, visit: n
     let cancelled = false;
     let timer: number | null = null;
     let controller: AbortController | null = null;
+    let due = false;
     setState({ status: 'loading' });
+
+    /** Queues the next quiet read; while the tab is hidden it only notes that one is due (the visibility handler reads it). */
+    function schedule(): void {
+      if (document.hidden) {
+        due = true;
+        return;
+      }
+      timer = window.setTimeout(() => read(false), STEP_DETAILS_REFRESH_MS);
+    }
+
+    /** Hiding the tab cancels a queued read (remembering it is due); showing it again reads once at once. */
+    function onVisibility(): void {
+      if (cancelled) return;
+      if (document.hidden) {
+        if (timer !== null) {
+          window.clearTimeout(timer);
+          timer = null;
+          due = true;
+        }
+        return;
+      }
+      if (!due) return;
+      due = false;
+      read(false);
+    }
 
     /** Reads once; `first` says whether a failure is an error state or a quietly skipped refresh. */
     function read(first: boolean): void {
@@ -70,7 +97,7 @@ export function useRunStepDetails(runId: string, nodeId: string | null, visit: n
         .then((details) => {
           if (cancelled || mine.signal.aborted) return;
           setState({ status: 'ready', details });
-          if (isLiveStepState(details.state)) timer = window.setTimeout(() => read(false), STEP_DETAILS_REFRESH_MS);
+          if (isLiveStepState(details.state)) schedule();
         })
         .catch((err: unknown) => {
           if (cancelled || mine.signal.aborted) return;
@@ -80,13 +107,15 @@ export function useRunStepDetails(runId: string, nodeId: string | null, visit: n
             setState({ status: 'error', error });
             return;
           }
-          timer = window.setTimeout(() => read(false), STEP_DETAILS_REFRESH_MS);
+          schedule();
         });
     }
 
+    document.addEventListener('visibilitychange', onVisibility);
     read(true);
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
       if (timer !== null) window.clearTimeout(timer);
       controller?.abort();
     };

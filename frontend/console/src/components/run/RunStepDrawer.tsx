@@ -269,13 +269,6 @@ export function RunStepDrawer({ run, timeline, steps, step, nodeId, node, overla
           </Section>
         )}
 
-        {isApproval && approval.status === 'ready' && approval.precedingOutputJson && (
-          <Section title="Input to this step (output of the step before)" testId="drawer-input">
-            <JsonView value={approval.precedingOutputJson} label="Output of the step before the approval" testId="drawer-input-json" maxHeightClass="max-h-48" />
-            {approval.truncated && <p className="text-xs text-ink-muted">Shortened by the Gateway for display.</p>}
-          </Section>
-        )}
-
         {isFirstStep && (timeline?.inputPayloadJson ?? run.inputPayloadJson) && (
           <Section title="Run input (this is the first step)" testId="drawer-run-input">
             <JsonView value={timeline?.inputPayloadJson ?? run.inputPayloadJson} label="Run input" maxHeightClass="max-h-48" />

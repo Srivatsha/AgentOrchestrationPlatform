@@ -212,4 +212,24 @@ describe('StepDetailsSections', () => {
     expect(client.getStepDetails).toHaveBeenCalledTimes(2);
     expect(client.getStepDetails).toHaveBeenLastCalledWith('r1', 'fix', 1, expect.anything());
   });
+
+  it('pauses the live refresh while the tab is hidden and reads once when it is visible again', async () => {
+    const client = clientReturning([makeStepDetails({ state: 'Running' })]);
+    const setHidden = (hidden: boolean) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    try {
+      show(client);
+      await settle();
+      setHidden(true);
+      await vi.advanceTimersByTimeAsync(STEP_DETAILS_REFRESH_MS * 4);
+      expect(client.getStepDetails).toHaveBeenCalledTimes(1);
+      setHidden(false);
+      await settle();
+      expect(client.getStepDetails).toHaveBeenCalledTimes(2);
+    } finally {
+      setHidden(false);
+    }
+  });
 });

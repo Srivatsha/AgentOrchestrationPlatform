@@ -326,7 +326,8 @@ describe('Run visualizer: step details drawer', () => {
     const section = await screen.findByTestId('drawer-approval');
     await waitFor(() => expect(section).toHaveTextContent('Role Approver'));
     expect(screen.getByTestId('drawer-decision')).toHaveTextContent('Waiting for a decision');
-    expect(await screen.findByTestId('drawer-input')).toBeInTheDocument();
+    // One Input section only: the server's step input already carries the output of the step before.
+    expect(screen.queryByTestId('drawer-input')).not.toBeInTheDocument();
   });
 
   it('shows the decision, resolver and comment of a decided approval step', async () => {
