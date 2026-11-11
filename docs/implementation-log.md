@@ -9,6 +9,14 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-11: Code viewer
+`95b00d7` merges `feat/code-viewer`. Chunk `build-code-viewer`: Architect Blue Marvel, built by Ka-Zar, approved first time.
+- **Viewer:** a shared, syntax-coloured `CodeBlock` and `JsonView`, with token-based colours that are AA in both themes, on-demand languages and no new packages.
+- **Live config Structure view:** rebuilt with type badges, markers, safe links and code blocks.
+- **Adopted** across Live config, Studio View config, run Input and Output, approvals and asset previews. Five guide pages were updated.
+- **Tests:** Console 792 of 792. Main bundle +4.8 kB gzip.
+- **Owner decisions:** the bundle size and the node-type colours are accepted.
+
 ## 2026-11-11: Agents pin only published tools
 `6b1a3ac` merges `fix/refuse-draft-tool-pins` (owner decision 2026-11-11). The change was made by the coordinator, not through an Architect gate.
 - **Rule:** saving an agent draft is refused when any pinned tool version is not Published, so the content an agent's reviewer approves cannot change underneath them. SQL already refused publishing an agent with a Draft pin.

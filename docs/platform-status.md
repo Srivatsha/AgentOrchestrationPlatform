@@ -2,7 +2,7 @@
 
 The current state of `master`, written so an agent or engineer doesn't have to rediscover it.
 
-- **Last updated:** 2026-11-07, at `master` `6b1a3ac`.
+- **Last updated:** 2026-11-07, at `master` `95b00d7`.
 - **Target design:** `planning/component-technical-specification.md`.
 - **History:** `docs/implementation-log.md`.
 - **Review verdicts:** `.claude/build-status.md`.
@@ -79,6 +79,15 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - **Configuration:** `VITE_ENVIRONMENT_NAME`, `VITE_APP_VERSION`, `VITE_APP_BUILD` and `VITE_DOCS_URL`.
   - **Style guide:** `/dev/ui`, dev builds only, shows every token and component in light and dark.
   - **Hidden by permission:** every Console action, through `src/auth/permissionMatrix.ts` (see Permission gating).
+- **Code viewer (since `95b00d7`):**
+  - **Components:** `CodeBlock` and `JsonView` in `components/ui/`. They are hand-written, with no third-party highlighter. Tokens render as React elements, so content is escaped.
+  - **Colours:** syntax colours are `--color-syn-*` tokens, AA in light and dark (`frontend/console/scripts/syntax-contrast.mjs`).
+  - **Features:** line numbers, copy, wrap, collapsible JSON, and "Show N more lines". Expression, JavaScript, SQL and C# load on demand. JsonView changes only whitespace and shows invalid JSON as received.
+  - **Live config Structure view:** type badges from `release/components/nodeTypeStyle.ts`, Start and End markers, safe links for URLs, CodeBlock for code, and edges as "from → to (condition)".
+  - **Used in:** Live config, Studio View config, run detail Input and Output, the approval dialog and JSON asset previews. Redaction is unchanged.
+  - **Bundle:** main bundle +4.8 kB gzip (owner accepted).
+  - **Limits:** folding is JSON only; a lazy language shows uncoloured until it loads.
+- **Theme:** `tokens.css` supports System, Light and Dark (`data-theme` on `<html>`). An in-app choice is being added in the user menu by `build-tenant-switcher`; until then the Console follows the OS setting.
 - **In-app user guide (since `ee34fbf`):**
   - **Route:** `/help` and `/help/:slug`, open to any signed-in user.
   - **Navigation:** a table of contents by nav group, search over titles and headings, deep links (`/help/runs#cancel`) and print styling.
