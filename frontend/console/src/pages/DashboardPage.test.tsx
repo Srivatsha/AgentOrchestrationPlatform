@@ -5,6 +5,7 @@
  * the "All projects" note on the tenant-wide cards, abandoned/average rendering (including null),
  * and a 404 for the selected project shown as an error rather than a crash.
  */
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { DashboardPage, formatProcessingTime } from './DashboardPage';
@@ -30,11 +31,13 @@ function renderPage(getSummary: IDashboardClient['getSummary'], projectId: strin
   if (projectId) localStorage.setItem('console.selectedProjectId', projectId);
   const dashboardClient = { getSummary } as unknown as IDashboardClient;
   render(
-    <SelectedProjectProvider>
-      <ClientProvider clients={{ dashboardClient }}>
-        <DashboardPage />
-      </ClientProvider>
-    </SelectedProjectProvider>,
+    <MemoryRouter>
+      <SelectedProjectProvider>
+        <ClientProvider clients={{ dashboardClient }}>
+          <DashboardPage />
+        </ClientProvider>
+      </SelectedProjectProvider>
+    </MemoryRouter>,
   );
 }
 

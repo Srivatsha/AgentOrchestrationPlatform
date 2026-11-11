@@ -12,8 +12,10 @@
 // separate Promote flow). Reworked again for build-release-console (the versions, promote, run and
 // triggers drawers moved out); the bar is still a single non-wrapping line.
 // Updated 2026-11-08 (build-console-design-system): the bar is the shared Toolbar with ToolbarGroups and the shared Button; the More menu sits beside it, not inside it.
+// Updated 2026-11-11 (build-user-docs): an optional `help` guide location adds a small "?" link at the end of the bar (Studio has no PageHeader to carry one).
 
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import type { LayoutDirection } from '../Canvas/layout';
 import { Button, Toolbar, ToolbarGroup } from '../../../components/ui';
 import { ACTION_PERMISSIONS } from '../../../auth/permissionMatrix';
@@ -100,6 +102,8 @@ export interface StudioToolbarProps {
   readonly onToggleCollaboration?: (tab: 'comments' | 'activity') => void;
   /** Number of open comment threads, shown on the Comments menu item. */
   readonly openCommentThreads?: number;
+  /** Optional guide location for the "?" link at the end of the bar, e.g. `workflow-studio`. Omit for no link; a link needs a Router. */
+  readonly help?: string;
 }
 
 /** Extra classes for every bar button: never wrap the label, never shrink. The look itself comes from the shared `Button`. */
@@ -118,7 +122,8 @@ const MENU_ITEM = 'block w-full rounded-sm px-2 py-1.5 text-left text-sm text-in
  *    both need an open workflow.
  * 4. Status text (including why a Test run failed), then Save version: disabled while blocking
  *    issues remain, the draft is loading, a save is in flight, or a conflict is unresolved - its title always says why.
- * 5. A More menu holding View config, Restore a recent version, Templates, Comments, Activity and the
+ * 5. When `help` is given, a "Help for this page" link to `/help/<help>` ends the bar (hidden in print).
+ * 6. A More menu holding View config, Restore a recent version, Templates, Comments, Activity and the
  *    sample loader, positioned with `fixed` so the bar itself can stay a single non-wrapping,
  *    non-clipping row.
  */
@@ -151,6 +156,7 @@ export function StudioToolbar({
   collaborationTab = null,
   onToggleCollaboration,
   openCommentThreads = 0,
+  help,
 }: StudioToolbarProps) {
   const saveDisabled = !canAuthor || draftLoading || blockingIssueCount > 0 || publishState.kind === 'publishing' || conflictActive;
   const saveTitle = !canAuthor
@@ -323,6 +329,17 @@ export function StudioToolbar({
       >
         More ▾
       </Button>
+
+      {help && (
+        <Link
+          to={`/help/${help}`}
+          className="btn-ghost btn-sm btn-icon flex-shrink-0 print:hidden"
+          aria-label="Help for this page"
+          title="Help for this page"
+        >
+          ?
+        </Link>
+      )}
     </Toolbar>
       {moreOpen && (
         <div

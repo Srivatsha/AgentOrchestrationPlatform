@@ -24,6 +24,7 @@
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar, EmptyState and the shared Button; the delete confirm uses the danger tone.
  *
  * Updated 2026-11-08 (build-console-permission-gating): New asset, Edit and Delete each show only when the permission matrix allows `asset.create` / `asset.edit` / `asset.delete`; the row Actions column disappears when neither row action is allowed, and with none allowed a read-only note shows.
+ * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/assets`).
  */
 import { useState } from 'react';
 import { useAssets } from '../hooks/useAssets';
@@ -168,6 +169,7 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
+        help="assets"
         title="Assets"
         subtitle="Typed config values workflows look up by name. Credentials never show a value here."
         className="mb-0"

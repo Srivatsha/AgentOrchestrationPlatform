@@ -9,6 +9,7 @@
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar and the shared Button; the revoke submit is the danger button.
  *
  * Updated 2026-11-08 (build-console-permission-gating): Assign and Revoke each show only when the permission matrix allows `persona.assign` / `persona.revoke`; with neither, a read-only note shows.
+ * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/personas`).
  */
 import { useState } from 'react';
 import { usePersonas } from '../hooks/usePersonas';
@@ -88,6 +89,7 @@ export function PersonasPage() {
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
+        help="personas"
         title="Personas"
         subtitle="Role-based access. Every grant/revoke is re-checked server-side."
         className="mb-0"

@@ -11,6 +11,7 @@
  * only when `useCanPromote()` says so; the server still decides and its refusals are shown verbatim.
  *
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader (with breadcrumbs), Toolbar and the shared Tabs (still `?tab=`).
+ * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/environments`).
  */
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -143,6 +144,7 @@ export function WorkflowReleasePage() {
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
+        help="environments"
         className="mb-0"
         breadcrumbs={[{ label: 'Release' }, { label: 'Environments', to: '/release/environments' }, { label: workflow.name }]}
         title={workflow.name}

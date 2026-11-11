@@ -38,6 +38,7 @@
 // (workflowDefinitionClient.ts's own header explains why this previously did not exist at all -
 // SaveDraftAsync was write-only).
 // Updated 2026-11-08 (build-console-design-system): canvas actions and zoom are shared Toolbars; the AI chat pane is shown only to people with the workflow-author permission.
+// Updated 2026-11-11 (build-user-docs): the toolbar carries a "?" link to the Workflow Studio guide page.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -660,6 +661,7 @@ export function WorkflowStudioPage() {
       {/* Center pane: the entire workflow canvas. */}
       <div className="flex-1 min-w-0 flex flex-col">
         <StudioToolbar
+          help="workflow-studio"
           canUndo={store.canUndo}
           canRedo={store.canRedo}
           onUndo={store.undo}

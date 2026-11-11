@@ -14,6 +14,7 @@
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar, EmptyState and the shared Button.
  *
  * Updated 2026-11-08 (build-console-permission-gating): New queue shows only when the permission matrix allows `queue.create`; without it the page shows a read-only note.
+ * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/queues`).
  */
 import { useState } from 'react';
 import { useQueues } from '../hooks/useQueues';
@@ -75,6 +76,7 @@ export function QueuesPage({ projectId = null }: { projectId?: string | null } =
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
+        help="queues"
         title="Queues"
         subtitle="Transactional work-item queues for high-volume automation."
         className="mb-0"

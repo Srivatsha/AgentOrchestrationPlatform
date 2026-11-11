@@ -28,6 +28,7 @@
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar, EmptyState and the shared Tabs (still `?tab=`, same URL rules); the archive confirm uses the danger tone.
  *
  * Updated 2026-11-08 (build-console-permission-gating): New project, Edit and Archive project each show only when the permission matrix allows `project.create` / `project.edit` / `project.archive`; with none allowed, a read-only note shows.
+ * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/projects`).
  */
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -213,6 +214,7 @@ export function ProjectsPage() {
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
+        help="projects"
         title="Projects"
         subtitle="Group workflows, queues, and assets under a project."
         className="mb-0"

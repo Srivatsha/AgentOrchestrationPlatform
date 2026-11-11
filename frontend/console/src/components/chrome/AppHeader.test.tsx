@@ -1,7 +1,7 @@
 /**
  * File: AppHeader.test.tsx
  * Proves the application header: brand link to the Dashboard, tenant badge, environment badge from
- * config (with the production warning tone), Help link only when configured, the user menu (opens,
+ * config (with the production warning tone), the Help link (the in-app guide, or the VITE_DOCS_URL override), the user menu (opens,
  * Escape closes, Sign out fires), and the permissions-failed notice.
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -33,13 +33,22 @@ describe('AppHeader', () => {
     expect(screen.getByRole('link', { name: 'Agent Orchestration home' })).toHaveAttribute('href', '/dashboard');
     expect(screen.getByText('Acme Corp')).toBeInTheDocument();
     expect(screen.getByText('Dev')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Help' })).toHaveAttribute('href', 'https://docs.example.test');
+    const help = screen.getByRole('link', { name: 'Help' });
+    expect(help).toHaveAttribute('href', 'https://docs.example.test');
+    expect(help).toHaveAttribute('target', '_blank');
   });
 
-  it('does not render a Help link when no docs URL is configured, and hides the tenant when unknown', () => {
+  it('points Help at the in-app guide when no docs URL is set or it is blank, and hides the tenant when unknown', () => {
     renderHeader({ info: readAppInfo({}), tenant: null });
-    expect(screen.queryByRole('link', { name: 'Help' })).not.toBeInTheDocument();
+    const help = screen.getByRole('link', { name: 'Help' });
+    expect(help).toHaveAttribute('href', '/help');
+    expect(help).not.toHaveAttribute('target');
     expect(screen.queryByText('Acme Corp')).not.toBeInTheDocument();
+  });
+
+  it('treats a blank docs URL as unset', () => {
+    renderHeader({ info: readAppInfo({ VITE_DOCS_URL: '   ' }) });
+    expect(screen.getByRole('link', { name: 'Help' })).toHaveAttribute('href', '/help');
   });
 
   it('gives a production environment the warning tone', () => {

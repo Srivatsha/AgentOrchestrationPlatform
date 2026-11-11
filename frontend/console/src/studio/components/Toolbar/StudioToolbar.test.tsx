@@ -3,8 +3,10 @@
  * Component tests for Studio's conflict banner and reduced toolbar (Connect, Layout, Test run,
  * Promote..., Save, More). Split out of the old versionPanels.test.tsx when the version and promotion
  * panels moved to the release console.
+ * Updated 2026-11-11 (build-user-docs): covers the optional "?" help link.
  */
 import { describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { StudioToolbar, type StudioToolbarProps } from './StudioToolbar';
 import { ConflictBanner } from '../Versions/ConflictBanner';
@@ -59,6 +61,18 @@ describe('StudioToolbar', () => {
     testRunState: { kind: 'idle' },
     onPromote: () => {},
     ...over,
+  });
+
+  it('shows a "Help for this page" link to the guide only when `help` is given', () => {
+    const { unmount } = render(
+      <MemoryRouter>
+        <StudioToolbar {...props({ help: 'workflow-studio' })} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: 'Help for this page' })).toHaveAttribute('href', '/help/workflow-studio');
+    unmount();
+    render(<StudioToolbar {...props()} />);
+    expect(screen.queryByRole('link', { name: 'Help for this page' })).toBeNull();
   });
 
   it('calls the save action "Save version", never "Publish", and is one non-wrapping row', () => {

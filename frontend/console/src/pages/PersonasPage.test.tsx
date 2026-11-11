@@ -5,6 +5,7 @@
  * solid danger button while the assign dialog's submit stays primary.
  */
 import { PERMISSIONS } from '../auth/permissions';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { PersonasPage } from './PersonasPage';
@@ -21,11 +22,13 @@ function renderPage(codes: readonly string[] = ALL_CODES) {
     revoke: vi.fn(),
   } as unknown as IPersonaClient;
   render(
-    <AuthContextTestHarness session={null} permissions={codes}>
-      <ClientProvider clients={{ personaClient }}>
-        <PersonasPage />
-      </ClientProvider>
-    </AuthContextTestHarness>,
+    <MemoryRouter>
+      <AuthContextTestHarness session={null} permissions={codes}>
+        <ClientProvider clients={{ personaClient }}>
+          <PersonasPage />
+        </ClientProvider>
+      </AuthContextTestHarness>
+    </MemoryRouter>,
   );
 }
 
