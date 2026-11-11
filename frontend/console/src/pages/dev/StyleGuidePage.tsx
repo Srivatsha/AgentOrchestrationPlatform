@@ -6,6 +6,7 @@
  * using the scoped `[data-theme]` selectors in `tokens.css`. To prove the one-file rule, edit one
  * token (for example `--color-accent`) and watch buttons, tabs, the header mark and the focus ring
  * change together with no other edit. It needs no session, API or database.
+ * Updated 2026-11-11 (build-console-brand): the colour tokens include the accent text, code background and header band tokens, the header section shows the Swyft band in each theme (single-tenant, multi-tenant menu and production), and syntax contrast is measured on the code background.
  * Updated (build-code-viewer): a Syntax tokens section measures each syntax colour's live contrast in each theme, and a Code viewer section shows JsonView and CodeBlock in every language.
  */
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -41,13 +42,21 @@ const COLOR_TOKENS: ReadonlyArray<{ name: string; swatch: string }> = [
   { name: 'accent', swatch: 'bg-accent' },
   { name: 'accent-hover', swatch: 'bg-accent-hover' },
   { name: 'accent-tint', swatch: 'bg-accent-tint' },
+  { name: 'accent-text', swatch: 'bg-accent-text' },
+  { name: 'accent-wash', swatch: 'bg-accent-wash' },
+  { name: 'code-bg', swatch: 'bg-code-bg' },
   { name: 'success', swatch: 'bg-success' },
   { name: 'success-tint', swatch: 'bg-success-tint' },
   { name: 'warning', swatch: 'bg-warning' },
   { name: 'warning-tint', swatch: 'bg-warning-tint' },
   { name: 'danger', swatch: 'bg-danger' },
-  { name: 'danger-hover', swatch: 'bg-danger-hover' },
   { name: 'danger-tint', swatch: 'bg-danger-tint' },
+  { name: 'header-bg', swatch: 'bg-header-bg' },
+  { name: 'header-rule', swatch: 'bg-header-rule' },
+  { name: 'header-hover', swatch: 'bg-header-hover' },
+  { name: 'header-active', swatch: 'bg-header-active' },
+  { name: 'header-mark', swatch: 'bg-header-mark' },
+  { name: 'header-badge-bg', swatch: 'bg-header-badge-bg' },
 ];
 
 /** Sample payload for the code viewer: every JSON token type, nesting to fold, and a long string. */
@@ -107,7 +116,7 @@ function SyntaxSwatch({ kind }: { kind: TokenKind }) {
     if (fg && bg) setRatio(contrastRatio(fg, bg));
   }, []);
   return (
-    <li ref={ref} className="flex items-center justify-between gap-2 rounded-sm bg-surface-2 px-2 py-1 font-mono text-xs">
+    <li ref={ref} className="flex items-center justify-between gap-2 rounded-sm bg-code-bg px-2 py-1 font-mono text-xs">
       <span data-sample className={TOKEN_CLASS[kind]}>
         {kind}
       </span>
@@ -258,7 +267,7 @@ function Samples() {
         )}
       </Section>
 
-      <Section title="Syntax tokens (live contrast on surface-2)">
+      <Section title="Syntax tokens (live contrast on code-bg)">
         <ul className="grid grid-cols-2 gap-2">
           {SYNTAX_KINDS.map((k) => (
             <SyntaxSwatch key={k} kind={k} />
@@ -282,6 +291,16 @@ function Samples() {
       <Section title="Application header and footer">
         <div className="overflow-hidden rounded-md border border-line">
           <AppHeaderView info={info} tenant="Acme Corp" user="Jane Operator" onSignOut={() => undefined} />
+          <AppHeaderView
+            info={{ ...info, environment: 'Production', isProduction: true }}
+            tenant="Acme Corp"
+            user="Jane Operator"
+            onSignOut={() => undefined}
+            memberships={[
+              { tenantId: 't1', tenantName: 'Acme Corp', personas: ['Admin'], isCurrent: true },
+              { tenantId: 't2', tenantName: 'Globex', personas: ['Viewer'], isCurrent: false },
+            ]}
+          />
           <AppFooter info={info} />
         </div>
       </Section>

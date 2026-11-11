@@ -35,7 +35,7 @@ async function openUserMenu() {
 describe('AppHeader', () => {
   it('puts the tenant on the right after the environment badge and before the user menu, with no Help link in the bar', () => {
     renderHeader();
-    const brand = screen.getByRole('link', { name: 'Agent Orchestration home' });
+    const brand = screen.getByRole('link', { name: 'Swyft home' });
     const env = screen.getByTitle('Environment');
     const tenant = screen.getByText('Acme Corp');
     const userMenu = screen.getByRole('button', { name: /jane operator/i });
@@ -49,7 +49,7 @@ describe('AppHeader', () => {
 
   it('shows the brand linked to the dashboard, the tenant, the environment, and Help in the user menu', async () => {
     renderHeader();
-    expect(screen.getByRole('link', { name: 'Agent Orchestration home' })).toHaveAttribute('href', '/dashboard');
+    expect(screen.getByRole('link', { name: 'Swyft home' })).toHaveAttribute('href', '/dashboard');
     expect(screen.getByText('Acme Corp')).toBeInTheDocument();
     expect(screen.getByText('Dev')).toBeInTheDocument();
     await openUserMenu();
@@ -75,7 +75,7 @@ describe('AppHeader', () => {
 
   it('gives a production environment the warning tone', () => {
     renderHeader({ info: readAppInfo({ VITE_ENVIRONMENT_NAME: 'Production' }) });
-    expect(screen.getByText('Production')).toHaveClass('text-warning');
+    expect(screen.getByText('Production')).toHaveClass('text-header-badge-prod-ink');
   });
 
   it('opens the user menu, closes it with Escape, and signs out', async () => {

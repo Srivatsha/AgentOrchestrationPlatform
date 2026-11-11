@@ -6,6 +6,7 @@
  * "unversioned" as version, no docs link) instead of claiming something it does not know.
  *
  * Updated 2026-11-08 (build-console-design-system review): pick has a doc comment.
+ * Updated 2026-11-11 (build-console-brand): the product is named Swyft, with the tagline "Agent orchestration".
  * Updated 2026-11-08 (build-user-docs): the docs link always exists. It is the in-app guide
  * (`/help`) unless `VITE_DOCS_URL` is set to something else, so no build shows a dead Help link.
  */
@@ -15,8 +16,10 @@ export const HELP_ROUTE = '/help';
 
 /** What the chrome shows about this running build. */
 export interface AppInfo {
-  /** Product name; the one place it is written for the header and footer. */
+  /** Product name; the one place it is written for the header, footer and sign-in page. */
   readonly productName: string;
+  /** Short descriptor shown beside the name on wide screens. */
+  readonly tagline: string;
   /** Environment label, e.g. "Dev" (from `VITE_ENVIRONMENT_NAME`, else the capitalised Vite mode). */
   readonly environment: string;
   /** True when the environment name looks like production, so the badge can warn. */
@@ -58,7 +61,8 @@ export function readAppInfo(env: AppInfoEnv = import.meta.env): AppInfo {
   const environment = pick(env.VITE_ENVIRONMENT_NAME) ?? (mode ? mode.charAt(0).toUpperCase() + mode.slice(1) : 'Local');
   const docsOverride = pick(env.VITE_DOCS_URL);
   return {
-    productName: 'Agent Orchestration',
+    productName: 'Swyft',
+    tagline: 'Agent orchestration',
     environment,
     isProduction: /^prod/i.test(environment),
     version: pick(env.VITE_APP_VERSION) ?? 'unversioned',

@@ -6,12 +6,13 @@
   from these CSS custom properties, the same way the two apps otherwise
   share nothing but must still read as one product.
 
-  Why this file exists before either app does: Tier 2.5 shipped two
-  independently-defined, incompatible ISessionHandle interfaces because
-  two chunks built in parallel had no single source to converge on. This
-  file is that single source for the one seam Console/Studio would
-  otherwise hit the same way (a shared look two parallel chunks would
-  each have to invent).
+  Direction: Red & Gold, the brand "Swyft" (owner decision 2026-11-11, build-console-brand). It
+  replaces the 2026-10-30 azure direction. Light mode is warm paper with a red accent; dark mode is
+  Control Room graphite with a gold accent and no red anywhere except the header band. The header
+  band (red, gold rule, white ink) is deliberately identical in both modes, so its tokens are
+  declared once in :root and never overridden. Every text/background pair is measured by
+  `node frontend/console/scripts/contrast.mjs` (WCAG AA); palette tweaks made to pass it are
+  recorded in the build-console-brand report.
 
   Usage: in each app's tailwind.config.js, map Tailwind's theme keys to
   these custom properties (e.g. colors: { bg: 'var(--color-bg)', ... }),
@@ -31,82 +32,87 @@
 
 :root,
 [data-theme="light"] {
-  /* Surfaces — corrected 2026-10-30 per explicit direction: white, not grey-tinted. The page
-     background and card surfaces are the same white; separation between them comes from
-     --color-line borders and shadow, never a background-color step, so the product reads as
-     clean white rather than the previous grey-on-grey. surface-2 (hover/secondary fills) keeps a
-     faint cool tint so an active/hover state is still visible against pure white. */
-  --color-bg: #FFFFFF;
+  /* Surfaces: warm paper page, white cards, a faint warm step for sidebar and hover fills. */
+  --color-bg: #F7F5F2;
   --color-surface: #FFFFFF;
-  --color-surface-2: #F1F6FB;
+  --color-surface-2: #F3F0EC;
   --color-surface-raised: #FFFFFF;
 
-  /* Text. ink-muted was darkened in build-console-design-system so small muted text meets AA (4.5:1)
-     on the page background in both themes. */
-  --color-ink: #16202B;
-  --color-ink-soft: #57677A;
-  --color-ink-muted: #637587;
+  /* Text. ink-soft and ink-muted both meet AA (4.5:1) on bg, surface and surface-2. */
+  --color-ink: #1B1A19;
+  --color-ink-soft: #5E5955;
+  --color-ink-muted: #6A645F;
 
   /* Structure */
-  --color-line: #E3E9EF;
-  --color-border: #CBD6E0;
+  --color-line: #E7E2DC;
+  --color-border: #CFC8C0;
 
-  /* Brand accent — corrected 2026-10-30: true azure blue (#0078D4, the same hue family as
-     Microsoft's own "Azure" brand blue), replacing the previous teal-shifted blue, per explicit
-     direction. */
-  --color-accent: #0078D4;
+  /* Brand accent: red fill with white text. accent-text is the red used as text on tints and
+     surfaces (links, selected tab, selected nav); accent-wash is the selected-nav fill. */
+  --color-accent: #C41A23;
   --color-accent-ink: #FFFFFF;
-  --color-accent-tint: #DEEFFB;
+  --color-accent-text: #A8151D;
+  --color-accent-tint: #FBE4E5;
+  --color-accent-wash: #FCEDEE;
 
-  /* Semantic status — separate from the brand accent; used for run/task
-     state, never for decoration. Maps directly onto the run-state
-     machine in platform-flow-atlas.html and the ref.RunStatusCodes /
-     ref.ApprovalStatusCodes tables: Completed/Approved -> success,
-     Failed/Rejected -> danger, Running/In Progress -> accent,
-     Paused/Retrying -> warning, Not Started/Cancelled -> neutral (ink-muted) */
-  --color-success: #1E7F4F;
-  --color-success-tint: #DCF1E6;
-  --color-danger: #B3261E;
-  --color-danger-tint: #F6DCDA;
-  --color-warning: #92600E;
-  --color-warning-tint: #F6EADC;
+  /* Semantic status: separate from the brand accent; used for run/task state, never decoration.
+     Completed/Approved -> success, Failed/Rejected -> danger, Running/In Progress -> accent,
+     Paused/Retrying -> warning, Not Started/Cancelled -> neutral (ink-muted). */
+  --color-success: #1B7447;
+  --color-success-tint: #DDF0E5;
+  --color-danger: #7A1F1F;
+  --color-danger-tint: #F6E1DF;
+  --color-warning: #8A5A00;
+  --color-warning-tint: #F7ECD6;
 
-  /* Interaction colours (build-console-design-system). Hover shades for the two solid button
-     fills, and the ink drawn on a solid danger fill (white on the light red, near-black on the
-     lighter dark-theme red, so both themes keep AA text contrast). The focus ring is its own
-     token so it can diverge from the brand accent in a rebrand without touching components. */
-  --color-accent-hover: #006CBE;
-  --color-danger-ink: #FFFFFF;
-  --color-danger-hover: #9C1F18;
+  /* Interaction. The danger button is an outline (danger on surface) so it never reads as the red
+     primary button; its hover fill is danger-tint. The focus ring follows the accent. */
+  --color-accent-hover: #A8151D;
   --color-focus-ring: var(--color-accent);
 
-  /* Syntax tokens (build-code-viewer): the colours CodeBlock and JsonView paint code and data with.
-     Each is tuned to at least 4.5:1 (AA) on bg, surface and surface-2 in its theme; measure with
-     `node frontend/console/scripts/syntax-contrast.mjs`. Decorative use elsewhere is not intended. */
-  --color-syn-key: #0550AE;
-  --color-syn-string: #0B6B3A;
-  --color-syn-number: #8A4600;
-  --color-syn-boolean: #6B3FB8;
-  --color-syn-null: #B3261E;
-  --color-syn-punct: #4F5F72;
-  --color-syn-keyword: #9B1F8F;
-  --color-syn-comment: #5C6B7A;
+  /* Syntax tokens (build-code-viewer): the colours CodeBlock and JsonView paint code and data with. */
+  --color-code-bg: #F7F5F2;
+  --color-syn-key: #A8151D;
+  --color-syn-string: #1E6B43;
+  --color-syn-number: #8A5A00;
+  --color-syn-boolean: #4B3FA8;
+  --color-syn-null: #7A1F1F;
+  --color-syn-punct: #5E5955;
+  --color-syn-keyword: #8A2A8A;
+  --color-syn-comment: #6A645F;
+
+  /* Header band. Same in light and dark (never overridden below). Ink is white on the red band;
+     the rule is gold; hover and pressed fills are darker reds (white stays AA on both); the
+     divider between logo and name is white at 45%; the mark is gold; the environment badge is
+     gold with dark ink (production is white with dark red ink, so it stands out); the focus ring
+     on the band is white. */
+  --color-header-bg: #D71E28;
+  --color-header-ink: #FFFFFF;
+  --color-header-rule: #FFCD41;
+  --color-header-hover: #B81A23;
+  --color-header-active: #9F1219;
+  --color-header-divider: rgb(255 255 255 / 0.45);
+  --color-header-mark: #FFCD41;
+  --color-header-badge-bg: #FFCD41;
+  --color-header-badge-ink: #3A2A00;
+  --color-header-badge-prod-bg: #FFFFFF;
+  --color-header-badge-prod-ink: #7A1F1F;
+  --color-header-focus: #FFFFFF;
 
   /* Elevation scale: cards use sm, menus and popovers md, dialogs lg. */
-  --shadow-sm: 0 1px 2px 0 rgb(22 32 43 / 0.06);
-  --shadow-md: 0 4px 12px -2px rgb(22 32 43 / 0.12);
-  --shadow-lg: 0 12px 32px -4px rgb(22 32 43 / 0.22);
+  --shadow-sm: 0 1px 2px 0 rgb(27 26 25 / 0.06);
+  --shadow-md: 0 4px 12px -2px rgb(27 26 25 / 0.12);
+  --shadow-lg: 0 12px 32px -4px rgb(27 26 25 / 0.22);
 
   /* Application chrome heights, shared by the header, footer and anything pinned under them. */
   --header-height: 3.5rem;
   --footer-height: 2rem;
 
-  /* Typography — Segoe UI / Cascadia Code, matching every planning
-     document in this repo, so the product and its own documentation
-     read as one platform, not two */
-  --font-body: "Segoe UI", -apple-system, "Helvetica Neue", Arial, sans-serif;
-  --font-display: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, "SFMono-Regular", ui-monospace, monospace;
+  /* Typography: Public Sans for UI and headings, IBM Plex Mono for code and JSON, both bundled
+     with the Console (@fontsource, imported in src/main.tsx); the system stacks are the fallback. */
+  --font-body: "Public Sans", "Segoe UI", -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Public Sans", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", "Cascadia Code", "Cascadia Mono", Consolas, "SFMono-Regular", ui-monospace, monospace;
 
   /* Type scale (rem) */
   --text-xs: 0.75rem;
@@ -115,6 +121,7 @@
   --text-lg: 1.0625rem;
   --text-xl: 1.25rem;
   --text-2xl: 1.625rem;
+  --text-brand: 1.0625rem;
 
   /* Spacing/radius */
   --radius-sm: 6px;
@@ -125,39 +132,43 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --color-bg: #11151B;
-    --color-surface: #1A2028;
-    --color-surface-2: #212832;
-    --color-surface-raised: #232B35;
+    --color-bg: #0E1012;
+    --color-surface: #15181B;
+    --color-surface-2: #1A1D21;
+    --color-surface-raised: #1B1F23;
 
-    --color-ink: #E8ECF0;
-    --color-ink-soft: #9AA7B4;
-    --color-ink-muted: #7C8A98;
+    --color-ink: #E6E8EA;
+    --color-ink-soft: #9298A0;
+    --color-ink-muted: #858B93;
 
-    --color-line: #303A45;
-    --color-border: #3A4652;
+    --color-line: #262A2F;
+    --color-border: #363B42;
 
-    --color-accent: #6FB3E0;
-    --color-accent-ink: #0B1E27;
-    --color-accent-tint: #1E3540;
+    /* Gold accent with dark ink. No red accent in dark mode; red lives only in the header band. */
+    --color-accent: #E5B83A;
+    --color-accent-ink: #231A00;
+    --color-accent-text: #EFC85E;
+    --color-accent-tint: #33290F;
+    --color-accent-wash: #2C2513;
 
-    --color-success: #4FBF86;
-    --color-success-tint: #163327;
-    --color-danger: #E2746C;
-    --color-danger-tint: #3A1F1D;
-    --color-warning: #D9A54B;
-    --color-warning-tint: #332818;
-    --color-accent-hover: #8CC4EA;
-    --color-danger-ink: #2A0F0D;
-    --color-danger-hover: #EB908A;
-    --color-syn-key: #7CC0F0;
-    --color-syn-string: #7FD6A0;
-    --color-syn-number: #E8A76A;
-    --color-syn-boolean: #C3A1F5;
-    --color-syn-null: #F08A84;
-    --color-syn-punct: #9AA7B4;
+    --color-success: #5CC48F;
+    --color-success-tint: #14301F;
+    --color-danger: #F2A49D;
+    --color-danger-tint: #3A1D1A;
+    --color-warning: #F0A050;
+    --color-warning-tint: #33230F;
+    --color-accent-hover: #EFC85E;
+    --color-focus-ring: var(--color-accent);
+
+    --color-code-bg: #101315;
+    --color-syn-key: #E9C46A;
+    --color-syn-string: #7FD3A2;
+    --color-syn-number: #F2A07B;
+    --color-syn-boolean: #A9B5F5;
+    --color-syn-null: #F2A49D;
+    --color-syn-punct: #9298A0;
     --color-syn-keyword: #E58FDD;
-    --color-syn-comment: #8A98A6;
+    --color-syn-comment: #858B93;
 
     --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.4);
     --shadow-md: 0 4px 12px -2px rgb(0 0 0 / 0.5);
@@ -167,39 +178,43 @@
 
 :root[data-theme="dark"],
 [data-theme="dark"] {
-  --color-bg: #11151B;
-  --color-surface: #1A2028;
-  --color-surface-2: #212832;
-  --color-surface-raised: #232B35;
+  --color-bg: #0E1012;
+  --color-surface: #15181B;
+  --color-surface-2: #1A1D21;
+  --color-surface-raised: #1B1F23;
 
-  --color-ink: #E8ECF0;
-  --color-ink-soft: #9AA7B4;
-  --color-ink-muted: #7C8A98;
+  --color-ink: #E6E8EA;
+  --color-ink-soft: #9298A0;
+  --color-ink-muted: #858B93;
 
-  --color-line: #303A45;
-  --color-border: #3A4652;
+  --color-line: #262A2F;
+  --color-border: #363B42;
 
-  --color-accent: #6FB3E0;
-  --color-accent-ink: #0B1E27;
-  --color-accent-tint: #1E3540;
+  /* Gold accent with dark ink. No red accent in dark mode; red lives only in the header band. */
+  --color-accent: #E5B83A;
+  --color-accent-ink: #231A00;
+  --color-accent-text: #EFC85E;
+  --color-accent-tint: #33290F;
+  --color-accent-wash: #2C2513;
 
-  --color-success: #4FBF86;
-  --color-success-tint: #163327;
-  --color-danger: #E2746C;
-  --color-danger-tint: #3A1F1D;
-  --color-warning: #D9A54B;
-  --color-warning-tint: #332818;
-  --color-accent-hover: #8CC4EA;
-  --color-danger-ink: #2A0F0D;
-  --color-danger-hover: #EB908A;
-  --color-syn-key: #7CC0F0;
-  --color-syn-string: #7FD6A0;
-  --color-syn-number: #E8A76A;
-  --color-syn-boolean: #C3A1F5;
-  --color-syn-null: #F08A84;
-  --color-syn-punct: #9AA7B4;
+  --color-success: #5CC48F;
+  --color-success-tint: #14301F;
+  --color-danger: #F2A49D;
+  --color-danger-tint: #3A1D1A;
+  --color-warning: #F0A050;
+  --color-warning-tint: #33230F;
+  --color-accent-hover: #EFC85E;
+  --color-focus-ring: var(--color-accent);
+
+  --color-code-bg: #101315;
+  --color-syn-key: #E9C46A;
+  --color-syn-string: #7FD3A2;
+  --color-syn-number: #F2A07B;
+  --color-syn-boolean: #A9B5F5;
+  --color-syn-null: #F2A49D;
+  --color-syn-punct: #9298A0;
   --color-syn-keyword: #E58FDD;
-  --color-syn-comment: #8A98A6;
+  --color-syn-comment: #858B93;
 
   --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.4);
   --shadow-md: 0 4px 12px -2px rgb(0 0 0 / 0.5);

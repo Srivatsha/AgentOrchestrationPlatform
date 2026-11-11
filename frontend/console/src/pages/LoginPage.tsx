@@ -8,6 +8,7 @@
  * (display name and email) from the dev-only listing endpoint, then the chosen user's tenants by name;
  * no GUID is shown anywhere (option values are list positions, never ids). The ids are posted to the
  * unchanged dev token endpoint from the chosen list entries.
+ * Updated 2026-11-11 (build-console-brand): the card opens with the Swyft band (logo, divider, name) on the same header tokens, and the heading names the product.
  * Updated 2026-11-08 (build-console-design-system review): sign-in uses the shared primary button.
  */
 import { useEffect, useState, type FormEvent } from 'react';
@@ -17,6 +18,8 @@ import { listDevUsers } from '../api/devAuthClient';
 import { ApiError } from '../api/errors';
 import type { DevUser } from '../api/types';
 import { Alert, Button } from '../components/ui';
+import { BrandLockup } from '../components/chrome/BrandLockup';
+import { readAppInfo } from '../components/chrome/appInfo';
 
 /** Renders the dev sign-in form (user picker, then tenant picker by name) and hands the resulting session to `AuthContext`. */
 export function LoginPage() {
@@ -95,8 +98,12 @@ export function LoginPage() {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-bg px-4">
-      <form onSubmit={handleSubmit} className="w-full max-w-sm rounded-lg border border-line bg-surface p-6 shadow-sm">
-        <h1 className="text-xl font-display font-semibold text-ink mb-1">Sign in</h1>
+      <div className="w-full max-w-sm overflow-hidden rounded-lg border border-line bg-surface shadow-sm">
+      <div className="flex h-header items-center border-b-[3px] border-header-rule bg-header-bg px-5 text-header-ink">
+        <BrandLockup info={readAppInfo()} headingLevel={1} />
+      </div>
+      <form onSubmit={handleSubmit} className="p-6">
+        <h2 className="text-xl font-display font-semibold text-ink mb-1">Sign in</h2>
         <p className="text-xs text-warning mb-4">
           Dev-only sign-in: issues a real JWT from the gateway's dev token issuer. No credential check -- never use
           this flow in a real deployment.
@@ -160,6 +167,7 @@ export function LoginPage() {
           {isSubmitting ? 'Signing in…' : 'Sign in'}
         </Button>
       </form>
+      </div>
     </div>
   );
 }

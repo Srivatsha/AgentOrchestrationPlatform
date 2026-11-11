@@ -1,4 +1,4 @@
-# Agent Orchestration Console
+# Swyft Console
 
 The authenticated React + TypeScript console for viewing workflow runs and resolving
 Human-in-the-Loop approval tasks (`build-console-ui`, per

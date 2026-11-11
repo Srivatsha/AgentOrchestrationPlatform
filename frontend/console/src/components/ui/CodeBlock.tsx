@@ -9,6 +9,7 @@
  * Languages: JSON and plain text are built in; expression, JavaScript, SQL and C# are fetched on demand
  * the first time a block asks for them (see `code/loadLanguage.ts`), and show uncoloured until loaded.
  * Deliberately not an editor: no cursor, no editing, no Monaco or CodeMirror.
+ * Updated 2026-11-11 (build-console-brand): the box paints on the code-bg token.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { IconCheck, IconChevronDown, IconChevronRight, IconCopy } from '../icons';
@@ -155,7 +156,7 @@ export function CodeBlock({
   };
 
   return (
-    <div className={`flex min-h-0 flex-col overflow-hidden rounded-md border border-line bg-surface-2 ${className}`} data-testid={testId ? `${testId}-box` : undefined}>
+    <div className={`flex min-h-0 flex-col overflow-hidden rounded-md border border-line bg-code-bg ${className}`} data-testid={testId ? `${testId}-box` : undefined}>
       {toolbar && (
         <div className="flex items-center justify-between gap-2 border-b border-line px-2 py-1">
           <span className="text-xs text-ink-soft">

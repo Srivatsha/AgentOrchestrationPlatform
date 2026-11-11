@@ -5,6 +5,7 @@
  * menu. Presentational: it receives the memberships and an `onSwitch` callback, so it knows nothing
  * about how a switch is performed (that is the auth seam's job). Follows the WAI-ARIA menu button
  * pattern like `UserMenu`: Escape closes and returns focus, Up/Down/Home/End move, outside click closes.
+ * Updated 2026-11-11 (build-console-brand): the trigger is styled for the red header band (header ink, darker-red hover, white focus ring).
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { TenantMembership } from '../../api/types';
@@ -54,8 +55,8 @@ export function TenantMenu({ label, tenantId, memberships, onSwitch, switching }
   }, [open]);
 
   const badgeClass =
-    'inline-flex min-w-0 items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2.5 py-1 text-xs text-ink-soft';
-  const dot = <span className="h-1.5 w-1.5 flex-none rounded-full bg-success" aria-hidden="true" />;
+    'inline-flex min-w-0 items-center gap-1.5 rounded-full border border-header-divider bg-header-hover px-2.5 py-1 text-xs text-header-ink';
+  const dot = <span className="h-1.5 w-1.5 flex-none rounded-full bg-header-mark" aria-hidden="true" />;
 
   if (memberships.length < 2) {
     return (
@@ -98,7 +99,7 @@ export function TenantMenu({ label, tenantId, memberships, onSwitch, switching }
         disabled={switching}
         title="Switch tenant"
         onClick={() => setOpen((o) => !o)}
-        className={`${badgeClass} hover:bg-surface-2 hover:text-ink disabled:opacity-60`}
+        className={`${badgeClass} header-control rounded-full hover:bg-header-active disabled:opacity-60`}
       >
         {dot}
         <span className="truncate">{label}</span>

@@ -8,6 +8,7 @@
  * through `theme/themePreference`, remembered in the browser.
  * Updated 2026-11-11 (owner direction): Help moved here from the header bar, as the first item after Profile. It
  * opens the in-app guide, or the `VITE_DOCS_URL` override, through the shared `DocsLink`.
+ * Updated 2026-11-11 (build-console-brand): the trigger is styled for the red header band (header ink, darker-red hover, white focus ring).
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { readThemePreference, saveAndApplyTheme, type ThemePreference } from '../../theme/themePreference';
@@ -107,10 +108,10 @@ export function UserMenu({
         aria-controls={open ? menuId : undefined}
         title={fullId}
         onClick={() => setOpen((o) => !o)}
-        className="flex items-center gap-2 rounded-md px-2 py-1 text-sm font-medium text-ink hover:bg-surface-2"
+        className="header-control flex items-center gap-2 px-2 py-1 text-sm font-medium"
       >
         <span
-          className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-accent-tint font-display text-sm font-semibold text-accent"
+          className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-header-badge-bg font-display text-sm font-semibold text-header-badge-ink"
           aria-hidden="true"
         >
           {initial}
