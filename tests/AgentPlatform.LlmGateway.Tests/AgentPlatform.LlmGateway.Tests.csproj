@@ -15,9 +15,9 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
     <PackageReference Include="xunit" Version="2.9.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
-    <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.4" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.10" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.3" />
   </ItemGroup>
 
   <ItemGroup>
@@ -27,6 +27,8 @@
     <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj" />
+    <!-- The migration test applies the embedded schema scripts itself, to a scratch database. -->
+    <ProjectReference Include="..\..\src\AgentPlatform.DataModel.Migrations\AgentPlatform.DataModel.Migrations.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -184,6 +184,28 @@ public sealed class LlmGatewayServiceTests
         Assert.Equal(response.IsError, telemetryPublisher.PublishedCalls[0].Response.IsError);
     }
 
+    /// <summary>The request's node Guid is handed to the cost recording step, so the ledger row can carry it.</summary>
+    [Fact]
+    public async Task CompleteAsync_SuccessfulCall_PassesTheRequestNodeKeyToTheBudgetGuard()
+    {
+        var budgetGuard = new FixedTenantTokenBudgetGuard(BudgetStatus.Ok);
+        var providerClient = new FakeLlmProviderClient("fake-primary");
+        var gateway = new LlmGatewayService(
+            new MarkingPromptRedactor(),
+            new FixedModelRoutingPolicy(_ => new ResolvedRoute(providerClient, "fake-model-v1")),
+            new FixedRateLimiter(acquires: true),
+            new PassthroughCircuitBreakerGate(),
+            budgetGuard,
+            new RecordingTelemetryPublisher(),
+            TimeSpan.FromSeconds(1),
+            NullLogger<LlmGatewayService>.Instance);
+        var request = BuildRequest("hello");
+
+        await gateway.CompleteAsync(request, CancellationToken.None);
+
+        Assert.Equal(new Guid?[] { request.NodeId }, budgetGuard.RecordedNodeKeys);
+    }
+
     /// <summary>The budget guard is never consulted at all when the provider call itself fails - there is no successful call's tokens to record.</summary>
     [Fact]
     public async Task CompleteAsync_ProviderCallFails_NeverRecordsBudget()

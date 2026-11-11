@@ -74,6 +74,8 @@ public sealed class FixedTenantTokenBudgetGuard : ITenantTokenBudgetGuard
 
     /// <summary>Every call this guard has recorded, for assertions on what the Gateway reported.</summary>
     public List<(Guid TenantId, Guid? RunId, int PromptTokens, int CompletionTokens)> RecordedCalls { get; } = new();
+    /// <summary>The node key each recorded call carried, in call order.</summary>
+    public List<Guid?> RecordedNodeKeys { get; } = new();
 
     /// <summary>Every pre-call check this guard has answered, for assertions on whether the Gateway consulted it.</summary>
     public List<(Guid TenantId, Guid? RunId)> CheckedCalls { get; } = new();
@@ -101,9 +103,10 @@ public sealed class FixedTenantTokenBudgetGuard : ITenantTokenBudgetGuard
     }
 
     /// <inheritdoc/>
-    public Task<BudgetStatus> RecordAndEvaluateAsync(Guid tenantId, Guid? runId, string provider, string model, int promptTokens, int completionTokens, decimal costUsd, long? runTokenBudgetTokens, CancellationToken ct)
+    public Task<BudgetStatus> RecordAndEvaluateAsync(Guid tenantId, Guid? runId, string provider, string model, int promptTokens, int completionTokens, decimal costUsd, long? runTokenBudgetTokens, Guid? nodeKey, CancellationToken ct)
     {
         RecordedCalls.Add((tenantId, runId, promptTokens, completionTokens));
+        RecordedNodeKeys.Add(nodeKey);
         return Task.FromResult(_recordStatus);
     }
 }
