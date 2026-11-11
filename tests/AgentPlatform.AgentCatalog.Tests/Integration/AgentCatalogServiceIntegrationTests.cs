@@ -175,16 +175,17 @@ public sealed class AgentCatalogServiceIntegrationTests
         await PublishAgentAsync(admin, versionId);
     }
 
-    /// <summary>Publishing needs every pinned tool version Published first.</summary>
+    /// <summary>An agent draft cannot pin a tool version that is still a Draft, so its content cannot change after review.</summary>
     [Fact]
-    public async Task PublishWithUnpublishedTool_IsRefused()
+    public async Task SaveDraftWithUnpublishedTool_IsRefused()
     {
-        var (_, admin, author, _) = await NewTenantAsync();
+        var (_, _, author, _) = await NewTenantAsync();
         var toolId = await author.Tools.CreateToolAsync(new CreateToolRequest(null, UniqueToolName(), "d"), default);
         var draftTool = await author.Tools.SaveDraftVersionAsync(toolId, ToolDraft(), default);
-        var versionId = await author.Agents.SaveDraftVersionAsync(await NewAgentAsync(author), AgentDraft(draftTool), default);
+        var agentId = await NewAgentAsync(author);
 
-        await Assert.ThrowsAsync<AgentCatalogValidationException>(() => PublishAgentAsync(admin, versionId));
+        var ex = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => author.Agents.SaveDraftVersionAsync(agentId, AgentDraft(draftTool), default));
+        Assert.Contains("published tool versions", ex.Message);
     }
 
     /// <summary>Publishing is re-validated against the CURRENT limits and aliases, not only those at save time.</summary>
