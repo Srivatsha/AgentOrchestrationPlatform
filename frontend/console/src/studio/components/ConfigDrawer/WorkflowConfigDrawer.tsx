@@ -17,6 +17,7 @@ import { IconCheck, IconCopy, IconX } from '../../../components/icons';
 import { toSaveDraftHttpRequest } from '../../domain/serialization/graphDocumentMapper';
 import { MAX_IMPORT_CHARS, parseGraphImport } from '../../domain/serialization/graphImport';
 import type { WorkflowGraph } from '../../domain/types';
+import { CodeBlock } from '../../../components/ui/CodeBlock';
 
 /** Props for the drawer. */
 export interface WorkflowConfigDrawerProps {
@@ -165,9 +166,9 @@ export function WorkflowConfigDrawer({ graph, onClose, knownNodeTypeIds, onImpor
           </div>
         </div>
       ) : (
-        <pre className="flex-1 overflow-auto px-3 py-2 font-mono text-xs text-ink">
-          <code>{json}</code>
-        </pre>
+        <div className="flex min-h-0 flex-1 flex-col px-3 py-2">
+          <CodeBlock code={json} language="json" label="Workflow configuration JSON" toolbar={false} maxHeightClass="max-h-none" className="flex-1" />
+        </div>
       )}
     </div>
   );

@@ -26,7 +26,7 @@ If you hold the permission to start runs, **Start run** is shown.
 Select a run to see:
 
 - The status, workflow, version, project, trigger, start and end times, and how long it took (or how long it has been running).
-- **Input** and **Output**, the data the run started with and produced. Sensitive values, such as anything named like a password, secret, token or key, are shown as `[REDACTED]`. Long payloads are shortened.
+- **Input** and **Output**, the data the run started with and produced. Sensitive values, such as anything named like a password, secret, token or key, are shown as `[REDACTED]`. Long payloads are shortened. Both are shown as formatted, coloured JSON with line numbers, collapsible objects and lists, **Wrap** and **Copy**. Only spacing is added; if the text is not valid JSON, a note says so and it is shown exactly as received.
 - A timeline of the **node steps** the run went through, each with its own status, the failure reason where one was recorded, and any waits.
 - **Run again of**, a link to the earlier run when this run was started with Run again.
 - A banner when the run is waiting. A paused run names the person or role it is waiting on, the step, and the deadline. See [Approvals](/help/approvals). A run waiting on a timer says when it resumes.

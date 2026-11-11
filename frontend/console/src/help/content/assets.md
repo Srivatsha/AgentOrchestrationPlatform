@@ -18,7 +18,7 @@ The same name can exist once as a tenant default and once per project. They are 
 - **Text:** any text.
 - **Integer:** a whole number, for example `42`.
 - **Bool:** true or false.
-- **Json:** a valid JSON value, for example `{"a": 1}`.
+- **Json:** a valid JSON value, for example `{"a": 1}`. In the list, the value is coloured by kind (names, text, numbers, true or false, null).
 - **Credential:** a pointer made of a **Credential target type** and a **Credential scope name** (for example a target type such as `Salesforce` and a scope such as `read-only`).
 
 ## Create an asset

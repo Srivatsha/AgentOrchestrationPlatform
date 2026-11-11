@@ -66,3 +66,21 @@ Surface levels already existed and are the scale to use: `bg` (page), `surface` 
 ### Proving a one-file change
 
 Open the style guide (`/dev/ui`, dev server only) and edit `--color-accent` in `tokens.css`: the primary button, active tab, header mark, nav highlight and focus ring all change with no other edit.
+
+## Tokens added by `build-code-viewer`
+
+Syntax colours for `CodeBlock` and `JsonView` (and the Live config Structure view). Defined in the light block and both dark blocks, mapped in `tailwind.config.js` as `text-syn-*`. Every one is at least 4.5:1 (AA) on `bg`, `surface` and `surface-2` in its theme; run `node frontend/console/scripts/syntax-contrast.mjs` after changing any of them (it reads `tokens.css` and exits non-zero on a failure).
+
+| Token | Tailwind name | Paints |
+|---|---|---|
+| `--color-syn-key` | `text-syn-key` | JSON object keys, field names, links |
+| `--color-syn-string` | `text-syn-string` | String literals |
+| `--color-syn-number` | `text-syn-number` | Numbers |
+| `--color-syn-boolean` | `text-syn-boolean` | `true` and `false` |
+| `--color-syn-null` | `text-syn-null` | `null` |
+| `--color-syn-punct` | `text-syn-punct` | Braces, brackets, commas, colons, operators |
+| `--color-syn-keyword` | `text-syn-keyword` | Language keywords and `{{ binding }}` expressions |
+| `--color-syn-comment` | `text-syn-comment` | Comments |
+
+Not for status or decoration: status keeps `success`, `danger` and `warning`.
+

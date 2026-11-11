@@ -31,6 +31,7 @@ import { useRunTimeline } from '../hooks/useRunTimeline';
 import { useWaitingApproval } from '../hooks/useWaitingApproval';
 import { useCanUseApprovals } from '../auth/approvalAccess';
 import { useCanDo } from '../auth/permissionMatrix';
+import { JsonView } from '../components/ui/JsonView';
 import {
   RUN_ENVIRONMENT,
   canCancelRun,
@@ -282,18 +283,14 @@ export function RunDetailPage() {
       {(timeline?.inputPayloadJson ?? run.inputPayloadJson) && (
         <div>
           <h2 className="mb-1 text-sm font-medium uppercase tracking-wide text-ink-soft">Input</h2>
-          <pre className="overflow-x-auto rounded-md border border-line bg-surface-2 p-3 font-mono text-xs" data-testid="run-input">
-            {timeline?.inputPayloadJson ?? run.inputPayloadJson}
-          </pre>
+          <JsonView value={timeline?.inputPayloadJson ?? run.inputPayloadJson} label="Run input" testId="run-input" />
         </div>
       )}
 
       {run.outputPayloadJson && (
         <div>
           <h2 className="mb-1 text-sm font-medium uppercase tracking-wide text-ink-soft">Output</h2>
-          <pre className="overflow-x-auto rounded-md border border-line bg-surface-2 p-3 font-mono text-xs" data-testid="run-output">
-            {run.outputPayloadJson}
-          </pre>
+          <JsonView value={run.outputPayloadJson} label="Run output" testId="run-output" />
         </div>
       )}
 

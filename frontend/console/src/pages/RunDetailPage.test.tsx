@@ -86,7 +86,7 @@ describe('RunDetailPage states', () => {
     expect(await screen.findByRole('heading', { name: /Claims intake/ })).toBeInTheDocument();
     expect(screen.getByText('Claims')).toBeInTheDocument();
     expect(screen.getByText('Manual')).toBeInTheDocument();
-    expect(await screen.findByTestId('run-input')).toHaveTextContent('"claim":48213');
+    expect(await screen.findByTestId('run-input')).toHaveTextContent('"claim": 48213');
   });
 
   it('says the run was not found on a 404', async () => {
@@ -185,7 +185,7 @@ describe('RunDetailPage timeline', () => {
       detail: makeRun({ status: 'Completed', completedAt: new Date(), outputPayloadJson: '{"ok":true}' }),
       timeline: makeTimeline({ status: 'Completed', isTerminal: true, outcome: 'Succeeded', completedAt: new Date().toISOString() }),
     });
-    expect(await screen.findByTestId('run-output')).toHaveTextContent('"ok":true');
+    expect(await screen.findByTestId('run-output')).toHaveTextContent('"ok": true');
   });
 });
 
