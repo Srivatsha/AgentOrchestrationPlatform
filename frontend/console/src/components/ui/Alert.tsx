@@ -13,14 +13,14 @@ import { Button } from './Button';
 export type AlertTone = 'info' | 'success' | 'warning' | 'danger';
 
 const TONE_CLASSES: Record<AlertTone, string> = {
-  info: 'border-accent bg-accent-tint',
+  info: 'border-info bg-info-tint',
   success: 'border-success bg-success-tint',
   warning: 'border-warning bg-warning-tint',
   danger: 'border-danger bg-danger-tint',
 };
 
 const ICON_CLASSES: Record<AlertTone, string> = {
-  info: 'text-accent',
+  info: 'text-info',
   success: 'text-success',
   warning: 'text-warning',
   danger: 'text-danger',

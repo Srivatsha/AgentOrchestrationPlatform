@@ -11,7 +11,7 @@
 import type { ApprovalTaskStatus, RunStatus } from '../api/types';
 
 /** Semantic tone a badge renders in -- maps 1:1 onto the token file's status color groups. */
-export type BadgeTone = 'success' | 'danger' | 'accent' | 'warning' | 'neutral';
+export type BadgeTone = 'success' | 'danger' | 'accent' | 'info' | 'warning' | 'neutral';
 
 /** One registry entry: how a given status string renders. */
 export interface StatusBadgeEntry {
@@ -28,7 +28,7 @@ export interface StatusBadgeEntry {
 export const RUN_STATUS_BADGES: Record<RunStatus, StatusBadgeEntry> = {
   Queued: { tone: 'neutral', label: 'Queued' },
   Dispatched: { tone: 'neutral', label: 'Dispatched' },
-  Running: { tone: 'accent', label: 'Running', pulse: true },
+  Running: { tone: 'info', label: 'Running', pulse: true },
   Paused: { tone: 'warning', label: 'Paused', pulse: true },
   Retrying: { tone: 'warning', label: 'Retrying', pulse: true },
   Completed: { tone: 'success', label: 'Completed' },
@@ -48,6 +48,7 @@ export const TONE_CLASSES: Record<BadgeTone, string> = {
   success: 'bg-success-tint text-success',
   danger: 'bg-danger-tint text-danger',
   accent: 'bg-accent-tint text-accent',
+  info: 'bg-info-tint text-info',
   warning: 'bg-warning-tint text-warning',
   neutral: 'bg-surface-2 text-ink-muted',
 };

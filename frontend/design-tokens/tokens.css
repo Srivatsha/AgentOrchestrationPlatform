@@ -64,6 +64,12 @@
   --color-danger-tint: #F6E1DF;
   --color-warning: #8A5A00;
   --color-warning-tint: #F7ECD6;
+  /* Info and human tones (owner decision 2026-11-11): Running and informational alerts are blue, so red
+     means only the brand accent and errors; the Studio approval (human) step is gold, apart from the red accent. */
+  --color-info: #1E5AA8;
+  --color-info-tint: #E3ECF8;
+  --color-human: #8A6A00;
+  --color-human-tint: #FFF1C2;
 
   /* Interaction. The danger button is an outline (danger on surface) so it never reads as the red
      primary button; its hover fill is danger-tint. The focus ring follows the accent. */
@@ -157,6 +163,10 @@
     --color-danger-tint: #3A1D1A;
     --color-warning: #F0A050;
     --color-warning-tint: #33230F;
+    --color-info: #8DB8F2;
+    --color-info-tint: #16243A;
+    --color-human: #E5B83A;
+    --color-human-tint: #33290F;
     --color-accent-hover: #EFC85E;
     --color-focus-ring: var(--color-accent);
 
@@ -203,6 +213,10 @@
   --color-danger-tint: #3A1D1A;
   --color-warning: #F0A050;
   --color-warning-tint: #33230F;
+  --color-info: #8DB8F2;
+  --color-info-tint: #16243A;
+  --color-human: #E5B83A;
+  --color-human-tint: #33290F;
   --color-accent-hover: #EFC85E;
   --color-focus-ring: var(--color-accent);
 

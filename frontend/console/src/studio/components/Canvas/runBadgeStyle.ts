@@ -5,13 +5,15 @@
 // colour-blind viewers: done solid + tick, running solid + play, waiting for approval long dashes + person,
 // waiting on a timer short dashes + clock, retrying dash-dot + circular arrow, failed thick + cross,
 // cancelled dotted + stop square, not reached dashed + faded + dash.
+// Updated 2026-11-11 (owner decision): running uses the blue info tone, matching the Running badge, so red
+// means only the brand accent and errors.
 
 import type { RunNodeOverlay } from '../../domain/runs/runOverlay';
 
 /** Token classes, ring pattern and glyph per overlay state. Colours are token utilities only; the dash pattern and glyph carry the state without colour. */
 export const RUN_BADGE: Record<RunNodeOverlay, { fill: string; ring: string; dash: string | undefined; pulse: boolean; glyph: string; filledGlyph: boolean }> = {
   done: { fill: 'fill-success', ring: 'stroke-success', dash: undefined, pulse: false, glyph: 'M-3,0.2 L-1,2.4 L3.2,-2.4', filledGlyph: false },
-  running: { fill: 'fill-accent', ring: 'stroke-accent', dash: undefined, pulse: true, glyph: 'M-2.5,-3 L3,0 L-2.5,3 Z', filledGlyph: true },
+  running: { fill: 'fill-info', ring: 'stroke-info', dash: undefined, pulse: true, glyph: 'M-2.5,-3 L3,0 L-2.5,3 Z', filledGlyph: true },
   failed: { fill: 'fill-danger', ring: 'stroke-danger', dash: undefined, pulse: false, glyph: 'M-2.6,-2.6 L2.6,2.6 M2.6,-2.6 L-2.6,2.6', filledGlyph: false },
   'waiting-approval': {
     fill: 'fill-warning',

@@ -45,7 +45,7 @@ pairs.push(['ink', 'accent-wash', 4.5, 'text on selected nav fill'], ['ink-soft'
 pairs.push(['accent-ink', 'accent', 4.5, 'primary button label']);
 for (const b of ['bg', 'surface', 'surface-2', 'accent-tint']) pairs.push(['accent', b, 4.5, 'accent as link / small text']);
 for (const b of ['bg', 'surface', 'surface-2', 'accent-tint', 'accent-wash']) pairs.push(['accent-text', b, 4.5, 'accent text, active tab, selected nav']);
-for (const s of ['success', 'danger', 'warning']) {
+for (const s of ['success', 'danger', 'warning', 'info']) {
   pairs.push([s, `${s}-tint`, 4.5, `${s} status pill`]);
   for (const b of ['bg', 'surface', 'surface-2']) pairs.push([s, b, 4.5, `${s} text on surface`]);
 }
@@ -53,6 +53,7 @@ pairs.push(['ink', 'accent-tint', 4.5, 'text on accent tint'], ['ink', 'danger-t
 for (const b of ['header-bg', 'header-hover', 'header-active']) pairs.push(['header-ink', b, 4.5, 'header ink on the band']);
 pairs.push(['header-badge-ink', 'header-badge-bg', 4.5, 'environment badge on the band'], ['header-badge-prod-ink', 'header-badge-prod-bg', 4.5, 'production badge and alert on the band']);
 for (const f of SYN) for (const b of ['code-bg', 'bg', 'surface', 'surface-2']) pairs.push([f, b, 4.5, 'syntax']);
+pairs.push(['ink', 'info-tint', 4.5, 'text in info alert'], ['human', 'human-tint', 3, 'approval step stroke (graphic)'], ['ink', 'human-tint', 4.5, 'approval step label']);
 pairs.push(['header-mark', 'header-bg', 3, 'brand mark (graphic)'], ['header-focus', 'header-bg', 3, 'focus ring on the band (graphic)'], ['header-rule', 'header-bg', 1.5, 'gold rule, decorative (informational)']);
 for (const b of ['bg', 'surface', 'surface-2']) pairs.push(['accent', b, 3, 'focus ring / selected indicator (graphic)']);
 

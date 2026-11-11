@@ -123,7 +123,8 @@ export interface NodeShapeProps {
  * (tokens.css via tailwind.config.js), never a literal hex, per this file's own header.
  *
  * Steps:
- * 1. "human" keeps the accent-tint/accent treatment atlas §02 already established for HITL nodes.
+ * 1. "human" uses the gold human-tint/human tokens (owner decision 2026-11-11: with the red Swyft accent, the
+ *    approval step was too close to the brand red and to danger).
  * 2. "decision" gets the warning tint - a gateway is a caution/branch point, the same role amber
  *    plays in every other diagramming tool's own gateway convention.
  * 3. "control" (terminal) reads its own Outcome config property: 'Failed' -> danger, anything else
@@ -143,8 +144,8 @@ function pickNodeColors(category: string, properties: Readonly<Record<string, st
   let baseStrokeClass: string;
 
   if (category === 'human') {
-    fillClass = 'fill-accent-tint';
-    baseStrokeClass = 'stroke-accent';
+    fillClass = 'fill-human-tint';
+    baseStrokeClass = 'stroke-human';
   } else if (category === 'decision') {
     fillClass = 'fill-warning-tint';
     baseStrokeClass = 'stroke-warning';
