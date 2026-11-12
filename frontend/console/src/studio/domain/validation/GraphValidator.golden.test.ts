@@ -103,4 +103,53 @@ describe('GraphValidator golden files', () => {
 
     expect(blockingCodes(brokenGraph)).toContain('CYCLE_NO_EXIT');
   });
+
+  describe('agent.invoke pins', () => {
+    const AGENT = '11111111-1111-1111-1111-111111111111';
+    const VERSION = '22222222-2222-2222-2222-222222222222';
+
+    /** A minimal valid graph: start -> agent -> end, with the agent node's properties supplied by the case. */
+    function agentGraph(properties: Record<string, string>): WorkflowGraph {
+      return {
+        startNodeId: 'A',
+        nodes: [
+          { nodeId: 'A', nodeType: 'agent.invoke', properties },
+          { nodeId: 'End', nodeType: 'terminal', properties: {} },
+        ],
+        edges: [{ edgeId: 'e1', fromNodeId: 'A', toNodeId: 'End', conditionType: 'Always' }],
+      };
+    }
+
+    it('GOLDEN 6 (valid agent reference): a pinned agent version validates with zero blocking issues', () => {
+      expect(blockingCodes(agentGraph({ AgentId: AGENT, AgentVersionId: VERSION }))).toEqual([]);
+    });
+
+    it('GOLDEN 7 (missing agent reference): no AgentId and no AgentVersionId is blocking, once per absent key', () => {
+      const issues = validator.validate(agentGraph({})).filter((i) => i.code === 'AGENT_REFERENCE_MISSING');
+      expect(issues).toHaveLength(2);
+      expect(issues.every((i) => i.nodeId === 'A' && i.severity === 'blocking')).toBe(true);
+      expect(blockingCodes(agentGraph({ AgentId: AGENT }))).toContain('AGENT_REFERENCE_MISSING');
+    });
+
+    it('rejects an id that is not a GUID', () => {
+      expect(blockingCodes(agentGraph({ AgentId: 'latest', AgentVersionId: VERSION }))).toContain('AGENT_REFERENCE_INVALID');
+    });
+
+    it('GOLDEN 8 (unpublished pin): a Draft pin is blocking when the catalog answer is supplied', () => {
+      const pinned = new GraphValidator(registry, { agentVersionPins: new Map([[VERSION, 'draft' as const]]) });
+      const codes = pinned.validate(agentGraph({ AgentId: AGENT, AgentVersionId: VERSION })).filter((i) => i.severity === 'blocking').map((i) => i.code);
+      expect(codes).toContain('AGENT_VERSION_NOT_PUBLISHED');
+    });
+
+    it('a pin the catalog does not know is blocking, a Published pin is clean, and no catalog answer skips the check', () => {
+      const graph = agentGraph({ AgentId: AGENT, AgentVersionId: VERSION.toUpperCase() });
+      const codesFor = (status: 'published' | 'not-found' | undefined) =>
+        new GraphValidator(registry, status ? { agentVersionPins: new Map([[VERSION, status]]) } : undefined)
+          .validate(graph)
+          .map((i) => i.code);
+      expect(codesFor('not-found')).toContain('AGENT_VERSION_NOT_FOUND');
+      expect(codesFor('published')).toEqual([]);
+      expect(codesFor(undefined)).toEqual([]);
+    });
+  });
 });

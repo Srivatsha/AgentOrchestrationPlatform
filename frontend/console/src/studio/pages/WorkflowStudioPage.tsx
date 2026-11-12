@@ -48,6 +48,8 @@ import { IconPlus, IconSparkles } from '../../components/icons';
 import { Dialog } from '../../components/Dialog';
 import { ProjectDropdown } from '../../components/ProjectDropdown';
 import { useWorkflowAutosave } from '../state/useWorkflowAutosave';
+import { useAgentVersionPins } from '../state/useAgentVersionPins';
+import { useClients } from '../../clients/ClientProvider';
 import { ATLAS_SAMPLE_GRAPH } from '../domain/__fixtures__/atlasSampleGraph';
 import type { EdgeConditionType, WorkflowGraph } from '../domain/types';
 import { GraphSimulator } from '../domain/simulation/GraphSimulator';
@@ -238,9 +240,12 @@ export function WorkflowStudioPage() {
 
   // currentWorkflowId lets the workflow.call node type reject a self-call while authoring, rather
   // than only at runtime (where the Agent Runner also refuses it).
+  // agentVersionPins is the catalog's answer for each pinned agent version, so an unpublished pin is flagged while editing.
+  const { agentCatalogClient } = useClients();
+  const agentVersionPins = useAgentVersionPins(store.graph, agentCatalogClient);
   const validator = useMemo(
-    () => (nodeTypes ? new GraphValidator(nodeTypes, { currentWorkflowId: workflowId || undefined }) : null),
-    [nodeTypes, workflowId],
+    () => (nodeTypes ? new GraphValidator(nodeTypes, { currentWorkflowId: workflowId || undefined, agentVersionPins }) : null),
+    [nodeTypes, workflowId, agentVersionPins],
   );
   const simulator = useMemo(() => (nodeTypes ? new GraphSimulator(nodeTypes) : null), [nodeTypes]);
 

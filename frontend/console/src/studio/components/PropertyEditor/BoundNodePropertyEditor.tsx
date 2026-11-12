@@ -7,18 +7,20 @@
 // the tenant-level assets (no project) AND the selected project's own. The list endpoint with no
 // project filter returns every project's assets, hence the client-side narrowing below.
 
+import { useClients } from '../../../clients/ClientProvider';
 import { useAssets } from '../../../hooks/useAssets';
 import { useSelectedProject } from '../../../projects/ProjectContext';
 import { NodePropertyEditor, type NodePropertyEditorProps } from './NodePropertyEditor';
 
 /** Same props as {@link NodePropertyEditor}; assets are supplied here. */
-export type BoundNodePropertyEditorProps = Omit<NodePropertyEditorProps, 'assets'>;
+export type BoundNodePropertyEditorProps = Omit<NodePropertyEditorProps, 'assets' | 'agentCatalog'>;
 
 /** The property editor wired to the live asset list. */
 export function BoundNodePropertyEditor(props: BoundNodePropertyEditorProps) {
   const { selectedProjectId } = useSelectedProject();
   const { assets, isLoading, error } = useAssets(null);
+  const { agentCatalogClient } = useClients();
 
   const visible = isLoading || error ? undefined : assets.filter((a) => a.projectId === null || a.projectId === selectedProjectId);
-  return <NodePropertyEditor {...props} assets={visible} />;
+  return <NodePropertyEditor {...props} assets={visible} agentCatalog={agentCatalogClient} />;
 }

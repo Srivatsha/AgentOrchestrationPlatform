@@ -7,6 +7,7 @@
 // by writing one more nodeTypes/*.ts file and one more line in buildNodeTypeRegistry - nothing
 // else in this codebase special-cases a node type by name/switch statement.
 
+import { agentInvokeNodeType } from './agentInvokeNodeType';
 import { approvalHumanNodeType } from './approvalHumanNodeType';
 import { decisionNodeType } from './decisionNodeType';
 import { forEachNodeType } from './forEachNodeType';
@@ -31,7 +32,7 @@ export type NodeTypeRegistry = ReadonlyMap<string, INodeTypeDefinition>;
  * 1. Build "toolkit.http" with its ConnectorType enum seeded from the real connector catalog
  *    (component-technical-specification.md §2 Deliverable 1 / Architect decision (3)) - the only
  *    node type whose schema varies per session; every other node type's schema is fixed.
- * 2. Compose the fixed node types alongside it: harness.turn, notify.webhook, decision,
+ * 2. Compose the fixed node types alongside it: harness.turn, agent.invoke, notify.webhook, decision,
  *    approval.human, and the flow-control types (wait.timer, parallel.fork, parallel.join,
  *    loop.foreach, workflow.call, terminal). Every one has a matching executor/handler in the
  *    Agent Runner - a type is only registered here once it really runs there.
@@ -42,6 +43,7 @@ export function buildNodeTypeRegistry(catalogConnectorTypes: readonly string[]):
   const definitions: INodeTypeDefinition[] = [
     buildToolkitHttpNodeType(catalogConnectorTypes),
     harnessTurnNodeType,
+    agentInvokeNodeType,
     notifyWebhookNodeType,
     decisionNodeType,
     approvalHumanNodeType,

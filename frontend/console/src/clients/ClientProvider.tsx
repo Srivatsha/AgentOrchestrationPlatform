@@ -15,6 +15,8 @@ import { HttpProjectClient } from '../api/HttpProjectClient';
 import { HttpQueueClient } from '../api/HttpQueueClient';
 import { HttpAssetClient } from '../api/HttpAssetClient';
 import { HttpPersonaClient } from '../api/HttpPersonaClient';
+import { HttpAgentCatalogClient } from '../api/HttpAgentCatalogClient';
+import type { IAgentCatalogClient } from '../api/IAgentCatalogClient';
 import { HttpRunStepDetailsClient } from '../api/HttpRunStepDetailsClient';
 import type { IRunStepDetailsClient } from '../api/IRunStepDetailsClient';
 import { HttpRunsClient, type IRunTimelineReadClient, type IWorkflowRunControlClient } from '../studio/api/runsClient';
@@ -41,6 +43,8 @@ export interface Clients {
   queueClient: IQueueClient;
   assetClient: IAssetClient;
   personaClient: IPersonaClient;
+  /** Read-only agent catalog, for Studio's agent.invoke inspector and pin check. */
+  agentCatalogClient: IAgentCatalogClient;
   /** Write operations on runs (start, cancel, run again). Only the views that act on runs read this one (ISP). */
   runControlClient: IWorkflowRunControlClient;
   /** A run's per-node timeline: Studio's shared timeline read. */
@@ -75,6 +79,7 @@ function defaultClients(): Clients {
     queueClient: new HttpQueueClient(),
     assetClient: new HttpAssetClient(),
     personaClient: new HttpPersonaClient(),
+    agentCatalogClient: new HttpAgentCatalogClient(),
     runControlClient: runsClient,
     runTimelineClient: runsClient,
     runStepDetailsClient: new HttpRunStepDetailsClient(),
