@@ -3,6 +3,8 @@
 // name (IAssetReader) but never a way to list all assets for a management UI - a real gap, not
 // a deliberate omission. Credential-type rows expose only their scope pair here, NEVER a value -
 // this type has no field capable of carrying a secret, matching assets.Assets' own table shape.
+// 2026-11-11 (build-asset-secrets): a secret Text asset also never carries its value here; the reader
+// projects the value out in the query, so it is never even loaded.
 
 namespace AgentPlatform.AssetsService.Application.Models;
 
@@ -17,6 +19,8 @@ namespace AgentPlatform.AssetsService.Application.Models;
 /// <param name="CredentialTargetType">Populated only for Credential; the Broker's TargetType.</param>
 /// <param name="CredentialScopeName">Populated only for Credential; the Broker's ScopeName.</param>
 /// <param name="UpdatedAt">When this asset was last written.</param>
+/// <param name="IsSecret">True for a secret Text asset (build-asset-secrets). Its value is write-only: <see cref="ValuePreview"/> is always null.</param>
+/// <param name="ValueWithheld">True exactly when the value is deliberately not returned (a secret asset), so the Console can show "Secret value hidden".</param>
 public sealed record AssetSummary(
     string Name,
     Guid? ProjectId,
@@ -24,4 +28,6 @@ public sealed record AssetSummary(
     string? ValuePreview,
     string? CredentialTargetType,
     string? CredentialScopeName,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    bool IsSecret = false,
+    bool ValueWithheld = false);

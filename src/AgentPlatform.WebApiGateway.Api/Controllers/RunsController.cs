@@ -429,7 +429,8 @@ public sealed class RunsController : ControllerBase
                         details.Usage.CallCount,
                         details.Usage.TotalPromptTokens,
                         details.Usage.TotalCompletionTokens,
-                        details.Usage.TotalCostUsd)));
+                        details.Usage.TotalCostUsd),
+                details.WithheldProperties));
         }
         catch (RunNotFoundException)
         {
@@ -468,5 +469,7 @@ public sealed class RunsController : ControllerBase
         summary.Details?.CancellationRequested ?? false,
         summary.Details?.CancellationRequestedAt,
         summary.Details?.InputPayloadJson,
-        summary.Details?.WorkflowDeleted ?? false);
+        summary.Details?.WorkflowDeleted ?? false,
+        summary.OutputWithheld,
+        summary.InputWithheld);
 }

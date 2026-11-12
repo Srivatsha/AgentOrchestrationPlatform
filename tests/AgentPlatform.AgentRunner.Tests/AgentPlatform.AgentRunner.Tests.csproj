@@ -54,6 +54,12 @@
     <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Domain\AgentPlatform.MultiTenancy.Domain.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
+
+    <!-- build-asset-secrets revision 2: the real-engine proof reads a real run back through the Gateway's own trace source, masker factory and read services. -->
+    <ProjectReference Include="..\..\src\AgentPlatform.WebApiGateway.Domain\AgentPlatform.WebApiGateway.Domain.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.WebApiGateway.Application\AgentPlatform.WebApiGateway.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.WebApiGateway.Infrastructure\AgentPlatform.WebApiGateway.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj" />
   </ItemGroup>
 
   <ItemGroup>

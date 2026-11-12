@@ -4,6 +4,7 @@
  * backed by build-assets-service (Tier 4). Credential-type assets never carry a value over this
  * contract -- `AssetSummary.valuePreview` is always null for them, matching the real
  * `assets.Assets` table shape, which has no column capable of holding a secret.
+ * Updated 2026-11-11 (build-asset-secrets): isSecret, valueWithheld and the null-value Text upsert.
  */
 
 export type AssetTypeName = 'Text' | 'Integer' | 'Bool' | 'Json' | 'Credential';
@@ -14,6 +15,10 @@ export interface AssetSummary {
   projectId: string | null;
   assetTypeName: AssetTypeName;
   valuePreview: string | null;
+  /** True for a write-only secret Text asset (build-asset-secrets). Absent on older servers: treat as false. */
+  isSecret?: boolean;
+  /** True when the server withheld the value; the Console shows "Secret value hidden". Absent: false. */
+  valueWithheld?: boolean;
   credentialTargetType: string | null;
   credentialScopeName: string | null;
   updatedAt: string;
@@ -31,8 +36,11 @@ export interface IAssetClient {
    * `projectId` given, narrowed to that project's own assets; with it omitted/null, unfiltered. */
   listAssets(projectId?: string | null): Promise<AssetSummary[]>;
 
-  /** Creates (`createOnly`) or updates a non-Credential asset. Rejects with a 'validation' ApiError, sending nothing, for an Integer that is not a whole number. */
-  upsertValue(name: string, projectId: string | null, assetTypeName: 'Text' | 'Integer' | 'Bool' | 'Json', value: string, createOnly?: boolean): Promise<void>;
+  /**
+   * Creates (`createOnly`) or updates a non-Credential asset. Rejects with a 'validation' ApiError, sending nothing, for an Integer that is not a whole number.
+   * `value` may be null only for a Text edit that keeps a stored secret (no textValue is sent). `isSecret` (Text only) is sent as given when defined.
+   */
+  upsertValue(name: string, projectId: string | null, assetTypeName: 'Text' | 'Integer' | 'Bool' | 'Json', value: string | null, createOnly?: boolean, isSecret?: boolean): Promise<void>;
 
   /** Creates (`createOnly`) or updates a Credential-type asset pointer -- never a secret value itself. */
   upsertCredentialPointer(name: string, projectId: string | null, targetType: string, scopeName: string, createOnly?: boolean): Promise<void>;

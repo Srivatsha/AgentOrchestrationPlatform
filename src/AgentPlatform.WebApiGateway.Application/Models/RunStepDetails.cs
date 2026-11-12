@@ -95,6 +95,7 @@ public sealed record StepUsage(IReadOnlyList<StepUsageCall> Calls, int CallCount
 /// <param name="Attempts">One entry per attempt.</param>
 /// <param name="UsageRecorded">False only when usage cannot be known (the run has ledger rows written before node keys existed); true otherwise, so a null <paramref name="Usage"/> with this true means the step made no recorded LLM calls.</param>
 /// <param name="Usage">The step's LLM calls and totals; null when none were recorded or usage was not recorded.</param>
+/// <param name="WithheldProperties">Names of input properties whose whole value is a secret asset value (build-asset-secrets). Their value in <paramref name="Input"/> is the fixed marker "[secret withheld]"; the Console shows them as hidden. Empty when none.</param>
 public sealed record RunStepDetails(
     string RunId,
     string NodeId,
@@ -111,4 +112,5 @@ public sealed record RunStepDetails(
     bool OutputWithheld,
     IReadOnlyList<StepAttempt> Attempts,
     bool UsageRecorded,
-    StepUsage? Usage);
+    StepUsage? Usage,
+    IReadOnlyList<string> WithheldProperties);

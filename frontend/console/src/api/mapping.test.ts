@@ -55,6 +55,9 @@ describe('toRunSummary - Execution fields', () => {
 
   it('defaults every optional field when the server omits it', () => {
     const summary = toRunSummary({ runId: 'r1', status: 'Queued', workflowVersionId: 'v1', startedAt: null, completedAt: null, outputPayloadJson: null });
-    expect(summary).toMatchObject({ workflowName: null, workflowVersionNumber: null, trigger: null, cancellationRequested: false, workflowDeleted: false });
+    expect(summary).toMatchObject({ workflowName: null, workflowVersionNumber: null, trigger: null, cancellationRequested: false, workflowDeleted: false, outputWithheld: false });
+    expect(toRunSummary({ runId: 'r1', status: 'Completed', workflowVersionId: 'v1', startedAt: null, completedAt: null, outputPayloadJson: null, outputWithheld: true }).outputWithheld).toBe(true);
+    expect(summary.inputWithheld).toBe(false);
+    expect(toRunSummary({ runId: 'r1', status: 'Completed', workflowVersionId: 'v1', startedAt: null, completedAt: null, outputPayloadJson: null, inputPayloadJson: null, inputWithheld: true }).inputWithheld).toBe(true);
   });
 });

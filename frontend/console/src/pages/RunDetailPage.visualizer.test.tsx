@@ -364,6 +364,20 @@ describe('Run visualizer: step details drawer', () => {
     expect(await screen.findByTestId('drawer-run-output')).toBeInTheDocument();
   });
 
+  it('the final step drawer says the run output was withheld', async () => {
+    const timeline = makeTimeline({
+      isTerminal: true,
+      status: 'Completed',
+      outcome: 'Succeeded',
+      finalNodeId: 'done',
+      nodes: [makeStep('intake', 'Succeeded', 0), makeStep('check', 'Succeeded', 1), makeStep('approve', 'Succeeded', 2), makeStep('done', 'Succeeded', 3)],
+    });
+    renderPage({ timeline, runOver: { status: 'Completed', outputPayloadJson: null, outputWithheld: true } });
+    fireEvent.click(await screen.findByTestId('node-done'));
+    expect(await screen.findByTestId('drawer-run-output-withheld')).toHaveTextContent('Run output withheld: it could not be shown safely.');
+    expect(screen.queryByTestId('drawer-run-output')).not.toBeInTheDocument();
+  });
+
   it('falls back to the timeline rule for a viewer who may not use approvals', async () => {
     renderPage({ timeline: pausedTimeline(), permissions: [PERMISSIONS.runsView] });
     fireEvent.click(await screen.findByTestId('node-approve'));

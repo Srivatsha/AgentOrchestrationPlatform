@@ -189,6 +189,28 @@ describe('RunDetailPage timeline', () => {
   });
 });
 
+describe('RunDetailPage withheld input', () => {
+  it('says the input was withheld instead of omitting the block', async () => {
+    renderPage({
+      detail: makeRun({ status: 'Completed', completedAt: new Date(), inputPayloadJson: null, inputWithheld: true }),
+      timeline: makeTimeline({ status: 'Completed', isTerminal: true, outcome: 'Succeeded', inputPayloadJson: null, completedAt: new Date().toISOString() }),
+    });
+    expect(await screen.findByTestId('run-input-withheld')).toHaveTextContent('Run input withheld: it could not be shown safely.');
+    expect(screen.queryByTestId('run-input')).not.toBeInTheDocument();
+  });
+});
+
+describe('RunDetailPage withheld output', () => {
+  it('says the output was withheld instead of omitting the block', async () => {
+    renderPage({
+      detail: makeRun({ status: 'Completed', completedAt: new Date(), outputPayloadJson: null, outputWithheld: true }),
+      timeline: makeTimeline({ status: 'Completed', isTerminal: true, outcome: 'Succeeded', completedAt: new Date().toISOString() }),
+    });
+    expect(await screen.findByTestId('run-output-withheld')).toHaveTextContent('Run output withheld: it could not be shown safely.');
+    expect(screen.queryByTestId('run-output')).not.toBeInTheDocument();
+  });
+});
+
 describe('RunDetailPage Cancel', () => {
   it('offers Cancel on a live run, confirms, then asks the Gateway with the reason', async () => {
     const { runControl } = renderPage();
