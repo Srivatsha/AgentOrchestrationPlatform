@@ -26,6 +26,16 @@ public sealed class EfAssetManagementReader : IAssetManagementReader
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Start from the tenant-filtered, no-tracking Assets set (the ambient tenant filter does the
+    ///    tenant scoping); when a project id is supplied, narrow to that project only.
+    /// 2. Project the rows newest-updated first, replacing a secret row's TextValue with NULL inside
+    ///    the SQL itself, so a secret value is never selected or materialized.
+    /// 3. Map each row to an AssetSummary: Text/Integer/Bool/Json get a string preview, a secret Text
+    ///    gets a null preview with IsSecret and ValueWithheld set, and a Credential gets no preview
+    ///    but its target type and scope name. UpdatedAt is returned as a UTC offset.
+    /// </remarks>
     public async Task<IReadOnlyList<AssetSummary>> ListAssetsAsync(Guid? projectId = null)
     {
         var query = _db.Assets.AsNoTracking().AsQueryable();
