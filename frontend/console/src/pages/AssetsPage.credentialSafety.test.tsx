@@ -7,8 +7,11 @@
  *  2. Payloads: a Credential write carries only the pointer (target type and scope), never a value; a
  *     secret Text write carries the typed value only to `upsertValue`, only once, and nothing else does.
  *  3. Console logs: nothing the page does ever logs the secret (every console method is spied).
+ * A final group greps the Assets module source for console calls and for a value field on the credential request.
  * The canary strings below are unique so any leak anywhere is found by a plain substring search.
  */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -141,5 +144,24 @@ describe('AssetsPage credential safety (rendered output, payloads, console logs)
     await waitFor(() => expect(within(dialog).getByRole('alert')).toBeInTheDocument());
     expect(within(dialog).getByRole('alert').textContent).not.toContain(TYPED_SECRET);
     expectNoSecretLogged();
+  });
+});
+
+describe('Assets module source never logs and never builds a credential value field', () => {
+  const FILES = ['src/pages/AssetsPage.tsx', 'src/pages/assetValidation.ts', 'src/hooks/useAssets.ts', 'src/api/HttpAssetClient.ts', 'src/api/IAssetClient.ts'];
+
+  it('has no console call in any Assets module file', () => {
+    for (const f of FILES) {
+      const src = readFileSync(resolve(process.cwd(), f), 'utf8');
+      expect(src, f).not.toMatch(/\bconsole\s*\./);
+    }
+  });
+
+  it('the credential pointer request body names no value field', () => {
+    const src = readFileSync(resolve(process.cwd(), 'src/api/HttpAssetClient.ts'), 'utf8');
+    const start = src.indexOf('upsertCredentialPointer(');
+    const body = src.slice(start, src.indexOf('}', src.indexOf('body:', start)));
+    expect(body).toContain("assetTypeName: 'Credential'");
+    expect(body).not.toMatch(/textValue|\bvalue\b|secret|password|token/i);
   });
 });
