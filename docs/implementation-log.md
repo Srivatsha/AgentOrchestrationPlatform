@@ -9,6 +9,12 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-12: Console module tests
+`c4ae379` merges `feat/console-module-tests`. Chunk `build-console-module-tests`: Architect-MTests, approved first time, built by Darkhawk (Console) and Warlock (backend tests), QA review by Reviewer-QA-MTests. The Architect also re-reviewed `build-console-orchestrator-modules` and approved it (all 19 gaps mapped to the chunks that closed them).
+- Reliable Console suite: the TestRunDialog focus assertion now waits for the focus effect; vitest uses a 30s test and hook timeout, a 10s Testing Library async timeout and 4 workers by default (`VITEST_MAX_WORKERS` overrides; owner: keep 4 locally, CI may use more). Five consecutive full runs passed on a quiet machine (112 files, 970 tests).
+- Added fakes for the five module clients, HTTP client tests (Queue, Persona, Dashboard, ProjectMembers), Projects, Queues and Personas page tests, an Assets credential-safety test, and real-database tests for `EfAssetManagementReader` (4) and `EfWorkQueueManagementService` (6). No product behaviour changed.
+- Follow-up (owner: fold into the next Console chunk): create-403 tests for Projects and Queues, and a queue-create test through the real `IProjectReader`.
+
 ## 2026-11-12: Agent invoke
 `d455d78` merges `feat/agent-invoke`. Chunk `build-agent-invoke`: Architect-Invoke (Opus), 1 revision cycle (10 items), built by Clea (backend) and Tempest (Studio), security review by Sage and QA review by Jocasta, both re-reviewed the revision.
 - Workflows run a pinned, Published agent version with real tool calling through the Harness; the allow-list is enforced twice, and connector, operation and credential scope come only from the pinned ToolVersion. Model alias, iteration and context limits, tool-call caps, step usage and redacted tool-call records in the step drawer.

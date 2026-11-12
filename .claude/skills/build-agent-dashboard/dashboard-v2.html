@@ -138,13 +138,13 @@
 
 <script type="application/json" id="dashboard-data">{
   "meta": {
-    "snapshotAt": "2026-11-12T07:21:57.206Z",
+    "snapshotAt": "2026-11-12T08:30:59.703Z",
     "rosterLastUpdated": "2026-11-08T21:22:07.001Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
       ".claude/skills/master-build-orchestrator/SKILL.md",
-      "all 65 chunk .claude/skills/build-*/SKILL.md files"
+      "all 68 chunk .claude/skills/build-*/SKILL.md files"
     ]
   },
   "agentTypes": [
@@ -194,17 +194,25 @@
       "name": "Architect-MTests",
       "type": "architect",
       "chunk": "build-console-module-tests",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-12T01:57:12.402Z"
     },
     {
       "name": "Darkhawk",
       "type": "ui-ux-ax-agent",
       "chunk": "build-console-module-tests",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-12T02:00:00.000Z"
+    },
+    {
+      "name": "Warlock",
+      "type": "data-engineer-agent",
+      "chunk": "build-console-module-tests",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-12T08:00:00.000Z"
     },
     {
       "name": "Architect-Invoke",
@@ -1213,6 +1221,30 @@
       "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-11-12T01:46:33.864Z"
+    },
+    {
+      "name": "Architect-LlmKeys",
+      "type": "architect",
+      "chunk": "build-llm-provider-settings",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-12T08:15:53.760Z"
+    },
+    {
+      "name": "Sharon Carter",
+      "type": "data-engineer-agent",
+      "chunk": "build-llm-provider-settings",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-12T08:15:53.872Z"
+    },
+    {
+      "name": "Dum Dum Dugan",
+      "type": "middleware-api-agent",
+      "chunk": "build-llm-provider-settings",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-12T08:21:50.867Z"
     }
   ],
   "chunks": [
@@ -1912,10 +1944,10 @@
       "dependsOn": "`build-console-ui` (Tier 3, `Approved` — this chunk extends the same `frontend/console/` app, it does not fork a new one), `build-projects-service`, `build-queues-service`, `build-assets-service`, `build-identity-access-service` (Tier 4), `build-platform-dashboard` (Tier 4.5)",
       "blocks": "nothing currently planned",
       "precondition": null,
-      "preStart": "Blocked",
-      "postCompletion": "Needs Revision",
+      "preStart": "Approved",
+      "postCompletion": "Approved",
       "revisionCycles": 1,
-      "notes": "Added 2026-10-02 — net-new scope (component spec §1 addendum); extends the already-Approved `build-console-ui` app, do not start before Tier 4/4.5 are Approved. **Retroactive review, Architect Bishop, 2026-11-04, judged at eb95367** (code shipped in 724ae97 and c21c4ac with later edits, without passing the gate; nobody was dispatched and nothing was fixed; wave 2 changed no Console file outside src/studio and none of the Projects, Queues, Assets, or Personas backend files, so every finding applies identically at 85e39fb and eb95367; 6d22088 touches none of the checked paths either). **Pre-Start: Blocked (retroactive check, dispatched nobody).** (a) Dependency build-platform-dashboard is not Approved (Pre-Start Blocked, Post-Completion Needs Revision); the other five dependencies are Approved. (b) Brief versus spec: §1 and this brief require manual re-queue and retry history, but §16 has no manual re-queue contract and queues.QueueItems stores only one RetryCount and one ExceptionMessage, with no per-attempt history; IAssetManagementReader, IWorkQueueManagementService, and IProjectService.UpdateAsync exist in code but not in §15-17; IDashboardClient has one getSummary against the five-method §19. **Post-Completion: Needs Revision, cycle 1.** Build and vitest pass at eb95367 (47 files, 430 tests), but none of those tests cover these modules except one updateProject client test. Paths are under frontend/console/src unless noted. G1 no component tests for any of the five pages and no fakes for the five new interfaces (test/fakeClients.ts covers only the two Tier 3 clients). G2 no test that Assets never exposes a credential value in DOM, payload, or logs; by reading, AssetsPage.tsx:120-121 and EfAssetManagementReader.cs:49 are safe, but the DoD requires the test. G3 no Personas 403 test; PersonasPage.tsx:47-52 does surface it (a throwaway probe confirmed), but the DoD requires the test. G4 no project-switcher re-scoping test, and none could pass today: ProjectDropdown.tsx:20,29 renders only on /workflow-studio and /projects, router.tsx renders /queues, /assets, and /runs with no project input and they never read the context, and DashboardPage.tsx:21 plus IDashboardClient.ts:33 take no project; only the ProjectsPage.tsx:239-241 tabs are scoped. G5 no explicit All projects choice: ProjectDropdown.tsx:42 offers No project selected, which on the Projects page shows a prompt (ProjectsPage.tsx:173-175), and ProjectsPage.tsx:78 silently selects the first project (probe confirmed). G6 project selection is a second store, React state plus localStorage (projects/ProjectContext.tsx:14-36), against the brief and §1 checklist; the key is not per tenant. G7 Queues add-item has no UI: addItem has no caller, and QueuesPage.tsx:3 claims it does. G8 manual re-queue does not exist in UI, client, or controller. G9 retry history not shown: QueueItemsPanel.tsx:65-75 shows only retryCount and never renders exceptionMessage, startedAt, or endedAt. G10 no polling or reconciliation: QueueItemsPanel.tsx:25-41 fetches once, and :28 fixes page 0 size 25 with no pager. G11 Assets has no edit UI, and creating an existing name silently overwrites it (EfAssetStore UpsertAsync). G12 AssetsPage.tsx:62,130 deletes with the page projectId rather than the row projectId: on unfiltered /assets a project row sends null (probe: [a1,null]), which per EfAssetStore.cs DeleteAsync no-ops with a 204 or deletes a same-named tenant default. G13 handleArchive (ProjectsPage.tsx:131-142) and handleDelete (AssetsPage.tsx:59-67) have no catch: a 403 becomes an unhandled rejection with nothing shown (probe confirmed), contradicting ProjectsPage.tsx:4-5; neither action asks for confirmation. G14 bad writes: Bool shows true but sends false until changed (AssetsPage.tsx:30,203, probe confirmed); Integer abc goes out as null (HttpAssetClient.ts:23) and AssetsController.cs:51 saves 0; invalid Json (AssetsController.cs:57) and blank credential fields (AssetsPage.tsx:222) reach unmapped exceptions. G15 EfWorkQueueManagementService.cs:46-57 accepts a ProjectId without the IProjectReader check §15 requires, and the 0016 FK is single-column, so another tenant project id is accepted (by reading, not run). G16 QueuesController.cs:37-48 has no mapping for UQ_WorkQueues_Tenant_Name, so a duplicate name is not a clean 409 (by reading, not run). G17 ProjectsController.cs:122-127 GetMetrics has no runs.view or IProjectReader check per §19 and §15; same class as Cable G2. G18 architect.md 6a: nothing in tests/ references EfAssetManagementReader, EfWorkQueueManagementService, or the Assets, Queues, Personas, or Projects controllers, and HttpAssetClient, HttpQueueClient, HttpPersonaClient, HttpDashboardClient have no tests. G19 Documentation convention: missing doc comments on every page component and handler except openEdit, plus QueueItemsPanel.tsx:19, Dialog.tsx:10,14, StatTile.tsx:10, AppShell.tsx:30,115, usePersonas.ts:18, useProjects.ts:18, useProjectMetrics.ts:20, ProjectContext.tsx:18,26, icons.tsx base and 25 of 26 icons; EfWorkQueueManagementService list methods and EfAssetManagementReader:27 have logic but only inheritdoc with no Steps. Owner decisions needed: code comments attribute the route-limited dropdown and the Project-tab layout to owner requests, which conflicts with §1 and this brief, so either amend them or restore app-wide scoping; also the §16 re-queue and retry-history contract, and whether destructive actions need confirmation. Not verified: live services, database, Playwright, backend dotnet tests. **Plan 2026-11-05:** gaps split into `build-console-module-fixes`, `build-tenant-guards`, `build-queue-operations`, `build-project-scoping`, and `build-console-module-tests`, followed by re-review.",
+      "notes": "Added 2026-10-02 — net-new scope (component spec §1 addendum); extends the already-Approved `build-console-ui` app, do not start before Tier 4/4.5 are Approved. **Retroactive review, Architect Bishop, 2026-11-04, judged at eb95367** (code shipped in 724ae97 and c21c4ac with later edits, without passing the gate; nobody was dispatched and nothing was fixed; wave 2 changed no Console file outside src/studio and none of the Projects, Queues, Assets, or Personas backend files, so every finding applies identically at 85e39fb and eb95367; 6d22088 touches none of the checked paths either). **Pre-Start: Blocked (retroactive check, dispatched nobody).** (a) Dependency build-platform-dashboard is not Approved (Pre-Start Blocked, Post-Completion Needs Revision); the other five dependencies are Approved. (b) Brief versus spec: §1 and this brief require manual re-queue and retry history, but §16 has no manual re-queue contract and queues.QueueItems stores only one RetryCount and one ExceptionMessage, with no per-attempt history; IAssetManagementReader, IWorkQueueManagementService, and IProjectService.UpdateAsync exist in code but not in §15-17; IDashboardClient has one getSummary against the five-method §19. **Post-Completion: Needs Revision, cycle 1.** Build and vitest pass at eb95367 (47 files, 430 tests), but none of those tests cover these modules except one updateProject client test. Paths are under frontend/console/src unless noted. G1 no component tests for any of the five pages and no fakes for the five new interfaces (test/fakeClients.ts covers only the two Tier 3 clients). G2 no test that Assets never exposes a credential value in DOM, payload, or logs; by reading, AssetsPage.tsx:120-121 and EfAssetManagementReader.cs:49 are safe, but the DoD requires the test. G3 no Personas 403 test; PersonasPage.tsx:47-52 does surface it (a throwaway probe confirmed), but the DoD requires the test. G4 no project-switcher re-scoping test, and none could pass today: ProjectDropdown.tsx:20,29 renders only on /workflow-studio and /projects, router.tsx renders /queues, /assets, and /runs with no project input and they never read the context, and DashboardPage.tsx:21 plus IDashboardClient.ts:33 take no project; only the ProjectsPage.tsx:239-241 tabs are scoped. G5 no explicit All projects choice: ProjectDropdown.tsx:42 offers No project selected, which on the Projects page shows a prompt (ProjectsPage.tsx:173-175), and ProjectsPage.tsx:78 silently selects the first project (probe confirmed). G6 project selection is a second store, React state plus localStorage (projects/ProjectContext.tsx:14-36), against the brief and §1 checklist; the key is not per tenant. G7 Queues add-item has no UI: addItem has no caller, and QueuesPage.tsx:3 claims it does. G8 manual re-queue does not exist in UI, client, or controller. G9 retry history not shown: QueueItemsPanel.tsx:65-75 shows only retryCount and never renders exceptionMessage, startedAt, or endedAt. G10 no polling or reconciliation: QueueItemsPanel.tsx:25-41 fetches once, and :28 fixes page 0 size 25 with no pager. G11 Assets has no edit UI, and creating an existing name silently overwrites it (EfAssetStore UpsertAsync). G12 AssetsPage.tsx:62,130 deletes with the page projectId rather than the row projectId: on unfiltered /assets a project row sends null (probe: [a1,null]), which per EfAssetStore.cs DeleteAsync no-ops with a 204 or deletes a same-named tenant default. G13 handleArchive (ProjectsPage.tsx:131-142) and handleDelete (AssetsPage.tsx:59-67) have no catch: a 403 becomes an unhandled rejection with nothing shown (probe confirmed), contradicting ProjectsPage.tsx:4-5; neither action asks for confirmation. G14 bad writes: Bool shows true but sends false until changed (AssetsPage.tsx:30,203, probe confirmed); Integer abc goes out as null (HttpAssetClient.ts:23) and AssetsController.cs:51 saves 0; invalid Json (AssetsController.cs:57) and blank credential fields (AssetsPage.tsx:222) reach unmapped exceptions. G15 EfWorkQueueManagementService.cs:46-57 accepts a ProjectId without the IProjectReader check §15 requires, and the 0016 FK is single-column, so another tenant project id is accepted (by reading, not run). G16 QueuesController.cs:37-48 has no mapping for UQ_WorkQueues_Tenant_Name, so a duplicate name is not a clean 409 (by reading, not run). G17 ProjectsController.cs:122-127 GetMetrics has no runs.view or IProjectReader check per §19 and §15; same class as Cable G2. G18 architect.md 6a: nothing in tests/ references EfAssetManagementReader, EfWorkQueueManagementService, or the Assets, Queues, Personas, or Projects controllers, and HttpAssetClient, HttpQueueClient, HttpPersonaClient, HttpDashboardClient have no tests. G19 Documentation convention: missing doc comments on every page component and handler except openEdit, plus QueueItemsPanel.tsx:19, Dialog.tsx:10,14, StatTile.tsx:10, AppShell.tsx:30,115, usePersonas.ts:18, useProjects.ts:18, useProjectMetrics.ts:20, ProjectContext.tsx:18,26, icons.tsx base and 25 of 26 icons; EfWorkQueueManagementService list methods and EfAssetManagementReader:27 have logic but only inheritdoc with no Steps. Owner decisions needed: code comments attribute the route-limited dropdown and the Project-tab layout to owner requests, which conflicts with §1 and this brief, so either amend them or restore app-wide scoping; also the §16 re-queue and retry-history contract, and whether destructive actions need confirmation. Not verified: live services, database, Playwright, backend dotnet tests. **Plan 2026-11-05:** gaps split into `build-console-module-fixes`, `build-tenant-guards`, `build-queue-operations`, `build-project-scoping`, and `build-console-module-tests`, followed by re-review.<br/>**Re-review (Architect-MTests, 2026-11-12, judged at `feat/console-module-tests` tip f03a302 on master 0881c2c): Approved.** Every gap closed by its chunk: G1-G3 and G19 by `build-console-module-tests` (page tests over the five fakes, credential-safety test, Personas 403 test, doc comments), G4-G6 by `build-project-scoping` (scope in the URL, explicit All projects, no second store), G7-G10 and G15-G16 by `build-queue-operations` and `build-tenant-guards`, G11-G14 by `build-console-module-fixes`, G17 by `build-tenant-guards`, G18 by this chunk (real-class tests for the reader and queue service plus the earlier integration tests). Each Definition of Done item maps to a passing test: five-client fakes injected through ClientProvider; URL scoping in `projectScope.test.tsx` and `QueuesPage.create.test.tsx`; credential canary in `AssetsPage.credentialSafety.test.tsx`; Personas 403 in `PersonasPage.assign.test.tsx`; `npm run build` clean and 970 of 970 tests, four consecutive runs. Not verified: live services, Playwright, the real IProjectReader path for queue creation inside these test projects. The pre-start Blocked note above is superseded: the dashboard dependency is Approved.**",
       "assignedAgent": "Bishop",
       "deliverables": [
         "`IProjectClient`, `IQueueClient`, `IAssetClient`, `IPersonaClient`, `IDashboardClient` — five narrow interfaces, each with a real HTTP implementation and a fake/mock for component tests, same pattern as Tier 3's existing clients",
@@ -2399,9 +2431,9 @@
       "blocks": "approval of `build-console-orchestrator-modules`",
       "precondition": null,
       "preStart": "Approved",
-      "postCompletion": "Not started",
+      "postCompletion": "Approved",
       "revisionCycles": 0,
-      "notes": "Added 2026-11-05 (gap closure, component spec §23). Bishop G1–G3, G18, G19, then requests re-review of `build-console-orchestrator-modules`.<br/>Architect Architect-MTests, pre-start 2026-11-11: **Approved**. All five dependencies show Post-Completion Approved (`build-console-module-fixes`, `build-queue-operations`, `build-project-scoping`, `build-console-design-system`, `build-console-permission-gating`); `build-project-scoping` is approved on `feat/project-scoping` (C:wt\\scope, d9fe64e) and unmerged, so this chunk branches from it. Brief checked against the code state: ProjectContext is gone and scope is the `useProjectScope` hook, which matches the brief's Current state. Scope collision: the only in-flight chunk is `build-agent-invoke` (C:wt\\invoke), which owns Studio's property editor and node types; this chunk is fenced away from those and may touch `TestRunDialog.test.tsx`. Isolation: branch `feat/console-module-tests`, worktree `C:wt\\mtests`, DB `AgentPlatformMTests`, ports 83xx. Routed to `ui-ux-ax-agent` (Darkhawk) for Console tests and the flake, then `data-engineer-agent` (Warlock) for the two backend real-implementation tests; mandatory reviewer `qa-test-engineer-agent`.",
+      "notes": "Added 2026-11-05 (gap closure, component spec §23). Bishop G1–G3, G18, G19, then requests re-review of `build-console-orchestrator-modules`.<br/>Architect Architect-MTests, pre-start 2026-11-11: **Approved**. All five dependencies show Post-Completion Approved (`build-console-module-fixes`, `build-queue-operations`, `build-project-scoping`, `build-console-design-system`, `build-console-permission-gating`); `build-project-scoping` is approved on `feat/project-scoping` (C:wt\\scope, d9fe64e) and unmerged, so this chunk branches from it. Brief checked against the code state: ProjectContext is gone and scope is the `useProjectScope` hook, which matches the brief's Current state. Scope collision: the only in-flight chunk is `build-agent-invoke` (C:wt\\invoke), which owns Studio's property editor and node types; this chunk is fenced away from those and may touch `TestRunDialog.test.tsx`. Isolation: branch `feat/console-module-tests`, worktree `C:wt\\mtests`, DB `AgentPlatformMTests`, ports 83xx. Routed to `ui-ux-ax-agent` (Darkhawk) for Console tests and the flake, then `data-engineer-agent` (Warlock) for the two backend real-implementation tests; mandatory reviewer `qa-test-engineer-agent`.<br/>Base note 2026-11-12: coordinator rebased to master (project scoping merged); master 0881c2c merged into the branch before final review.<br/>Post-completion (Architect-MTests, 2026-11-12): **Approved**. Branch `feat/console-module-tests` (C:wt\\mtests), tip `f03a302` on merge `5fc286e`; commits `013a8f7`, `013b232`, `1d6b51e`, `4d37035`, `cd73f2b`, `496e97d`, `f03a302`. Verified by the Architect: full Console suite from `C:\\` with `npx vitest run --root .`: 112 files, 970 of 970 passed in four consecutive runs (100.5s, 91.5s, 73.6s, 72.2s) plus a fifth at 95.6s; `AssetsService.Tests` 91 of 91 and `QueuesService.Tests` 45 of 45 against a fresh seeded `AgentPlatformMTests` (dropped afterwards). Two earlier runs were polluted: one stalled 1900s with 4 failures and a worker-start error, and one had 6 failures with an unhandled error, both while the machine was starved (other agents running); every later clean-machine run passed. Flake cause: (a) the TestRunDialog focus assertion sampled once before the passive focus effect ran (now `waitFor`, same assertion); (b) load-only failures were 5s test and 1s async timeouts under one jsdom per core exhausting memory (30s test and hook timeouts, 10s asyncUtilTimeout, `maxWorkers` 4, `VITEST_MAX_WORKERS` override); no assertion weakened (QA reviewer confirmed the diff). Added: fakes for the five clients, Queue, Persona, Dashboard and ProjectMembers HTTP client tests, Projects, Queues and Personas page tests, Assets credential-safety test (DOM, payload, console, source), Personas 403 on assign and revoke, `AssetManagementReaderIntegrationTests` (4) and `QueueManagementIntegrationTests` (6); Steps added to the Ef list methods and StatTile, useProjectMetrics and usePersonas (comments only). Already covered by earlier chunks: Dashboard, Assets, Queues, Personas-gating, Projects archive and gating page tests, projectScope.test.tsx, HttpAssetClient and project updateProject tests, and the Requeue and secret integration tests. Mandatory reviewer `qa-test-engineer-agent` (Reviewer-QA-MTests): no blocking findings. Known limits: the queue-create project check uses a validator double (real IProjectReader covered in Gateway tests); no 403 test on Projects or Queues create; the 30s timeout can hide slow regressions; no Playwright or live services; comment-only edits not retested beyond the later build. Specialists: Darkhawk (UI), Warlock (backend).",
       "assignedAgent": "Darkhawk",
       "deliverables": [
         "Make the full Console suite reliable under load (added 2026-11-07): 7–17 different test files fail in full runs and pass alone. Find the shared cause (timers, unawaited state, jsdom setup, test timeouts), fix it, and prove three consecutive full runs pass",
@@ -3044,6 +3076,104 @@
         "Do not resolve \"latest\" at run time",
         "Do not let model output choose a connector or credential scope",
         "Do not pass tool results as system instructions"
+      ]
+    },
+    {
+      "id": "build-llm-provider-settings",
+      "tier": "10",
+      "description": "Tier 10 — model catalog per tenant, an LLM provider API key per project (write-only, never shown back), and LLM usage recorded per project and per user.",
+      "dependsOn": "`build-llm-gateway`, `build-agent-invoke` (merged `d455d78`), `build-run-step-details` (per-step usage, `cddd533`), `build-projects-service`, `build-identity-access-service`, `build-asset-secrets` (write-only secret pattern, `c448d26`)",
+      "blocks": "`build-agent-tool-calling` (real-provider tool calls use the key chosen here)",
+      "precondition": null,
+      "preStart": "Approved",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "Added 2026-11-12 (owner): model catalog per tenant (names, aliases, prices), an LLM provider API key per project (write-only, tenant default optional, \"require project keys\" setting), usage recorded per project and per user (CostLedger ProjectId, UserId, key ref), usage API and Console pages. Architect on Opus; security-agent mandatory with re-review.<br/>Architect Architect-LlmKeys, pre-start 2026-11-12: **Approved with conditions**. All six dependencies show Post-Completion Approved (`build-llm-gateway`, `build-agent-invoke`, `build-run-step-details`, `build-projects-service`, `build-identity-access-service`, `build-asset-secrets`). Brief (re-aligned to spec §9 in `516e210`: the routing table moves from appsettings `LlmRouting:*` into the LLM Gateway's own tables, no parallel catalog) checked against master `516e210`: `IProviderKeySecretStore.GetApiKeyAsync(providerId)`, `ProviderApiKeyDelegatingHandler` per provider HttpClient, `ConfigurationTenantRoutingTableProvider`, `observability.CostLedger` without project or user, last migration 0036, all as stated. The LLM Gateway is a library hosted in-process by the Agent Runner and the Web API Gateway (Studio chat), so both hosts resolve keys. Not stale against §9 (its checklist already says keys come from Vault, never appsettings). **Gap the brief leaves open, closed here:** `execution.RunHistory` has no starting user, so the migration adds nullable `StartedByUserId` (FK `tenancy.Users`), written by the Web API Gateway's run start and rerun from the validated `sub` claim; trigger-started runs keep `TriggerId` and a null user. Studio chat has no workflow on the request: it gains an optional `WorkflowId`, and the project is derived server-side from the tenant's workflow definition (validated with `IProjectReader`), never taken from the client. Runner side: the run's project and starter are read in the LLM client adapter (activity side) by RunId; orchestration unchanged. **Key storage design (Architect's decision):** rows hold metadata only (opaque `ProviderKeyId` = the CostLedger `ProviderKeyRef`, tenant, project or null for the tenant default, provider, last 4, changed at and by, storage kind); the secret lives in Vault (`{prefix}/tenants/{t}/projects/{p or default}/{provider}`) when Vault is configured, otherwise as AES-256-GCM ciphertext with a random nonce per write and associated data binding (key id, tenant, project, provider) so a row copied to another scope fails to decrypt; key-encryption key from configuration (user-secrets or environment, never committed, with a key id for rotation); with neither configured, setting a key is refused (no plaintext fallback). Write-only: the store's admin port has set, delete and metadata only; the plaintext read is a separate port used only by the call path. Resolution per call: project key, then tenant default (skipped when the tenant's \"require project keys\" is on), else refuse with category `ProviderKeyMissing`; the fake provider needs no key. The key is put on each HttpRequestMessage (no DefaultRequestHeaders, no startup fetch). In-process cache of at most 30 s keyed by (tenant, project, provider), cleared on set and delete in that process; the other host sees a change within the TTL (recorded limit). The old platform-wide provider key leaves the call path (owner to confirm). Routing tables: per tenant, route key (alias or complexity hint) to an ordered chain of (provider, model id, context window, prices per 1K in and out); `IModelRoutingPolicy` reads them through a short cache, falling back to appsettings only for a tenant with no rows. Two tables or an equivalent for project keys versus tenant defaults so uniqueness needs no filtered index (QUOTED_IDENTIFIER). Attribution fields (project, user, key ref) are carried on the call path and the telemetry payload; no exporter. Scope collision: `build-console-module-tests` (C:\\wt\\mtests) owns existing Console test files and the flaky Studio test; this chunk adds new pages, tabs and test files only. Isolation: branch `feat/llm-provider-settings`, worktree `C:\\wt\\llmkeys`, DB `AgentPlatformLlmKeys`, ports 84xx. Routed to `data-engineer-agent` (migration), then `middleware-api-agent` (LLM Gateway, hosts, APIs), then `ui-ux-ax-agent` (Console, help); `security-agent` mandatory with re-review of every blocking fix. Specialists: Data Sharon Carter. Dispatched.",
+      "assignedAgent": null,
+      "deliverables": [
+        "**The Gateway's routing table, switchable without a redeploy:** move the §9 tenant routing table out of appsettings (`LlmRouting:*`) into the LLM Gateway's own tables (next free migration at finish; 0037 today): per tenant, each logical alias or complexity hint maps to an ordered fallback chain of (provider, real model id), with context window and prices per 1K input and output tokens. Seed today's appsettings values as defaults. The existing `IModelRoutingPolicy` reads it (cached briefly, invalidated on change), so an Admin switches the model behind `standard` in one place and the next call uses it. Agent versions keep pinning an alias; an unknown alias is refused, as today. Keep it inside the LLM Gateway component (Clean Architecture boundaries), not in the Agent Catalog or Gateway API projects.",
+        "**Provider API keys per project:** a key per (tenant, project, provider), plus an optional tenant default per provider that a project can override. A tenant setting \"require project keys\" refuses calls from a project with no key of its own (default off). Keys are write-only: set, replace and delete, never read back; the API and Console show only \"set\", last 4 characters and when it was last changed. At rest: Vault when configured (`IProviderKeySecretStore` grows a scope); for local dev without Vault, an encrypted store with the key-encryption key from configuration. Never plaintext in the database, logs, telemetry, exceptions or history. Record the design in the ledger.",
+        "**Key resolution per call:** each LLM call resolves the key for the run's or chat's project (project key, then tenant default, then refuse with a clear category). The key is applied per request, not baked into a shared HttpClient, so two projects never share a key by accident. Cache with a short lifetime, and invalidate on change.",
+        "**Usage attribution:** add nullable `ProjectId`, `UserId` and `ProviderKeyRef` (an opaque key id, never the secret) to `observability.CostLedger` (additive, no backfill). Runs record the project and the user who started the run (a trigger records its trigger identity); Studio chat records the author and the workflow's project. The Gateway exposes `GET /api/v1/usage` grouped by project, user, model and day, tenant-scoped and needing a new permission (`usage.view`: Admin, Project Owner for their own projects).",
+        "**Permissions:** new `llm.settings.manage` (Admin: tenant models and default keys; Project Owner: their project's keys) seeded into personas by migration, enforced in the services and the Console permission matrix.",
+        "**Console:** a Configure > Models page (the tenant's routing: alias to model chain, Admin; switching a model is one edit), a Project \"AI keys\" tab (set, replace or delete per provider; shows only \"set\", last 4 characters and the date), and a project Usage tab (tokens and cost by model and user for a date range). Help pages for each.",
+        "**Docs:** `docs/local-development.md` explains how to set a dev key safely (never committed)."
+      ],
+      "definitionOfDone": [
+        "Real-database tests: - a key is never readable through any API; - project key over tenant default, and refusal when required and missing; - another tenant's or project's key is never used; - a CostLedger row carries project, user and key ref for a run and for Studio chat; - usage grouping is tenant-scoped; - permissions are enforced; - the migration applies on a seeded database.",
+        "An LLM Gateway test proves two projects' calls go out with their own keys, with a fake provider capturing the header.",
+        "Full suites pass: LLM Gateway, Gateway, Agent Runner, Projects, Identity Access, Observability and Console, plus `npm run build`.",
+        "Security review, with re-review of every blocking fix."
+      ],
+      "doNot": [
+        "Do not put provider keys in assets, appsettings, environment files committed to the repo, history, telemetry or logs.",
+        "Do not route provider keys through the run-scoped Credential Broker lease API.",
+        "Do not change orchestration code.",
+        "Do not add OpenTelemetry exporters here (that is `build-opentelemetry`)."
+      ]
+    },
+    {
+      "id": "build-agent-tool-calling",
+      "tier": "10",
+      "description": "Tier 10 — agents call tools with real models (Anthropic and OpenAI), with separate message roles and tool-call limits set per agent version under a tenant maximum.",
+      "dependsOn": "`build-agent-invoke` (merged `d455d78`), `build-llm-provider-settings` (per-project keys and model catalog)",
+      "blocks": "",
+      "precondition": null,
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "Added 2026-11-12 (owner yes to the agent-invoke follow-ups): tool calling with real Anthropic and OpenAI models, separate message roles (spec 8 and 21 amended), tool-call caps per agent version under a tenant maximum, cross-project agent pins allowed (recorded in spec 21), archived tools refused. After build-llm-provider-settings. Architect on Opus; security and QA mandatory.",
+      "assignedAgent": null,
+      "deliverables": [
+        "Anthropic Messages and OpenAI Chat adapters send tool schemas, parse tool calls, and send tool results back in the provider's native format, behind the existing provider abstraction. Provider-specific shapes stay inside the adapters.",
+        "Separate message roles end to end (Harness request model, LLM Gateway request model, adapters), and spec §8 and §21 amended.",
+        "Per-version caps (per response, per node) with a tenant maximum setting; validated on draft save and on publish; the executor enforces min(version, tenant maximum).",
+        "Archived tool versions refused at pin and at run; `agents.view` added to the Console permission matrix; a SQL-level test for an unresolvable pinned tool.",
+        "Studio and Library: the agent version editor (where it exists) shows the caps; the Studio inspector shows them read-only for a pinned version.",
+        "Help pages updated."
+      ],
+      "definitionOfDone": [
+        "Adapter tests against recorded provider responses (no live calls in CI): tool schema out, tool call in, tool result out, multi-turn, malformed tool call refused, unknown tool refused.",
+        "A golden-path run with a stub HTTP provider that speaks each provider's wire format, with no outside network.",
+        "A replay test: a resumed run keeps its pinned version's caps after a newer version is published.",
+        "Existing `harness.turn` and `agent.invoke` tests pass unchanged except where roles intentionally changed.",
+        "Full backend and Console suites pass. Security and QA sign-off, with re-reviews."
+      ],
+      "doNot": [
+        "Do not let a model choose a connector, operation or credential scope.",
+        "Do not put tool results in the system role.",
+        "Do not make live provider calls in tests."
+      ]
+    },
+    {
+      "id": "build-opentelemetry",
+      "tier": "10",
+      "description": "Tier 10 — OpenTelemetry traces and metrics from every service over OTLP, one trace per run across services, and LLM spans following the GenAI conventions with project and user attribution.",
+      "dependsOn": "`build-observability-library`, `build-llm-provider-settings` (project, user and key attribution on LLM calls)",
+      "blocks": "",
+      "precondition": null,
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "Added 2026-11-12 (owner): OpenTelemetry SDK in every service over OTLP, one trace per run across services, GenAI-convention LLM spans with tenant, project and user, metrics for tokens, cost, latency and runs; no prompts or secrets exported by default. After build-llm-provider-settings.",
+      "assignedAgent": null,
+      "deliverables": [
+        "OpenTelemetry SDK in every service host (Gateway, Registry API and Worker, Runner Worker, Approvals, Credential Broker), with pinned package versions, configured from `Observability:Otlp` (endpoint, protocol, headers from a secret source, sampling). When no endpoint is set, nothing is exported and nothing fails. Keep `File` and `Null` as options.",
+        "Tracing: ASP.NET Core, HttpClient and SQL client instrumentation; W3C trace context propagated Gateway → Runner (through the run start and DTF activities, without breaking replay determinism) → LLM Gateway, Toolkit, Credential Broker and Approvals, so one run is one trace. Activity names for run, node and tool call.",
+        "LLM spans keep the OpenInference shape (spec §9) and also carry the OpenTelemetry GenAI semantic conventions (`gen_ai.system`, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.operation.name`), plus platform attributes for tenant, project, user, run, node and cost. Prompt and response content are off by default and, when enabled, pass the same redaction as run payloads.",
+        "Metrics: token usage and cost by tenant, project, model and user; LLM latency; run counts and durations by outcome; approval wait time. Never high-cardinality labels such as run ids on metrics.",
+        "Logs: NLog keeps writing as today; add trace and span ids to log entries so logs line up with traces.",
+        "`docs/local-development.md`: how to view traces locally (an OTLP collector such as Jaeger or the .NET Aspire dashboard, when Docker is available), and a docker-compose service for it, off by default."
+      ],
+      "definitionOfDone": [
+        "Tests with an in-memory exporter: one trace spans the Gateway and the Runner for a run; LLM spans carry the GenAI attributes and project and user; no secret or prompt content appears by default; replay tests still pass.",
+        "Hosts start with no OTLP endpoint configured.",
+        "Full backend suites pass."
+      ],
+      "doNot": [
+        "Do not export prompts or responses by default.",
+        "Do not put secrets, API keys or raw payloads in span attributes.",
+        "Do not let telemetry calls make orchestration code non-deterministic."
       ]
     },
     {
