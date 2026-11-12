@@ -409,7 +409,7 @@ public sealed class FakeRunOperations : IWorkflowRunCanceller, IWorkflowRunRerun
     }
 
     /// <inheritdoc />
-    public Task<RunId> RerunAsync(RunId sourceRunId, TenantId tenantId, CancellationToken cancellationToken)
+    public Task<RunId> RerunAsync(RunId sourceRunId, TenantId tenantId, CancellationToken cancellationToken, Guid? startedByUserId = null)
     {
         LastRerun = (sourceRunId, tenantId);
         return RerunException is not null ? Task.FromException<RunId>(RerunException) : Task.FromResult(RerunResult);

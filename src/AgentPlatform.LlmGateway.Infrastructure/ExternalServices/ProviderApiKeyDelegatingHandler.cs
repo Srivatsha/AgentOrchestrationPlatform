@@ -1,49 +1,65 @@
 // File: ProviderApiKeyDelegatingHandler.cs
-// Fetches this provider's API key via IProviderKeySecretStore (Vault-direct or the in-memory
-// dev/test store - see that interface's header for why this bypasses ICredentialBroker) and
-// attaches it to every outbound request, per-request rather than baked once into a long-lived
-// HttpClient's default headers. Per-request fetching means a rotated key (Vault issuing a new
-// value) takes effect on the very next call with no need to rebuild or restart the HttpClient -
-// and it is the one place in this component that ever holds a raw key value in memory, for the
-// shortest possible scope (one request), which is the A02 (Cryptographic Failures)/least-exposure
-// discipline this platform's security-agent review checks for.
+// Attaches the provider API key to ONE outbound request, taken from the credential the LLM Gateway resolved
+// for this call (tenant, project, provider) and which the provider client placed on the request's Options.
+// It never reads a key from a store, a startup fetch, DefaultRequestHeaders or any captured singleton value,
+// so two projects calling at the same moment can never share a key. A request that arrives with no
+// credential is refused (fail closed) rather than sent unauthenticated or with some other key.
+//
+// This replaces the old handler that fetched one platform-wide key per provider from IProviderKeySecretStore.
+// The handler holds a key in memory only for the duration of building the request header (the one place
+// plaintext is revealed), which is the least-exposure discipline the platform's security review checks for.
 
-using AgentPlatform.LlmGateway.Application.Interfaces;
+using System.Text.Json;
+
+using AgentPlatform.LlmGateway.Application.Dtos;
+using AgentPlatform.LlmGateway.Domain.Exceptions;
 
 namespace AgentPlatform.LlmGateway.Infrastructure.ExternalServices;
 
-/// <summary>
-/// Attaches a provider's API key to every outbound request via a caller-supplied header-shaping
-/// delegate, fetching the key fresh from <see cref="IProviderKeySecretStore"/> on each request.
-/// </summary>
+/// <summary>The request-options key a provider client uses to hand the resolved credential to the HTTP handler.</summary>
+public static class ProviderCredentialRequestOption
+{
+    /// <summary>The option key carrying the per-call credential.</summary>
+    public static readonly HttpRequestOptionsKey<ProviderCredential> Key = new("AgentPlatform.LlmGateway.ProviderCredential");
+
+    /// <summary>The JSON options provider clients serialize their request bodies with (web defaults, as PostAsJsonAsync used).</summary>
+    public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+}
+
+/// <summary>Adds the per-request provider key header from the request's credential option.</summary>
 public sealed class ProviderApiKeyDelegatingHandler : DelegatingHandler
 {
-    private readonly IProviderKeySecretStore _keySecretStore;
     private readonly string _providerId;
     private readonly Action<HttpRequestMessage, string> _applyKey;
 
-    /// <summary>Creates the handler for one specific provider.</summary>
-    /// <param name="keySecretStore">Where the provider's API key is fetched from.</param>
-    /// <param name="providerId">The provider id to fetch a key for.</param>
-    /// <param name="applyKey">How to attach the fetched key to a request (e.g. an "x-api-key" header, or an "Authorization: Bearer" header) - provider-specific header shape stays a caller concern, not duplicated per provider inside this handler.</param>
-    public ProviderApiKeyDelegatingHandler(IProviderKeySecretStore keySecretStore, string providerId, Action<HttpRequestMessage, string> applyKey)
+    /// <summary>Creates the handler for one provider.</summary>
+    /// <param name="providerId">The provider id, used in the refusal error.</param>
+    /// <param name="applyKey">Writes the provider-specific auth header (and version header) from the key.</param>
+    public ProviderApiKeyDelegatingHandler(string providerId, Action<HttpRequestMessage, string> applyKey)
     {
-        _keySecretStore = keySecretStore;
         _providerId = providerId;
         _applyKey = applyKey;
     }
 
-    /// <summary>
-    /// Fetches this provider's current API key and applies it to <paramref name="request"/> before
-    /// letting the request continue down the handler pipeline.
-    /// </summary>
+    /// <summary>Attaches the credential of this request and sends it.</summary>
     /// <param name="request">The outbound request.</param>
-    /// <param name="cancellationToken">Propagates cancellation of the key fetch and the request itself.</param>
-    /// <returns>The inner handler's response.</returns>
-    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The provider's response.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the credential from request.Options; refuse the request when there is none.
+    /// 2. Reveal the key once and write the provider's auth header(s) on THIS request only.
+    /// 3. Send.
+    /// </remarks>
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        var apiKey = await _keySecretStore.GetApiKeyAsync(_providerId, cancellationToken).ConfigureAwait(false);
-        _applyKey(request, apiKey);
-        return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        if (!request.Options.TryGetValue(ProviderCredentialRequestOption.Key, out var credential))
+        {
+            throw new LlmProviderCallException(_providerId, isRateLimitError: false,
+                $"No provider credential was attached to the {_providerId} request; refusing to send it unauthenticated.");
+        }
+
+        _applyKey(request, credential.Reveal());
+        return base.SendAsync(request, cancellationToken);
     }
 }

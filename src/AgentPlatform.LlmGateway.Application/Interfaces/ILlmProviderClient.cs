@@ -27,6 +27,12 @@ public interface ILlmProviderClient
     string ProviderId { get; }
 
     /// <summary>
+    /// Whether calls to this provider carry an API key resolved per call. True for every real provider; only the
+    /// in-process fake overrides it to false so it never triggers key resolution.
+    /// </summary>
+    bool RequiresApiKey => true;
+
+    /// <summary>
     /// Sends a normalized request to this provider and returns its normalized response.
     /// </summary>
     /// <param name="request">The (already redacted) outbound request.</param>

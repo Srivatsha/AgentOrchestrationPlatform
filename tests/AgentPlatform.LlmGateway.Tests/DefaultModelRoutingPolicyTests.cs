@@ -34,7 +34,7 @@ public sealed class DefaultModelRoutingPolicyTests
             new FixedRoutingTableProvider(new RoutingTableEntry("primary", "model-a"), new RoutingTableEntry("secondary", "model-b")),
             new ConfigurableCircuitBreakerGate(),
             new FixedProviderRegistry(primary, secondary),
-            NullLogger<DefaultModelRoutingPolicy>.Instance);
+            new ThrowingKeyResolver(), NullLogger<DefaultModelRoutingPolicy>.Instance);
 
         var route = await policy.ResolveAsync(BuildRequest());
 
@@ -55,7 +55,7 @@ public sealed class DefaultModelRoutingPolicyTests
             new FixedRoutingTableProvider(new RoutingTableEntry("primary", "model-a"), new RoutingTableEntry("secondary", "model-b")),
             breakerGate,
             new FixedProviderRegistry(primary, secondary),
-            NullLogger<DefaultModelRoutingPolicy>.Instance);
+            new ThrowingKeyResolver(), NullLogger<DefaultModelRoutingPolicy>.Instance);
 
         var route = await policy.ResolveAsync(BuildRequest());
 
@@ -77,7 +77,7 @@ public sealed class DefaultModelRoutingPolicyTests
             new FixedRoutingTableProvider(new RoutingTableEntry("primary", "model-a"), new RoutingTableEntry("secondary", "model-b")),
             breakerGate,
             new FixedProviderRegistry(primary, secondary),
-            NullLogger<DefaultModelRoutingPolicy>.Instance);
+            new ThrowingKeyResolver(), NullLogger<DefaultModelRoutingPolicy>.Instance);
 
         var ex = await Assert.ThrowsAsync<NoAvailableLlmProviderException>(() => policy.ResolveAsync(BuildRequest()));
         Assert.Equal(new[] { "primary", "secondary" }, ex.AttemptedProviderIds);
@@ -93,7 +93,7 @@ public sealed class DefaultModelRoutingPolicyTests
             new FixedRoutingTableProvider(new RoutingTableEntry("never-registered", "model-a"), new RoutingTableEntry("secondary", "model-b")),
             new ConfigurableCircuitBreakerGate(),
             new FixedProviderRegistry(secondary),
-            NullLogger<DefaultModelRoutingPolicy>.Instance);
+            new ThrowingKeyResolver(), NullLogger<DefaultModelRoutingPolicy>.Instance);
 
         var route = await policy.ResolveAsync(BuildRequest());
 

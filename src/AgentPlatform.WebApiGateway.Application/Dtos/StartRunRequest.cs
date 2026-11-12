@@ -22,4 +22,11 @@ namespace AgentPlatform.WebApiGateway.Application.Dtos;
 /// <param name="InputPayloadJson">The run's input payload, opaque to this component - passed
 /// through verbatim to the orchestration.</param>
 /// <param name="RerunOfRunId">The run this one repeats, when started through run-again; null otherwise.</param>
-public sealed record StartRunRequest(Domain.ValueObjects.WorkflowId WorkflowId, string InputPayloadJson, Guid? RerunOfRunId = null);
+/// <param name="StartedByUserId">The authenticated user who started the run, from the validated sub claim (never a body field); null for a trigger-started run. Recorded in execution.RunHistory.StartedByUserId for LLM usage attribution.</param>
+/// <param name="TriggerId">The trigger that started the run, when a verified trigger caller did; null for a user-started run.</param>
+public sealed record StartRunRequest(
+    Domain.ValueObjects.WorkflowId WorkflowId,
+    string InputPayloadJson,
+    Guid? RerunOfRunId = null,
+    Guid? StartedByUserId = null,
+    Guid? TriggerId = null);

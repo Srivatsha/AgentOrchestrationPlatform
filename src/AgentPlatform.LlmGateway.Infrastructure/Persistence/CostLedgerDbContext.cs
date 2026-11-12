@@ -54,6 +54,9 @@ public sealed class CostLedgerDbContext : DbContext
             entity.Property(record => record.Model).HasMaxLength(100);
             entity.Property(record => record.CostUsd).HasColumnType("decimal(10,4)");
             entity.HasIndex(record => new { record.TenantId, record.RecordedAt });
+            entity.Property(record => record.ProjectId);
+            entity.Property(record => record.UserId);
+            entity.Property(record => record.ProviderKeyRef);
             entity.HasIndex(record => record.RunId);
             entity.HasIndex(record => new { record.RunId, record.NodeKey });
         });

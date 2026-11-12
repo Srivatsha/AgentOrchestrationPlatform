@@ -38,6 +38,7 @@ namespace AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 
 using HarnessModels = AgentPlatform.AgentHarness.Application.Models;
 using AgentPlatform.AgentHarness.Application.Interfaces;
+using AgentPlatform.AgentRunner.Application.Interfaces;
 using GatewayDtos = AgentPlatform.LlmGateway.Application.Dtos;
 using AgentPlatform.LlmGateway.Application.Interfaces;
 using AgentPlatform.LlmGateway.Domain;
@@ -48,12 +49,15 @@ using Microsoft.Extensions.DependencyInjection;
 public sealed class LlmGatewayClientAdapter : ILlmClient
 {
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly IRunAttributionReader? _attribution;
 
     /// <summary>Creates the adapter over a scope factory - see this file's own header for why the scoped <see cref="ILlmGateway"/> is never constructor-injected directly into this singleton.</summary>
     /// <param name="scopeFactory">Used to create one fresh DI scope per <see cref="CompleteAsync"/> call.</param>
-    public LlmGatewayClientAdapter(IServiceScopeFactory scopeFactory)
+    /// <param name="attribution">Looks up the run's project and starter (usage attribution and the project's provider key); the host always supplies it. Null (tests that do not exercise attribution) means calls carry no project or user.</param>
+    public LlmGatewayClientAdapter(IServiceScopeFactory scopeFactory, IRunAttributionReader? attribution = null)
     {
         _scopeFactory = scopeFactory;
+        _attribution = attribution;
     }
 
     /// <inheritdoc/>
@@ -61,6 +65,11 @@ public sealed class LlmGatewayClientAdapter : ILlmClient
     /// Steps:
     /// 1. Create a fresh DI scope for this call only (see this file's own header for why) and
     ///    resolve the real, scoped ILlmGateway from it.
+    /// 1b. Look up the run's project (its workflow's project) and starting user by RunId and tenant, cached per run.
+    ///    This runs inside a node-execution ACTIVITY (never in replayed orchestration code), reading only platform
+    ///    rows. The Gateway uses the project to choose the project's provider key and records project and user
+    ///    on the cost ledger row. A failed lookup fails the call: silently dropping to "no project" could send
+    ///    the call out under the tenant default key.
     /// 2. Map the Harness's flat-prompt request into the Gateway's chat-shaped LlmRequest, with a
     ///    deterministic node Guid (see this file's own header).
     /// 3. Call the real ILlmGateway.CompleteAsync - the full pipeline (redaction, routing, rate
@@ -79,6 +88,10 @@ public sealed class LlmGatewayClientAdapter : ILlmClient
         await using var scope = _scopeFactory.CreateAsyncScope();
         var llmGateway = scope.ServiceProvider.GetRequiredService<ILlmGateway>();
 
+        var attribution = _attribution is null
+            ? RunAttribution.None
+            : await _attribution.GetAsync(request.TenantId, request.RunId, ct).ConfigureAwait(false);
+
         var gatewayRequest = new GatewayDtos.LlmRequest(
             RunId: request.RunId,
             TenantId: request.TenantId,
@@ -86,7 +99,9 @@ public sealed class LlmGatewayClientAdapter : ILlmClient
             ComplexityHint: request.Metadata.TryGetValue("complexity", out var complexity) ? complexity : "classification",
             Messages: new[] { new GatewayDtos.LlmMessage("user", request.PromptText) },
             ModelAlias: string.IsNullOrWhiteSpace(request.ModelAlias) ? null : request.ModelAlias,
-            ToolSchemas: request.ToolSchemas.Count > 0 ? request.ToolSchemas : null);
+            ToolSchemas: request.ToolSchemas.Count > 0 ? request.ToolSchemas : null,
+            ProjectId: attribution.ProjectId,
+            UserId: attribution.UserId);
 
         var gatewayResponse = await llmGateway.CompleteAsync(gatewayRequest, ct).ConfigureAwait(false);
 

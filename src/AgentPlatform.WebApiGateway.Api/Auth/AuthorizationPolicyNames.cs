@@ -53,4 +53,10 @@ public static class AuthorizationPolicyNames
 
     /// <summary>Publishing a tool version (section 21): <c>tools.publish</c>. The service re-checks it and applies maker-checker.</summary>
     public const string CanPublishTool = "CanPublishTool";
+
+    /// <summary>llm.settings.manage: tenant routing, require-project-keys and provider keys (controllers add the administrator or project-owner rule).</summary>
+    public const string CanManageLlmSettings = "CanManageLlmSettings";
+
+    /// <summary>usage.view: the LLM usage report (the controller limits a Project Owner to their projects).</summary>
+    public const string CanViewUsage = "CanViewUsage";
 }

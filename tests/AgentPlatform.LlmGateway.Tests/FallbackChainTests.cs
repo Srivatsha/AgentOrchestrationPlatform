@@ -56,7 +56,7 @@ public sealed class FallbackChainTests
         var routingTableProvider = new ConfigurationTenantRoutingTableProvider(routingOptions);
         var circuitBreakerGate = new PollyCircuitBreakerGate(gatewayOptions);
         var providerRegistry = new InMemoryLlmProviderRegistry(new ILlmProviderClient[] { primary, secondary });
-        var routingPolicy = new DefaultModelRoutingPolicy(routingTableProvider, circuitBreakerGate, providerRegistry, NullLogger<DefaultModelRoutingPolicy>.Instance);
+        var routingPolicy = new DefaultModelRoutingPolicy(routingTableProvider, circuitBreakerGate, providerRegistry, new ThrowingKeyResolver(), NullLogger<DefaultModelRoutingPolicy>.Instance);
 
         var gateway = new LlmGatewayService(
             new MarkingPromptRedactor(),

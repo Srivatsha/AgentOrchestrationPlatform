@@ -46,6 +46,7 @@ public sealed class EfWorkflowRunRepository : IWorkflowRunRepository
             WorkflowVersionId = run.WorkflowVersionId.Value,
             TriggerId = run.TriggerId,
             RerunOfRunId = run.RerunOfRunId,
+            StartedByUserId = run.StartedByUserId,
             Status = run.Status.ToString(),
             DtfInstanceId = run.RunId.ToString(),
             StartedAt = run.StartedAt,
@@ -240,5 +241,6 @@ public sealed class EfWorkflowRunRepository : IWorkflowRunRepository
         Enum.Parse<RunStatus>(record.Status),
         record.StartedAt,
         record.CompletedAt,
-        record.RerunOfRunId);
+        record.RerunOfRunId,
+        record.StartedByUserId);
 }

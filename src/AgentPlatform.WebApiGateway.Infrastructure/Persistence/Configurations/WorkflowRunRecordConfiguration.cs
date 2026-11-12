@@ -41,6 +41,7 @@ public sealed class WorkflowRunRecordConfiguration : IEntityTypeConfiguration<Wo
         builder.Property(x => x.WorkflowVersionId).IsRequired();
         builder.Property(x => x.TriggerId);
         builder.Property(x => x.RerunOfRunId);
+        builder.Property(x => x.StartedByUserId);
         builder.Property(x => x.Status).HasMaxLength(20).IsRequired();
         builder.Property(x => x.DtfInstanceId).HasMaxLength(100).IsRequired();
         builder.HasIndex(x => x.DtfInstanceId).IsUnique();

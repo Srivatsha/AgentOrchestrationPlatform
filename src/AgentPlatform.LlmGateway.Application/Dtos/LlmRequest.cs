@@ -53,6 +53,8 @@ namespace AgentPlatform.LlmGateway.Application.Dtos;
 /// for provider-specific hints. Never used to carry anything redaction-sensitive.</param>
 /// <param name="ModelAlias">An optional logical model alias (for example <c>"reasoning"</c>) chosen by an agent definition. Routing resolves it to a provider and real model id; null means the tenant's default route for <paramref name="ComplexityHint"/>. Never a provider key or a real model id.</param>
 /// <param name="ToolSchemas">Optional tool schemas (one JSON document each) the caller offers the model for this call. Null or empty means no tools, exactly as before.</param>
+/// <param name="ProjectId">The project this call is attributed to, derived by the platform (the run's workflow project, or the Studio workflow's project), never a client value. Selects the project's provider key and is written to the cost ledger. Null when the call has no project.</param>
+/// <param name="UserId">The user the call is attributed to (the run's starter, or the Studio author), from the validated token. Null for trigger-started runs.</param>
 public sealed record LlmRequest(
     Guid? RunId,
     Guid TenantId,
@@ -63,8 +65,16 @@ public sealed record LlmRequest(
     long? RunTokenBudgetTokens = null,
     IReadOnlyDictionary<string, string>? Metadata = null,
     string? ModelAlias = null,
-    IReadOnlyList<string>? ToolSchemas = null)
+    IReadOnlyList<string>? ToolSchemas = null,
+    Guid? ProjectId = null,
+    Guid? UserId = null)
 {
+    /// <summary>
+    /// The provider credential resolved for this call, set by <see cref="Services.LlmGatewayService"/> after routing
+    /// and read by the provider client when it builds its HTTP request. Never supplied by a caller; its ToString is redacted.
+    /// </summary>
+    public ProviderCredential? Credential { get; init; }
+
     /// <summary>
     /// Returns a copy of this request with every message's <see cref="LlmMessage.Content"/>
     /// replaced by <paramref name="redactedContents"/>, preserving role/order/sensitivity flags.

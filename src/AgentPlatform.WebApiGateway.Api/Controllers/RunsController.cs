@@ -38,6 +38,8 @@ public sealed class RunsController : ControllerBase
     private readonly IWorkflowRunRerunner _rerunner;
     /// <summary>Resource-based check that confines a trigger caller to its own workflow on run start.</summary>
     private readonly IAuthorizationService _authorization;
+    /// <summary>Tells a trigger caller (whose sub is a trigger id) from a user, so only a user is recorded as a run's starter.</summary>
+    private readonly ITriggerCallerVerifier? _triggerVerifier;
 
     /// <summary>Creates the controller over the application-layer run service and its request validator.</summary>
     /// <param name="runService">Holds the actual orchestration-triggering logic; this controller never bypasses it.</param>
@@ -47,6 +49,7 @@ public sealed class RunsController : ControllerBase
     /// <param name="canceller">Requests cooperative cancellation (section 22).</param>
     /// <param name="rerunner">Starts a run again from an earlier one (section 22).</param>
     /// <param name="authorization">Evaluates <see cref="StartWorkflowRequirement"/> against the requested workflow.</param>
+    /// <param name="triggerVerifier">Identifies a trigger caller so it is recorded as TriggerId, not as a user (optional so existing callers compile).</param>
     public RunsController(
         IWorkflowRunService runService,
         IValidator<StartRunHttpRequest> startRunValidator,
@@ -54,8 +57,10 @@ public sealed class RunsController : ControllerBase
         IRunTimelineService timelineService,
         IWorkflowRunCanceller canceller,
         IWorkflowRunRerunner rerunner,
-        IAuthorizationService authorization)
+        IAuthorizationService authorization,
+        ITriggerCallerVerifier? triggerVerifier = null)
     {
+        _triggerVerifier = triggerVerifier;
         _authorization = authorization;
         _runService = runService;
         _startRunValidator = startRunValidator;
@@ -115,8 +120,11 @@ public sealed class RunsController : ControllerBase
 
         try
         {
+            // Attribution: the starter is the validated sub claim, never a body field. A trigger caller presents
+            // the trigger id as its sub: that run records TriggerId and no user.
+            var (startedByUserId, triggerId) = await ResolveStarterAsync(tenantId, cancellationToken).ConfigureAwait(false);
             var runId = await _runService
-                .StartRunAsync(new StartRunRequest(workflowId, request.InputPayloadJson), tenantId)
+                .StartRunAsync(new StartRunRequest(workflowId, request.InputPayloadJson, StartedByUserId: startedByUserId, TriggerId: triggerId), tenantId)
                 .ConfigureAwait(false);
 
             return Accepted($"/api/v1/runs/{runId}", new StartRunHttpResponse(runId.ToString()));
@@ -246,7 +254,7 @@ public sealed class RunsController : ControllerBase
 
         try
         {
-            var newRunId = await _rerunner.RerunAsync(parsedRunId, ResolveTenantId(), cancellationToken).ConfigureAwait(false);
+            var newRunId = await _rerunner.RerunAsync(parsedRunId, ResolveTenantId(), cancellationToken, ResolveCallerUserId()).ConfigureAwait(false);
             return Accepted($"/api/v1/runs/{newRunId}", new StartRunHttpResponse(newRunId.ToString()));
         }
         catch (RunNotFoundException ex)
@@ -441,6 +449,42 @@ public sealed class RunsController : ControllerBase
     /// <summary>The one 404 every unknown-step case returns, with fixed text, so another tenant's run, a missing run and a missing step cannot be told apart.</summary>
     private ObjectResult StepNotFound() =>
         Problem(statusCode: StatusCodes.Status404NotFound, title: "The step was not found.");
+
+    /// <summary>Reads the caller's user id from the validated sub claim (never a body field).</summary>
+    /// <returns>The id, or null when the claim is missing or not a GUID.</returns>
+    private Guid? ResolveCallerUserId()
+    {
+        var sub = User.FindFirst("sub")?.Value ?? User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        return Guid.TryParse(sub, out var userId) && userId != Guid.Empty ? userId : null;
+    }
+
+    /// <summary>Decides who a started run is attributed to.</summary>
+    /// <param name="tenantId">The caller's validated tenant.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>A user id for a user caller, or a trigger id (and no user) when the subject is an enabled trigger of the tenant.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the sub claim; none means no attribution.
+    /// 2. If the subject is an enabled trigger of this tenant (a trigger caller presents its trigger id as sub), record
+    ///    TriggerId and leave the user null: the trigger's id is not a tenancy user, so it must never reach StartedByUserId.
+    /// 3. Otherwise the subject is a user: record it as the starter.
+    /// </remarks>
+    private async Task<(Guid? StartedByUserId, Guid? TriggerId)> ResolveStarterAsync(TenantId tenantId, CancellationToken cancellationToken)
+    {
+        var subject = ResolveCallerUserId();
+        if (subject is null)
+        {
+            return (null, null);
+        }
+
+        if (_triggerVerifier is not null
+            && await _triggerVerifier.IsEnabledTriggerAsync(tenantId.Value, subject.Value, null, cancellationToken).ConfigureAwait(false))
+        {
+            return (null, subject);
+        }
+
+        return (subject, null);
+    }
 
     /// <summary>Resolves the calling tenant from the ambient, claims-populated Multi-Tenancy accessor.</summary>
     /// <returns>This component's own local <see cref="TenantId"/>, converted from the real Multi-Tenancy library's value.</returns>

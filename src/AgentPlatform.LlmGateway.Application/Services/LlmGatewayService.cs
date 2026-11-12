@@ -77,7 +77,8 @@ public sealed class LlmGatewayService : ILlmGateway
     /// 2. Pre-call budget check: refuse before any cost is incurred if the tenant/run is already
     ///    exhausted from prior calls - see ITenantTokenBudgetGuard.CheckBudgetAsync's own doc for
     ///    why this was added (the checklist's "not left to after-the-fact billing review" text).
-    /// 3. Resolve a route via IModelRoutingPolicy.
+    /// 3. Resolve a route via IModelRoutingPolicy (which also resolves the per-call provider key; a key refusal
+    ///    becomes an error response with category ProviderKeyMissing).
     /// 4. Bind the resolved model into the outbound request's Metadata, overwriting anything the
     ///    caller supplied - see the inline comment at the call site for why this must overwrite,
     ///    not merely default.
@@ -145,7 +146,9 @@ public sealed class LlmGatewayService : ILlmGateway
             {
                 ["model"] = route.ModelId
             };
-            var routedRequest = redactedRequest with { Metadata = boundMetadata };
+            // Per-call key: the credential resolved for THIS request's tenant and project travels on the request
+            // object only (never on a shared client), so concurrent calls for different projects cannot share it.
+            var routedRequest = redactedRequest with { Metadata = boundMetadata, Credential = route.Key?.Credential };
 
             // Step 5: rate limit, queued up to the configured max wait rather than failing immediately.
             var acquired = await _rateLimiter.TryAcquireAsync(route.Client.ProviderId, _maxRateLimitWait, ct).ConfigureAwait(false);
@@ -163,6 +166,17 @@ public sealed class LlmGatewayService : ILlmGateway
                 ct).ConfigureAwait(false);
             stopwatch.Stop();
 
+            // Cost: when the chosen chain entry carries prices, they are authoritative (the tenant's own table);
+            // otherwise the provider client's rate-card cost stands.
+            if (route.Entry is { HasPrices: true } priced)
+            {
+                providerResponse = providerResponse with
+                {
+                    CostUsd = (providerResponse.PromptTokens * priced.InputPricePer1KUsd!.Value
+                               + providerResponse.CompletionTokens * priced.OutputPricePer1KUsd!.Value) / 1000m
+                };
+            }
+
             // Step 7: record cost/tokens and evaluate budget ceilings.
             var budgetStatus = await _budgetGuard.RecordAndEvaluateAsync(
                 request.TenantId,
@@ -174,9 +188,12 @@ public sealed class LlmGatewayService : ILlmGateway
                 providerResponse.CostUsd,
                 request.RunTokenBudgetTokens,
                 request.NodeId,
-                ct).ConfigureAwait(false);
+                ct,
+                projectId: request.ProjectId,
+                userId: request.UserId,
+                providerKeyRef: route.Key?.ProviderKeyId).ConfigureAwait(false);
 
-            response = providerResponse with { Latency = stopwatch.Elapsed, BudgetStatus = budgetStatus };
+            response = providerResponse with { Latency = stopwatch.Elapsed, BudgetStatus = budgetStatus, ProviderKeyRef = route.Key?.ProviderKeyId };
         }
         catch (LlmProviderCallException ex)
         {
@@ -187,6 +204,18 @@ public sealed class LlmGatewayService : ILlmGateway
             response = new LlmResponse(ex.ProviderId, ModelId: "unknown", CompletionText: string.Empty,
                 PromptTokens: 0, CompletionTokens: 0, Latency: TimeSpan.Zero, CostUsd: 0m,
                 BudgetStatus: BudgetStatus.Ok, IsError: true, ErrorMessage: ex.Message);
+        }
+        catch (ProviderKeyMissingException ex)
+        {
+            // A distinct, actionable category: the caller (and the Console) can tell "set a key" from "provider down".
+            // The message names the provider and, when relevant, the project-key requirement; it carries no key material.
+            _logger.LogWarning(
+                "LLM call refused, provider key missing: run {RunId}, tenant {TenantId}, project {ProjectId}, provider {ProviderId}.",
+                request.RunId, request.TenantId, request.ProjectId, ex.ProviderId);
+            response = new LlmResponse(ex.ProviderId, ModelId: "unknown", CompletionText: string.Empty,
+                PromptTokens: 0, CompletionTokens: 0, Latency: TimeSpan.Zero, CostUsd: 0m,
+                BudgetStatus: BudgetStatus.Ok, IsError: true, ErrorMessage: ex.Message,
+                ErrorCategory: ProviderKeyMissingException.Category);
         }
         catch (NoAvailableLlmProviderException ex)
         {

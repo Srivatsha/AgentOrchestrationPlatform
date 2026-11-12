@@ -11,10 +11,12 @@
 // same IServiceCollection - this is a documented required companion step, the same pattern
 // AgentPlatform.MultiTenancy's own README documents for UseTenantAwareModelCaching(). Provider
 // clients and the provider-key secret store are deliberately NOT registered by AddLlmGateway
-// itself - a consuming host chooses explicitly (AddAnthropicProviderClient/AddOpenAiProviderClient,
-// and AddVaultProviderKeySecretStore/AddInMemoryProviderKeySecretStore), since which providers/keys
-// a given deployment actually uses is a real per-environment decision, not something this library
-// should default silently. There is deliberately no AddFakeProviderClient extension here either:
+// itself - a consuming host chooses explicitly (AddAnthropicProviderClient/AddOpenAiProviderClient),
+// since which providers a given deployment actually uses is a real per-environment decision, not
+// something this library should default silently. Provider API keys are NOT a host choice any more:
+// AddLlmGateway always registers the scoped key store (llm.TenantProviderKeys / llm.ProjectProviderKeys),
+// storing in Vault when LlmGateway:Vault:Address is configured, else AES-256-GCM encrypted with
+// LlmGateway:ProviderKeys:KeyEncryptionKey, else refusing to store a key at all (no plaintext fallback). There is deliberately no AddFakeProviderClient extension here either:
 // FakeLlmProviderClient (Infrastructure/ExternalServices) has no DI registration path at all - a
 // test or local-dev caller constructs it directly, by design (per an earlier security review pass,
 // confirmed by grep: this keeps the fake structurally impossible to wire into a real deployment by
@@ -24,6 +26,7 @@ using AgentPlatform.LlmGateway.Application.Interfaces;
 using AgentPlatform.LlmGateway.Application.Services;
 using AgentPlatform.LlmGateway.Infrastructure.ExternalServices;
 using AgentPlatform.LlmGateway.Infrastructure.Persistence;
+using AgentPlatform.LlmGateway.Infrastructure.Security;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -62,10 +65,14 @@ public static class LlmGatewayServiceCollectionExtensions
     {
         services.Configure<LlmGatewayOptions>(configuration.GetSection(LlmGatewayOptions.SectionName));
         services.Configure<LlmRoutingOptions>(configuration.GetSection(LlmRoutingOptions.SectionName));
+        services.Configure<ProviderKeyOptions>(configuration.GetSection(ProviderKeyOptions.SectionName));
 
         services.AddDbContext<CostLedgerDbContext>(o => o.UseSqlServer(costLedgerConnectionString));
+        services.AddDbContextFactory<LlmSettingsDbContext>(o => o.UseSqlServer(costLedgerConnectionString));
 
         services.TryAddSingleton(TimeProvider.System);
+
+        AddProviderKeyStorage(services, configuration);
 
         // Added 2026-10-31: the real, default IPromptComplexityClassifier - see that interface's
         // own header for why this exists (a caller whose complexity isn't already fixed by its own
@@ -81,7 +88,32 @@ public static class LlmGatewayServiceCollectionExtensions
 
         services.AddSingleton<IRateLimiter, TokenBucketRateLimiter>();
         services.AddSingleton<ICircuitBreakerGate, PollyCircuitBreakerGate>();
-        services.AddSingleton<ITenantRoutingTableProvider, ConfigurationTenantRoutingTableProvider>();
+        // Routing: the tenant's table lives in llm.Routes (cached at most 30 s, cleared on an admin change); a tenant
+        // with no rows falls back to the appsettings LlmRouting:* provider unchanged.
+        services.AddSingleton<ConfigurationTenantRoutingTableProvider>();
+        services.AddSingleton(sp => new DatabaseTenantRoutingTableProvider(
+            sp.GetRequiredService<IDbContextFactory<LlmSettingsDbContext>>(),
+            sp.GetRequiredService<ConfigurationTenantRoutingTableProvider>(),
+            sp.GetRequiredService<TimeProvider>(),
+            TimeSpan.FromSeconds(RoutingCacheSeconds)));
+        services.AddSingleton<ITenantRoutingTableProvider>(sp => sp.GetRequiredService<DatabaseTenantRoutingTableProvider>());
+        services.AddSingleton<IRoutingTableCache>(sp => sp.GetRequiredService<DatabaseTenantRoutingTableProvider>());
+        services.AddSingleton<SqlRoutingRouteStore>();
+        services.AddSingleton<IRoutingRouteStore>(sp => sp.GetRequiredService<SqlRoutingRouteStore>());
+        services.AddSingleton<ITenantLlmSettingsStore, SqlTenantLlmSettingsStore>();
+
+        // Keys: store (admin write side), secret reader (call path only), resolver, cache, admin services.
+        services.AddSingleton<IProviderKeyCache>(sp => new ProviderKeyCache(
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ProviderKeyOptions>>().Value.CacheLifetime));
+        services.AddSingleton<SqlProviderKeyStore>();
+        services.AddSingleton<IProviderKeyStore>(sp => sp.GetRequiredService<SqlProviderKeyStore>());
+        services.AddSingleton<IProviderKeySecretReader>(sp => sp.GetRequiredService<SqlProviderKeyStore>());
+        services.AddScoped<IProviderKeyResolver, ProviderKeyResolver>();
+        services.AddScoped<IProviderKeyAdminService, ProviderKeyAdminService>();
+        services.AddScoped<ITenantLlmSettingsService, TenantLlmSettingsService>();
+        services.AddScoped<IRoutingAdminService, RoutingAdminService>();
+        services.AddScoped<IUsageQueryService, SqlUsageQueryService>();
         services.AddScoped<ILlmProviderRegistry, InMemoryLlmProviderRegistry>();
         services.AddScoped<IModelRoutingPolicy, DefaultModelRoutingPolicy>();
 
@@ -103,85 +135,22 @@ public static class LlmGatewayServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Registers a real, in-memory <see cref="IProviderKeySecretStore"/> seeded with the given
-    /// keys - the path every test and local-dev run in this environment actually uses, since no
-    /// Vault server is reachable here. Never register this with production key values.
-    /// </summary>
-    /// <param name="services">The service collection to add to.</param>
-    /// <param name="keysByProviderId">The fixed provider-id-to-key map to serve.</param>
-    /// <returns>The same <paramref name="services"/>, for chaining.</returns>
-    public static IServiceCollection AddInMemoryProviderKeySecretStore(this IServiceCollection services, IReadOnlyDictionary<string, string> keysByProviderId)
-    {
-        services.AddSingleton<IProviderKeySecretStore>(new InMemoryProviderKeySecretStore(keysByProviderId));
-        return services;
-    }
-
-    /// <summary>
-    /// Registers <see cref="VaultHttpProviderKeySecretStore"/> against configuration's Vault
-    /// address/path settings. See that class's own file header for its unit-tested-only, not
-    /// integration-tested, verification status - no Vault server is reachable in this environment.
-    /// </summary>
-    /// <param name="services">The service collection to add to.</param>
-    /// <param name="configuration">Configuration root, used to bind <see cref="VaultProviderKeyOptions"/>.</param>
-    /// <param name="vaultToken">The Vault token to attach as the X-Vault-Token header - supplied by the caller's own bootstrap process, never read from this method's own configuration argument.</param>
-    /// <returns>The same <paramref name="services"/>, for chaining.</returns>
-    public static IServiceCollection AddVaultProviderKeySecretStore(this IServiceCollection services, IConfiguration configuration, string vaultToken)
-    {
-        var vaultOptions = configuration.GetSection(VaultProviderKeyOptions.SectionName).Get<VaultProviderKeyOptions>() ?? new VaultProviderKeyOptions();
-
-        // SECURITY REVIEW HARDENING (H1): fail fast, at registration time, rather than lazily at
-        // first HTTP call - and reject a non-HTTPS Vault address (loopback excepted, for local dev
-        // against a Vault dev-mode server on http://127.0.0.1) so an operator misconfiguration never
-        // puts the X-Vault-Token header on the wire in cleartext over a real network.
-        if (!Uri.TryCreate(vaultOptions.Address, UriKind.Absolute, out var vaultUri))
-        {
-            throw new InvalidOperationException(
-                $"LlmGateway:Vault:Address ('{vaultOptions.Address}') is not a valid absolute URI.");
-        }
-        var isLoopback = vaultUri.IsLoopback;
-        if (vaultUri.Scheme != Uri.UriSchemeHttps && !isLoopback)
-        {
-            throw new InvalidOperationException(
-                $"LlmGateway:Vault:Address ('{vaultOptions.Address}') must use https:// (loopback http:// is allowed only for local dev-mode Vault) - refusing to send X-Vault-Token over a non-loopback, non-TLS connection.");
-        }
-
-        services.AddHttpClient<VaultHttpProviderKeySecretStore>(client =>
-        {
-            client.BaseAddress = vaultUri;
-            client.DefaultRequestHeaders.Add("X-Vault-Token", vaultToken);
-        });
-
-        services.AddSingleton<IProviderKeySecretStore>(sp =>
-        {
-            var httpClient = sp.GetRequiredService<System.Net.Http.IHttpClientFactory>().CreateClient(nameof(VaultHttpProviderKeySecretStore));
-            var logger = sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<VaultHttpProviderKeySecretStore>>();
-            return new VaultHttpProviderKeySecretStore(httpClient, vaultOptions.SecretPathPrefix, logger);
-        });
-
-        return services;
-    }
-
-    /// <summary>
-    /// Registers the real Anthropic Messages API adapter, with per-request key fetching via
-    /// whichever <see cref="IProviderKeySecretStore"/> is registered. See
-    /// <see cref="AnthropicMessagesLlmProviderClient"/>'s own header for its unit-tested-only
+    /// Registers the real Anthropic Messages API adapter. The API key is attached per request from the credential
+    /// the Gateway resolved for that call (see <see cref="ProviderApiKeyDelegatingHandler"/>); nothing is fetched
+    /// at startup. See <see cref="AnthropicMessagesLlmProviderClient"/>'s own header for its unit-tested-only
     /// verification status.
     /// </summary>
     /// <param name="services">The service collection to add to.</param>
     /// <returns>The same <paramref name="services"/>, for chaining.</returns>
     public static IServiceCollection AddAnthropicProviderClient(this IServiceCollection services)
     {
-        // NOTE: the key-attaching handler is constructed inline inside AddHttpMessageHandler,
-        // never as its own named DI registration - two providers sharing the same concrete
-        // ProviderApiKeyDelegatingHandler type registered via AddTransient would collide under
-        // GetRequiredService<ProviderApiKeyDelegatingHandler>() (DI resolves the LAST registration
-        // for an unqualified type), silently attaching the wrong provider's key. Each call site
-        // below captures its own provider id and header-shaping delegate in its own closure instead.
+        // NOTE: the key-attaching handler is constructed inline inside AddHttpMessageHandler, never as its own
+        // named DI registration - each call site captures its own provider id and header-shaping delegate in
+        // its own closure, so two providers can never be wired to each other's header shape.
         services.AddHttpClient<AnthropicMessagesLlmProviderClient>(client =>
         {
             client.BaseAddress = new Uri("https://api.anthropic.com");
-        }).AddHttpMessageHandler(sp => new ProviderApiKeyDelegatingHandler(
-            sp.GetRequiredService<IProviderKeySecretStore>(),
+        }).AddHttpMessageHandler(_ => new ProviderApiKeyDelegatingHandler(
             "anthropic",
             (request, key) =>
             {
@@ -194,26 +163,87 @@ public static class LlmGatewayServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Registers the real OpenAI Chat Completions API adapter, with per-request key fetching via
-    /// whichever <see cref="IProviderKeySecretStore"/> is registered. See
-    /// <see cref="OpenAiChatCompletionsLlmProviderClient"/>'s own header for its unit-tested-only
-    /// verification status.
+    /// Registers the real OpenAI Chat Completions API adapter. The API key is attached per request from the
+    /// credential the Gateway resolved for that call; nothing is fetched at startup. See
+    /// <see cref="OpenAiChatCompletionsLlmProviderClient"/>'s own header for its unit-tested-only verification status.
     /// </summary>
     /// <param name="services">The service collection to add to.</param>
     /// <returns>The same <paramref name="services"/>, for chaining.</returns>
     public static IServiceCollection AddOpenAiProviderClient(this IServiceCollection services)
     {
-        // See AddAnthropicProviderClient's comment above for why this handler is constructed
-        // inline rather than as its own named DI registration.
+        // See AddAnthropicProviderClient's comment above for why this handler is constructed inline.
         services.AddHttpClient<OpenAiChatCompletionsLlmProviderClient>(client =>
         {
             client.BaseAddress = new Uri("https://api.openai.com");
-        }).AddHttpMessageHandler(sp => new ProviderApiKeyDelegatingHandler(
-            sp.GetRequiredService<IProviderKeySecretStore>(),
+        }).AddHttpMessageHandler(_ => new ProviderApiKeyDelegatingHandler(
             "openai",
             (request, key) => request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key)));
 
         services.AddTransient<ILlmProviderClient>(sp => sp.GetRequiredService<OpenAiChatCompletionsLlmProviderClient>());
         return services;
     }
+
+    /// <summary>
+    /// Registers the secure storage behind provider keys: the AES-256-GCM cipher when a key-encryption key is
+    /// configured, and the Vault client when a Vault address is configured. Both optional; with neither,
+    /// setting a key is refused at runtime (never a plaintext fallback).
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configuration">Supplies LlmGateway:ProviderKeys and LlmGateway:Vault.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read ProviderKeyOptions; when a key-encryption key is present, decode and validate it NOW (fail fast at
+    ///    startup, with a message that never prints the value) and register the cipher.
+    /// 2. Read the Vault options; when an address is set, require https (loopback http allowed for dev), require a
+    ///    token, and register the Vault client.
+    /// </remarks>
+    private static void AddProviderKeyStorage(IServiceCollection services, IConfiguration configuration)
+    {
+        var keyOptions = configuration.GetSection(ProviderKeyOptions.SectionName).Get<ProviderKeyOptions>() ?? new ProviderKeyOptions();
+        if (keyOptions.HasKeyEncryptionKey)
+        {
+            var kek = keyOptions.DecodeKeyEncryptionKey();
+            services.AddSingleton(new AesGcmProviderKeyCipher(kek, keyOptions.KeyEncryptionKeyId));
+        }
+
+        var vaultOptions = configuration.GetSection(VaultProviderKeyOptions.SectionName).Get<VaultProviderKeyOptions>() ?? new VaultProviderKeyOptions();
+        if (!vaultOptions.IsConfigured)
+        {
+            return;
+        }
+
+        // Fail fast at registration, and reject a non-HTTPS Vault address (loopback excepted, for local dev
+        // against a Vault dev-mode server) so an operator misconfiguration never puts the X-Vault-Token header
+        // on the wire in cleartext over a real network.
+        if (!Uri.TryCreate(vaultOptions.Address, UriKind.Absolute, out var vaultUri))
+        {
+            throw new InvalidOperationException("LlmGateway:Vault:Address is not a valid absolute URI.");
+        }
+
+        if (vaultUri.Scheme != Uri.UriSchemeHttps && !vaultUri.IsLoopback)
+        {
+            throw new InvalidOperationException(
+                "LlmGateway:Vault:Address must use https:// (loopback http:// is allowed only for local dev-mode Vault) - refusing to send X-Vault-Token over a non-loopback, non-TLS connection.");
+        }
+
+        if (string.IsNullOrWhiteSpace(vaultOptions.Token))
+        {
+            throw new InvalidOperationException("LlmGateway:Vault:Token is required when LlmGateway:Vault:Address is set (supply it via user-secrets or an environment variable, never appsettings).");
+        }
+
+        var vaultToken = vaultOptions.Token;
+        services.AddHttpClient<VaultHttpProviderKeyVault>(client =>
+        {
+            client.BaseAddress = vaultUri;
+            client.DefaultRequestHeaders.Add("X-Vault-Token", vaultToken);
+        });
+        services.AddSingleton<IProviderKeyVault>(sp =>
+            new VaultHttpProviderKeyVault(
+                sp.GetRequiredService<System.Net.Http.IHttpClientFactory>().CreateClient(nameof(VaultHttpProviderKeyVault)),
+                vaultOptions.SecretPathPrefix,
+                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<VaultHttpProviderKeyVault>>()));
+    }
+
+    /// <summary>The routing-table cache lifetime in seconds (at most 30, per the design).</summary>
+    private const int RoutingCacheSeconds = 30;
 }

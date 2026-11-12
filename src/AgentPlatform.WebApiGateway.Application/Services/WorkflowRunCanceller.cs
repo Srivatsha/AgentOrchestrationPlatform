@@ -96,10 +96,11 @@ public sealed class WorkflowRunCanceller : IWorkflowRunCanceller, IWorkflowRunRe
     /// 2. Read its stored input from execution.RunInputs and its workflow from the run's version;
     ///    refuse when that workflow has been soft-deleted (the run row still shows its name).
     /// 3. Start a new run of that workflow through the same path a manual start takes, so quota, the
-    ///    promoted-version lookup and dispatch behave identically; the request carries RerunOfRunId.
+    ///    promoted-version lookup and dispatch behave identically; the request carries RerunOfRunId and the
+    ///    re-running user as the new run's starter (usage attribution).
     /// The source run is never modified.
     /// </remarks>
-    public async Task<RunId> RerunAsync(RunId sourceRunId, TenantId tenantId, CancellationToken cancellationToken)
+    public async Task<RunId> RerunAsync(RunId sourceRunId, TenantId tenantId, CancellationToken cancellationToken, Guid? startedByUserId = null)
     {
         _ = await _reader.GetAsync(sourceRunId, tenantId, cancellationToken).ConfigureAwait(false);
 
@@ -120,7 +121,7 @@ public sealed class WorkflowRunCanceller : IWorkflowRunCanceller, IWorkflowRunRe
         }
 
         return await _runService
-            .StartRunAsync(new StartRunRequest(new WorkflowId(workflowId), input, sourceRunId.Value), tenantId)
+            .StartRunAsync(new StartRunRequest(new WorkflowId(workflowId), input, sourceRunId.Value, startedByUserId), tenantId)
             .ConfigureAwait(false);
     }
 }

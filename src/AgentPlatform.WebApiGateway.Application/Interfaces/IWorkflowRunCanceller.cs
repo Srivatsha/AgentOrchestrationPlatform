@@ -41,9 +41,10 @@ public interface IWorkflowRunRerunner
     /// <param name="sourceRunId">The run to repeat.</param>
     /// <param name="tenantId">The caller's validated tenant.</param>
     /// <param name="cancellationToken">Cancellation.</param>
+    /// <param name="startedByUserId">The authenticated user re-running (validated sub claim); recorded as the new run's starter for usage attribution. Null leaves the new run without a starter.</param>
     /// <returns>The new run's id.</returns>
     /// <exception cref="Domain.Exceptions.RunNotFoundException">No such run for this tenant.</exception>
     /// <exception cref="Domain.Exceptions.WorkflowNotPromotedException">The workflow has no promoted version.</exception>
     /// <remarks>Never edits the source run. The new run records RerunOfRunId.</remarks>
-    Task<RunId> RerunAsync(RunId sourceRunId, TenantId tenantId, CancellationToken cancellationToken);
+    Task<RunId> RerunAsync(RunId sourceRunId, TenantId tenantId, CancellationToken cancellationToken, Guid? startedByUserId = null);
 }

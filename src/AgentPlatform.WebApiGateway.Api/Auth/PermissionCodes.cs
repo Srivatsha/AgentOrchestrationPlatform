@@ -1,6 +1,6 @@
 // File: PermissionCodes.cs
 // The permission codes the Gateway's policies check. They match the codes seeded in
-// tenancy.Permissions (migrations 0015, 0030, 0031 and 0033); a typo here fails to compile rather than
+// tenancy.Permissions (migrations 0015, 0030, 0031, 0033 and 0037); a typo here fails to compile rather than
 // creating a policy nobody can satisfy.
 
 namespace AgentPlatform.WebApiGateway.Api.Auth;
@@ -35,4 +35,9 @@ public static class PermissionCodes
     public const string ToolsManage = "tools.manage";
     /// <summary>Publish a tool version (Admin, Project Owner, Approver).</summary>
     public const string ToolsPublish = "tools.publish";
+
+    /// <summary>Manage the LLM routing table, the require-project-keys setting and provider keys (migration 0037; Admin and Project Owner, the latter only for their own projects).</summary>
+    public const string LlmSettingsManage = "llm.settings.manage";
+    /// <summary>View LLM usage (migration 0037; Admin tenant-wide, Project Owner for their own projects).</summary>
+    public const string UsageView = "usage.view";
 }
