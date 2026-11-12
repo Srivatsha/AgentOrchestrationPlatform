@@ -31,6 +31,12 @@ export default defineConfig(({ mode }) => {
       environment: 'jsdom',
       setupFiles: ['./src/test/setup.ts'],
       globals: true,
+      // Under a loaded machine (101 jsdom files in parallel, or several runs at once) the Vitest
+      // default 5s test / hook timeout is the dominant cause of "passes alone, fails in a full run".
+      // The limit is generous because a healthy test takes well under a second either way; a real
+      // hang still fails, just later. The matching findBy/waitFor limit is in src/test/setup.ts.
+      testTimeout: 30000,
+      hookTimeout: 30000,
       // Playwright owns ./e2e entirely (its own `test()` from @playwright/test, a different
       // runner) -- Vitest's default glob would otherwise also pick those files up and fail to
       // parse them as its own tests.

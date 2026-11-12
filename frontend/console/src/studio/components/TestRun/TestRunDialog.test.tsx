@@ -5,7 +5,7 @@
  * last input is remembered per workflow, and plain Enter runs with it.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { TestRunDialog, type TestRunDialogProps } from './TestRunDialog';
 import type { PromotionOverview } from '../../api/versionsClient';
 import type { WorkflowGraph } from '../../domain/types';
@@ -76,7 +76,9 @@ describe('TestRunDialog', () => {
     const input = (await screen.findByTestId('test-run-input')) as HTMLTextAreaElement;
     expect(input.value).toBe('{"remembered":true}');
     const run = screen.getByTestId('test-run-confirm');
-    expect(document.activeElement).toBe(run);
+    // Focus moves to Run in a passive effect that runs after the check settles; under CPU load it can
+    // land a tick after the input appears, so wait for it rather than sampling once.
+    await waitFor(() => expect(document.activeElement).toBe(run));
     fireEvent.click(run); // Enter on a focused button is a click
     expect(onRun).toHaveBeenCalledWith('{"remembered":true}');
   });
