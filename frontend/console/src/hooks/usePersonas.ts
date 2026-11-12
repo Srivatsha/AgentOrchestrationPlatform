@@ -8,6 +8,7 @@ import { useClients } from '../clients/ClientProvider';
 import { ApiError } from '../api/errors';
 import type { Persona } from '../api/IPersonaClient';
 
+/** What `usePersonas` returns: the personas, loading and error state, and a refresh trigger. */
 export interface UsePersonasResult {
   personas: Persona[];
   isLoading: boolean;
@@ -15,6 +16,16 @@ export interface UsePersonasResult {
   refresh(): void;
 }
 
+/**
+ * Loads every persona and the permission codes it grants.
+ * @returns The personas, loading flag, error and a `refresh` function.
+ * @remarks
+ * Steps:
+ * 1. Mark loading, clear the error and call `listPersonas`.
+ * 2. Store the result, or an ApiError (a generic one for any other failure).
+ * 3. Ignore a response that arrives after unmount or a refresh.
+ * 4. `refresh` bumps a token that re-runs the effect.
+ */
 export function usePersonas(): UsePersonasResult {
   const { personaClient } = useClients();
   const [personas, setPersonas] = useState<Persona[]>([]);
