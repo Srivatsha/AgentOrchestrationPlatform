@@ -139,7 +139,10 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         var tenancyConnectionString = configuration.GetConnectionString("Tenancy") ?? connectionString;
         services.AddMultiTenancy(tenancyConnectionString);
         services.AddLlmGateway(configuration, connectionString);
-        services.AddSingleton<ILlmProviderClient>(new FakeLlmProviderClient("fake-provider"));
+        // Scripted FAKE_TOOL_CALL: prompt directives are honoured only when LlmGateway:FakeProvider:AllowScriptedToolCalls is true
+        // (tests, and the Worker's appsettings.Development.json); never in base configuration.
+        var allowScriptedToolCalls = configuration.GetValue<bool>("LlmGateway:FakeProvider:AllowScriptedToolCalls");
+        services.AddSingleton<ILlmProviderClient>(new FakeLlmProviderClient("fake-provider", allowScriptedToolCalls: allowScriptedToolCalls));
         services.Configure<LlmRoutingOptions>(configuration.GetSection(LlmRoutingOptions.SectionName));
 
         services.AddAgentHarness();

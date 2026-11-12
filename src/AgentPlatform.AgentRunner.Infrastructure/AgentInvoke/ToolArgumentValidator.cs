@@ -31,8 +31,9 @@ public static class ToolArgumentValidator
     /// 1. Refuse an oversized document.
     /// 2. Parse with a depth limit; refuse anything that is not a JSON object.
     /// 3. Read the schema's properties, required list and additionalProperties flag.
-    /// 4. Refuse a key the schema does not declare (unless additionalProperties is true), a missing required key,
-    ///    and a value whose JSON kind does not match the declared top-level type.
+    /// 4. Refuse a duplicate key (a parser would otherwise keep only one of them), a key the schema does not declare
+    ///    (unless additionalProperties is true), a missing required key, and a value whose JSON kind matches none of
+    ///    the declared top-level types (a single type name, or every name in a type array such as ["string","null"]).
     /// </remarks>
     public static bool TryValidate(string argumentsJson, string inputSchemaJson, out JsonElement arguments, out string error)
     {
@@ -72,8 +73,15 @@ public static class ToolArgumentValidator
             var additionalAllowed = schema.ValueKind == JsonValueKind.Object
                 && schema.TryGetProperty("additionalProperties", out var ap) && ap.ValueKind == JsonValueKind.True;
 
+            var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var argument in root.EnumerateObject())
             {
+                if (!seen.Add(argument.Name))
+                {
+                    error = $"The argument '{Truncate(argument.Name)}' appears more than once.";
+                    return false;
+                }
+
                 if (properties is null || !properties.Value.TryGetProperty(argument.Name, out var declared))
                 {
                     if (!additionalAllowed)
@@ -86,10 +94,10 @@ public static class ToolArgumentValidator
                 }
 
                 if (declared.ValueKind == JsonValueKind.Object
-                    && declared.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
-                    && !KindMatches(type.GetString(), argument.Value))
+                    && declared.TryGetProperty("type", out var type)
+                    && !TypeMatches(type, argument.Value))
                 {
-                    error = $"The argument '{Truncate(argument.Name)}' does not have the declared type '{type.GetString()}'.";
+                    error = $"The argument '{Truncate(argument.Name)}' does not have the declared type.";
                     return false;
                 }
             }
@@ -109,6 +117,31 @@ public static class ToolArgumentValidator
             arguments = root.Clone();
             return true;
         }
+    }
+
+    /// <summary>Whether a value satisfies a schema's <c>type</c> keyword, which is a type name or an array of type names.</summary>
+    /// <param name="type">The <c>type</c> keyword's value.</param>
+    /// <param name="value">The supplied value.</param>
+    /// <returns>True when the value matches the single name, or any name in the array; a keyword of any other shape is not this check's job and matches.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. A string is checked as one type name.
+    /// 2. An array is satisfied when at least one listed (string) name matches; an empty array matches nothing.
+    /// 3. Anything else is ignored (matches).
+    /// </remarks>
+    private static bool TypeMatches(JsonElement type, JsonElement value)
+    {
+        if (type.ValueKind == JsonValueKind.String)
+        {
+            return KindMatches(type.GetString(), value);
+        }
+
+        if (type.ValueKind == JsonValueKind.Array)
+        {
+            return type.EnumerateArray().Any(t => t.ValueKind == JsonValueKind.String && KindMatches(t.GetString(), value));
+        }
+
+        return true;
     }
 
     /// <summary>Whether a JSON value's kind matches a JSON Schema primitive type name.</summary>

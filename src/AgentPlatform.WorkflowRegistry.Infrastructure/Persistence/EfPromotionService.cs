@@ -26,6 +26,9 @@ public sealed class EfPromotionService : IPromotionService
     private readonly WorkflowRegistryDbContext _db;
     private readonly IPromotionPolicyProvider _policyProvider;
     private readonly ITenantContextAccessor _tenantContextAccessor;
+
+    /// <summary>Resolves pinned agent versions for the promotion gate.</summary>
+    private readonly IAgentPinResolver _pinResolver;
     private readonly IDomainEventPublisher _eventPublisher;
     private readonly TimeProvider _timeProvider;
 
@@ -35,13 +38,16 @@ public sealed class EfPromotionService : IPromotionService
     /// <param name="tenantContextAccessor">Resolves the current tenant for the policy check.</param>
     /// <param name="eventPublisher">Publishes <see cref="WorkflowPromotedEvent"/> after a commit.</param>
     /// <param name="timeProvider">Source of the current time, injectable for deterministic tests.</param>
+    /// <param name="pinResolver">Resolves pinned agent versions through the Agent Catalog's read contracts.</param>
     public EfPromotionService(
         WorkflowRegistryDbContext db,
         IPromotionPolicyProvider policyProvider,
         ITenantContextAccessor tenantContextAccessor,
         IDomainEventPublisher eventPublisher,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        IAgentPinResolver pinResolver)
     {
+        _pinResolver = pinResolver;
         _db = db;
         _policyProvider = policyProvider;
         _tenantContextAccessor = tenantContextAccessor;
@@ -88,7 +94,7 @@ public sealed class EfPromotionService : IPromotionService
 
         // Autosave stores incomplete graphs on purpose, so being saved says nothing about being fit
         // to run. Rollback skips this: it must always be able to return to what was running.
-        var readiness = await PromotionReadiness.CheckAsync(_db, GraphDocumentJsonMapper.FromJson(version.GraphDocument), _tenantContextAccessor.Current.Value).ConfigureAwait(false);
+        var readiness = await PromotionReadiness.CheckAsync(_db, GraphDocumentJsonMapper.FromJson(version.GraphDocument), _tenantContextAccessor.Current.Value, _pinResolver).ConfigureAwait(false);
         if (readiness.Issues.Count > 0)
         {
             throw new WorkflowVersionNotPromotableException(readiness.Issues);
@@ -241,7 +247,7 @@ public sealed class EfPromotionService : IPromotionService
             .ConfigureAwait(false);
 
         // Same derivation the panel and the gate use (including the scopes of pinned agent tools), so they cannot disagree.
-        var derived = await PromotionReadiness.CheckAsync(_db, GraphDocumentJsonMapper.FromJson(version.GraphDocument), _tenantContextAccessor.Current.Value).ConfigureAwait(false);
+        var derived = await PromotionReadiness.CheckAsync(_db, GraphDocumentJsonMapper.FromJson(version.GraphDocument), _tenantContextAccessor.Current.Value, _pinResolver).ConfigureAwait(false);
         foreach (var (targetType, scopeName) in derived.CredentialScopes.Select(s => (s.TargetType, s.ScopeName)))
         {
             if (!existing.Any(d => d.TargetType == targetType && d.ScopeName == scopeName))

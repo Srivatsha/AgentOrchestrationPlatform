@@ -28,15 +28,25 @@ public sealed class RegistryPromotionKit : IAsyncDisposable
     private readonly Guid _tenantId;
     private readonly EfWorkflowDefinitionStore _store;
 
+    /// <summary>A tenant accessor fixed to one tenant.</summary>
     private sealed class FixedTenant : ITenantContextAccessor
     {
+        /// <summary>Creates the accessor.</summary>
+        /// <param name="tenantId">The tenant every call acts in.</param>
         public FixedTenant(Guid tenantId) => Current = new TenantId(tenantId);
 
+        /// <summary>The fixed tenant.</summary>
         public TenantId Current { get; }
     }
 
+    /// <summary>A policy provider that always requires maker-checker.</summary>
     private sealed class AlwaysMakerChecker : IPromotionPolicyProvider
     {
+        /// <summary>Always requires maker-checker.</summary>
+        /// <param name="tenantId">The tenant (unused).</param>
+        /// <param name="environmentCode">The environment (unused).</param>
+        /// <param name="cancellationToken">Cancellation token (unused).</param>
+        /// <returns>True.</returns>
         public Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, string environmentCode, CancellationToken cancellationToken = default) => Task.FromResult(true);
     }
 
@@ -104,7 +114,7 @@ public sealed class RegistryPromotionKit : IAsyncDisposable
     /// <returns>The check.</returns>
     public Task<PromotionCheck> GetCheckAsync(Guid workflowId, Guid versionId)
     {
-        var catalog = new EfWorkflowVersionCatalog(_db, _store, new AlwaysMakerChecker(), new FixedTenant(_tenantId));
+        var catalog = new EfWorkflowVersionCatalog(_db, _store, new AlwaysMakerChecker(), new FixedTenant(_tenantId), AgentPinResolver.ForConnectionString(SqlTestSupport.ConnectionString));
         return catalog.GetPromotionCheckAsync(new WorkflowId(workflowId), new WorkflowVersionId(versionId));
     }
 
@@ -116,7 +126,8 @@ public sealed class RegistryPromotionKit : IAsyncDisposable
     {
         var service = new EfPromotionService(
             _db, new AlwaysMakerChecker(), new FixedTenant(_tenantId),
-            new LoggingDomainEventPublisher(NullLogger<LoggingDomainEventPublisher>.Instance), TimeProvider.System);
+            new LoggingDomainEventPublisher(NullLogger<LoggingDomainEventPublisher>.Instance), TimeProvider.System,
+            AgentPinResolver.ForConnectionString(SqlTestSupport.ConnectionString));
         return service.PromoteAsync(new WorkflowVersionId(versionId), EnvironmentName.Dev, new UserId(approverId));
     }
 

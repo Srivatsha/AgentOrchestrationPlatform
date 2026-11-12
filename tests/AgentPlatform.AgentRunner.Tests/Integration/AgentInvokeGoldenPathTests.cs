@@ -43,10 +43,18 @@ public sealed class AgentInvokeGoldenPathTests
     /// <summary>A runner executor that forwards to a replaceable inner executor, to model a host restart (a fresh composition with no in-memory state).</summary>
     private sealed class SwappableExecutor : INodeExecutor
     {
+        /// <summary>The executor currently receiving calls; replaced to model a host restart.</summary>
         public INodeExecutor? Inner { get; set; }
 
+        /// <summary>Handles only agent.invoke nodes.</summary>
+        /// <param name="nodeType">The node type.</param>
+        /// <returns>True for agent.invoke.</returns>
         public bool CanHandle(string nodeType) => nodeType == "agent.invoke";
 
+        /// <summary>Forwards to the current inner executor.</summary>
+        /// <param name="context">The node context.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>The inner executor's result.</returns>
         public Task<NodeResult> ExecuteAsync(NodeContext context, CancellationToken cancellationToken) =>
             Inner!.ExecuteAsync(context, cancellationToken);
     }
@@ -54,12 +62,21 @@ public sealed class AgentInvokeGoldenPathTests
     /// <summary>A node that blocks until released, so a run can be held in flight.</summary>
     private sealed class HoldExecutor : INodeExecutor
     {
+        /// <summary>Completed when the node has started.</summary>
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        /// <summary>Complete this to let the node finish.</summary>
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        /// <summary>Handles only test.hold nodes.</summary>
+        /// <param name="nodeType">The node type.</param>
+        /// <returns>True for test.hold.</returns>
         public bool CanHandle(string nodeType) => nodeType == "test.hold";
 
+        /// <summary>Signals entry, waits for release, then succeeds.</summary>
+        /// <param name="context">The node context.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>A succeeded result.</returns>
         public async Task<NodeResult> ExecuteAsync(NodeContext context, CancellationToken cancellationToken)
         {
             Entered.TrySetResult();
@@ -180,7 +197,10 @@ public sealed class AgentInvokeGoldenPathTests
         var version2 = await PublishNextVersionAsync(world, agentId, "INSTRUCTIONS-V2", new[] { tool2 });
         Assert.NotEqual(version1, version2);
 
-        // "Host restart": a brand-new composition with no in-memory state takes over.
+        // "Host restart" here means a fresh DI composition (new executor, connector registry and session provider
+        // with no in-memory state) swapped in behind the SwappableExecutor inside the SAME in-process DTF host.
+        // It is not a process kill. Process-kill replay coverage (history replayed by a new host process) lives in
+        // the existing WorkflowReplayTests; this test proves the executor itself depends on nothing but the pin.
         var secondRegistry = new RecordingConnectorRegistry();
         var secondSessions = new RecordingSessionProvider();
         await using var second = BuildProvider(configuration, s =>

@@ -161,8 +161,20 @@ public sealed class PinnedToolBinding : IToolBinding
         }
         finally
         {
-            await connector.DisconnectAsync().ConfigureAwait(false);
-            await _sessionProvider.CloseAsync(runtimeSession).ConfigureAwait(false);
+            // Nested so the credential-backed session is closed even when the connector's own disconnect throws;
+            // a failed disconnect is logged (no secrets) and does not replace the tool result.
+            try
+            {
+                await connector.DisconnectAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Node {NodeId}: connector for pinned tool {ToolName} failed to disconnect.", _nodeId, definition.ToolName);
+            }
+            finally
+            {
+                await _sessionProvider.CloseAsync(runtimeSession).ConfigureAwait(false);
+            }
         }
     }
 

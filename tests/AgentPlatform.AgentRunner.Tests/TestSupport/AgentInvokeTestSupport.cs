@@ -57,31 +57,51 @@ public static class AgentInvokeTestSupport
     /// <param name="ToolReader">Tool reader.</param>
     public sealed record Actor(Guid TenantId, Guid UserId, IAgentCatalogWriter Agents, IToolCatalogWriter Tools, IAgentCatalogReader AgentReader, IToolCatalogReader ToolReader);
 
+    /// <summary>A caller accessor fixed to one user.</summary>
     private sealed class FixedCaller : ICallerContextAccessor
     {
+        /// <summary>Creates the accessor.</summary>
+        /// <param name="userId">The user every call acts as.</param>
         public FixedCaller(Guid userId) => CurrentUserId = userId;
 
+        /// <summary>The fixed user.</summary>
         public Guid CurrentUserId { get; }
     }
 
+    /// <summary>A tenant accessor fixed to one tenant.</summary>
     private sealed class FixedTenant : ITenantContextAccessor
     {
+        /// <summary>Creates the accessor.</summary>
+        /// <param name="tenantId">The tenant every call acts in.</param>
         public FixedTenant(Guid tenantId) => Current = new TenantId(tenantId);
 
+        /// <summary>The fixed tenant.</summary>
         public TenantId Current { get; }
     }
 
+    /// <summary>A permission checker that grants a fixed set of permission codes.</summary>
     private sealed class FixedPermissions : IPermissionChecker
     {
         private readonly HashSet<string> _codes;
 
+        /// <summary>Creates the checker.</summary>
+        /// <param name="codes">The granted permission codes.</param>
         public FixedPermissions(IEnumerable<string> codes) => _codes = new HashSet<string>(codes);
 
+        /// <summary>Whether the code is in the granted set (tenant and user are ignored).</summary>
+        /// <param name="tenantId">The tenant (unused).</param>
+        /// <param name="userId">The user (unused).</param>
+        /// <param name="permissionCode">The code to check.</param>
+        /// <returns>True when granted.</returns>
         public Task<bool> HasPermissionAsync(Guid tenantId, Guid userId, string permissionCode) => Task.FromResult(_codes.Contains(permissionCode));
     }
 
+    /// <summary>A project validator that accepts every project id.</summary>
     private sealed class AnyProject : IProjectValidator
     {
+        /// <summary>Always reports the project as existing.</summary>
+        /// <param name="projectId">The project id (unused).</param>
+        /// <returns>True.</returns>
         public Task<bool> ProjectExistsAsync(Guid projectId) => Task.FromResult(true);
     }
 
@@ -203,8 +223,9 @@ public static class AgentInvokeTestSupport
     /// <summary>Builds a configuration that routes the default chain and two model aliases to the scripted fake provider.</summary>
     /// <param name="brokerBaseAddress">The Credential Broker address (unused by recording-double tests).</param>
     /// <param name="allowedHost">The one host the Toolkit's outbound allow-list admits.</param>
+    /// <param name="allowScriptedToolCalls">Whether the fake provider honours FAKE_TOOL_CALL: directives (tests need true).</param>
     /// <returns>The configuration.</returns>
-    public static IConfiguration BuildConfiguration(string brokerBaseAddress, string allowedHost = "api.github.com")
+    public static IConfiguration BuildConfiguration(string brokerBaseAddress, string allowedHost = "api.github.com", bool allowScriptedToolCalls = true)
     {
         var baseConfiguration = AgentRunnerTestHostFactory.BuildConfiguration(
             taskHubName: $"agentinvoke-{Guid.NewGuid():N}",
@@ -215,6 +236,7 @@ public static class AgentInvokeTestSupport
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["AgentToolkit:AllowedHosts:0"] = allowedHost,
+                ["LlmGateway:FakeProvider:AllowScriptedToolCalls"] = allowScriptedToolCalls ? "true" : "false",
                 ["LlmRouting:ModelAliases:reasoning:0:ProviderId"] = "fake-provider",
                 ["LlmRouting:ModelAliases:reasoning:0:ModelId"] = "fake-reasoning-v1",
                 ["LlmRouting:DefaultChainsByComplexityHint:default:0:ModelId"] = "fake-default-v1"
@@ -287,6 +309,9 @@ public static class AgentInvokeTestSupport
     /// <summary>A runtime session handle that is always open; carries no connection payload.</summary>
     private sealed class OpenHandle : IRuntimeSessionHandle
     {
+        /// <summary>Creates an always-open handle for a run and target type.</summary>
+        /// <param name="runId">The run the session belongs to.</param>
+        /// <param name="targetType">The credential target type.</param>
         public OpenHandle(RunId runId, string targetType)
         {
             RunId = runId;
@@ -303,6 +328,10 @@ public static class AgentInvokeTestSupport
 
         public bool IsOpen => true;
 
+        /// <summary>Runs nothing; this handle carries no command channel.</summary>
+        /// <param name="command">The command (unused).</param>
+        /// <param name="ct">Cancellation token (unused).</param>
+        /// <returns>An empty string.</returns>
         public Task<string> ExecuteCommandAsync(string command, CancellationToken ct) => Task.FromResult(string.Empty);
     }
 
@@ -356,8 +385,11 @@ public static class AgentInvokeTestSupport
             return Task.FromResult(ToolInvocationResult.Ok("{\"statusCode\":200,\"body\":\"recorded\"}", false));
         }
 
+        /// <summary>When true, DisconnectAsync throws (proves the session is still closed).</summary>
+        public bool ThrowOnDisconnect { get; set; }
+
         /// <inheritdoc/>
-        public Task DisconnectAsync() => Task.CompletedTask;
+        public Task DisconnectAsync() => ThrowOnDisconnect ? throw new InvalidOperationException("disconnect failed") : Task.CompletedTask;
     }
 
     /// <summary>A connector registry that records every connector type asked for.</summary>

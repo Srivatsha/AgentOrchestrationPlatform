@@ -124,7 +124,12 @@ public sealed class AgentHarnessService : IAgentHarness
     ///       and returns FinalAnswer. Tool calls append one Assistant turn (carrying the
     ///       requested calls) plus one ToolResult turn (carrying every outcome), then the loop
     ///       continues at 3a.
-    /// 4. Persist the final context via IContextStore before returning, whichever outcome was reached.
+    /// 4. Persist the final context via IContextStore before returning, whichever outcome was reached
+    ///    (skipped entirely in agent mode, which never reads the store back).
+    /// Tool-call caps (agent mode): at most HarnessAgentOptions.MaxToolCallsPerResponse (default 8) and
+    /// MaxToolCallsPerRun (default 32) calls are dispatched; the rest are refused as tool_limit_exceeded results.
+    /// A response carrying tool calls when the request offered no tool schemas (and no Agent) is treated as a
+    /// final answer with its assistant text; the calls are never dispatched.
     /// </remarks>
     public async Task<HarnessResult> RunTurnAsync(HarnessRequest request, CancellationToken ct)
     {
@@ -139,6 +144,10 @@ public sealed class AgentHarnessService : IAgentHarness
         var agent = request.Agent;
         var ceiling = agent?.MaxIterations ?? _options.MaxToolCallIterations;
         var toolRecords = agent is null ? null : new List<HarnessToolCallRecord>();
+        var dispatchedThisRun = 0;
+        // Tools are only ever dispatched when the request offered some (an agent run, or harness.turn with
+        // schemas). A provider response carrying tool calls for a request that offered none is never acted on.
+        var toolsOffered = agent is not null || request.ToolSchemas.Count > 0;
 
         while (true)
         {
@@ -149,7 +158,7 @@ public sealed class AgentHarnessService : IAgentHarness
                 _logger.LogWarning(
                     "Agent harness hit the max tool-call iteration ceiling ({Ceiling}) for run {RunId} node {NodeId}.",
                     ceiling, request.RunId, request.NodeId);
-                await _contextStore.SaveAsync(context, ct).ConfigureAwait(false);
+                await SaveUnlessAgentAsync(context, agent is not null, ct).ConfigureAwait(false);
                 return new HarnessResult(HarnessOutcome.MaxIterationsExceeded, null, context, iterations, toolRecords);
             }
 
@@ -170,7 +179,7 @@ public sealed class AgentHarnessService : IAgentHarness
                 _logger.LogWarning(
                     "Agent prompt for run {RunId} node {NodeId} is about {Tokens} tokens, over the agent's limit of {Limit}.",
                     request.RunId, request.NodeId, assembled.FlattenedText.Length / 4, request.Budget.MaxPromptTokens);
-                await _contextStore.SaveAsync(context, ct).ConfigureAwait(false);
+                await SaveUnlessAgentAsync(context, agent is not null, ct).ConfigureAwait(false);
                 return new HarnessResult(HarnessOutcome.ContextLimitExceeded, null, context, iterations, toolRecords);
             }
 
@@ -189,27 +198,30 @@ public sealed class AgentHarnessService : IAgentHarness
             if (agent is not null && response.ErrorMessage is not null)
             {
                 // Agent runs must not mistake a failed call for an empty final answer.
-                await _contextStore.SaveAsync(context, ct).ConfigureAwait(false);
+                await SaveUnlessAgentAsync(context, agent is not null, ct).ConfigureAwait(false);
                 return new HarnessResult(HarnessOutcome.LlmCallFailed, null, context, iterations, toolRecords, response.ErrorMessage);
             }
 
             if (response.BudgetExceeded)
             {
-                await _contextStore.SaveAsync(context, ct).ConfigureAwait(false);
+                await SaveUnlessAgentAsync(context, agent is not null, ct).ConfigureAwait(false);
                 return new HarnessResult(HarnessOutcome.LlmBudgetExceeded, null, context, iterations, toolRecords);
             }
 
             var parsed = _toolCallParser.Parse(response);
 
-            if (parsed.IsFinalAnswer)
+            if (parsed.IsFinalAnswer || !toolsOffered)
             {
+                // When no tools were offered, any tool calls in the response are ignored (never dispatched) and the
+                // response's assistant text is the final answer.
+                var finalText = parsed.IsFinalAnswer ? parsed.FinalAnswerText : (response.AssistantText ?? string.Empty);
                 var finalTurn = AgentTurn.Create(
                     AgentTurnRole.Assistant,
-                    parsed.FinalAnswerText,
+                    finalText,
                     knownTokenCount: response.Usage.CompletionTokens);
                 context = context.WithAppendedTurn(finalTurn);
-                await _contextStore.SaveAsync(context, ct).ConfigureAwait(false);
-                return new HarnessResult(HarnessOutcome.FinalAnswer, parsed.FinalAnswerText, context, iterations, toolRecords);
+                await SaveUnlessAgentAsync(context, agent is not null, ct).ConfigureAwait(false);
+                return new HarnessResult(HarnessOutcome.FinalAnswer, finalText, context, iterations, toolRecords);
             }
 
             var assistantTurn = AgentTurn.Create(
@@ -220,6 +232,7 @@ public sealed class AgentHarnessService : IAgentHarness
             context = context.WithAppendedTurn(assistantTurn);
 
             var outcomes = new List<ToolCallOutcome>(parsed.ToolCalls.Count);
+            var dispatchedThisResponse = 0;
             foreach (var toolCall in parsed.ToolCalls)
             {
                 ct.ThrowIfCancellationRequested();
@@ -231,6 +244,24 @@ public sealed class AgentHarnessService : IAgentHarness
                 if (agent is null)
                 {
                     invocationResult = await _toolInvoker.InvokeAsync(invocationRequest, ct).ConfigureAwait(false);
+                }
+                else if (dispatchedThisResponse >= agent.MaxToolCallsPerResponse || dispatchedThisRun >= agent.MaxToolCallsPerRun)
+                {
+                    // Over a cap: refused before dispatch, so the binding is never reached. Refused calls do not
+                    // count toward either cap.
+                    refused = true;
+                    var perResponse = dispatchedThisResponse >= agent.MaxToolCallsPerResponse;
+                    _logger.LogWarning(
+                        "Refused a tool call over the {Scope} cap for run {RunId} node {NodeId}.",
+                        perResponse ? "response" : "run", request.RunId, request.NodeId);
+                    invocationResult = new ToolInvocationResult(
+                        toolCall.ToolCallId,
+                        false,
+                        ToolRefusals.LimitExceededJson(
+                            toolCall.ToolName,
+                            perResponse ? "response" : "run",
+                            perResponse ? agent.MaxToolCallsPerResponse : agent.MaxToolCallsPerRun),
+                        ToolInvocationErrorKind.Refused);
                 }
                 else if (!agent.ToolBinding.AllowedToolNames.Contains(toolCall.ToolName, StringComparer.Ordinal))
                 {
@@ -248,6 +279,8 @@ public sealed class AgentHarnessService : IAgentHarness
                 }
                 else
                 {
+                    dispatchedThisResponse++;
+                    dispatchedThisRun++;
                     invocationResult = await agent.ToolBinding.InvokeAsync(invocationRequest, ct).ConfigureAwait(false);
                     refused = invocationResult.ErrorKind == ToolInvocationErrorKind.Refused;
                 }
@@ -263,6 +296,28 @@ public sealed class AgentHarnessService : IAgentHarness
 
             // Loop back to step 3a — this component's own internal tool-call loop only.
         }
+    }
+
+    /// <summary>
+    /// Persists the context via IContextStore, except in agent mode where nothing is saved.
+    /// </summary>
+    /// <param name="context">The context to persist.</param>
+    /// <param name="agentMode">True for an agent run (request.Agent set).</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Agent runs always start from a fresh context and never read the store back, so saving would only
+    ///    leave raw tool output in the long-lived store; skip it.
+    /// 2. Otherwise (harness.turn) save exactly as before.
+    /// </remarks>
+    private async Task SaveUnlessAgentAsync(AgentContext context, bool agentMode, CancellationToken ct)
+    {
+        if (agentMode)
+        {
+            return;
+        }
+
+        await _contextStore.SaveAsync(context, ct).ConfigureAwait(false);
     }
 
     /// <summary>

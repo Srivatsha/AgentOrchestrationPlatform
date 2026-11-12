@@ -77,9 +77,17 @@ public sealed class AgentInvokeExecutorTests
         };
     }
 
+    /// <summary>Builds the scripted tool-call prompt line the fake provider honours (enabled in the test configuration).</summary>
+    /// <param name="name">The tool name to call.</param>
+    /// <param name="argumentsJson">The arguments object as JSON text.</param>
+    /// <param name="repeat">Whether to keep calling after tool results.</param>
+    /// <returns>The directive line.</returns>
     private static string Directive(string name, string argumentsJson, bool repeat = false) =>
         "FAKE_TOOL_CALL: " + JsonSerializer.Serialize(new { name, arguments = JsonDocument.Parse(argumentsJson).RootElement, repeat });
 
+    /// <summary>Parses a node result's output payload.</summary>
+    /// <param name="result">The node result.</param>
+    /// <returns>The output document's root element.</returns>
     private static JsonElement OutputOf(NodeResult result) => JsonDocument.Parse(result.OutputPayloadJson!).RootElement;
 
     /// <summary>Condition 2: a tool name that is not on the pinned allow-list is refused, recorded, fed back as data, and never reaches the connector registry or the session provider.</summary>
@@ -333,5 +341,7 @@ public sealed class AgentInvokeExecutorTests
         Assert.Equal(0, (await LedgerForNodeAsync(runId, "someOtherNode")).Rows);
     }
 
+    /// <summary>Builds a tool name unique per call, so tests never collide in the shared database.</summary>
+    /// <returns>A new tool name.</returns>
     private static string UniqueName() => "tool_" + Guid.NewGuid().ToString("N")[..10];
 }

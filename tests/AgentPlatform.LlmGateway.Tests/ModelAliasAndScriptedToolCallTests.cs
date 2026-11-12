@@ -21,6 +21,9 @@ public sealed class ModelAliasAndScriptedToolCallTests
 {
     private static readonly Guid Tenant = Guid.NewGuid();
 
+    /// <summary>Builds the real routing policy over configured default and alias chains, including a tenant-specific alias override.</summary>
+    /// <param name="client">The fake provider the policy routes to.</param>
+    /// <returns>The policy.</returns>
     private static DefaultModelRoutingPolicy BuildPolicy(FakeLlmProviderClient client)
     {
         var options = new LlmRoutingOptions();
@@ -37,6 +40,12 @@ public sealed class ModelAliasAndScriptedToolCallTests
             NullLogger<DefaultModelRoutingPolicy>.Instance);
     }
 
+    /// <summary>Builds a gateway request for a tenant with an optional alias, tools and message text.</summary>
+    /// <param name="tenant">The tenant.</param>
+    /// <param name="alias">The model alias, or null.</param>
+    /// <param name="tools">The offered tool schemas, or null.</param>
+    /// <param name="text">The user message text.</param>
+    /// <returns>The request.</returns>
     private static LlmRequest Request(Guid tenant, string? alias, IReadOnlyList<string>? tools = null, string text = "hi") =>
         new(Guid.NewGuid(), tenant, Guid.NewGuid(), "deep-reasoning", new[] { new LlmMessage("user", text) }, ModelAlias: alias, ToolSchemas: tools);
 
@@ -98,7 +107,7 @@ public sealed class ModelAliasAndScriptedToolCallTests
     public async Task Fake_Directive_ScriptsTheCall_AndRepeatContinuesAfterResults()
     {
         var tools = new[] { "{\"name\":\"lookup\",\"description\":\"d\",\"input_schema\":{\"type\":\"object\"}}" };
-        var client = new FakeLlmProviderClient("fake");
+        var client = new FakeLlmProviderClient("fake", allowScriptedToolCalls: true);
         var script = "FAKE_TOOL_CALL: {\"name\":\"other\",\"arguments\":{\"a\":1},\"repeat\":true}";
 
         var first = await client.CompleteAsync(Request(Tenant, null, tools, script), default);
@@ -106,5 +115,22 @@ public sealed class ModelAliasAndScriptedToolCallTests
 
         Assert.Contains("\"name\":\"other\"", first.ToolCallsJson);
         Assert.Contains("\"name\":\"other\"", again.ToolCallsJson);
+    }
+
+    /// <summary>With scripted tool calls off (the default) a directive in the prompt is plain text: the fake calls the first offered tool with placeholders, and still answers in text once a result is present.</summary>
+    [Fact]
+    public async Task Fake_DirectiveIgnored_WhenScriptedToolCallsOff()
+    {
+        var tools = new[] { "{\"name\":\"lookup\",\"description\":\"d\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"q\":{\"type\":\"string\"}},\"required\":[\"q\"]}}" };
+        var client = new FakeLlmProviderClient("fake");
+        var script = "FAKE_TOOL_CALL: {\"name\":\"other\",\"arguments\":{\"a\":1},\"repeat\":true}";
+
+        var first = await client.CompleteAsync(Request(Tenant, null, tools, script), default);
+        var after = await client.CompleteAsync(Request(Tenant, null, tools, script + "\n[tool-result] x=ok:{}"), default);
+
+        Assert.False(client.AllowScriptedToolCalls);
+        Assert.Contains("\"name\":\"lookup\"", first.ToolCallsJson);
+        Assert.DoesNotContain("other", first.ToolCallsJson);
+        Assert.Null(after.ToolCallsJson);
     }
 }

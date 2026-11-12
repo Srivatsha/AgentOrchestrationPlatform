@@ -52,6 +52,11 @@ public static class TestSupport
         return new WorkflowRegistryDbContext(options, new FixedTenantContextAccessor(new TenantId(tenantId ?? DevTenantId)));
     }
 
+    /// <summary>Builds the agent pin resolver over the real Agent Catalog readers on the test database.</summary>
+    /// <returns>A resolver for the services under test.</returns>
+    public static AgentPlatform.WorkflowRegistry.Application.Interfaces.IAgentPinResolver PinResolver() =>
+        AgentPlatform.WorkflowRegistry.Infrastructure.Persistence.AgentPinResolver.ForConnectionString(ConnectionString);
+
     /// <summary>Minimal <see cref="ITenantContextAccessor"/> double returning a fixed tenant - see
     /// <see cref="BuildContext"/>'s doc comment for why a real HTTP-scoped accessor isn't used here.</summary>
     private sealed class FixedTenantContextAccessor : ITenantContextAccessor

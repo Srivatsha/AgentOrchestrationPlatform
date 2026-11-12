@@ -18,6 +18,11 @@ public sealed class AgentInvokePromotionGateTests
 
     private const string EmptySchema = "{\"type\":\"object\",\"properties\":{}}";
 
+    /// <summary>Promotes through the enforced path and expects the gate to refuse.</summary>
+    /// <param name="registry">The Registry kit.</param>
+    /// <param name="versionId">The workflow version to promote.</param>
+    /// <param name="approver">The checker user.</param>
+    /// <returns>The blocking issue codes, sorted.</returns>
     private static async Task<string[]> PromoteExpectingRefusalAsync(RegistryPromotionKit registry, Guid versionId, Guid approver)
     {
         var ex = await Assert.ThrowsAsync<WorkflowVersionNotPromotableException>(() => registry.PromoteAsync(versionId, approver));

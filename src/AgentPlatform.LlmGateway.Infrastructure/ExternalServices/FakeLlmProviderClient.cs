@@ -40,14 +40,19 @@ public sealed class FakeLlmProviderClient : ILlmProviderClient
     /// </summary>
     public int FaultCountRemaining { get; set; }
 
+    /// <summary>Whether a FAKE_TOOL_CALL: directive in the prompt is honoured (default false; tests and dev composition only).</summary>
+    public bool AllowScriptedToolCalls { get; }
+
     /// <summary>Every request this fake has received, in call order - inspected by tests to prove content (e.g. redaction) at the point of the "outbound call."</summary>
     public IReadOnlyList<LlmRequest> ReceivedRequests => _receivedRequests;
 
     /// <summary>Creates the fake under a given provider id, so multiple instances can model distinct fallback-chain entries.</summary>
     /// <param name="providerId">The provider id this fake reports.</param>
     /// <param name="modelId">The model id this fake reports back on every successful call.</param>
-    public FakeLlmProviderClient(string providerId, string modelId = "fake-model-v1")
+    /// <param name="allowScriptedToolCalls">Honour FAKE_TOOL_CALL: prompt directives; false (default) ignores them and calls the first offered tool with placeholders.</param>
+    public FakeLlmProviderClient(string providerId, string modelId = "fake-model-v1", bool allowScriptedToolCalls = false)
     {
+        AllowScriptedToolCalls = allowScriptedToolCalls;
         ProviderId = providerId;
         ModelId = modelId;
     }
@@ -85,7 +90,7 @@ public sealed class FakeLlmProviderClient : ILlmProviderClient
             // Tools were offered: behave like a scripted tool-calling model. Requests with no tools
             // (every pre-existing caller) never reach this branch and behave exactly as before.
             var promptText = string.Join('\n', request.Messages.Select(m => m.Content));
-            toolCallsJson = ScriptedToolCalls.Build(promptText, request.ToolSchemas);
+            toolCallsJson = ScriptedToolCalls.Build(promptText, request.ToolSchemas, AllowScriptedToolCalls);
             completionText = toolCallsJson is null
                 ? "[fake-final-answer after tool result]"
                 : string.Empty;

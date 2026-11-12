@@ -101,14 +101,6 @@ public static class PromotionGraphValidator
     }
 
     /// <summary>
-    /// Refuses a loop that could run forever. A loop passes if a member has a non-Always edge leaving
-    /// it, holds a for-each (whose item limit bounds it), or declares a positive MaxIterations. The
-    /// same reading as cycleExitRule.ts, whose header records why an escape edge counts even though
-    /// it isn't literally "an edge in the cycle".
-    /// </summary>
-    /// <param name="graph">The graph to check.</param>
-    /// <returns>One issue per loop with no way out.</returns>
-    /// <summary>
     /// Checks every agent.invoke node's pin against what the Agent Catalog says, for the workflow's own tenant.
     /// </summary>
     /// <param name="graph">The graph about to be promoted.</param>
@@ -118,7 +110,7 @@ public static class PromotionGraphValidator
     /// Steps:
     /// 1. AgentVersionId must be a literal GUID (a binding or the word latest is refused: a run never resolves latest).
     /// 2. The version must exist for this tenant, be Published, belong to the named AgentId, and its agent must not be archived.
-    /// 3. Every tool version it pins must be Published (checked again because promotion is the last gate).
+    /// 3. Every tool version it pins must resolve for this tenant (TOOL_VERSION_NOT_FOUND otherwise, compared against the pinned count) and be Published (checked again because promotion is the last gate).
     /// The credential scopes the tools ask for are checked against the allowed list by the caller, using the same derivation the promote path declares.
     /// </remarks>
     private static IEnumerable<PromotionIssue> CheckAgentPins(WorkflowGraphDocument graph, IReadOnlyDictionary<Guid, ResolvedAgentPin>? agentPins)
@@ -159,6 +151,11 @@ public static class PromotionGraphValidator
                 yield return new PromotionIssue("AGENT_ARCHIVED", $"{Name(node)} pins a version of an agent that has been archived.", node.NodeId);
             }
 
+            if (pin.PinnedToolCount is int pinnedCount && pinnedCount > pin.Tools.Count)
+            {
+                yield return new PromotionIssue("TOOL_VERSION_NOT_FOUND", $"{Name(node)} pins an agent version with a tool version that does not exist.", node.NodeId);
+            }
+
             foreach (var tool in pin.Tools.Where(t => !t.IsPublished))
             {
                 yield return new PromotionIssue("TOOL_VERSION_NOT_PUBLISHED", $"{Name(node)} uses tool '{tool.ToolName}', whose pinned version is not published.", node.NodeId);
@@ -166,6 +163,21 @@ public static class PromotionGraphValidator
         }
     }
 
+    /// <summary>
+    /// Refuses a loop that could run forever. A loop passes if a member has a non-Always edge leaving
+    /// it, holds a for-each (whose item limit bounds it), or declares a positive MaxIterations. The
+    /// same reading as cycleExitRule.ts, whose header records why an escape edge counts even though
+    /// it isn't literally "an edge in the cycle".
+    /// </summary>
+    /// <param name="graph">The graph to check.</param>
+    /// <returns>One issue per loop with no way out.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Find every strongly-connected loop (<see cref="FindCycles"/>).
+    /// 2. A loop is fine when an edge that is not Always leaves it (an escape).
+    /// 3. Otherwise it is fine when a member is a for-each or declares a positive MaxIterations.
+    /// 4. Otherwise report CYCLE_NO_EXIT at the loop's first member.
+    /// </remarks>
     private static IEnumerable<PromotionIssue> CheckCycles(WorkflowGraphDocument graph)
     {
         foreach (var cycle in FindCycles(graph))

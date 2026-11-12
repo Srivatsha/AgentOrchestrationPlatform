@@ -18,6 +18,10 @@ public class AgentPinPromotionRulesTests
 {
     private static readonly (string, string)[] Allowed = { ("HttpApi", "invoke") };
 
+    /// <summary>Builds a two-node graph (agent.invoke then terminal) pinning the given agent and version text.</summary>
+    /// <param name="agentId">The pinned agent id.</param>
+    /// <param name="versionText">The AgentVersionId property text.</param>
+    /// <returns>The graph.</returns>
     private static WorkflowGraphDocument Graph(Guid agentId, string versionText) => new(
         "a",
         new[]
@@ -27,6 +31,11 @@ public class AgentPinPromotionRulesTests
         },
         new[] { new GraphEdge("e", "a", "end", EdgeConditionType.Always) });
 
+    /// <summary>Builds resolved pins for one published, unarchived agent version with the given tools.</summary>
+    /// <param name="agentId">The agent id.</param>
+    /// <param name="versionId">The agent version id.</param>
+    /// <param name="tools">The resolved tool pins.</param>
+    /// <returns>The pins, keyed by version id.</returns>
     private static IReadOnlyDictionary<Guid, ResolvedAgentPin> Pins(Guid agentId, Guid versionId, params ResolvedToolPin[] tools) =>
         new Dictionary<Guid, ResolvedAgentPin> { [versionId] = new ResolvedAgentPin(versionId, agentId, true, false, tools) };
 
@@ -41,6 +50,22 @@ public class AgentPinPromotionRulesTests
         var issues = PromotionGraphValidator.Validate(Graph(agent, version.ToString()), Allowed, pins);
 
         Assert.Contains(issues, i => i.Code == "TOOL_VERSION_NOT_PUBLISHED");
+    }
+
+    /// <summary>A pinned tool version that did not resolve (fewer resolved tools than the agent version pins) is blocking with TOOL_VERSION_NOT_FOUND.</summary>
+    [Fact]
+    public void PinnedToolVersionThatDoesNotResolve_IsBlocking()
+    {
+        var agent = Guid.NewGuid();
+        var version = Guid.NewGuid();
+        var pins = new Dictionary<Guid, ResolvedAgentPin>
+        {
+            [version] = new ResolvedAgentPin(version, agent, true, false, new[] { new ResolvedToolPin(Guid.NewGuid(), "t", true, "HttpApi", "invoke") }, PinnedToolCount: 2)
+        };
+
+        var issues = PromotionGraphValidator.Validate(Graph(agent, version.ToString()), Allowed, pins);
+
+        Assert.Contains(issues, i => i.Code == "TOOL_VERSION_NOT_FOUND");
     }
 
     /// <summary>A published pin with an allowed scope has no issues and derives exactly that scope.</summary>

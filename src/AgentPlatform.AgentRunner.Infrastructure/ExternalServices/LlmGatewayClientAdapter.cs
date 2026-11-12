@@ -92,7 +92,7 @@ public sealed class LlmGatewayClientAdapter : ILlmClient
 
         return new HarnessModels.LlmResponse(
             AssistantText: gatewayResponse.IsError ? null : gatewayResponse.CompletionText,
-            RawToolCallPayload: gatewayResponse.IsError ? null : gatewayResponse.ToolCallsJson,
+            RawToolCallPayload: gatewayResponse.IsError || request.ToolSchemas.Count == 0 ? null : gatewayResponse.ToolCallsJson,
             Usage: new HarnessModels.TokenUsage(gatewayResponse.PromptTokens, gatewayResponse.CompletionTokens),
             BudgetExceeded: gatewayResponse.BudgetStatus != BudgetStatus.Ok,
             ErrorMessage: gatewayResponse.IsError ? (gatewayResponse.ErrorMessage ?? "The LLM call failed.") : null);

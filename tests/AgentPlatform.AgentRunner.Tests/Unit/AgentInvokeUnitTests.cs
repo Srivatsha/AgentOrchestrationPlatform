@@ -45,6 +45,24 @@ public sealed class AgentInvokeUnitTests
     public void AdditionalPropertiesTrue_AdmitsUndeclaredKeys() =>
         Assert.True(ToolArgumentValidator.TryValidate("{\"z\":1}", "{\"type\":\"object\",\"additionalProperties\":true}", out _, out _));
 
+    /// <summary>A type array accepts a value matching any listed type, and refuses one matching none.</summary>
+    [Theory]
+    [InlineData("{\"v\":\"a\"}", true)]
+    [InlineData("{\"v\":null}", true)]
+    [InlineData("{\"v\":5}", false)]
+    [InlineData("{\"v\":{}}", false)]
+    public void TypeArray_ChecksEveryListedType(string arguments, bool accepted) =>
+        Assert.Equal(accepted, ToolArgumentValidator.TryValidate(
+            arguments, "{\"type\":\"object\",\"properties\":{\"v\":{\"type\":[\"string\",\"null\"]}}}", out _, out _));
+
+    /// <summary>A duplicate property name in the arguments object is refused, even when both copies would be valid alone.</summary>
+    [Fact]
+    public void DuplicatePropertyNames_AreRefused() =>
+        Assert.False(ToolArgumentValidator.TryValidate("{\"q\":\"a\",\"q\":\"b\"}", Schema, out _, out _));
+
+    /// <summary>Parses JSON into a standalone element.</summary>
+    /// <param name="json">The JSON text.</param>
+    /// <returns>The root element, cloned so it outlives its document.</returns>
     private static JsonElement Args(string json) => JsonDocument.Parse(json).RootElement.Clone();
 
     /// <summary>A bad pinned configuration (no method, relative URL, non-http scheme, unknown mapping) never produces a call.</summary>

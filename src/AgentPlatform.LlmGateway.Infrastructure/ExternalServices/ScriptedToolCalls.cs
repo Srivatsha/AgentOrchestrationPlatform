@@ -5,6 +5,10 @@
 // tool call, never anything random or time-based.
 //
 // Script rules, in order:
+//   0. Directive parsing is OFF unless the fake provider is built with allowScriptedToolCalls (config key
+//      LlmGateway:FakeProvider:AllowScriptedToolCalls, default false). With it off, rule 1 is skipped
+//      entirely, so a FAKE_TOOL_CALL: line in a prompt (for example bound upstream data) is just text and
+//      the fake follows rules 2 and 3.
 //   1. A line in the prompt of the form  FAKE_TOOL_CALL: {"name":"x","arguments":{...},"repeat":true}
 //      scripts the call exactly. The name need not be one of the offered tools (that is how tests
 //      prove a tool outside the allow-list is refused). "repeat":true keeps calling after tool results
@@ -32,17 +36,18 @@ internal static class ScriptedToolCalls
     /// </summary>
     /// <param name="promptText">The whole prompt text sent to the provider (already redacted).</param>
     /// <param name="toolSchemas">The tool schemas offered with the request (at least one).</param>
+    /// <param name="allowDirective">Whether a <c>FAKE_TOOL_CALL:</c> directive in the prompt is honoured; false ignores it and uses the default first-offered-tool behaviour.</param>
     /// <returns>A JSON array <c>[{ id, name, argumentsJson }]</c> for the Harness's normalized parser, or null for "answer in text".</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Look for a scripted directive line; parse it when present (an unparseable directive is ignored).
+    /// 1. Only when allowDirective is true, look for a scripted directive line and parse it (an unparseable directive is ignored); otherwise there is never a script.
     /// 2. If a tool result is already in the prompt, stop unless the directive asked to repeat.
     /// 3. With no directive, pick the first offered tool and synthesize arguments from its required properties.
     /// 4. Emit one call with a deterministic id.
     /// </remarks>
-    public static string? Build(string promptText, IReadOnlyList<string> toolSchemas)
+    public static string? Build(string promptText, IReadOnlyList<string> toolSchemas, bool allowDirective)
     {
-        var script = TryReadDirective(promptText);
+        var script = allowDirective ? TryReadDirective(promptText) : null;
         var hasToolResult = promptText.Contains(ToolResultMarker, StringComparison.Ordinal);
 
         if (hasToolResult && script?.Repeat != true)

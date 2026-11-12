@@ -24,10 +24,12 @@ public sealed record ResolvedToolPin(
 /// <param name="AgentId">The agent that version belongs to.</param>
 /// <param name="IsPublished">Whether the version is Published (a Draft is refused).</param>
 /// <param name="IsArchived">Whether the owning agent has been archived.</param>
-/// <param name="Tools">The tool versions the agent version pins.</param>
+/// <param name="Tools">The tool versions the agent version pins that resolved for this tenant.</param>
+/// <param name="PinnedToolCount">How many tool versions the agent version pins in all, or null when unknown. When it exceeds <paramref name="Tools"/>'s count, a pinned tool version did not resolve (missing or another tenant's).</param>
 public sealed record ResolvedAgentPin(
     Guid AgentVersionId,
     Guid AgentId,
     bool IsPublished,
     bool IsArchived,
-    IReadOnlyList<ResolvedToolPin> Tools);
+    IReadOnlyList<ResolvedToolPin> Tools,
+    int? PinnedToolCount = null);

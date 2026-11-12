@@ -34,4 +34,29 @@ public static class ToolRefusals
             allowedTools = allowedNames.ToArray()
         });
     }
+
+    /// <summary>
+    /// Builds the JSON body for a tool call refused because a per-response or per-run cap was reached.
+    /// </summary>
+    /// <param name="requestedName">The tool the model asked for; echoed back truncated, as text only.</param>
+    /// <param name="scope">Which cap was hit: <c>response</c> or <c>run</c>.</param>
+    /// <param name="limit">The cap's value.</param>
+    /// <returns>A compact JSON object <c>{"error":"tool_limit_exceeded",...}</c>.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Truncate the echoed name like <see cref="NotAllowedJson"/> does.
+    /// 2. Serialize the error code, a fixed message, the scope and the limit.
+    /// </remarks>
+    public static string LimitExceededJson(string requestedName, string scope, int limit)
+    {
+        var echoed = requestedName.Length > MaxEchoedNameLength ? requestedName[..MaxEchoedNameLength] : requestedName;
+        return JsonSerializer.Serialize(new
+        {
+            error = "tool_limit_exceeded",
+            message = "Too many tool calls; this call was not executed.",
+            tool = echoed,
+            scope,
+            limit
+        });
+    }
 }
