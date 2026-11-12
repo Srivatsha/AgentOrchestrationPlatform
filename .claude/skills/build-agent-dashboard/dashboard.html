@@ -1725,7 +1725,7 @@
 <script type="application/json" id="dashboard-data">
 {
   "meta": {
-    "snapshotAt": "2026-11-12T01:50:07.980Z",
+    "snapshotAt": "2026-11-12T06:49:35.445Z",
     "rosterLastUpdated": "2026-11-08T21:22:07.001Z",
     "sources": [
       ".claude/build-status.md",
@@ -1777,6 +1777,22 @@
     }
   ],
   "roster": [
+    {
+      "name": "Architect-MTests",
+      "type": "architect",
+      "chunk": "build-console-module-tests",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-12T01:57:12.402Z"
+    },
+    {
+      "name": "Darkhawk",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-console-module-tests",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-12T02:00:00.000Z"
+    },
     {
       "name": "Architect-Invoke",
       "type": "architect",
@@ -2781,8 +2797,8 @@
       "name": "Nightshade",
       "type": "ui-ux-ax-agent",
       "chunk": "build-project-scoping",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-12T01:46:33.864Z"
     }
   ],
@@ -3941,9 +3957,9 @@
       "blocks": "`build-console-module-tests`",
       "precondition": null,
       "preStart": "Approved",
-      "postCompletion": "Not started",
+      "postCompletion": "Approved",
       "revisionCycles": 0,
-      "notes": "Added 2026-11-05 (gap closure, component spec §23). Bishop G4–G6, using the §23 Project-tab default.<br/>Architect Architect-Scoping, pre-start 2026-11-11: **Approved**. All three dependencies show Post-Completion Approved (`build-spec-reconciliation`, `build-console-module-fixes`, `build-execution-console`). Brief checked against master `ee0f7cb` and spec §1 (amended 2026-11-07) and §23: the store is `projects/ProjectContext.tsx` (React state plus localStorage), `/queues` and `/assets` routes exist in `router.tsx`, and the spec wording (URL-held selection, explicit All projects, no client-side merge) matches the brief. No drift. Scope collision: `build-agent-invoke` (C:wtinvoke) is not yet Post-Approved; it owns Studio's property-editor agent picker and `workflow-studio.md`, this chunk touches Studio only for project-selection wiring. `build-asset-secrets` (approved, unmerged) also edits Assets pages: merge before post-completion review. Isolation: branch `feat/project-scoping`, worktree `C:wtscope`, ports 82xx, mock service worker data. Routed to `ui-ux-ax-agent`, no mandatory reviewer. Specialist assigned: Nightshade. Dispatched.",
+      "notes": "Added 2026-11-05 (gap closure, component spec §23). Bishop G4–G6, using the §23 Project-tab default.<br/>Architect Architect-Scoping, pre-start 2026-11-11: **Approved**. All three dependencies show Post-Completion Approved (`build-spec-reconciliation`, `build-console-module-fixes`, `build-execution-console`). Brief checked against master `ee0f7cb` and spec §1 (amended 2026-11-07) and §23: the store is `projects/ProjectContext.tsx` (React state plus localStorage), `/queues` and `/assets` routes exist in `router.tsx`, and the spec wording (URL-held selection, explicit All projects, no client-side merge) matches the brief. No drift. Scope collision: `build-agent-invoke` (C:wtinvoke) is not yet Post-Approved; it owns Studio's property-editor agent picker and `workflow-studio.md`, this chunk touches Studio only for project-selection wiring. `build-asset-secrets` (approved, unmerged) also edits Assets pages: merge before post-completion review. Isolation: branch `feat/project-scoping`, worktree `C:wtscope`, ports 82xx, mock service worker data. Routed to `ui-ux-ax-agent`, no mandatory reviewer. Specialist assigned: Nightshade. Dispatched.<br/>Post-completion (Architect-Scoping, 2026-11-11): **Approved**. Branch `feat/project-scoping` (C:wtscope): `dabb4f6` (the build) plus a clean merge of master `0dc9d6d` (includes build-asset-secrets) as `d9fe64e`. Verified by the Architect after the merge: full Console suite from `frontend/console` with `npx vitest run --root .`: 101 files, 903 of 903 passed; `npm run build` ok. DoD: the new `projects/projectScope.test.tsx` has tests for re-scoping Queues, Assets and Dashboard server queries, All projects sent as an unscoped query (fakes return different rows per scope, so a client merge would fail), deep-link restore on a fresh mount, no silent first-project selection on Projects, and no localStorage write. Do-not list: `ProjectContext.tsx` and the `console.selectedProjectId` key are gone (remaining localStorage use is the sidebar collapse state only); the scope is one `useProjectScope` hook over `?projectId=`, the Runs pattern; no cross-tenant query. Server check: Gateway Queues and Assets list routes take an optional `Guid? projectId`, so All projects is an explicit unscoped server query and no backend change was needed. Every new file has a header and every function a doc comment with Steps. Help pages updated: getting-started, projects, dashboard, queues, assets. Not verified: no browser or dev-server check (the specialist used faked clients, not the mock service worker); no backend tests run. Limits: sidebar links do not carry `?projectId=`, so a page opened from the menu starts at All projects; Studio's asset picker still narrows the tenant asset list to tenant-level plus the scope's own on the client (predates the chunk, wiring-only fence); `workflow-studio.md` not edited (owned by build-agent-invoke) and may still say the project is remembered in the browser. Status doc blocks are in the report, not edited on the branch.",
       "assignedAgent": null,
       "deliverables": [
         "Selected project held in the URL, replacing the `localStorage` store",
@@ -3969,11 +3985,11 @@
       "dependsOn": "`build-console-module-fixes`, `build-queue-operations`, `build-project-scoping`, `build-console-design-system`, `build-console-permission-gating`",
       "blocks": "approval of `build-console-orchestrator-modules`",
       "precondition": null,
-      "preStart": "Not started",
+      "preStart": "Approved",
       "postCompletion": "Not started",
       "revisionCycles": 0,
-      "notes": "Added 2026-11-05 (gap closure, component spec §23). Bishop G1–G3, G18, G19, then requests re-review of `build-console-orchestrator-modules`.",
-      "assignedAgent": null,
+      "notes": "Added 2026-11-05 (gap closure, component spec §23). Bishop G1–G3, G18, G19, then requests re-review of `build-console-orchestrator-modules`.<br/>Architect Architect-MTests, pre-start 2026-11-11: **Approved**. All five dependencies show Post-Completion Approved (`build-console-module-fixes`, `build-queue-operations`, `build-project-scoping`, `build-console-design-system`, `build-console-permission-gating`); `build-project-scoping` is approved on `feat/project-scoping` (C:wt\\scope, d9fe64e) and unmerged, so this chunk branches from it. Brief checked against the code state: ProjectContext is gone and scope is the `useProjectScope` hook, which matches the brief's Current state. Scope collision: the only in-flight chunk is `build-agent-invoke` (C:wt\\invoke), which owns Studio's property editor and node types; this chunk is fenced away from those and may touch `TestRunDialog.test.tsx`. Isolation: branch `feat/console-module-tests`, worktree `C:wt\\mtests`, DB `AgentPlatformMTests`, ports 83xx. Routed to `ui-ux-ax-agent` (Darkhawk) for Console tests and the flake, then `data-engineer-agent` (Warlock) for the two backend real-implementation tests; mandatory reviewer `qa-test-engineer-agent`.",
+      "assignedAgent": "Darkhawk",
       "deliverables": [
         "Make the full Console suite reliable under load (added 2026-11-07): 7–17 different test files fail in full runs and pass alone. Find the shared cause (timers, unawaited state, jsdom setup, test timeouts), fix it, and prove three consecutive full runs pass",
         "Fakes for the five client interfaces in `test/fakeClients.ts`",

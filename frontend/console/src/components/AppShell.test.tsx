@@ -1,4 +1,4 @@
-/**
+﻿/**
  * File: AppShell.test.tsx
  * Proves the shell chrome: the sidebar user label and header tenant badge show the resolved names
  * (or the raw ids as the fallback), the grouped nav comes from the one definition, gated links follow
@@ -9,11 +9,10 @@ import { PERMISSIONS } from '../auth/permissions';
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { AppShell } from './AppShell';
+import { AppShell, currentProjectScope, scopedNavTarget } from './AppShell';
 import { AuthContextTestHarness } from '../auth/testHarness';
 import type { PermissionState, SessionNames } from '../auth/AuthContext';
 import { TenantProvider } from '../auth/TenantContext';
-import { SelectedProjectProvider } from '../projects/ProjectContext';
 import { ClientProvider } from '../clients/ClientProvider';
 
 const SESSION = {
@@ -29,14 +28,9 @@ const ALL_CODES = [PERMISSIONS.runsView, PERMISSIONS.workflowsView, PERMISSIONS.
 function renderShell(options: { permissions?: readonly string[] | PermissionState; names?: SessionNames } = {}) {
   return render(
     <AuthContextTestHarness session={SESSION} permissions={options.permissions ?? ALL_CODES} names={options.names}>
-      {/* ClientProvider/SelectedProjectProvider are needed only because AppShell's header always
-          renders ProjectDropdown (router.tsx wraps AppShell the identical way) -- its own
-          useProjects()/useSelectedProject() calls would otherwise throw outside their providers.
-          Neither is overridden with a fake: ProjectDropdown renders nothing on "/dashboard"
-          (outside ROUTES_WHERE_RELEVANT) regardless of what its own network call returns. */}
+      {/* ClientProvider is needed because the shell's pages and header call client hooks. */}
       <ClientProvider>
         <TenantProvider>
-          <SelectedProjectProvider>
             <MemoryRouter initialEntries={['/dashboard']}>
               <Routes>
                 <Route path="/" element={<AppShell />}>
@@ -44,7 +38,6 @@ function renderShell(options: { permissions?: readonly string[] | PermissionStat
                 </Route>
               </Routes>
             </MemoryRouter>
-          </SelectedProjectProvider>
         </TenantProvider>
       </ClientProvider>
     </AuthContextTestHarness>,
@@ -96,5 +89,40 @@ describe('AppShell', () => {
     const footer = screen.getByRole('contentinfo');
     expect(footer).toBeInTheDocument();
     expect(screen.getByRole('main')).not.toContainElement(footer);
+  });
+});
+
+describe('AppShell nav and the project scope', () => {
+  it('builds scoped nav targets from the current page', () => {
+    expect(currentProjectScope('/queues', '?projectId=p1')).toBe('p1');
+    expect(currentProjectScope('/projects/p2', '?tab=assets')).toBe('p2');
+    expect(currentProjectScope('/personas', '')).toBeNull();
+    expect(scopedNavTarget('/dashboard', true, 'p1')).toBe('/dashboard?projectId=p1');
+    expect(scopedNavTarget('/projects', true, 'p 1')).toBe('/projects/p%201');
+    expect(scopedNavTarget('/personas', undefined, 'p1')).toBe('/personas');
+    expect(scopedNavTarget('/runs', true, null)).toBe('/runs');
+  });
+
+  it('carries the current project on links to scoped pages only', () => {
+    render(
+      <AuthContextTestHarness session={SESSION} permissions={ALL_CODES}>
+        <ClientProvider>
+          <TenantProvider>
+            <MemoryRouter initialEntries={['/queues?projectId=p1']}>
+              <Routes>
+                <Route path="/" element={<AppShell />}>
+                  <Route path="queues" element={<div>Queues content</div>} />
+                </Route>
+              </Routes>
+            </MemoryRouter>
+          </TenantProvider>
+        </ClientProvider>
+      </AuthContextTestHarness>,
+    );
+    expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('href', '/dashboard?projectId=p1');
+    expect(screen.getByRole('link', { name: 'Runs' })).toHaveAttribute('href', '/runs?projectId=p1');
+    expect(screen.getByRole('link', { name: 'Projects' })).toHaveAttribute('href', '/projects/p1');
+    expect(screen.getByRole('link', { name: 'Personas' })).toHaveAttribute('href', '/personas');
+    expect(screen.getByRole('link', { name: 'Approvals' })).toHaveAttribute('href', '/approvals');
   });
 });

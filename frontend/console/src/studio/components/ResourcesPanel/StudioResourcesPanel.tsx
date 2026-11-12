@@ -99,7 +99,7 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
     return (
       <aside className="flex w-64 flex-shrink-0 flex-col items-center justify-center gap-2 border-r border-line bg-surface-2 p-4 text-center">
         <IconProjects size={24} className="text-ink-muted" />
-        <p className="text-xs text-ink-soft">Select a project from the dropdown above to see its workflows, assets, and queues here.</p>
+        <p className="text-xs text-ink-soft">Choose a project in the dropdown above (currently All projects) to see its workflows, assets, and queues here.</p>
       </aside>
     );
   }

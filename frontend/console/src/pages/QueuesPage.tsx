@@ -4,6 +4,7 @@
  * the real build-queues-service (Tier 4) endpoints, including the real claim-race fix proven in
  * `EfQueueConsumer.cs`.
  *
+ * Updated 2026-11-11 (build-project-scoping): the standalone route has a project selector backed by the URL (`?projectId=`), with an explicit "All projects".
  * Added 2026-10-30 (flat project scoping): takes an optional `projectId` prop, same precedent as
  * AssetsPage.tsx - the standalone `/queues` route renders this unfiltered; a Project's own Queues
  * tab renders it scoped to that project, for both listing and new-queue creation.
@@ -17,6 +18,8 @@
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/queues`).
  */
 import { useState } from 'react';
+import { useProjectScope } from '../projects/useProjectScope';
+import { ProjectDropdown } from '../components/ProjectDropdown';
 import { useQueues } from '../hooks/useQueues';
 import { useClients } from '../clients/ClientProvider';
 import { Button, EmptyState, PageHeader, ReadOnlyNote, Toolbar } from '../components/ui';
@@ -28,14 +31,16 @@ import { useCanDo, useIsReadOnly } from '../auth/permissionMatrix';
 
 /**
  * The Queues module page.
- * @param projectId Optional project scope; null lists every queue and creates unscoped queues.
+ * @param projectId Optional fixed project scope (a Project's Queues tab); null on the standalone route, where the URL's `projectId` applies.
  * @remarks
  * Steps:
- * 1. Load the queue list (scoped when `projectId` is set) with its counts.
+ * 1. Resolve the scope: the fixed prop, else the URL's `projectId`, else All projects (null). Standalone shows a project selector. Load the queue list from the server for that scope (All projects is an unscoped query, never merged here) with its counts.
  * 2. Render one expandable row per queue; the open row shows its items panel, which refreshes the counts on change.
  * 3. Offer "New queue" (a dialog that creates through `handleCreate`) only when `queue.create` is allowed; when it is known not to be, show a read-only note instead.
  */
-export function QueuesPage({ projectId = null }: { projectId?: string | null } = {}) {
+export function QueuesPage({ projectId: fixedProjectId = null }: { projectId?: string | null } = {}) {
+  const urlScope = useProjectScope();
+  const projectId = fixedProjectId ?? urlScope.projectId;
   const { queues, isLoading, error, refresh } = useQueues(projectId);
   const { queueClient } = useClients();
   const canCreate = useCanDo('queue.create');
@@ -81,14 +86,17 @@ export function QueuesPage({ projectId = null }: { projectId?: string | null } =
         subtitle="Transactional work-item queues for high-volume automation."
         className="mb-0"
         actions={
-          canCreate ? (
-            <Toolbar label="Queue actions">
-              <Button variant="primary" onClick={() => setShowCreate(true)}>
-                <IconPlus size={16} />
-                New queue
-              </Button>
-            </Toolbar>
-          ) : undefined
+          <>
+            {!fixedProjectId && <ProjectDropdown />}
+            {canCreate && (
+              <Toolbar label="Queue actions">
+                <Button variant="primary" onClick={() => setShowCreate(true)}>
+                  <IconPlus size={16} />
+                  New queue
+                </Button>
+              </Toolbar>
+            )}
+          </>
         }
       />
 

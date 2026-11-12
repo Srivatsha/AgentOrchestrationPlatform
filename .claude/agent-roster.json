@@ -238,8 +238,8 @@
     {
       "id": "build-console-module-tests",
       "tier": "8",
-      "status": "Not started",
-      "assignedAgent": null
+      "status": "In Progress",
+      "assignedAgent": "Darkhawk"
     },
     {
       "id": "build-studio-run-polish",
@@ -316,8 +316,8 @@
     {
       "id": "build-agent-invoke",
       "tier": "10",
-      "status": "Not started",
-      "assignedAgent": null
+      "status": "In Progress",
+      "assignedAgent": "Clea"
     },
     {
       "id": "build-library-console",
@@ -375,6 +375,62 @@
     }
   ],
   "agents": [
+    {
+      "name": "Architect-MTests",
+      "type": "architect",
+      "chunk": "build-console-module-tests",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-12T01:57:12.402Z"
+    },
+    {
+      "name": "Darkhawk",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-console-module-tests",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-12T02:00:00.000Z"
+    },
+    {
+      "name": "Architect-Invoke",
+      "type": "architect",
+      "chunk": "build-agent-invoke",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-11T17:54:01.564Z"
+    },
+    {
+      "name": "Sage",
+      "type": "security-agent",
+      "chunk": "build-agent-invoke",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-12T01:30:00.000Z"
+    },
+    {
+      "name": "Jocasta",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-agent-invoke",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-12T01:30:00.000Z"
+    },
+    {
+      "name": "Tempest",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-agent-invoke",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-11T18:05:00.000Z"
+    },
+    {
+      "name": "Clea",
+      "type": "middleware-api-agent",
+      "chunk": "build-agent-invoke",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-11T18:05:00.000Z"
+    },
     {
       "name": "Ghost Rider",
       "type": "security-agent",
@@ -1352,6 +1408,51 @@
       "status": "Completed",
       "startedAt": "2026-11-11T09:10:00.000Z",
       "completedAt": "2026-11-11T11:30:00.000Z"
+    },
+    {
+      "name": "Keystone",
+      "type": "architect",
+      "chunk": "build-asset-secrets",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-11T16:36:55.000Z",
+      "completedAt": "2026-11-11T21:10:00.000Z"
+    },
+    {
+      "name": "Maria Hill",
+      "type": "middleware-api-agent",
+      "chunk": "build-asset-secrets",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-11T16:45:00.000Z",
+      "completedAt": "2026-11-11T17:40:00.000Z"
+    },
+    {
+      "name": "Jimmy Woo",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-asset-secrets",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-11T17:45:00.000Z",
+      "completedAt": "2026-11-11T18:10:00.000Z"
+    },
+    {
+      "name": "Sentinel-Secrets",
+      "type": "security-agent",
+      "chunk": "build-asset-secrets",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-11T17:45:00.000Z",
+      "completedAt": "2026-11-11T21:00:00.000Z"
+    },
+    {
+      "name": "Nightshade",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-project-scoping",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-12T01:46:33.864Z",
+      "completedAt": "2026-11-12T01:56:02.327Z"
     }
   ]
 }

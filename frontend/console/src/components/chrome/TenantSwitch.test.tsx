@@ -14,7 +14,7 @@ import { mockServer } from '../../api/mocks/server';
 import { AuthContextTestHarness } from '../../auth/testHarness';
 import { TenantProvider } from '../../auth/TenantContext';
 import { ClientProvider } from '../../clients/ClientProvider';
-import { SelectedProjectProvider, useSelectedProject } from '../../projects/ProjectContext';
+import { useProjectScope } from '../../projects/useProjectScope';
 import { AppHeader } from './AppHeader';
 
 const DEV = { tenantId: 'aaaa0000-0000-0000-0000-000000000001', tenantName: 'Dev Tenant', personas: ['Admin'], isCurrent: true };
@@ -24,7 +24,7 @@ const SESSION = { userId: 'u-1', tenantId: DEV.tenantId, expiresAtUtc: new Date(
 /** Shows the current path and the selected project, so a test can assert both. */
 function Probe() {
   const { pathname } = useLocation();
-  const { selectedProjectId, setSelectedProjectId } = useSelectedProject();
+  const { projectId: selectedProjectId, setProjectId: setSelectedProjectId } = useProjectScope();
   return (
     <div>
       <output data-testid="path">{pathname}</output>
@@ -49,7 +49,6 @@ function renderHeader(memberships: unknown[], switchTenant: (id: string) => Prom
     <AuthContextTestHarness session={SESSION} names={{ tenantName: 'Dev Tenant', userDisplayName: 'Alice Admin' }} switchTenant={switchTenant}>
       <ClientProvider>
         <TenantProvider>
-          <SelectedProjectProvider>
             <MemoryRouter initialEntries={['/runs']}>
               <Routes>
                 <Route
@@ -63,7 +62,6 @@ function renderHeader(memberships: unknown[], switchTenant: (id: string) => Prom
                 />
               </Routes>
             </MemoryRouter>
-          </SelectedProjectProvider>
         </TenantProvider>
       </ClientProvider>
     </AuthContextTestHarness>,

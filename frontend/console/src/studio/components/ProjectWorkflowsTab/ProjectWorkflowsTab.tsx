@@ -67,7 +67,7 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
       setName('');
       setDescription('');
       refresh();
-      navigate(`/workflow-studio?workflowId=${encodeURIComponent(workflowId)}`);
+      navigate(`/workflow-studio?workflowId=${encodeURIComponent(workflowId)}&projectId=${encodeURIComponent(projectId)}`);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         setFormError(`A workflow named "${name}" already exists.`);

@@ -25,7 +25,6 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { RouteGuard } from './auth/RouteGuard';
 import { PERMISSIONS } from './auth/permissions';
 import { TenantProvider } from './auth/TenantContext';
-import { SelectedProjectProvider } from './projects/ProjectContext';
 
 // The style guide is dev-only: the route is added only when `import.meta.env.DEV`, and the page is
 // lazy-imported inside that branch so a production build neither routes to it nor bundles it.
@@ -54,9 +53,7 @@ export const router = createBrowserRouter([
     path: '/',
     element: (
       <TenantProvider>
-        <SelectedProjectProvider>
-          <AppShell />
-        </SelectedProjectProvider>
+        <AppShell />
       </TenantProvider>
     ),
     children: [

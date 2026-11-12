@@ -9,7 +9,8 @@
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/dashboard`).
  */
 import { useState } from 'react';
-import { useSelectedProject } from '../projects/ProjectContext';
+import { useProjectScope } from '../projects/useProjectScope';
+import { ProjectDropdown } from '../components/ProjectDropdown';
 import { useDashboardSummary } from '../hooks/useDashboardSummary';
 import { Button, PageHeader, Toolbar, ToolbarGroup } from '../components/ui';
 import { StatTile } from '../components/StatTile';
@@ -32,10 +33,10 @@ export function formatProcessingTime(seconds: number | null): string {
   return `${Math.floor(total / 3600)}h ${Math.floor((total % 3600) / 60)}m`;
 }
 
-/** The landing page. Steps: read the selected project, load the summary scoped to it (runs only),
+/** The landing page. Steps: read the project scope from the URL (absent = All projects), offer the project selector, load the summary scoped to it (runs only),
  * and label the non-run cards "All projects" while a project is selected. */
 export function DashboardPage() {
-  const { selectedProjectId } = useSelectedProject();
+  const { projectId: selectedProjectId } = useProjectScope();
   const allProjects = selectedProjectId ? 'All projects' : undefined;
   const thisProject = selectedProjectId ? 'Selected project' : undefined;
   const [windowDays, setWindowDays] = useState(7);
@@ -62,6 +63,9 @@ export function DashboardPage() {
                   {opt.label}
                 </Button>
               ))}
+            </ToolbarGroup>
+            <ToolbarGroup label="Project">
+              <ProjectDropdown />
             </ToolbarGroup>
             <ToolbarGroup>
               <Button onClick={refresh}>Refresh</Button>

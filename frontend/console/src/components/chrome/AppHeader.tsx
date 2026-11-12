@@ -17,7 +17,6 @@ import { useAuth } from '../../auth/AuthContext';
 import { useTenantId } from '../../auth/TenantContext';
 import { getTenantMemberships } from '../../api/sessionClient';
 import type { TenantMembership } from '../../api/types';
-import { useSelectedProject } from '../../projects/ProjectContext';
 import { BrandLockup } from './BrandLockup';
 import { readAppInfo, type AppInfo } from './appInfo';
 import { TenantMenu } from './TenantMenu';
@@ -96,7 +95,6 @@ export function AppHeader() {
   const { session, permissions, names, signOut, switchTenant } = useAuth();
   const tenantId = useTenantId();
   const navigate = useNavigate();
-  const { setSelectedProjectId } = useSelectedProject();
   const [memberships, setMemberships] = useState<TenantMembership[]>([]);
   const [switching, setSwitching] = useState(false);
   const [switchError, setSwitchError] = useState<string | null>(null);
@@ -127,8 +125,7 @@ export function AppHeader() {
    * @remarks
    * Steps:
    * 1. Call `switchTenant` (the seam); on refusal show a short message and keep the current tenant.
-   * 2. Clear the selected project (state and its stored copy), which belongs to the old tenant.
-   * 3. Navigate to the Dashboard; the shell re-keys its page outlet on the tenant id, so every page
+   * 2. Navigate to the bare Dashboard URL, which drops the old tenant's project scope (it lives in the URL); the shell re-keys its page outlet on the tenant id, so every page
    *    remounts and refetches under the new token (an in-app reset, not a browser reload, so the
    *    in-memory session survives).
    */
@@ -138,7 +135,6 @@ export function AppHeader() {
       setSwitching(true);
       try {
         await switchTenant(targetTenantId);
-        setSelectedProjectId(null);
         navigate('/dashboard');
       } catch {
         setSwitchError('Could not switch tenant.');
@@ -146,7 +142,7 @@ export function AppHeader() {
         setSwitching(false);
       }
     },
-    [switchTenant, setSelectedProjectId, navigate],
+    [switchTenant, navigate],
   );
 
   return (

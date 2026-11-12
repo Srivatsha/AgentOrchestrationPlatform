@@ -9,6 +9,13 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-12: Project scoping
+`361234f` merges `feat/project-scoping`. Chunk `build-project-scoping`: Architect approved first time, built by Nightshade.
+- The project scope lives in the URL (`?projectId=`, the Runs pattern); `ProjectContext` and `console.selectedProjectId` are removed. "All projects" is explicit and goes to the server as an unscoped query. `ProjectsPage` no longer auto-selects; the selector is also on Dashboard, Queues and Assets.
+- Owner follow-up, `0b9aec3`: nav links carry the current project to scoped pages (Projects opens `/projects/:projectId`).
+- Console 905/905, build passes. Help pages updated: getting-started, projects, dashboard, queues, assets.
+- Pending: fix `workflow-studio.md` wording after `build-agent-invoke` merges (owner: yes).
+
 ## 2026-11-11: Asset secrets and step payload hardening
 `c448d26` merges `feat/asset-secrets`. Chunk `build-asset-secrets`: Architect Keystone (Opus), 2 revision cycles, built by Maria Hill (backend) and Jimmy Woo (Console), security review by Sentinel-Secrets (approved on its third review; every blocking fix re-reviewed).
 - Text assets can be marked secret (migration 0036): write-only, 8-character minimum, withheld in every Assets read.

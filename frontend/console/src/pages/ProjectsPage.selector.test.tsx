@@ -12,7 +12,6 @@ import { ProjectDropdown } from '../components/ProjectDropdown';
 import { AppHeader } from '../components/chrome/AppHeader';
 import { StudioToolbar } from '../studio/components/Toolbar/StudioToolbar';
 import { ClientProvider } from '../clients/ClientProvider';
-import { SelectedProjectProvider } from '../projects/ProjectContext';
 import { AuthContextTestHarness } from '../auth/testHarness';
 import type { IProjectClient } from '../api/IProjectClient';
 import type { IDashboardClient } from '../api/IDashboardClient';
@@ -31,11 +30,9 @@ function renderWithProviders(children: ReactNode) {
   const dashboardClient = { getProjectMetrics: vi.fn(() => new Promise(() => undefined)) } as unknown as IDashboardClient;
   return render(
     <AuthContextTestHarness session={SESSION} names={{ tenantName: 'Dev', userDisplayName: 'Jane' }}>
-      <SelectedProjectProvider>
         <ClientProvider clients={{ projectClient, dashboardClient }}>
           <MemoryRouter initialEntries={['/projects/p-1']}>{children}</MemoryRouter>
         </ClientProvider>
-      </SelectedProjectProvider>
     </AuthContextTestHarness>,
   );
 }
