@@ -9,6 +9,14 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-12: Agent invoke
+`d455d78` merges `feat/agent-invoke`. Chunk `build-agent-invoke`: Architect-Invoke (Opus), 1 revision cycle (10 items), built by Clea (backend) and Tempest (Studio), security review by Sage and QA review by Jocasta, both re-reviewed the revision.
+- Workflows run a pinned, Published agent version with real tool calling through the Harness; the allow-list is enforced twice, and connector, operation and credential scope come only from the pinned ToolVersion. Model alias, iteration and context limits, tool-call caps, step usage and redacted tool-call records in the step drawer.
+- The promotion gate covers agent pins and tool credential scopes through `IAgentPinResolver`. Studio has an Agent step with a Published-only picker.
+- Tests: 16 backend suites (about 1,950 tests) and Console 927/927 pass. No migration, no orchestration change.
+- Follow-ups: tool calling for the real providers; separate message roles; configurable caps; a SQL-level test for an unresolvable pinned tool; whether agent pins may cross projects. The golden-path test calls api.github.com, so it fails offline.
+- Studio help: the Project toolbar group is described (project scoping follow-up).
+
 ## 2026-11-12: Project scoping
 `361234f` merges `feat/project-scoping`. Chunk `build-project-scoping`: Architect approved first time, built by Nightshade.
 - The project scope lives in the URL (`?projectId=`, the Runs pattern); `ProjectContext` and `console.selectedProjectId` are removed. "All projects" is explicit and goes to the server as an unscoped query. `ProjectsPage` no longer auto-selects; the selector is also on Dashboard, Queues and Assets.

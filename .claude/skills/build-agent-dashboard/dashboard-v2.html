@@ -138,7 +138,7 @@
 
 <script type="application/json" id="dashboard-data">{
   "meta": {
-    "snapshotAt": "2026-11-12T06:49:35.445Z",
+    "snapshotAt": "2026-11-12T07:21:57.206Z",
     "rosterLastUpdated": "2026-11-08T21:22:07.001Z",
     "sources": [
       ".claude/build-status.md",
@@ -210,40 +210,40 @@
       "name": "Architect-Invoke",
       "type": "architect",
       "chunk": "build-agent-invoke",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-11T17:54:01.564Z"
     },
     {
       "name": "Sage",
       "type": "security-agent",
       "chunk": "build-agent-invoke",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-12T01:30:00.000Z"
     },
     {
       "name": "Jocasta",
       "type": "qa-test-engineer-agent",
       "chunk": "build-agent-invoke",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-12T01:30:00.000Z"
     },
     {
       "name": "Tempest",
       "type": "ui-ux-ax-agent",
       "chunk": "build-agent-invoke",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-11T18:05:00.000Z"
     },
     {
       "name": "Clea",
       "type": "middleware-api-agent",
       "chunk": "build-agent-invoke",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-11T18:05:00.000Z"
     },
     {
@@ -3020,9 +3020,9 @@
       "blocks": "`build-library-console`",
       "precondition": null,
       "preStart": "Approved",
-      "postCompletion": "Needs Revision",
+      "postCompletion": "Approved",
       "revisionCycles": 1,
-      "notes": "Added 2026-11-05 (gap closure, component spec §23). `agent.invoke`, tools at run time, allow-list, limits, split out of `build-agent-catalog`.<br/>Architect Architect-Invoke, pre-start 2026-11-11: **Approved with conditions**. All seven dependencies show Post-Completion Approved (`build-agent-catalog`, `build-agent-harness`, `build-llm-gateway`, `build-agent-toolkit`, `build-credential-broker`, `build-agent-runner-executor`, `build-agent-catalog-hardening`). Brief's Current state checked against master `7d4e0e1`: `HarnessRequest` has no model field, `HarnessActionNodeExecutor` sends `Array.Empty<string>()`, executors registered at DI lines 170-177 and resolved by `DefaultNodeExecutorRegistry`, `PromotionReadiness` reads `registry.AllowedCredentialScopes`; all as stated. Brief matches spec §21 and §§7-11 (not stale). Gaps the brief leaves implicit, made conditions: (1) the shipped `ToolkitInvokerAdapter` uses the model's `ToolName` as the connector type with a hard-coded `invoke` scope; agent.invoke must never use it: tool name maps only to a pinned, Published `ToolVersion`, and connector type, operation config (method, URL), credential target and scope come only from that version; model arguments fill only the input-schema slots; (2) the allow-list is enforced before dispatch, a refused call is recorded as a refused tool outcome and never reaches `IConnectorRegistry` or `ISessionProvider`; (3) a Draft or other-tenant pin is refused at run time (spec §21 Drafts and invoke); (4) tool calling needs the Gateway path end to end (`FakeLlmProviderClient` returns `RawToolCallPayload: null` today, `LlmGatewayClientAdapter` must carry schemas and tool calls), keep `NodeId` flowing for `CostLedger.NodeKey`; (5) the promotion gate also derives tool credential scopes from pinned agent versions into `registry.CredentialScopeDeclarations`, or the Broker refuses at run time; (6) no orchestration change expected (executors run as activities); any orchestration edit must be versioned; `harness.turn` behaviour and replay tests unchanged; (7) tool arguments and results that reach DTF history carry no credential material. Scope collision: `build-asset-secrets` (Needs Revision, C:\\wt\\secret) owns `BindingResolver`, `ResolveAssetsActivity` and edits the Runner DI file; this chunk keeps Runner edits to new files, one registration block and an additive `NodeBindings` entry, and merges master before finishing. Isolation: branch `feat/agent-invoke`, worktree `C:\\wt\\invoke`, DB `AgentPlatformInvoke`, ports 81xx. Routed to `middleware-api-agent` (backend) and `ui-ux-ax-agent` (Studio node). Specialists assigned: Clea (backend), Tempest (Studio). Mandatory reviewers: security-agent (Sage), qa-test-engineer-agent (Jocasta). Dispatched.<br/>Post-completion review #1 (Architect-Invoke, 2026-11-12): **Needs Revision** (cycle 1). Branch `feat/agent-invoke`: `9d683d6` (Studio, Tempest), `d80969e`, `71b0f85` (backend, Clea). Sage (security) and Jocasta (QA) both signed off with non-blocking findings; the Architect promotes these to required: (1) `LlmGatewayClientAdapter` now forwards `ToolCallsJson` for every request, reviving the dead `harness.turn` path into `ToolkitInvokerAdapter` (model tool name as connector, hard-coded `invoke` scope): forward tool calls only when tools were offered, and refuse tool calls in the Harness when `request.Agent` is null; (2) per-response and per-run tool-call cap, excess refused and recorded; (3) `FAKE_TOOL_CALL:` directive parsing behind an option off by default; (4) skip `IContextStore.SaveAsync` in agent mode; (5) promotion gate raises `TOOL_VERSION_NOT_FOUND` when a pinned tool does not resolve; (6) `ToolArgumentValidator` checks array-valued `type` and refuses duplicate keys; (7) nested try/finally so `CloseAsync` runs if `DisconnectAsync` throws; (8) direct `PinnedToolBinding` refusal test; comment on the replay test's in-process restart limit; (9) spec §21 DIP: `PromotionReadiness` reads `agents.*` by raw SQL; resolve pins through `IAgentCatalogReader`/`IToolCatalogReader` behind a Registry Application port; (10) doc comments missing on touched-file methods (`PromotionGraphValidator.CheckCycles`, test helpers). Verified clean by the Architect: no `Console.Write`/`AddConsole`, every changed file has a header, no orchestration file touched, no migration, project graph intact (Application and Domain changes import no Infrastructure). Tempest's Studio half has no revision items.",
+      "notes": "Added 2026-11-05 (gap closure, component spec §23). `agent.invoke`, tools at run time, allow-list, limits, split out of `build-agent-catalog`.<br/>Architect Architect-Invoke, pre-start 2026-11-11: **Approved with conditions**. All seven dependencies show Post-Completion Approved (`build-agent-catalog`, `build-agent-harness`, `build-llm-gateway`, `build-agent-toolkit`, `build-credential-broker`, `build-agent-runner-executor`, `build-agent-catalog-hardening`). Brief's Current state checked against master `7d4e0e1`: `HarnessRequest` has no model field, `HarnessActionNodeExecutor` sends `Array.Empty<string>()`, executors registered at DI lines 170-177 and resolved by `DefaultNodeExecutorRegistry`, `PromotionReadiness` reads `registry.AllowedCredentialScopes`; all as stated. Brief matches spec §21 and §§7-11 (not stale). Gaps the brief leaves implicit, made conditions: (1) the shipped `ToolkitInvokerAdapter` uses the model's `ToolName` as the connector type with a hard-coded `invoke` scope; agent.invoke must never use it: tool name maps only to a pinned, Published `ToolVersion`, and connector type, operation config (method, URL), credential target and scope come only from that version; model arguments fill only the input-schema slots; (2) the allow-list is enforced before dispatch, a refused call is recorded as a refused tool outcome and never reaches `IConnectorRegistry` or `ISessionProvider`; (3) a Draft or other-tenant pin is refused at run time (spec §21 Drafts and invoke); (4) tool calling needs the Gateway path end to end (`FakeLlmProviderClient` returns `RawToolCallPayload: null` today, `LlmGatewayClientAdapter` must carry schemas and tool calls), keep `NodeId` flowing for `CostLedger.NodeKey`; (5) the promotion gate also derives tool credential scopes from pinned agent versions into `registry.CredentialScopeDeclarations`, or the Broker refuses at run time; (6) no orchestration change expected (executors run as activities); any orchestration edit must be versioned; `harness.turn` behaviour and replay tests unchanged; (7) tool arguments and results that reach DTF history carry no credential material. Scope collision: `build-asset-secrets` (Needs Revision, C:\\wt\\secret) owns `BindingResolver`, `ResolveAssetsActivity` and edits the Runner DI file; this chunk keeps Runner edits to new files, one registration block and an additive `NodeBindings` entry, and merges master before finishing. Isolation: branch `feat/agent-invoke`, worktree `C:\\wt\\invoke`, DB `AgentPlatformInvoke`, ports 81xx. Routed to `middleware-api-agent` (backend) and `ui-ux-ax-agent` (Studio node). Specialists assigned: Clea (backend), Tempest (Studio). Mandatory reviewers: security-agent (Sage), qa-test-engineer-agent (Jocasta). Dispatched.<br/>Post-completion review #1 (Architect-Invoke, 2026-11-12): **Needs Revision** (cycle 1). Branch `feat/agent-invoke`: `9d683d6` (Studio, Tempest), `d80969e`, `71b0f85` (backend, Clea). Sage (security) and Jocasta (QA) both signed off with non-blocking findings; the Architect promotes these to required: (1) `LlmGatewayClientAdapter` now forwards `ToolCallsJson` for every request, reviving the dead `harness.turn` path into `ToolkitInvokerAdapter` (model tool name as connector, hard-coded `invoke` scope): forward tool calls only when tools were offered, and refuse tool calls in the Harness when `request.Agent` is null; (2) per-response and per-run tool-call cap, excess refused and recorded; (3) `FAKE_TOOL_CALL:` directive parsing behind an option off by default; (4) skip `IContextStore.SaveAsync` in agent mode; (5) promotion gate raises `TOOL_VERSION_NOT_FOUND` when a pinned tool does not resolve; (6) `ToolArgumentValidator` checks array-valued `type` and refuses duplicate keys; (7) nested try/finally so `CloseAsync` runs if `DisconnectAsync` throws; (8) direct `PinnedToolBinding` refusal test; comment on the replay test's in-process restart limit; (9) spec §21 DIP: `PromotionReadiness` reads `agents.*` by raw SQL; resolve pins through `IAgentCatalogReader`/`IToolCatalogReader` behind a Registry Application port; (10) doc comments missing on touched-file methods (`PromotionGraphValidator.CheckCycles`, test helpers). Verified clean by the Architect: no `Console.Write`/`AddConsole`, every changed file has a header, no orchestration file touched, no migration, project graph intact (Application and Domain changes import no Infrastructure). Tempest's Studio half has no revision items.<br/>Post-completion review #2 (Architect-Invoke, 2026-11-12): **Approved**. Revision `451ccf4` fixed all ten items; master merged twice (`05752f0` asset secrets, clean, no conflict in the Runner DI file, `BindingResolver` or `ResolveAssetsActivity`; `1404fc8` project scoping, Console only). Branch head `1404fc8`. Re-reviews: Sage (security) signed off on `451ccf4` (non-blocking: misleading TryAdd comment in `WorkflowRegistryServiceCollectionExtensions`, `CancellationToken.None` in `PromotionReadiness`); Jocasta (QA) signed off (non-blocking: no SQL-level test of an unresolvable pinned tool). Verified by the Architect on the merged branch with `AGENTPLATFORM_TEST_DATABASE=AgentPlatformInvoke`, sequentially: solution build 0 errors; Agent Runner 322, Harness 38, LLM Gateway 65, Toolkit 103, Workflow Registry 197, Agent Catalog 134, Web API Gateway 666, Agent Runtime 21, Approvals 82, Assets 87, Credential Broker 25, Identity Access 30, MultiTenancy 27, Observability 31, Projects 49, Queues 39, all passing; Console 104 files, 927 of 927, `npm run build` ok. Do-not list: pin is a literal GUID (no latest), tool dispatch only through `PinnedToolBinding` from the pinned ToolVersion, `ToolkitInvokerAdapter` unreachable from agent.invoke and from harness.turn without offered tools, system instructions only from the version. No orchestration change, no migration, no `Console.Write`/`AddConsole`, headers on every changed file. `AgentPlatformDev` sampled during runs: only the owner's main-folder services. DB `AgentPlatformInvoke` dropped, nothing on 81xx, worktree clean. Known limits: real Anthropic and OpenAI adapters do not carry tool schemas or calls yet; only HttpApi has an argument mapping; tools need an HttpApi credential scope; tool-call caps are code defaults (8 per response, 32 per run); the replay test restarts in process (process-kill replay stays in WorkflowReplayTests); golden path calls api.github.com; prompt is one user message (role separation is a spec follow-up for §8/§21).",
       "assignedAgent": "Clea",
       "deliverables": [
         "`AgentInvokeNodeExecutor`, registered without a node-type switch",

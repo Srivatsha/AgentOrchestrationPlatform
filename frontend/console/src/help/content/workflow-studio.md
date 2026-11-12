@@ -9,6 +9,7 @@ Building a workflow here does not make it run anywhere by itself. A saved versio
 1. Open **Workflow Studio** from the left navigation.
 2. Pick a workflow from the list on the left, or open it from a project's **Workflows** tab (see [Projects](/help/projects)).
 3. To create a new workflow, use **+ New workflow** on the Workflows tab of Studio's resources panel (on the left), or the **New workflow** action on a project's Workflows tab. Both need the workflow author permission. Then open it in Studio.
+4. The **Project** group in Studio's toolbar sets which project's workflows you see. The choice is part of the page address, so a link or a refresh keeps it, and **All projects** shows every workflow you can view. Changing it doesn't reload the workflow you have open.
 
 The open workflow is held in the page address, so refreshing keeps you on it.
 
