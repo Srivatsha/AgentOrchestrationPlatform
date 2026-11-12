@@ -52,9 +52,16 @@ public sealed class InProcessDtfHost : IAsyncDisposable
     private readonly TaskHubClient _client;
     private readonly SqlOrchestrationService _service;
 
+    /// <summary>The private SQL schema this host's task hub lives in (dropped on dispose).</summary>
+    public string Schema { get; }
+
+    /// <summary>The client over this host's task hub, for tests that read engine state or history the way the Gateway does.</summary>
+    public TaskHubClient Client => _client;
+
     /// <summary>Private so a host can only come from StartAsync, which starts the worker before anything uses it.</summary>
-    private InProcessDtfHost(TaskHubWorker worker, TaskHubClient client, SqlOrchestrationService service)
+    private InProcessDtfHost(TaskHubWorker worker, TaskHubClient client, SqlOrchestrationService service, string schema)
     {
+        Schema = schema;
         _worker = worker;
         _client = client;
         _service = service;
@@ -114,7 +121,7 @@ public sealed class InProcessDtfHost : IAsyncDisposable
         worker.AddTaskActivities(activities.ToArray());
         await worker.StartAsync().ConfigureAwait(false);
 
-        return new InProcessDtfHost(worker, new TaskHubClient(service), service);
+        return new InProcessDtfHost(worker, new TaskHubClient(service), service, schema);
     }
 
     /// <summary>Starts a run exactly the way the Gateway does but does not wait for it.</summary>

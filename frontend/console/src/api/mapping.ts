@@ -58,5 +58,7 @@ export function toRunSummary(dto: RunSummaryHttpResponse): RunSummary {
     cancellationRequestedAt: dto.cancellationRequestedAt ? new Date(dto.cancellationRequestedAt) : null,
     inputPayloadJson: dto.inputPayloadJson ?? null,
     workflowDeleted: dto.workflowDeleted ?? false,
+    outputWithheld: dto.outputWithheld ?? false,
+    inputWithheld: dto.inputWithheld ?? false,
   };
 }

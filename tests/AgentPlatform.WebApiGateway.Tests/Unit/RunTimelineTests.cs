@@ -24,8 +24,52 @@ public sealed class FakeRunTraceSource : IRunTraceSource
     /// <summary>The trace returned.</summary>
     public RunTrace Trace { get; set; } = new(null, null);
 
+    /// <summary>Histories by engine instance id, for sub-workflow children (an unknown id has no history yet).</summary>
+    public Dictionary<string, string> Instances { get; } = new();
+
+    /// <summary>Instance ids whose read throws.</summary>
+    public HashSet<string> FailingInstances { get; } = new();
+
+    /// <summary>Explicit child lists by parent instance id; a parent not listed gets the direct children found among <see cref="Instances"/> (an id one ":" segment longer).</summary>
+    public Dictionary<string, List<string>> Children { get; } = new();
+
+    /// <summary>How many child listings were made.</summary>
+    public int ChildListings { get; private set; }
+
+    /// <summary>How many instance reads were made.</summary>
+    public int InstanceReads { get; private set; }
+
+    /// <summary>When set, the run's own read throws it.</summary>
+    public Exception? ThrowOnRun { get; set; }
+
     /// <inheritdoc />
-    public Task<RunTrace> GetTraceAsync(RunId runId, CancellationToken cancellationToken = default) => Task.FromResult(Trace);
+    public Task<RunTrace> GetTraceAsync(RunId runId, CancellationToken cancellationToken = default) =>
+        ThrowOnRun is null ? Task.FromResult(Trace) : Task.FromException<RunTrace>(ThrowOnRun);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<string>> GetChildInstanceIdsAsync(string parentInstanceId, CancellationToken cancellationToken = default)
+    {
+        ChildListings++;
+        if (Children.TryGetValue(parentInstanceId, out var listed))
+        {
+            return Task.FromResult<IReadOnlyList<string>>(listed);
+        }
+
+        var direct = Instances.Keys.Where(k => k.StartsWith(parentInstanceId + ":", StringComparison.Ordinal) && !k[(parentInstanceId.Length + 1)..].Contains(':')).ToList();
+        return Task.FromResult<IReadOnlyList<string>>(direct);
+    }
+
+    /// <inheritdoc />
+    public Task<RunTrace> GetInstanceTraceAsync(string instanceId, CancellationToken cancellationToken = default)
+    {
+        InstanceReads++;
+        if (FailingInstances.Contains(instanceId))
+        {
+            return Task.FromException<RunTrace>(new InvalidOperationException("engine down"));
+        }
+
+        return Task.FromResult(new RunTrace(Instances.TryGetValue(instanceId, out var history) ? history : null, null));
+    }
 }
 
 /// <summary>Fake approval reader returning a scripted wait and counting calls.</summary>
@@ -226,7 +270,7 @@ public sealed class RunTimelineTests
         var service = new RunTimelineService(
             new FakeWorkflowRunReader { ResultSummary = Summary(RunStatus.Completed, output) },
             new FakeRunTraceSource { Trace = new RunTrace(RealSample(), null) },
-            new FakeRunApprovalWaitReader(), new PassThroughRunPayloadRedactor());
+            new FakeRunApprovalWaitReader(), new PassThroughRunPayloadRedactor(), new NoSecretsMaskerFactory());
 
         var timeline = await service.GetTimelineAsync(RunId.New(), new TenantId(Guid.NewGuid()));
 
@@ -251,7 +295,7 @@ public sealed class RunTimelineTests
         var service = new RunTimelineService(
             new FakeWorkflowRunReader { ResultSummary = Summary(RunStatus.Completed, output) },
             new FakeRunTraceSource { Trace = new RunTrace(history, null) },
-            new FakeRunApprovalWaitReader(), new PassThroughRunPayloadRedactor());
+            new FakeRunApprovalWaitReader(), new PassThroughRunPayloadRedactor(), new NoSecretsMaskerFactory());
 
         var timeline = await service.GetTimelineAsync(RunId.New(), new TenantId(Guid.NewGuid()));
 
@@ -269,7 +313,7 @@ public sealed class RunTimelineTests
         var service = new RunTimelineService(
             new FakeWorkflowRunReader { ResultSummary = Summary(RunStatus.Completed) },
             new FakeRunTraceSource { Trace = new RunTrace("[]", null, engineStart, engineEnd) },
-            new FakeRunApprovalWaitReader(), new PassThroughRunPayloadRedactor());
+            new FakeRunApprovalWaitReader(), new PassThroughRunPayloadRedactor(), new NoSecretsMaskerFactory());
 
         var timeline = await service.GetTimelineAsync(RunId.New(), new TenantId(Guid.NewGuid()));
 
@@ -284,7 +328,7 @@ public sealed class RunTimelineTests
         var service = new RunTimelineService(
             new FakeWorkflowRunReader { ResultSummary = Summary(RunStatus.Failed) },
             new FakeRunTraceSource { Trace = new RunTrace("[]", "Boom happened\n   at Some.Stack.Frame()") },
-            new FakeRunApprovalWaitReader(), new PassThroughRunPayloadRedactor());
+            new FakeRunApprovalWaitReader(), new PassThroughRunPayloadRedactor(), new NoSecretsMaskerFactory());
 
         var timeline = await service.GetTimelineAsync(RunId.New(), new TenantId(Guid.NewGuid()));
 
@@ -304,7 +348,7 @@ public sealed class RunTimelineTests
         var service = new RunTimelineService(
             new FakeWorkflowRunReader { ResultSummary = Summary(RunStatus.Running) },
             new FakeRunTraceSource { Trace = new RunTrace(history, null) },
-            approvals, new PassThroughRunPayloadRedactor());
+            approvals, new PassThroughRunPayloadRedactor(), new NoSecretsMaskerFactory());
 
         var timeline = await service.GetTimelineAsync(RunId.New(), new TenantId(Guid.NewGuid()));
 
@@ -316,7 +360,7 @@ public sealed class RunTimelineTests
         var plain = new RunTimelineService(
             new FakeWorkflowRunReader { ResultSummary = Summary(RunStatus.Running) },
             new FakeRunTraceSource { Trace = new RunTrace(RealSample(), null) },
-            noApproval, new PassThroughRunPayloadRedactor());
+            noApproval, new PassThroughRunPayloadRedactor(), new NoSecretsMaskerFactory());
         await plain.GetTimelineAsync(RunId.New(), new TenantId(Guid.NewGuid()));
         Assert.Equal(0, noApproval.Calls);
     }
@@ -328,7 +372,7 @@ public sealed class RunTimelineTests
         var service = new RunTimelineService(
             new FakeWorkflowRunReader { ResultSummary = Summary(RunStatus.Queued) },
             new FakeRunTraceSource(),
-            new FakeRunApprovalWaitReader(), new PassThroughRunPayloadRedactor());
+            new FakeRunApprovalWaitReader(), new PassThroughRunPayloadRedactor(), new NoSecretsMaskerFactory());
 
         var timeline = await service.GetTimelineAsync(RunId.New(), new TenantId(Guid.NewGuid()));
 
@@ -343,7 +387,7 @@ public sealed class RunTimelineTests
         var service = new RunTimelineService(
             new FakeWorkflowRunReader { ThrowNotFound = true },
             new FakeRunTraceSource(),
-            new FakeRunApprovalWaitReader(), new PassThroughRunPayloadRedactor());
+            new FakeRunApprovalWaitReader(), new PassThroughRunPayloadRedactor(), new NoSecretsMaskerFactory());
 
         await Assert.ThrowsAsync<Domain.Exceptions.RunNotFoundException>(() => service.GetTimelineAsync(RunId.New(), new TenantId(Guid.NewGuid())));
     }

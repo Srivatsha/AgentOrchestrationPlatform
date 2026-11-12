@@ -20,6 +20,28 @@ public interface IRunTraceSource
 {
     /// <summary>Reads the run's history, or an empty trace if the engine has no record of it yet.</summary>
     Task<RunTrace> GetTraceAsync(RunId runId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reads the history of an engine instance by its instance id (a sub-workflow child, whose id is not a run id).
+    /// The caller must only pass ids it read from an already tenant-checked parent history.
+    /// </summary>
+    /// <param name="instanceId">The engine instance id.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The trace, or an empty trace when the engine has no record of it.</returns>
+    /// <exception cref="NotSupportedException">The source cannot read by instance id (the default); callers treat any exception as "cannot read" and fail closed.</exception>
+    Task<RunTrace> GetInstanceTraceAsync(string instanceId, CancellationToken cancellationToken = default) =>
+        Task.FromException<RunTrace>(new NotSupportedException("This trace source cannot read a history by instance id."));
+
+    /// <summary>
+    /// Lists the engine instances started as sub-workflows by an instance (the engine's own parent link, which is
+    /// authoritative; the parent's history records a started child with an empty instance id).
+    /// </summary>
+    /// <param name="parentInstanceId">The parent engine instance id, read from an already tenant-checked history.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The direct children's instance ids; empty when none exist (yet).</returns>
+    /// <exception cref="NotSupportedException">The source cannot list children (the default); callers treat any exception as "cannot read" and fail closed.</exception>
+    Task<IReadOnlyList<string>> GetChildInstanceIdsAsync(string parentInstanceId, CancellationToken cancellationToken = default) =>
+        Task.FromException<IReadOnlyList<string>>(new NotSupportedException("This trace source cannot list sub-workflow instances."));
 }
 
 /// <summary>Reads the human approval a run is currently waiting on.</summary>

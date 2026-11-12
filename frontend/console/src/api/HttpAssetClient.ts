@@ -4,6 +4,7 @@
  * `upsertValue`'s single string `value` is mapped to whichever typed field the Gateway's
  * `UpsertAssetRequest` actually expects for the given type -- the UI always collects a plain
  * string from its form fields; this is the one place that gets parsed into the right wire shape.
+ * Updated 2026-11-11 (build-asset-secrets): a Text upsert may carry isSecret and may omit textValue (null) to keep a stored secret.
  */
 import { apiFetch } from './httpClient';
 import type { AssetSummary, IAssetClient } from './IAssetClient';
@@ -33,13 +34,17 @@ export class HttpAssetClient implements IAssetClient {
   }
 
   /** @inheritdoc */
-  async upsertValue(name: string, projectId: string | null, assetTypeName: 'Text' | 'Integer' | 'Bool' | 'Json', value: string, createOnly = false): Promise<void> {
+  async upsertValue(name: string, projectId: string | null, assetTypeName: 'Text' | 'Integer' | 'Bool' | 'Json', value: string | null, createOnly = false, isSecret?: boolean): Promise<void> {
     // Steps: parse the typed value first (an invalid Integer throws before any request), then send.
+    // A null Text value omits textValue (keeps a stored secret); isSecret is sent only for Text, when given.
     const body: Record<string, unknown> = { name, projectId, assetTypeName, createOnly };
-    if (assetTypeName === 'Text') body.textValue = value;
-    else if (assetTypeName === 'Integer') body.integerValue = parseIntegerValue(value);
-    else if (assetTypeName === 'Bool') body.boolValue = value.toLowerCase() === 'true';
-    else if (assetTypeName === 'Json') body.jsonValue = value;
+    if (assetTypeName === 'Text') {
+      if (value !== null) body.textValue = value;
+      if (isSecret !== undefined) body.isSecret = isSecret;
+    }
+    else if (assetTypeName === 'Integer') body.integerValue = parseIntegerValue(value ?? '');
+    else if (assetTypeName === 'Bool') body.boolValue = (value ?? '').toLowerCase() === 'true';
+    else if (assetTypeName === 'Json') body.jsonValue = value ?? '';
     return apiFetch('/api/v1/assets', { method: 'PUT', body });
   }
 

@@ -4,6 +4,7 @@
  * it reads when a step is opened and again only while that step is live, shows input, output, attempts and usage,
  * says "shortened", "withheld", "none", "No LLM calls" and "Not recorded for this run" as different things, and
  * handles loading, error, 403 and 404. Fake timers drive the live refresh.
+ * Updated 2026-11-11 (build-asset-secrets): secret Text asset tests.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -231,5 +232,22 @@ describe('StepDetailsSections', () => {
     } finally {
       setHidden(false);
     }
+  });
+});
+
+describe('StepDetailsSections withheld secret properties (build-asset-secrets)', () => {
+  it('shows each withheld property as a "Secret withheld" chip, as text, with the marker in the input', async () => {
+    show(clientReturning([makeStepDetails({ input: '{"token2":"[secret withheld]","claimId":"c-1"}', withheldProperties: ['token2'] })]));
+    await settle();
+    const chips = screen.getByTestId('drawer-step-input-secret-withheld');
+    expect(chips).toHaveTextContent('token2');
+    expect(chips).toHaveTextContent('Secret withheld');
+    expect(screen.queryByRole('button', { name: /reveal|show secret|copy value/i })).not.toBeInTheDocument();
+  });
+
+  it('shows no secret notice when withheldProperties is empty or missing', async () => {
+    show(clientReturning([makeStepDetails({ withheldProperties: [] })]));
+    await settle();
+    expect(screen.queryByTestId('drawer-step-input-secret-withheld')).not.toBeInTheDocument();
   });
 });

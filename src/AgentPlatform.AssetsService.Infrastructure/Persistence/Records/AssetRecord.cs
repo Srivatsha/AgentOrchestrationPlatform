@@ -56,6 +56,9 @@ public sealed class AssetRecord : IHasTenant
     /// <summary>Populated together with <see cref="CredentialTargetType"/> iff <c>AssetTypeId</c> is <c>Credential</c>. Never a secret value.</summary>
     public string? CredentialScopeName { get; set; }
 
+    /// <summary>True for a secret Text asset (build-asset-secrets): write-only, never selected into a read model.</summary>
+    public bool IsSecret { get; set; }
+
     /// <summary>Creation timestamp, UTC.</summary>
     public DateTime CreatedAt { get; set; }
 

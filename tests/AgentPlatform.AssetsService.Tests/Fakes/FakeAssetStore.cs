@@ -47,6 +47,18 @@ public sealed class FakeAssetStore : IAssetStore
         return Task.CompletedTask;
     }
 
+    /// <summary>The (value, isSecret) of the most recent secret-aware Text write (build-asset-secrets).</summary>
+    public (string? Value, bool? IsSecret)? LastSecretAwareText { get; private set; }
+
+    /// <summary>Counts the call and remembers the createOnly flag, value and secret flag without storing anything.</summary>
+    public Task UpsertTextAsync(Guid? projectId, string name, string? value, bool? isSecret, DateTimeOffset now, bool createOnly = false)
+    {
+        UpsertCallCount++;
+        LastCreateOnly = createOnly;
+        LastSecretAwareText = (value, isSecret);
+        return Task.CompletedTask;
+    }
+
     /// <summary>Counts the call and remembers the createOnly flag without storing anything.</summary>
     public Task UpsertIntegerAsync(Guid? projectId, string name, long value, DateTimeOffset now, bool createOnly = false)
     {

@@ -4,6 +4,7 @@
  * mocked network (MSW): create-only is carried in the request body; an invalid Integer is rejected before
  * any request goes out (never a silent null/0); Bool sends the parsed boolean; delete puts the row's
  * projectId in the query string and omits it for a tenant row.
+ * Updated 2026-11-11 (build-asset-secrets): a Text upsert may carry isSecret and may omit textValue (null) to keep a stored secret.
  */
 import { describe, expect, it } from 'vitest';
 import { http, HttpResponse } from 'msw';
@@ -71,5 +72,22 @@ describe('HttpAssetClient.deleteAsset', () => {
     await client.deleteAsset('greeting', 'p1');
     await client.deleteAsset('greeting', null);
     expect(urls).toEqual(['?projectId=p1', '']);
+  });
+});
+
+describe('HttpAssetClient secret Text assets (build-asset-secrets)', () => {
+  it('sends isSecret with the value, and omits textValue when the value is null', async () => {
+    const c = capturePut();
+    await client.upsertValue('a', null, 'Text', 's', true, true);
+    await client.upsertValue('a', null, 'Text', null, false, true);
+    expect(c.bodies[0]).toMatchObject({ textValue: 's', isSecret: true });
+    expect(c.bodies[1]).toMatchObject({ isSecret: true });
+    expect(c.bodies[1]).not.toHaveProperty('textValue');
+  });
+
+  it('does not send isSecret for a non-Text asset', async () => {
+    const c = capturePut();
+    await client.upsertValue('n', null, 'Integer', '4', true, true);
+    expect(c.bodies[0]).not.toHaveProperty('isSecret');
   });
 });
