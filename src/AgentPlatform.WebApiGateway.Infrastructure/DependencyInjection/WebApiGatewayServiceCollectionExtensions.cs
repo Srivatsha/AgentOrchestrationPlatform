@@ -183,7 +183,8 @@ public static class WebApiGatewayServiceCollectionExtensions
         services.AddScoped<IRunPayloadRedactor, RunPayloadRedactor>();
         services.AddScoped<DtfReconcilingWorkflowRunReader>();
         services.AddScoped<IWorkflowRunReader>(sp => new RedactingWorkflowRunReader(
-            sp.GetRequiredService<DtfReconcilingWorkflowRunReader>(), sp.GetRequiredService<IRunPayloadRedactor>()));
+            sp.GetRequiredService<DtfReconcilingWorkflowRunReader>(), sp.GetRequiredService<IRunPayloadRedactor>(),
+            sp.GetRequiredService<IRunTraceSource>(), sp.GetRequiredService<IRunSecretMaskerFactory>()));
 
         // Live run view (GET /api/v1/runs/{id}/timeline): DTF history for per-node status, the
         // hitl approval row for "waiting on a person", composed by RunTimelineService.

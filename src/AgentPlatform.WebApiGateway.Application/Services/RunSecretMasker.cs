@@ -9,10 +9,19 @@
 // NOW (a run that started before the flag was set recorded IsSecret false, and must be masked too). The
 // value is the snapshot's (what the run actually saw), never a fresh read of the asset.
 //
-// Fail closed everywhere: an unreadable snapshot, a failed name lookup, or an exception while masking
-// makes the masker withhold (return null for) every non-empty payload. No log line carries a value or a
-// payload; only counts and the exception type.
+// Fail closed everywhere: an unreadable snapshot, a failed name lookup, a secret value too short to mask by
+// character (under MinimumSecretLength, which the Assets write path also enforces), or an exception while
+// masking makes the masker withhold (return null for) every non-empty payload. No log line carries a value
+// or a payload; only counts and the exception type.
+//
+// Matching: every form of a value (raw, the .NET and relaxed/Newtonsoft JSON escapings, each with and
+// without the "\/" slash escape, percent-encoded, and percent-encoded with "+" for a space) is matched
+// case-insensitively, the raw form included (so a lower and an upper case hex escape, "%2f" and "%2F" are one; matching
+// the raw value case-insensitively over-masks, which errs safe). All matches over the ORIGINAL text are
+// collected, overlapping and adjacent ranges merged, and each merged range replaced once, so overlapping
+// secrets cannot leave a fragment and a marker is never searched again.
 
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using AgentPlatform.WebApiGateway.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Application.Models;
@@ -24,8 +33,14 @@ namespace AgentPlatform.WebApiGateway.Application.Services;
 /// <summary>The real <see cref="IRunSecretMasker"/>: masks a fixed set of secret values, or withholds everything when it is a failed-closed instance.</summary>
 public sealed class RunSecretMasker : IRunSecretMasker
 {
+    /// <summary>The shortest secret value that is masked by character; a shorter non-empty one withholds the whole payload instead.</summary>
+    public const int MinimumSecretLength = 8;
+
+    /// <summary>A slash as some serializers write it: backslash then slash.</summary>
+    private const string SlashEscape = @"\/";
+
     private readonly string[] _secrets;
-    private readonly (string Needle, string Replacement)[] _replacements;
+    private readonly string[] _needles;
     private readonly HashSet<string> _secretSet;
     private readonly bool _failedClosed;
     private readonly ILogger? _logger;
@@ -42,26 +57,34 @@ public sealed class RunSecretMasker : IRunSecretMasker
     /// <param name="logger">Logs a warning (never a value) when masking throws; may be null.</param>
     public RunSecretMasker(IEnumerable<string> secretValues, bool failedClosed, ILogger? logger)
     {
-        _failedClosed = failedClosed;
         _logger = logger;
         _secrets = secretValues.Where(s => !string.IsNullOrEmpty(s)).Distinct(StringComparer.Ordinal).ToArray();
         _secretSet = new HashSet<string>(_secrets, StringComparer.Ordinal);
 
-        // Every form a value can take in text: raw, as a JSON string body (quotes, backslashes, control characters
-        // escaped), and as a URL component. Longest first, so a secret that contains another is replaced whole.
-        var forms = new List<(string Needle, string Replacement)>();
+        // A value too short to mask by character (it would shred every payload and protect little) withholds the payload.
+        _failedClosed = failedClosed || _secrets.Any(v => v.Length < MinimumSecretLength);
+
+        // Every form a value can take in text, matched case-insensitively (see the header).
+        var forms = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var secret in _secrets)
         {
-            foreach (var form in new[] { secret, JsonEscaped(secret), Uri.EscapeDataString(secret) })
+            var standard = JsonEscaped(secret, JavaScriptEncoder.Default);
+            var relaxed = JsonEscaped(secret, JavaScriptEncoder.UnsafeRelaxedJsonEscaping);
+            var percent = Uri.EscapeDataString(secret);
+            foreach (var form in new[]
             {
-                if (form.Length > 0 && !forms.Any(f => string.Equals(f.Needle, form, StringComparison.Ordinal)))
+                secret, standard, relaxed, standard.Replace("/", SlashEscape, StringComparison.Ordinal), relaxed.Replace("/", SlashEscape, StringComparison.Ordinal),
+                secret.Replace("/", SlashEscape, StringComparison.Ordinal), percent, percent.Replace("%20", "+", StringComparison.Ordinal),
+            })
+            {
+                if (form.Length > 0)
                 {
-                    forms.Add((form, IRunSecretMasker.Marker));
+                    forms.Add(form);
                 }
             }
         }
 
-        _replacements = forms.OrderByDescending(f => f.Needle.Length).ToArray();
+        _needles = forms.ToArray();
     }
 
     /// <inheritdoc />
@@ -73,7 +96,7 @@ public sealed class RunSecretMasker : IRunSecretMasker
     /// 1. Null or empty returns unchanged; an inert masker returns the text untouched (no re-serialisation).
     /// 2. A failed-closed masker returns null.
     /// 3. Otherwise rewrite the payload string by string (JSON-aware, recursing into JSON held in strings),
-    ///    replacing each form of each secret, longest first, and any number whose text is a secret.
+    ///    replacing every match of every form of every secret in one pass (see ReplaceAll), and any number whose text is a secret.
     /// 4. Any exception returns null and logs a warning without content.
     /// </remarks>
     public string? Mask(string? payload)
@@ -133,7 +156,7 @@ public sealed class RunSecretMasker : IRunSecretMasker
             {
                 if (property.Value.ValueKind == JsonValueKind.String && _secretSet.Contains(property.Value.GetString() ?? string.Empty))
                 {
-                    names.Add(property.Name);
+                    names.Add(ReplaceAll(property.Name));
                 }
             }
 
@@ -145,24 +168,68 @@ public sealed class RunSecretMasker : IRunSecretMasker
         }
     }
 
-    /// <summary>Replaces every form of every secret in a string.</summary>
+    /// <summary>Replaces every form of every secret in a string, in one pass over the original text.</summary>
+    /// <param name="text">The string.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Find every match of every needle (case-insensitive) in the ORIGINAL text, as [start, end) ranges.
+    /// 2. Sort by start and merge ranges that overlap or touch.
+    /// 3. Copy the text between ranges and write one marker per merged range. The marker is never searched.
+    /// </remarks>
     private string ReplaceAll(string text)
     {
-        foreach (var (needle, replacement) in _replacements)
+        List<(int Start, int End)>? ranges = null;
+        foreach (var needle in _needles)
         {
-            if (text.Contains(needle, StringComparison.Ordinal))
+            var from = 0;
+            while (from <= text.Length - needle.Length)
             {
-                text = text.Replace(needle, replacement, StringComparison.Ordinal);
+                var at = text.IndexOf(needle, from, StringComparison.OrdinalIgnoreCase);
+                if (at < 0)
+                {
+                    break;
+                }
+
+                (ranges ??= new List<(int, int)>()).Add((at, at + needle.Length));
+                from = at + 1;
             }
         }
 
-        return text;
+        if (ranges is null)
+        {
+            return text;
+        }
+
+        ranges.Sort((x, y) => x.Start != y.Start ? x.Start.CompareTo(y.Start) : y.End.CompareTo(x.End));
+        var result = new System.Text.StringBuilder(text.Length);
+        var copied = 0;
+        var (currentStart, currentEnd) = ranges[0];
+        for (var i = 1; i <= ranges.Count; i++)
+        {
+            if (i < ranges.Count && ranges[i].Start <= currentEnd)
+            {
+                currentEnd = Math.Max(currentEnd, ranges[i].End);
+                continue;
+            }
+
+            result.Append(text, copied, currentStart - copied).Append(IRunSecretMasker.Marker);
+            copied = currentEnd;
+            if (i < ranges.Count)
+            {
+                (currentStart, currentEnd) = ranges[i];
+            }
+        }
+
+        result.Append(text, copied, text.Length - copied);
+        return result.ToString();
     }
 
     /// <summary>The body of the JSON string literal for <paramref name="value"/>, without the surrounding quotes.</summary>
-    private static string JsonEscaped(string value)
+    /// <param name="value">The value.</param>
+    /// <param name="encoder">Which escaping rules to apply.</param>
+    private static string JsonEscaped(string value, JavaScriptEncoder encoder)
     {
-        var literal = JsonSerializer.Serialize(value);
+        var literal = JsonSerializer.Serialize(value, new JsonSerializerOptions { Encoder = encoder });
         return literal[1..^1];
     }
 }
@@ -170,45 +237,49 @@ public sealed class RunSecretMasker : IRunSecretMasker
 /// <summary>The real <see cref="IRunSecretMaskerFactory"/>.</summary>
 public sealed class RunSecretMaskerFactory : IRunSecretMaskerFactory
 {
+    /// <summary>The deepest chain of sub-workflows whose asset snapshots are merged; deeper fails closed.</summary>
+    public const int MaxChildDepth = 5;
+
+    /// <summary>The most child histories read for one run (the Runner caps a run at 100 sub-workflow calls); more fails closed.</summary>
+    public const int MaxChildHistories = 100;
+
     private readonly ISecretAssetNameReader _nameReader;
+    private readonly IRunTraceSource _traceSource;
     private readonly ILogger<RunSecretMaskerFactory> _logger;
 
     /// <summary>Creates the factory.</summary>
     /// <param name="nameReader">Looks up which names are currently secret (names only).</param>
+    /// <param name="traceSource">Reads sub-workflow children's histories, which hold their own asset snapshots.</param>
     /// <param name="logger">Logs counts and failures, never values.</param>
-    public RunSecretMaskerFactory(ISecretAssetNameReader nameReader, ILogger<RunSecretMaskerFactory> logger)
+    public RunSecretMaskerFactory(ISecretAssetNameReader nameReader, IRunTraceSource traceSource, ILogger<RunSecretMaskerFactory> logger)
     {
         _nameReader = nameReader;
+        _traceSource = traceSource;
         _logger = logger;
     }
 
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
-    /// 1. Read the recorded asset snapshot from the history. None: nothing to mask (an old run, or one with no assets).
-    ///    Unreadable: fail closed.
+    /// 1. Read the recorded asset snapshot from the history and from every sub-workflow child's history (see CollectEntriesAsync),
+    ///    merged. None everywhere: nothing to mask (an old run, or one with no assets). Unreadable anywhere, or a child that cannot
+    ///    be read, too deep or too many: fail closed.
     /// 2. Ask the reader which snapshot names are secret in the tenant now (skipped when the snapshot has no names);
     ///    a failure there fails closed.
     /// 3. Secret names = snapshot-secret names plus the currently-secret names (case-insensitive, the conservative
     ///    reading). For each, the value is the snapshot's Text value (a JSON string); a snapshot-secret entry whose
     ///    value is not a JSON string contributes its raw JSON text, so nothing marked secret is ever left unmasked.
-    /// 4. Build the masker over those values.
+    /// 4. Build the masker over those values; it withholds everything when any value is shorter than the minimum length.
     /// </remarks>
     public async Task<IRunSecretMasker> CreateAsync(string? historyJson, TenantId tenantId, CancellationToken cancellationToken = default)
     {
-        var snapshot = RunHistoryParser.ExtractAssetSnapshot(historyJson);
-        if (snapshot.Status == AssetSnapshotStatus.None)
+        var collected = await CollectEntriesAsync(historyJson, cancellationToken).ConfigureAwait(false);
+        if (collected is null)
         {
-            return RunSecretMasker.Inert;
-        }
-
-        if (snapshot.Status == AssetSnapshotStatus.Unreadable)
-        {
-            _logger.LogWarning("A run's recorded asset lookup could not be read; its step payloads are withheld.");
             return RunSecretMasker.FailedClosed;
         }
 
-        var withValue = snapshot.Entries.Where(e => !string.IsNullOrEmpty(e.ValueJson)).ToList();
+        var withValue = collected.Where(e => !string.IsNullOrEmpty(e.ValueJson)).ToList();
         if (withValue.Count == 0)
         {
             return RunSecretMasker.Inert;
@@ -237,6 +308,73 @@ public sealed class RunSecretMaskerFactory : IRunSecretMaskerFactory
 
         _logger.LogInformation("Secret masking for a run: {SnapshotCount} bound asset(s), {SecretCount} secret.", withValue.Count, values.Count);
         return values.Count == 0 ? RunSecretMasker.Inert : new RunSecretMasker(values, failedClosed: false, _logger);
+    }
+
+    /// <summary>Collects the asset snapshot entries of a run and of all its sub-workflow descendants.</summary>
+    /// <param name="historyJson">The run's own history.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The merged entries (possibly empty); null when anything could not be read (the caller fails closed).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Work breadth first from the run's own history: read its snapshot (Unreadable returns null) and its child instance ids.
+    /// 2. A child id must start with the parent's instance id and a colon (the engine's naming, and a guard against reading an
+    ///    unrelated instance); the parent's id must be known when it has children. Otherwise null.
+    /// 3. More than MaxChildDepth levels, or more than MaxChildHistories children in all, returns null.
+    /// 4. Read each child's history by instance id; a failure returns null (never a log line with content). An empty history is skipped.
+    /// </remarks>
+    private async Task<List<AssetSnapshotEntry>?> CollectEntriesAsync(string? historyJson, CancellationToken cancellationToken)
+    {
+        var entries = new List<AssetSnapshotEntry>();
+        var queue = new Queue<(string? History, int Depth)>();
+        queue.Enqueue((historyJson, 0));
+        var childrenRead = 0;
+        while (queue.Count > 0)
+        {
+            var (history, depth) = queue.Dequeue();
+            var snapshot = RunHistoryParser.ExtractAssetSnapshot(history);
+            if (snapshot.Status == AssetSnapshotStatus.Unreadable)
+            {
+                _logger.LogWarning("A run's recorded asset lookup could not be read; its step payloads are withheld.");
+                return null;
+            }
+
+            entries.AddRange(snapshot.Entries);
+
+            var children = RunHistoryParser.ExtractChildInstances(history);
+            if (children.Unreadable
+                || (children.ChildInstanceIds.Count > 0 && (string.IsNullOrEmpty(children.ParentInstanceId)
+                    || children.ChildInstanceIds.Any(id => !id.StartsWith(children.ParentInstanceId + ":", StringComparison.Ordinal)))))
+            {
+                _logger.LogWarning("A run's sub-workflow children could not be identified; its step payloads are withheld.");
+                return null;
+            }
+
+            if (children.ChildInstanceIds.Count > 0 && (depth + 1 > MaxChildDepth || childrenRead + children.ChildInstanceIds.Count > MaxChildHistories))
+            {
+                _logger.LogWarning("A run's sub-workflow tree exceeds the supported size (depth {Depth}, {Count} children); its step payloads are withheld.", depth + 1, childrenRead + children.ChildInstanceIds.Count);
+                return null;
+            }
+
+            foreach (var childId in children.ChildInstanceIds)
+            {
+                childrenRead++;
+                try
+                {
+                    var trace = await _traceSource.GetInstanceTraceAsync(childId, cancellationToken).ConfigureAwait(false);
+                    if (!string.IsNullOrWhiteSpace(trace.HistoryJson))
+                    {
+                        queue.Enqueue((trace.HistoryJson, depth + 1));
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning("A sub-workflow history could not be read ({ExceptionType}); step payloads are withheld.", ex.GetType().Name);
+                    return null;
+                }
+            }
+        }
+
+        return entries;
     }
 
     /// <summary>The Text value a snapshot entry holds: the decoded string when its value is a JSON string. A non-string value contributes

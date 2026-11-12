@@ -25,7 +25,8 @@ public sealed record RunSummary(
     DateTime? StartedAt,
     DateTime? CompletedAt,
     string? OutputPayloadJson,
-    RunDetails? Details = null);
+    RunDetails? Details = null,
+    bool OutputWithheld = false);
 
 /// <summary>
 /// What a run row says about itself beyond its status: which workflow it ran, where it came from,

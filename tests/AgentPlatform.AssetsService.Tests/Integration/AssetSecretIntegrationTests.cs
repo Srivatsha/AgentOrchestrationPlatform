@@ -9,7 +9,10 @@
 //  - turning the flag off needs a new value in the same write (the old value can never be revealed);
 //    turning it on is allowed with or without a value;
 //  - a secret asset cannot be created without a value, and re-typing a secret row drops the flag;
-//  - another tenant's list never contains the row.
+//  - another tenant's list never contains the row;
+//  - revision 1: a secret value shorter than 8 characters is refused on create, replace and turn-on (with a new
+//    value, or with the stored value too short), with the fixed message and nothing changed; a missing isSecret
+//    keeps the stored flag (a new asset is not secret), and only an explicit false turns it off.
 
 namespace AgentPlatform.AssetsService.Tests.Integration;
 
@@ -285,13 +288,13 @@ public sealed class AssetSecretIntegrationTests
         var (connection, tenantId, projectId) = await SeedAsync("FlagOn");
         await using var conn = connection;
         var writer = BuildWriter(tenantId);
-        await writer.CreateTextAsync("A", projectId, "keep-me", isSecret: false);
+        await writer.CreateTextAsync("A", projectId, "keep-me-1234", isSecret: false);
         await writer.CreateTextAsync("B", projectId, "replace-me", isSecret: false);
 
         await BuildWriter(tenantId).UpsertTextAsync("A", projectId, null, isSecret: true);
         await BuildWriter(tenantId).UpsertTextAsync("B", projectId, "replaced", isSecret: true);
 
-        Assert.Equal(("keep-me", true), await ReadRowAsync(connection, tenantId, projectId, "A"));
+        Assert.Equal(("keep-me-1234", true), await ReadRowAsync(connection, tenantId, projectId, "A"));
         Assert.Equal(("replaced", true), await ReadRowAsync(connection, tenantId, projectId, "B"));
         var listed = await BuildReader(tenantId).ListAssetsAsync(projectId);
         Assert.All(listed, a => Assert.True(a.ValueWithheld));
@@ -345,5 +348,106 @@ public sealed class AssetSecretIntegrationTests
         await BuildWriter(tenantId).UpsertTextAsync("Greeting", projectId, "hi again");
 
         Assert.Equal(("hi again", false), await ReadRowAsync(connection, tenantId, projectId, "Greeting"));
+    }
+
+    // ------------------------------------------------------------------ revision 1: minimum length and null flag
+
+    /// <summary>The fixed message the Console mirrors.</summary>
+    private const string TooShort = "A secret value must be at least 8 characters.";
+
+    /// <summary>Create refuses a 7 character secret with the fixed message and stores nothing; 8 characters is accepted.</summary>
+    [Fact]
+    public async Task ShortSecret_OnCreate_IsRefused_AndEightCharactersIsAccepted()
+    {
+        var (connection, tenantId, projectId) = await SeedAsync("ShortCreate");
+        await using var conn = connection;
+
+        var refused = await Assert.ThrowsAsync<AssetInvalidInputException>(() => BuildWriter(tenantId).CreateTextAsync("Token", projectId, "1234567", isSecret: true));
+        Assert.Equal(TooShort, refused.Message);
+        Assert.Null(await ReadRowAsync(connection, tenantId, projectId, "Token"));
+
+        await BuildWriter(tenantId).CreateTextAsync("Token", projectId, "12345678", isSecret: true);
+        Assert.Equal(("12345678", true), await ReadRowAsync(connection, tenantId, projectId, "Token"));
+    }
+
+    /// <summary>Replacing a secret's value with a short one is refused (explicit flag, and with the flag omitted) and the old value stays.</summary>
+    [Fact]
+    public async Task ShortSecret_OnReplace_IsRefused_AndTheOldValueStays()
+    {
+        var (connection, tenantId, projectId) = await SeedAsync("ShortReplace");
+        await using var conn = connection;
+        await BuildWriter(tenantId).CreateTextAsync("Token", projectId, SecretValue, isSecret: true);
+
+        var explicitFlag = await Assert.ThrowsAsync<AssetInvalidInputException>(() => BuildWriter(tenantId).UpsertTextAsync("Token", projectId, "short", isSecret: true));
+        var omittedFlag = await Assert.ThrowsAsync<AssetInvalidInputException>(() => BuildWriter(tenantId).UpsertTextAsync("Token", projectId, "short", isSecret: null));
+
+        Assert.Equal(TooShort, explicitFlag.Message);
+        Assert.Equal(TooShort, omittedFlag.Message);
+        Assert.Equal((SecretValue, true), await ReadRowAsync(connection, tenantId, projectId, "Token"));
+    }
+
+    /// <summary>Turning the flag on with a short new value is refused and the row stays plain.</summary>
+    [Fact]
+    public async Task ShortSecret_WhenTurningTheFlagOn_WithANewShortValue_IsRefused()
+    {
+        var (connection, tenantId, projectId) = await SeedAsync("ShortTurnOn");
+        await using var conn = connection;
+        await BuildWriter(tenantId).CreateTextAsync("Greeting", projectId, "a long enough greeting", isSecret: false);
+
+        var refused = await Assert.ThrowsAsync<AssetInvalidInputException>(() => BuildWriter(tenantId).UpsertTextAsync("Greeting", projectId, "tiny", isSecret: true));
+
+        Assert.Equal(TooShort, refused.Message);
+        Assert.Equal(("a long enough greeting", false), await ReadRowAsync(connection, tenantId, projectId, "Greeting"));
+    }
+
+    /// <summary>Turning the flag on WITHOUT a value is refused when the stored value is shorter than 8 (checked on the server, value not returned), and works at exactly 8.</summary>
+    [Fact]
+    public async Task ShortStoredValue_WhenTurningTheFlagOnWithoutAValue_IsRefused()
+    {
+        var (connection, tenantId, projectId) = await SeedAsync("ShortStored");
+        await using var conn = connection;
+        var writer = BuildWriter(tenantId);
+        await writer.CreateTextAsync("Short", projectId, "seven77", isSecret: false);
+        await writer.CreateTextAsync("Empty", projectId, string.Empty, isSecret: false);
+        await writer.CreateTextAsync("Exact", projectId, "eight888", isSecret: false);
+
+        var short1 = await Assert.ThrowsAsync<AssetInvalidInputException>(() => BuildWriter(tenantId).UpsertTextAsync("Short", projectId, null, isSecret: true));
+        await Assert.ThrowsAsync<AssetInvalidInputException>(() => BuildWriter(tenantId).UpsertTextAsync("Empty", projectId, null, isSecret: true));
+        await BuildWriter(tenantId).UpsertTextAsync("Exact", projectId, null, isSecret: true);
+
+        Assert.Equal(TooShort, short1.Message);
+        Assert.Equal(("seven77", false), await ReadRowAsync(connection, tenantId, projectId, "Short"));
+        Assert.Equal((string.Empty, false), await ReadRowAsync(connection, tenantId, projectId, "Empty"));
+        Assert.Equal(("eight888", true), await ReadRowAsync(connection, tenantId, projectId, "Exact"));
+    }
+
+    /// <summary>A missing isSecret keeps the stored flag, with or without a new value; only an explicit false turns it off; a new asset with no flag is not secret.</summary>
+    [Fact]
+    public async Task MissingIsSecret_KeepsTheStoredFlag_AndOnlyAnExplicitFalseTurnsItOff()
+    {
+        var (connection, tenantId, projectId) = await SeedAsync("NullFlag");
+        await using var conn = connection;
+        await BuildWriter(tenantId).CreateTextAsync("Token", projectId, SecretValue, isSecret: true);
+        await BuildWriter(tenantId).CreateTextAsync("Plain", projectId, "plain value", isSecret: null);
+
+        // New asset with no flag: not secret.
+        Assert.Equal(("plain value", false), await ReadRowAsync(connection, tenantId, projectId, "Plain"));
+
+        // Edit with a value and no flag: secret stays secret (and the value is replaced).
+        await BuildWriter(tenantId).UpsertTextAsync("Token", projectId, "replaced-secret-1", isSecret: null);
+        Assert.Equal(("replaced-secret-1", true), await ReadRowAsync(connection, tenantId, projectId, "Token"));
+
+        // Edit with no value and no flag: secret stays secret, value kept.
+        await BuildWriter(tenantId).UpsertTextAsync("Token", projectId, null, isSecret: null);
+        Assert.Equal(("replaced-secret-1", true), await ReadRowAsync(connection, tenantId, projectId, "Token"));
+
+        // A plain asset edited with no flag stays plain.
+        await BuildWriter(tenantId).UpsertTextAsync("Plain", projectId, "still plain", isSecret: null);
+        Assert.Equal(("still plain", false), await ReadRowAsync(connection, tenantId, projectId, "Plain"));
+
+        // Only an explicit false turns it off, and then still needs a new value.
+        await Assert.ThrowsAsync<AssetInvalidInputException>(() => BuildWriter(tenantId).UpsertTextAsync("Token", projectId, null, isSecret: false));
+        await BuildWriter(tenantId).UpsertTextAsync("Token", projectId, "now public", isSecret: false);
+        Assert.Equal(("now public", false), await ReadRowAsync(connection, tenantId, projectId, "Token"));
     }
 }

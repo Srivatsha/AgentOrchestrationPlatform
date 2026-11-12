@@ -93,17 +93,17 @@ public sealed class RunSecretMaskingTests
     [Fact]
     public void Mask_ReplacesANumberAndAKey()
     {
-        var masker = Masker("123456");
-        Assert.Equal($"{{\"pin\":\"{Marker}\",\"other\":7}}", masker.Mask("{\"pin\":123456,\"other\":7}"));
-        Assert.Equal($"{{\"{Marker}\":1}}", masker.Mask("{\"123456\":1}"));
+        var masker = Masker("12345678");
+        Assert.Equal($"{{\"pin\":\"{Marker}\",\"other\":7}}", masker.Mask("{\"pin\":12345678,\"other\":7}"));
+        Assert.Equal($"{{\"{Marker}\":1}}", masker.Mask("{\"12345678\":1}"));
     }
 
     /// <summary>A secret that contains another secret is replaced whole (longest first), and an empty secret is ignored.</summary>
     [Fact]
     public void Mask_ReplacesLongestFirst_AndIgnoresEmptySecrets()
     {
-        var masker = Masker("abc", "abcdef", string.Empty);
-        Assert.Equal($"{Marker}", masker.Mask("abcdef"));
+        var masker = Masker("abcdefgh", "abcdefghijkl", string.Empty);
+        Assert.Equal($"{Marker}", masker.Mask("abcdefghijkl"));
         Assert.Equal("nothing here", Masker(string.Empty).Mask("nothing here"));
         Assert.True(Masker(string.Empty).IsInert);
     }
@@ -112,8 +112,8 @@ public sealed class RunSecretMaskingTests
     [Fact]
     public void Mask_ReplacesTheUrlEncodedForm()
     {
-        var masker = Masker("a b&c");
-        Assert.DoesNotContain("a%20b%26c", masker.Mask("https://x.test/?k=a%20b%26c")!);
+        var masker = Masker("a b&c d=e");
+        Assert.DoesNotContain("a%20b%26c%20d%3De", masker.Mask("https://x.test/?k=a%20b%26c%20d%3De")!);
     }
 
     /// <summary>Valid JSON too deep to walk is withheld, never passed through.</summary>
@@ -221,7 +221,7 @@ public sealed class RunSecretMaskingTests
 
     private static readonly TenantId Tenant = new(Guid.NewGuid());
 
-    private static RunSecretMaskerFactory Factory(FakeSecretAssetNameReader reader) => new(reader, NullLogger<RunSecretMaskerFactory>.Instance);
+    private static RunSecretMaskerFactory Factory(FakeSecretAssetNameReader reader) => new(reader, new FakeRunTraceSource(), NullLogger<RunSecretMaskerFactory>.Instance);
 
     /// <summary>A snapshot-secret value is masked even when the name is not flagged now.</summary>
     [Fact]

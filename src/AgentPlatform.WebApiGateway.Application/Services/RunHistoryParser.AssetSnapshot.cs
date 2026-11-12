@@ -19,6 +19,10 @@ public static partial class RunHistoryParser
     /// <summary>The suffix of the asset lookup activity's recorded name.</summary>
     private const string ResolveAssetsActivityNameSuffix = "ResolveAssetsActivity";
 
+    /// <summary>DurableTask.Core.History.EventType values for the orchestration start and a started child.</summary>
+    private const int EventExecutionStarted = 0;
+    private const int EventSubOrchestrationInstanceCreated = 7;
+
     /// <summary>
     /// Reads the asset lookup a run recorded.
     /// </summary>
@@ -76,6 +80,68 @@ public static partial class RunHistoryParser
         catch (JsonException)
         {
             return RunAssetSnapshot.None;
+        }
+    }
+
+    /// <summary>
+    /// Reads the sub-workflow runs a history started. A child workflow resolves its own assets in its own history, so
+    /// the masker must read those too.
+    /// </summary>
+    /// <param name="historyJson">The raw history JSON array, or null.</param>
+    /// <returns>The parent's instance id (from its ExecutionStarted event) and the child instance ids (from its SubOrchestrationInstanceCreated events).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Blank or non-array history has no children (the asset parser treats it the same way).
+    /// 2. ExecutionStarted gives the parent's instance id; each SubOrchestrationInstanceCreated gives a child InstanceId.
+    ///    A created event with no readable InstanceId is Unreadable.
+    /// </remarks>
+    public static RunChildInstances ExtractChildInstances(string? historyJson)
+    {
+        if (string.IsNullOrWhiteSpace(historyJson))
+        {
+            return RunChildInstances.None;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(historyJson);
+            if (document.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                return RunChildInstances.None;
+            }
+
+            string? parentId = null;
+            var children = new List<string>();
+            foreach (var e in document.RootElement.EnumerateArray())
+            {
+                switch (GetInt(e, "EventType"))
+                {
+                    case EventExecutionStarted:
+                        if (e.TryGetProperty("OrchestrationInstance", out var instance))
+                        {
+                            parentId ??= GetString(instance, "InstanceId");
+                        }
+
+                        break;
+                    case EventSubOrchestrationInstanceCreated:
+                        if (GetString(e, "InstanceId") is { Length: > 0 } childId)
+                        {
+                            children.Add(childId);
+                        }
+                        else
+                        {
+                            return new RunChildInstances(parentId, children, Unreadable: true);
+                        }
+
+                        break;
+                }
+            }
+
+            return new RunChildInstances(parentId, children, Unreadable: false);
+        }
+        catch (JsonException)
+        {
+            return RunChildInstances.None;
         }
     }
 

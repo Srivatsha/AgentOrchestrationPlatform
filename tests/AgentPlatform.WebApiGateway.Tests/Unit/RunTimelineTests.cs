@@ -24,8 +24,33 @@ public sealed class FakeRunTraceSource : IRunTraceSource
     /// <summary>The trace returned.</summary>
     public RunTrace Trace { get; set; } = new(null, null);
 
+    /// <summary>Histories by engine instance id, for sub-workflow children (an unknown id has no history yet).</summary>
+    public Dictionary<string, string> Instances { get; } = new();
+
+    /// <summary>Instance ids whose read throws.</summary>
+    public HashSet<string> FailingInstances { get; } = new();
+
+    /// <summary>How many instance reads were made.</summary>
+    public int InstanceReads { get; private set; }
+
+    /// <summary>When set, the run's own read throws it.</summary>
+    public Exception? ThrowOnRun { get; set; }
+
     /// <inheritdoc />
-    public Task<RunTrace> GetTraceAsync(RunId runId, CancellationToken cancellationToken = default) => Task.FromResult(Trace);
+    public Task<RunTrace> GetTraceAsync(RunId runId, CancellationToken cancellationToken = default) =>
+        ThrowOnRun is null ? Task.FromResult(Trace) : Task.FromException<RunTrace>(ThrowOnRun);
+
+    /// <inheritdoc />
+    public Task<RunTrace> GetInstanceTraceAsync(string instanceId, CancellationToken cancellationToken = default)
+    {
+        InstanceReads++;
+        if (FailingInstances.Contains(instanceId))
+        {
+            return Task.FromException<RunTrace>(new InvalidOperationException("engine down"));
+        }
+
+        return Task.FromResult(new RunTrace(Instances.TryGetValue(instanceId, out var history) ? history : null, null));
+    }
 }
 
 /// <summary>Fake approval reader returning a scripted wait and counting calls.</summary>

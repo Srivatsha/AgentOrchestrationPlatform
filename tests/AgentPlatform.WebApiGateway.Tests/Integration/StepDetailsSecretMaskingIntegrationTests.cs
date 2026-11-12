@@ -12,6 +12,8 @@
 // another tenant's flag does not affect this tenant; old histories (no IsSecret field, no ResolveAssets
 // event) still render; an unreadable asset result withholds the payloads; URL query strings are removed
 // including nested ones; and the timeline's error messages are masked from the same history.
+// Revision 1: the run-level output (GET /runs/{id}) is masked too when the last node echoes a bound secret, the
+// run list carries no output, the timeline shows none of it, and a failing name lookup withholds the run output.
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -19,6 +21,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using AgentPlatform.WebApiGateway.Api.Contracts;
 using AgentPlatform.WebApiGateway.Application.Interfaces;
+using AgentPlatform.WebApiGateway.Domain.Enums;
 using AgentPlatform.WebApiGateway.Domain.ValueObjects;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -360,5 +363,114 @@ public sealed class StepDetailsSecretMaskingIntegrationTests : IClassFixture<Aut
 
         Assert.DoesNotContain(Secret, timeline);
         Assert.Contains(Marker, timeline);
+    }
+
+    // ------------------------------------------------------------------ revision 1: run-level output
+
+    /// <summary>Engine view of the run: reports it completed with a scripted output.</summary>
+    private sealed class OutputDispatcher : IWorkflowRunDispatcher
+    {
+        /// <summary>The output the engine reports.</summary>
+        public string? Output { get; set; }
+
+        /// <inheritdoc />
+        public Task DispatchAsync(RunId runId, WorkflowVersionId workflowVersionId, string inputPayloadJson, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        /// <inheritdoc />
+        public Task<(RunStatus? Status, string? OutputPayloadJson)> GetStatusAsync(RunId runId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(((RunStatus?)RunStatus.Completed, Output));
+
+        /// <inheritdoc />
+        public Task<bool> TryRaiseCancelAsync(RunId runId, CancellationToken cancellationToken = default) => Task.FromResult(false);
+    }
+
+    /// <summary>A name reader that always fails, to prove the run output fails closed.</summary>
+    private sealed class FailingNameReader : ISecretAssetNameReader
+    {
+        /// <inheritdoc />
+        public Task<IReadOnlyCollection<string>> GetSecretNamesAsync(TenantId tenantId, IReadOnlyCollection<string> names, CancellationToken cancellationToken = default) =>
+            Task.FromException<IReadOnlyCollection<string>>(new InvalidOperationException("db down"));
+    }
+
+    private async Task<HttpClient> RunClientAsync(string history, string output, bool failingNameLookup)
+    {
+        var dispatcher = new OutputDispatcher { Output = output };
+        var host = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            var trace = new ScriptedTrace { History = history };
+            services.AddScoped<IRunTraceSource>(_ => trace);
+            services.AddScoped<IWorkflowRunDispatcher>(_ => dispatcher);
+            if (failingNameLookup)
+            {
+                services.AddScoped<ISecretAssetNameReader>(_ => new FailingNameReader());
+            }
+        }));
+        var client = host.CreateClient();
+        var response = await client.PostAsJsonAsync("/api/v1/dev-auth/token", new DevTokenHttpRequest(_userId, _tenantId));
+        response.EnsureSuccessStatusCode();
+        var token = (await response.Content.ReadFromJsonAsync<DevTokenHttpResponse>())!.AccessToken;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
+
+    private static string EchoingOutput() => JsonSerializer.Serialize(new
+    {
+        FinalNodeId = "call",
+        Succeeded = true,
+        echoed = $"server saw {Secret}",
+        callback = "https://cb.example.test/h?token=ZZZ#frag",
+    });
+
+    /// <summary>The last node echoes a bound secret into the run output: run detail, run list and timeline show none of it.</summary>
+    [Fact]
+    public async Task RunOutput_EchoingABoundSecret_IsMasked_InRunDetail_RunList_AndTimeline()
+    {
+        await SeedAssetAsync(_tenantId, "ApiKey", Secret, isSecret: true);
+        var runId = await SeedRunAsync();
+        using var client = await RunClientAsync(SecretRun("ApiKey", snapshotIsSecret: true), EchoingOutput(), failingNameLookup: false);
+
+        var detail = await client.GetStringAsync($"/api/v1/runs/{runId}");
+        Assert.DoesNotContain(Secret, detail);
+        Assert.DoesNotContain("ZZZ", detail);
+        using (var document = JsonDocument.Parse(detail))
+        {
+            Assert.False(document.RootElement.GetProperty("outputWithheld").GetBoolean());
+            var output = document.RootElement.GetProperty("outputPayloadJson").GetString()!;
+            Assert.Contains($"server saw {Marker}", output);
+            Assert.Contains("https://cb.example.test/h?[query removed]", output);
+        }
+
+        var list = await client.GetStringAsync("/api/v1/runs?pageSize=200");
+        Assert.Contains(runId.ToString(), list, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(Secret, list);
+        using (var page = JsonDocument.Parse(list))
+        {
+            foreach (var item in page.RootElement.GetProperty("items").EnumerateArray())
+            {
+                Assert.Equal(JsonValueKind.Null, item.GetProperty("outputPayloadJson").ValueKind);
+            }
+        }
+
+        var timeline = await client.GetStringAsync($"/api/v1/runs/{runId}/timeline");
+        Assert.DoesNotContain(Secret, timeline);
+
+        var step = await client.GetStringAsync($"/api/v1/runs/{runId}/steps/call?visit=1");
+        Assert.DoesNotContain(Secret, step);
+    }
+
+    /// <summary>When the secret name lookup fails, the run output is withheld (null, flagged) and nothing leaks anywhere.</summary>
+    [Fact]
+    public async Task RunOutput_WhenTheNameLookupFails_IsWithheld()
+    {
+        await SeedAssetAsync(_tenantId, "ApiKey", Secret, isSecret: false);
+        var runId = await SeedRunAsync();
+        using var client = await RunClientAsync(SecretRun("ApiKey", snapshotIsSecret: false), EchoingOutput(), failingNameLookup: true);
+
+        var detail = await client.GetStringAsync($"/api/v1/runs/{runId}");
+
+        Assert.DoesNotContain(Secret, detail);
+        using var document = JsonDocument.Parse(detail);
+        Assert.True(document.RootElement.GetProperty("outputWithheld").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, document.RootElement.GetProperty("outputPayloadJson").ValueKind);
     }
 }

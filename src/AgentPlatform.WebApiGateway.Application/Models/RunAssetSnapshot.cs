@@ -36,3 +36,13 @@ public sealed record RunAssetSnapshot(AssetSnapshotStatus Status, IReadOnlyList<
     /// <summary>A recorded lookup that could not be read.</summary>
     public static RunAssetSnapshot Unreadable { get; } = new(AssetSnapshotStatus.Unreadable, Array.Empty<AssetSnapshotEntry>());
 }
+
+/// <summary>The sub-workflow runs a history started, read back so their own asset snapshots can be merged in.</summary>
+/// <param name="ParentInstanceId">The engine instance id of the run the history belongs to, or null when the history does not record it.</param>
+/// <param name="ChildInstanceIds">The engine instance ids of the children the history created, in order.</param>
+/// <param name="Unreadable">True when a child event could not be understood; the caller must fail closed.</param>
+public sealed record RunChildInstances(string? ParentInstanceId, IReadOnlyList<string> ChildInstanceIds, bool Unreadable)
+{
+    /// <summary>No children.</summary>
+    public static RunChildInstances None { get; } = new(null, Array.Empty<string>(), false);
+}

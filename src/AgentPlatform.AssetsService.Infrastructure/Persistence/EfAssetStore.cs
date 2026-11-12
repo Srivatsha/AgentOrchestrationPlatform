@@ -36,6 +36,7 @@ using AgentPlatform.AssetsService.Application.Interfaces;
 using AgentPlatform.AssetsService.Domain.Entities;
 using AgentPlatform.AssetsService.Domain.Enums;
 using AgentPlatform.AssetsService.Domain.Exceptions;
+using AgentPlatform.AssetsService.Domain.ValueObjects;
 using AgentPlatform.AssetsService.Infrastructure.Persistence.Records;
 using AgentPlatform.MultiTenancy.Domain.ValueObjects;
 
@@ -82,43 +83,57 @@ public sealed class EfAssetStore : IAssetStore
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
-    /// 1. A write that carries a value is a plain upsert with the flag set (the value replaces the old one;
-    ///    the old value is never read).
-    /// 2. A write with no value reads only the stored row's flag and type, never returns anything, and:
-    ///    secret row staying secret keeps its value (only UpdatedAt moves); secret row turned off throws
-    ///    (the flag cannot reveal the old value); non-secret Text row turned on keeps its value and becomes
-    ///    secret; a non-secret write with no value keeps the historical empty-string behaviour;
+    /// 1. Read the stored row (none for create-only). The effective flag is the request's when given, otherwise the stored
+    ///    Text row's current flag (a missing flag keeps it; a new row is not secret). Only an explicit false turns it off.
+    /// 2. A write that carries a value is a plain upsert with the effective flag (the value replaces the old one; the old
+    ///    value is never read), but a value written while the effective flag is on must be at least 8 characters.
+    /// 3. A write with no value never returns anything, and: secret row staying secret keeps its value (only UpdatedAt moves);
+    ///    secret row explicitly turned off throws (the flag cannot reveal the old value); non-secret Text row turned on keeps its
+    ///    value and becomes secret, but only when the stored value is at least 8 characters (checked here, on the server,
+    ///    without returning it); a non-secret write with no value keeps the historical empty-string behaviour;
     ///    any other secret write without a value throws.
     /// </remarks>
-    public async Task UpsertTextAsync(Guid? projectId, string name, string? value, bool isSecret, DateTimeOffset now, bool createOnly = false)
+    public async Task UpsertTextAsync(Guid? projectId, string name, string? value, bool? isSecret, DateTimeOffset now, bool createOnly = false)
     {
-        if (value is not null)
-        {
-            await UpsertAsync(projectId, name, AssetType.Text, textValue: value, integerValue: null, boolValue: null, jsonValue: null, credentialTargetType: null, credentialScopeName: null, now, createOnly, isSecret).ConfigureAwait(false);
-            return;
-        }
-
         var existing = createOnly ? null : await _db.Assets
             .SingleOrDefaultAsync(a => a.ProjectId == projectId && a.Name == name)
             .ConfigureAwait(false);
 
         var existingIsText = existing is not null && existing.AssetTypeId == AssetType.Text.ToTypeId();
-        if (existing is not null && existing.IsSecret && isSecret && existingIsText)
+        var effectiveSecret = isSecret ?? (existing is not null && existingIsText && existing.IsSecret);
+
+        if (value is not null)
+        {
+            if (effectiveSecret && !SecretAssetRules.IsLongEnough(value))
+            {
+                throw new AssetInvalidInputException(SecretAssetRules.TooShortMessage);
+            }
+
+            await UpsertAsync(projectId, name, AssetType.Text, textValue: value, integerValue: null, boolValue: null, jsonValue: null, credentialTargetType: null, credentialScopeName: null, now, createOnly, effectiveSecret).ConfigureAwait(false);
+            return;
+        }
+
+        if (existing is not null && existing.IsSecret && effectiveSecret && existingIsText)
         {
             existing.UpdatedAt = now.UtcDateTime;
             await _db.SaveChangesAsync().ConfigureAwait(false);
             return;
         }
 
-        if (existing is not null && existing.IsSecret && !isSecret)
+        if (existing is not null && existing.IsSecret && isSecret == false)
         {
             throw new AssetInvalidInputException("A secret asset needs a new value before it can stop being secret.");
         }
 
-        if (isSecret)
+        if (effectiveSecret)
         {
             if (existing is not null && existingIsText)
             {
+                if (!SecretAssetRules.IsLongEnough(existing.TextValue))
+                {
+                    throw new AssetInvalidInputException(SecretAssetRules.TooShortMessage);
+                }
+
                 existing.IsSecret = true;
                 existing.UpdatedAt = now.UtcDateTime;
                 await _db.SaveChangesAsync().ConfigureAwait(false);

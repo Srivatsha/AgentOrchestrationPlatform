@@ -177,8 +177,51 @@ public sealed class AssetSecretsGatewayIntegrationTests : IClassFixture<AuthAndH
         Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(client, "Token", null, "Text", null, isSecret: true)).StatusCode);
         Assert.Equal((SecretValue, true), await StoredAsync(tenantId, null, "Token"));
 
-        Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(client, "Token", null, "Text", "rotated", isSecret: true)).StatusCode);
-        Assert.Equal(("rotated", true), await StoredAsync(tenantId, null, "Token"));
+        Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(client, "Token", null, "Text", "rotated-value", isSecret: true)).StatusCode);
+        Assert.Equal(("rotated-value", true), await StoredAsync(tenantId, null, "Token"));
+    }
+
+    /// <summary>A secret value under 8 characters is a 400 with the fixed message on create, replace and turn-on, and nothing changes.</summary>
+    [Fact]
+    public async Task ShortSecretValue_Is400_WithTheFixedMessage()
+    {
+        var (tenantId, userId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
+        using var client = await ClientAsync(userId, tenantId);
+
+        var create = await PutAsync(client, "Token", null, "Text", "1234567", isSecret: true, createOnly: true);
+        Assert.Equal(HttpStatusCode.BadRequest, create.StatusCode);
+        Assert.Contains("A secret value must be at least 8 characters.", await create.Content.ReadAsStringAsync());
+        Assert.Null(await StoredAsync(tenantId, null, "Token"));
+
+        await PutAsync(client, "Token", null, "Text", SecretValue, isSecret: true, createOnly: true);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PutAsync(client, "Token", null, "Text", "short", isSecret: true)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PutAsync(client, "Token", null, "Text", "short", isSecret: null)).StatusCode);
+        Assert.Equal((SecretValue, true), await StoredAsync(tenantId, null, "Token"));
+
+        await PutAsync(client, "Plain", null, "Text", "tiny", isSecret: false, createOnly: true);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PutAsync(client, "Plain", null, "Text", null, isSecret: true)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PutAsync(client, "Plain", null, "Text", "tiny2", isSecret: true)).StatusCode);
+        Assert.Equal(("tiny", false), await StoredAsync(tenantId, null, "Plain"));
+    }
+
+    /// <summary>A request with no isSecret keeps the stored flag; only an explicit false turns it off.</summary>
+    [Fact]
+    public async Task MissingIsSecret_KeepsTheStoredFlag()
+    {
+        var (tenantId, userId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
+        using var client = await ClientAsync(userId, tenantId);
+        await PutAsync(client, "Token", null, "Text", SecretValue, isSecret: true, createOnly: true);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(client, "Token", null, "Text", "replaced-value-1")).StatusCode);
+        Assert.Equal(("replaced-value-1", true), await StoredAsync(tenantId, null, "Token"));
+        Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(client, "Token", null, "Text", null)).StatusCode);
+        Assert.Equal(("replaced-value-1", true), await StoredAsync(tenantId, null, "Token"));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(client, "Fresh", null, "Text", "some value", createOnly: true)).StatusCode);
+        Assert.Equal(("some value", false), await StoredAsync(tenantId, null, "Fresh"));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(client, "Token", null, "Text", "now public", isSecret: false)).StatusCode);
+        Assert.Equal(("now public", false), await StoredAsync(tenantId, null, "Token"));
     }
 
     /// <summary>Turning the flag off without a value is a 400 and keeps the secret; with a value it becomes a normal asset; turning on keeps the value.</summary>
@@ -189,12 +232,10 @@ public sealed class AssetSecretsGatewayIntegrationTests : IClassFixture<AuthAndH
         using var client = await ClientAsync(userId, tenantId);
         await PutAsync(client, "Token", null, "Text", SecretValue, isSecret: true, createOnly: true);
 
-        foreach (var off in new bool?[] { false, null })
-        {
-            var refused = await PutAsync(client, "Token", null, "Text", null, isSecret: off);
-            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
-            Assert.Equal((SecretValue, true), await StoredAsync(tenantId, null, "Token"));
-        }
+        // Only an explicit false is refused; a missing flag keeps the secret (see MissingIsSecret_KeepsTheStoredFlag).
+        var refused = await PutAsync(client, "Token", null, "Text", null, isSecret: false);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal((SecretValue, true), await StoredAsync(tenantId, null, "Token"));
 
         Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(client, "Token", null, "Text", "now-plain", isSecret: false)).StatusCode);
         Assert.Equal(("now-plain", false), await StoredAsync(tenantId, null, "Token"));

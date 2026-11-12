@@ -20,6 +20,17 @@ public interface IRunTraceSource
 {
     /// <summary>Reads the run's history, or an empty trace if the engine has no record of it yet.</summary>
     Task<RunTrace> GetTraceAsync(RunId runId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reads the history of an engine instance by its instance id (a sub-workflow child, whose id is not a run id).
+    /// The caller must only pass ids it read from an already tenant-checked parent history.
+    /// </summary>
+    /// <param name="instanceId">The engine instance id.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The trace, or an empty trace when the engine has no record of it.</returns>
+    /// <exception cref="NotSupportedException">The source cannot read by instance id (the default); callers treat any exception as "cannot read" and fail closed.</exception>
+    Task<RunTrace> GetInstanceTraceAsync(string instanceId, CancellationToken cancellationToken = default) =>
+        Task.FromException<RunTrace>(new NotSupportedException("This trace source cannot read a history by instance id."));
 }
 
 /// <summary>Reads the human approval a run is currently waiting on.</summary>

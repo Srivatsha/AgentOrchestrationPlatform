@@ -11,8 +11,11 @@
 // text length. Fail closed: any exception returns null.
 //
 // What ends an address while scanning: whitespace, control characters, a double or single quote, backtick,
-// angle brackets and a backslash. Everything else, including ")" and ",", stays part of it, which can
-// swallow a trailing punctuation mark after a query but can never leave query text behind.
+// angle brackets and a backslash that starts a JSON string escape which ends text (backslash then a quote, n, r,
+// t, b or f, or a backslash at the very end). Any other backslash stays part of the address, so "https://h/p\?sig=1"
+// (a JSON-escaped question mark), an escaped ampersand (backslash, u0026) and "\/" (an escaped slash) cannot hide a query.
+// The scheme separator may itself be written "://" or ":\/\/". Everything else, including ")" and ",", stays part
+// of the address, which can swallow a trailing punctuation mark after a query but can never leave query text behind.
 
 using System.Text;
 
@@ -89,15 +92,25 @@ public static class RunUrlQueryRemover
                 schemeEnd++;
             }
 
-            if (schemeEnd + 3 > text.Length || string.CompareOrdinal(text, schemeEnd, "://", 0, 3) != 0)
+            var separatorLength = 0;
+            if (schemeEnd + 3 <= text.Length && string.CompareOrdinal(text, schemeEnd, "://", 0, 3) == 0)
+            {
+                separatorLength = 3;
+            }
+            else if (schemeEnd + 5 <= text.Length && string.CompareOrdinal(text, schemeEnd, @":\/\/", 0, 5) == 0)
+            {
+                separatorLength = 5;
+            }
+
+            if (separatorLength == 0)
             {
                 i = start + 4;
                 continue;
             }
 
-            var bodyStart = schemeEnd + 3;
+            var bodyStart = schemeEnd + separatorLength;
             var end = bodyStart;
-            while (end < text.Length && !IsTerminator(text[end]))
+            while (end < text.Length && !IsTerminator(text, end))
             {
                 end++;
             }
@@ -123,7 +136,7 @@ public static class RunUrlQueryRemover
             {
                 var afterMarker = pathEnd + QueryMarker.Length;
                 end = afterMarker;
-                while (end < text.Length && !IsTerminator(text[end]))
+                while (end < text.Length && !IsTerminator(text, end))
                 {
                     end++;
                 }
@@ -164,7 +177,18 @@ public static class RunUrlQueryRemover
         return result.ToString();
     }
 
-    /// <summary>True for a character that ends a web address while scanning.</summary>
-    private static bool IsTerminator(char c) =>
-        char.IsWhiteSpace(c) || char.IsControl(c) || c is '"' or '\'' or '`' or '<' or '>' or '\\';
+    /// <summary>True when the character at <paramref name="index"/> ends a web address while scanning.</summary>
+    /// <param name="text">The text being scanned.</param>
+    /// <param name="index">The position of the character.</param>
+    /// <remarks>A backslash ends the address only when it starts a JSON string escape that ends text (see this file's header); otherwise it belongs to the address.</remarks>
+    private static bool IsTerminator(string text, int index)
+    {
+        var c = text[index];
+        if (c == '\\')
+        {
+            return index + 1 >= text.Length || text[index + 1] is '"' or '\'' or 'n' or 'r' or 't' or 'b' or 'f';
+        }
+
+        return char.IsWhiteSpace(c) || char.IsControl(c) || c is '"' or '\'' or '`' or '<' or '>';
+    }
 }

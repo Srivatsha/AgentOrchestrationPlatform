@@ -38,17 +38,17 @@ public sealed class AssetsControllerTests
         }
 
         /// <summary>The isSecret and value of the most recent secret-aware Text call.</summary>
-        public (bool IsSecret, string? Value)? LastText { get; private set; }
+        public (bool? IsSecret, string? Value)? LastText { get; private set; }
 
         /// <summary>Records an UpsertText call with the secret flag.</summary>
-        public Task UpsertTextAsync(string name, Guid? projectId, string? value, bool isSecret)
+        public Task UpsertTextAsync(string name, Guid? projectId, string? value, bool? isSecret)
         {
             LastText = (isSecret, value);
             return Record("UpsertText");
         }
 
         /// <summary>Records a CreateText call with the secret flag.</summary>
-        public Task CreateTextAsync(string name, Guid? projectId, string? value, bool isSecret)
+        public Task CreateTextAsync(string name, Guid? projectId, string? value, bool? isSecret)
         {
             LastText = (isSecret, value);
             return Record("CreateText");
@@ -135,18 +135,22 @@ public sealed class AssetsControllerTests
 
     /// <summary>A secret Text request passes the flag and the value through exactly as sent, and an omitted value stays null (keep the stored one).</summary>
     [Fact]
-    public async Task Upsert_SecretText_PassesTheFlagAndAnOmittedValueAsNull()
+    public async Task Upsert_SecretText_PassesTheFlagAndAnOmittedValueAsNull_AndAMissingFlagAsNull()
     {
         var (controller, assets) = Build();
 
         Assert.IsType<NoContentResult>(await controller.Upsert(new UpsertAssetRequest("n", null, "Text", "v", null, null, null, null, null, IsSecret: true)));
-        Assert.Equal((true, "v"), assets.LastText);
+        Assert.Equal(((bool?)true, "v"), assets.LastText);
 
         Assert.IsType<NoContentResult>(await controller.Upsert(new UpsertAssetRequest("n", null, "Text", null, null, null, null, null, null, IsSecret: true)));
-        Assert.Equal((true, (string?)null), assets.LastText);
+        Assert.Equal(((bool?)true, (string?)null), assets.LastText);
 
         Assert.IsType<NoContentResult>(await controller.Upsert(new UpsertAssetRequest("n", null, "Text", null, null, null, null, null, null)));
-        Assert.Equal((false, (string?)null), assets.LastText);
+        // A missing isSecret is passed on as null (keep the stored flag); only an explicit false is false.
+        Assert.Equal(((bool?)null, (string?)null), assets.LastText);
+
+        Assert.IsType<NoContentResult>(await controller.Upsert(new UpsertAssetRequest("n", null, "Text", "plain-value", null, null, null, null, null, IsSecret: false)));
+        Assert.Equal(((bool?)false, "plain-value"), assets.LastText);
     }
 
     /// <summary>A refusal from the store (flag off without a value) is the standard 400.</summary>

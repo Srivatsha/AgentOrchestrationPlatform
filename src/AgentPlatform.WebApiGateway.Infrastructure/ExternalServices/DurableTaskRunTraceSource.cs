@@ -22,9 +22,13 @@ public sealed class DurableTaskRunTraceSource : IRunTraceSource
     }
 
     /// <inheritdoc />
-    public async Task<RunTrace> GetTraceAsync(RunId runId, CancellationToken cancellationToken = default)
+    public Task<RunTrace> GetTraceAsync(RunId runId, CancellationToken cancellationToken = default) =>
+        GetInstanceTraceAsync(runId.ToString(), cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<RunTrace> GetInstanceTraceAsync(string instanceId, CancellationToken cancellationToken = default)
     {
-        var state = await _taskHubClient.GetOrchestrationStateAsync(runId.ToString()).ConfigureAwait(false);
+        var state = await _taskHubClient.GetOrchestrationStateAsync(instanceId).ConfigureAwait(false);
         if (state?.OrchestrationInstance is null)
         {
             // Nothing in the engine yet (just dispatched, or no worker has touched it).
