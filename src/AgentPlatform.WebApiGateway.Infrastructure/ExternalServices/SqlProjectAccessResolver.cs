@@ -50,7 +50,7 @@ public sealed class SqlProjectAccessResolver : IProjectAccessResolver
             SELECT pm.ProjectId
             FROM projects.ProjectMembers pm
             JOIN projects.Projects p ON p.ProjectId = pm.ProjectId AND p.TenantId = @TenantId
-            JOIN tenancy.Roles r ON r.RoleId = pm.PersonaRoleId
+            JOIN tenancy.Roles r ON r.RoleId = pm.RoleId
             WHERE pm.UserId = @UserId AND pm.TenantId = @TenantId AND r.Name = @OwnerPersona;";
 
         var ids = new List<Guid>();

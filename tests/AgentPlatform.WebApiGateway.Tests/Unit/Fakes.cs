@@ -400,6 +400,8 @@ public sealed class FakeRunOperations : IWorkflowRunCanceller, IWorkflowRunRerun
     public (RunId RunId, TenantId TenantId, UserId RequestedBy, string? Reason)? LastCancel { get; private set; }
     /// <summary>The arguments of the most recent rerun, for assertions.</summary>
     public (RunId RunId, TenantId TenantId)? LastRerun { get; private set; }
+    /// <summary>The starting user the most recent rerun was called with, for assertions.</summary>
+    public Guid? LastRerunStartedBy { get; private set; }
 
     /// <inheritdoc />
     public Task RequestCancelAsync(RunId runId, TenantId tenantId, UserId requestedBy, string? reason, CancellationToken cancellationToken)
@@ -412,6 +414,7 @@ public sealed class FakeRunOperations : IWorkflowRunCanceller, IWorkflowRunRerun
     public Task<RunId> RerunAsync(RunId sourceRunId, TenantId tenantId, CancellationToken cancellationToken, Guid? startedByUserId = null)
     {
         LastRerun = (sourceRunId, tenantId);
+        LastRerunStartedBy = startedByUserId;
         return RerunException is not null ? Task.FromException<RunId>(RerunException) : Task.FromResult(RerunResult);
     }
 }
