@@ -33,6 +33,8 @@ export interface NavItemDef {
   readonly icon: (size: number) => ReactNode;
   /** When set, only users holding this permission code see the link (UX only; the server still decides). Omitted means everyone signed in. */
   readonly permission?: string;
+  /** True when the page reads the project scope, so the link carries the current `?projectId=` (owner decision 2026-11-11). */
+  readonly scoped?: boolean;
 }
 
 /** A labelled group of links. */
@@ -49,33 +51,33 @@ export const NAV_GROUPS: readonly NavGroupDef[] = [
   {
     key: 'overview',
     label: 'Overview',
-    items: [{ to: '/dashboard', label: 'Dashboard', icon: (size) => <IconDashboard size={size} />, permission: PERMISSIONS.runsView }],
+    items: [{ to: '/dashboard', label: 'Dashboard', icon: (size) => <IconDashboard size={size} />, permission: PERMISSIONS.runsView, scoped: true }],
   },
   {
     key: 'build',
     label: 'Build',
-    items: [{ to: '/workflow-studio', label: 'Workflow Studio', icon: (size) => <IconStudio size={size} />, permission: PERMISSIONS.workflowsView }],
+    items: [{ to: '/workflow-studio', label: 'Workflow Studio', icon: (size) => <IconStudio size={size} />, permission: PERMISSIONS.workflowsView, scoped: true }],
   },
   {
     key: 'release',
     label: 'Release',
-    items: [{ to: '/release/environments', label: 'Environments', icon: (size) => <IconRelease size={size} />, permission: PERMISSIONS.workflowsView }],
+    items: [{ to: '/release/environments', label: 'Environments', icon: (size) => <IconRelease size={size} />, permission: PERMISSIONS.workflowsView, scoped: true }],
   },
   {
     key: 'execution',
     label: 'Execution',
     items: [
-      { to: '/runs', label: 'Runs', icon: (size) => <IconRuns size={size} />, permission: PERMISSIONS.runsView },
+      { to: '/runs', label: 'Runs', icon: (size) => <IconRuns size={size} />, permission: PERMISSIONS.runsView, scoped: true },
       { to: '/approvals', label: 'Approvals', icon: (size) => <IconApprovals size={size} />, permission: PERMISSIONS.approvalsResolve },
-      { to: '/queues', label: 'Queues', icon: (size) => <IconQueues size={size} /> },
+      { to: '/queues', label: 'Queues', icon: (size) => <IconQueues size={size} />, scoped: true },
     ],
   },
   {
     key: 'configure',
     label: 'Configure',
     items: [
-      { to: '/projects', label: 'Projects', icon: (size) => <IconProjects size={size} /> },
-      { to: '/assets', label: 'Assets', icon: (size) => <IconAssets size={size} /> },
+      { to: '/projects', label: 'Projects', icon: (size) => <IconProjects size={size} />, scoped: true },
+      { to: '/assets', label: 'Assets', icon: (size) => <IconAssets size={size} />, scoped: true },
       { to: '/personas', label: 'Personas', icon: (size) => <IconPersonas size={size} /> },
     ],
   },
