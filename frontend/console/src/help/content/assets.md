@@ -30,7 +30,7 @@ The same name can exist once as a tenant default and once per project. They are 
 
 New asset only creates. If the name already exists in that scope you get a message saying so, and your existing asset is not overwritten. Use **Edit** on the existing row instead.
 
-Created on the main Assets page, an asset is a tenant default. Created on a project's Assets tab, it belongs to that project.
+Created on the main Assets page with **All projects** chosen, an asset is a tenant default; with a project chosen in the page's project picker, it belongs to that project. Created on a project's Assets tab, it belongs to that project.
 
 ## Edit an asset
 

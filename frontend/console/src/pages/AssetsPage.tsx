@@ -6,6 +6,7 @@
  * is always null for them (see `IAssetClient.ts`'s own header), so there is no code path in this
  * component capable of displaying a secret.
  *
+ * Updated 2026-11-11 (build-project-scoping): the standalone route has a project selector backed by the URL (`?projectId=`), with an explicit "All projects".
  * Added 2026-10-30 (flat project scoping): takes an optional `projectId` prop. The standalone
  * `/assets` route renders this with no prop (unfiltered, exactly the prior behavior); a Project's
  * own Assets tab renders it with that project's id, which both narrows the list and scopes
@@ -27,6 +28,8 @@
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/assets`).
  */
 import { useState } from 'react';
+import { useProjectScope } from '../projects/useProjectScope';
+import { ProjectDropdown } from '../components/ProjectDropdown';
 import { useAssets } from '../hooks/useAssets';
 import { useClients } from '../clients/ClientProvider';
 import { Button, EmptyState, JsonInline, PageHeader, ReadOnlyNote, Toolbar } from '../components/ui';
@@ -42,16 +45,18 @@ const TYPE_OPTIONS: AssetTypeName[] = ['Text', 'Integer', 'Bool', 'Json', 'Crede
 
 /**
  * The Assets page: list, create, edit and delete typed config values.
- * @param projectId Optional project scope; null on the standalone /assets route.
+ * @param projectId Optional fixed project scope (a Project's Assets tab); null on the standalone /assets route, where the URL's `projectId` applies.
  * @remarks
  * Steps:
- * 1. Load the assets for the scope.
+ * 1. Resolve the scope: the fixed prop, else the URL's `projectId`, else All projects (null). Standalone shows a project selector. Load the assets for that scope from the server (All projects is sent as an unscoped query, never merged here).
  * 2. "New asset" opens the form in create mode; a row's Edit opens it pre-filled with name and type fixed.
  * 3. Save validates on the client, then sends create-only (create) or upsert (edit); errors show in the form.
  * 4. Delete opens a confirmation naming the row's scope; confirming deletes with the row's own projectId,
  *    and a failure shows an alert on the page.
  */
-export function AssetsPage({ projectId = null }: { projectId?: string | null } = {}) {
+export function AssetsPage({ projectId: fixedProjectId = null }: { projectId?: string | null } = {}) {
+  const urlScope = useProjectScope();
+  const projectId = fixedProjectId ?? urlScope.projectId;
   const { assets, isLoading, error, refresh } = useAssets(projectId);
   const { assetClient } = useClients();
   const canCreate = useCanDo('asset.create');
@@ -174,14 +179,17 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
         subtitle="Typed config values workflows look up by name. Credentials never show a value here."
         className="mb-0"
         actions={
-          canCreate ? (
-            <Toolbar label="Asset actions">
-              <Button variant="primary" onClick={openCreate}>
-                <IconPlus size={16} />
-                New asset
-              </Button>
-            </Toolbar>
-          ) : undefined
+          <>
+            {!fixedProjectId && <ProjectDropdown />}
+            {canCreate && (
+              <Toolbar label="Asset actions">
+                <Button variant="primary" onClick={openCreate}>
+                  <IconPlus size={16} />
+                  New asset
+                </Button>
+              </Toolbar>
+            )}
+          </>
         }
       />
 

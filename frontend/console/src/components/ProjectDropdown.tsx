@@ -1,35 +1,39 @@
 /**
  * File: ProjectDropdown.tsx
- * Added 2026-10-30 (flat project scoping), per the user's own request: "Project dropdown can be
- * top right and can be used in the studio." Reads/writes the single app-wide
- * `SelectedProjectContext` (ProjectContext.tsx) - selecting here is exactly the same action as
- * clicking a project in Workflow Studio's own left pane (or a project card on the Projects page).
- * Deliberately not wired into Approvals (see ProjectContext.tsx's own header for why).
+ * The project selector shared by Workflow Studio's toolbar, the Projects page and the standalone
+ * Dashboard, Queues and Assets pages. It is a plain select with an explicit "All projects" option.
+ * By default it reads and writes the URL scope (`useProjectScope`); the Projects page passes its own
+ * `value`/`onChange` because its scope is the `/projects/:projectId` path.
  *
- * Updated 2026-10-30: per the user's own follow-up ("Top right project dropdown is needed only in
- * places"), it now renders only on the routes where a current project is actually meaningful -
- * Workflow Studio and the Projects pages - rather than cluttering every page in the app (Dashboard,
- * Runs, Approvals, Personas have no use for it).
- *
- * Updated 2026-11-11 (build-tenant-switcher), per the owner: it no longer lives in the application header. The two
- * pages that use it (Workflow Studio's toolbar and the Projects page header actions) render it themselves, so the
- * route check is gone and the pages' tenant-keyed remount discards its list on a tenant switch.
+ * Updated 2026-11-11 (build-project-scoping): the selection moved from React state and `localStorage`
+ * to the URL, and "No project selected" became "All projects".
  */
 import { useProjects } from '../hooks/useProjects';
-import { useSelectedProject } from '../projects/ProjectContext';
+import { useProjectScope } from '../projects/useProjectScope';
 import { IconProjects } from './icons';
 
+/** Props for {@link ProjectDropdown}; both are optional and must be given together. */
+export interface ProjectDropdownProps {
+  /** The controlled project id ('' or null = All projects). Omit to use the URL scope. */
+  value?: string | null;
+  /** Called with the chosen project id, or null for "All projects". Omit to write the URL scope. */
+  onChange?: (projectId: string | null) => void;
+}
+
 /**
- * The "current project" selector, rendered by the pages that use it.
+ * The "current project" selector.
+ * @param props Optional controlled value and change handler.
  * @remarks
  * Steps:
  * 1. Load the tenant's projects with `useProjects` (which refetches on a tenant change).
  * 2. Render nothing while loading or when there are no projects.
- * 3. Otherwise render a labelled select bound to the shared selected-project state.
+ * 3. Otherwise render a labelled select: "All projects" first, then each project; a change goes to `onChange` or the URL.
  */
-export function ProjectDropdown() {
+export function ProjectDropdown({ value, onChange }: ProjectDropdownProps = {}) {
   const { projects, isLoading } = useProjects();
-  const { selectedProjectId, setSelectedProjectId } = useSelectedProject();
+  const scope = useProjectScope();
+  const current = onChange ? (value ?? null) : scope.projectId;
+  const change = onChange ?? scope.setProjectId;
 
   if (isLoading || projects.length === 0) {
     return null;
@@ -39,12 +43,8 @@ export function ProjectDropdown() {
     <label className="flex items-center gap-1.5 text-sm">
       <IconProjects size={16} className="text-ink-muted" aria-hidden="true" />
       <span className="sr-only">Current project</span>
-      <select
-        className="field-input py-1 text-sm"
-        value={selectedProjectId ?? ''}
-        onChange={(e) => setSelectedProjectId(e.target.value || null)}
-      >
-        <option value="">No project selected</option>
+      <select className="field-input py-1 text-sm" value={current ?? ''} onChange={(e) => change(e.target.value || null)}>
+        <option value="">All projects</option>
         {projects.map((p) => (
           <option key={p.projectId} value={p.projectId}>
             {p.name}

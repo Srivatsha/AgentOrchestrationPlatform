@@ -8,7 +8,7 @@
 // project filter returns every project's assets, hence the client-side narrowing below.
 
 import { useAssets } from '../../../hooks/useAssets';
-import { useSelectedProject } from '../../../projects/ProjectContext';
+import { useProjectScope } from '../../../projects/useProjectScope';
 import { NodePropertyEditor, type NodePropertyEditorProps } from './NodePropertyEditor';
 
 /** Same props as {@link NodePropertyEditor}; assets are supplied here. */
@@ -16,7 +16,7 @@ export type BoundNodePropertyEditorProps = Omit<NodePropertyEditorProps, 'assets
 
 /** The property editor wired to the live asset list. */
 export function BoundNodePropertyEditor(props: BoundNodePropertyEditorProps) {
-  const { selectedProjectId } = useSelectedProject();
+  const { projectId: selectedProjectId } = useProjectScope();
   const { assets, isLoading, error } = useAssets(null);
 
   const visible = isLoading || error ? undefined : assets.filter((a) => a.projectId === null || a.projectId === selectedProjectId);

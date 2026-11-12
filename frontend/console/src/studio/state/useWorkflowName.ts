@@ -17,7 +17,7 @@ const client = new HttpWorkflowDefinitionClient();
 /**
  * Resolves the display name for Studio's currently open workflow.
  * @param workflowId The open workflow's id, or '' if none is open.
- * @param selectedProjectId The ambient SelectedProjectContext project, or null if none is selected.
+ * @param selectedProjectId The project scope held in the URL, or null if none is selected.
  * @returns The workflow's real name, or null while unresolved / if it couldn't be resolved at all
  * (callers fall back to displaying the raw id in that case).
  */

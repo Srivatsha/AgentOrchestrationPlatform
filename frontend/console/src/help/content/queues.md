@@ -17,7 +17,7 @@ If you hold the permission to manage queues, **New queue** is shown.
 3. Enter **Max retries**, the number of times an item may be retried after a failure.
 4. Select **Create queue**.
 
-Queues created on a project's Queues tab belong to that project. See [Projects](/help/projects).
+The main Queues page has a project picker (held in the page address) with an explicit **All projects** choice. Queues created with a project chosen, or on a project's Queues tab, belong to that project. See [Projects](/help/projects).
 
 ## Add items
 

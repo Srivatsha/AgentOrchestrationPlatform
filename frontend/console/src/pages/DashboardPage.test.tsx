@@ -10,7 +10,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { DashboardPage, formatProcessingTime } from './DashboardPage';
 import { ClientProvider } from '../clients/ClientProvider';
-import { SelectedProjectProvider } from '../projects/ProjectContext';
 import { ApiError } from '../api/errors';
 import type { DashboardSummary, IDashboardClient } from '../api/IDashboardClient';
 
@@ -25,18 +24,14 @@ function makeSummary(queues: Partial<DashboardSummary['queues']> = {}): Dashboar
   };
 }
 
-/** Renders the page with a faked client and an optionally pre-selected project. */
+/** Renders the page with a faked client and an optional `?projectId=` scope in the URL. */
 function renderPage(getSummary: IDashboardClient['getSummary'], projectId: string | null) {
-  localStorage.clear();
-  if (projectId) localStorage.setItem('console.selectedProjectId', projectId);
   const dashboardClient = { getSummary } as unknown as IDashboardClient;
   render(
-    <MemoryRouter>
-      <SelectedProjectProvider>
-        <ClientProvider clients={{ dashboardClient }}>
-          <DashboardPage />
-        </ClientProvider>
-      </SelectedProjectProvider>
+    <MemoryRouter initialEntries={[projectId ? `/dashboard?projectId=${projectId}` : '/dashboard']}>
+      <ClientProvider clients={{ dashboardClient }}>
+        <DashboardPage />
+      </ClientProvider>
     </MemoryRouter>,
   );
 }

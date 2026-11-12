@@ -13,7 +13,6 @@ import { AppShell } from './AppShell';
 import { AuthContextTestHarness } from '../auth/testHarness';
 import type { PermissionState, SessionNames } from '../auth/AuthContext';
 import { TenantProvider } from '../auth/TenantContext';
-import { SelectedProjectProvider } from '../projects/ProjectContext';
 import { ClientProvider } from '../clients/ClientProvider';
 
 const SESSION = {
@@ -29,14 +28,9 @@ const ALL_CODES = [PERMISSIONS.runsView, PERMISSIONS.workflowsView, PERMISSIONS.
 function renderShell(options: { permissions?: readonly string[] | PermissionState; names?: SessionNames } = {}) {
   return render(
     <AuthContextTestHarness session={SESSION} permissions={options.permissions ?? ALL_CODES} names={options.names}>
-      {/* ClientProvider/SelectedProjectProvider are needed only because AppShell's header always
-          renders ProjectDropdown (router.tsx wraps AppShell the identical way) -- its own
-          useProjects()/useSelectedProject() calls would otherwise throw outside their providers.
-          Neither is overridden with a fake: ProjectDropdown renders nothing on "/dashboard"
-          (outside ROUTES_WHERE_RELEVANT) regardless of what its own network call returns. */}
+      {/* ClientProvider is needed because the shell's pages and header call client hooks. */}
       <ClientProvider>
         <TenantProvider>
-          <SelectedProjectProvider>
             <MemoryRouter initialEntries={['/dashboard']}>
               <Routes>
                 <Route path="/" element={<AppShell />}>
@@ -44,7 +38,6 @@ function renderShell(options: { permissions?: readonly string[] | PermissionStat
                 </Route>
               </Routes>
             </MemoryRouter>
-          </SelectedProjectProvider>
         </TenantProvider>
       </ClientProvider>
     </AuthContextTestHarness>,

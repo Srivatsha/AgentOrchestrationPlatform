@@ -38,12 +38,13 @@
 // (workflowDefinitionClient.ts's own header explains why this previously did not exist at all -
 // SaveDraftAsync was write-only).
 // Updated 2026-11-08 (build-console-design-system): canvas actions and zoom are shared Toolbars; the AI chat pane is shown only to people with the workflow-author permission.
+// Updated 2026-11-11 (build-project-scoping): the project scope is read from the URL (`?projectId=`), not a stored selection; changing it does not reload the open workflow.
 // Updated 2026-11-11 (build-tenant-switcher): the project selector is rendered in the Studio toolbar (it left the application header).
 // Updated 2026-11-11 (build-user-docs): the toolbar carries a "?" link to the Workflow Studio guide page.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { useSelectedProject } from '../../projects/ProjectContext';
+import { useProjectScope } from '../../projects/useProjectScope';
 import { IconPlus, IconSparkles } from '../../components/icons';
 import { Dialog } from '../../components/Dialog';
 import { ProjectDropdown } from '../../components/ProjectDropdown';
@@ -156,7 +157,8 @@ export function WorkflowStudioPage() {
   // Saving needs the workflow-author permission and Test run needs the run-start permission (UX only; the servers re-check every call).
   const canAuthor = useCanDo('workflow.author');
   const canStartRun = useCanDo('run.start');
-  const { selectedProjectId } = useSelectedProject();
+  // The project scope is the URL's `projectId` parameter (absent = All projects); there is no stored selection.
+  const { projectId: selectedProjectId } = useProjectScope();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const catalog = useConnectorCatalog();
@@ -304,9 +306,10 @@ export function WorkflowStudioPage() {
   const graphJson = useMemo(() => JSON.stringify(store.graph), [store.graph]);
 
   /** Opens a different workflow: updates the URL (so a refresh keeps it) and lets the effect below
-   * load its real saved draft. */
+   * load its real saved draft. Keeps the project scope in the URL. */
   function handleOpenWorkflow(id: string): void {
-    navigate(`/workflow-studio?workflowId=${encodeURIComponent(id)}`, { replace: true });
+    const scope = selectedProjectId ? `&projectId=${encodeURIComponent(selectedProjectId)}` : '';
+    navigate(`/workflow-studio?workflowId=${encodeURIComponent(id)}${scope}`, { replace: true });
   }
 
   // Loads the real, previously-saved draft graph whenever the workflow id changes (from the URL,
@@ -379,7 +382,7 @@ export function WorkflowStudioPage() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+  }, [searchParams.get('workflowId')]);
 
   // handleSelectNode / handleSelectEdge (incl. the two-click Connect mode) moved into
   // useCanvasController - see that file's header.
