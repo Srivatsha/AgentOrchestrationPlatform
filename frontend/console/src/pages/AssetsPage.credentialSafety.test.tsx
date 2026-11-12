@@ -10,8 +10,6 @@
  * A final group greps the Assets module source for console calls and for a value field on the credential request.
  * The canary strings below are unique so any leak anywhere is found by a plain substring search.
  */
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -19,6 +17,11 @@ import { AssetsPage } from './AssetsPage';
 import { ClientProvider } from '../clients/ClientProvider';
 import { FakeAssetClient } from '../test/fakeClients';
 import type { AssetSummary } from '../api/IAssetClient';
+import assetsPageSrc from './AssetsPage.tsx?raw';
+import assetValidationSrc from './assetValidation.ts?raw';
+import useAssetsSrc from '../hooks/useAssets.ts?raw';
+import httpAssetClientSrc from '../api/HttpAssetClient.ts?raw';
+import iAssetClientSrc from '../api/IAssetClient.ts?raw';
 import { ALL_CODES, AuthContextTestHarness } from '../auth/testHarness';
 
 /** The secret a user types; must never appear in output, in any payload but its own write, or in a log. */
@@ -148,17 +151,22 @@ describe('AssetsPage credential safety (rendered output, payloads, console logs)
 });
 
 describe('Assets module source never logs and never builds a credential value field', () => {
-  const FILES = ['src/pages/AssetsPage.tsx', 'src/pages/assetValidation.ts', 'src/hooks/useAssets.ts', 'src/api/HttpAssetClient.ts', 'src/api/IAssetClient.ts'];
+  const FILES: [string, string][] = [
+    ['AssetsPage.tsx', assetsPageSrc],
+    ['assetValidation.ts', assetValidationSrc],
+    ['useAssets.ts', useAssetsSrc],
+    ['HttpAssetClient.ts', httpAssetClientSrc],
+    ['IAssetClient.ts', iAssetClientSrc],
+  ];
 
   it('has no console call in any Assets module file', () => {
-    for (const f of FILES) {
-      const src = readFileSync(resolve(process.cwd(), f), 'utf8');
+    for (const [f, src] of FILES) {
       expect(src, f).not.toMatch(/\bconsole\s*\./);
     }
   });
 
   it('the credential pointer request body names no value field', () => {
-    const src = readFileSync(resolve(process.cwd(), 'src/api/HttpAssetClient.ts'), 'utf8');
+    const src = httpAssetClientSrc;
     const start = src.indexOf('upsertCredentialPointer(');
     const body = src.slice(start, src.indexOf('}', src.indexOf('body:', start)));
     expect(body).toContain("assetTypeName: 'Credential'");
