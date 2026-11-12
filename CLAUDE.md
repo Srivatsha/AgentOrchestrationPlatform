@@ -32,7 +32,7 @@ cd frontend/console; npm run build; npx vitest run
 ```
 - **Locked files:** when the dev services are running, `dotnet build` in the main folder fails with MSB3027 "file is locked" errors. These are not compile errors. Stop the services, or build in a separate worktree.
 - **Test database:** integration tests refuse to run unless `AGENTPLATFORM_TEST_DATABASE` names a test database, and they always refuse `AgentPlatformDev`. For your own runs use `AgentPlatformTest` (`$env:AGENTPLATFORM_TEST_DATABASE='AgentPlatformTest'`; how to create it is in `docs/local-development.md`).
-- **Expected test failures:** none. The persona seed tests look up role IDs by name, so the whole suite passes on any migrated and seeded database. The Console suite runs on 4 workers with a 30s timeout (`VITEST_MAX_WORKERS` overrides) and is stable on this machine; always run vitest from an upper-case `C:` path.
+- **Expected test failures:** none. The persona seed tests look up role IDs by name, so the whole suite passes on any migrated and seeded database. The Console suite runs on 4 workers with a 30s timeout (`VITEST_MAX_WORKERS` overrides) and is stable on this machine; always run vitest from an upper-case `C:\` path.
 
 ## Shared resources: do not touch from a build chunk
 - **Database:** `.\SRI` / `AgentPlatformDev` (Windows auth), used by the owner's running services.
