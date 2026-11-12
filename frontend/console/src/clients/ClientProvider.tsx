@@ -26,6 +26,10 @@ import { HttpWorkflowLayoutClient, type IWorkflowLayoutClient } from '../studio/
 import { HttpPromotionClient, type IPromotionClient } from '../studio/api/promotionClient';
 import { HttpTriggersClient, type ITriggersClient } from '../studio/api/triggersClient';
 import { HttpReleaseOverviewClient, type IReleaseOverviewClient } from '../release/api/releaseOverviewClient';
+import { HttpLlmSettingsClient } from '../api/HttpLlmSettingsClient';
+import type { ILlmSettingsClient } from '../api/ILlmSettingsClient';
+import { HttpUsageClient } from '../api/HttpUsageClient';
+import type { IUsageClient } from '../api/IUsageClient';
 import type { IApprovalClient } from '../api/IApprovalClient';
 import type { IWorkflowRunReadClient } from '../api/IWorkflowRunReadClient';
 import type { IDashboardClient } from '../api/IDashboardClient';
@@ -63,6 +67,10 @@ export interface Clients {
   promotionClient: IPromotionClient;
   /** A workflow's triggers, for the release page's Triggers tab. */
   triggersClient: ITriggersClient;
+  /** LLM routing table, require-project-keys setting and provider key slots (build-llm-provider-settings). */
+  llmSettingsClient: ILlmSettingsClient;
+  /** The LLM usage report (build-llm-provider-settings). */
+  usageClient: IUsageClient;
 }
 
 const ClientContext = createContext<Clients | null>(null);
@@ -89,6 +97,8 @@ function defaultClients(): Clients {
     releaseOverviewClient: new HttpReleaseOverviewClient(),
     promotionClient: new HttpPromotionClient(),
     triggersClient: new HttpTriggersClient(),
+    llmSettingsClient: new HttpLlmSettingsClient(),
+    usageClient: new HttpUsageClient(),
   };
 }
 

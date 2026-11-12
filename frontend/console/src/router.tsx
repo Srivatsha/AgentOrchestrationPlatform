@@ -17,6 +17,7 @@ import { ProjectsPage } from './pages/ProjectsPage';
 import { QueuesPage } from './pages/QueuesPage';
 import { AssetsPage } from './pages/AssetsPage';
 import { PersonasPage } from './pages/PersonasPage';
+import { ModelsPage } from './pages/ModelsPage';
 import { HelpPage } from './pages/HelpPage';
 import { EnvironmentsPage } from './release/pages/EnvironmentsPage';
 import { WorkflowReleasePage } from './release/pages/WorkflowReleasePage';
@@ -172,6 +173,17 @@ export const router = createBrowserRouter([
         element: (
           <RouteGuard>
             <PersonasPage />
+          </RouteGuard>
+        ),
+      },
+      {
+        // Added 2026-11-12 (build-llm-provider-settings): Configure > Models. Needs llm.settings.manage; the tenant-wide controls inside also need an Admin and show a read-only state on a 403.
+        path: 'models',
+        element: (
+          <RouteGuard permission={PERMISSIONS.llmSettingsManage}>
+            <ErrorBoundary title="Models">
+              <ModelsPage />
+            </ErrorBoundary>
           </RouteGuard>
         ),
       },

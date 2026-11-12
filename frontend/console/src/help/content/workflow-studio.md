@@ -44,6 +44,8 @@ When you may author, the chat panel on the right lets you describe a change in p
 
 If you tick only some changes and the result would leave the graph invalid, Studio says why and does not apply them. Nothing changes until you apply.
 
+The chat uses the AI key of the workflow's project, so its usage is counted against that project. If the project has no key and there is no tenant default, the chat says no AI key is set and links to the project's **AI keys** tab (see [Projects](/help/projects#ai-keys-and-usage)).
+
 ## Autosave and Save version
 
 - Studio saves your draft automatically while you work. The toolbar shows **Draft saved**, **Autosave paused** or **Autosave failed**. Someone else saving the same workflow can cause a conflict, and Studio tells you.

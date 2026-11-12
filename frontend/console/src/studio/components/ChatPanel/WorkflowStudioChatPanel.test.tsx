@@ -98,7 +98,7 @@ describe('WorkflowStudioChatPanel', () => {
     const { client, onApplyBatch } = setup();
     await sendText('add a check');
     const card = await screen.findByTestId('ai-edit-preview');
-    expect(client.sendTurn).toHaveBeenCalledWith('{}', [{ role: 'user', content: 'add a check' }], expect.any(String), 's1');
+    expect(client.sendTurn).toHaveBeenCalledWith('{}', [{ role: 'user', content: 'add a check' }], expect.any(String), 's1', WF);
     expect(within(card).getByText('Add node "Check amount" (Decision)')).toBeInTheDocument();
     expect(within(card).getByText('Connect Start → Check amount (OnSuccess)')).toBeInTheDocument();
     expect(onApplyBatch).not.toHaveBeenCalled();

@@ -67,5 +67,7 @@ A permission decides whether you can see a page or use an action. Personas bundl
 - **queues.manage:** create queues, add items and re-queue items.
 - **assets.manage:** create, edit and delete assets.
 - **personas.manage:** assign and revoke personas.
+- **llm.settings.manage:** open Models; set or delete AI provider keys (Admins for the whole tenant, Project Owners for their own projects). Changing the routing table and tenant keys also needs the Admin persona.
+- **usage.view:** see LLM usage (tokens and cost) on a project's Usage tab and on Models.
 
 Projects, Queues, Assets and Personas are open for reading to everyone in your tenant. Their buttons need the permission above.

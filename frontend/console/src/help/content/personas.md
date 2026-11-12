@@ -10,6 +10,10 @@ Each card shows a persona's name and the permission codes it grants. The [glossa
 
 The personas a tenant starts with are Admin, Project Owner, Author, Approver and Viewer. See [Getting started](/help/getting-started#personas-and-what-each-can-do) for what each can do.
 
+## Permissions for AI settings
+
+Two permissions control the AI model settings. **llm.settings.manage** opens [Models](/help/models) and lets you set or delete AI provider keys: Admins for the whole tenant, Project Owners for their own projects. Changing the routing table and the tenant's default keys also needs the Admin persona. **usage.view** shows AI usage (tokens and cost) on a project's Usage tab and on Models. Admins and Project Owners (for their own projects) hold both.
+
 ## Assign a persona
 
 If you hold the permission to manage personas, **Assign persona** is shown.
