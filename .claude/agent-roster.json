@@ -316,7 +316,7 @@
     {
       "id": "build-agent-invoke",
       "tier": "10",
-      "status": "In Progress",
+      "status": "Approved",
       "assignedAgent": "Clea"
     },
     {
@@ -395,41 +395,46 @@
       "name": "Architect-Invoke",
       "type": "architect",
       "chunk": "build-agent-invoke",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-11T17:54:01.564Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-11T17:54:01.564Z",
+      "completedAt": "2026-11-12T10:00:00.000Z"
     },
     {
       "name": "Sage",
       "type": "security-agent",
       "chunk": "build-agent-invoke",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-12T01:30:00.000Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-12T01:30:00.000Z",
+      "completedAt": "2026-11-12T10:00:00.000Z"
     },
     {
       "name": "Jocasta",
       "type": "qa-test-engineer-agent",
       "chunk": "build-agent-invoke",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-12T01:30:00.000Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-12T01:30:00.000Z",
+      "completedAt": "2026-11-12T10:00:00.000Z"
     },
     {
       "name": "Tempest",
       "type": "ui-ux-ax-agent",
       "chunk": "build-agent-invoke",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-11T18:05:00.000Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-11T18:05:00.000Z",
+      "completedAt": "2026-11-12T10:00:00.000Z"
     },
     {
       "name": "Clea",
       "type": "middleware-api-agent",
       "chunk": "build-agent-invoke",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-11T18:05:00.000Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-11T18:05:00.000Z",
+      "completedAt": "2026-11-12T10:00:00.000Z"
     },
     {
       "name": "Ghost Rider",

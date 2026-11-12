@@ -9,12 +9,14 @@ Building a workflow here does not make it run anywhere by itself. A saved versio
 1. Open **Workflow Studio** from the left navigation.
 2. Pick a workflow from the list on the left, or open it from a project's **Workflows** tab (see [Projects](/help/projects)).
 3. To create a new workflow, use **+ New workflow** on the Workflows tab of Studio's resources panel (on the left), or the **New workflow** action on a project's Workflows tab. Both need the workflow author permission. Then open it in Studio.
+4. The **Project** group in Studio's toolbar sets which project's workflows you see. The choice is part of the page address, so a link or a refresh keeps it, and **All projects** shows every workflow you can view. Changing it doesn't reload the workflow you have open.
 
 The open workflow is held in the page address, so refreshing keeps you on it.
 
 ## Build
 
 - **Add steps** from the palette, and select a step to edit its properties on the right. Steps include HTTP calls, decisions, transforms, waits, forks and joins, for-each loops, calling another workflow, and a human approval.
+- **Agent** step: runs a reusable agent from the agent catalog. In the properties on the right, pick the **Agent**, then one of its versions. Only a **Published** version can be pinned: Draft versions are listed but cannot be chosen, and there is no "latest" option. The step always runs the exact version you pinned, so publishing a newer version later does not change it; to move to the new version, pin it here and save. The agent can only call the tools on that version's allow-list, and its model and limits also come from the version. Listing agents needs the permission to view agents; without it the lists show a message and the ids already pinned are kept. Studio reports a missing agent or version, a pin that is not Published, and a pin it cannot find in the catalog as problems, and the promotion check repeats this on the server. In **Run simulation** an Agent step returns a canned answer with no tool calls, labelled as simulated.
 - **Connect** steps by joining one step's output to another's input. A connection can loop back to an earlier step, so a workflow can repeat until a condition is met. A loop must have a way out: Studio reports a loop with no exit condition as a problem.
 - Select a connection to set when it is followed.
 - **Undo** and **Redo** step through your edits. **Layout** tidies the graph. **Zoom** controls are on the canvas.

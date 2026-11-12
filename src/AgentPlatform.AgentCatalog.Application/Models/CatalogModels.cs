@@ -47,7 +47,8 @@ public sealed record AgentSummary(
 
 /// <summary>One agent version with all of its content and pinned tool versions.</summary>
 /// <remarks>RowVersion is the publish concurrency token (16 hex characters): the ETag of the version.
-/// A publish must send the value the reviewer saw; any later save of the draft changes it.</remarks>
+/// A publish must send the value the reviewer saw; any later save of the draft changes it.
+/// IsArchived is true when the owning agent has been archived; a run refuses to start from an archived agent.</remarks>
 public sealed record AgentVersionDefinition(
     Guid AgentVersionId,
     Guid AgentId,
@@ -64,7 +65,8 @@ public sealed record AgentVersionDefinition(
     DateTime CreatedAt,
     DateTime? PublishedAt,
     IReadOnlyList<Guid> ToolVersionIds,
-    string RowVersion);
+    string RowVersion,
+    bool IsArchived = false);
 
 /// <summary>One agent with every version. An addition beyond section 21.</summary>
 public sealed record AgentDetail(AgentSummary Agent, IReadOnlyList<AgentVersionDefinition> Versions);

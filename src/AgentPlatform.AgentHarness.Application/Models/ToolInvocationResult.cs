@@ -22,7 +22,10 @@ public enum ToolInvocationErrorKind
     TargetRejected,
 
     /// <summary>The invocation exceeded its allotted time — may or may not be safe to retry, per the connector's own policy.</summary>
-    Timeout
+    Timeout,
+
+    /// <summary>Refused before dispatch (not allowed, or malformed arguments); nothing was sent to any connector.</summary>
+    Refused
 }
 
 /// <summary>

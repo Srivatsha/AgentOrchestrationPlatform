@@ -75,6 +75,24 @@ public sealed class ConfigurationTenantRoutingTableProvider : ITenantRoutingTabl
             $"No LlmRouting configuration entry exists for complexity hint '{complexityHint}' and no 'default' catch-all chain is configured.");
     }
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Look in the tenant's own alias table first.
+    /// 2. Fall back to the platform-wide alias table.
+    /// 3. Return null when neither names the alias, so the routing policy refuses the call.
+    /// </remarks>
+    public IReadOnlyList<RoutingTableEntry>? GetAliasChain(Guid tenantId, string modelAlias)
+    {
+        if (_options.TenantModelAliases.TryGetValue(tenantId.ToString(), out var tenantAliases)
+            && tenantAliases.TryGetValue(modelAlias, out var tenantChain))
+        {
+            return Map(tenantChain);
+        }
+
+        return _options.ModelAliases.TryGetValue(modelAlias, out var chain) ? Map(chain) : null;
+    }
+
     /// <summary>Maps bound configuration candidates onto the Application-level <see cref="RoutingTableEntry"/> shape.</summary>
     /// <param name="candidates">The configured candidates, in order.</param>
     /// <returns>The same candidates as <see cref="RoutingTableEntry"/> values.</returns>

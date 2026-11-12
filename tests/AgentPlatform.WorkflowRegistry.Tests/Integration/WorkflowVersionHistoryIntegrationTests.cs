@@ -77,12 +77,12 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
 
     /// <summary>Builds the catalog under test.</summary>
     private static EfWorkflowVersionCatalog Catalog(WorkflowRegistryDbContext c, bool makerChecker = true) =>
-        new(c, Store(c), new FixedPolicy(makerChecker), new FixedAccessor(TestSupport.DevTenantId));
+        new(c, Store(c), new FixedPolicy(makerChecker), new FixedAccessor(TestSupport.DevTenantId), TestSupport.PinResolver());
 
     /// <summary>Builds the promotion service, with maker-checker on or off.</summary>
     private static EfPromotionService Promotions(WorkflowRegistryDbContext c, bool makerChecker = true) =>
         new(c, new FixedPolicy(makerChecker), new FixedAccessor(TestSupport.DevTenantId),
-            new LoggingDomainEventPublisher(NullLogger<LoggingDomainEventPublisher>.Instance), TimeProvider.System);
+            new LoggingDomainEventPublisher(NullLogger<LoggingDomainEventPublisher>.Instance), TimeProvider.System, TestSupport.PinResolver());
 
     // ---- optimistic concurrency -------------------------------------------------------------
 
@@ -300,7 +300,7 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
         }
 
         await using var other = TestSupport.BuildContext(Guid.NewGuid());
-        var catalog = new EfWorkflowVersionCatalog(other, Store(other), new FixedPolicy(true), new FixedAccessor(Guid.NewGuid()));
+        var catalog = new EfWorkflowVersionCatalog(other, Store(other), new FixedPolicy(true), new FixedAccessor(Guid.NewGuid()), TestSupport.PinResolver());
         await Assert.ThrowsAsync<WorkflowNotFoundException>(() => catalog.ListVersionsAsync(new WorkflowId(_workflowId)));
         await Assert.ThrowsAsync<WorkflowNotFoundException>(() => catalog.GetHeadAsync(new WorkflowId(_workflowId)));
         await Assert.ThrowsAsync<WorkflowNotFoundException>(() => catalog.GetPromotionOverviewAsync(new WorkflowId(_workflowId)));

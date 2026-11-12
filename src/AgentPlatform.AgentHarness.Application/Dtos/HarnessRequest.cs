@@ -23,6 +23,7 @@ namespace AgentPlatform.AgentHarness.Application.Dtos;
 /// </param>
 /// <param name="ToolSchemas">The tool schemas available to this node.</param>
 /// <param name="Budget">The token budget this turn sequence must respect.</param>
+/// <param name="Agent">Optional agent-run settings (tool binding, model alias, iteration ceiling). Null for harness.turn, which behaves exactly as before.</param>
 public sealed record HarnessRequest(
     Guid RunId,
     string NodeId,
@@ -30,4 +31,5 @@ public sealed record HarnessRequest(
     string SystemInstructions,
     string TaskInput,
     IReadOnlyList<string> ToolSchemas,
-    TokenBudget Budget);
+    TokenBudget Budget,
+    HarnessAgentOptions? Agent = null);

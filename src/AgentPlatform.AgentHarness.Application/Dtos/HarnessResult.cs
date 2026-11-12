@@ -24,7 +24,13 @@ public enum HarnessOutcome
     MaxIterationsExceeded,
 
     /// <summary>The LLM Gateway reported the run's token budget exceeded during this turn sequence; the caller should halt gracefully.</summary>
-    LlmBudgetExceeded
+    LlmBudgetExceeded,
+
+    /// <summary>Agent runs only: the prompt (instructions, tools and context) still does not fit the agent's MaxContextTokens after compaction.</summary>
+    ContextLimitExceeded,
+
+    /// <summary>Agent runs only: the LLM call itself failed (for example an unknown model alias or a provider outage). See <see cref="HarnessResult.ErrorMessage"/>.</summary>
+    LlmCallFailed
 }
 
 /// <summary>The result of one <see cref="Interfaces.IAgentHarness.RunTurnAsync"/> call.</summary>
@@ -32,8 +38,12 @@ public enum HarnessOutcome
 /// <param name="FinalAnswerText">The model's final answer text, when <paramref name="Outcome"/> is <see cref="HarnessOutcome.FinalAnswer"/>; otherwise <c>null</c>.</param>
 /// <param name="FinalContext">The context as of the end of this call, including whatever compaction passes ran.</param>
 /// <param name="IterationsUsed">How many assemble/call/parse/invoke iterations this call actually ran.</param>
+/// <param name="ToolCalls">Agent runs only: every tool call the model requested, in order, including refusals. Empty for harness.turn.</param>
+/// <param name="ErrorMessage">Agent runs only: the failure detail when <see cref="HarnessOutcome.LlmCallFailed"/>.</param>
 public sealed record HarnessResult(
     HarnessOutcome Outcome,
     string? FinalAnswerText,
     AgentContext FinalContext,
-    int IterationsUsed);
+    int IterationsUsed,
+    IReadOnlyList<HarnessToolCallRecord>? ToolCalls = null,
+    string? ErrorMessage = null);

@@ -12,6 +12,7 @@
 // be constructed without it. Bindings are not checked either: a binding's target can only be judged
 // with the Runner's rules, and an unresolved one fails its node with a clear message at run time.
 
+using AgentPlatform.WorkflowRegistry.Application.Models;
 using AgentPlatform.WorkflowRegistry.Application.Services;
 using AgentPlatform.WorkflowRegistry.Domain.Entities;
 using AgentPlatform.WorkflowRegistry.Domain.Enums;
@@ -33,6 +34,7 @@ public static class PromotionGraphValidator
     /// <summary>Every node type that can run, with the properties it can't run without.</summary>
     private static readonly IReadOnlyDictionary<string, string[]> RequiredPropertiesByNodeType = new Dictionary<string, string[]>(StringComparer.Ordinal)
     {
+        ["agent.invoke"] = new[] { "AgentId", "AgentVersionId" },
         ["approval.human"] = new[] { "AssigneeRule", "SlaWindowMinutes" },
         ["decision"] = new[] { "Field", "Operator", "ExpectedValue" },
         ["harness.turn"] = new[] { "SystemInstructions" },
@@ -58,7 +60,10 @@ public static class PromotionGraphValidator
     /// 3. Refuse any loop with no way out (see <see cref="CheckCycles"/>).
     /// 4. Refuse any credential scope that isn't on the allowed list.
     /// </remarks>
-    public static IReadOnlyList<PromotionIssue> Validate(WorkflowGraphDocument graph, IReadOnlyCollection<(string TargetType, string ScopeName)> allowedScopes)
+    public static IReadOnlyList<PromotionIssue> Validate(
+        WorkflowGraphDocument graph,
+        IReadOnlyCollection<(string TargetType, string ScopeName)> allowedScopes,
+        IReadOnlyDictionary<Guid, ResolvedAgentPin>? agentPins = null)
     {
         var issues = new List<PromotionIssue>();
 
@@ -82,8 +87,9 @@ public static class PromotionGraphValidator
         }
 
         issues.AddRange(CheckCycles(graph));
+        issues.AddRange(CheckAgentPins(graph, agentPins));
 
-        foreach (var (targetType, scopeName) in CredentialScopeDeriver.Derive(graph))
+        foreach (var (targetType, scopeName) in CredentialScopeDeriver.Derive(graph, agentPins))
         {
             if (!allowedScopes.Contains((targetType, scopeName)))
             {
@@ -95,6 +101,69 @@ public static class PromotionGraphValidator
     }
 
     /// <summary>
+    /// Checks every agent.invoke node's pin against what the Agent Catalog says, for the workflow's own tenant.
+    /// </summary>
+    /// <param name="graph">The graph about to be promoted.</param>
+    /// <param name="agentPins">The pins resolved for this tenant, keyed by agent version id; a pin absent from it is missing or belongs to another tenant.</param>
+    /// <returns>One issue per problem; nothing for a graph with no agent.invoke nodes.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. AgentVersionId must be a literal GUID (a binding or the word latest is refused: a run never resolves latest).
+    /// 2. The version must exist for this tenant, be Published, belong to the named AgentId, and its agent must not be archived.
+    /// 3. Every tool version it pins must resolve for this tenant (TOOL_VERSION_NOT_FOUND otherwise, compared against the pinned count) and be Published (checked again because promotion is the last gate).
+    /// The credential scopes the tools ask for are checked against the allowed list by the caller, using the same derivation the promote path declares.
+    /// </remarks>
+    private static IEnumerable<PromotionIssue> CheckAgentPins(WorkflowGraphDocument graph, IReadOnlyDictionary<Guid, ResolvedAgentPin>? agentPins)
+    {
+        foreach (var node in graph.Nodes.Where(n => n.NodeType == CredentialScopeDeriver.AgentInvokeNodeType))
+        {
+            node.Properties.TryGetValue("AgentVersionId", out var versionText);
+            node.Properties.TryGetValue("AgentId", out var agentText);
+            if (string.IsNullOrWhiteSpace(versionText))
+            {
+                continue;
+            }
+
+            if (!Guid.TryParse(versionText, out var versionId) || (!string.IsNullOrWhiteSpace(agentText) && !Guid.TryParse(agentText, out _)))
+            {
+                yield return new PromotionIssue("AGENT_PIN_INVALID", $"{Name(node)} must pin an exact agent version (a GUID), not a binding or 'latest'.", node.NodeId);
+                continue;
+            }
+
+            if (agentPins is null || !agentPins.TryGetValue(versionId, out var pin))
+            {
+                yield return new PromotionIssue("AGENT_PIN_NOT_FOUND", $"{Name(node)} pins an agent version that does not exist.", node.NodeId);
+                continue;
+            }
+
+            if (!pin.IsPublished)
+            {
+                yield return new PromotionIssue("AGENT_VERSION_NOT_PUBLISHED", $"{Name(node)} pins an agent version that is not published yet.", node.NodeId);
+            }
+
+            if (!string.IsNullOrWhiteSpace(agentText) && Guid.TryParse(agentText, out var agentId) && agentId != pin.AgentId)
+            {
+                yield return new PromotionIssue("AGENT_PIN_INVALID", $"{Name(node)} names an agent that the pinned version does not belong to.", node.NodeId);
+            }
+
+            if (pin.IsArchived)
+            {
+                yield return new PromotionIssue("AGENT_ARCHIVED", $"{Name(node)} pins a version of an agent that has been archived.", node.NodeId);
+            }
+
+            if (pin.PinnedToolCount is int pinnedCount && pinnedCount > pin.Tools.Count)
+            {
+                yield return new PromotionIssue("TOOL_VERSION_NOT_FOUND", $"{Name(node)} pins an agent version with a tool version that does not exist.", node.NodeId);
+            }
+
+            foreach (var tool in pin.Tools.Where(t => !t.IsPublished))
+            {
+                yield return new PromotionIssue("TOOL_VERSION_NOT_PUBLISHED", $"{Name(node)} uses tool '{tool.ToolName}', whose pinned version is not published.", node.NodeId);
+            }
+        }
+    }
+
+    /// <summary>
     /// Refuses a loop that could run forever. A loop passes if a member has a non-Always edge leaving
     /// it, holds a for-each (whose item limit bounds it), or declares a positive MaxIterations. The
     /// same reading as cycleExitRule.ts, whose header records why an escape edge counts even though
@@ -102,6 +171,13 @@ public static class PromotionGraphValidator
     /// </summary>
     /// <param name="graph">The graph to check.</param>
     /// <returns>One issue per loop with no way out.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Find every strongly-connected loop (<see cref="FindCycles"/>).
+    /// 2. A loop is fine when an edge that is not Always leaves it (an escape).
+    /// 3. Otherwise it is fine when a member is a for-each or declares a positive MaxIterations.
+    /// 4. Otherwise report CYCLE_NO_EXIT at the loop's first member.
+    /// </remarks>
     private static IEnumerable<PromotionIssue> CheckCycles(WorkflowGraphDocument graph)
     {
         foreach (var cycle in FindCycles(graph))

@@ -8,6 +8,10 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using AgentPlatform.AgentCatalog.Application.Interfaces;
+using AgentPlatform.AgentCatalog.Application.Services;
+using AgentPlatform.AgentCatalog.Infrastructure.Persistence;
 using AgentPlatform.MultiTenancy.Infrastructure.Persistence;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
 using AgentPlatform.WorkflowRegistry.Application.Services;
@@ -69,6 +73,15 @@ public static class WorkflowRegistryServiceCollectionExtensions
         services.AddScoped<IPromotionPolicyProvider, EfPromotionPolicyProvider>();
         services.AddScoped<IDomainEventPublisher, LoggingDomainEventPublisher>();
         services.AddScoped<IPromotionService, EfPromotionService>();
+
+        // The promotion gate and the Promote panel read agent pins through the Agent Catalog's read contracts
+        // (never its tables). Every host that calls AddWorkflowRegistry therefore gets the readers and their SQL
+        // stores; TryAdd leaves a host's own fuller catalog registration (the Gateway's AddAgentCatalog) in charge.
+        services.TryAddScoped<IAgentCatalogStore>(_ => new SqlAgentCatalogStore(connectionString));
+        services.TryAddScoped<IToolCatalogStore>(_ => new SqlToolCatalogStore(connectionString));
+        services.TryAddScoped<IAgentCatalogReader, AgentCatalogReader>();
+        services.TryAddScoped<IToolCatalogReader, ToolCatalogReader>();
+        services.AddScoped<IAgentPinResolver, AgentPinResolver>();
 
         services.AddScoped<ITriggerDefinitionRepository, EfTriggerDefinitionRepository>();
         services.AddScoped<ITriggerFireLedger, IdempotentTriggerFireLedger>();

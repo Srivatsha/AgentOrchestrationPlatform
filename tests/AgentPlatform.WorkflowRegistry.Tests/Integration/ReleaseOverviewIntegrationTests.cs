@@ -160,7 +160,8 @@ public class ReleaseOverviewIntegrationTests : IAsyncLifetime
         new OpenPolicy(),
         new FixedAccessor(tenantId),
         new LoggingDomainEventPublisher(NullLogger<LoggingDomainEventPublisher>.Instance),
-        at.HasValue ? new FixedClock(at.Value) : TimeProvider.System);
+        at.HasValue ? new FixedClock(at.Value) : TimeProvider.System,
+        TestSupport.PinResolver());
 
     /// <summary>Reads every page for a tenant and project filter and returns all rows, proving absence over the full result.</summary>
     /// <param name="projectId">Optional project filter.</param>
