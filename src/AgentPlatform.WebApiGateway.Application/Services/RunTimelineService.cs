@@ -22,14 +22,17 @@ public sealed class RunTimelineService : IRunTimelineService
     private readonly IRunTraceSource _traceSource;
     private readonly IRunApprovalWaitReader _approvalReader;
     private readonly IRunPayloadRedactor _redactor;
+    private readonly IRunSecretMaskerFactory _maskerFactory;
 
     /// <summary>Creates the service over its ports.</summary>
     /// <param name="runReader">Reads the run (tenant-checked).</param>
     /// <param name="traceSource">Engine history.</param>
     /// <param name="approvalReader">The pending approval, if any.</param>
     /// <param name="redactor">Redacts node summaries and error messages (spec section 22, "Redaction").</param>
-    public RunTimelineService(IWorkflowRunReader runReader, IRunTraceSource traceSource, IRunApprovalWaitReader approvalReader, IRunPayloadRedactor redactor)
+    /// <param name="maskerFactory">Builds the per-run secret masker (build-asset-secrets); the history is already in hand here.</param>
+    public RunTimelineService(IWorkflowRunReader runReader, IRunTraceSource traceSource, IRunApprovalWaitReader approvalReader, IRunPayloadRedactor redactor, IRunSecretMaskerFactory maskerFactory)
     {
+        _maskerFactory = maskerFactory;
         _runReader = runReader;
         _traceSource = traceSource;
         _approvalReader = approvalReader;
@@ -45,7 +48,7 @@ public sealed class RunTimelineService : IRunTimelineService
     ///    Succeeded flag says whether the WORKFLOW succeeded (a workflow that ends on a failed node is
     ///    still a Completed orchestration); a Failed orchestration crashed and carries the engine's text.
     /// 4. If a step is paused on an approval, attach the pending approval row (assignee + SLA).
-    /// 5. Redact the outcome summary and every node's summary and error message before returning
+    /// 5. Mask secret asset values (build-asset-secrets), then redact, the outcome summary and every node's summary and error message before returning
     ///    (fail closed: a field that cannot be redacted is null). The run's own output and input arrive
     ///    already redacted from the reader.
     /// </remarks>
@@ -54,6 +57,7 @@ public sealed class RunTimelineService : IRunTimelineService
         var run = await _runReader.GetAsync(runId, tenantId, cancellationToken).ConfigureAwait(false);
         var trace = await _traceSource.GetTraceAsync(runId, cancellationToken).ConfigureAwait(false);
         var parsed = RunHistoryParser.Parse(trace.HistoryJson);
+        var masker = await _maskerFactory.CreateAsync(trace.HistoryJson, tenantId, cancellationToken).ConfigureAwait(false);
 
         var terminal = run.Status is RunStatus.Completed or RunStatus.Failed or RunStatus.Cancelled;
         var (outcome, summary, finalNode) = DeriveOutcome(run, trace);
@@ -69,13 +73,13 @@ public sealed class RunTimelineService : IRunTimelineService
             run.Status.ToString(),
             terminal,
             outcome,
-            _redactor.Redact(summary),
+            MaskAndRedact(summary, masker),
             finalNode,
             // The persisted times are when the Gateway first OBSERVED each status, which for a short
             // run is the same read for both (a false "took 0 ms"). The engine knows the real ones.
             trace.EngineStartedAt ?? run.StartedAt,
             trace.EngineCompletedAt ?? run.CompletedAt,
-            RedactSteps(WithInlineSteps(parsed.Nodes, run.OutputPayloadJson)),
+            RedactSteps(WithInlineSteps(parsed.Nodes, run.OutputPayloadJson), masker),
             approval,
             terminal ? null : parsed.WaitingUntilUtc,
             HistoryAvailable: trace.HistoryJson is not null,
@@ -84,8 +88,18 @@ public sealed class RunTimelineService : IRunTimelineService
 
     /// <summary>Returns the steps with their free-text fields (summary, error message) redacted.</summary>
     /// <param name="steps">The raw steps.</param>
-    private IReadOnlyList<RunNodeStep> RedactSteps(IReadOnlyList<RunNodeStep> steps) =>
-        steps.Select(n => n with { Summary = _redactor.Redact(n.Summary), ErrorMessage = _redactor.Redact(n.ErrorMessage) }).ToList();
+    /// <param name="masker">The run's secret masker.</param>
+    private IReadOnlyList<RunNodeStep> RedactSteps(IReadOnlyList<RunNodeStep> steps, IRunSecretMasker masker) =>
+        steps.Select(n => n with { Summary = MaskAndRedact(n.Summary, masker), ErrorMessage = MaskAndRedact(n.ErrorMessage, masker) }).ToList();
+
+    /// <summary>Masks secret values, then redacts; null (withhold) when either stage fails.</summary>
+    /// <param name="text">The text, or null.</param>
+    /// <param name="masker">The run's secret masker.</param>
+    private string? MaskAndRedact(string? text, IRunSecretMasker masker)
+    {
+        var masked = masker.Mask(text);
+        return masked is null && !string.IsNullOrEmpty(text) ? null : _redactor.Redact(masked);
+    }
 
     /// <summary>Merges the steps only the run's output reports into the activity steps, in time order. A stable sort keeps same-instant steps in recorded order.</summary>
     private static IReadOnlyList<RunNodeStep> WithInlineSteps(IReadOnlyList<RunNodeStep> activitySteps, string? outputPayloadJson)

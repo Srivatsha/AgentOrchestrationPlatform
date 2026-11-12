@@ -26,7 +26,7 @@ If you hold the permission to start runs, **Start run** is shown.
 Select a run to see:
 
 - The status, workflow, version, project, trigger, start and end times, and how long it took (or how long it has been running).
-- **Input** and **Output**, the data the run started with and produced. Sensitive values, such as anything named like a password, secret, token or key, are shown as `[REDACTED]`. Long payloads are shortened. Both are shown as formatted, coloured JSON with line numbers, collapsible objects and lists, **Wrap** and **Copy**. Only spacing is added; if the text is not valid JSON, a note says so and it is shown exactly as received.
+- **Input** and **Output**, the data the run started with and produced. Sensitive values, such as anything named like a password, secret, token or key, are shown as `[REDACTED]`. Long payloads are shortened. The output can also show `[secret withheld]` where a secret asset's value would have appeared. If the output could not be masked safely, it is not shown at all and the page says **Run output withheld: it could not be shown safely.** The same applies to the input, which then reads **Run input withheld: it could not be shown safely.** Both are shown as formatted, coloured JSON with line numbers, collapsible objects and lists, **Wrap** and **Copy**. Only spacing is added; if the text is not valid JSON, a note says so and it is shown exactly as received.
 - The **workflow graph** and a timeline of the **node steps** the run went through, each with its own status, the failure reason where one was recorded, and any waits.
 - **Run again of**, a link to the earlier run when this run was started with Run again.
 - A banner when the run is waiting. A paused run names the person or role it is waiting on, the step, and the deadline. See [Approvals](/help/approvals). A run waiting on a timer says when it resumes.
@@ -72,6 +72,8 @@ If you do not have the permission to view workflows, the graph pane says so and 
 - **Attempts**, one entry per try with its outcome, times and any error, for example "Attempt 2 of 3". Where the maximum number of tries was not recorded it says just "Attempt 2".
 - **Model, tokens and cost**, the language model calls the step made: the model and provider, prompt and completion tokens, and cost in US dollars, with totals. If a step made many calls only the first are listed (it says "showing first 10 of 25") and the totals cover all of them. **No LLM calls** means the step made none. **Not recorded for this run** means the run is from before usage was tied to steps, so nothing can be said either way.
 - For a workflow call, the workflow it called. It runs inside this run and has no run of its own.
+
+Values from secret Text assets are never shown: an input property bound to one reads `[secret withheld]` and is marked **Secret withheld**, and the value is hidden wherever else it appears. In any web address, the part after the `?` is removed and replaced with `?[query removed]`, because it can carry keys or signatures. The scheme, host and path are kept.
 
 Values are redacted and shortened exactly as elsewhere in Runs, and there is no way to show the raw value. The panel does not show service log lines. Where the platform records nothing, it says so in words rather than leaving a blank. If the step details cannot be loaded, the panel says why: you may lack the permission to view runs, the step may not exist, or the read failed, in which case **Try again** reads it again. The rest of the panel still shows.
 

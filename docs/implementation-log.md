@@ -9,6 +9,15 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-11: Asset secrets and step payload hardening
+`c448d26` merges `feat/asset-secrets`. Chunk `build-asset-secrets`: Architect Keystone (Opus), 2 revision cycles, built by Maria Hill (backend) and Jimmy Woo (Console), security review by Sentinel-Secrets (approved on its third review; every blocking fix re-reviewed).
+- Text assets can be marked secret (migration 0036): write-only, 8-character minimum, withheld in every Assets read.
+- The Runner records which bound assets are secret (optional field on the recorded lookup; orchestration unchanged; replay tests for old and new history shapes).
+- The Gateway masks secret values by value in step details, run detail, timeline and approval inbox, and removes query strings from web addresses; fail closed.
+- Tests: Gateway 666/666, Assets 87/87, Agent Runner 271/271 (includes a real-engine sub-workflow test), Console 895/895.
+- **Apply:** `--seed` (0036), then restart the services.
+- **Owner decisions:** accept the at-rest limits for now; keep the 8-character minimum; leave legacy sub-workflow runs fully withheld for now (the H-1 follow-up is parked). Deployment docs must grant the Gateway SELECT on `[dt].Instances`.
+
 ## 2026-11-11: Integration tests need their own database
 `631e1e4`: `tests/Shared/TestDatabase.cs` no longer falls back to `AgentPlatformDev`. Integration tests stop with a message unless `AGENTPLATFORM_TEST_DATABASE` names a test database, and they always refuse `AgentPlatformDev`. Test runs that fell back to it had created about 4,000 test tenants, cleaned up the same day (backup `AgentPlatformDev_before_user_cleanup_20261111.bak`). For your own runs, `AgentPlatformTest` exists and is migrated; see docs/local-development.md.
 

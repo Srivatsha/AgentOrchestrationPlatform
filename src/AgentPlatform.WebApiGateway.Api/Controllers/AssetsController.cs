@@ -6,6 +6,9 @@
 // value is present" path, so a caller can't smuggle a value into the wrong column.
 // 2026-11-07 (build-console-module-fixes G11/G14): CreateOnly in the body selects the no-overwrite
 // IAssetCreator; invalid input maps to 400, a taken name to 409.
+// 2026-11-11 (build-asset-secrets): IsSecret on the request; list items carry isSecret/valueWithheld and
+// never a secret value; a secret Text value is write-only. Revision 1: a missing isSecret keeps the stored
+// flag (only an explicit false turns it off), and a secret value must be at least 8 characters (400).
 
 using System.Text.Json;
 using AgentPlatform.AssetsService.Application.Interfaces;
@@ -53,14 +56,23 @@ public sealed class AssetsController : ControllerBase
     public async Task<IActionResult> Upsert([FromBody] UpsertAssetRequest request)
     {
         var create = request.CreateOnly == true;
+        // Null (field absent) means "keep the asset's current flag"; only an explicit false turns it off.
+        var isSecret = request.IsSecret;
+        if (isSecret == true && request.AssetTypeName != "Text")
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "Only a Text asset can be secret.");
+        }
+
         try
         {
             switch (request.AssetTypeName)
             {
                 case "Text":
+                    // TextValue is passed as sent (null when omitted): the store decides keep-value,
+                    // flag-off and secret-needs-value against the stored row. The value is never echoed.
                     await (create
-                        ? _creator.CreateTextAsync(request.Name, request.ProjectId, request.TextValue ?? string.Empty)
-                        : _writer.UpsertTextAsync(request.Name, request.ProjectId, request.TextValue ?? string.Empty)).ConfigureAwait(false);
+                        ? _creator.CreateTextAsync(request.Name, request.ProjectId, request.TextValue, isSecret)
+                        : _writer.UpsertTextAsync(request.Name, request.ProjectId, request.TextValue, isSecret)).ConfigureAwait(false);
                     break;
                 case "Integer":
                     if (request.IntegerValue is null)
@@ -152,7 +164,10 @@ public sealed class AssetsController : ControllerBase
 
 /// <summary>Wire request for <see cref="AssetsController.Upsert"/>. Exactly one of the typed value
 /// fields is meaningful, selected by <see cref="AssetTypeName"/> - never inferred from which field
-/// happens to be non-null. <see cref="CreateOnly"/> (added 2026-11-07, G11) true means "create, and
+/// happens to be non-null. <see cref="IsSecret"/> (build-asset-secrets, Text only): true makes the value write-only;
+/// on an edit, omitting <c>TextValue</c> keeps the stored value of an asset that stays secret, and turning
+/// the flag off needs a <c>TextValue</c> in the same request (400 otherwise). A missing (null) <c>IsSecret</c> on an edit keeps the
+/// stored flag; only an explicit false turns it off; a new asset with no flag is not secret. A secret value must be at least 8 characters (400). <see cref="CreateOnly"/> (added 2026-11-07, G11) true means "create, and
 /// refuse with 409 if the name is taken at that scope"; null or false is an edit (upsert).</summary>
 public sealed record UpsertAssetRequest(
     string Name,
@@ -164,4 +179,5 @@ public sealed record UpsertAssetRequest(
     string? JsonValue,
     string? CredentialTargetType,
     string? CredentialScopeName,
-    bool? CreateOnly = null);
+    bool? CreateOnly = null,
+    bool? IsSecret = null);

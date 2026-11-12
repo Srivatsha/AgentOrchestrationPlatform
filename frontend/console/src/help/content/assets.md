@@ -32,6 +32,17 @@ New asset only creates. If the name already exists in that scope you get a messa
 
 Created on the main Assets page with **All projects** chosen, an asset is a tenant default; with a project chosen in the page's project picker, it belongs to that project. Created on a project's Assets tab, it belongs to that project.
 
+## Secret Text assets
+
+Tick **Secret** on a Text asset when its value should not be seen again after it is saved, for example a webhook address or a signing token that is not a login.
+
+- **Write-only.** The value is never shown again: not in the list, not in the edit form and not in run step details. The list shows **Secret value hidden**. There is no reveal or copy control.
+- **Replace it.** Select **Edit**, type a new value and save. Leave the value empty to keep the stored one.
+- **At least 8 characters.** A secret value must be at least 8 characters. A shorter one is refused. If you tick **Secret** on an existing asset without typing a new value and its stored value is shorter than 8 characters, the save is refused too, and you need to enter a longer value.
+- **Make it not secret.** Untick **Secret** and enter a new value in the same save. The old value can never be shown, so a new one is required.
+- **Not for passwords or API keys.** Use a Credential asset for those. The Credential Broker holds them, and a secret Text asset is not a credential store.
+- **A limit to know.** The value is hidden in the Console, but the workflow engine still stores it with the run's history, as it does for any value a step receives.
+
 ## Edit an asset
 
 Select **Edit** on a row. The name, type and scope are fixed. Only the value, or a credential's pointer, changes. Select **Save changes** to apply it.

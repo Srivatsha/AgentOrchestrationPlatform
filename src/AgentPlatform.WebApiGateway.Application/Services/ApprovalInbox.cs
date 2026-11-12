@@ -23,14 +23,17 @@ public sealed class ApprovalInbox : IApprovalInbox
     private readonly IApprovalTaskListReader _reader;
     private readonly IRunTraceSource _traceSource;
     private readonly IRunPayloadRedactor _redactor;
+    private readonly IRunSecretMaskerFactory _maskerFactory;
 
     /// <summary>Creates the inbox.</summary>
     /// <param name="approvals">The Approvals service, called as the caller.</param>
     /// <param name="reader">Enrichment over the tables this component joins.</param>
     /// <param name="traceSource">Engine history, for the preceding node's output.</param>
     /// <param name="redactor">Redacts the run input and preceding output before they are shortened (spec section 22, "Redaction").</param>
-    public ApprovalInbox(IApprovalTaskService approvals, IApprovalTaskListReader reader, IRunTraceSource traceSource, IRunPayloadRedactor redactor)
+    /// <param name="maskerFactory">Builds the per-run secret masker (build-asset-secrets).</param>
+    public ApprovalInbox(IApprovalTaskService approvals, IApprovalTaskListReader reader, IRunTraceSource traceSource, IRunPayloadRedactor redactor, IRunSecretMaskerFactory maskerFactory)
     {
+        _maskerFactory = maskerFactory;
         _redactor = redactor;
         _approvals = approvals;
         _reader = reader;
@@ -49,7 +52,7 @@ public sealed class ApprovalInbox : IApprovalInbox
     /// Steps:
     /// 1. Ask the Approvals service for the tasks the caller may see (pending and recently closed);
     ///    a task outside both is "not found", the same answer as another tenant's task.
-    /// 2. Enrich it, then add the run's input and the preceding node's output: redacted first, then
+    /// 2. Enrich it, then mask secret asset values (build-asset-secrets) in, and add, the run's input and the preceding node's output: redacted first, then
     ///    shortened for display, so shortening can never cut a secret in half and let part of it escape.
     /// </remarks>
     public async Task<ApprovalTaskDetailView> GetAsync(TenantId tenantId, Guid taskId, CancellationToken cancellationToken = default)
@@ -69,8 +72,19 @@ public sealed class ApprovalInbox : IApprovalInbox
         var trace = await _traceSource.GetTraceAsync(new RunId(view.RunId), cancellationToken).ConfigureAwait(false);
         var preceding = RunHistoryParser.FindPreviousOutput(trace.HistoryJson, view.NodeId);
 
+        var masker = await _maskerFactory.CreateAsync(trace.HistoryJson, tenantId, cancellationToken).ConfigureAwait(false);
+
         var truncated = false;
-        return new ApprovalTaskDetailView(view, Shorten(_redactor.Redact(input), ref truncated), Shorten(_redactor.Redact(preceding), ref truncated), truncated);
+        return new ApprovalTaskDetailView(view, Shorten(MaskAndRedact(input, masker), ref truncated), Shorten(MaskAndRedact(preceding, masker), ref truncated), truncated);
+    }
+
+    /// <summary>Masks secret asset values, then redacts; null (withhold) when either stage fails.</summary>
+    /// <param name="text">The text, or null.</param>
+    /// <param name="masker">The run's secret masker.</param>
+    private string? MaskAndRedact(string? text, IRunSecretMasker masker)
+    {
+        var masked = masker.Mask(text);
+        return masked is null && !string.IsNullOrEmpty(text) ? null : _redactor.Redact(masked);
     }
 
     /// <summary>Cuts already-redacted text to the display limit and records whether it was cut.</summary>

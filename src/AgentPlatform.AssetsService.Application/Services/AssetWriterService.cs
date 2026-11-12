@@ -71,7 +71,13 @@ public sealed class AssetWriterService : IAssetWriter, IAssetCreator
     }
 
     /// <inheritdoc />
-    public Task UpsertTextAsync(string name, Guid? projectId, string value) => WriteTextAsync(name, projectId, value, createOnly: false);
+    public Task UpsertTextAsync(string name, Guid? projectId, string value) => WriteTextAsync(name, projectId, value, isSecret: false, createOnly: false);
+
+    /// <inheritdoc />
+    public Task UpsertTextAsync(string name, Guid? projectId, string? value, bool? isSecret) => WriteTextAsync(name, projectId, value, isSecret, createOnly: false);
+
+    /// <inheritdoc />
+    public Task CreateTextAsync(string name, Guid? projectId, string? value, bool? isSecret) => WriteTextAsync(name, projectId, value, isSecret, createOnly: true);
 
     /// <inheritdoc />
     public Task UpsertIntegerAsync(string name, Guid? projectId, long value) => WriteIntegerAsync(name, projectId, value, createOnly: false);
@@ -96,7 +102,7 @@ public sealed class AssetWriterService : IAssetWriter, IAssetCreator
         WriteCredentialAsync(name, projectId, targetType, scopeName, createOnly: false);
 
     /// <inheritdoc />
-    public Task CreateTextAsync(string name, Guid? projectId, string value) => WriteTextAsync(name, projectId, value, createOnly: true);
+    public Task CreateTextAsync(string name, Guid? projectId, string value) => WriteTextAsync(name, projectId, value, isSecret: false, createOnly: true);
 
     /// <inheritdoc />
     public Task CreateIntegerAsync(string name, Guid? projectId, long value) => WriteIntegerAsync(name, projectId, value, createOnly: true);
@@ -111,12 +117,25 @@ public sealed class AssetWriterService : IAssetWriter, IAssetCreator
     public Task CreateCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName) =>
         WriteCredentialAsync(name, projectId, targetType, scopeName, createOnly: true);
 
-    /// <summary>Shared Text write. Steps: permission, name check, project check, store write, log.</summary>
-    private async Task WriteTextAsync(string name, Guid? projectId, string value, bool createOnly)
+    /// <summary>Shared Text write (build-asset-secrets: carries the secret flag).</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Permission, name check and project check (PrepareAsync).
+    /// 2. An explicit secret write whose new value is shorter than the minimum is refused here (400), before the store.
+    /// 3. Hand value (nullable) and flag (nullable) to the store, which applies the keep-flag, keep-value, flag-off and
+    ///    short-stored-value rules against the stored row.
+    /// 4. Log the name, scope and flag only, never the value.
+    /// </remarks>
+    private async Task WriteTextAsync(string name, Guid? projectId, string? value, bool? isSecret, bool createOnly)
     {
         await PrepareAsync(name, projectId).ConfigureAwait(false);
-        await _store.UpsertTextAsync(projectId, name, value, _timeProvider.GetUtcNow(), createOnly).ConfigureAwait(false);
-        _logger.LogInformation("Text asset {AssetName} written (project {ProjectId}, createOnly {CreateOnly}).", name, projectId, createOnly);
+        if (isSecret == true && value is not null && !SecretAssetRules.IsLongEnough(value))
+        {
+            throw new AssetInvalidInputException(SecretAssetRules.TooShortMessage);
+        }
+
+        await _store.UpsertTextAsync(projectId, name, value, isSecret, _timeProvider.GetUtcNow(), createOnly).ConfigureAwait(false);
+        _logger.LogInformation("Text asset {AssetName} written (project {ProjectId}, createOnly {CreateOnly}, secret {IsSecret}).", name, projectId, createOnly, isSecret?.ToString() ?? "unchanged");
     }
 
     /// <summary>Shared Integer write. Steps: permission, name check, project check, store write, log.</summary>

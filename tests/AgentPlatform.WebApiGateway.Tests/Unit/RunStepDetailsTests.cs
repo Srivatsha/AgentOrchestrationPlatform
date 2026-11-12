@@ -258,13 +258,13 @@ public sealed class RunStepDetailsTests
 
     /// <summary>Builds the service over fakes; the redactor is the real one over the real shared filter unless one is given.</summary>
     private static (RunStepDetailsService Service, FakeRunStepUsageReader Usage, FakeRunTraceSource Trace, FakeWorkflowRunReader Runs) Build(
-        string? history, IRunPayloadRedactor? redactor = null, string? runOutput = null)
+        string? history, IRunPayloadRedactor? redactor = null, string? runOutput = null, IRunSecretMaskerFactory? maskerFactory = null)
     {
         var runs = new FakeWorkflowRunReader { ResultSummary = new RunSummary(RunId.New(), RunStatus.Completed, new WorkflowVersionId(Guid.NewGuid()), DateTime.UtcNow.AddMinutes(-1), DateTime.UtcNow, runOutput) };
         var trace = new FakeRunTraceSource { Trace = new RunTrace(history, null) };
         var usage = new FakeRunStepUsageReader();
         var real = new RunPayloadRedactor(new ObservabilityRunTextRedactionFilterAdapter(new DefaultRedactionFilter()), NullLogger<RunPayloadRedactor>.Instance);
-        return (new RunStepDetailsService(runs, trace, usage, redactor ?? real), usage, trace, runs);
+        return (new RunStepDetailsService(runs, trace, usage, redactor ?? real, maskerFactory ?? new NoSecretsMaskerFactory()), usage, trace, runs);
     }
 
     /// <summary>A redactor that fails closed for everything.</summary>

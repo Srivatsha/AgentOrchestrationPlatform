@@ -6,6 +6,7 @@
  * "show raw" control. Words, not blanks: "withheld for safety" (redaction failed), "none" (null), "shortened"
  * (cut, shown as plain text because it is no longer valid JSON), "No LLM calls" (usage recorded, none made) and
  * "Not recorded for this run" (older run) are four different statements and are never merged.
+ * Updated 2026-11-11 (build-asset-secrets): "Secret withheld" chips for withheldProperties on the Input.
  */
 import { useRunStepDetails } from '../../hooks/useRunStepDetails';
 import type { RunStepDetailsDto, StepAttemptDto, StepUsageDto } from '../../api/IRunStepDetailsClient';
@@ -43,6 +44,8 @@ interface PayloadProps {
   text: string | null;
   truncated: boolean;
   withheld: boolean;
+  /** Names of input properties whose secret value is withheld (input only). */
+  withheldProperties?: readonly string[];
 }
 
 /**
@@ -56,9 +59,20 @@ interface PayloadProps {
  * 3. Truncated text is no longer valid JSON, so show it as plain text with a "shortened" notice.
  * 4. Otherwise show it with the shared JSON viewer.
  */
-function Payload({ title, testId, text, truncated, withheld }: PayloadProps) {
+function Payload({ title, testId, text, truncated, withheld, withheldProperties = [] }: PayloadProps) {
   return (
     <Group title={title} testId={testId}>
+      {withheldProperties.length > 0 && (
+        <p className="flex flex-wrap items-center gap-1.5 text-xs text-ink-soft" data-testid={`${testId}-secret-withheld`}>
+          {withheldProperties.map((name) => (
+            <span key={name} className="inline-flex items-center gap-1 rounded-sm bg-surface-2 px-1.5 py-0.5 font-medium text-ink">
+              <span className="font-mono">{name}</span>
+              <span>Secret withheld</span>
+            </span>
+          ))}
+          <span className="text-ink-muted">Secret asset values are never shown here.</span>
+        </p>
+      )}
       {withheld ? (
         <p className="text-warning" data-testid={`${testId}-withheld`}>
           Withheld for safety. The platform could not redact this value, so it is not shown.
@@ -217,7 +231,7 @@ export function StepDetailsSections({ runId, nodeId, visit }: StepDetailsSection
   const d: RunStepDetailsDto = result.details;
   return (
     <>
-      <Payload title="Input" testId="drawer-step-input" text={d.input} truncated={d.inputTruncated} withheld={d.inputWithheld} />
+      <Payload title="Input" testId="drawer-step-input" text={d.input} truncated={d.inputTruncated} withheld={d.inputWithheld} withheldProperties={d.withheldProperties ?? []} />
       <Payload title="Output" testId="drawer-step-output" text={d.output} truncated={d.outputTruncated} withheld={d.outputWithheld} />
       <Attempts attempts={d.attempts} />
       <Usage recorded={d.usageRecorded} usage={d.usage} />

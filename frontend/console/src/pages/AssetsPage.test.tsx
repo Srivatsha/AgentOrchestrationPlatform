@@ -7,6 +7,7 @@
  * is sent, and a server 400 message is shown (G14); create is create-only and a 409 is reported, Edit
  * upserts the row's own scope with name and type fixed (G11); credential rows and the credential edit
  * form expose no value and no reveal control.
+ * Updated 2026-11-11 (build-asset-secrets): secret Text asset tests.
  */
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -249,5 +250,131 @@ describe('AssetsPage permission gating', () => {
     await screen.findByText('greeting');
     for (const a of ASSET_ACTIONS) expect(probe[a]()).toBeInTheDocument();
     expect(screen.queryByRole('note')).not.toBeInTheDocument();
+  });
+});
+
+describe('AssetsPage secret Text assets (build-asset-secrets)', () => {
+  const secretRow = row({ name: 'hook', isSecret: true, valueWithheld: true, valuePreview: null });
+
+  it('shows the Secret checkbox only for the Text type', () => {
+    renderPage([]);
+    fillNew('n', 'Text');
+    expect(screen.getByLabelText('Secret')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'Integer' } });
+    expect(screen.queryByLabelText('Secret')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'Credential' } });
+    expect(screen.queryByLabelText('Secret')).not.toBeInTheDocument();
+  });
+
+  it('masks the value field (password type, no autofill) only while Secret is ticked', () => {
+    renderPage([]);
+    fillNew('n', 'Text', 'abc');
+    const input = screen.getByLabelText('Value');
+    expect(input).toHaveAttribute('type', 'text');
+    fireEvent.click(screen.getByLabelText('Secret'));
+    expect(input).toHaveAttribute('type', 'password');
+    expect(input).toHaveAttribute('autocomplete', 'new-password');
+    expect(screen.queryByRole('button', { name: /show|reveal/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Secret'));
+    expect(input).toHaveAttribute('type', 'text');
+  });
+
+  it('explains that the value is write-only and points to Credential assets', () => {
+    renderPage([]);
+    fillNew('n', 'Text');
+    expect(screen.getByText(/write-only/i)).toHaveTextContent(/use a Credential asset instead/i);
+  });
+
+  it('create sends isSecret true with the value', async () => {
+    const client = renderPage([]);
+    fillNew('hook', 'Text', 's3cret-value');
+    fireEvent.click(screen.getByLabelText('Secret'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create asset' }));
+    await waitFor(() => expect(client.upsertValue).toHaveBeenCalledWith('hook', null, 'Text', 's3cret-value', true, true));
+  });
+
+  it('refuses to create a secret without a value', async () => {
+    const client = renderPage([]);
+    fillNew('hook', 'Text', '');
+    fireEvent.click(screen.getByLabelText('Secret'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create asset' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/needs a value/i);
+    expect(client.upsertValue).not.toHaveBeenCalled();
+  });
+
+  it('edit of a secret does not prefill, shows the placeholder, and omits textValue when empty', async () => {
+    const client = renderPage([secretRow]);
+    await screen.findByText('hook');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit hook' }));
+    const input = screen.getByLabelText('Value');
+    expect(input).toHaveValue('');
+    expect(input).toHaveAttribute('placeholder', 'Secret value hidden — enter a new value to replace it');
+    expect(screen.getByLabelText('Secret')).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(client.upsertValue).toHaveBeenCalledWith('hook', null, 'Text', null, false, true));
+  });
+
+  it('edit of a secret with a new value replaces it', async () => {
+    const client = renderPage([secretRow]);
+    await screen.findByText('hook');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit hook' }));
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: 'new-secret-value' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(client.upsertValue).toHaveBeenCalledWith('hook', null, 'Text', 'new-secret-value', false, true));
+  });
+
+  it('blocks a typed secret value under 8 characters with the server message', async () => {
+    const client = renderPage([]);
+    fillNew('hook', 'Text', 'short');
+    fireEvent.click(screen.getByLabelText('Secret'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create asset' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('A secret value must be at least 8 characters.');
+    expect(client.upsertValue).not.toHaveBeenCalled();
+  });
+
+  it('shows the server Problem title when turning Secret on without a value is refused', async () => {
+    const plainRow = row({ name: 'motd', valuePreview: 'hi' });
+    renderPage([plainRow], { upsertValue: vi.fn(async () => { throw new ApiError('A secret value must be at least 8 characters.', 400, 'validation'); }) });
+    await screen.findByText('motd');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit motd' }));
+    fireEvent.click(screen.getByLabelText('Secret'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('A secret value must be at least 8 characters.');
+  });
+
+  it('editing a plain Text asset sends an explicit isSecret false', async () => {
+    const client = renderPage([row({ name: 'motd', valuePreview: 'hi' })]);
+    await screen.findByText('motd');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit motd' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(client.upsertValue).toHaveBeenCalledWith('motd', null, 'Text', 'hi', false, false));
+  });
+
+  it('blocks unchecking Secret without a new value', async () => {
+    const client = renderPage([secretRow]);
+    await screen.findByText('hook');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit hook' }));
+    fireEvent.click(screen.getByLabelText('Secret'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/enter a new value to make this asset not secret/i);
+    expect(client.upsertValue).not.toHaveBeenCalled();
+  });
+
+  it('allows unchecking Secret with a new value, sending isSecret false', async () => {
+    const client = renderPage([secretRow]);
+    await screen.findByText('hook');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit hook' }));
+    fireEvent.click(screen.getByLabelText('Secret'));
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: 'plain' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(client.upsertValue).toHaveBeenCalledWith('hook', null, 'Text', 'plain', false, false));
+  });
+
+  it('the list shows "Secret value hidden", never a value, and offers no reveal or copy control', async () => {
+    renderPage([row({ name: 'hook', isSecret: true, valueWithheld: true, valuePreview: null }), row({ name: 'plain', valuePreview: 'visible-text' })]);
+    await screen.findByText('hook');
+    expect(screen.getByText('Secret value hidden')).toBeInTheDocument();
+    expect(screen.getByText('visible-text')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /reveal|show|copy/i })).not.toBeInTheDocument();
   });
 });

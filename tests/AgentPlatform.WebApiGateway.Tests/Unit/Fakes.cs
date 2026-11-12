@@ -423,6 +423,39 @@ public sealed class PassThroughRunPayloadRedactor : IRunPayloadRedactor
     public string? Redact(string? payload) => payload;
 }
 
+/// <summary>A masker factory for tests that are not about secrets: it masks nothing (build-asset-secrets).</summary>
+public sealed class NoSecretsMaskerFactory : IRunSecretMaskerFactory
+{
+    /// <inheritdoc />
+    public Task<IRunSecretMasker> CreateAsync(string? historyJson, TenantId tenantId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IRunSecretMasker>(AgentPlatform.WebApiGateway.Application.Services.RunSecretMasker.Inert);
+}
+
+/// <summary>A secret asset name reader that returns scripted names, or throws, and records what it was asked.</summary>
+public sealed class FakeSecretAssetNameReader : ISecretAssetNameReader
+{
+    /// <summary>The names to report as currently secret.</summary>
+    public HashSet<string> SecretNames { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>When set, the lookup throws it.</summary>
+    public Exception? Throw { get; set; }
+
+    /// <summary>How many lookups were made.</summary>
+    public int Calls { get; private set; }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyCollection<string>> GetSecretNamesAsync(TenantId tenantId, IReadOnlyCollection<string> names, CancellationToken cancellationToken = default)
+    {
+        Calls++;
+        if (Throw is not null)
+        {
+            return Task.FromException<IReadOnlyCollection<string>>(Throw);
+        }
+
+        return Task.FromResult<IReadOnlyCollection<string>>(names.Where(SecretNames.Contains).ToList());
+    }
+}
+
 /// <summary>Fake <see cref="Microsoft.AspNetCore.Authorization.IAuthorizationService"/>: succeeds or fails every resource check as scripted, recording the resource asked about.</summary>
 public sealed class FakeAuthorizationService : Microsoft.AspNetCore.Authorization.IAuthorizationService
 {

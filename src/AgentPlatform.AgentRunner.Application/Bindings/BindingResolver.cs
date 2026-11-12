@@ -44,7 +44,11 @@ public enum AssetBindingKind
 /// <summary>One looked-up asset. Serializable (it rides in a DTF activity result).</summary>
 /// <param name="Kind">What kind of lookup result this is.</param>
 /// <param name="ValueJson">The value as raw JSON for <see cref="AssetBindingKind.Value"/>; always null otherwise.</param>
-public sealed record AssetBindingValue(AssetBindingKind Kind, string? ValueJson);
+/// <param name="IsSecret">True when the value comes from a secret Text asset (build-asset-secrets). Optional and
+/// trailing, so a history recorded before this field existed still deserializes (it reads as false). Purely
+/// informational: orchestration code never branches on it, so the DTF commands are identical either way. The
+/// Gateway reads it from the recorded activity result to withhold the value in step details.</param>
+public sealed record AssetBindingValue(AssetBindingKind Kind, string? ValueJson, bool IsSecret = false);
 
 /// <summary>The data a binding can reach at one point of a run.</summary>
 /// <param name="InputJson">The run's input payload, or null.</param>

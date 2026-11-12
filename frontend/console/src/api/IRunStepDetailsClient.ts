@@ -4,6 +4,7 @@
  * Gateway: `GET /api/v1/runs/{runId}/steps/{nodeId}?visit=N`. Separate from the timeline client because
  * the timeline is polled and must never carry payloads (ISP). The payloads arrive already redacted and
  * cut at 8,000 characters; there is no unredacted variant.
+ * Updated 2026-11-11 (build-asset-secrets): withheldProperties.
  */
 
 /** State of a step, the same vocabulary as the run timeline. */
@@ -59,6 +60,8 @@ export interface RunStepDetailsDto {
   outputWithheld: boolean;
   /** Never empty. */
   attempts: StepAttemptDto[];
+  /** Top-level input properties whose value is a withheld secret asset (they read "[secret withheld]"). May be absent on older servers: treat as empty. */
+  withheldProperties?: string[];
   /** False when usage was not recorded for this run at all (an older run); true otherwise. */
   usageRecorded: boolean;
   /** Null with `usageRecorded` true means the step made no LLM calls. */
