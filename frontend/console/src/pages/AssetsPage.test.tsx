@@ -274,10 +274,10 @@ describe('AssetsPage secret Text assets (build-asset-secrets)', () => {
 
   it('create sends isSecret true with the value', async () => {
     const client = renderPage([]);
-    fillNew('hook', 'Text', 's3cret');
+    fillNew('hook', 'Text', 's3cret-value');
     fireEvent.click(screen.getByLabelText('Secret'));
     fireEvent.click(screen.getByRole('button', { name: 'Create asset' }));
-    await waitFor(() => expect(client.upsertValue).toHaveBeenCalledWith('hook', null, 'Text', 's3cret', true, true));
+    await waitFor(() => expect(client.upsertValue).toHaveBeenCalledWith('hook', null, 'Text', 's3cret-value', true, true));
   });
 
   it('refuses to create a secret without a value', async () => {
@@ -305,9 +305,36 @@ describe('AssetsPage secret Text assets (build-asset-secrets)', () => {
     const client = renderPage([secretRow]);
     await screen.findByText('hook');
     fireEvent.click(screen.getByRole('button', { name: 'Edit hook' }));
-    fireEvent.change(screen.getByLabelText('Value'), { target: { value: 'new' } });
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: 'new-secret-value' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(client.upsertValue).toHaveBeenCalledWith('hook', null, 'Text', 'new', false, true));
+    await waitFor(() => expect(client.upsertValue).toHaveBeenCalledWith('hook', null, 'Text', 'new-secret-value', false, true));
+  });
+
+  it('blocks a typed secret value under 8 characters with the server message', async () => {
+    const client = renderPage([]);
+    fillNew('hook', 'Text', 'short');
+    fireEvent.click(screen.getByLabelText('Secret'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create asset' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('A secret value must be at least 8 characters.');
+    expect(client.upsertValue).not.toHaveBeenCalled();
+  });
+
+  it('shows the server Problem title when turning Secret on without a value is refused', async () => {
+    const plainRow = row({ name: 'motd', valuePreview: 'hi' });
+    renderPage([plainRow], { upsertValue: vi.fn(async () => { throw new ApiError('A secret value must be at least 8 characters.', 400, 'validation'); }) });
+    await screen.findByText('motd');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit motd' }));
+    fireEvent.click(screen.getByLabelText('Secret'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('A secret value must be at least 8 characters.');
+  });
+
+  it('editing a plain Text asset sends an explicit isSecret false', async () => {
+    const client = renderPage([row({ name: 'motd', valuePreview: 'hi' })]);
+    await screen.findByText('motd');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit motd' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(client.upsertValue).toHaveBeenCalledWith('motd', null, 'Text', 'hi', false, false));
   });
 
   it('blocks unchecking Secret without a new value', async () => {

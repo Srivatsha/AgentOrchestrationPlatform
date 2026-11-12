@@ -452,6 +452,13 @@ export function RunDetailPage() {
               </div>
             )}
 
+            {!run.outputPayloadJson && run.outputWithheld && (
+              <div>
+                <h2 className="mb-1 text-sm font-medium uppercase tracking-wide text-ink-soft">Output</h2>
+                <p data-testid="run-output-withheld" className="text-sm text-ink-soft">Run output withheld: it could not be shown safely.</p>
+              </div>
+            )}
+
             <div>
               <h2 className="mb-2 text-sm font-medium uppercase tracking-wide text-ink-soft">Timeline</h2>
               {paused && !isFinal && (

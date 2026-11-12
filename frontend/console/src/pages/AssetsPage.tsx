@@ -142,7 +142,8 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
       if (assetType === 'Credential') {
         await assetClient.upsertCredentialPointer(name.trim(), scope, credentialTargetType.trim(), credentialScopeName.trim(), createOnly);
       } else {
-        if (assetType === 'Text' && (isSecret || editing?.isSecret)) {
+        if (assetType === 'Text' && (isSecret || editing !== null)) {
+          // Editing a Text asset always sends an explicit isSecret (true or false), so unchecking really turns it off.
           // A secret edit with an empty value sends no textValue (keeps the stored one).
           await assetClient.upsertValue(name.trim(), scope, assetType, isSecret && value === '' ? null : value, createOnly, isSecret);
         } else {

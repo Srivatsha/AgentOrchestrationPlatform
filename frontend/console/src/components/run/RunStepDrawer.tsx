@@ -281,6 +281,12 @@ export function RunStepDrawer({ run, timeline, steps, step, nodeId, node, overla
           </Section>
         )}
 
+        {isFinalStep && !run.outputPayloadJson && run.outputWithheld && (
+          <Section title="Run output (this is the final step)" testId="drawer-run-output-withheld">
+            <p className="text-sm text-ink-soft">Run output withheld: it could not be shown safely.</p>
+          </Section>
+        )}
+
         {step && <StepDetailsSections key={`${step.nodeId}#${step.visit}`} runId={run.runId} nodeId={step.nodeId} visit={step.visit} />}
 
         {node?.nodeType === 'workflow.call' && (
