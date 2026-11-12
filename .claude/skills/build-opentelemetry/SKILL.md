@@ -1,0 +1,40 @@
+---
+name: build-opentelemetry
+description: Tier 10 — OpenTelemetry traces and metrics from every service over OTLP, one trace per run across services, and LLM spans following the GenAI conventions with project and user attribution.
+---
+
+# Build: OpenTelemetry
+
+## Tier & dependencies
+- Tier: 10
+- Depends on: `build-observability-library`, `build-llm-provider-settings` (project, user and key attribution on LLM calls)
+- Runs after `build-llm-provider-settings`, because both touch the LLM Gateway telemetry path.
+
+## Source of truth: owner decision, 2026-11-12
+"It should have OpenTelemetry as well", alongside per-project and per-user LLM usage.
+
+## Current state (on master `0881c2c`)
+- `src/AgentPlatform.Observability.*` has its own telemetry model: an `ObservabilityActivitySource`, an `ActivityTraceEnricher`, and two keyed `ITelemetryExporter` groups ("general" and "llm") with sampling. Exporters are only `File` and `Null` (`ObservabilityServiceCollectionExtensions.CreateExporter`). No OpenTelemetry SDK or OTLP package is referenced.
+- The LLM Gateway publishes LLM call telemetry through `ILlmCallTelemetryPublisher`. Every service's appsettings sets `Observability:GeneralTraceExporter` and `LlmSpanExporter` (dev: `Null`).
+
+## Deliverables
+- [ ] OpenTelemetry SDK in every service host (Gateway, Registry API and Worker, Runner Worker, Approvals, Credential Broker), with pinned package versions, configured from `Observability:Otlp` (endpoint, protocol, headers from a secret source, sampling). When no endpoint is set, nothing is exported and nothing fails. Keep `File` and `Null` as options.
+- [ ] Tracing: ASP.NET Core, HttpClient and SQL client instrumentation; W3C trace context propagated Gateway → Runner (through the run start and DTF activities, without breaking replay determinism) → LLM Gateway, Toolkit, Credential Broker and Approvals, so one run is one trace. Activity names for run, node and tool call.
+- [ ] LLM spans follow the OpenTelemetry GenAI semantic conventions (`gen_ai.system`, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.operation.name`), plus platform attributes for tenant, project, user, run, node and cost. Prompt and response content are off by default and, when enabled, pass the same redaction as run payloads.
+- [ ] Metrics: token usage and cost by tenant, project, model and user; LLM latency; run counts and durations by outcome; approval wait time. Never high-cardinality labels such as run ids on metrics.
+- [ ] Logs: NLog keeps writing as today; add trace and span ids to log entries so logs line up with traces.
+- [ ] `docs/local-development.md`: how to view traces locally (an OTLP collector such as Jaeger or the .NET Aspire dashboard, when Docker is available), and a docker-compose service for it, off by default.
+
+## Definition of done
+- Tests with an in-memory exporter: one trace spans the Gateway and the Runner for a run; LLM spans carry the GenAI attributes and project and user; no secret or prompt content appears by default; replay tests still pass.
+- Hosts start with no OTLP endpoint configured.
+- Full backend suites pass.
+
+## Do not
+- Do not export prompts or responses by default.
+- Do not put secrets, API keys or raw payloads in span attributes.
+- Do not let telemetry calls make orchestration code non-deterministic.
+
+## Isolation
+- Branch `feat/opentelemetry` from `master`, worktree `C:\wt\otel`, database `AgentPlatformOtel`, ports 86xx. Follow `CLAUDE.md`. Specialists in the foreground, one at a time.
+- Status docs not edited on the branch; ready-to-paste blocks in the report.
