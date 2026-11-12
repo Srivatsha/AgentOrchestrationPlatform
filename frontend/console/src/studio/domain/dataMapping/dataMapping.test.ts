@@ -207,7 +207,7 @@ describe('binding validation through GraphValidator', () => {
     const bindable = [...registry.values()].flatMap((d) => Object.entries(d.getPropertySchema()).filter(([, p]) => p.bindable).map(([k]) => `${d.typeId}.${k}`));
     // Must equal NodeBindings.BindableKeys in the Agent Runner (Application/Bindings/NodeBindings.cs).
     expect(bindable.sort()).toEqual(
-      ['decision.Field', 'harness.turn.TaskInput', 'notify.webhook.Message', 'notify.webhook.Title', 'toolkit.http.Body', 'toolkit.http.Url', 'transform.set.Fields'].sort(),
+      ['agent.invoke.TaskInput', 'decision.Field', 'harness.turn.TaskInput', 'notify.webhook.Message', 'notify.webhook.Title', 'toolkit.http.Body', 'toolkit.http.Url', 'transform.set.Fields'].sort(),
     );
   });
 });

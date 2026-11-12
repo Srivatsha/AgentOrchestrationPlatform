@@ -7,12 +7,14 @@
 
 import { Button } from '../../../components/ui';
 import { useRef, type ChangeEvent } from 'react';
+import type { IAgentCatalogClient } from '../../../api/IAgentCatalogClient';
 import type { AssetSummary } from '../../../api/IAssetClient';
 import { findBindingReferences } from '../../domain/dataMapping/bindingSyntax';
 import { validateNodeBindings } from '../../domain/dataMapping/validateBindings';
 import type { INodeTypeDefinition } from '../../domain/nodeTypes/INodeTypeDefinition';
 import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
 import type { GraphNode, ValidationIssue, WorkflowGraph } from '../../domain/types';
+import { AgentPinPicker } from './AgentPinPicker';
 import { BindingPicker } from './BindingPicker';
 
 /** Props for the property editor. */
@@ -33,6 +35,8 @@ export interface NodePropertyEditorProps {
   readonly registry?: NodeTypeRegistry;
   /** Assets visible to the workflow (its project's plus tenant-level); undefined while unknown. */
   readonly assets?: readonly AssetSummary[];
+  /** Read-only agent catalog for properties declared with a `picker`; without it those render as plain text boxes. */
+  readonly agentCatalog?: IAgentCatalogClient;
 }
 
 /** What the data-flow helpers (picker, credential-scope chooser) need, bundled so EditableField's props stay small. */
@@ -40,6 +44,7 @@ interface DataFlowContext {
   readonly graph?: WorkflowGraph;
   readonly registry?: NodeTypeRegistry;
   readonly assets?: readonly AssetSummary[];
+  readonly agentCatalog?: IAgentCatalogClient;
 }
 
 /** One schema field + its key, as iterated by renderField/renderFieldGroup below. */
@@ -67,6 +72,11 @@ function EditableField({
   readonly dataFlow: DataFlowContext;
 }) {
   const inputId = `prop-${node.nodeId}-${key}`;
+  // A property declared with a catalog picker is edited by AgentPinPicker (the agent field renders both
+  // choosers; the version field is owned by it). Keyed on the schema hint, never on the node type.
+  if (field.picker && dataFlow.agentCatalog) {
+    return field.picker === 'agent' ? <AgentPinPicker node={node} agentCatalog={dataFlow.agentCatalog} onPropertyChange={onPropertyChange} /> : null;
+  }
   const currentValue = node.properties[key] ?? field.default ?? '';
   const textRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const showPicker = field.bindable === true && dataFlow.graph !== undefined && dataFlow.registry !== undefined;
@@ -209,8 +219,8 @@ function bindingIssuesFor(node: GraphNode, dataFlow: DataFlowContext, definition
  * 4. Every input carries a real, associated `<label>` (via htmlFor/id) - no icon-only or
  *    unlabeled control, per this chunk's accessibility bar.
  */
-export function NodePropertyEditor({ node, definition, isStart, onPropertyChange, onDisplayNameChange, onSetAsStart, onDelete, graph, registry, assets }: NodePropertyEditorProps) {
-  const dataFlow: DataFlowContext = { graph, registry, assets };
+export function NodePropertyEditor({ node, definition, isStart, onPropertyChange, onDisplayNameChange, onSetAsStart, onDelete, graph, registry, assets, agentCatalog }: NodePropertyEditorProps) {
+  const dataFlow: DataFlowContext = { graph, registry, assets, agentCatalog };
   const bindingIssues = bindingIssuesFor(node, dataFlow, definition);
   const schema = definition?.getPropertySchema() ?? {};
   const outputSchema = definition?.getOutputSchema?.(node);

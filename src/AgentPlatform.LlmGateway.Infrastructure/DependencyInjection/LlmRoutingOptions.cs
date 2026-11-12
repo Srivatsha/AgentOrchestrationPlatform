@@ -34,4 +34,10 @@ public sealed class LlmRoutingOptions
     /// for any hint it doesn't override.
     /// </summary>
     public Dictionary<string, Dictionary<string, List<RoutingCandidateOptions>>> TenantOverrides { get; init; } = new();
+
+    /// <summary>Platform-wide logical model aliases (as an agent definition names them) mapped to ordered fallback chains.</summary>
+    public Dictionary<string, List<RoutingCandidateOptions>> ModelAliases { get; init; } = new();
+
+    /// <summary>Per-tenant alias tables, keyed by tenant id then alias; consulted before <see cref="ModelAliases"/>.</summary>
+    public Dictionary<string, Dictionary<string, List<RoutingCandidateOptions>>> TenantModelAliases { get; init; } = new();
 }

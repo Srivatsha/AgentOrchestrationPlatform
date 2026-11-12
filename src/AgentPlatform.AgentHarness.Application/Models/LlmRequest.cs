@@ -23,10 +23,12 @@ namespace AgentPlatform.AgentHarness.Application.Models;
 /// Routing hints for <c>IModelRoutingPolicy</c> — notably a <c>"complexity"</c> key
 /// (e.g. <c>"classification"</c> vs <c>"deep-reasoning"</c>) per §9's own documented read of this field.
 /// </param>
+/// <param name="ModelAlias">Optional logical model alias (agent runs). The LLM Gateway's routing resolves it; null means the tenant default route.</param>
 public sealed record LlmRequest(
     Guid RunId,
     string NodeId,
     Guid TenantId,
     string PromptText,
     IReadOnlyList<string> ToolSchemas,
-    IReadOnlyDictionary<string, string> Metadata);
+    IReadOnlyDictionary<string, string> Metadata,
+    string? ModelAlias = null);

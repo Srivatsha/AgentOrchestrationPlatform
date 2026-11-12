@@ -102,7 +102,8 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
             policyProvider ?? new AlwaysRequireMakerCheckerPolicyProvider(),
             new FixedAccessor(TestSupport.DevTenantId),
             new LoggingDomainEventPublisher(NullLogger<LoggingDomainEventPublisher>.Instance),
-            TimeProvider.System);
+            TimeProvider.System,
+            TestSupport.PinResolver());
 
     /// <summary>Promoting with an approver different from the author succeeds and flips the
     /// version's status to Promoted.</summary>
@@ -480,7 +481,8 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
                 new NeverRequireMakerCheckerPolicyProvider(),
                 new FixedAccessor(otherTenantId),
                 new LoggingDomainEventPublisher(NullLogger<LoggingDomainEventPublisher>.Instance),
-                TimeProvider.System);
+                TimeProvider.System,
+                TestSupport.PinResolver());
 
             await Assert.ThrowsAsync<NoRollbackTargetException>(() =>
                 attackerService.RollbackAsync(new WorkflowId(_workflowId), EnvironmentName.Dev, new UserId(_secondUserId)));

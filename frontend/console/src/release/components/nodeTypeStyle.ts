@@ -16,6 +16,7 @@ const NODE_TYPE_TOKEN: Readonly<Record<string, TokenKind>> = {
   'toolkit.http': 'key',
   'notify.webhook': 'key',
   'harness.turn': 'keyword',
+  'agent.invoke': 'keyword',
   'workflow.call': 'keyword',
   'approval.human': 'number',
   'wait.timer': 'number',

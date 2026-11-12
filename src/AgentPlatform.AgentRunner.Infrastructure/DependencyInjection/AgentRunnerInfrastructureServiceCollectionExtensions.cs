@@ -139,7 +139,10 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         var tenancyConnectionString = configuration.GetConnectionString("Tenancy") ?? connectionString;
         services.AddMultiTenancy(tenancyConnectionString);
         services.AddLlmGateway(configuration, connectionString);
-        services.AddSingleton<ILlmProviderClient>(new FakeLlmProviderClient("fake-provider"));
+        // Scripted FAKE_TOOL_CALL: prompt directives are honoured only when LlmGateway:FakeProvider:AllowScriptedToolCalls is true
+        // (tests, and the Worker's appsettings.Development.json); never in base configuration.
+        var allowScriptedToolCalls = configuration.GetValue<bool>("LlmGateway:FakeProvider:AllowScriptedToolCalls");
+        services.AddSingleton<ILlmProviderClient>(new FakeLlmProviderClient("fake-provider", allowScriptedToolCalls: allowScriptedToolCalls));
         services.Configure<LlmRoutingOptions>(configuration.GetSection(LlmRoutingOptions.SectionName));
 
         services.AddAgentHarness();
@@ -171,6 +174,16 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<INodeExecutor>(sp => sp.GetRequiredService<ToolkitActionNodeExecutor>());
         services.AddSingleton<INodeExecutor, NotificationWebhookNodeExecutor>();
         services.AddSingleton<INodeExecutor, HarnessActionNodeExecutor>();
+
+        // agent.invoke: the Agent Catalog's read contracts and SQL stores (read only; the writers and the
+        // caller-context services belong to the Gateway and are deliberately not registered here), the
+        // pinned-agent loader, and the executor. One registration; the registry finds it by node type.
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Interfaces.IAgentCatalogStore>(_ => new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlAgentCatalogStore(connectionString));
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Interfaces.IToolCatalogStore>(_ => new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlToolCatalogStore(connectionString));
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Interfaces.IAgentCatalogReader, AgentPlatform.AgentCatalog.Application.Services.AgentCatalogReader>();
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Interfaces.IToolCatalogReader, AgentPlatform.AgentCatalog.Application.Services.ToolCatalogReader>();
+        services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.PinnedAgentLoader>();
+        services.AddSingleton<INodeExecutor, AgentInvokeNodeExecutor>();
         services.AddSingleton<INodeExecutor, DecisionNodeExecutor>();
         services.AddSingleton<INodeExecutor, HumanApprovalNodeExecutor>();
         services.AddSingleton<INodeExecutor, TerminalNodeExecutor>();

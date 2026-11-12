@@ -29,7 +29,7 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
     private const string VersionSelect = @"
         SELECT av.AgentVersionId, av.AgentId, a.ProjectId, a.Name, av.VersionNumber, av.Status, av.SystemInstructions,
                av.ModelAlias, av.MaxIterations, av.MaxContextTokens, av.AuthoredBy, av.PublishedBy, av.CreatedAt, av.PublishedAt,
-               av.[RowVersion]
+               av.[RowVersion], CASE WHEN a.ArchivedAt IS NULL THEN 0 ELSE 1 END
         FROM agents.AgentVersions av
         INNER JOIN agents.Agents a ON a.AgentId = av.AgentId";
 
@@ -285,7 +285,7 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
         SqlConnection connection, SqlTransaction? transaction, string whereClause, CancellationToken cancellationToken,
         params (string Name, object? Value)[] parameters)
     {
-        var rows = new List<(Guid Id, Guid AgentId, Guid? ProjectId, string Name, int Number, DefinitionStatus Status, string Instructions, string? Alias, int MaxIterations, int MaxContext, Guid Author, Guid? Publisher, DateTime Created, DateTime? PublishedAt, string RowVersion)>();
+        var rows = new List<(Guid Id, Guid AgentId, Guid? ProjectId, string Name, int Number, DefinitionStatus Status, string Instructions, string? Alias, int MaxIterations, int MaxContext, Guid Author, Guid? Publisher, DateTime Created, DateTime? PublishedAt, string RowVersion, bool Archived)>();
         await using (var command = SqlCatalogSupport.Command(connection, transaction, VersionSelect + " " + whereClause + " ORDER BY av.AgentId, av.VersionNumber", parameters))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -296,7 +296,7 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                     Enum.Parse<DefinitionStatus>(reader.GetString(5)), reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7),
                     reader.GetInt32(8), reader.GetInt32(9), reader.GetGuid(10), reader.IsDBNull(11) ? null : reader.GetGuid(11),
                     reader.GetDateTime(12), reader.IsDBNull(13) ? null : reader.GetDateTime(13),
-                    RowVersionToken.Format((byte[])reader.GetValue(14))));
+                    RowVersionToken.Format((byte[])reader.GetValue(14)), reader.GetInt32(15) == 1));
             }
         }
 
@@ -324,7 +324,7 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
         return rows.Select(r => new AgentVersionDefinition(
             r.Id, r.AgentId, r.ProjectId, r.Name, r.Number, r.Status, r.Instructions, r.Alias, r.MaxIterations, r.MaxContext,
             r.Author, r.Publisher, r.Created, r.PublishedAt,
-            links.TryGetValue(r.Id, out var toolIds) ? toolIds : new List<Guid>(), r.RowVersion)).ToList();
+            links.TryGetValue(r.Id, out var toolIds) ? toolIds : new List<Guid>(), r.RowVersion, r.Archived)).ToList();
     }
 
     /// <summary>Reads agent summaries (latest, draft and latest-published version info) matching a constant WHERE fragment.</summary>

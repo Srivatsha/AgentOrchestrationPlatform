@@ -30,7 +30,7 @@ public sealed class NormalizedJsonToolCallParser : IToolCallParser
     private static readonly JsonSerializerOptions SerializerOptions = new() { PropertyNameCaseInsensitive = true };
 
     /// <summary>The wire shape one normalized tool-call entry is expected to deserialize into.</summary>
-    private sealed record RawToolCall(string Id, string Name, string ArgumentsJson);
+    private sealed record RawToolCall(string? Id, string? Name, string? ArgumentsJson);
 
     /// <summary>
     /// Parses the given response.
@@ -45,7 +45,9 @@ public sealed class NormalizedJsonToolCallParser : IToolCallParser
     ///    empty final answer rather than an error, since IToolCallParser's job is normalization,
     ///    not response validation).
     /// 2. Otherwise, deserialize the payload as a JSON array of normalized tool-call objects and
-    ///    map each into this component's own ParsedToolCall value object.
+    ///    map each into this component's own ParsedToolCall value object, defaulting a missing
+    ///    id, name or arguments (so a nameless call is later refused as an unknown tool). An empty
+    ///    array is treated as a final answer.
     /// </remarks>
     public ToolCallParseResult Parse(LlmResponse response)
     {
@@ -57,10 +59,18 @@ public sealed class NormalizedJsonToolCallParser : IToolCallParser
         var rawCalls = JsonSerializer.Deserialize<List<RawToolCall>>(response.RawToolCallPayload, SerializerOptions)
             ?? new List<RawToolCall>();
 
+        // A model (or provider adapter) can leave a field out. Defaulting here, rather than passing a null
+        // on, means a call with no name is simply an unknown tool the Harness's allow-list refuses, and a
+        // call with no arguments is an empty object - never a NullReferenceException deep in the loop.
         var parsedCalls = rawCalls
-            .Select(raw => new ParsedToolCall(raw.Id, raw.Name, raw.ArgumentsJson))
+            .Select((raw, index) => new ParsedToolCall(
+                string.IsNullOrWhiteSpace(raw.Id) ? $"call-{index + 1}" : raw.Id,
+                raw.Name ?? string.Empty,
+                string.IsNullOrWhiteSpace(raw.ArgumentsJson) ? "{}" : raw.ArgumentsJson))
             .ToList();
 
-        return ToolCallParseResult.ToolCallRequest(parsedCalls);
+        return parsedCalls.Count == 0
+            ? ToolCallParseResult.FinalAnswer(response.AssistantText ?? string.Empty)
+            : ToolCallParseResult.ToolCallRequest(parsedCalls);
     }
 }

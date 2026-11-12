@@ -50,6 +50,12 @@ export interface JsonSchemaProperty {
   readonly multiline?: boolean;
   /** True when this property names a Credential Broker scope: the editor offers Credential assets here (and only here) and fills in the asset's scope name. The secret is never shown or substituted. */
   readonly credentialScope?: boolean;
+  /**
+   * Marks a property the editor fills from a catalog picker instead of a text box: 'agent' is the
+   * agent chooser (it also renders the version chooser), 'agentVersion' is the version property that
+   * chooser owns. The editor switches on this generic hint, never on a node type.
+   */
+  readonly picker?: 'agent' | 'agentVersion';
 }
 
 /** A node type's full property schema: one entry per property key. */
@@ -57,6 +63,9 @@ export type JsonSchema = Readonly<Record<string, JsonSchemaProperty>>;
 
 /** The four node categories the canvas renders with a distinct shape/color -- see NodeShape.tsx. */
 export type NodeCategory = 'action' | 'decision' | 'human' | 'control';
+
+/** What the Agent Catalog says about one pinned agent version. */
+export type AgentPinStatus = 'published' | 'draft' | 'not-found';
 
 /**
  * Cross-cutting facts about the workflow being validated that a single node type may need but the
@@ -66,6 +75,12 @@ export type NodeCategory = 'action' | 'decision' | 'human' | 'control';
 export interface NodeValidationContext {
   /** The id of the workflow definition being edited -- lets workflow.call reject a self-call at authoring time. */
   readonly currentWorkflowId?: string;
+  /**
+   * What the Agent Catalog says about each pinned agent version, keyed by lower-case agentVersionId.
+   * Absent (or a version missing from the map) means "not known yet", so the pin check is skipped
+   * rather than guessed; the server's promotion gate is the authority either way.
+   */
+  readonly agentVersionPins?: ReadonlyMap<string, AgentPinStatus>;
 }
 
 /**

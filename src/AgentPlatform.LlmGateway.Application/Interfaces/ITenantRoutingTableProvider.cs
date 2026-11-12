@@ -27,4 +27,15 @@ public interface ITenantRoutingTableProvider
     /// <param name="complexityHint">The calling node's declared complexity hint.</param>
     /// <returns>An ordered, non-empty list of candidates to try, most-preferred first.</returns>
     IReadOnlyList<RoutingTableEntry> GetFallbackChain(Guid tenantId, string complexityHint);
+
+    /// <summary>
+    /// Resolves a logical model alias (chosen by an agent definition) to an ordered fallback chain.
+    /// The alias is only a name: the provider ids and real model ids live in Gateway configuration,
+    /// never in a workflow or agent definition.
+    /// </summary>
+    /// <param name="tenantId">The tenant whose alias table to consult first.</param>
+    /// <param name="modelAlias">The logical alias.</param>
+    /// <returns>The chain to try, most-preferred first, or <c>null</c> when the alias is unknown (the caller then refuses the call).</returns>
+    /// <remarks>A default implementation is supplied so an existing provider that knows nothing of aliases keeps compiling and simply reports every alias unknown.</remarks>
+    IReadOnlyList<RoutingTableEntry>? GetAliasChain(Guid tenantId, string modelAlias) => null;
 }

@@ -18,6 +18,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\AgentPlatform.WorkflowRegistry.Application\AgentPlatform.WorkflowRegistry.Application.csproj" />
+    <!-- The Agent Catalog's read contracts (and the SQL stores behind them) back IAgentPinResolver: the Registry reads pinned
+         agents and tools through those contracts, never through the Catalog's tables or DbContext. -->
+    <ProjectReference Include="..\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj" />
+    <ProjectReference Include="..\AgentPlatform.AgentCatalog.Infrastructure\AgentPlatform.AgentCatalog.Infrastructure.csproj" />
     <!--
       Real project dependency on Tier 1's Multi-Tenancy library (commit 30e9253) for tenant
       scoping, per this chunk's own briefing: ITenantContextAccessor for the ambient tenant,

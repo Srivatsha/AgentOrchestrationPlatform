@@ -1,0 +1,416 @@
+// File: AgentInvokeTestSupport.cs
+// Shared setup for the agent.invoke tests. Everything that carries behaviour is real: the SQL Server
+// database, the Agent Catalog's real writers and readers (two users, maker-checker), the real
+// composition root (AddAgentRunnerInfrastructureCore) with its real Harness, LLM Gateway, scripted fake
+// provider and Toolkit. The ONLY doubles are the recording connector registry, session provider and
+// connector used by the safety tests to prove that a refused tool call never reaches them; the golden
+// path test uses none of them.
+//
+// Ambient seams the Gateway host normally supplies for the catalog (caller, tenant, permission set) are
+// small fixed implementations, exactly as the Agent Catalog's own integration tests do.
+
+namespace AgentPlatform.AgentRunner.Tests.TestSupport;
+
+using System.Collections.Concurrent;
+using AgentPlatform.AgentCatalog.Application.Interfaces;
+using AgentPlatform.AgentCatalog.Application.Models;
+using AgentPlatform.AgentCatalog.Application.Services;
+using AgentPlatform.AgentCatalog.Domain.Enums;
+using AgentPlatform.AgentCatalog.Infrastructure.Persistence;
+using AgentPlatform.AgentRunner.Application.Models;
+using AgentPlatform.AgentRunner.Infrastructure.DependencyInjection;
+using AgentPlatform.AgentRuntime.Application.Models;
+using AgentPlatform.AgentRuntime.Domain.ValueObjects;
+using AgentPlatform.AgentToolkit.Application.Dtos;
+using AgentPlatform.AgentToolkit.Application.Interfaces;
+using AgentPlatform.MultiTenancy.Application.Interfaces;
+using AgentPlatform.MultiTenancy.Domain.ValueObjects;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using IRuntimeSessionHandle = AgentPlatform.AgentRuntime.Application.Interfaces.ISessionHandle;
+using ISessionProvider = AgentPlatform.AgentRuntime.Application.Interfaces.ISessionProvider;
+
+/// <summary>Helpers for building catalog data, a composed host, and recording doubles for agent.invoke tests.</summary>
+public static class AgentInvokeTestSupport
+{
+    /// <summary>The permission codes a maker (author) holds.</summary>
+    public static readonly string[] AuthorCodes = { "agents.view", "agents.manage", "tools.manage" };
+
+    /// <summary>The permission codes a checker (publisher) holds.</summary>
+    public static readonly string[] ApproverCodes = { "agents.view", "agents.publish", "tools.publish" };
+
+    /// <summary>A tenant, its author and approver users, and ready-made catalog actors for each.</summary>
+    /// <param name="TenantId">The tenant.</param>
+    /// <param name="Author">The maker's actor.</param>
+    /// <param name="Approver">The checker's actor (a different user).</param>
+    public sealed record World(Guid TenantId, Actor Author, Actor Approver);
+
+    /// <summary>The catalog services as one user sees them.</summary>
+    /// <param name="TenantId">The tenant.</param>
+    /// <param name="UserId">The acting user.</param>
+    /// <param name="Agents">Agent writer.</param>
+    /// <param name="Tools">Tool writer.</param>
+    /// <param name="AgentReader">Agent reader.</param>
+    /// <param name="ToolReader">Tool reader.</param>
+    public sealed record Actor(Guid TenantId, Guid UserId, IAgentCatalogWriter Agents, IToolCatalogWriter Tools, IAgentCatalogReader AgentReader, IToolCatalogReader ToolReader);
+
+    /// <summary>A caller accessor fixed to one user.</summary>
+    private sealed class FixedCaller : ICallerContextAccessor
+    {
+        /// <summary>Creates the accessor.</summary>
+        /// <param name="userId">The user every call acts as.</param>
+        public FixedCaller(Guid userId) => CurrentUserId = userId;
+
+        /// <summary>The fixed user.</summary>
+        public Guid CurrentUserId { get; }
+    }
+
+    /// <summary>A tenant accessor fixed to one tenant.</summary>
+    private sealed class FixedTenant : ITenantContextAccessor
+    {
+        /// <summary>Creates the accessor.</summary>
+        /// <param name="tenantId">The tenant every call acts in.</param>
+        public FixedTenant(Guid tenantId) => Current = new TenantId(tenantId);
+
+        /// <summary>The fixed tenant.</summary>
+        public TenantId Current { get; }
+    }
+
+    /// <summary>A permission checker that grants a fixed set of permission codes.</summary>
+    private sealed class FixedPermissions : IPermissionChecker
+    {
+        private readonly HashSet<string> _codes;
+
+        /// <summary>Creates the checker.</summary>
+        /// <param name="codes">The granted permission codes.</param>
+        public FixedPermissions(IEnumerable<string> codes) => _codes = new HashSet<string>(codes);
+
+        /// <summary>Whether the code is in the granted set (tenant and user are ignored).</summary>
+        /// <param name="tenantId">The tenant (unused).</param>
+        /// <param name="userId">The user (unused).</param>
+        /// <param name="permissionCode">The code to check.</param>
+        /// <returns>True when granted.</returns>
+        public Task<bool> HasPermissionAsync(Guid tenantId, Guid userId, string permissionCode) => Task.FromResult(_codes.Contains(permissionCode));
+    }
+
+    /// <summary>A project validator that accepts every project id.</summary>
+    private sealed class AnyProject : IProjectValidator
+    {
+        /// <summary>Always reports the project as existing.</summary>
+        /// <param name="projectId">The project id (unused).</param>
+        /// <returns>True.</returns>
+        public Task<bool> ProjectExistsAsync(Guid projectId) => Task.FromResult(true);
+    }
+
+    /// <summary>Creates a tenant (with quota), an author and an approver user, and catalog actors for both.</summary>
+    /// <returns>The world.</returns>
+    public static async Task<World> CreateWorldAsync()
+    {
+        await using var connection = await SqlTestSupport.OpenConnectionAsync();
+        var tenantId = await SqlTestSupport.SeedTenantAsync(connection, $"agent-invoke-{Guid.NewGuid():N}");
+        await SqlTestSupport.SeedTenantQuotaAsync(connection, tenantId);
+        var authorId = await SqlTestSupport.SeedUserAsync(connection, tenantId, "agent author");
+        var approverId = await SqlTestSupport.SeedUserAsync(connection, tenantId, "agent approver");
+        return new World(tenantId, ActAs(tenantId, authorId, AuthorCodes), ActAs(tenantId, approverId, ApproverCodes));
+    }
+
+    /// <summary>Builds the real catalog services for one user.</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="userId">The acting user.</param>
+    /// <param name="codes">The permission codes the user holds.</param>
+    /// <returns>The actor.</returns>
+    public static Actor ActAs(Guid tenantId, Guid userId, IEnumerable<string> codes)
+    {
+        var limits = new AgentCatalogLimits { ModelAliases = new[] { "standard", "reasoning", "no-such-alias" } };
+        var agentStore = new SqlAgentCatalogStore(SqlTestSupport.ConnectionString);
+        var toolStore = new SqlToolCatalogStore(SqlTestSupport.ConnectionString);
+        var validation = new CatalogValidation(limits);
+        var guard = new CatalogCallerGuard(new FixedTenant(tenantId), new FixedCaller(userId), new FixedPermissions(codes), NullLogger<CatalogCallerGuard>.Instance);
+        return new Actor(
+            tenantId, userId,
+            new AgentCatalogWriter(agentStore, new AnyProject(), guard, validation, limits, NullLogger<AgentCatalogWriter>.Instance),
+            new ToolCatalogWriter(toolStore, new AnyProject(), guard, validation, NullLogger<ToolCatalogWriter>.Instance),
+            new AgentCatalogReader(agentStore),
+            new ToolCatalogReader(toolStore));
+    }
+
+    /// <summary>
+    /// Creates and publishes a tool: the author saves a draft, the approver publishes it.
+    /// </summary>
+    /// <param name="world">The world.</param>
+    /// <param name="name">The tool name the model sees.</param>
+    /// <param name="operationConfigJson">The pinned operation config (method, url, argumentMapping).</param>
+    /// <param name="inputSchemaJson">The pinned input schema.</param>
+    /// <param name="scope">The credential scope name, or null for none.</param>
+    /// <param name="publish">False to leave the version a Draft.</param>
+    /// <returns>The tool id and tool version id.</returns>
+    public static async Task<(Guid ToolId, Guid ToolVersionId)> CreateToolAsync(
+        World world, string name, string operationConfigJson, string inputSchemaJson, string? scope = "invoke", bool publish = true)
+    {
+        var toolId = await world.Author.Tools.CreateToolAsync(new CreateToolRequest(null, name, "A test tool for " + name), default);
+        var versionId = await world.Author.Tools.SaveDraftVersionAsync(
+            toolId,
+            new ToolDraft("HttpApi", operationConfigJson, inputSchemaJson, ToolSideEffect.ReadOnly, scope is null ? null : "HttpApi", scope),
+            default);
+        if (publish)
+        {
+            var rowVersion = (await world.Approver.ToolReader.GetVersionsAsync(world.TenantId, new[] { versionId }, default)).Single().RowVersion;
+            await world.Approver.Tools.PublishToolVersionAsync(versionId, rowVersion);
+        }
+
+        return (toolId, versionId);
+    }
+
+    /// <summary>Publishes a tool version as the approver, using the row version the reviewer would have seen.</summary>
+    /// <param name="writer">The tool writer.</param>
+    /// <param name="toolVersionId">The version to publish.</param>
+    /// <param name="rowVersion">The expected row version.</param>
+    /// <returns>A task that completes when published.</returns>
+    public static Task PublishToolVersionAsync(this IToolCatalogWriter writer, Guid toolVersionId, string rowVersion) =>
+        writer.PublishVersionAsync(toolVersionId, rowVersion, default);
+
+    /// <summary>Creates an agent with a saved draft version pinning the given tool versions, optionally publishing it.</summary>
+    /// <param name="world">The world.</param>
+    /// <param name="instructions">The system instructions.</param>
+    /// <param name="modelAlias">The logical model alias, or null.</param>
+    /// <param name="maxIterations">The iteration ceiling.</param>
+    /// <param name="maxContextTokens">The context token limit.</param>
+    /// <param name="toolVersionIds">The pinned tool versions.</param>
+    /// <param name="publish">False to leave it a Draft.</param>
+    /// <returns>The agent id and agent version id.</returns>
+    public static async Task<(Guid AgentId, Guid AgentVersionId)> CreateAgentAsync(
+        World world, string instructions, string? modelAlias, int maxIterations, int maxContextTokens, IReadOnlyList<Guid> toolVersionIds, bool publish = true)
+    {
+        var agentId = await world.Author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "agent-" + Guid.NewGuid().ToString("N")[..8], "test agent"), default);
+        var versionId = await world.Author.Agents.SaveDraftVersionAsync(agentId, new AgentDraft(instructions, modelAlias, maxIterations, maxContextTokens, toolVersionIds), default);
+        if (publish)
+        {
+            await PublishAgentVersionAsync(world, versionId);
+        }
+
+        return (agentId, versionId);
+    }
+
+    /// <summary>Publishes an agent version as the approver.</summary>
+    /// <param name="world">The world.</param>
+    /// <param name="agentVersionId">The version to publish.</param>
+    /// <returns>A task that completes when published.</returns>
+    public static async Task PublishAgentVersionAsync(World world, Guid agentVersionId)
+    {
+        var rowVersion = (await world.Approver.AgentReader.GetVersionAsync(world.TenantId, agentVersionId, default))!.RowVersion;
+        await world.Approver.Agents.PublishVersionAsync(agentVersionId, rowVersion, default);
+    }
+
+    /// <summary>Saves a new draft version of an existing agent (with new content) and publishes it: "version N+1".</summary>
+    /// <param name="world">The world.</param>
+    /// <param name="agentId">The agent.</param>
+    /// <param name="instructions">The new instructions.</param>
+    /// <param name="toolVersionIds">The new pinned tools.</param>
+    /// <returns>The new published version id.</returns>
+    public static async Task<Guid> PublishNextVersionAsync(World world, Guid agentId, string instructions, IReadOnlyList<Guid> toolVersionIds)
+    {
+        var versionId = await world.Author.Agents.SaveDraftVersionAsync(agentId, new AgentDraft(instructions, null, 5, 8000, toolVersionIds), default);
+        await PublishAgentVersionAsync(world, versionId);
+        return versionId;
+    }
+
+    /// <summary>The input schema used by most tests: a required string "q" and an optional integer "limit".</summary>
+    public const string QuerySchema = "{\"type\":\"object\",\"properties\":{\"q\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"q\"]}";
+
+    /// <summary>Builds a configuration that routes the default chain and two model aliases to the scripted fake provider.</summary>
+    /// <param name="brokerBaseAddress">The Credential Broker address (unused by recording-double tests).</param>
+    /// <param name="allowedHost">The one host the Toolkit's outbound allow-list admits.</param>
+    /// <param name="allowScriptedToolCalls">Whether the fake provider honours FAKE_TOOL_CALL: directives (tests need true).</param>
+    /// <returns>The configuration.</returns>
+    public static IConfiguration BuildConfiguration(string brokerBaseAddress, string allowedHost = "api.github.com", bool allowScriptedToolCalls = true)
+    {
+        var baseConfiguration = AgentRunnerTestHostFactory.BuildConfiguration(
+            taskHubName: $"agentinvoke-{Guid.NewGuid():N}",
+            credentialBrokerBaseAddress: brokerBaseAddress,
+            approvalsHitlBaseAddress: "http://localhost:1");
+        return new ConfigurationBuilder()
+            .AddConfiguration(baseConfiguration)
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["AgentToolkit:AllowedHosts:0"] = allowedHost,
+                ["LlmGateway:FakeProvider:AllowScriptedToolCalls"] = allowScriptedToolCalls ? "true" : "false",
+                ["LlmRouting:ModelAliases:reasoning:0:ProviderId"] = "fake-provider",
+                ["LlmRouting:ModelAliases:reasoning:0:ModelId"] = "fake-reasoning-v1",
+                ["LlmRouting:DefaultChainsByComplexityHint:default:0:ModelId"] = "fake-default-v1"
+            })
+            .Build();
+    }
+
+    /// <summary>Builds the real composed provider, optionally replacing registrations (used only to slot in recording doubles).</summary>
+    /// <param name="configuration">The configuration.</param>
+    /// <param name="replace">An optional hook to override registrations after the real composition.</param>
+    /// <returns>The provider.</returns>
+    public static ServiceProvider BuildProvider(IConfiguration configuration, Action<IServiceCollection>? replace = null)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging(builder => builder.AddDebug());
+        services.AddAgentRunnerInfrastructureCore(configuration);
+        replace?.Invoke(services);
+        return services.BuildServiceProvider();
+    }
+
+    /// <summary>Builds a node context for an agent.invoke node.</summary>
+    /// <param name="runId">The run.</param>
+    /// <param name="tenantId">The run's tenant.</param>
+    /// <param name="agentId">The pinned agent id.</param>
+    /// <param name="agentVersionId">The pinned agent version id.</param>
+    /// <param name="taskInput">The task text.</param>
+    /// <param name="nodeId">The graph node id.</param>
+    /// <returns>The context.</returns>
+    public static NodeContext Context(Guid runId, Guid tenantId, Guid agentId, Guid agentVersionId, string taskInput, string nodeId = "agent1") =>
+        new(runId, tenantId, nodeId, "agent.invoke",
+            new Dictionary<string, string> { ["AgentId"] = agentId.ToString(), ["AgentVersionId"] = agentVersionId.ToString(), ["TaskInput"] = taskInput },
+            NodeVisitCount: 1, PreviousOutputPayloadJson: null, ExternalEventPayloadJson: null);
+
+    /// <summary>Seeds an execution.RunHistory row for a run (cost ledger rows reference it).</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <returns>A new run id.</returns>
+    public static async Task<Guid> SeedRunAsync(Guid tenantId)
+    {
+        await using var connection = await SqlTestSupport.OpenConnectionAsync();
+        var graph = SqlTestSupport.BuildGraphDocumentJson("a", new[] { new SqlTestSupport.GraphNodeSeed("a", "terminal", new Dictionary<string, string>()) }, Array.Empty<SqlTestSupport.GraphEdgeSeed>());
+        var versionId = await SqlTestSupport.SeedWorkflowVersionAsync(connection, tenantId, $"ai-{Guid.NewGuid():N}", graph);
+        var runId = Guid.NewGuid();
+        await SqlTestSupport.SeedRunHistoryAsync(connection, runId, tenantId, versionId);
+        return runId;
+    }
+
+    /// <summary>Counts, for a run and node, the observability.CostLedger rows attributed to the node via NodeKey.</summary>
+    /// <param name="runId">The run.</param>
+    /// <param name="nodeId">The graph node id.</param>
+    /// <returns>The row count, prompt-token sum and the distinct models.</returns>
+    public static async Task<(int Rows, int PromptTokens, string[] Models)> LedgerForNodeAsync(Guid runId, string nodeId)
+    {
+        await using var connection = await SqlTestSupport.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT Model, PromptTokens FROM observability.CostLedger WHERE RunId = @R AND NodeKey = @K;";
+        command.Parameters.AddWithValue("@R", runId);
+        command.Parameters.AddWithValue("@K", AgentPlatform.LlmGateway.Domain.NodeKey.FromNodeId(nodeId));
+        var models = new List<string>();
+        var tokens = 0;
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            models.Add(reader.GetString(0));
+            tokens += reader.GetInt32(1);
+        }
+
+        return (models.Count, tokens, models.Distinct().ToArray());
+    }
+
+    /// <summary>A runtime session handle that is always open; carries no connection payload.</summary>
+    private sealed class OpenHandle : IRuntimeSessionHandle
+    {
+        /// <summary>Creates an always-open handle for a run and target type.</summary>
+        /// <param name="runId">The run the session belongs to.</param>
+        /// <param name="targetType">The credential target type.</param>
+        public OpenHandle(RunId runId, string targetType)
+        {
+            RunId = runId;
+            TargetType = targetType;
+        }
+
+        public SessionId Id { get; } = SessionId.NewSessionId();
+
+        public RunId RunId { get; }
+
+        public string TargetType { get; }
+
+        public DateTimeOffset CredentialExpiresAt { get; } = DateTimeOffset.UtcNow.AddMinutes(5);
+
+        public bool IsOpen => true;
+
+        /// <summary>Runs nothing; this handle carries no command channel.</summary>
+        /// <param name="command">The command (unused).</param>
+        /// <param name="ct">Cancellation token (unused).</param>
+        /// <returns>An empty string.</returns>
+        public Task<string> ExecuteCommandAsync(string command, CancellationToken ct) => Task.FromResult(string.Empty);
+    }
+
+    /// <summary>A session provider that records every request and never talks to a Credential Broker.</summary>
+    public sealed class RecordingSessionProvider : ISessionProvider
+    {
+        private readonly ConcurrentQueue<SessionRequest> _opens = new();
+
+        /// <summary>Every session request received.</summary>
+        public IReadOnlyList<SessionRequest> Opens => _opens.ToArray();
+
+        /// <summary>The number of sessions closed.</summary>
+        public int CloseCount { get; private set; }
+
+        /// <inheritdoc/>
+        public string TargetType => "HttpApi";
+
+        /// <inheritdoc/>
+        public Task<IRuntimeSessionHandle> OpenAsync(SessionRequest request, CancellationToken ct)
+        {
+            _opens.Enqueue(request);
+            return Task.FromResult<IRuntimeSessionHandle>(new OpenHandle(request.RunId, request.TargetType));
+        }
+
+        /// <inheritdoc/>
+        public Task CloseAsync(IRuntimeSessionHandle handle)
+        {
+            CloseCount++;
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>A connector that records the invocations it receives and answers 200.</summary>
+    public sealed class RecordingConnector : IToolConnector
+    {
+        private readonly ConcurrentQueue<ToolInvocationRequest> _invocations = new();
+
+        /// <summary>Every invocation received.</summary>
+        public IReadOnlyList<ToolInvocationRequest> Invocations => _invocations.ToArray();
+
+        /// <inheritdoc/>
+        public string ConnectorType => "HttpApi";
+
+        /// <inheritdoc/>
+        public Task ConnectAsync(AgentPlatform.AgentToolkit.Application.Interfaces.ISessionHandle session, CancellationToken ct) => Task.CompletedTask;
+
+        /// <inheritdoc/>
+        public Task<ToolInvocationResult> InvokeAsync(ToolInvocationRequest request, CancellationToken ct)
+        {
+            _invocations.Enqueue(request);
+            return Task.FromResult(ToolInvocationResult.Ok("{\"statusCode\":200,\"body\":\"recorded\"}", false));
+        }
+
+        /// <summary>When true, DisconnectAsync throws (proves the session is still closed).</summary>
+        public bool ThrowOnDisconnect { get; set; }
+
+        /// <inheritdoc/>
+        public Task DisconnectAsync() => ThrowOnDisconnect ? throw new InvalidOperationException("disconnect failed") : Task.CompletedTask;
+    }
+
+    /// <summary>A connector registry that records every connector type asked for.</summary>
+    public sealed class RecordingConnectorRegistry : IConnectorRegistry
+    {
+        private readonly ConcurrentQueue<string> _created = new();
+
+        /// <summary>The connector the registry hands out.</summary>
+        public RecordingConnector Connector { get; } = new();
+
+        /// <summary>Every connector type requested via CreateConnector.</summary>
+        public IReadOnlyList<string> Created => _created.ToArray();
+
+        /// <inheritdoc/>
+        public IToolConnector CreateConnector(string connectorType)
+        {
+            _created.Enqueue(connectorType);
+            return Connector;
+        }
+
+        /// <inheritdoc/>
+        public IReadOnlyCollection<string> GetRegisteredConnectorTypes() => new[] { "HttpApi" };
+    }
+}

@@ -65,10 +65,12 @@ public sealed class LlmGatewayClientAdapter : ILlmClient
     ///    deterministic node Guid (see this file's own header).
     /// 3. Call the real ILlmGateway.CompleteAsync - the full pipeline (redaction, routing, rate
     ///    limiting, circuit breaking, budget enforcement, telemetry) runs for real here.
+    ///    The request also carries the optional model alias and the offered tool schemas (agent
+    ///    runs); both are null/empty for harness.turn, which therefore sends exactly what it always did.
     /// 4. Map the Gateway's normalized response back onto the Harness's own LlmResponse shape -
-    ///    RawToolCallPayload is left null, since this chunk's sample workflow's Harness nodes
-    ///    never invoke a tool mid-turn (see ToolkitInvokerAdapter.cs's own header for the parallel
-    ///    IToolInvoker adapter this component still ships for completeness).
+    ///    RawToolCallPayload carries the Gateway's tool calls (null when the model answered in text,
+    ///    and always null for a request that offered no tools), and a failed call carries its message
+    ///    in ErrorMessage so an agent run can tell it from an empty answer.
     /// 5. The scope (and its scoped ILlmGateway/DbContext) is disposed when this method returns,
     ///    via the `await using` block - never held past this one call.
     /// </remarks>
@@ -82,14 +84,17 @@ public sealed class LlmGatewayClientAdapter : ILlmClient
             TenantId: request.TenantId,
             NodeId: NodeKey.FromNodeId(request.NodeId),
             ComplexityHint: request.Metadata.TryGetValue("complexity", out var complexity) ? complexity : "classification",
-            Messages: new[] { new GatewayDtos.LlmMessage("user", request.PromptText) });
+            Messages: new[] { new GatewayDtos.LlmMessage("user", request.PromptText) },
+            ModelAlias: string.IsNullOrWhiteSpace(request.ModelAlias) ? null : request.ModelAlias,
+            ToolSchemas: request.ToolSchemas.Count > 0 ? request.ToolSchemas : null);
 
         var gatewayResponse = await llmGateway.CompleteAsync(gatewayRequest, ct).ConfigureAwait(false);
 
         return new HarnessModels.LlmResponse(
             AssistantText: gatewayResponse.IsError ? null : gatewayResponse.CompletionText,
-            RawToolCallPayload: null,
+            RawToolCallPayload: gatewayResponse.IsError || request.ToolSchemas.Count == 0 ? null : gatewayResponse.ToolCallsJson,
             Usage: new HarnessModels.TokenUsage(gatewayResponse.PromptTokens, gatewayResponse.CompletionTokens),
-            BudgetExceeded: gatewayResponse.BudgetStatus != BudgetStatus.Ok);
+            BudgetExceeded: gatewayResponse.BudgetStatus != BudgetStatus.Ok,
+            ErrorMessage: gatewayResponse.IsError ? (gatewayResponse.ErrorMessage ?? "The LLM call failed.") : null);
     }
 }

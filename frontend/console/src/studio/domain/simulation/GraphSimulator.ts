@@ -15,10 +15,12 @@
 //   * loop.foreach   - the real collection is unknown in a dry run, so the body is walked a small,
 //     bounded number of mocked iterations (min(MaxItems, 3)), then the after-loop (Always) edge.
 //   * workflow.call  - mocked with a summary naming the target; the called workflow is NOT run.
+//   * agent.invoke   - mocked: a canned final answer, zero real tool calls, labelled simulated.
 //   * notify.webhook - an ordinary action node: mocked, nothing is sent.
 // All of them still count against the same total-step safety ceiling.
 
 import type { INodeTypeDefinition } from '../nodeTypes/INodeTypeDefinition';
+import { AGENT_INVOKE_TYPE_ID } from '../nodeTypes/agentInvokeNodeType';
 import { FOR_EACH_TYPE_ID, FOR_EACH_DEFAULT_MAX_ITEMS, forEachMaxItems } from '../nodeTypes/forEachNodeType';
 import { PARALLEL_FORK_TYPE_ID } from '../nodeTypes/parallelForkNodeType';
 import { PARALLEL_JOIN_TYPE_ID } from '../nodeTypes/parallelJoinNodeType';
@@ -388,6 +390,8 @@ function summarizeNonDecision(node: GraphNode, definition: INodeTypeDefinition |
     }
     case SUB_WORKFLOW_TYPE_ID:
       return `Call-workflow "${node.nodeId}" mocked: a real run starts the promoted version of workflow ${node.properties['TargetWorkflowId'] ?? '(no target set)'} and waits for its result; the called workflow is not executed in a dry run.`;
+    case AGENT_INVOKE_TYPE_ID:
+      return `Agent "${node.nodeId}" simulated: a real run executes the pinned agent version ${node.properties['AgentVersionId'] ?? '(none pinned)'} with its allow-listed tools. This dry run returns a canned final answer with 0 real tool calls; no model or tool was called.`;
     case 'notify.webhook':
       return `Notify "${node.nodeId}" mocked: a real run POSTs the message to the webhook; nothing was sent.`;
     default: {

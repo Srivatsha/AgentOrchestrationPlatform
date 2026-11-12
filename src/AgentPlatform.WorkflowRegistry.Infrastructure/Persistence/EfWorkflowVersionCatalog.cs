@@ -30,18 +30,22 @@ public sealed class EfWorkflowVersionCatalog : IWorkflowVersionCatalog
     private readonly IWorkflowDefinitionStore _store;
     private readonly IPromotionPolicyProvider _policyProvider;
     private readonly ITenantContextAccessor _tenantContextAccessor;
+    private readonly IAgentPinResolver _pinResolver;
 
     /// <summary>Creates the catalog.</summary>
     /// <param name="db">The tenant-scoped EF Core context.</param>
     /// <param name="store">Used by restore so the same server-side validation and hashing apply.</param>
     /// <param name="policyProvider">Reads the tenant's maker-checker policy for the overview.</param>
     /// <param name="tenantContextAccessor">Resolves the current tenant for the policy read.</param>
+    /// <param name="pinResolver">Resolves pinned agent versions for the promotion check, through the Agent Catalog's read contracts.</param>
     public EfWorkflowVersionCatalog(
         WorkflowRegistryDbContext db,
         IWorkflowDefinitionStore store,
         IPromotionPolicyProvider policyProvider,
-        ITenantContextAccessor tenantContextAccessor)
+        ITenantContextAccessor tenantContextAccessor,
+        IAgentPinResolver pinResolver)
     {
+        _pinResolver = pinResolver;
         _db = db;
         _store = store;
         _policyProvider = policyProvider;
@@ -181,7 +185,7 @@ public sealed class EfWorkflowVersionCatalog : IWorkflowVersionCatalog
     public async Task<PromotionCheck> GetPromotionCheckAsync(WorkflowId workflowId, WorkflowVersionId versionId)
     {
         var detail = await GetVersionAsync(workflowId, versionId).ConfigureAwait(false);
-        return await PromotionReadiness.CheckAsync(_db, detail.Graph).ConfigureAwait(false);
+        return await PromotionReadiness.CheckAsync(_db, detail.Graph, _tenantContextAccessor.Current.Value, _pinResolver).ConfigureAwait(false);
     }
 
     /// <summary>Throws <see cref="WorkflowNotFoundException"/> unless the workflow is visible to the current tenant.</summary>

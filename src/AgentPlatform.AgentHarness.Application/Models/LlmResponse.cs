@@ -26,8 +26,10 @@ namespace AgentPlatform.AgentHarness.Application.Models;
 /// Set by the Gateway when this call pushed the run's token budget over its configured limit —
 /// per §9 Step 5, the caller halts gracefully on this rather than reacting to a raw exception.
 /// </param>
+/// <param name="ErrorMessage">Set when the call itself failed (provider outage, unknown model alias). Agent runs treat it as a failure; harness.turn ignores it, as it always has.</param>
 public sealed record LlmResponse(
     string? AssistantText,
     string? RawToolCallPayload,
     TokenUsage Usage,
-    bool BudgetExceeded);
+    bool BudgetExceeded,
+    string? ErrorMessage = null);

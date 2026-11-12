@@ -12,6 +12,7 @@
 //   * toolkit.http : Url, Body
 //   * notify.webhook : Message, Title      (WebhookUrl is NOT bindable: a notification target stays fixed)
 //   * harness.turn : TaskInput             (SystemInstructions is config and NOT bindable)
+//   * agent.invoke: TaskInput             (AgentId and AgentVersionId are pinned config and NOT bindable)
 //   * decision : Field                     (special: see ResolveForNode)
 //   * transform.set : Fields               (evaluated by TransformNode, not by property substitution)
 // A credential asset is rejected by BindingResolver wherever it appears, so the secret-bearing
@@ -36,6 +37,8 @@ public static class NodeBindings
         ["toolkit.http"] = new[] { "Url", "Body" },
         ["notify.webhook"] = new[] { "Message", "Title" },
         ["harness.turn"] = new[] { "TaskInput" },
+        // AgentId and AgentVersionId are pinned configuration and are deliberately NOT bindable.
+        ["agent.invoke"] = new[] { "TaskInput" },
         ["decision"] = new[] { "Field" },
         [TransformNodeType] = new[] { "Fields" }
     };
