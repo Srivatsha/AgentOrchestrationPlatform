@@ -275,6 +275,12 @@ export function RunStepDrawer({ run, timeline, steps, step, nodeId, node, overla
           </Section>
         )}
 
+        {isFirstStep && !(timeline?.inputPayloadJson ?? run.inputPayloadJson) && run.inputWithheld && (
+          <Section title="Run input (this is the first step)" testId="drawer-run-input-withheld">
+            <p className="text-sm text-ink-muted">Run input withheld: it could not be shown safely.</p>
+          </Section>
+        )}
+
         {isFinalStep && run.outputPayloadJson && (
           <Section title="Run output (this is the final step)" testId="drawer-run-output">
             <JsonView value={run.outputPayloadJson} label="Run output" maxHeightClass="max-h-48" />

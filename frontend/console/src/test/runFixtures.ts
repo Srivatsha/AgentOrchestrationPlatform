@@ -75,6 +75,7 @@ export function makeRun(over: Partial<RunSummary> = {}): RunSummary {
     inputPayloadJson: '{"claim":48213}',
     workflowDeleted: false,
     outputWithheld: false,
+    inputWithheld: false,
     ...over,
   };
 }

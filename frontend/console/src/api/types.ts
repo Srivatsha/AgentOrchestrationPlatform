@@ -56,6 +56,8 @@ export interface RunSummaryHttpResponse {
   workflowDeleted?: boolean;
   /** True (with a null output) when the output could not be masked safely. Missing means false. */
   outputWithheld?: boolean;
+  /** True (with a null input) when the input could not be shown safely. Missing means false. */
+  inputWithheld?: boolean;
 }
 
 /** The UI's run summary view model: wire strings parsed into `Date`s and a typed status. */
@@ -82,6 +84,8 @@ export interface RunSummary {
   workflowDeleted: boolean;
   /** The run output was withheld because it could not be masked safely. */
   outputWithheld: boolean;
+  /** The run input was withheld because it could not be shown safely. */
+  inputWithheld: boolean;
 }
 
 /**

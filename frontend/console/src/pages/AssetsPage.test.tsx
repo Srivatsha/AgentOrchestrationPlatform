@@ -266,6 +266,19 @@ describe('AssetsPage secret Text assets (build-asset-secrets)', () => {
     expect(screen.queryByLabelText('Secret')).not.toBeInTheDocument();
   });
 
+  it('masks the value field (password type, no autofill) only while Secret is ticked', () => {
+    renderPage([]);
+    fillNew('n', 'Text', 'abc');
+    const input = screen.getByLabelText('Value');
+    expect(input).toHaveAttribute('type', 'text');
+    fireEvent.click(screen.getByLabelText('Secret'));
+    expect(input).toHaveAttribute('type', 'password');
+    expect(input).toHaveAttribute('autocomplete', 'new-password');
+    expect(screen.queryByRole('button', { name: /show|reveal/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Secret'));
+    expect(input).toHaveAttribute('type', 'text');
+  });
+
   it('explains that the value is write-only and points to Credential assets', () => {
     renderPage([]);
     fillNew('n', 'Text');

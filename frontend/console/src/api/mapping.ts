@@ -59,5 +59,6 @@ export function toRunSummary(dto: RunSummaryHttpResponse): RunSummary {
     inputPayloadJson: dto.inputPayloadJson ?? null,
     workflowDeleted: dto.workflowDeleted ?? false,
     outputWithheld: dto.outputWithheld ?? false,
+    inputWithheld: dto.inputWithheld ?? false,
   };
 }

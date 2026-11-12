@@ -445,6 +445,13 @@ export function RunDetailPage() {
               </div>
             )}
 
+            {!(timeline?.inputPayloadJson ?? run.inputPayloadJson) && run.inputWithheld && (
+              <div>
+                <h2 className="mb-1 text-sm font-medium uppercase tracking-wide text-ink-soft">Input</h2>
+                <p data-testid="run-input-withheld" className="text-sm text-ink-muted">Run input withheld: it could not be shown safely.</p>
+              </div>
+            )}
+
             {run.outputPayloadJson && (
               <div>
                 <h2 className="mb-1 text-sm font-medium uppercase tracking-wide text-ink-soft">Output</h2>

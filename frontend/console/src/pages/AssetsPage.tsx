@@ -387,10 +387,11 @@ export function AssetsPage({ projectId = null }: { projectId?: string | null } =
                   <input
                     id="asset-value"
                     className="field-input"
+                    type={assetType === 'Text' && isSecret ? 'password' : 'text'}
                     value={value}
                     onChange={(e) => setValue(e.target.value)}
                     autoFocus={editing !== null}
-                    autoComplete="off"
+                    autoComplete={assetType === 'Text' && isSecret ? 'new-password' : 'off'}
                     placeholder={editing?.isSecret ? 'Secret value hidden — enter a new value to replace it' : undefined}
                   />
                 )}
