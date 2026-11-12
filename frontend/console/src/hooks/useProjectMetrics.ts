@@ -10,6 +10,7 @@ import { useClients } from '../clients/ClientProvider';
 import { ApiError } from '../api/errors';
 import type { ProjectMetricsSummary } from '../api/IDashboardClient';
 
+/** What `useProjectMetrics` returns: the metrics (null until loaded or with no project), loading and error state, and a refresh trigger. */
 export interface UseProjectMetricsResult {
   metrics: ProjectMetricsSummary | null;
   isLoading: boolean;
@@ -17,6 +18,17 @@ export interface UseProjectMetricsResult {
   refresh(): void;
 }
 
+/**
+ * Loads one project's all-time metrics.
+ * @param projectId The project to load, or null when none is selected.
+ * @returns The metrics, loading flag, error and a `refresh` function.
+ * @remarks
+ * Steps:
+ * 1. With no project, clear the metrics and the loading and error state and fetch nothing.
+ * 2. Otherwise mark loading, clear the error and call `getProjectMetrics`.
+ * 3. Ignore a response that arrives after the project changed or the component unmounted.
+ * 4. `refresh` bumps a token that re-runs the effect.
+ */
 export function useProjectMetrics(projectId: string | null): UseProjectMetricsResult {
   const { dashboardClient } = useClients();
   const [metrics, setMetrics] = useState<ProjectMetricsSummary | null>(null);
