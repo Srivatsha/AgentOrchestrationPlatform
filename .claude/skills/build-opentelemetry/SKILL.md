@@ -10,7 +10,10 @@ description: Tier 10 — OpenTelemetry traces and metrics from every service ove
 - Depends on: `build-observability-library`, `build-llm-provider-settings` (project, user and key attribution on LLM calls)
 - Runs after `build-llm-provider-settings`, because both touch the LLM Gateway telemetry path.
 
-## Source of truth: owner decision, 2026-11-12
+## Source of truth
+- Spec §9 step 6: the LLM Gateway emits an **OpenInference-shaped span** via `ILlmSpanEmitter` for every call, tagged with RunId, NodeId and TenantId. Build on that emitter and the Observability library; don't add a second LLM telemetry path.
+
+## Owner decision, 2026-11-12
 "It should have OpenTelemetry as well", alongside per-project and per-user LLM usage.
 
 ## Current state (on master `0881c2c`)
@@ -20,7 +23,7 @@ description: Tier 10 — OpenTelemetry traces and metrics from every service ove
 ## Deliverables
 - [ ] OpenTelemetry SDK in every service host (Gateway, Registry API and Worker, Runner Worker, Approvals, Credential Broker), with pinned package versions, configured from `Observability:Otlp` (endpoint, protocol, headers from a secret source, sampling). When no endpoint is set, nothing is exported and nothing fails. Keep `File` and `Null` as options.
 - [ ] Tracing: ASP.NET Core, HttpClient and SQL client instrumentation; W3C trace context propagated Gateway → Runner (through the run start and DTF activities, without breaking replay determinism) → LLM Gateway, Toolkit, Credential Broker and Approvals, so one run is one trace. Activity names for run, node and tool call.
-- [ ] LLM spans follow the OpenTelemetry GenAI semantic conventions (`gen_ai.system`, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.operation.name`), plus platform attributes for tenant, project, user, run, node and cost. Prompt and response content are off by default and, when enabled, pass the same redaction as run payloads.
+- [ ] LLM spans keep the OpenInference shape (spec §9) and also carry the OpenTelemetry GenAI semantic conventions (`gen_ai.system`, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.operation.name`), plus platform attributes for tenant, project, user, run, node and cost. Prompt and response content are off by default and, when enabled, pass the same redaction as run payloads.
 - [ ] Metrics: token usage and cost by tenant, project, model and user; LLM latency; run counts and durations by outcome; approval wait time. Never high-cardinality labels such as run ids on metrics.
 - [ ] Logs: NLog keeps writing as today; add trace and span ids to log entries so logs line up with traces.
 - [ ] `docs/local-development.md`: how to view traces locally (an OTLP collector such as Jaeger or the .NET Aspire dashboard, when Docker is available), and a docker-compose service for it, off by default.
