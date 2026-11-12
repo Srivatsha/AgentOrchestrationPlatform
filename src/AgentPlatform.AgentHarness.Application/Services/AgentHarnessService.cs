@@ -91,6 +91,11 @@ public sealed class AgentHarnessService : IAgentHarness
     /// <remarks>
     /// Steps (this component's own internal loop — see this file's header for why it is not the
     /// workflow graph's loop-back mechanism):
+    /// 0. Agent runs (request.Agent set; agent.invoke only): start from a fresh context, use the request's
+    ///    tool binding as the allow-list and the only dispatch path (a tool name outside it is refused
+    ///    before dispatch and fed back as a structured result), the agent's own iteration ceiling, a strict
+    ///    prompt-size limit (ContextLimitExceeded), and treat a failed LLM call as LlmCallFailed. Every
+    ///    requested call is recorded on the result. A request without Agent follows the steps below unchanged.
     /// 1. Load (or create) the context via IContextStore. If it has no turns yet, seed it with a
     ///    single pinned User turn carrying the node's task input — the "original task
     ///    instructions" example component-technical-specification.md §8's IContextCompactor
@@ -123,22 +128,29 @@ public sealed class AgentHarnessService : IAgentHarness
     /// </remarks>
     public async Task<HarnessResult> RunTurnAsync(HarnessRequest request, CancellationToken ct)
     {
-        var context = await _contextStore.GetOrCreateAsync(request.RunId, request.NodeId, request.TenantId, ct).ConfigureAwait(false);
+        // An agent run always starts from a fresh context: its transcript must not depend on what an earlier
+        // execution of the same node (a loop-back visit or an activity retry in this process) left in the store.
+        var context = request.Agent is null
+            ? await _contextStore.GetOrCreateAsync(request.RunId, request.NodeId, request.TenantId, ct).ConfigureAwait(false)
+            : new AgentContext(request.RunId, request.NodeId, request.TenantId);
         context = EnsureSeeded(context, request);
 
         var iterations = 0;
+        var agent = request.Agent;
+        var ceiling = agent?.MaxIterations ?? _options.MaxToolCallIterations;
+        var toolRecords = agent is null ? null : new List<HarnessToolCallRecord>();
 
         while (true)
         {
             ct.ThrowIfCancellationRequested();
 
-            if (iterations >= _options.MaxToolCallIterations)
+            if (iterations >= ceiling)
             {
                 _logger.LogWarning(
                     "Agent harness hit the max tool-call iteration ceiling ({Ceiling}) for run {RunId} node {NodeId}.",
-                    _options.MaxToolCallIterations, request.RunId, request.NodeId);
+                    ceiling, request.RunId, request.NodeId);
                 await _contextStore.SaveAsync(context, ct).ConfigureAwait(false);
-                return new HarnessResult(HarnessOutcome.MaxIterationsExceeded, null, context, iterations);
+                return new HarnessResult(HarnessOutcome.MaxIterationsExceeded, null, context, iterations, toolRecords);
             }
 
             if (!request.Budget.Fits(context.EstimatedTokenCount))
@@ -151,21 +163,40 @@ public sealed class AgentHarnessService : IAgentHarness
 
             var assembled = _promptAssembler.Assemble(context, request.SystemInstructions, request.ToolSchemas);
 
+            // Agent runs only: the prompt (instructions + tool schemas + context) must fit the agent's own
+            // context limit even after compaction; harness.turn keeps its older, context-only check.
+            if (agent is not null && assembled.FlattenedText.Length / 4 > request.Budget.MaxPromptTokens)
+            {
+                _logger.LogWarning(
+                    "Agent prompt for run {RunId} node {NodeId} is about {Tokens} tokens, over the agent's limit of {Limit}.",
+                    request.RunId, request.NodeId, assembled.FlattenedText.Length / 4, request.Budget.MaxPromptTokens);
+                await _contextStore.SaveAsync(context, ct).ConfigureAwait(false);
+                return new HarnessResult(HarnessOutcome.ContextLimitExceeded, null, context, iterations, toolRecords);
+            }
+
             var llmRequest = new LlmRequest(
                 request.RunId,
                 request.NodeId,
                 request.TenantId,
                 assembled.FlattenedText,
                 request.ToolSchemas,
-                new Dictionary<string, string> { ["complexity"] = "deep-reasoning" });
+                new Dictionary<string, string> { ["complexity"] = "deep-reasoning" },
+                agent?.ModelAlias);
 
             var response = await _llmClient.CompleteAsync(llmRequest, ct).ConfigureAwait(false);
             iterations++;
 
+            if (agent is not null && response.ErrorMessage is not null)
+            {
+                // Agent runs must not mistake a failed call for an empty final answer.
+                await _contextStore.SaveAsync(context, ct).ConfigureAwait(false);
+                return new HarnessResult(HarnessOutcome.LlmCallFailed, null, context, iterations, toolRecords, response.ErrorMessage);
+            }
+
             if (response.BudgetExceeded)
             {
                 await _contextStore.SaveAsync(context, ct).ConfigureAwait(false);
-                return new HarnessResult(HarnessOutcome.LlmBudgetExceeded, null, context, iterations);
+                return new HarnessResult(HarnessOutcome.LlmBudgetExceeded, null, context, iterations, toolRecords);
             }
 
             var parsed = _toolCallParser.Parse(response);
@@ -178,7 +209,7 @@ public sealed class AgentHarnessService : IAgentHarness
                     knownTokenCount: response.Usage.CompletionTokens);
                 context = context.WithAppendedTurn(finalTurn);
                 await _contextStore.SaveAsync(context, ct).ConfigureAwait(false);
-                return new HarnessResult(HarnessOutcome.FinalAnswer, parsed.FinalAnswerText, context, iterations);
+                return new HarnessResult(HarnessOutcome.FinalAnswer, parsed.FinalAnswerText, context, iterations, toolRecords);
             }
 
             var assistantTurn = AgentTurn.Create(
@@ -193,10 +224,37 @@ public sealed class AgentHarnessService : IAgentHarness
             {
                 ct.ThrowIfCancellationRequested();
 
-                var invocationResult = await _toolInvoker.InvokeAsync(
-                    new ToolInvocationRequest(request.RunId, toolCall.ToolCallId, toolCall.ToolName, toolCall.ArgumentsJson),
-                    ct).ConfigureAwait(false);
+                var invocationRequest = new ToolInvocationRequest(request.RunId, toolCall.ToolCallId, toolCall.ToolName, toolCall.ArgumentsJson);
+                ToolInvocationResult invocationResult;
+                var refused = false;
 
+                if (agent is null)
+                {
+                    invocationResult = await _toolInvoker.InvokeAsync(invocationRequest, ct).ConfigureAwait(false);
+                }
+                else if (!agent.ToolBinding.AllowedToolNames.Contains(toolCall.ToolName, StringComparer.Ordinal))
+                {
+                    // Refused before dispatch: the name is not on the pinned allow-list, so no connector or
+                    // session is ever touched. The refusal goes back to the model as data.
+                    refused = true;
+                    _logger.LogWarning(
+                        "Refused a tool call outside the allow-list for run {RunId} node {NodeId} (tool name length {Length}).",
+                        request.RunId, request.NodeId, toolCall.ToolName.Length);
+                    invocationResult = new ToolInvocationResult(
+                        toolCall.ToolCallId,
+                        false,
+                        ToolRefusals.NotAllowedJson(toolCall.ToolName, agent.ToolBinding.AllowedToolNames),
+                        ToolInvocationErrorKind.Refused);
+                }
+                else
+                {
+                    invocationResult = await agent.ToolBinding.InvokeAsync(invocationRequest, ct).ConfigureAwait(false);
+                    refused = invocationResult.ErrorKind == ToolInvocationErrorKind.Refused;
+                }
+
+                toolRecords?.Add(new HarnessToolCallRecord(
+                    iterations, toolCall.ToolCallId, toolCall.ToolName, toolCall.ArgumentsJson,
+                    invocationResult.Succeeded, refused, invocationResult.ResultJson));
                 outcomes.Add(new ToolCallOutcome(invocationResult.ToolCallId, invocationResult.Succeeded, invocationResult.ResultJson));
             }
 

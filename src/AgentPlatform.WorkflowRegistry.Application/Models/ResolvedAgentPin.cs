@@ -1,0 +1,33 @@
+// File: ResolvedAgentPin.cs
+// What the Agent Catalog says about one agent version a graph pins with an agent.invoke node,
+// resolved by the Registry's Infrastructure for the same tenant that owns the workflow. The promotion
+// gate (PromotionGraphValidator) and the credential-scope derivation (CredentialScopeDeriver) both read
+// this shape, so the panel's read and the enforced promote path judge the same facts.
+
+namespace AgentPlatform.WorkflowRegistry.Application.Models;
+
+/// <summary>One tool version pinned by an agent version, with the facts promotion needs about it.</summary>
+/// <param name="ToolVersionId">The pinned tool version.</param>
+/// <param name="ToolName">The name the model sees (captured at publish), or the tool version id text when not yet published.</param>
+/// <param name="IsPublished">Whether the tool version is Published.</param>
+/// <param name="CredentialTargetType">The credential target type the tool asks for, or null when it needs no credential.</param>
+/// <param name="CredentialScopeName">The credential scope name the tool asks for, or null when it needs no credential.</param>
+public sealed record ResolvedToolPin(
+    Guid ToolVersionId,
+    string ToolName,
+    bool IsPublished,
+    string? CredentialTargetType,
+    string? CredentialScopeName);
+
+/// <summary>One pinned agent version, as resolved for a single tenant. A missing or other-tenant version is simply absent from the resolution.</summary>
+/// <param name="AgentVersionId">The pinned agent version.</param>
+/// <param name="AgentId">The agent that version belongs to.</param>
+/// <param name="IsPublished">Whether the version is Published (a Draft is refused).</param>
+/// <param name="IsArchived">Whether the owning agent has been archived.</param>
+/// <param name="Tools">The tool versions the agent version pins.</param>
+public sealed record ResolvedAgentPin(
+    Guid AgentVersionId,
+    Guid AgentId,
+    bool IsPublished,
+    bool IsArchived,
+    IReadOnlyList<ResolvedToolPin> Tools);

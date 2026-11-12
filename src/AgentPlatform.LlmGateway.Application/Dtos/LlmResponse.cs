@@ -23,6 +23,7 @@ namespace AgentPlatform.LlmGateway.Application.Dtos;
 /// caller-supplied budget, over its ceiling. <see cref="Enums.BudgetStatus.Ok"/> when neither has been exceeded.</param>
 /// <param name="IsError">Whether the underlying provider call ultimately failed (after exhausting the fallback chain).</param>
 /// <param name="ErrorMessage">The failure detail, when <paramref name="IsError"/> is true.</param>
+/// <param name="ToolCallsJson">When the model asked to call tools: a JSON array of <c>{ id, name, argumentsJson }</c> objects (the Harness's normalized shape). Null when it answered in text.</param>
 public sealed record LlmResponse(
     string ProviderId,
     string ModelId,
@@ -33,7 +34,8 @@ public sealed record LlmResponse(
     decimal CostUsd,
     BudgetStatus BudgetStatus,
     bool IsError = false,
-    string? ErrorMessage = null)
+    string? ErrorMessage = null,
+    string? ToolCallsJson = null)
 {
     /// <summary>One sentence: the total token count for this call.</summary>
     public int TotalTokens => PromptTokens + CompletionTokens;

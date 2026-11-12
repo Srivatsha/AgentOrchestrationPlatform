@@ -72,7 +72,17 @@ public sealed class DefaultModelRoutingPolicy : IModelRoutingPolicy
         IReadOnlyList<RoutingTableEntry> fallbackChain;
         try
         {
-            fallbackChain = _routingTableProvider.GetFallbackChain(request.TenantId, request.ComplexityHint);
+            if (!string.IsNullOrWhiteSpace(request.ModelAlias))
+            {
+                // An alias is a logical name; an unknown one is refused (deny by default), never guessed at
+                // and never passed through as a real model id.
+                fallbackChain = _routingTableProvider.GetAliasChain(request.TenantId, request.ModelAlias)
+                    ?? throw new InvalidOperationException($"Model alias '{request.ModelAlias}' is not configured for tenant {request.TenantId}.");
+            }
+            else
+            {
+                fallbackChain = _routingTableProvider.GetFallbackChain(request.TenantId, request.ComplexityHint);
+            }
         }
         catch (InvalidOperationException ex)
         {

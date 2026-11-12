@@ -51,6 +51,8 @@ namespace AgentPlatform.LlmGateway.Application.Dtos;
 /// </param>
 /// <param name="Metadata">Free-form key/value pairs a provider adapter or routing policy may read
 /// for provider-specific hints. Never used to carry anything redaction-sensitive.</param>
+/// <param name="ModelAlias">An optional logical model alias (for example <c>"reasoning"</c>) chosen by an agent definition. Routing resolves it to a provider and real model id; null means the tenant's default route for <paramref name="ComplexityHint"/>. Never a provider key or a real model id.</param>
+/// <param name="ToolSchemas">Optional tool schemas (one JSON document each) the caller offers the model for this call. Null or empty means no tools, exactly as before.</param>
 public sealed record LlmRequest(
     Guid? RunId,
     Guid TenantId,
@@ -59,7 +61,9 @@ public sealed record LlmRequest(
     IReadOnlyList<LlmMessage> Messages,
     int? MaxOutputTokens = null,
     long? RunTokenBudgetTokens = null,
-    IReadOnlyDictionary<string, string>? Metadata = null)
+    IReadOnlyDictionary<string, string>? Metadata = null,
+    string? ModelAlias = null,
+    IReadOnlyList<string>? ToolSchemas = null)
 {
     /// <summary>
     /// Returns a copy of this request with every message's <see cref="LlmMessage.Content"/>

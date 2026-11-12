@@ -1,0 +1,196 @@
+// File: PinnedToolBinding.cs
+// The Runner-side dispatcher for an agent run: the per-request allow-list and the only path from a
+// model's tool call to a connector. It is NOT ToolkitInvokerAdapter. That adapter treats the model's
+// tool name as the connector type and hard-codes scope "invoke"; this binding does neither.
+//
+// Rules, each enforced here:
+//   * The model's tool name is only ever LOOKED UP in the pinned tool set. No match means refused
+//     before any connector or session is touched.
+//   * Connector type, operation (method and URL), credential target type and credential scope all come
+//     from the pinned ToolVersion. Model arguments fill only input-schema slots (see HttpApiToolMapper).
+//   * Arguments are validated (bounded JSON object, conforming to the schema's top level) BEFORE any
+//     connector or session is created; failures are returned as a Refused result.
+//   * A tool with no credential pointer, or whose credential target type is not the one this Runner's
+//     session provider serves, is refused rather than defaulted to some scope.
+// The result handed back to the model is structured JSON data and never contains session handles,
+// credential material, resolved headers or a full URL.
+
+using System.Text.Json;
+using AgentPlatform.AgentHarness.Application.Interfaces;
+using AgentPlatform.AgentHarness.Application.Models;
+using AgentPlatform.AgentRuntime.Application.Models;
+using AgentPlatform.AgentRuntime.Domain.ValueObjects;
+using AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
+using AgentPlatform.AgentToolkit.Application.Interfaces;
+using AgentPlatform.AgentToolkit.Domain.Enums;
+using Microsoft.Extensions.Logging;
+using ToolkitDtos = AgentPlatform.AgentToolkit.Application.Dtos;
+using ISessionProvider = AgentPlatform.AgentRuntime.Application.Interfaces.ISessionProvider;
+using IRuntimeSessionHandle = AgentPlatform.AgentRuntime.Application.Interfaces.ISessionHandle;
+
+namespace AgentPlatform.AgentRunner.Infrastructure.AgentInvoke;
+
+/// <summary>The allow-list and dispatcher for one agent.invoke execution, built from a pinned tool set.</summary>
+public sealed class PinnedToolBinding : IToolBinding
+{
+    private const string HttpApiConnectorType = "HttpApi";
+
+    private readonly IReadOnlyDictionary<string, PinnedTool> _tools;
+    private readonly string _nodeId;
+    private readonly IConnectorRegistry _connectorRegistry;
+    private readonly ISessionProvider _sessionProvider;
+    private readonly ILogger _logger;
+
+    /// <summary>Creates a binding over a pinned tool set.</summary>
+    /// <param name="tools">The pinned tools; the only names the model may call.</param>
+    /// <param name="nodeId">The graph node id, used to correlate the session request.</param>
+    /// <param name="connectorRegistry">Creates a fresh connector per call, by the pinned connector type only.</param>
+    /// <param name="sessionProvider">Opens the credential-backed session, with the pinned scope only.</param>
+    /// <param name="logger">Logger (NLog behind ILogger).</param>
+    public PinnedToolBinding(
+        IReadOnlyList<PinnedTool> tools,
+        string nodeId,
+        IConnectorRegistry connectorRegistry,
+        ISessionProvider sessionProvider,
+        ILogger logger)
+    {
+        _tools = tools.ToDictionary(t => t.Name, StringComparer.Ordinal);
+        _nodeId = nodeId;
+        _connectorRegistry = connectorRegistry;
+        _sessionProvider = sessionProvider;
+        _logger = logger;
+    }
+
+    /// <inheritdoc/>
+    public IReadOnlyCollection<string> AllowedToolNames => _tools.Keys.ToArray();
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Look the name up in the pinned set only (defence in depth: the Harness already checked it).
+    /// 2. Validate the arguments against the pinned input schema; refuse on failure, before any connector or session.
+    /// 3. Map the arguments onto the connector call from the pinned operation config; refuse on failure.
+    /// 4. Refuse a tool without a usable pinned credential pointer.
+    /// 5. Open a session for the pinned target type and scope, create the pinned connector type, invoke, and always disconnect and close.
+    /// 6. Return the connector output as the tool result, or a structured error body.
+    /// </remarks>
+    public async Task<ToolInvocationResult> InvokeAsync(ToolInvocationRequest request, CancellationToken ct)
+    {
+        if (!_tools.TryGetValue(request.ToolName, out var tool))
+        {
+            return Refused(request, "tool_not_allowed", "This tool is not available to this agent.");
+        }
+
+        var definition = tool.Definition;
+        if (!ToolArgumentValidator.TryValidate(request.ArgumentsJson, definition.InputSchemaJson, out var arguments, out var argumentError))
+        {
+            return Refused(request, "invalid_arguments", argumentError);
+        }
+
+        if (!string.Equals(definition.ConnectorType, HttpApiConnectorType, StringComparison.Ordinal))
+        {
+            return Refused(request, "unsupported_connector", "This tool's connector type has no argument mapping on this platform yet.");
+        }
+
+        var mapped = HttpApiToolMapper.Map(definition.OperationConfigJson, arguments);
+        if (mapped.ConnectorArgumentsJson is null)
+        {
+            return Refused(request, "invalid_tool_configuration", mapped.Error ?? "The tool is misconfigured.");
+        }
+
+        if (definition.CredentialTargetType is null || definition.CredentialScopeName is null)
+        {
+            return Refused(request, "no_credential_scope", "This tool has no credential scope configured, so it cannot be dispatched.");
+        }
+
+        if (!string.Equals(definition.CredentialTargetType, _sessionProvider.TargetType, StringComparison.Ordinal))
+        {
+            return Refused(request, "unsupported_credential_target", "This tool's credential target type is not served by this runner.");
+        }
+
+        IRuntimeSessionHandle runtimeSession;
+        try
+        {
+            runtimeSession = await _sessionProvider.OpenAsync(
+                new SessionRequest(
+                    RunId: new RunId(request.RunId),
+                    NodeId: _nodeId,
+                    TargetType: definition.CredentialTargetType,
+                    ScopeName: definition.CredentialScopeName,
+                    RequestedCredentialTtl: null,
+                    RecordingRequired: false,
+                    Properties: new Dictionary<string, string>()),
+                ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Node {NodeId}: session for pinned tool {ToolName} could not be opened.", _nodeId, definition.ToolName);
+            return Failed(request, "credential_unavailable", "TargetRejected", "The credential for this tool could not be checked out.");
+        }
+
+        IToolConnector connector;
+        try
+        {
+            connector = _connectorRegistry.CreateConnector(definition.ConnectorType);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            await _sessionProvider.CloseAsync(runtimeSession).ConfigureAwait(false);
+            _logger.LogWarning(ex, "Node {NodeId}: connector {ConnectorType} for pinned tool {ToolName} is unavailable.", _nodeId, definition.ConnectorType, definition.ToolName);
+            return Failed(request, "connector_unavailable", "TargetRejected", "The connector for this tool is not available.");
+        }
+
+        try
+        {
+            await connector.ConnectAsync(new ToolkitSessionHandleAdapter(runtimeSession), ct).ConfigureAwait(false);
+            var result = await connector.InvokeAsync(
+                new ToolkitDtos.ToolInvocationRequest(request.RunId, request.ToolCallId, mapped.ConnectorArgumentsJson),
+                ct).ConfigureAwait(false);
+
+            // Host only: a URL can carry a secret in its path or query.
+            _logger.LogInformation("Node {NodeId}: pinned tool {ToolName} called host {Host}, success={Success}.", _nodeId, definition.ToolName, mapped.Host, result.Success);
+
+            return result.Success
+                ? new ToolInvocationResult(request.ToolCallId, true, result.OutputJson ?? "{}", ToolInvocationErrorKind.None)
+                : Failed(request, "tool_failed", result.ErrorCategory?.ToString() ?? "Unknown", result.ErrorMessage ?? "The tool call failed.", MapKind(result.ErrorCategory));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Node {NodeId}: pinned tool {ToolName} raised an unhandled exception.", _nodeId, definition.ToolName);
+            return Failed(request, "tool_failed", "Unknown", "The tool call failed.");
+        }
+        finally
+        {
+            await connector.DisconnectAsync().ConfigureAwait(false);
+            await _sessionProvider.CloseAsync(runtimeSession).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Builds a refused result: nothing was sent to any connector.</summary>
+    /// <param name="request">The call.</param>
+    /// <param name="code">A short machine-readable reason.</param>
+    /// <param name="message">A model-safe explanation.</param>
+    /// <returns>A failed, Refused result with a structured JSON body.</returns>
+    private static ToolInvocationResult Refused(ToolInvocationRequest request, string code, string message) =>
+        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, message }), ToolInvocationErrorKind.Refused);
+
+    /// <summary>Builds a failed (dispatched or attempted) result with a structured body.</summary>
+    /// <param name="request">The call.</param>
+    /// <param name="code">A short machine-readable reason.</param>
+    /// <param name="category">The error category text.</param>
+    /// <param name="message">A model-safe explanation.</param>
+    /// <param name="kind">The Harness-side error kind.</param>
+    /// <returns>A failed result.</returns>
+    private static ToolInvocationResult Failed(ToolInvocationRequest request, string code, string category, string message, ToolInvocationErrorKind kind = ToolInvocationErrorKind.TargetRejected) =>
+        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, category, message }), kind);
+
+    /// <summary>Maps the Toolkit's error category onto the Harness's error kind.</summary>
+    /// <param name="category">The Toolkit category.</param>
+    /// <returns>The Harness kind.</returns>
+    private static ToolInvocationErrorKind MapKind(ConnectorErrorCategory? category) => category switch
+    {
+        ConnectorErrorCategory.Transient => ToolInvocationErrorKind.Transient,
+        ConnectorErrorCategory.Timeout => ToolInvocationErrorKind.Timeout,
+        _ => ToolInvocationErrorKind.TargetRejected
+    };
+}

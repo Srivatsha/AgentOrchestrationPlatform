@@ -22,6 +22,9 @@
     <ProjectReference Include="..\AgentPlatform.WorkflowRegistry.Application\AgentPlatform.WorkflowRegistry.Application.csproj" />
     <ProjectReference Include="..\AgentPlatform.AgentHarness.Application\AgentPlatform.AgentHarness.Application.csproj" />
     <ProjectReference Include="..\AgentPlatform.AgentHarness.Infrastructure\AgentPlatform.AgentHarness.Infrastructure.csproj" />
+    <!-- Read contracts and SQL stores of the Agent Catalog: agent.invoke loads its pinned agent version through IAgentCatalogReader / IToolCatalogReader. -->
+    <ProjectReference Include="..\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj" />
+    <ProjectReference Include="..\AgentPlatform.AgentCatalog.Infrastructure\AgentPlatform.AgentCatalog.Infrastructure.csproj" />
     <ProjectReference Include="..\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj" />
     <ProjectReference Include="..\AgentPlatform.AgentToolkit.Infrastructure\AgentPlatform.AgentToolkit.Infrastructure.csproj" />
     <ProjectReference Include="..\AgentPlatform.AgentRuntime.Application\AgentPlatform.AgentRuntime.Application.csproj" />

@@ -181,7 +181,7 @@ public sealed class EfWorkflowVersionCatalog : IWorkflowVersionCatalog
     public async Task<PromotionCheck> GetPromotionCheckAsync(WorkflowId workflowId, WorkflowVersionId versionId)
     {
         var detail = await GetVersionAsync(workflowId, versionId).ConfigureAwait(false);
-        return await PromotionReadiness.CheckAsync(_db, detail.Graph).ConfigureAwait(false);
+        return await PromotionReadiness.CheckAsync(_db, detail.Graph, _tenantContextAccessor.Current.Value).ConfigureAwait(false);
     }
 
     /// <summary>Throws <see cref="WorkflowNotFoundException"/> unless the workflow is visible to the current tenant.</summary>

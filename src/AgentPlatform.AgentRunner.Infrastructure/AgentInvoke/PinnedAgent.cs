@@ -1,0 +1,37 @@
+// File: PinnedAgent.cs
+// The in-memory form of one pinned agent version, as loaded for a single agent.invoke execution:
+// the instructions, model alias and limits of the exact version the node pins, plus the exact tool
+// versions it pins. Nothing here is resolved from "latest"; nothing in it is a credential value.
+
+using AgentPlatform.AgentCatalog.Application.Models;
+
+namespace AgentPlatform.AgentRunner.Infrastructure.AgentInvoke;
+
+/// <summary>One pinned tool version a run may call.</summary>
+/// <param name="Definition">The Published tool version, exactly as the catalog holds it (name, connector type, operation config, schema, credential pointer).</param>
+public sealed record PinnedTool(ToolVersionDefinition Definition)
+{
+    /// <summary>The name the model sees and may call.</summary>
+    public string Name => Definition.ToolName;
+}
+
+/// <summary>A pinned, validated agent version ready to run.</summary>
+/// <param name="Version">The Published agent version.</param>
+/// <param name="Tools">The tool versions it pins, all Published and uniquely named.</param>
+public sealed record PinnedAgent(AgentVersionDefinition Version, IReadOnlyList<PinnedTool> Tools);
+
+/// <summary>The outcome of loading a pin: the agent, or a clear reason it cannot run.</summary>
+/// <param name="Agent">The loaded agent, or null on failure.</param>
+/// <param name="FailureMessage">Why loading failed, safe to show to the operator; null on success.</param>
+public sealed record PinnedAgentLoadResult(PinnedAgent? Agent, string? FailureMessage)
+{
+    /// <summary>Builds a success result.</summary>
+    /// <param name="agent">The loaded agent.</param>
+    /// <returns>A successful result.</returns>
+    public static PinnedAgentLoadResult Ok(PinnedAgent agent) => new(agent, null);
+
+    /// <summary>Builds a failure result.</summary>
+    /// <param name="message">The reason.</param>
+    /// <returns>A failed result.</returns>
+    public static PinnedAgentLoadResult Fail(string message) => new(null, message);
+}
