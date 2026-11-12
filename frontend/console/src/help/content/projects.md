@@ -4,7 +4,7 @@ A **project** groups related workflows, assets, queues and runs, so a team can s
 
 ## The Projects page
 
-Pick a project with the project picker at the top right of the page. The page then shows the selected project: its name and description, a row of totals, and four tabs. The tab is held in the page address (`?tab=`).
+With no project chosen the page is **All projects**: it lists your projects, and you open one by selecting its name or by using the project picker at the top right of the page. The picker's address is `/projects/` followed by the project, so a link opens that project. The page then shows the selected project: its name and description, a row of totals, and four tabs. The tab is held in the page address (`?tab=`).
 
 ### Totals
 
@@ -24,7 +24,7 @@ Pick a project with the project picker at the top right of the page. The page th
 
 1. Select **New project**.
 2. Enter a **Name** and, if you like, a description.
-3. Select **Create project**. The new project becomes the selected project.
+3. Select **Create project**. The new project opens.
 
 If the name is already taken, the form says so.
 

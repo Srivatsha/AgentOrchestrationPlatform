@@ -35,12 +35,12 @@ A **tenant** is your organisation's private space on the platform. You only ever
 
 ### Switching tenant
 
-If you belong to more than one tenant, the tenant name at the top right of the header, next to the environment name, is a menu. It lists only the tenants you belong to, with your personas in each, and marks the current one. Choose another tenant to act in it. The Console then forgets the selected project and anything loaded for the previous tenant, and takes you to the Dashboard. What you can see and do follows your personas in the tenant you chose, so a link or button you had in one tenant may be missing in another. Your session stays signed in; only a page reload signs you out. If you belong to just one tenant, the header shows its name and no menu.
+If you belong to more than one tenant, the tenant name at the top right of the header, next to the environment name, is a menu. It lists only the tenants you belong to, with your personas in each, and marks the current one. Choose another tenant to act in it. The Console then drops the project scope (it lives in the page address) and anything loaded for the previous tenant, and takes you to the Dashboard. What you can see and do follows your personas in the tenant you chose, so a link or button you had in one tenant may be missing in another. Your session stays signed in; only a page reload signs you out. If you belong to just one tenant, the header shows its name and no menu.
 
 A **project** groups related workflows, assets, queues and runs.
 
-- The **project picker** appears on the Projects page (in the page's top right actions) and in the Workflow Studio toolbar. It is not in the header. The project you pick there is remembered in your browser, and the Dashboard's run cards follow it.
-- Pages such as Runs and Environments have their own **Project** filter with an explicit **All projects** choice. That choice is held in the page address, so you can share the link.
+- The **project picker** appears on the Dashboard, Projects, Queues and Assets pages and in the Workflow Studio toolbar. Runs and Environments have their own **Project** filter. Every one offers an explicit **All projects** choice, and nothing is selected for you.
+- Your choice is held in the page address (`?projectId=`), not in your browser, so a link, a reload or Back restores the same view and you can share the link. Moving to another page from the menu starts at **All projects** again.
 - **All projects** shows everything in your tenant.
 
 See [Projects](/help/projects) for creating and managing projects.

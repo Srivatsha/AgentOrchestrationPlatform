@@ -25,18 +25,18 @@
  *
  * The active tab is held in the URL (`?tab=`), so Back from a run opened in the Runs tab returns there.
  *
+ * Updated 2026-11-11 (build-project-scoping): the selected project is the `/projects/:projectId` path, not a stored selection; the bare `/projects` is "All projects" and lists the projects instead of silently opening the first.
  * Updated 2026-11-11 (build-tenant-switcher): the project selector (ProjectDropdown) now sits in this page's header actions, not the application header.
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar, EmptyState and the shared Tabs (still `?tab=`, same URL rules); the archive confirm uses the danger tone.
  *
  * Updated 2026-11-08 (build-console-permission-gating): New project, Edit and Archive project each show only when the permission matrix allows `project.create` / `project.edit` / `project.archive`; with none allowed, a read-only note shows.
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/projects`).
  */
-import { useEffect, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useProjects } from '../hooks/useProjects';
 import { useProjectMetrics } from '../hooks/useProjectMetrics';
 import { useClients } from '../clients/ClientProvider';
-import { useSelectedProject } from '../projects/ProjectContext';
 import { ProjectDropdown } from '../components/ProjectDropdown';
 import { Button, EmptyState, PageHeader, ReadOnlyNote, Tabs, Toolbar } from '../components/ui';
 import { Dialog } from '../components/Dialog';
@@ -65,7 +65,7 @@ const TABS: ReadonlyArray<{ key: TabKey; label: string }> = [
  * @remarks
  * Steps:
  * 1. Load projects and the selected project's metrics.
- * 2. Select the route's project, else default to the first active one.
+ * 2. The route's project is the selection; with none, list every active project ("All projects").
  * 3. Keep the active tab in the URL so Back from a run returns to the right tab.
  * 4. Offer create, edit and archive through the handlers below.
  */
@@ -74,7 +74,8 @@ export function ProjectsPage() {
   const navigate = useNavigate();
   const { projects, isLoading, error, refresh } = useProjects();
   const { projectClient } = useClients();
-  const { selectedProjectId, setSelectedProjectId } = useSelectedProject();
+  // The selected project is the `/projects/:projectId` path (the URL is the only store); the bare `/projects` is "All projects".
+  const selectedProjectId = routeProjectId ?? null;
   const { metrics, isLoading: metricsLoading } = useProjectMetrics(selectedProjectId);
 
   const [showCreate, setShowCreate] = useState(false);
@@ -105,19 +106,6 @@ export function ProjectsPage() {
 
   const active = projects.filter((p) => p.statusCode === 'Active');
 
-  // Selection priority: an explicit `/projects/:projectId` route param always wins (keeps direct
-  // links working); otherwise, once the list has loaded, default to the first active project so
-  // the page is never empty-feeling when projects already exist. Writes into the shared
-  // SelectedProjectContext directly - there is no second, page-local selection state any more.
-  useEffect(() => {
-    if (routeProjectId) {
-      setSelectedProjectId(routeProjectId);
-    } else if (!selectedProjectId && active.length > 0) {
-      setSelectedProjectId(active[0].projectId);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeProjectId, active.length]);
-
   /**
    * Creates a project from the create form and opens it.
    * @remarks
@@ -136,7 +124,6 @@ export function ProjectsPage() {
       setName('');
       setDescription('');
       refresh();
-      setSelectedProjectId(projectId);
       setActiveTab('workflows', true);
       navigate(`/projects/${projectId}`, { replace: true });
     } catch (e) {
@@ -200,7 +187,7 @@ export function ProjectsPage() {
     try {
       await projectClient.archiveProject(projectId);
       if (selectedProjectId === projectId) {
-        setSelectedProjectId(null);
+        navigate('/projects', { replace: true });
       }
       refresh();
     } catch (e) {
@@ -222,7 +209,7 @@ export function ProjectsPage() {
         className="mb-0"
         actions={
           <>
-            <ProjectDropdown />
+            <ProjectDropdown value={selectedProjectId} onChange={(id) => navigate(id ? `/projects/${id}` : '/projects')} />
             {canCreate && (
               <Toolbar label="Project actions">
                 <Button variant="primary" onClick={() => setShowCreate(true)}>
@@ -248,8 +235,36 @@ export function ProjectsPage() {
         <EmptyState icon={<IconProjects size={28} />} title="No projects yet" description="Create one to start grouping work." />
       )}
 
-      {!isLoading && !error && active.length > 0 && !selectedProject && (
-        <p className="text-sm text-ink-soft">Select a project from the dropdown above.</p>
+      {!isLoading && !error && selectedProjectId && !selectedProject && (
+        <p className="text-sm text-ink-soft" role="status">
+          That project was not found, or it has been archived. Choose another from the dropdown above.
+        </p>
+      )}
+
+      {!isLoading && !error && active.length > 0 && !selectedProjectId && (
+        <div className="overflow-hidden rounded-md border border-line bg-surface">
+          <table className="data-table">
+            <caption className="sr-only">All projects</caption>
+            <thead>
+              <tr>
+                <th scope="col">Project</th>
+                <th scope="col">Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              {active.map((p) => (
+                <tr key={p.projectId}>
+                  <td>
+                    <Link to={`/projects/${p.projectId}`} className="font-medium text-accent hover:underline focus-visible:underline">
+                      {p.name}
+                    </Link>
+                  </td>
+                  <td className="text-ink-soft">{p.description ?? ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
 
       {selectedProject && (

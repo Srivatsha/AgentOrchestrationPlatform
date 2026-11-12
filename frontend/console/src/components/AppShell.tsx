@@ -12,16 +12,19 @@
  * discipline (tokens stay in-memory; this is purely "which way did I leave the sidebar").
  *
  * Updated 2026-11-11 (build-tenant-switcher): the page outlet is keyed by tenant id, so a tenant switch remounts the page.
+ * Updated 2026-11-11 (owner decision after build-project-scoping): nav links to project-scoped pages carry the current
+ * project, so moving between pages from the menu keeps the scope instead of resetting to "All projects".
  * Updated 2026-11-08 (build-user-docs): the header, nav and footer carry `print:hidden` and the scroll
  * containers become `print:overflow-visible`, so a guide page prints as its content alone.
  */
 import { useState, type ReactNode } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useTenantId } from '../auth/TenantContext';
 import { AppHeader } from './chrome/AppHeader';
 import { AppFooter } from './chrome/AppFooter';
 import { NAV_GROUPS } from './navConfig';
+import { PROJECT_SCOPE_PARAM } from '../projects/useProjectScope';
 import { visibleNavGroups } from './navVisibility';
 import { IconChevronsLeft } from './icons';
 
@@ -46,6 +49,42 @@ function readPersistedCollapsed(): boolean {
   if (stored === '1') return true;
   if (stored === '0') return false;
   return typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches;
+}
+
+/**
+ * Works out the project scope the current page is showing, for the nav links to carry.
+ * @param pathname The current path.
+ * @param search The current query string.
+ * @returns The project id, or null for "All projects".
+ * @remarks
+ * Steps:
+ * 1. Use `?projectId=` when the page has it (Dashboard, Studio, Environments, Runs, Queues, Assets).
+ * 2. Otherwise use the project in a `/projects/:projectId` path.
+ * 3. Otherwise there is no scope.
+ */
+export function currentProjectScope(pathname: string, search: string): string | null {
+  const fromQuery = new URLSearchParams(search).get(PROJECT_SCOPE_PARAM);
+  if (fromQuery) return fromQuery;
+  const match = /^\/projects\/([^/?#]+)/.exec(pathname);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+/**
+ * Builds a nav link's target, carrying the project scope to pages that read it.
+ * @param to The link's route.
+ * @param scoped Whether that page reads the project scope.
+ * @param projectId The current scope, or null.
+ * @returns The route, with the scope added when it applies.
+ * @remarks
+ * Steps:
+ * 1. Unscoped pages, or no current scope: the plain route.
+ * 2. Projects: the project's own page, `/projects/:projectId`.
+ * 3. Other scoped pages: the route plus `?projectId=`.
+ */
+export function scopedNavTarget(to: string, scoped: boolean | undefined, projectId: string | null): string {
+  if (!scoped || !projectId) return to;
+  if (to === '/projects') return `/projects/${encodeURIComponent(projectId)}`;
+  return `${to}?${PROJECT_SCOPE_PARAM}=${encodeURIComponent(projectId)}`;
 }
 
 /** One left-nav link, active-state-aware, with an icon and (when expanded) a label. */
@@ -85,6 +124,8 @@ function NavGroup({ label, collapsed, children }: { label: string; collapsed: bo
 /** Renders the authenticated shell around whatever route is active (`<Outlet />`). */
 export function AppShell() {
   const { permissions } = useAuth();
+  const location = useLocation();
+  const scope = currentProjectScope(location.pathname, location.search);
   const tenantId = useTenantId();
   const [collapsed, setCollapsed] = useState(readPersistedCollapsed);
 
@@ -141,7 +182,7 @@ export function AppShell() {
             {visibleNavGroups(NAV_GROUPS, permissions.status === 'ready' ? permissions.codes : undefined).map((group) => (
               <NavGroup key={group.key} label={group.label} collapsed={collapsed}>
                 {group.items.map((item) => (
-                  <NavItem key={item.to} to={item.to} label={item.label} icon={item.icon(18)} collapsed={collapsed} />
+                  <NavItem key={item.to} to={scopedNavTarget(item.to, item.scoped, scope)} label={item.label} icon={item.icon(18)} collapsed={collapsed} />
                 ))}
               </NavGroup>
             ))}
