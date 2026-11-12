@@ -7,6 +7,20 @@
  */
 import type { ReactNode } from 'react';
 
+/**
+ * One labeled metric card.
+ * @param props.label The metric name, shown small and uppercase.
+ * @param props.value The headline number or text.
+ * @param props.sub An optional line under the value.
+ * @param props.icon The icon shown in the tinted badge (decorative, hidden from assistive tech).
+ * @param props.tone Colors the badge: default, success, warning or danger.
+ * @param props.scope An optional note such as "All projects" for a card the page project filter does not apply to.
+ * @returns The card.
+ * @remarks
+ * Steps:
+ * 1. Pick the badge color classes for the tone.
+ * 2. Render the icon badge, then label, value, optional scope note and optional sub line.
+ */
 export function StatTile({
   label,
   value,

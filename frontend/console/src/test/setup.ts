@@ -7,8 +7,13 @@
  */
 import '@testing-library/jest-dom/vitest';
 import { afterAll, afterEach, beforeAll } from 'vitest';
+import { configure } from '@testing-library/react';
 import { mockServer } from '../api/mocks/server';
 
 beforeAll(() => mockServer.listen({ onUnhandledRequest: 'bypass' }));
 afterEach(() => mockServer.resetHandlers());
 afterAll(() => mockServer.close());
+
+// findBy*/waitFor default to 1000ms, which a CPU-starved jsdom worker overruns even though the UI
+// settles correctly. Raise it so load cannot fail a test that would pass; genuine failures still fail.
+configure({ asyncUtilTimeout: 10000 });

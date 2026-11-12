@@ -115,6 +115,13 @@ public sealed class EfWorkQueueManagementService : IWorkQueueManagementService
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the tenant-filtered queues, narrowed to one project when a project id is supplied.
+    /// 2. For each queue run one grouped count of its items by status (one small query per queue,
+    ///    served by IX_QueueItems_Claimable; the queue list per tenant is small).
+    /// 3. Build the summary with the five per-status counts, 0 for a status with no items.
+    /// </remarks>
     public async Task<IReadOnlyList<WorkQueueSummary>> ListQueuesAsync(Guid? projectId = null)
     {
         var query = _db.WorkQueues.AsNoTracking().AsQueryable();
@@ -154,6 +161,11 @@ public sealed class EfWorkQueueManagementService : IWorkQueueManagementService
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Delegate to ListItemsPageAsync with the same queue, page, size and optional status filter.
+    /// 2. Return only its Items, dropping the total count.
+    /// </remarks>
     public async Task<IReadOnlyList<QueueItemSummary>> ListItemsAsync(Guid queueId, int page, int pageSize, QueueItemStatus? status = null) =>
         (await ListItemsPageAsync(queueId, page, pageSize, status).ConfigureAwait(false)).Items;
 

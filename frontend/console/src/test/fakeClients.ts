@@ -1,6 +1,6 @@
 /**
  * File: fakeClients.ts
- * Hand-written fakes implementing `IWorkflowRunReadClient`/`IApprovalClient` directly, for
+ * Hand-written fakes implementing `IWorkflowRunReadClient`/`IApprovalClient` and (build-console-module-tests) the Project/Queue/Asset/Persona/Dashboard clients directly, for
  * component tests to inject via `ClientProvider`'s `clients` prop. Per this chunk's Definition
  * of Done, component tests mock these interfaces -- never the network layer (no MSW, no fetch
  * mocking) -- so these fakes are the one and only test double component tests should need.
@@ -10,6 +10,11 @@
  * TypeScript-only construct erases to nothing at compile time) forbids that shorthand.
  */
 import type { IApprovalClient } from '../api/IApprovalClient';
+import type { IProjectClient, ProjectMember, ProjectSummary } from '../api/IProjectClient';
+import type { IQueueClient, QueueItemStatus, QueueItemsPage, WorkQueueSummary } from '../api/IQueueClient';
+import type { AssetSummary, AssetTypeName, IAssetClient } from '../api/IAssetClient';
+import type { IPersonaClient, Persona } from '../api/IPersonaClient';
+import type { DashboardSummary, IDashboardClient, ProjectMetricsSummary } from '../api/IDashboardClient';
 import type { IWorkflowRunReadClient } from '../api/IWorkflowRunReadClient';
 import type { ApprovalDecision, ApprovalTask, ApprovalTaskDetail, RunDetail, RunSummaryPage } from '../api/types';
 
@@ -125,5 +130,238 @@ export class FakeApprovalClient implements IApprovalClient {
     const callIndex = this.resolveCalls.length;
     this.resolveCalls.push({ taskId, decision, comment });
     await this.resolveBehavior(taskId, callIndex);
+  }
+}
+
+/** One recorded call on a fake: the method name and its arguments, in call order. */
+export interface FakeCall {
+  method: string;
+  args: unknown[];
+}
+
+/**
+ * Shared base for the module fakes: records every call, and lets a test script a failure per
+ * method (`failOn`) so a server 403/409/400 can be simulated without touching the network.
+ */
+abstract class RecordingFake {
+  /** Every call received, in order. */
+  readonly calls: FakeCall[] = [];
+  /** Errors to throw, keyed by method name. */
+  readonly failOn: Record<string, Error> = {};
+
+  /**
+   * Records the call and throws the scripted error for it, if any.
+   * @param method The interface method being called.
+   * @param args Its arguments, kept for assertions.
+   */
+  protected record(method: string, args: unknown[]): void {
+    this.calls.push({ method, args });
+    const err = this.failOn[method];
+    if (err) throw err;
+  }
+
+  /**
+   * @param method The method to look for.
+   * @returns The arguments of every call to that method.
+   */
+  argsOf(method: string): unknown[][] {
+    return this.calls.filter((c) => c.method === method).map((c) => c.args);
+  }
+}
+
+/** A configurable fake `IProjectClient`: serves fixed projects and members, records writes. */
+export class FakeProjectClient extends RecordingFake implements IProjectClient {
+  projects: ProjectSummary[];
+  members: ProjectMember[];
+
+  /**
+   * @param projects The projects `listProjects` returns.
+   * @param members The members `listMembers` returns for any project.
+   */
+  constructor(projects: ProjectSummary[] = [], members: ProjectMember[] = []) {
+    super();
+    this.projects = projects;
+    this.members = members;
+  }
+
+  /** @returns The configured projects. */
+  async listProjects(): Promise<ProjectSummary[]> {
+    this.record('listProjects', []);
+    return this.projects;
+  }
+
+  /** Records the create and returns a fixed id. */
+  async createProject(name: string, description: string | null): Promise<{ projectId: string }> {
+    this.record('createProject', [name, description]);
+    return { projectId: 'new-project' };
+  }
+
+  /** Records the archive. */
+  async archiveProject(projectId: string): Promise<void> {
+    this.record('archiveProject', [projectId]);
+  }
+
+  /** Records the update. */
+  async updateProject(projectId: string, name: string, description: string | null): Promise<void> {
+    this.record('updateProject', [projectId, name, description]);
+  }
+
+  /** @returns The configured members. */
+  async listMembers(projectId: string): Promise<ProjectMember[]> {
+    this.record('listMembers', [projectId]);
+    return this.members;
+  }
+
+  /** Records the member add. */
+  async addMember(projectId: string, userId: string, personaRoleId: string): Promise<void> {
+    this.record('addMember', [projectId, userId, personaRoleId]);
+  }
+
+  /** Records the member removal. */
+  async removeMember(projectId: string, userId: string): Promise<void> {
+    this.record('removeMember', [projectId, userId]);
+  }
+}
+
+/** A configurable fake `IQueueClient`: serves fixed queues and one items page, records writes. */
+export class FakeQueueClient extends RecordingFake implements IQueueClient {
+  queues: WorkQueueSummary[];
+  itemsPage: QueueItemsPage;
+
+  /**
+   * @param queues The queues `listQueues` returns.
+   * @param itemsPage The page `listItems` returns.
+   */
+  constructor(queues: WorkQueueSummary[] = [], itemsPage: QueueItemsPage = { items: [], totalCount: 0, page: 1, pageSize: 25 }) {
+    super();
+    this.queues = queues;
+    this.itemsPage = itemsPage;
+  }
+
+  /** @returns The configured queues. */
+  async listQueues(projectId?: string | null): Promise<WorkQueueSummary[]> {
+    this.record('listQueues', [projectId]);
+    return this.queues;
+  }
+
+  /** Records the create and returns a fixed id. */
+  async createQueue(name: string, maxRetries: number, projectId: string | null): Promise<{ queueId: string }> {
+    this.record('createQueue', [name, maxRetries, projectId]);
+    return { queueId: 'new-queue' };
+  }
+
+  /** @returns The configured items page. */
+  async listItems(queueId: string, page: number, pageSize: number, status?: QueueItemStatus | null): Promise<QueueItemsPage> {
+    this.record('listItems', [queueId, page, pageSize, status]);
+    return this.itemsPage;
+  }
+
+  /** Records the re-queue. */
+  async requeueItem(queueId: string, itemId: string): Promise<void> {
+    this.record('requeueItem', [queueId, itemId]);
+  }
+
+  /** Records the add and returns a fixed id. */
+  async addItem(queueId: string, specificContentJson: string, reference: string | null, priority: number): Promise<{ itemId: string }> {
+    this.record('addItem', [queueId, specificContentJson, reference, priority]);
+    return { itemId: 'new-item' };
+  }
+}
+
+/** A configurable fake `IAssetClient`: serves fixed asset rows, records writes. */
+export class FakeAssetClient extends RecordingFake implements IAssetClient {
+  assets: AssetSummary[];
+
+  /** @param assets The rows `listAssets` returns. */
+  constructor(assets: AssetSummary[] = []) {
+    super();
+    this.assets = assets;
+  }
+
+  /** @returns The configured rows. */
+  async listAssets(projectId?: string | null): Promise<AssetSummary[]> {
+    this.record('listAssets', [projectId]);
+    return this.assets;
+  }
+
+  /** Records the value write exactly as the page sent it. */
+  async upsertValue(name: string, projectId: string | null, assetTypeName: Exclude<AssetTypeName, 'Credential'>, value: string | null, createOnly?: boolean, isSecret?: boolean): Promise<void> {
+    this.record('upsertValue', [name, projectId, assetTypeName, value, createOnly, isSecret]);
+  }
+
+  /** Records the credential pointer write. */
+  async upsertCredentialPointer(name: string, projectId: string | null, targetType: string, scopeName: string, createOnly?: boolean): Promise<void> {
+    this.record('upsertCredentialPointer', [name, projectId, targetType, scopeName, createOnly]);
+  }
+
+  /** Records the delete. */
+  async deleteAsset(name: string, projectId: string | null): Promise<void> {
+    this.record('deleteAsset', [name, projectId]);
+  }
+}
+
+/** A configurable fake `IPersonaClient`: serves fixed personas, records assign/revoke. */
+export class FakePersonaClient extends RecordingFake implements IPersonaClient {
+  personas: Persona[];
+  assigned: Persona[];
+
+  /**
+   * @param personas What `listPersonas` returns.
+   * @param assigned What `listAssigned` returns for any user.
+   */
+  constructor(personas: Persona[] = [], assigned: Persona[] = []) {
+    super();
+    this.personas = personas;
+    this.assigned = assigned;
+  }
+
+  /** @returns The configured personas. */
+  async listPersonas(): Promise<Persona[]> {
+    this.record('listPersonas', []);
+    return this.personas;
+  }
+
+  /** @returns The configured assigned personas. */
+  async listAssigned(userId: string): Promise<Persona[]> {
+    this.record('listAssigned', [userId]);
+    return this.assigned;
+  }
+
+  /** Records the grant (or throws the scripted error). */
+  async assign(userId: string, personaRoleId: string): Promise<void> {
+    this.record('assign', [userId, personaRoleId]);
+  }
+
+  /** Records the revoke (or throws the scripted error). */
+  async revoke(userId: string, personaRoleId: string): Promise<void> {
+    this.record('revoke', [userId, personaRoleId]);
+  }
+}
+
+/** A configurable fake `IDashboardClient`: serves a fixed summary and project metrics. */
+export class FakeDashboardClient extends RecordingFake implements IDashboardClient {
+  summary: DashboardSummary;
+  metrics: ProjectMetricsSummary;
+
+  /**
+   * @param summary What `getSummary` returns.
+   * @param metrics What `getProjectMetrics` returns.
+   */
+  constructor(summary: DashboardSummary, metrics: ProjectMetricsSummary) {
+    super();
+    this.summary = summary;
+    this.metrics = metrics;
+  }
+
+  /** @returns The configured summary. */
+  async getSummary(windowDays: number, projectId?: string | null): Promise<DashboardSummary> {
+    this.record('getSummary', [windowDays, projectId]);
+    return this.summary;
+  }
+
+  /** @returns The configured project metrics. */
+  async getProjectMetrics(projectId: string): Promise<ProjectMetricsSummary> {
+    this.record('getProjectMetrics', [projectId]);
+    return this.metrics;
   }
 }
