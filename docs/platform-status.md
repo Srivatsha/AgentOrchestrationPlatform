@@ -27,7 +27,7 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 
 ## Database
 - **Shared dev database:** `.\SRI` / `AgentPlatformDev`, using Windows auth and `TrustServerCertificate=True`. It is set in each host's `appsettings.Development.json` under `ConnectionStrings`; for example, the Gateway's keys are `Gateway` and `WorkflowRegistry`. The base `appsettings.json` files deliberately have no connection string.
-- **Migrations:** DbUp scripts in `src/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0035`. Apply them with `dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
+- **Migrations:** DbUp scripts in `src/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0036`. Apply them with `dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
 - **Schemas:**
   - `ref`: codes, including run status, approval status and environments
   - `tenancy`: tenants, users, roles, permissions and role-permission mappings
@@ -157,6 +157,9 @@ The current state of `master`, written so an agent or engineer doesn't have to r
   - **Cost:** 64-bit token sums from `observability.CostLedger`.
   - **"Recorded sessions":** from `security.SessionRecordingIndex`.
   - **SQL guard:** the service runs read-only, tenant-scoped SQL, guarded by a no-writes test and a two-tenant test.
+- **Secret Text assets (since `c448d26`, migration 0036):** `assets.Assets.IsSecret` (Text only). `PUT /api/v1/assets` takes `isSecret`; a secret value is write-only (at least 8 characters; omitting `textValue` keeps it; turning the flag off needs a new value). Reads return `isSecret`, `valueWithheld` and a null preview, with the value projected out in SQL. The Console shows "Secret value hidden" and has no reveal control. Credentials stay with the Credential Broker.
+- **Run payload masking (since `c448d26`):** the Gateway masks secret asset values by value (the run's recorded asset lookup plus the tenant's current secret flags, including sub-workflow children through `[dt].Instances.ParentInstanceID`) in step details (`withheldProperties`), run detail (`inputWithheld`, `outputWithheld`), the timeline and the approval inbox, before redaction. Web addresses in step and run payloads lose their query string, fragment and userinfo (`?[query removed]`). Fails closed.
+  - Limits (owner accepted, 2026-11-11): DTF history and `assets.Assets.TextValue` hold secret values in plain text at rest; Approvals-service payloads and Base64-transformed values are not masked; legacy sub-workflow runs with engine-generated child ids are fully withheld (owner: keep for now); the Gateway login needs SELECT on `[dt].Instances`.
 - **Run step details (since `cddd533`):** `GET /api/v1/runs/{runId}/steps/{nodeId}?visit=N` under `CanReadRun`, tenant from claims, read on demand (not part of the polled timeline).
   - Returns the step's input (`{"properties":{...},"previousOutput":...}`), output, `attempts[]` (attempt, maxAttempts or null for old history, times, outcome, error) and LLM usage (provider, model, tokens, cost, totals). `usageRecorded:true` with `usage:null` means no LLM calls; `usageRecorded:false` means "Not recorded for this run".
   - Payloads and attempts come from the existing DTF history (`RunHistoryParser.ExtractStep`); usage comes from `observability.CostLedger.NodeKey` (migration 0035, nullable, no backfill), written by the LLM Gateway. `NodeKey.FromNodeId` in `LlmGateway.Domain` is the one node-id-to-Guid function. A visit owns the ledger rows between its first attempt's start and last attempt's end.

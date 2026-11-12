@@ -1725,13 +1725,13 @@
 <script type="application/json" id="dashboard-data">
 {
   "meta": {
-    "snapshotAt": "2026-11-11T16:35:32.550Z",
+    "snapshotAt": "2026-11-12T01:50:07.980Z",
     "rosterLastUpdated": "2026-11-08T21:22:07.001Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
       ".claude/skills/master-build-orchestrator/SKILL.md",
-      "all 63 chunk .claude/skills/build-*/SKILL.md files"
+      "all 65 chunk .claude/skills/build-*/SKILL.md files"
     ]
   },
   "agentTypes": [
@@ -1777,6 +1777,46 @@
     }
   ],
   "roster": [
+    {
+      "name": "Architect-Invoke",
+      "type": "architect",
+      "chunk": "build-agent-invoke",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-11T17:54:01.564Z"
+    },
+    {
+      "name": "Sage",
+      "type": "security-agent",
+      "chunk": "build-agent-invoke",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-12T01:30:00.000Z"
+    },
+    {
+      "name": "Jocasta",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-agent-invoke",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-12T01:30:00.000Z"
+    },
+    {
+      "name": "Tempest",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-agent-invoke",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-11T18:05:00.000Z"
+    },
+    {
+      "name": "Clea",
+      "type": "middleware-api-agent",
+      "chunk": "build-agent-invoke",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-11T18:05:00.000Z"
+    },
     {
       "name": "Ghost Rider",
       "type": "security-agent",
@@ -2704,6 +2744,46 @@
       "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-11-11T09:10:00.000Z"
+    },
+    {
+      "name": "Keystone",
+      "type": "architect",
+      "chunk": "build-asset-secrets",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-11T16:36:55.000Z"
+    },
+    {
+      "name": "Maria Hill",
+      "type": "middleware-api-agent",
+      "chunk": "build-asset-secrets",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-11T16:45:00.000Z"
+    },
+    {
+      "name": "Jimmy Woo",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-asset-secrets",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-11T17:45:00.000Z"
+    },
+    {
+      "name": "Sentinel-Secrets",
+      "type": "security-agent",
+      "chunk": "build-asset-secrets",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-11T17:45:00.000Z"
+    },
+    {
+      "name": "Nightshade",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-project-scoping",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-12T01:46:33.864Z"
     }
   ],
   "chunks": [
@@ -3860,10 +3940,10 @@
       "dependsOn": "`build-spec-reconciliation`, `build-console-module-fixes`, `build-execution-console`",
       "blocks": "`build-console-module-tests`",
       "precondition": null,
-      "preStart": "Not started",
+      "preStart": "Approved",
       "postCompletion": "Not started",
       "revisionCycles": 0,
-      "notes": "Added 2026-11-05 (gap closure, component spec §23). Bishop G4–G6, using the §23 Project-tab default.",
+      "notes": "Added 2026-11-05 (gap closure, component spec §23). Bishop G4–G6, using the §23 Project-tab default.<br/>Architect Architect-Scoping, pre-start 2026-11-11: **Approved**. All three dependencies show Post-Completion Approved (`build-spec-reconciliation`, `build-console-module-fixes`, `build-execution-console`). Brief checked against master `ee0f7cb` and spec §1 (amended 2026-11-07) and §23: the store is `projects/ProjectContext.tsx` (React state plus localStorage), `/queues` and `/assets` routes exist in `router.tsx`, and the spec wording (URL-held selection, explicit All projects, no client-side merge) matches the brief. No drift. Scope collision: `build-agent-invoke` (C:wtinvoke) is not yet Post-Approved; it owns Studio's property-editor agent picker and `workflow-studio.md`, this chunk touches Studio only for project-selection wiring. `build-asset-secrets` (approved, unmerged) also edits Assets pages: merge before post-completion review. Isolation: branch `feat/project-scoping`, worktree `C:wtscope`, ports 82xx, mock service worker data. Routed to `ui-ux-ax-agent`, no mandatory reviewer. Specialist assigned: Nightshade. Dispatched.",
       "assignedAgent": null,
       "deliverables": [
         "Selected project held in the URL, replacing the `localStorage` store",
@@ -4225,6 +4305,68 @@
       ]
     },
     {
+      "id": "build-asset-secrets",
+      "tier": "8.5",
+      "description": "Tier 8.5 — closes the step-details residual risks: a \"secret\" option for Text assets whose values are never shown back, and web-address query strings removed from step payloads.",
+      "dependsOn": "`build-run-step-details` (merged `cddd533`), `build-assets-service`, `build-console-module-fixes` (Assets edit)",
+      "blocks": "",
+      "precondition": null,
+      "preStart": "Approved",
+      "postCompletion": "Approved",
+      "revisionCycles": 2,
+      "notes": "Added 2026-11-11 (owner yes to the step-details security follow-ups): a secret option for Text assets (write-only value, withheld in every read and in run step details) and web-address query strings removed from step payloads. Architect on Opus (secrets); security-agent mandatory, with re-review of any blocking fix.<br/>Architect Keystone, pre-start 2026-11-11: **Approved**. Dependencies all Post-Completion Approved (`build-run-step-details`, `build-assets-service`, `build-console-module-fixes`). Brief checked against master `a405226`: `AssetType` (Text, Integer, Bool, Json, Credential), `BindingResolver`/`AssetBindingValue(Kind, ValueJson)`, `ResolveAssetsActivity` (snapshot in DTF history), `SqlAssetValueSource`, `RunStepDetailsService` (redact before cut), `RunPayloadRedactor`, `RunHistoryParser` all exist as described; the Assets API is hosted in the Gateway (`AssetsController`); last migration 0035, so 0036 unless something lands first. Scope collision: none (no other chunk is Pre-Start Approved and unfinished). **Masking design (Architect's decision):** both layers. (1) Carry secret-ness: `AssetBindingValue` gains an optional `IsSecret` (default false) filled by `SqlAssetValueSource`; the orchestration never branches on it, so DTF commands are unchanged and old histories (no field) deserialize as not secret; a replay test with a pre-change history is required. (2) The Gateway masks by value: it reads the run's own `ResolveAssetsActivity` result from the history it already loads (no extra plaintext read), treats as secret every name flagged at run time OR flagged secret now in `assets.Assets` (names and flags only, never values; covers runs from before the flag was set), and replaces those values (raw, JSON-escaped and inside JSON held in strings) in step input, output and attempt errors before redaction, URL query removal and the cut, failing closed. Fully withheld top-level properties are reported to the Console. Isolation: branch `feat/asset-secrets`, worktree `C:\\wt\\secret`, DB `AgentPlatformSecret`, ports 79xx. Routed to `middleware-api-agent` (migration, Assets, Runner flag, Gateway masking and URL query removal) then `ui-ux-ax-agent` (Console, help pages); `security-agent` mandatory, with re-review of any blocking fix. Specialists: Backend Maria Hill. Dispatched.<br/>Backend delivered 2026-11-11 (`cd34f24`, `9424000`); Console Jimmy Woo delivered `5f68964`. Security review #1 (Sentinel-Secrets, mandatory): **Needs Revision**. BLOCKING: run-level output (`RedactingWorkflowRunReader`, GET /runs/{id} and list) is not masked, and the step drawer shows it raw beside the masked step output (`TerminalNodeExecutor` copies the last output into run output). Non-blocking, fixed in this cycle: sub-workflow child asset snapshots not read; escape variants (quote and slash escapes, lowercase unicode and percent escapes, plus-as-space) missed in plain text; overlapping secrets leak fragments and markers can be re-matched; very short secrets; an edit omitting `isSecret` clears the flag; URL remover misses a backslash before `?` and escaped `://`; `withheldProperties` names unmasked. Revision cycle 1: sent back to Maria Hill with that list; security re-review of the fix required before approval.<br/>Revision 1 delivered: backend `0ebee38` (merge of master `ab5880c`), `4fe870d`; Console `32af711` (8-character minimum, explicit `isSecret` on edit, withheld run output shown). Security re-review #2 (Sentinel-Secrets): run-level output **Resolved** (run detail masked with `outputWithheld`, list output nulled, timeline, approvals inbox and Studio test run covered); escape variants, overlap, short secrets, missing `isSecret`, URL backslash and names Resolved. **Needs Revision** on NEW-1 BLOCKING: the real engine (DurableTask.SqlServer 1.8.1) records SubOrchestrationInstanceCreated with an empty InstanceId, so the child-snapshot walk fails closed on every run that calls a sub-workflow and withholds all its payloads (no leak, functional regression; hand-built test histories hid it). Non-blocking: masker built twice per timeline poll; `encodeURIComponent`-style form; `?` query start; failed-closed run input has no flag; secret value visible while typing. Revision cycle 2: backend to Maria Hill (children from the engine's `Instances.ParentInstanceID`, with a real-engine integration test), Console to Jimmy Woo; security re-review required again.<br/>Post-completion (Keystone, 2026-11-11): **Approved** after two revision cycles. Branch `feat/asset-secrets` (C:\\wt\\secret): `cd34f24`, `9424000` backend; `5f68964` Console; `0ebee38` merge of master `ab5880c`; `4fe870d` revision 1; `32af711` Console revision; `5eeb4ad` Console revision 2; `a51292f` revision 2 (children from the engine's `Instances.ParentInstanceID`, real-engine test, one masker per request, `inputWithheld`). Migration `0036_Assets_IsSecret.sql` (column, Text-only check, index on TenantId, IsSecret). Security re-review #3 (Sentinel-Secrets): **Approved**, every prior finding Resolved, the real-engine sub-workflow test run by the reviewer. Verified by the Architect (AgentPlatformSecret, final state `a51292f`): solution build 0 errors; Gateway 666/666, AssetsService 87/87, Agent Runner 271/271; Console 100 files, 895/895 (`--maxWorkers=2`), `npm run build` ok (main JS 846.23 kB, 247.24 kB gzip). Do-not list: no reveal or copy control (password-type input while Secret is ticked); help says credentials stay with the Credential Broker; no value in any log line (logs carry names, counts and exception types); orchestration unchanged (optional `IsSecret` on the recorded asset result, replay tests for old and new shapes). Reference graph holds (only the Agent Runner test project gained Gateway references, for the real-engine test). Real `SqlSecretAssetNameReader`, `SqlAssetValueSource` and `DurableTaskRunTraceSource.GetChildInstanceIdsAsync` are exercised by integration tests. Documentation: every changed file has a header and every production method a doc comment; about 25 private helpers in the new test files have none (noted, not blocking). Masking design: secret-ness carried in the recorded snapshot plus the tenant's current flags, masked by value (escape, percent and case variants, JSON in strings, overlap-safe) before redaction, URL query removal and the cut, failing closed; secrets under 8 characters are refused on write and withhold whole payloads on read. Known limits: DTF history at rest and `assets.Assets.TextValue` still hold the plaintext; in-process `IAssetReader.GetTextAsync` returns it (no HTTP caller); Approvals-service payloads are out of reach; Base64 and other transforms are not masked; legacy runs whose engine-generated child ids lack the `<parent>:` prefix stay fully withheld; the Gateway login needs SELECT on `[dt].Instances`, or sub-workflow runs are withheld. Follow-ups (security, non-blocking): H-1 fail closed when history records a child but the listing is empty (matters only once purging exists); H-2 index on `Instances.ParentInstanceID`; reviewer recommends dropping the prefix guard together with H-1. Resources released: AgentPlatformSecret dropped, nothing on 79xx, worktree clean.",
+      "assignedAgent": null,
+      "deliverables": [
+        "**Secret flag:** a new migration (next free number at finish; 0036 today) adds `IsSecret BIT NOT NULL DEFAULT 0` to `assets.Assets`, valid only for Text (a check constraint). Domain, application and API carry it. Additive; existing rows stay not-secret.",
+        "**Write-only value:** for a secret asset, every read (list, get, project tab, search) returns the value as withheld, with a flag the Console uses to show \"Secret value hidden\". Updating a secret asset may replace the value but never reads it back. Turning the flag off requires entering a new value (so it cannot be used to reveal the old one). Cover both through the Gateway and the Assets service directly.",
+        "**Masked in step details:** secret values must never reach the Console through step details. Design choice for the Architect, recorded in the ledger: - preferred: carry the secret-ness alongside the resolved value so the Gateway can withhold the properties bound to secret assets, without changing what replay sees; or - mask by value: the Gateway replaces occurrences of the run's secret asset values in payloads before redaction. If the chosen design changes orchestration inputs or history shapes, it must be versioned and replay-safe (old histories still replay and still render), with a replay test. Say plainly in the report that DTF history at rest still contains the plaintext value (a known limit, the same as today for any value a node receives), and what would remove it.",
+        "**Query strings:** in step details input and output, any string that is an absolute `http`/`https` URL keeps its scheme, host and path, and its query string and fragment are replaced with a fixed marker (for example `?[query removed]`). This includes URLs nested in JSON held in strings. Apply it in the redactor chain before the cut, failing closed.",
+        "**Console:** the Assets create and edit forms get a \"Secret\" checkbox for Text assets with a one-line explanation; secret rows show \"Secret value hidden\" and never the value; the step details drawer shows withheld properties as hidden. Help pages `assets.md` and `runs.md` updated."
+      ],
+      "definitionOfDone": [
+        "Tests on a real database (`AGENTPLATFORM_TEST_DATABASE`): - the migration, including the Text-only constraint; - every read path withholds secret values, through the Gateway and the Assets service; - the flag can't be turned off without a new value; - a run binding a secret asset shows it as withheld in step details, including nested in JSON; - URL query strings are removed, including nested ones; - old histories still render; - replay tests if the orchestration path changed.",
+        "The full Gateway, Assets, Agent Runner and Console suites pass, and `npm run build` passes.",
+        "**Security review (mandatory),** with re-review of any blocking fix before approval."
+      ],
+      "doNot": [
+        "Do not turn Text secrets into a second secrets store for credentials. Credentials stay with the Credential Broker; the help text says so.",
+        "Do not offer any \"reveal\" control.",
+        "Do not log secret values, and check that existing asset logging doesn't."
+      ]
+    },
+    {
+      "id": "build-console-soft-style",
+      "tier": "9",
+      "description": "Tier 9 (staged, owner go-ahead needed) — a per-user UI style choice, Enterprise (default) or Soft, built on new shape and depth tokens, with accessibility guardrails.",
+      "dependsOn": "`build-console-brand` (merged `ec86101`, follow-ups `56b047b`), `build-console-design-system`, `build-tenant-switcher` (user menu with the Theme choice)",
+      "blocks": "",
+      "precondition": null,
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "**Staged: owner go-ahead needed (2026-11-11, \"stage this at a later stage\").** Per-user UI style: Enterprise (default, today's look) or Soft (adapted neumorphism) in the user menu, built on new shape and depth tokens. Guardrails accepted by the owner: 3:1 control edges and focus rings, flat tables, code and canvas, the brand band kept, gentler depth in dark mode. Reference values from the owner's explorer canvas are in the brief.",
+      "assignedAgent": null,
+      "deliverables": [
+        "**Shape and depth tokens:** add tokens for radius (by role), elevation (raised, raised-small, inset, none), control edge, and surface treatment to `frontend/design-tokens/tokens.css`, mapped in Tailwind. Replace hard-coded `rounded-*`, `shadow-*` and border choices in the shared components (`components/ui`, chrome, cards, tables, dialogs) with them. Enterprise must look exactly as it does today after this step; prove it with the style guide and the existing tests.",
+        "**Style switch:** a `data-style=\"enterprise|soft\"` attribute on `<html>`, independent of `data-theme`, with a Soft token block for light and a gentler one for dark. Stored per user in localStorage (`console.style`) with try/catch, applied before first paint by the inline script in `index.html`, like the theme. Default Enterprise.",
+        "**User menu:** a Style group (Enterprise / Soft) under Theme, with the same radio-item pattern and keyboard behaviour.",
+        "**Guardrails in code:** control edges at 3:1, focus rings, flat tables, code and canvas, and the brand band, all enforced in the Soft token block. Extend `frontend/console/scripts/contrast.mjs` to check control edges and text on the Soft surfaces in both modes.",
+        "**Style guide (`/dev/ui`):** shows both styles in both modes side by side.",
+        "**Help:** `getting-started.md` describes the Style choice."
+      ],
+      "definitionOfDone": [
+        "Enterprise is unchanged (style guide comparison and the existing tests).",
+        "The full Console suite and `npm run build` pass; contrast checks pass for both styles in both modes.",
+        "A browser check of each main area in all four combinations, with notes in the report.",
+        "Every file has a header comment and every function a doc comment, with Steps where there is logic."
+      ],
+      "doNot": [
+        "Do not change layouts, navigation or behaviour.",
+        "Do not make Soft a tenant setting or the default.",
+        "Do not inset tables, code or the Studio canvas, and do not drop the header band."
+      ]
+    },
+    {
       "id": "build-admin-users",
       "tier": "9",
       "description": "Tier 9 — real user administration: a user directory, assigning personas by name, seeing who holds what, project members, and archived projects.",
@@ -4448,11 +4590,11 @@
       "dependsOn": "`build-agent-catalog`, `build-agent-harness`, `build-llm-gateway`, `build-agent-toolkit`, `build-credential-broker`, `build-agent-runner-executor`, `build-agent-catalog-hardening`",
       "blocks": "`build-library-console`",
       "precondition": null,
-      "preStart": "Not started",
-      "postCompletion": "Not started",
-      "revisionCycles": 0,
-      "notes": "Added 2026-11-05 (gap closure, component spec §23). `agent.invoke`, tools at run time, allow-list, limits, split out of `build-agent-catalog`.",
-      "assignedAgent": null,
+      "preStart": "Approved",
+      "postCompletion": "Needs Revision",
+      "revisionCycles": 1,
+      "notes": "Added 2026-11-05 (gap closure, component spec §23). `agent.invoke`, tools at run time, allow-list, limits, split out of `build-agent-catalog`.<br/>Architect Architect-Invoke, pre-start 2026-11-11: **Approved with conditions**. All seven dependencies show Post-Completion Approved (`build-agent-catalog`, `build-agent-harness`, `build-llm-gateway`, `build-agent-toolkit`, `build-credential-broker`, `build-agent-runner-executor`, `build-agent-catalog-hardening`). Brief's Current state checked against master `7d4e0e1`: `HarnessRequest` has no model field, `HarnessActionNodeExecutor` sends `Array.Empty<string>()`, executors registered at DI lines 170-177 and resolved by `DefaultNodeExecutorRegistry`, `PromotionReadiness` reads `registry.AllowedCredentialScopes`; all as stated. Brief matches spec §21 and §§7-11 (not stale). Gaps the brief leaves implicit, made conditions: (1) the shipped `ToolkitInvokerAdapter` uses the model's `ToolName` as the connector type with a hard-coded `invoke` scope; agent.invoke must never use it: tool name maps only to a pinned, Published `ToolVersion`, and connector type, operation config (method, URL), credential target and scope come only from that version; model arguments fill only the input-schema slots; (2) the allow-list is enforced before dispatch, a refused call is recorded as a refused tool outcome and never reaches `IConnectorRegistry` or `ISessionProvider`; (3) a Draft or other-tenant pin is refused at run time (spec §21 Drafts and invoke); (4) tool calling needs the Gateway path end to end (`FakeLlmProviderClient` returns `RawToolCallPayload: null` today, `LlmGatewayClientAdapter` must carry schemas and tool calls), keep `NodeId` flowing for `CostLedger.NodeKey`; (5) the promotion gate also derives tool credential scopes from pinned agent versions into `registry.CredentialScopeDeclarations`, or the Broker refuses at run time; (6) no orchestration change expected (executors run as activities); any orchestration edit must be versioned; `harness.turn` behaviour and replay tests unchanged; (7) tool arguments and results that reach DTF history carry no credential material. Scope collision: `build-asset-secrets` (Needs Revision, C:\\wt\\secret) owns `BindingResolver`, `ResolveAssetsActivity` and edits the Runner DI file; this chunk keeps Runner edits to new files, one registration block and an additive `NodeBindings` entry, and merges master before finishing. Isolation: branch `feat/agent-invoke`, worktree `C:\\wt\\invoke`, DB `AgentPlatformInvoke`, ports 81xx. Routed to `middleware-api-agent` (backend) and `ui-ux-ax-agent` (Studio node). Specialists assigned: Clea (backend), Tempest (Studio). Mandatory reviewers: security-agent (Sage), qa-test-engineer-agent (Jocasta). Dispatched.<br/>Post-completion review #1 (Architect-Invoke, 2026-11-12): **Needs Revision** (cycle 1). Branch `feat/agent-invoke`: `9d683d6` (Studio, Tempest), `d80969e`, `71b0f85` (backend, Clea). Sage (security) and Jocasta (QA) both signed off with non-blocking findings; the Architect promotes these to required: (1) `LlmGatewayClientAdapter` now forwards `ToolCallsJson` for every request, reviving the dead `harness.turn` path into `ToolkitInvokerAdapter` (model tool name as connector, hard-coded `invoke` scope): forward tool calls only when tools were offered, and refuse tool calls in the Harness when `request.Agent` is null; (2) per-response and per-run tool-call cap, excess refused and recorded; (3) `FAKE_TOOL_CALL:` directive parsing behind an option off by default; (4) skip `IContextStore.SaveAsync` in agent mode; (5) promotion gate raises `TOOL_VERSION_NOT_FOUND` when a pinned tool does not resolve; (6) `ToolArgumentValidator` checks array-valued `type` and refuses duplicate keys; (7) nested try/finally so `CloseAsync` runs if `DisconnectAsync` throws; (8) direct `PinnedToolBinding` refusal test; comment on the replay test's in-process restart limit; (9) spec §21 DIP: `PromotionReadiness` reads `agents.*` by raw SQL; resolve pins through `IAgentCatalogReader`/`IToolCatalogReader` behind a Registry Application port; (10) doc comments missing on touched-file methods (`PromotionGraphValidator.CheckCycles`, test helpers). Verified clean by the Architect: no `Console.Write`/`AddConsole`, every changed file has a header, no orchestration file touched, no migration, project graph intact (Application and Domain changes import no Infrastructure). Tempest's Studio half has no revision items.",
+      "assignedAgent": "Clea",
       "deliverables": [
         "`AgentInvokeNodeExecutor`, registered without a node-type switch",
         "Tool schemas passed to the Harness, replacing the empty list for agents",
