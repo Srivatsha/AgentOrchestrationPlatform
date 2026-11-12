@@ -11,7 +11,7 @@
 // timeline use), because the last node's output is copied into the run output and can echo a secret.
 // Chain, in this order: mask secrets, remove web address query strings, redact. Any failure (history
 // unreadable, masker failed closed, a stage returning null) withholds the field: the output becomes null
-// and OutputWithheld is true. A list row never carries an output (the inner reader leaves it null) and
+// and OutputWithheld is true; the input likewise becomes null with InputWithheld true. A list row never carries an output (the inner reader leaves it null) and
 // this wrapper nulls it again, so the list needs no masker and costs no history read.
 
 using AgentPlatform.WebApiGateway.Application.Dtos;
@@ -47,7 +47,8 @@ public sealed class RedactingWorkflowRunReader : IWorkflowRunReader
     /// 1. Read the raw run (this is also the tenant check).
     /// 2. With no output and no input there is nothing to protect: return it.
     /// 3. Build the run's secret masker from its history; any failure there is a failed-closed masker.
-    /// 4. Clean the output and the input (mask, remove URL queries, redact); a null result for a non-empty field withholds it.
+    /// 4. Clean the output and the input (mask, remove URL queries, redact); a null result for a non-empty field withholds it and sets
+    ///    OutputWithheld or InputWithheld, so the Console can say "withheld" instead of showing an empty field.
     /// </remarks>
     public async Task<RunSummary> GetAsync(RunId runId, TenantId tenantId, CancellationToken cancellationToken = default)
     {
@@ -59,11 +60,13 @@ public sealed class RedactingWorkflowRunReader : IWorkflowRunReader
 
         var masker = await BuildMaskerAsync(runId, tenantId, cancellationToken).ConfigureAwait(false);
         var output = Clean(run.OutputPayloadJson, masker);
+        var input = Clean(run.Details?.InputPayloadJson, masker);
         return run with
         {
             OutputPayloadJson = output,
             OutputWithheld = run.OutputWithheld || (!string.IsNullOrEmpty(run.OutputPayloadJson) && output is null),
-            Details = run.Details is null ? null : run.Details with { InputPayloadJson = Clean(run.Details.InputPayloadJson, masker) },
+            InputWithheld = run.InputWithheld || (!string.IsNullOrEmpty(run.Details?.InputPayloadJson) && input is null),
+            Details = run.Details is null ? null : run.Details with { InputPayloadJson = input },
         };
     }
 
@@ -71,10 +74,15 @@ public sealed class RedactingWorkflowRunReader : IWorkflowRunReader
     /// <remarks>A list row has no output and no input, so only the defensive nulling and redaction apply; no history is read.</remarks>
     public async Task<IReadOnlyList<RunSummary>> ListAsync(TenantId tenantId, RunListFilter filter, int pageSize, int offset, CancellationToken cancellationToken = default) =>
         (await _inner.ListAsync(tenantId, filter, pageSize, offset, cancellationToken).ConfigureAwait(false))
-        .Select(run => run with
+        .Select(run =>
         {
-            OutputPayloadJson = null,
-            Details = run.Details is null ? null : run.Details with { InputPayloadJson = _redactor.Redact(run.Details.InputPayloadJson) },
+            var input = _redactor.Redact(run.Details?.InputPayloadJson);
+            return run with
+            {
+                OutputPayloadJson = null,
+                InputWithheld = run.InputWithheld || (!string.IsNullOrEmpty(run.Details?.InputPayloadJson) && input is null),
+                Details = run.Details is null ? null : run.Details with { InputPayloadJson = input },
+            };
         })
         .ToList();
 

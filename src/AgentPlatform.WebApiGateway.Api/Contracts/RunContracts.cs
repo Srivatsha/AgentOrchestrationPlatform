@@ -24,6 +24,7 @@ public sealed record StartRunHttpResponse(string RunId);
 /// <param name="CompletedAt">When the run reached a terminal status, if it has.</param>
 /// <param name="OutputPayloadJson">The run's output payload, populated only once completed, with secret asset values masked and web address query strings removed. Always null on a list row.</param>
 /// <param name="OutputWithheld">True when the run has an output that was withheld (OutputPayloadJson is null) because it could not be masked safely.</param>
+/// <param name="InputWithheld">True when the run has an input that was withheld (InputPayloadJson is null) because it could not be masked safely.</param>
 public sealed record RunSummaryHttpResponse(
     string RunId,
     string Status,
@@ -42,7 +43,8 @@ public sealed record RunSummaryHttpResponse(
     DateTime? CancellationRequestedAt = null,
     string? InputPayloadJson = null,
     bool WorkflowDeleted = false,
-    bool OutputWithheld = false);
+    bool OutputWithheld = false,
+    bool InputWithheld = false);
 
 public sealed record CancelRunHttpRequest(string? Reason);
 

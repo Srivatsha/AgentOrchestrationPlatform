@@ -435,6 +435,7 @@ public sealed class StepDetailsSecretMaskingIntegrationTests : IClassFixture<Aut
         using (var document = JsonDocument.Parse(detail))
         {
             Assert.False(document.RootElement.GetProperty("outputWithheld").GetBoolean());
+            Assert.False(document.RootElement.GetProperty("inputWithheld").GetBoolean());
             var output = document.RootElement.GetProperty("outputPayloadJson").GetString()!;
             Assert.Contains($"server saw {Marker}", output);
             Assert.Contains("https://cb.example.test/h?[query removed]", output);
@@ -464,6 +465,7 @@ public sealed class StepDetailsSecretMaskingIntegrationTests : IClassFixture<Aut
     {
         await SeedAssetAsync(_tenantId, "ApiKey", Secret, isSecret: false);
         var runId = await SeedRunAsync();
+        await ExecAsync("INSERT INTO execution.RunInputs (RunId, InputPayloadJson) VALUES (@R, @I);", ("@R", runId), ("@I", $"{{\"echo\":\"{Secret}\"}}"));
         using var client = await RunClientAsync(SecretRun("ApiKey", snapshotIsSecret: false), EchoingOutput(), failingNameLookup: true);
 
         var detail = await client.GetStringAsync($"/api/v1/runs/{runId}");
@@ -471,6 +473,8 @@ public sealed class StepDetailsSecretMaskingIntegrationTests : IClassFixture<Aut
         Assert.DoesNotContain(Secret, detail);
         using var document = JsonDocument.Parse(detail);
         Assert.True(document.RootElement.GetProperty("outputWithheld").GetBoolean());
+        Assert.True(document.RootElement.GetProperty("inputWithheld").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, document.RootElement.GetProperty("inputPayloadJson").ValueKind);
         Assert.Equal(JsonValueKind.Null, document.RootElement.GetProperty("outputPayloadJson").ValueKind);
     }
 }

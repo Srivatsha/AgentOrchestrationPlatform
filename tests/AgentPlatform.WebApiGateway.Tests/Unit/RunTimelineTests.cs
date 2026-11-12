@@ -30,6 +30,12 @@ public sealed class FakeRunTraceSource : IRunTraceSource
     /// <summary>Instance ids whose read throws.</summary>
     public HashSet<string> FailingInstances { get; } = new();
 
+    /// <summary>Explicit child lists by parent instance id; a parent not listed gets the direct children found among <see cref="Instances"/> (an id one ":" segment longer).</summary>
+    public Dictionary<string, List<string>> Children { get; } = new();
+
+    /// <summary>How many child listings were made.</summary>
+    public int ChildListings { get; private set; }
+
     /// <summary>How many instance reads were made.</summary>
     public int InstanceReads { get; private set; }
 
@@ -39,6 +45,19 @@ public sealed class FakeRunTraceSource : IRunTraceSource
     /// <inheritdoc />
     public Task<RunTrace> GetTraceAsync(RunId runId, CancellationToken cancellationToken = default) =>
         ThrowOnRun is null ? Task.FromResult(Trace) : Task.FromException<RunTrace>(ThrowOnRun);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<string>> GetChildInstanceIdsAsync(string parentInstanceId, CancellationToken cancellationToken = default)
+    {
+        ChildListings++;
+        if (Children.TryGetValue(parentInstanceId, out var listed))
+        {
+            return Task.FromResult<IReadOnlyList<string>>(listed);
+        }
+
+        var direct = Instances.Keys.Where(k => k.StartsWith(parentInstanceId + ":", StringComparison.Ordinal) && !k[(parentInstanceId.Length + 1)..].Contains(':')).ToList();
+        return Task.FromResult<IReadOnlyList<string>>(direct);
+    }
 
     /// <inheritdoc />
     public Task<RunTrace> GetInstanceTraceAsync(string instanceId, CancellationToken cancellationToken = default)

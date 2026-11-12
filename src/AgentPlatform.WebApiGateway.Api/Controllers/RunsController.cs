@@ -470,5 +470,6 @@ public sealed class RunsController : ControllerBase
         summary.Details?.CancellationRequestedAt,
         summary.Details?.InputPayloadJson,
         summary.Details?.WorkflowDeleted ?? false,
-        summary.OutputWithheld);
+        summary.OutputWithheld,
+        summary.InputWithheld);
 }

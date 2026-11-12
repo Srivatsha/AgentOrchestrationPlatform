@@ -14,6 +14,7 @@
 // angle brackets and a backslash that starts a JSON string escape which ends text (backslash then a quote, n, r,
 // t, b or f, or a backslash at the very end). Any other backslash stays part of the address, so "https://h/p\?sig=1"
 // (a JSON-escaped question mark), an escaped ampersand (backslash, u0026) and "\/" (an escaped slash) cannot hide a query.
+// A question mark or hash may also be written as the JSON escapes backslash-u003f / backslash-u0023 (any hex case); those start the query too.
 // The scheme separator may itself be written "://" or ":\/\/". Everything else, including ")" and ",", stays part
 // of the address, which can swallow a trailing punctuation mark after a query but can never leave query text behind.
 
@@ -116,13 +117,13 @@ public static class RunUrlQueryRemover
             }
 
             var authorityEnd = bodyStart;
-            while (authorityEnd < end && text[authorityEnd] is not ('/' or '?' or '#'))
+            while (authorityEnd < end && text[authorityEnd] != '/' && !IsQueryStart(text, authorityEnd))
             {
                 authorityEnd++;
             }
 
             var pathEnd = authorityEnd;
-            while (pathEnd < end && text[pathEnd] is not ('?' or '#'))
+            while (pathEnd < end && !IsQueryStart(text, pathEnd))
             {
                 pathEnd++;
             }
@@ -175,6 +176,22 @@ public static class RunUrlQueryRemover
 
         result.Append(text, copiedUpTo, text.Length - copiedUpTo);
         return result.ToString();
+    }
+
+    /// <summary>True when a query or fragment starts at <paramref name="index"/>: a question mark or hash, or the JSON escapes of them (backslash, u003f, any case, or backslash, u0023).</summary>
+    /// <param name="text">The text being scanned.</param>
+    /// <param name="index">The position to test.</param>
+    private static bool IsQueryStart(string text, int index)
+    {
+        var c = text[index];
+        if (c is '?' or '#')
+        {
+            return true;
+        }
+
+        return c == '\\' && index + 6 <= text.Length
+            && (string.Compare(text, index, "\\u003f", 0, 6, StringComparison.OrdinalIgnoreCase) == 0
+                || string.Compare(text, index, "\\u0023", 0, 6, StringComparison.OrdinalIgnoreCase) == 0);
     }
 
     /// <summary>True when the character at <paramref name="index"/> ends a web address while scanning.</summary>

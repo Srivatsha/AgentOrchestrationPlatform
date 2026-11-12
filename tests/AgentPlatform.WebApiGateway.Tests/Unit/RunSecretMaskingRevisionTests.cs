@@ -140,7 +140,7 @@ public sealed class RunSecretMaskingRevisionTests
         return "{\"Assets\":{" + entries + "}}";
     }
 
-    /// <summary>A history with the ExecutionStarted event, the asset lookup and one SubOrchestrationInstanceCreated per child.</summary>
+    /// <summary>A history with the ExecutionStarted event, the asset lookup and one SubOrchestrationInstanceCreated per child, with the empty InstanceId the real engine records. The child ids only set how many events there are; the listing comes from the trace source's Instances.</summary>
     private static string Lookup(string name, string value, bool isSecret) => Lookup((name, value, isSecret));
 
     private static string Lookup(params (string Name, string Value, bool IsSecret)[] assets) => HistoryOf("run", assets, Array.Empty<string>());
@@ -160,7 +160,7 @@ public sealed class RunSecretMaskingRevisionTests
         var id = 10;
         foreach (var child in childIds)
         {
-            events.Add(new Dictionary<string, object?> { ["EventType"] = 7, ["EventId"] = id++, ["Name"] = "AgentPlatform.WorkflowRun", ["InstanceId"] = child });
+            events.Add(new Dictionary<string, object?> { ["EventType"] = 7, ["EventId"] = id++, ["Name"] = "AgentPlatform.WorkflowRun", ["InstanceId"] = string.Empty });
         }
 
         return JsonSerializer.Serialize(events);
@@ -213,6 +213,7 @@ public sealed class RunSecretMaskingRevisionTests
     {
         var trace = new FakeRunTraceSource();
         trace.FailingInstances.Add("run:w1");
+        trace.Children["run"] = new List<string> { "run:w1" };
 
         var masker = await Factory(new FakeSecretAssetNameReader(), trace).CreateAsync(HistoryOf("run", null, new[] { "run:w1" }), Tenant);
 
@@ -226,6 +227,7 @@ public sealed class RunSecretMaskingRevisionTests
         var trace = new FakeRunTraceSource();
         var broken = new List<object>
         {
+            new Dictionary<string, object?> { ["EventType"] = 0, ["EventId"] = -1, ["OrchestrationInstance"] = new Dictionary<string, object?> { ["InstanceId"] = "run:w1", ["ExecutionId"] = "e" } },
             new Dictionary<string, object?> { ["EventType"] = 4, ["EventId"] = 0, ["Name"] = "X.ResolveAssetsActivity" },
             new Dictionary<string, object?> { ["EventType"] = 5, ["TaskScheduledId"] = 0, ["Result"] = "{\"Assets\":5}" },
         };
@@ -242,12 +244,13 @@ public sealed class RunSecretMaskingRevisionTests
     {
         var trace = new FakeRunTraceSource();
         trace.Instances["another-run"] = HistoryOf("another-run", new[] { ("K", Secret, true) }, Array.Empty<string>());
+        trace.Children["run"] = new List<string> { "another-run" };
 
         var foreign = await Factory(new FakeSecretAssetNameReader(), trace).CreateAsync(HistoryOf("run", null, new[] { "another-run" }), Tenant);
         Assert.Null(foreign.Mask("{\"ok\":true}"));
         Assert.Equal(0, trace.InstanceReads);
 
-        var noParent = "[{\"EventType\":7,\"EventId\":1,\"InstanceId\":\"run:w1\"}]";
+        var noParent = "[{\"EventType\":7,\"EventId\":1,\"InstanceId\":\"\"}]";
         var unknown = await Factory(new FakeSecretAssetNameReader(), trace).CreateAsync(noParent, Tenant);
         Assert.Null(unknown.Mask("{\"ok\":true}"));
     }
@@ -288,6 +291,7 @@ public sealed class RunSecretMaskingRevisionTests
     {
         var trace = new FakeRunTraceSource();
         var ids = Enumerable.Range(1, count).Select(i => $"run:w{i}").ToList();
+        trace.Children["run"] = ids;
 
         var masker = await Factory(new FakeSecretAssetNameReader(), trace).CreateAsync(HistoryOf("run", null, ids), Tenant);
 
@@ -295,18 +299,125 @@ public sealed class RunSecretMaskingRevisionTests
         Assert.Equal(failsClosed ? 0 : count, trace.InstanceReads);
     }
 
-    /// <summary>The parser reads the parent's instance id and the child ids, and flags a created event with no id.</summary>
+    /// <summary>The parser reads the history's own instance id and whether children were created; the engine's empty child InstanceId is the normal shape and is not an error.</summary>
     [Fact]
-    public void ChildParser_ReadsIdsAndFlagsMissingOnes()
+    public void ChildParser_ReadsOwnIdAndPresenceOfChildren()
     {
         var read = RunHistoryParser.ExtractChildInstances(HistoryOf("run", null, new[] { "run:w1", "run:w2" }));
-        Assert.Equal("run", read.ParentInstanceId);
-        Assert.Equal(new[] { "run:w1", "run:w2" }, read.ChildInstanceIds);
-        Assert.False(read.Unreadable);
+        Assert.Equal("run", read.InstanceId);
+        Assert.True(read.HasChildren);
 
-        Assert.True(RunHistoryParser.ExtractChildInstances("[{\"EventType\":7,\"EventId\":1}]").Unreadable);
-        Assert.Empty(RunHistoryParser.ExtractChildInstances(null).ChildInstanceIds);
-        Assert.Empty(RunHistoryParser.ExtractChildInstances("not json").ChildInstanceIds);
+        Assert.True(RunHistoryParser.ExtractChildInstances("[{\"EventType\":7,\"EventId\":1,\"InstanceId\":\"\"}]").HasChildren);
+        Assert.False(RunHistoryParser.ExtractChildInstances(HistoryOf("run", null, Array.Empty<string>())).HasChildren);
+        Assert.False(RunHistoryParser.ExtractChildInstances(null).HasChildren);
+        Assert.False(RunHistoryParser.ExtractChildInstances("not json").HasChildren);
+    }
+
+    /// <summary>A child history whose own ExecutionStarted id is not the id requested fails closed (the engine returned the wrong instance).</summary>
+    [Fact]
+    public async Task Children_HistoryOfAnotherInstance_FailsClosed()
+    {
+        var trace = new FakeRunTraceSource();
+        trace.Instances["run:w1"] = HistoryOf("run:w9", new[] { ("K", Secret, true) }, Array.Empty<string>());
+
+        var masker = await Factory(new FakeSecretAssetNameReader(), trace).CreateAsync(HistoryOf("run", null, new[] { "run:w1" }), Tenant);
+
+        Assert.Null(masker.Mask("{\"ok\":true}"));
+    }
+
+    /// <summary>A trace source that cannot list children (the interface default) fails closed for a run that started sub-workflows, and costs nothing for one that did not.</summary>
+    [Fact]
+    public async Task Children_SourceThatCannotListChildren_FailsClosed_OnlyWhenThereAreChildren()
+    {
+        var factory = new RunSecretMaskerFactory(new FakeSecretAssetNameReader(), new NoChildListingSource(), NullLogger<RunSecretMaskerFactory>.Instance);
+
+        Assert.Null((await factory.CreateAsync(HistoryOf("run", null, new[] { "run:w1" }), Tenant)).Mask("{\"ok\":true}"));
+        Assert.True((await factory.CreateAsync(HistoryOf("run", null, Array.Empty<string>()), Tenant)).IsInert);
+    }
+
+    private sealed class NoChildListingSource : IRunTraceSource
+    {
+        public Task<AgentPlatform.WebApiGateway.Application.Interfaces.RunTrace> GetTraceAsync(RunId runId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new AgentPlatform.WebApiGateway.Application.Interfaces.RunTrace(null, null));
+    }
+
+    /// <summary>Two reads of the same history through one factory (one request) build the masker once: one child listing, one child read.</summary>
+    [Fact]
+    public async Task Factory_SameHistoryTwice_BuildsOnce()
+    {
+        var trace = new FakeRunTraceSource();
+        trace.Instances["run:w1"] = HistoryOf("run:w1", new[] { ("ChildKey", Secret, true) }, Array.Empty<string>());
+        var factory = Factory(new FakeSecretAssetNameReader(), trace);
+        var parent = HistoryOf("run", null, new[] { "run:w1" });
+
+        var first = await factory.CreateAsync(parent, Tenant);
+        var second = await factory.CreateAsync(parent, Tenant);
+
+        Assert.Same(first, second);
+        Assert.Equal(1, trace.ChildListings);
+        Assert.Equal(1, trace.InstanceReads);
+        Assert.NotSame(first, await factory.CreateAsync(parent, new TenantId(Guid.NewGuid())));
+    }
+
+    // ------------------------------------------------------------------ revision 2: more percent forms, \u003f, inputWithheld
+
+    /// <summary>The JavaScript encodeURIComponent form (leaves !'()* bare) and the Python quote form (leaves "/" bare) are masked, with "+" or "%20" for spaces.</summary>
+    [Theory]
+    [InlineData("ab!cd'ef(gh)ij*kl mn", "ab!cd'ef(gh)ij*kl mn")]
+    [InlineData("ab!cd'ef(gh)ij*kl mn", "ab!cd'ef(gh)ij*kl+mn")]
+    [InlineData("ab!cd'ef(gh)ij*kl mn", "ab%21cd%27ef%28gh%29ij%2Akl%20mn")]
+    [InlineData("a/b!c d-xy", "a/b!c d-xy")]
+    [InlineData("a/b!c d-xy", "a/b%21c%20d-xy")]
+    [InlineData("a/b!c d-xy", "a%2Fb%21c+d-xy")]
+    public void Mask_JavaScriptAndPythonPercentForms(string secret, string text) =>
+        Assert.Equal($"x {Marker} y", Masker(secret).Mask($"x {text} y"));
+
+    /// <summary>The exact output of the two common encoders for one value is masked.</summary>
+    [Fact]
+    public void Mask_EncoderOutputs_AreMasked()
+    {
+        const string value = "p@ss!w(o)rd*'/x y";
+        var javaScript = Uri.EscapeDataString(value).Replace("%21", "!").Replace("%27", "'").Replace("%28", "(").Replace("%29", ")").Replace("%2A", "*");
+        var python = Uri.EscapeDataString(value).Replace("%2F", "/");
+        var masker = Masker(value);
+
+        Assert.Equal($"q={Marker}", masker.Mask($"q={javaScript}"));
+        Assert.Equal($"q={Marker}", masker.Mask($"q={python}"));
+        Assert.Equal($"q={Marker}", masker.Mask($"q={python.Replace("%20", "+")}"));
+    }
+
+    /// <summary>An escaped question mark written as the JSON escape for U+003F starts the query in either hex case (and the escape for the hash starts the fragment).</summary>
+    [Theory]
+    [InlineData("https://h/p", "u003f", "sig=abc", "https://h/p?[query removed]")]
+    [InlineData("https://h/p", "u003F", "sig=abc", "https://h/p?[query removed]")]
+    [InlineData("see https://h/p", "u003f", "sig=abc now", "see https://h/p?[query removed] now")]
+    [InlineData("https://h", "u003f", "sig=abc", "https://h?[query removed]")]
+    [InlineData("https://h/p", "u0023", "frag", "https://h/p?[query removed]")]
+    public void Url_EscapedQuestionMarkInUnicodeForm_StartsTheQuery(string before, string escape, string after, string expected)
+    {
+        var input = before + ((char)92) + escape + after;
+        Assert.Equal(expected, RunUrlQueryRemover.Strip(input));
+        Assert.Equal(expected, RunUrlQueryRemover.Strip(RunUrlQueryRemover.Strip(input)));
+    }
+
+    /// <summary>When the masker fails closed, the input is withheld and flagged, like the output; a run with no input is not flagged.</summary>
+    [Fact]
+    public async Task Reader_FailClosed_WithholdsTheInput_AndFlagsIt()
+    {
+        var lookupFails = new FakeSecretAssetNameReader { Throw = new InvalidOperationException("db down") };
+        var trace = new FakeRunTraceSource { Trace = new AgentPlatform.WebApiGateway.Application.Interfaces.RunTrace(Lookup("Tok", Secret, false), null) };
+
+        var withInput = await Reader(new FakeWorkflowRunReader { ResultSummary = Run(null, $"{{\"echo\":\"{Secret}\"}}") }, trace, lookupFails).GetAsync(RunId.New(), Tenant);
+        Assert.Null(withInput.Details!.InputPayloadJson);
+        Assert.True(withInput.InputWithheld);
+        Assert.False(withInput.OutputWithheld);
+
+        var noInput = await Reader(new FakeWorkflowRunReader { ResultSummary = Run("{\"ok\":true}") }, trace, lookupFails).GetAsync(RunId.New(), Tenant);
+        Assert.False(noInput.InputWithheld);
+
+        var healthy = await Reader(new FakeWorkflowRunReader { ResultSummary = Run(null, $"{{\"echo\":\"{Secret}\"}}") }, new FakeRunTraceSource { Trace = new AgentPlatform.WebApiGateway.Application.Interfaces.RunTrace(Lookup("Tok", Secret, true), null) }, new FakeSecretAssetNameReader()).GetAsync(RunId.New(), Tenant);
+        Assert.False(healthy.InputWithheld);
+        Assert.DoesNotContain(Secret, healthy.Details!.InputPayloadJson);
     }
 
     // ------------------------------------------------------------------ URL query removal

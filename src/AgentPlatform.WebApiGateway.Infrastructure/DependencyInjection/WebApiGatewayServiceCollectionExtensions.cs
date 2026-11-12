@@ -188,7 +188,8 @@ public static class WebApiGatewayServiceCollectionExtensions
 
         // Live run view (GET /api/v1/runs/{id}/timeline): DTF history for per-node status, the
         // hitl approval row for "waiting on a person", composed by RunTimelineService.
-        services.AddScoped<IRunTraceSource, DurableTaskRunTraceSource>();
+        services.AddScoped<IRunTraceSource>(sp => new DurableTaskRunTraceSource(
+            sp.GetRequiredService<TaskHubClient>(), connectionString, sp.GetRequiredService<IOptions<DurableTaskDispatchOptions>>().Value.SchemaName));
         services.AddScoped<IRunApprovalWaitReader>(_ => new EfRunApprovalWaitReader(connectionString));
         services.AddScoped<IRunTimelineService, RunTimelineService>();
         // Step details (GET /api/v1/runs/{id}/steps/{nodeId}): the same history plus the step cost ledger rows.

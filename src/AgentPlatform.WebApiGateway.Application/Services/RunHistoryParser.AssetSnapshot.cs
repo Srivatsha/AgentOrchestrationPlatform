@@ -84,22 +84,23 @@ public static partial class RunHistoryParser
     }
 
     /// <summary>
-    /// Reads the sub-workflow runs a history started. A child workflow resolves its own assets in its own history, so
-    /// the masker must read those too.
+    /// Reads who a history belongs to and whether it started sub-workflows. A child workflow resolves its own assets in
+    /// its own history, so the masker must find and read those too; the children themselves are listed by the engine's
+    /// Instances table (see IRunTraceSource.GetChildInstanceIdsAsync), because the history does not name them.
     /// </summary>
     /// <param name="historyJson">The raw history JSON array, or null.</param>
-    /// <returns>The parent's instance id (from its ExecutionStarted event) and the child instance ids (from its SubOrchestrationInstanceCreated events).</returns>
+    /// <returns>The history's own instance id (from its ExecutionStarted event) and whether it created any sub-orchestration.</returns>
     /// <remarks>
     /// Steps:
     /// 1. Blank or non-array history has no children (the asset parser treats it the same way).
-    /// 2. ExecutionStarted gives the parent's instance id; each SubOrchestrationInstanceCreated gives a child InstanceId.
-    ///    A created event with no readable InstanceId is Unreadable.
+    /// 2. ExecutionStarted gives the instance id; any SubOrchestrationInstanceCreated event means "has children". The real
+    ///    engine writes that event with an empty InstanceId (verified against DurableTask.SqlServer), so it is never read.
     /// </remarks>
-    public static RunChildInstances ExtractChildInstances(string? historyJson)
+    public static RunChildLinks ExtractChildInstances(string? historyJson)
     {
         if (string.IsNullOrWhiteSpace(historyJson))
         {
-            return RunChildInstances.None;
+            return RunChildLinks.None;
         }
 
         try
@@ -107,11 +108,11 @@ public static partial class RunHistoryParser
             using var document = JsonDocument.Parse(historyJson);
             if (document.RootElement.ValueKind != JsonValueKind.Array)
             {
-                return RunChildInstances.None;
+                return RunChildLinks.None;
             }
 
-            string? parentId = null;
-            var children = new List<string>();
+            string? instanceId = null;
+            var hasChildren = false;
             foreach (var e in document.RootElement.EnumerateArray())
             {
                 switch (GetInt(e, "EventType"))
@@ -119,29 +120,21 @@ public static partial class RunHistoryParser
                     case EventExecutionStarted:
                         if (e.TryGetProperty("OrchestrationInstance", out var instance))
                         {
-                            parentId ??= GetString(instance, "InstanceId");
+                            instanceId ??= GetString(instance, "InstanceId");
                         }
 
                         break;
                     case EventSubOrchestrationInstanceCreated:
-                        if (GetString(e, "InstanceId") is { Length: > 0 } childId)
-                        {
-                            children.Add(childId);
-                        }
-                        else
-                        {
-                            return new RunChildInstances(parentId, children, Unreadable: true);
-                        }
-
+                        hasChildren = true;
                         break;
                 }
             }
 
-            return new RunChildInstances(parentId, children, Unreadable: false);
+            return new RunChildLinks(instanceId, hasChildren);
         }
         catch (JsonException)
         {
-            return RunChildInstances.None;
+            return RunChildLinks.None;
         }
     }
 

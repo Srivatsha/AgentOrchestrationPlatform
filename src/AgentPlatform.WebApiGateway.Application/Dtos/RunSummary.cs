@@ -18,6 +18,9 @@ namespace AgentPlatform.WebApiGateway.Application.Dtos;
 /// <param name="CompletedAt">When the run reached a terminal status, if it has.</param>
 /// <param name="OutputPayloadJson">The run's output payload, populated only once
 /// <paramref name="Status"/> is <see cref="RunStatus.Completed"/>.</param>
+/// <param name="Details">The run's workflow, project, trigger and input.</param>
+/// <param name="OutputWithheld">True when the run has an output that was withheld (it is null) because it could not be masked safely.</param>
+/// <param name="InputWithheld">True when the run has an input that was withheld (Details.InputPayloadJson is null) because it could not be masked safely.</param>
 public sealed record RunSummary(
     RunId RunId,
     RunStatus Status,
@@ -26,7 +29,8 @@ public sealed record RunSummary(
     DateTime? CompletedAt,
     string? OutputPayloadJson,
     RunDetails? Details = null,
-    bool OutputWithheld = false);
+    bool OutputWithheld = false,
+    bool InputWithheld = false);
 
 /// <summary>
 /// What a run row says about itself beyond its status: which workflow it ran, where it came from,

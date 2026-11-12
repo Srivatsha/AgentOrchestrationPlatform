@@ -15,11 +15,13 @@
 // or a payload; only counts and the exception type.
 //
 // Matching: every form of a value (raw, the .NET and relaxed/Newtonsoft JSON escapings, each with and
-// without the "\/" slash escape, percent-encoded, and percent-encoded with "+" for a space) is matched
+// without the "\/" slash escape, percent-encoded, the JavaScript encodeURIComponent percent form that leaves !'()* bare, the
+// Python quote percent form that leaves "/" bare, and each percent form with "+" for a space) is matched
 // case-insensitively, the raw form included (so a lower and an upper case hex escape, "%2f" and "%2F" are one; matching
 // the raw value case-insensitively over-masks, which errs safe). All matches over the ORIGINAL text are
 // collected, overlapping and adjacent ranges merged, and each merged range replaced once, so overlapping
-// secrets cannot leave a fragment and a marker is never searched again.
+// secrets cannot leave a fragment and a marker is never searched again. Out of scope by design: Base64 and any other
+// transform of a value (hashing, HTML entities, reversing, splitting across fields); only the textual escapings above are matched.
 
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -71,11 +73,28 @@ public sealed class RunSecretMasker : IRunSecretMasker
             var standard = JsonEscaped(secret, JavaScriptEncoder.Default);
             var relaxed = JsonEscaped(secret, JavaScriptEncoder.UnsafeRelaxedJsonEscaping);
             var percent = Uri.EscapeDataString(secret);
-            foreach (var form in new[]
+            var percentForms = new[]
+            {
+                percent,
+                // JavaScript encodeURIComponent leaves !'()* unescaped.
+                percent.Replace("%21", "!", StringComparison.OrdinalIgnoreCase).Replace("%27", "'", StringComparison.OrdinalIgnoreCase)
+                    .Replace("%28", "(", StringComparison.OrdinalIgnoreCase).Replace("%29", ")", StringComparison.OrdinalIgnoreCase)
+                    .Replace("%2A", "*", StringComparison.OrdinalIgnoreCase),
+                // Python urllib.parse.quote (default safe characters) also leaves "/" unescaped.
+                percent.Replace("%2F", "/", StringComparison.OrdinalIgnoreCase),
+            };
+            var variants = new List<string>
             {
                 secret, standard, relaxed, standard.Replace("/", SlashEscape, StringComparison.Ordinal), relaxed.Replace("/", SlashEscape, StringComparison.Ordinal),
-                secret.Replace("/", SlashEscape, StringComparison.Ordinal), percent, percent.Replace("%20", "+", StringComparison.Ordinal),
-            })
+                secret.Replace("/", SlashEscape, StringComparison.Ordinal),
+            };
+            foreach (var form in percentForms)
+            {
+                variants.Add(form);
+                variants.Add(form.Replace("%20", "+", StringComparison.Ordinal));
+            }
+
+            foreach (var form in variants)
             {
                 if (form.Length > 0)
                 {
@@ -243,9 +262,14 @@ public sealed class RunSecretMaskerFactory : IRunSecretMaskerFactory
     /// <summary>The most child histories read for one run (the Runner caps a run at 100 sub-workflow calls); more fails closed.</summary>
     public const int MaxChildHistories = 100;
 
+    /// <summary>The most distinct histories one factory instance (one request) remembers; a request touches one or two.</summary>
+    private const int MaxCachedMaskers = 16;
+
     private readonly ISecretAssetNameReader _nameReader;
     private readonly IRunTraceSource _traceSource;
     private readonly ILogger<RunSecretMaskerFactory> _logger;
+    private readonly Dictionary<string, Task<IRunSecretMasker>> _cache = new(StringComparer.Ordinal);
+    private readonly object _cacheLock = new();
 
     /// <summary>Creates the factory.</summary>
     /// <param name="nameReader">Looks up which names are currently secret (names only).</param>
@@ -258,7 +282,61 @@ public sealed class RunSecretMaskerFactory : IRunSecretMaskerFactory
         _logger = logger;
     }
 
-    /// <inheritdoc />
+    /// <summary>
+    /// Returns the masker for a history, building it once per factory instance. The factory is registered scoped, so one
+    /// instance serves one request: the run reader and the timeline service (or step details) in the same request share one
+    /// history read, child walk and name lookup instead of each doing their own. The key is the tenant plus a SHA-256 of the
+    /// history text, so a history that changed between two reads gets its own masker; nothing outlives the request.
+    /// </summary>
+    /// <param name="historyJson">The raw engine history JSON, or null.</param>
+    /// <param name="tenantId">The caller's validated tenant.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Key = tenant id + hash of the history text (null history hashes as empty).
+    /// 2. A remembered task for the key is awaited and returned; otherwise build one (BuildAsync) and remember it.
+    /// 3. A build that was cancelled or threw is forgotten so the next call retries; the cache holds at most MaxCachedMaskers entries.
+    /// </remarks>
+    public async Task<IRunSecretMasker> CreateAsync(string? historyJson, TenantId tenantId, CancellationToken cancellationToken = default)
+    {
+        var key = tenantId.Value.ToString("N") + ":" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(historyJson ?? string.Empty)));
+        Task<IRunSecretMasker> build;
+        lock (_cacheLock)
+        {
+            if (!_cache.TryGetValue(key, out build!))
+            {
+                if (_cache.Count >= MaxCachedMaskers)
+                {
+                    _cache.Clear();
+                }
+
+                build = BuildAsync(historyJson, tenantId, cancellationToken);
+                _cache[key] = build;
+            }
+        }
+
+        try
+        {
+            return await build.ConfigureAwait(false);
+        }
+        catch
+        {
+            lock (_cacheLock)
+            {
+                if (_cache.TryGetValue(key, out var current) && ReferenceEquals(current, build))
+                {
+                    _cache.Remove(key);
+                }
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>Builds the masker for a history (uncached).</summary>
+    /// <param name="historyJson">The raw engine history JSON, or null.</param>
+    /// <param name="tenantId">The caller's validated tenant.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
     /// <remarks>
     /// Steps:
     /// 1. Read the recorded asset snapshot from the history and from every sub-workflow child's history (see CollectEntriesAsync),
@@ -271,7 +349,7 @@ public sealed class RunSecretMaskerFactory : IRunSecretMaskerFactory
     ///    value is not a JSON string contributes its raw JSON text, so nothing marked secret is ever left unmasked.
     /// 4. Build the masker over those values; it withholds everything when any value is shorter than the minimum length.
     /// </remarks>
-    public async Task<IRunSecretMasker> CreateAsync(string? historyJson, TenantId tenantId, CancellationToken cancellationToken = default)
+    private async Task<IRunSecretMasker> BuildAsync(string? historyJson, TenantId tenantId, CancellationToken cancellationToken)
     {
         var collected = await CollectEntriesAsync(historyJson, cancellationToken).ConfigureAwait(false);
         if (collected is null)
@@ -316,11 +394,15 @@ public sealed class RunSecretMaskerFactory : IRunSecretMaskerFactory
     /// <returns>The merged entries (possibly empty); null when anything could not be read (the caller fails closed).</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Work breadth first from the run's own history: read its snapshot (Unreadable returns null) and its child instance ids.
-    /// 2. A child id must start with the parent's instance id and a colon (the engine's naming, and a guard against reading an
-    ///    unrelated instance); the parent's id must be known when it has children. Otherwise null.
-    /// 3. More than MaxChildDepth levels, or more than MaxChildHistories children in all, returns null.
-    /// 4. Read each child's history by instance id; a failure returns null (never a log line with content). An empty history is skipped.
+    /// 1. Work breadth first from the run's own history: read its snapshot (Unreadable returns null) and whether it started children.
+    /// 2. A history with children must name its own instance id (ExecutionStarted); the children are then listed from the engine's
+    ///    Instances table by parent id (the history records a started child with an empty id, so it cannot be used). A listing failure
+    ///    returns null. An instance not yet created (a child just scheduled) is simply not listed: it has recorded nothing yet.
+    /// 3. A child id must start with the parent's instance id and a colon (the engine's naming, and a guard against reading an
+    ///    unrelated instance). Otherwise null.
+    /// 4. More than MaxChildDepth levels, or more than MaxChildHistories children in all, returns null.
+    /// 5. Read each child's history by instance id; a failure returns null (never a log line with content). An empty history is
+    ///    skipped. A history whose own ExecutionStarted instance id is not the id requested returns null (hardening).
     /// </remarks>
     private async Task<List<AssetSnapshotEntry>?> CollectEntriesAsync(string? historyJson, CancellationToken cancellationToken)
     {
@@ -340,31 +422,65 @@ public sealed class RunSecretMaskerFactory : IRunSecretMaskerFactory
 
             entries.AddRange(snapshot.Entries);
 
-            var children = RunHistoryParser.ExtractChildInstances(history);
-            if (children.Unreadable
-                || (children.ChildInstanceIds.Count > 0 && (string.IsNullOrEmpty(children.ParentInstanceId)
-                    || children.ChildInstanceIds.Any(id => !id.StartsWith(children.ParentInstanceId + ":", StringComparison.Ordinal)))))
+            var links = RunHistoryParser.ExtractChildInstances(history);
+            if (!links.HasChildren)
+            {
+                continue;
+            }
+
+            if (string.IsNullOrEmpty(links.InstanceId))
             {
                 _logger.LogWarning("A run's sub-workflow children could not be identified; its step payloads are withheld.");
                 return null;
             }
 
-            if (children.ChildInstanceIds.Count > 0 && (depth + 1 > MaxChildDepth || childrenRead + children.ChildInstanceIds.Count > MaxChildHistories))
+            if (depth + 1 > MaxChildDepth)
             {
-                _logger.LogWarning("A run's sub-workflow tree exceeds the supported size (depth {Depth}, {Count} children); its step payloads are withheld.", depth + 1, childrenRead + children.ChildInstanceIds.Count);
+                _logger.LogWarning("A run's sub-workflow tree exceeds the supported depth ({Depth}); its step payloads are withheld.", depth + 1);
                 return null;
             }
 
-            foreach (var childId in children.ChildInstanceIds)
+            IReadOnlyList<string> childIds;
+            try
+            {
+                childIds = await _traceSource.GetChildInstanceIdsAsync(links.InstanceId, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning("A run's sub-workflow instances could not be listed ({ExceptionType}); step payloads are withheld.", ex.GetType().Name);
+                return null;
+            }
+
+            if (childIds.Any(id => string.IsNullOrEmpty(id) || !id.StartsWith(links.InstanceId + ":", StringComparison.Ordinal)))
+            {
+                _logger.LogWarning("A run's sub-workflow children could not be identified; its step payloads are withheld.");
+                return null;
+            }
+
+            if (childrenRead + childIds.Count > MaxChildHistories)
+            {
+                _logger.LogWarning("A run's sub-workflow tree exceeds the supported size ({Count} children); its step payloads are withheld.", childrenRead + childIds.Count);
+                return null;
+            }
+
+            foreach (var childId in childIds)
             {
                 childrenRead++;
                 try
                 {
                     var trace = await _traceSource.GetInstanceTraceAsync(childId, cancellationToken).ConfigureAwait(false);
-                    if (!string.IsNullOrWhiteSpace(trace.HistoryJson))
+                    if (string.IsNullOrWhiteSpace(trace.HistoryJson))
                     {
-                        queue.Enqueue((trace.HistoryJson, depth + 1));
+                        continue;
                     }
+
+                    if (!string.Equals(RunHistoryParser.ExtractChildInstances(trace.HistoryJson).InstanceId, childId, StringComparison.Ordinal))
+                    {
+                        _logger.LogWarning("A sub-workflow history did not belong to the instance requested; step payloads are withheld.");
+                        return null;
+                    }
+
+                    queue.Enqueue((trace.HistoryJson, depth + 1));
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
