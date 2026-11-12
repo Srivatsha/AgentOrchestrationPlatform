@@ -156,7 +156,7 @@ export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onCha
 
       {!isLoading && items.length > 0 && (
         <>
-          <table className="w-full text-xs">
+          <table className="data-table text-xs">
             <thead>
               <tr className="text-left text-ink-muted">
                 <th className="pb-1.5 pr-3 font-medium">Status</th>
