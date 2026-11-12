@@ -10,6 +10,8 @@
  * a person without `workflows.view` still reads the run (the Registry's 403 becomes a plain sentence here).
  * The overlay is a pure function of the timeline (`deriveRunOverlay`), so it follows the page's existing
  * polling with no timer of its own, and stops when that polling stops at a final state.
+  * Updated 2026-11-12 (owner request): the minimap and zoom controls sit in the bottom-right corner, and the canvas
+ * suppresses text selection so clicking or dragging never highlights node labels.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { GraphCanvas } from '../../studio/components/Canvas/GraphCanvas';
@@ -144,7 +146,7 @@ export function RunGraphPane({ state, versionNumber, overlay, selectedNodeId, on
         {state.layoutSource === 'saved' ? ', in the layout saved in Studio.' : ', in automatic layout.'}
       </p>
       <div className="relative min-h-0 flex-1">
-        <div ref={scrollRef} className="absolute inset-0 overflow-auto" data-testid="run-graph-scroll">
+        <div ref={scrollRef} className="absolute inset-0 select-none overflow-auto" data-testid="run-graph-scroll">
           <GraphCanvas
             graph={state.graph}
             nodeTypes={NODE_TYPES}
@@ -167,7 +169,7 @@ export function RunGraphPane({ state, versionNumber, overlay, selectedNodeId, on
             takenEdgeIds={overlay?.takenEdgeIds}
           />
         </div>
-        <div className="pointer-events-none absolute bottom-3 left-3 flex flex-col items-start gap-2">
+        <div className="pointer-events-none absolute bottom-3 right-3 flex flex-col items-end gap-2">
           <div className="pointer-events-auto">
             <CanvasMinimap positions={state.positions} selectedNodeIds={selectedSet} zoom={zoom} scrollRef={scrollRef} />
           </div>
