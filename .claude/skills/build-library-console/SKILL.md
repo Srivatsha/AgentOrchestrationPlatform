@@ -1,9 +1,11 @@
 ---
 name: build-library-console
-description: Tier 10 — the Console's Library: agents, tools, connectors, and node types, plus the Studio agent picker.
+description: Tier 10 — the Console's Agent Hub (formerly Library): agents, tools, connectors, and node types, plus the Studio agent picker.
 ---
 
-# Build: Library Console
+# Build: Agent Hub (Console)
+
+**Name (owner, 2026-11-12):** the section is called **Agent Hub**, not "Library" or "Marketplace". Nav: Build > Agent Hub, route `/agent-hub`. The chunk id stays `build-library-console`.
 
 ## Tier & dependencies
 - Tier: 10
@@ -14,7 +16,7 @@ description: Tier 10 — the Console's Library: agents, tools, connectors, and n
 - `planning/component-technical-specification.md` §21's Console section
 
 ## Deliverables
-- [ ] Library section with Agents, Tools, Connectors, and Node types tabs
+- [ ] Agent Hub section with Agents, Tools, Connectors, and Node types tabs
 - [ ] Agent editor: instructions, model alias, tools, limits, version history, diff, and publish
 - [ ] Tool editor: connector, input schema, side effect, and credential scope name
 - [ ] Each item shows owner, version, status, and where it is used

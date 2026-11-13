@@ -144,7 +144,7 @@ Every component's own `nlog.config` (or code-based `LoggingConfiguration`) lives
 18. [Identity & Access Service (Personas / RBAC)](#18-identity--access-service-personas--rbac)
 19. [Platform Dashboard (Metrics Aggregation)](#19-platform-dashboard-metrics-aggregation)
 20. [Identity Provider Integration](#20-identity-provider-integration)
-21. [Agent Catalog (Agents, Tools, Library)](#21-agent-catalog-agents-tools-library)
+21. [Agent Catalog (Agents, Tools, Agent Hub)](#21-agent-catalog-agents-tools-agent-hub)
 22. [Run Operations (Approvals, Cancel, Execution)](#22-run-operations-approvals-cancel-execution)
 23. [Gap Closure Program](#23-gap-closure-program)
 
@@ -301,7 +301,7 @@ no other file lists routes for the menu. The groups, in order:
 | Group | Entries | Routes |
 |---|---|---|
 | Overview | Dashboard | `/dashboard` |
-| Build | Workflow Studio (Library planned, §21) | `/workflow-studio` |
+| Build | Workflow Studio (Agent Hub planned, §21) | `/workflow-studio` |
 | Release | Environments | `/release/environments`, `/release/workflows/:workflowId?tab=` (live, versions, promotions or triggers) |
 | Execution | Runs, Approvals, Queues | `/runs`, `/runs/:runId`, `/approvals`, `/queues` |
 | Configure | Projects, Assets, Personas | `/projects`, `/projects/:projectId?tab=...`, `/assets`, `/personas` |
@@ -2251,7 +2251,7 @@ CREATE TABLE tenancy.TenantInvitations (
 
 ---
 
-## 21. Agent Catalog (Agents, Tools, Library)
+## 21. Agent Catalog (Agents, Tools, Agent Hub)
 
 ### Responsibility
 Owns reusable Agent and Tool definitions and their immutable versions. **Decision (2026-11-03):
@@ -2447,8 +2447,8 @@ CREATE TABLE agents.AgentVersionTools (
 - **Deferred:** knowledge and retrieval until a runtime exists; approval of individual tool calls.
   Use a workflow `approval.human` node before a sensitive agent step until then.
 
-### Console: Library
-A top-level **Library** section with Agents, Tools, Connectors, and Node types tabs, all through
+### Console: Agent Hub
+Renamed from "Library" by the owner on 2026-11-12. A top-level **Agent Hub** section with Agents, Tools, Connectors, and Node types tabs, all through
 narrow injected client interfaces (`IAgentCatalogClient`, `IToolCatalogClient`). Connectors and Node
 types are read-only and come from the existing catalog and registry. Every item shows its owner,
 version, status, and where it is used. Tabs ship only for capabilities that really run.
@@ -2471,7 +2471,7 @@ version, status, and where it is used. Tabs ship only for capabilities that real
 - [ ] Golden-path, replay, immutability, allow-list, limits, maker-checker, and promotion-gate tests
       all use real implementations where the behavior is claimed (architect.md 6a)
 - [ ] Studio golden-file validation covers a missing agent reference and an unpublished pin
-- [ ] Library component tests mock client interfaces and cover loading, empty, error, and 403 states
+- [ ] Agent Hub component tests mock client interfaces and cover loading, empty, error, and 403 states
 
 ---
 

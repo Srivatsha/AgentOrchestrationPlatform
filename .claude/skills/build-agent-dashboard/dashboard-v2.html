@@ -138,8 +138,8 @@
 
 <script type="application/json" id="dashboard-data">{
   "meta": {
-    "snapshotAt": "2026-11-13T01:22:56.807Z",
-    "rosterLastUpdated": "2026-11-08T21:22:07.001Z",
+    "snapshotAt": "2026-11-13T01:28:19.205Z",
+    "rosterLastUpdated": "2026-11-13T01:27:16.168Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
@@ -1261,6 +1261,22 @@
       "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-11-12T21:06:17.413Z"
+    },
+    {
+      "name": "Architect-Tools",
+      "type": "architect",
+      "chunk": "build-agent-tool-calling",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-13T01:27:15.945Z"
+    },
+    {
+      "name": "Sif",
+      "type": "data-engineer-agent",
+      "chunk": "build-agent-tool-calling",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-13T01:27:16.048Z"
     }
   ],
   "chunks": [
@@ -3136,17 +3152,17 @@
       "dependsOn": "`build-agent-invoke` (merged `d455d78`), `build-llm-provider-settings` (per-project keys and model catalog)",
       "blocks": "",
       "precondition": null,
-      "preStart": "Not started",
+      "preStart": "Approved",
       "postCompletion": "Not started",
       "revisionCycles": 0,
-      "notes": "Added 2026-11-12 (owner yes to the agent-invoke follow-ups): tool calling with real Anthropic and OpenAI models, separate message roles (spec 8 and 21 amended), tool-call caps per agent version under a tenant maximum, cross-project agent pins allowed (recorded in spec 21), archived tools refused. After build-llm-provider-settings. Architect on Opus; security and QA mandatory.",
-      "assignedAgent": null,
+      "notes": "Added 2026-11-12 (owner yes to the agent-invoke follow-ups): tool calling with real Anthropic and OpenAI models, separate message roles (spec 8 and 21 amended), tool-call caps per agent version under a tenant maximum, cross-project agent pins allowed (recorded in spec 21), archived tools refused. After build-llm-provider-settings. Architect on Opus; security and QA mandatory. <br/>Architect Architect-Tools, pre-start 2026-11-12: **Approved with conditions**. Both dependencies show Post-Completion Approved and are merged (`build-agent-invoke` `d455d78`, `build-llm-provider-settings` `6c77e95`). Brief's Current state checked against master `402c133`: `AnthropicMessagesLlmProviderClient` and `OpenAiChatCompletionsLlmProviderClient` send no tools and parse no tool calls (Anthropic skips `tool_use` blocks); `LlmGatewayClientAdapter` wraps the assembled prompt as one `user` message; the Harness `LlmRequest` carries one `PromptText` (Harness context already keeps typed turns, `IPromptAssembler` flattens them); caps are `HarnessAgentOptions.DefaultMaxToolCallsPerResponse = 8` and `DefaultMaxToolCallsPerRun = 32`; `agents.AgentVersions` has no cap columns and its immutability trigger (0033) compares columns one by one; `permissionMatrix.ts` has no `agents.*` entry. Last migration 0037 (two files), so the next is 0038. Not stale against spec 8, 9, 21. **Gaps the brief leaves open, closed here:** (G1) there is no tool archive operation (`agents.Tools.ArchivedAt` exists, nothing sets it), so \"archived tools refused\" needs one: `ArchiveToolAsync` (`tools.manage`, idempotent, same shape and 404 rules as agent archive) and `POST /api/v1/tools/{toolId}/archive`; a tool counts as archived when `agents.Tools.ArchivedAt` is set. (G2) No Library console exists (`build-library-console` not started), so the caps UI is the Studio inspector only (read-only, pinned version); no agent version editor is built here. (G3) Anthropic and OpenAI accept only tool names matching `^[A-Za-z0-9_-]{1,64}$`; catalog names allow 100 characters of anything. **Conditions:** (C1) Roles: the normalized Gateway `LlmMessage` gains roles `system`, `user`, `assistant` (optional typed tool calls: id, name, arguments JSON) and `tool` (tool call id, content); the Harness request to the LLM client carries the same typed list, not one string. For `agent.invoke`, system instructions go only in `system`, task input in `user`, tool results only in `tool` messages (never `system`, never concatenated into a user string). `harness.turn` keeps its prompt as one `user` message (its tests unchanged). Stable content stays first (spec 8 checklist). (C2) Tool definitions travel as a typed Gateway DTO (name, description, input schema JSON) built from the pinned Published captured tool identity; provider JSON shapes live only inside the two adapters. Anthropic: top-level `system`, `tools[].input_schema`, `tool_use` blocks in, consecutive tool results merged into one `user` message of `tool_result` blocks with `tool_use_id`. OpenAI: `tools[].type=function`, assistant `tool_calls` with string `arguments`, `role: tool` with `tool_call_id`. A tool name outside G3's pattern is refused at tool publish going forward, at agent publish, and at run time before any provider call (clear error, never silently renamed). (C3) Malformed tool calls (invalid arguments JSON, missing id or name, arguments not an object) are refused as a recorded tool outcome; an unknown or unpinned tool name is refused before dispatch and never reaches `IConnectorRegistry` or `ISessionProvider`; the model never selects connector, operation, credential target or scope. (C4) Every model turn is its own `ILlmGateway.CompleteAsync` call, so redaction, routing, per-call key resolution, budget and usage attribution (project, user, key ref, node) apply per turn; tool results and tool-call arguments pass through `IRedactionFilter`; no key cached in an adapter (keys stay on `HttpRequestMessage.Options`). (C5) Caps: additive migration 0038 adds `MaxToolCallsPerResponse` and `MaxToolCallsPerNode` to `agents.AgentVersions` (NOT NULL, existing rows backfilled to 8 and 32, CHECK 1-64 and 1-1000, per response not above per node), adds both to the immutability trigger (a published row's caps never change: that is the publish snapshot), and adds `agents.TenantAgentSettings` (TenantId PK, both maximums, UpdatedAt, UpdatedByUserId) with grants; no row means configured platform defaults (8 and 32). Validated on draft save and on publish against the tenant maximum; the executor enforces min(version, current tenant maximum) inside the activity; `GET`/`PUT /api/v1/agents/settings` for tenant administrators only (same admin rule as LLM settings), tenant from the validated caller; lowering the maximum never edits versions. (C6) Archived tools refused when added to an agent draft, at agent publish, at promotion (existing gate) and at run time in the pinned-agent loader (clear code, no dispatch). (C7) `agents.view` added to the Console `permissionMatrix.ts` with a test. (C8) SQL-level test on real SQL: a published agent version whose pinned tool version cannot be resolved (missing, other tenant, archived) makes the real loader refuse. (C9) Adapter tests on recorded provider JSON for both providers (schema out, tool call in, tool result out, multi-turn, malformed refused, unknown refused); a golden path through the real `AgentInvokeNodeExecutor`, Harness, `LlmGatewayService` and each real adapter against an in-process stub HTTP server on 85xx speaking each wire format, with a project key resolved through the real key store, asserting the key header per request, separate roles on the wire and a usage row per turn; a resume test proving a run keeps its pinned version's caps after a newer version with different caps is published; no live calls, no real keys. (C10) Orchestration unchanged (executors run as activities); any orchestration edit versioned. Spec 8, 9 (roles and tool definitions on `LlmRequest`) and 21 (roles, caps, tenant maximum, cross-project pins within a tenant allowed, archived tools refused, tool-name pattern) amended; data model spec `.md` and `.html` updated. Clean Architecture, docs and NLog conventions; no commit trailers or AI mentions; status docs not edited on the branch. Scope collision: no other chunk is Pre-Start Approved and unfinished. Isolation: branch `feat/agent-tool-calling` (created from `402c133`), worktree `C:\\wt\\tools`, DB `AgentPlatformTools`, ports 85xx. Specialists: `data-engineer-agent` Sif (migration 0038, data model spec); `middleware-api-agent` Peggy Carter (adapters, roles, caps, executor, archive and promotion rules, spec amendments); `ui-ux-ax-agent` Jessica Jones (Studio inspector caps, permission matrix, help). Mandatory reviewers: `security-agent` Sentinel-Tools, `qa-test-engineer-agent` Captain Britain. Dispatched one at a time in the foreground.",
+      "assignedAgent": "Sif",
       "deliverables": [
         "Anthropic Messages and OpenAI Chat adapters send tool schemas, parse tool calls, and send tool results back in the provider's native format, behind the existing provider abstraction. Provider-specific shapes stay inside the adapters.",
         "Separate message roles end to end (Harness request model, LLM Gateway request model, adapters), and spec §8 and §21 amended.",
         "Per-version caps (per response, per node) with a tenant maximum setting; validated on draft save and on publish; the executor enforces min(version, tenant maximum).",
         "Archived tool versions refused at pin and at run; `agents.view` added to the Console permission matrix; a SQL-level test for an unresolvable pinned tool.",
-        "Studio and Library: the agent version editor (where it exists) shows the caps; the Studio inspector shows them read-only for a pinned version.",
+        "Studio and Agent Hub: the agent version editor (where it exists) shows the caps; the Studio inspector shows them read-only for a pinned version.",
         "Help pages updated."
       ],
       "definitionOfDone": [
@@ -3196,7 +3212,7 @@
     {
       "id": "build-library-console",
       "tier": "10",
-      "description": "Tier 10 — the Console's Library: agents, tools, connectors, and node types, plus the Studio agent picker.",
+      "description": "Tier 10 — the Console's Agent Hub (formerly Library): agents, tools, connectors, and node types, plus the Studio agent picker.",
       "dependsOn": "`build-agent-catalog`, `build-agent-invoke`, `build-console-ui`, `build-agent-studio-ui`, `build-agent-catalog-hardening`",
       "blocks": "nothing currently planned",
       "precondition": null,
@@ -3206,7 +3222,7 @@
       "notes": "Added 2026-11-05 (gap closure, component spec §23). Library section and Studio picker, split out of `build-agent-catalog`.",
       "assignedAgent": null,
       "deliverables": [
-        "Library section with Agents, Tools, Connectors, and Node types tabs",
+        "Agent Hub section with Agents, Tools, Connectors, and Node types tabs",
         "Agent editor: instructions, model alias, tools, limits, version history, diff, and publish",
         "Tool editor: connector, input schema, side effect, and credential scope name",
         "Each item shows owner, version, status, and where it is used",
