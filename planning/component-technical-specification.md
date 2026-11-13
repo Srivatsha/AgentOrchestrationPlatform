@@ -800,6 +800,32 @@ Drives one agent's reasoning loop for a single node: assembles the prompt, calls
 - **ISP** — `IContextStore` (append/read turns) is separate from `IContextCompactor` (reduce turns) — a component that only needs to log history doesn't depend on compaction logic.
 - **DIP** — the Harness depends on `ILlmClient` (implemented by the LLM Gateway) and `IToolInvoker` (implemented by the Toolkit), never on a concrete model SDK or connector.
 
+### Message roles and tool-call caps (Amended 2026-11-12, `build-agent-tool-calling`)
+
+An agent run (`agent.invoke`, the only caller that passes `HarnessRequest.Agent`) sends the model **separate typed messages**, never one
+flattened string:
+
+| Role | Holds | Never holds |
+|---|---|---|
+| `system` | The pinned agent version's system instructions, and nothing else | Tool results, task input, summaries of either |
+| `user` | The task input, and a compaction summary of earlier turns | Tool results as text |
+| `assistant` | The model's own earlier output, with the tool calls it made (id, name, arguments JSON) | |
+| `tool` | One tool result per call, carrying the id of the call it answers, flagged as an error when the call failed or was refused | Instructions: a tool result is data and is never promoted to `system` |
+
+- **Stable content first.** The system message and the tool definitions come first, the growing transcript last, so the Gateway's prompt cache
+  keeps working. Tool schemas travel as typed tool definitions on the request (§9), not as prompt text.
+- **Pairing.** A provider rejects a tool result with no matching call and a call with no result, so `IPromptAssembler` drops a result whose call was
+  compacted away and removes a call whose result is missing.
+- **`harness.turn` is unchanged**: it still sends its assembled prompt as one `user` message and never carries typed messages.
+- **Malformed and unknown calls.** The provider adapter marks a tool call malformed (missing id or name, arguments that are not valid JSON or not
+  a JSON object). The Harness refuses such a call as a recorded `tool_call_malformed` outcome, and refuses a name that is not on the pinned
+  allow-list as `tool_not_allowed`; neither reaches `IToolInvoker` or the tool binding, and each is returned to the model as an error `tool` message.
+  The model never selects a connector, an operation or a credential scope.
+- **Caps replace the fixed ceiling.** The old fixed 8 calls per response and 32 per node execution are now data: each agent version carries
+  `MaxToolCallsPerResponse` (1 to 64) and `MaxToolCallsPerNode` (1 to 1000, never below the per-response value), both under a tenant-wide
+  maximum (§21). `HarnessAgentOptions` receives min(version cap, current tenant maximum) from the executor; calls over a cap are refused as
+  `tool_limit_exceeded` and refused calls do not count toward a cap. The iteration ceiling (`MaxIterations`) is separate and unchanged.
+
 ### Core contracts
 
 ```csharp
@@ -870,6 +896,42 @@ The single point every prompt and response passes through: provider abstraction,
 - **LSP** — every `ILlmProviderClient` must accept the same normalized `LlmRequest` and return the same normalized `LlmResponse`, including how it reports rate-limit errors — the Gateway's retry logic works identically regardless of provider.
 - **ISP** — `ILlmProviderClient` exposes only `CompleteAsync`/`StreamAsync`; provider-specific extras (e.g. embeddings) live on a separate optional interface, not bolted onto the core contract.
 - **DIP** — the Gateway depends on `ILlmProviderClient` abstractions resolved by `IModelRoutingPolicy`; it never references a concrete Anthropic/OpenAI/Azure SDK type outside the provider adapters themselves.
+
+### Request shape: message roles and typed tool definitions (Amended 2026-11-12, `build-agent-tool-calling`)
+
+The normalized `LlmRequest` carries typed messages and typed tool definitions; each provider adapter turns them into its own wire shape, and
+provider-specific JSON stays inside the adapters.
+
+```csharp
+public sealed record LlmMessage(
+    string Role,                          // "system" | "user" | "assistant" | "tool"
+    string Content,
+    bool IsSensitive = false,             // forces a hard mask in any role
+    IReadOnlyList<LlmToolCall>? ToolCalls = null,   // assistant messages: id, name, arguments JSON
+    string? ToolCallId = null,            // tool messages: the call being answered
+    bool IsToolError = false);            // tool messages: the call failed or was refused
+
+public sealed record LlmToolDefinition(string Name, string Description, string InputSchemaJson); // Name matches ^[A-Za-z0-9_-]{1,64}$
+
+// LlmRequest gains: IReadOnlyList<LlmToolDefinition>? Tools   (the response keeps ToolCallsJson: [{ id, name, argumentsJson, malformed? }])
+```
+
+- **Tool definitions** carry only a name, a description and an argument schema built from the pinned, published, captured tool identity. Nothing a
+  model could use to choose a connector, an operation or a credential scope is in them. A name outside `^[A-Za-z0-9_-]{1,64}$`, or a repeated name, is
+  refused by the Gateway before routing, budget, key resolution and any provider call (error category `InvalidToolDefinition`); an adapter also
+  refuses it. A name is never silently renamed.
+- **Anthropic Messages.** Top-level `system` (only `system` messages); `tools[]` with `input_schema`; an assistant message with tool calls becomes
+  `tool_use` blocks; consecutive `tool` messages become ONE `user` message of `tool_result` blocks with `tool_use_id` (and `is_error`);
+  `tool_use` blocks in the response become `ToolCallsJson`.
+- **OpenAI Chat Completions.** `tools[]` of `type: "function"`; an assistant message carries `tool_calls` with string `arguments`; each `tool` message
+  is its own `role: "tool"` message with `tool_call_id`; `message.tool_calls` in the response become `ToolCallsJson`.
+- **Redaction (step 1) covers every role.** Tool-message content, assistant tool-call arguments and system text all pass through `IRedactionFilter`;
+  a message flagged sensitive is hard-masked, and the arguments of a sensitive assistant message are emptied. Redacted arguments stay a JSON object.
+- **Per turn.** Every model turn is its own `CompleteAsync` call, so redaction, routing, the per-call project key (carried on the
+  `HttpRequestMessage`, never cached in an adapter, never logged as a header), the budget check and the usage row (project, user, key reference, node)
+  apply to every turn of a tool-calling run.
+- **Malformed provider tool calls** (missing id or name, arguments that are not a JSON object) are not provider failures: the adapter passes them on with a
+  `malformed` reason and the Harness refuses them (§8).
 
 ### Core contracts
 
@@ -2297,7 +2359,8 @@ public interface IAgentCatalogWriter
     /// <remarks>
     /// Steps:
     /// 1. Require agents.publish for the validated caller.
-    /// 2. Validate limits, the model alias, and that every tool version is Published in this tenant.
+    /// 2. Validate limits, the model alias, the tool-call caps against the tenant maximum read just before (amended 2026-11-12),
+    ///    and that every tool version is Published in this tenant, not archived, and has a provider-safe name.
     /// 3. If any tool writes or needs a credential scope, refuse when the caller authored the draft,
     ///    and (amended 2026-11-08) refuse when the caller authored any pinned tool version that
     ///    writes or has a credential scope.
@@ -2333,14 +2396,29 @@ public interface IToolCatalogWriter
     /// Steps:
     /// 1. Require tools.publish for the validated caller (tools.manage alone no longer publishes).
     /// 2. Lock the draft row (UPDLOCK) in the publish transaction.
-    /// 3. If the version writes or has a credential scope, refuse when the caller authored it
-    ///    (maker-checker, same error shape as agent publish). A ReadOnly version with no credential
+    /// 3. Refuse a tool name outside ^[A-Za-z0-9_-]{1,64}$ (amended 2026-11-12). If the version writes or has
+    ///    a credential scope, refuse when the caller authored it (maker-checker, same error shape as agent publish). A ReadOnly version with no credential
     ///    scope may be self-published.
     /// 4. Compare expectedRowVersion with the locked row's version: missing 428, malformed 400,
     ///    stale 409, nothing changed.
     /// 5. Capture the tool's current name and description onto the version, set Published.
     /// </remarks>
     Task PublishVersionAsync(Guid toolVersionId, string? expectedRowVersion, CancellationToken cancellationToken);
+
+    /// <remarks>Amended 2026-11-12 (`build-agent-tool-calling`). Requires tools.manage; sets ArchivedAt if unset (idempotent); a missing or
+    /// other-tenant tool is NotFound. An archived tool is refused at agent draft save, agent publish,
+    /// promotion and run time.</remarks>
+    Task ArchiveToolAsync(Guid toolId, CancellationToken cancellationToken);
+}
+
+/// <summary>Amended 2026-11-12 (`build-agent-tool-calling`). The tenant-wide maximum for agent tool calls.</summary>
+public interface ITenantAgentSettingsService
+{
+    /// <remarks>No row means the configured platform defaults (8 and 32 unless configured).</remarks>
+    Task<AgentToolCallSettings> GetAsync(Guid tenantId, CancellationToken cancellationToken);
+
+    /// <remarks>Per response 1 to 64, per node 1 to 1000, per response not above per node; never edits a version.</remarks>
+    Task<AgentToolCallSettings> SetAsync(Guid tenantId, int maxToolCallsPerResponse, int maxToolCallsPerNode, Guid actorUserId, CancellationToken cancellationToken);
 }
 ```
 
@@ -2456,6 +2534,32 @@ CREATE TABLE agents.TenantAgentSettings (
 - **Permissions:** `agents.view` (all personas), `agents.manage` (Admin, Project Owner, Author),
   `agents.publish` (Admin, Project Owner, Approver), `tools.manage` (Admin, Project Owner, Author),
   `tools.publish` (Admin, Project Owner, Approver; added 2026-11-08, migration `0034`).
+- **Message roles:** Amended 2026-11-12 (`build-agent-tool-calling`). an agent run sends system instructions only in the `system` role, the task input in `user`,
+  the model's tool calls on `assistant` messages, and every tool result as a `tool` message answering its call id. A tool result is data and is
+  never placed in the system role or concatenated into a user string (§8, §9). Provider adapters own the native shapes.
+- **Tool-call caps and the tenant maximum:** Amended 2026-11-12 (`build-agent-tool-calling`); migration `0038`. every agent version carries
+  `MaxToolCallsPerResponse` (1 to 64; default 8) and `MaxToolCallsPerNode` (1 to 1000; default 32; per response never above per node), replacing
+  the fixed 8 and 32. A draft save fills an omitted cap with the platform default (configuration `AgentCatalog:DefaultMaxToolCallsPerResponse` and
+  `...PerNode`) lowered to the tenant maximum. `agents.TenantAgentSettings` holds one optional row per tenant with the tenant maximum; **no row means
+  the platform defaults, which then ARE the tenant maximum**, so a version above 8 or 32 needs the tenant to raise it first. Both caps are validated against
+  the tenant maximum on draft save and again on publish (a draft saved under a higher maximum is refused after the tenant lowers it, and stays a Draft).
+  Publish is the snapshot: the immutability trigger freezes both columns, so a pinned version's caps never change. The Runner enforces
+  **min(version cap, the tenant's current maximum)** inside the activity; lowering the maximum tightens every later run and never edits a version, and a newer
+  version with different caps never changes a run pinned to an older one.
+  `GET` and `PUT /api/v1/agents/settings` read and change the maximum (body and response: `maxToolCallsPerResponse`, `maxToolCallsPerNode`; the response also
+  has `isPlatformDefault`, the platform defaults, `updatedAt` and `updatedByUserId`). They need `agents.manage` AND a tenant administrator (the rule of the
+  tenant LLM settings; Project Owner and Author hold `agents.manage` and are refused); the tenant and actor come from the validated token only. The draft body
+  and the version DTOs carry `maxToolCallsPerResponse` and `maxToolCallsPerNode`.
+- **Cross-project agent pins:** Amended 2026-11-12 (`build-agent-tool-calling`). a workflow may pin an agent version from another project in the same tenant, and that stays allowed. The pin is
+  checked by tenant only (the version must be Published, belong to the named agent, and its agent must not be archived); the project of the agent and the
+  project of the workflow are not compared. A tool scoped to another project still cannot be added to an agent of a different project, and nothing crosses a tenant.
+- **Archived tools:** Amended 2026-11-12 (`build-agent-tool-calling`). `POST /api/v1/tools/{toolId}/archive` (`tools.manage`, idempotent, 204; a missing or other-tenant tool is the same 404;
+  `IToolCatalogWriter.ArchiveToolAsync`) sets `agents.Tools.ArchivedAt`. An archived tool disappears from lists and is refused when added to an agent draft, at agent
+  publish (a tool archived after the draft was saved), at the promotion gate (`TOOL_ARCHIVED`), and at run time by the pinned-agent loader (a Validation failure before
+  any model call). Nothing is deleted and published versions stay readable.
+- **Tool-name pattern:** Amended 2026-11-12 (`build-agent-tool-calling`). Anthropic and OpenAI accept only names matching `^[A-Za-z0-9_-]{1,64}$`, while the catalog used to allow 100 characters of anything.
+  The pattern is checked when a tool version is published, when an agent version is published, at run time before any provider call (the loader and the
+  Gateway), and a new tool name is also refused at create (which additionally requires a leading letter). A bad name is refused with a clear message, never renamed.
 - **Deferred:** knowledge and retrieval until a runtime exists; approval of individual tool calls.
   Use a workflow `approval.human` node before a sensitive agent step until then.
 
