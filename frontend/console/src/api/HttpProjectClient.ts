@@ -13,6 +13,16 @@ export class HttpProjectClient implements IProjectClient {
   }
 
   /** @inheritdoc */
+  listArchivedProjects(): Promise<ProjectSummary[]> {
+    return apiFetch<ProjectSummary[]>('/api/v1/projects?status=archived');
+  }
+
+  /** @inheritdoc */
+  restoreProject(projectId: string): Promise<void> {
+    return apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/restore`, { method: 'POST' });
+  }
+
+  /** @inheritdoc */
   createProject(name: string, description: string | null): Promise<{ projectId: string }> {
     return apiFetch('/api/v1/projects', { method: 'POST', body: { name, description } });
   }

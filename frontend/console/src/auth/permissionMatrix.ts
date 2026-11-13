@@ -36,6 +36,9 @@ export const ACTION_PERMISSIONS = {
   'persona.assign': PERMISSIONS.personasManage,
   'persona.revoke': PERMISSIONS.personasManage,
   // LLM settings and usage (tenant-wide actions also need an Admin: see useLlmAccess)
+  'project.restore': PERMISSIONS.projectsManage,
+  'project.members.manage': PERMISSIONS.projectsManage,
+  'users.view': PERMISSIONS.personasManage,
   'llm.manage': PERMISSIONS.llmSettingsManage,
   'llm.keys.manage': PERMISSIONS.llmSettingsManage,
   'usage.view': PERMISSIONS.usageView,

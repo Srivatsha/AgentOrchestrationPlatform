@@ -17,6 +17,7 @@ import { ProjectsPage } from './pages/ProjectsPage';
 import { QueuesPage } from './pages/QueuesPage';
 import { AssetsPage } from './pages/AssetsPage';
 import { PersonasPage } from './pages/PersonasPage';
+import { UsersPage } from './pages/UsersPage';
 import { ModelsPage } from './pages/ModelsPage';
 import { HelpPage } from './pages/HelpPage';
 import { EnvironmentsPage } from './release/pages/EnvironmentsPage';
@@ -165,6 +166,17 @@ export const router = createBrowserRouter([
         element: (
           <RouteGuard>
             <HelpPage />
+          </RouteGuard>
+        ),
+      },
+      {
+        // Added 2026-11-13 (build-admin-users): Configure > Users. Needs personas.manage (Admin); the server re-checks and a 403 shows as an error.
+        path: 'users',
+        element: (
+          <RouteGuard permission={PERMISSIONS.personasManage}>
+            <ErrorBoundary title="Users">
+              <UsersPage />
+            </ErrorBoundary>
           </RouteGuard>
         ),
       },

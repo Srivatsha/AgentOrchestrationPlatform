@@ -31,6 +31,7 @@
  *
  * Updated 2026-11-08 (build-console-permission-gating): New project, Edit and Archive project each show only when the permission matrix allows `project.create` / `project.edit` / `project.archive`; with none allowed, a read-only note shows.
  * Updated 2026-11-12 (build-llm-provider-settings): two more project tabs, "AI keys" (write-only provider keys, `llm.settings.manage`) and "Usage" (LLM tokens and cost, `usage.view`); each tab hides for a user without its permission.
+ * Updated 2026-11-13 (build-admin-users): a Members tab (list, add by name, remove; controls need `project.members.manage`, server errors show as alerts), a "Show archived" panel with Restore (confirmed), and an empty state that explains project access follows membership.
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/projects`).
  */
 import { useState } from 'react';
@@ -49,18 +50,21 @@ import { useCanDo, useIsReadOnly } from '../auth/permissionMatrix';
 import { AssetsPage } from './AssetsPage';
 import { QueuesPage } from './QueuesPage';
 import { RunListPage } from './RunListPage';
+import { ProjectMembersTab } from '../components/projects/ProjectMembersTab';
+import { ArchivedProjectsPanel } from '../components/projects/ArchivedProjectsPanel';
 import { ProjectAiKeysTab } from '../components/llm/ProjectAiKeysTab';
 import { ProjectUsageTab } from '../components/llm/ProjectUsageTab';
 import { useHasPermission, PERMISSIONS } from '../auth/permissions';
 import { ProjectWorkflowsTab } from '../studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab';
 
-type TabKey = 'workflows' | 'assets' | 'queues' | 'runs' | 'ai-keys' | 'usage';
+type TabKey = 'workflows' | 'assets' | 'queues' | 'runs' | 'members' | 'ai-keys' | 'usage';
 
 const TABS: ReadonlyArray<{ key: TabKey; label: string }> = [
   { key: 'workflows', label: 'Workflows' },
   { key: 'assets', label: 'Assets' },
   { key: 'queues', label: 'Queues' },
   { key: 'runs', label: 'Runs' },
+  { key: 'members', label: 'Members' },
   { key: 'ai-keys', label: 'AI keys' },
   { key: 'usage', label: 'Usage' },
 ];
@@ -96,6 +100,8 @@ export function ProjectsPage() {
   const readOnly = useIsReadOnly(['project.create', 'project.edit', 'project.archive']);
   const canSeeKeys = useHasPermission(PERMISSIONS.llmSettingsManage);
   const canSeeUsage = useHasPermission(PERMISSIONS.usageView);
+  const canRestore = useCanDo('project.restore');
+  const [showArchived, setShowArchived] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
   // The active tab is held in the URL (`?tab=runs`), not component state, so Back from a run
@@ -242,7 +248,11 @@ export function ProjectsPage() {
       )}
 
       {!isLoading && !error && active.length === 0 && (
-        <EmptyState icon={<IconProjects size={28} />} title="No projects yet" description="Create one to start grouping work." />
+        <EmptyState
+          icon={<IconProjects size={28} />}
+          title="No projects to show"
+          description="You see only the projects you are a member of. If you expected one, ask an Admin or the project's owner to add you. Or create one to start grouping work."
+        />
       )}
 
       {!isLoading && !error && selectedProjectId && !selectedProject && (
@@ -276,6 +286,16 @@ export function ProjectsPage() {
           </table>
         </div>
       )}
+
+      {!selectedProjectId && canRestore && (
+        <div>
+          <Button size="sm" aria-expanded={showArchived} onClick={() => setShowArchived((v) => !v)}>
+            <IconArchive size={14} />
+            {showArchived ? 'Hide archived' : 'Show archived'}
+          </Button>
+        </div>
+      )}
+      {!selectedProjectId && canRestore && showArchived && <ArchivedProjectsPanel onRestored={refresh} />}
 
       {selectedProject && (
         <>
@@ -341,6 +361,7 @@ export function ProjectsPage() {
           {activeTab === 'assets' && <AssetsPage projectId={selectedProject.projectId} />}
           {activeTab === 'queues' && <QueuesPage projectId={selectedProject.projectId} />}
           {activeTab === 'runs' && <RunListPage projectId={selectedProject.projectId} />}
+          {activeTab === 'members' && <ProjectMembersTab projectId={selectedProject.projectId} />}
           {activeTab === 'ai-keys' && <ProjectAiKeysTab projectId={selectedProject.projectId} />}
           {activeTab === 'usage' && <ProjectUsageTab projectId={selectedProject.projectId} />}
         </>

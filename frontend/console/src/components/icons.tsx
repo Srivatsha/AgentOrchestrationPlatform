@@ -118,6 +118,16 @@ export function IconPersonas(props: IconProps) {
   );
 }
 
+/** Users: one person, a single account in the tenant directory. */
+export function IconUsers(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="12" cy="8" r="3.5" />
+      <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7" />
+    </svg>
+  );
+}
+
 /** Chevron pointing down: an expanded disclosure or open menu. */
 export function IconChevronDown(props: IconProps) {
   return (
