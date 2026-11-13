@@ -4,14 +4,29 @@
 //
 // SECURITY: no response type here has a field that could hold a provider key; the only place a key travels
 // is the request body of the two PUT .../provider-keys/{providerId} endpoints (SetProviderKeyHttpRequest),
-// and it is never echoed. Request types use nullable members so a missing field becomes a clear 400 from the
+// and it is never echoed. SetProviderKeyHttpRequest redacts the key from its own ToString/PrintMembers, so a
+// stray log or exception that formats the request cannot leak it. Request types use nullable members so a missing field becomes a clear 400 from the
 // service's value-free validation rather than a model-binding message.
 
 namespace AgentPlatform.WebApiGateway.Api.Contracts;
 
 /// <summary>Body of PUT /api/v1/llm/provider-keys/{providerId} and the project equivalent. The key is write-only.</summary>
 /// <param name="ApiKey">The provider API key. 16 to 512 characters, no whitespace or control characters. Never returned.</param>
-public sealed record SetProviderKeyHttpRequest(string? ApiKey);
+public sealed record SetProviderKeyHttpRequest(string? ApiKey)
+{
+    /// <summary>Appends the redacted member text used by the record's ToString.</summary>
+    /// <param name="builder">The builder the generated ToString supplies.</param>
+    /// <returns>True, after writing a redacted placeholder in place of the key.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Write only whether a key was present, never any part of it.
+    /// </remarks>
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("ApiKey = ").Append(ApiKey is null ? "(none)" : "[redacted]");
+        return true;
+    }
+}
 
 /// <summary>Display-safe facts about one provider key slot.</summary>
 /// <param name="ProviderId">The provider id ("anthropic" or "openai").</param>

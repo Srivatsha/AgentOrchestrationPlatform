@@ -1,4 +1,4 @@
-// File: LlmGatewayServiceCollectionExtensions.cs
+﻿// File: LlmGatewayServiceCollectionExtensions.cs
 // The composition-root equivalent for this component, exactly like
 // AgentPlatform.Observability.Infrastructure.DependencyInjection.ObservabilityServiceCollectionExtensions
 // and AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection.MultiTenancyServiceCollectionExtensions -
@@ -16,11 +16,14 @@
 // something this library should default silently. Provider API keys are NOT a host choice any more:
 // AddLlmGateway always registers the scoped key store (llm.TenantProviderKeys / llm.ProjectProviderKeys),
 // storing in Vault when LlmGateway:Vault:Address is configured, else AES-256-GCM encrypted with
-// LlmGateway:ProviderKeys:KeyEncryptionKey, else refusing to store a key at all (no plaintext fallback). There is deliberately no AddFakeProviderClient extension here either:
-// FakeLlmProviderClient (Infrastructure/ExternalServices) has no DI registration path at all - a
-// test or local-dev caller constructs it directly, by design (per an earlier security review pass,
-// confirmed by grep: this keeps the fake structurally impossible to wire into a real deployment by
-// a stray configuration flag, rather than merely "not the default").
+// LlmGateway:ProviderKeys:KeyEncryptionKey, else refusing to store a key at all (no plaintext fallback). The fake provider (FakeLlmProviderClient) has
+// no AddFakeProviderClient extension here: a caller constructs and registers it itself. That is not a
+// structural barrier: the Agent Runner registers it as an ILlmProviderClient in every environment (it is the
+// key-free provider the routing chain can fall through to), so a deployment CAN route to it. What protects a
+// tenant that must use its own keys is the routing policy: with the tenant's RequireProjectKeys on, a chain
+// entry skipped for a missing key is refused (ProviderKeyMissing) rather than falling through to the fake.
+// The HttpClients of the Anthropic, OpenAI and Vault clients have their default HTTP loggers removed
+// (RemoveAllLoggers), because the default handlers log request headers at Trace and those carry the keys.
 
 using AgentPlatform.LlmGateway.Application.Interfaces;
 using AgentPlatform.LlmGateway.Application.Services;
@@ -150,7 +153,7 @@ public static class LlmGatewayServiceCollectionExtensions
         services.AddHttpClient<AnthropicMessagesLlmProviderClient>(client =>
         {
             client.BaseAddress = new Uri("https://api.anthropic.com");
-        }).AddHttpMessageHandler(_ => new ProviderApiKeyDelegatingHandler(
+        }).RemoveAllLoggers().AddHttpMessageHandler(_ => new ProviderApiKeyDelegatingHandler(
             "anthropic",
             (request, key) =>
             {
@@ -175,7 +178,7 @@ public static class LlmGatewayServiceCollectionExtensions
         services.AddHttpClient<OpenAiChatCompletionsLlmProviderClient>(client =>
         {
             client.BaseAddress = new Uri("https://api.openai.com");
-        }).AddHttpMessageHandler(_ => new ProviderApiKeyDelegatingHandler(
+        }).RemoveAllLoggers().AddHttpMessageHandler(_ => new ProviderApiKeyDelegatingHandler(
             "openai",
             (request, key) => request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key)));
 
@@ -231,12 +234,15 @@ public static class LlmGatewayServiceCollectionExtensions
             throw new InvalidOperationException("LlmGateway:Vault:Token is required when LlmGateway:Vault:Address is set (supply it via user-secrets or an environment variable, never appsettings).");
         }
 
+        // Fail at startup, not at the first delete, when the prefix is not a KV v2 data path.
+        VaultHttpProviderKeyVault.ValidatePathPrefix(vaultOptions.SecretPathPrefix);
+
         var vaultToken = vaultOptions.Token;
         services.AddHttpClient<VaultHttpProviderKeyVault>(client =>
         {
             client.BaseAddress = vaultUri;
             client.DefaultRequestHeaders.Add("X-Vault-Token", vaultToken);
-        });
+        }).RemoveAllLoggers();
         services.AddSingleton<IProviderKeyVault>(sp =>
             new VaultHttpProviderKeyVault(
                 sp.GetRequiredService<System.Net.Http.IHttpClientFactory>().CreateClient(nameof(VaultHttpProviderKeyVault)),

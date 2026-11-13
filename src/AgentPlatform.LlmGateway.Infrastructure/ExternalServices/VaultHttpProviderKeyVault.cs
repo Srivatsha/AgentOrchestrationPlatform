@@ -59,11 +59,39 @@ public sealed class VaultHttpProviderKeyVault : IProviderKeyVault
     /// <param name="httpClient">A client with BaseAddress and X-Vault-Token set.</param>
     /// <param name="secretPathPrefix">The KV v2 data prefix, for example secret/data/llm-gateway.</param>
     /// <param name="logger">Logs failures without secret values.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Trim the prefix and validate it is a KV v2 data path (see <see cref="ValidatePathPrefix"/>); a wrong prefix would
+    ///    make delete address the wrong endpoint and leave secrets behind.
+    /// 2. Keep the client, prefix and logger.
+    /// </remarks>
     public VaultHttpProviderKeyVault(HttpClient httpClient, string secretPathPrefix, ILogger<VaultHttpProviderKeyVault> logger)
     {
+        _secretPathPrefix = ValidatePathPrefix(secretPathPrefix);
         _httpClient = httpClient;
-        _secretPathPrefix = secretPathPrefix.Trim('/');
         _logger = logger;
+    }
+
+    /// <summary>Validates and normalizes the configured KV v2 data prefix.</summary>
+    /// <param name="secretPathPrefix">The configured prefix.</param>
+    /// <returns>The prefix without surrounding slashes.</returns>
+    /// <exception cref="InvalidOperationException">The prefix has no /data/ segment (value-free message).</exception>
+    /// <remarks>
+    /// Steps:
+    /// 1. Trim slashes.
+    /// 2. Require a "/data/" segment (mount/data/path) or a trailing "/data": KV v2 deletes go to the metadata path derived from it.
+    /// 3. Otherwise fail with a message that names the setting, never a value.
+    /// </remarks>
+    public static string ValidatePathPrefix(string secretPathPrefix)
+    {
+        var trimmed = (secretPathPrefix ?? string.Empty).Trim('/');
+        if (!(trimmed + "/").Contains("/data/", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                "LlmGateway:Vault:SecretPathPrefix must be a KV v2 data path containing a /data/ segment (for example mount/data/name).");
+        }
+
+        return trimmed;
     }
 
     /// <inheritdoc/>

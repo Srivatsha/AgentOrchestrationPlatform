@@ -2,7 +2,8 @@
 // Chooses the provider API key for one call, in this order: the project's own key, then the tenant's
 // default key (skipped when the tenant requires project keys), otherwise a ProviderKeyMissing refusal.
 // The tenant and project ids are the ones the platform derived for the call (run -> workflow -> project,
-// or the chat's workflow), never client values. Results are cached briefly through IProviderKeyCache.
+// or the chat's workflow), never client values. Results are cached briefly through IProviderKeyCache,
+// using the cache generation read before loading so a concurrent replace/delete is never overwritten by a stale read.
 // Logs name tenant, project, provider and the opaque key id; never the key.
 
 using AgentPlatform.LlmGateway.Application.Dtos;
@@ -39,7 +40,7 @@ public sealed class ProviderKeyResolver : IProviderKeyResolver
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. Serve an unexpired cached key for (tenant, project, provider).
+    /// 1. Serve an unexpired cached key for (tenant, project, provider); otherwise remember the cache generation before reading anything.
     /// 2. With a project id, read that project's own key; if present, cache and return it.
     /// 3. Read the tenant's "require project keys" switch; when on, refuse (ProviderKeyMissing, project key required).
     ///    A call with no project id is refused too: it cannot hold a project key, and the switch means every call needs one.
@@ -53,12 +54,13 @@ public sealed class ProviderKeyResolver : IProviderKeyResolver
             return cached;
         }
 
+        var generationAtStart = _cache.Generation;
         if (projectId is { } project)
         {
             var projectCredential = await _reader.ReadAsync(new ProviderKeyScope(tenantId, project), providerId, ct).ConfigureAwait(false);
             if (projectCredential is not null)
             {
-                return Cache(tenantId, projectId, providerId, new ResolvedProviderKey(projectCredential, ProviderKeyScopeKind.Project));
+                return Cache(tenantId, projectId, providerId, new ResolvedProviderKey(projectCredential, ProviderKeyScopeKind.Project), generationAtStart);
             }
         }
 
@@ -79,13 +81,18 @@ public sealed class ProviderKeyResolver : IProviderKeyResolver
             throw new ProviderKeyMissingException(providerId, projectKeyRequired: false);
         }
 
-        return Cache(tenantId, projectId, providerId, new ResolvedProviderKey(tenantCredential, ProviderKeyScopeKind.TenantDefault));
+        return Cache(tenantId, projectId, providerId, new ResolvedProviderKey(tenantCredential, ProviderKeyScopeKind.TenantDefault), generationAtStart);
     }
 
-    /// <summary>Stores a resolution in the cache and returns it.</summary>
-    private ResolvedProviderKey Cache(Guid tenantId, Guid? projectId, string providerId, ResolvedProviderKey key)
+    /// <summary>Stores a resolution in the cache (unless an invalidation happened while it was loading) and returns it.</summary>
+    private ResolvedProviderKey Cache(Guid tenantId, Guid? projectId, string providerId, ResolvedProviderKey key, long generationAtStart)
     {
-        _cache.Set(tenantId, projectId, providerId, key);
+        if (!_cache.Set(tenantId, projectId, providerId, key, generationAtStart))
+        {
+            _logger.LogDebug("Provider key not cached: tenant {TenantId}, provider {ProviderId} was invalidated while resolving.", tenantId, providerId);
+            return key;
+        }
+
         _logger.LogDebug(
             "Provider key resolved: tenant {TenantId}, project {ProjectId}, provider {ProviderId}, key {ProviderKeyId}, scope {Scope}.",
             tenantId, projectId, providerId, key.ProviderKeyId, key.Scope);

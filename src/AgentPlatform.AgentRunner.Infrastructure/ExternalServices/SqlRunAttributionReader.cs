@@ -3,7 +3,7 @@
 // run's workflow version and definition, filtered by BOTH the run id and the explicit tenant id (and the
 // definition's tenant), so a run id of another tenant yields no attribution. The same "narrow read of
 // another component's tables" pattern as SqlAssetValueSource. Results are cached per run for 10 minutes
-// (a run's project and starter never change once the run exists); a run that is not found is not cached.
+// (a run's project and starter never change once the run exists); a run that is not found fails the call (fail closed, value-free exception) and is not cached.
 
 using System.Collections.Concurrent;
 
@@ -37,7 +37,7 @@ public sealed class SqlRunAttributionReader : IRunAttributionReader
     /// Steps:
     /// 1. Serve an unexpired cached value for (tenant, run).
     /// 2. Otherwise select the workflow's ProjectId and the run's StartedByUserId for that run and tenant.
-    /// 3. No row means an unknown or foreign run: return no attribution and do not cache it.
+    /// 3. No row means an unknown or foreign run: throw a value-free exception (fail closed) and do not cache it.
     /// 4. Cache and return, sweeping expired entries when the cache has grown large.
     /// </remarks>
     public async Task<RunAttribution> GetAsync(Guid tenantId, Guid runId, CancellationToken ct)
@@ -64,7 +64,7 @@ public sealed class SqlRunAttributionReader : IRunAttributionReader
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         if (!await reader.ReadAsync(ct).ConfigureAwait(false))
         {
-            return RunAttribution.None;
+            throw new InvalidOperationException("The run could not be attributed to a project for this tenant; the call is refused.");
         }
 
         var attribution = new RunAttribution(

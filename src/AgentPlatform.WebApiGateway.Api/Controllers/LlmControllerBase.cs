@@ -88,7 +88,7 @@ public abstract class LlmControllerBase : ControllerBase
             var details = new ProblemDetails
             {
                 Status = StatusCodes.Status409Conflict,
-                Title = "Provider keys cannot be stored on this server.",
+                Title = "Provider key storage is not available on this server.",
                 Detail = ex.Message
             };
             details.Extensions["category"] = ProviderKeyStorageNotConfiguredException.Category;

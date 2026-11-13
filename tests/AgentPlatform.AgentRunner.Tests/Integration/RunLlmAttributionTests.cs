@@ -5,7 +5,7 @@
 // per-request key handler and cost ledger; only the network to the provider is a capturing handler.
 // It proves that a run's LLM call goes out with the RUN'S PROJECT key, and that the cost ledger row carries
 // the run's project (its workflow's project), the starting user and the key reference; that a trigger run
-// (no starter) records no user; and that a run id presented with another tenant yields no attribution.
+// (no starter) records no user; and that an unknown run id, or a run id presented with another tenant, fails the call with no provider call.
 
 using System.Net;
 using System.Security.Cryptography;
@@ -186,9 +186,9 @@ public sealed class RunLlmAttributionTests : IAsyncLifetime
         Assert.Equal(new[] { DefaultKey }, _network.Keys);
     }
 
-    /// <summary>A run id presented with another tenant yields no attribution: the other tenant's default key is used, never the run's project key.</summary>
+    /// <summary>A run id presented with another tenant fails closed: no provider call is made, the exception carries no key or id.</summary>
     [Fact]
-    public async Task RunIdWithAnotherTenant_GetsNoAttribution_AndNeverTheRunsProjectKey()
+    public async Task RunIdWithAnotherTenant_FailsClosed_AndMakesNoProviderCall()
     {
         var tenantA = await SeedTenantAsync();
         var tenantB = await SeedTenantAsync();
@@ -199,13 +199,24 @@ public sealed class RunLlmAttributionTests : IAsyncLifetime
         await keys.SetAsync(new ProviderKeyScope(tenantA, projectA), "anthropic", ProjectKey, DevUserId, CancellationToken.None);
         await keys.SetAsync(new ProviderKeyScope(tenantB, null), "anthropic", DefaultKey, DevUserId, CancellationToken.None);
 
-        // The call is made as tenant B with tenant A's run id: the attribution lookup is keyed by both, so it finds nothing.
-        var response = await _provider.GetRequiredService<ILlmClient>().CompleteAsync(
-            new HarnessModels.LlmRequest(runOfA, "node1", tenantB, "hello", Array.Empty<string>(), new Dictionary<string, string>()),
-            CancellationToken.None);
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => CallAsync(runOfA, tenantB));
 
-        Assert.Equal(new[] { DefaultKey }, _network.Keys);
-        Assert.DoesNotContain(ProjectKey, _network.Keys);
-        _ = response;
+        Assert.Empty(_network.Keys);
+        Assert.DoesNotContain(runOfA.ToString(), ex.Message);
+        Assert.DoesNotContain(ProjectKey, ex.Message);
+    }
+
+    /// <summary>A run id with no RunHistory row fails closed and makes no provider call.</summary>
+    [Fact]
+    public async Task UnknownRunId_FailsClosed_AndMakesNoProviderCall()
+    {
+        var tenantId = await SeedTenantAsync();
+        await using var scope = _provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<IProviderKeyAdminService>()
+            .SetAsync(new ProviderKeyScope(tenantId, null), "anthropic", DefaultKey, DevUserId, CancellationToken.None);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CallAsync(Guid.NewGuid(), tenantId));
+
+        Assert.Empty(_network.Keys);
     }
 }

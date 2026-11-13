@@ -72,7 +72,9 @@ public sealed class DefaultModelRoutingPolicy : IModelRoutingPolicy
     ///    (project key, then tenant default unless the tenant requires project keys). A missing key makes
     ///    that candidate unavailable and falls through to the next one, exactly like an open circuit; the
     ///    call is refused with ProviderKeyMissing only when no candidate is usable and at least one was
-    ///    skipped for its key.
+    ///    skipped for its key. Exception: when the skip was caused by the tenant's "require project keys"
+    ///    setting, a later key-free candidate (the fake provider) is NOT used; the call is refused with
+    ///    ProviderKeyMissing. A later provider for which the project has its own key is still allowed.
     /// 4. Return the resolved ILlmProviderClient plus the resolved model
     ///    identifier, the chosen chain entry (for prices) and the resolved key to use.
     /// </remarks>
@@ -126,6 +128,17 @@ public sealed class DefaultModelRoutingPolicy : IModelRoutingPolicy
                     "Routing table names provider {ProviderId} but no ILlmProviderClient is registered under that id; skipping.",
                     candidate.ProviderId);
                 continue;
+            }
+
+            // Under "require project keys", a candidate skipped for a missing key must not be replaced by a
+            // key-free provider (the fake): refuse with the ProviderKeyMissing category. Another provider
+            // for which the project has its own key remains allowed (handled below by resolving its key).
+            if (!client.RequiresApiKey && firstMissingKey is { ProjectKeyRequired: true })
+            {
+                _logger.LogWarning(
+                    "Refusing key-free provider {ProviderId} for tenant {TenantId}: a chain entry was skipped for a missing project key and the tenant requires project keys.",
+                    candidate.ProviderId, request.TenantId);
+                throw firstMissingKey;
             }
 
             ResolvedProviderKey? key = null;

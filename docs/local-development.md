@@ -253,10 +253,10 @@ Without Vault, keys are stored encrypted (AES-256-GCM) under a key-encryption ke
 1. Generate a KEK once per machine. It is 32 random bytes, base64 encoded, and it must never be committed:
 
    ```powershell
-   [Convert]::ToBase64String((1..32 | ForEach-Object { Get-Random -Maximum 256 }) -as [byte[]])
+   [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
    ```
 
-   (Or, stronger: `[Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))`.)
+   Use this cryptographic generator only; do not build the key from `Get-Random`, which is not a cryptographic source.
 
 2. Give it to every host that stores or uses keys (the Web API Gateway stores keys and serves Studio chat; the Agent Runner uses them for runs). Both must hold the SAME KEK, or one host cannot decrypt what the other stored. Use user-secrets per project, or an environment variable:
 
@@ -276,9 +276,18 @@ Without Vault, keys are stored encrypted (AES-256-GCM) under a key-encryption ke
      -Body (@{ apiKey = (Read-Host -AsSecureString "Key" | ConvertFrom-SecureString -AsPlainText) } | ConvertTo-Json)
    ```
 
+   `ConvertFrom-SecureString -AsPlainText` needs PowerShell 7. On Windows PowerShell 5.1 read the key like this instead:
+
+   ```powershell
+   $secure = Read-Host -AsSecureString "Key"
+   $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+   try { $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+   # then use -Body (@{ apiKey = $plain } | ConvertTo-Json) and remove the variable: Remove-Variable plain
+   ```
+
    The key is held in memory only for that request. Do not paste a real key into a script, a test, `appsettings*.json` or a commit. Tests use obvious fakes such as `sk-test-...` and generate their own KEK in memory.
 
-Settings that apply (all optional, none committed): `LlmGateway:ProviderKeys:KeyEncryptionKey`, `LlmGateway:ProviderKeys:KeyEncryptionKeyId`, `LlmGateway:ProviderKeys:CacheSeconds` (resolved-key cache, at most 30), and for Vault `LlmGateway:Vault:Address`, `LlmGateway:Vault:SecretPathPrefix` and `LlmGateway:Vault:Token` (Vault wins over the KEK when its address is set; the token comes from user-secrets or an environment variable, never appsettings). A key change made through one host reaches the other host within the cache lifetime (30 seconds at most); the host that handled the change applies it at once.
+Settings that apply (all optional, none committed): `LlmGateway:ProviderKeys:KeyEncryptionKey`, `LlmGateway:ProviderKeys:KeyEncryptionKeyId`, `LlmGateway:ProviderKeys:CacheSeconds` (resolved-key cache, at most 30), and for Vault `LlmGateway:Vault:Address`, `LlmGateway:Vault:SecretPathPrefix` (a KV v2 data path that contains `/data/`, for example `secret/data/llm-gateway`; any other value stops the host at startup) and `LlmGateway:Vault:Token` (Vault wins over the KEK when its address is set; the token comes from user-secrets or an environment variable, never appsettings). A key change made through one host reaches the other host within the cache lifetime (30 seconds at most); the host that handled the change applies it at once.
 
 The dev tenant's model routing is seeded into the database (`llm.Routes`), so `classification` and `deep-reasoning` calls go to Anthropic and need a key for the project (or a tenant default) before an agent or Studio chat call can succeed. An Admin can point those routes at `fake-provider` (no key needed) from the Models page, or with `PUT /api/v1/llm/routes/ComplexityHint/{hint}`.
 

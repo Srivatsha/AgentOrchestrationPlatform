@@ -133,7 +133,8 @@ public sealed class SqlProviderKeyStore : IProviderKeyStore, IProviderKeySecretR
     /// <remarks>
     /// Steps:
     /// 1. Find the slot's row; none means nothing to delete.
-    /// 2. When the row says Vault, delete the Vault secret first (a Vault failure aborts, so no orphan secret is left unreferenced).
+    /// 2. When the row says Vault and Vault is not configured on this host, refuse (KeyStorageNotConfigured category) so the
+    ///    secret is never orphaned; otherwise delete the Vault secret first (a Vault failure aborts, so no orphan secret is left unreferenced).
     /// 3. Remove the row.
     /// </remarks>
     public async Task<bool> DeleteAsync(ProviderKeyScope scope, string providerId, CancellationToken ct)
@@ -145,9 +146,14 @@ public sealed class SqlProviderKeyStore : IProviderKeyStore, IProviderKeySecretR
             return false;
         }
 
-        if (row.StorageKind == VaultKind && row.VaultPath is not null && _vault is not null)
+        if (row.StorageKind == VaultKind)
         {
-            await _vault.DeleteAsync(row.VaultPath, ct).ConfigureAwait(false);
+            if (_vault is null)
+            {
+                throw ProviderKeyStorageNotConfiguredException.ForVaultDelete();
+            }
+
+            await _vault.DeleteAsync(ExpectedVaultPath(row), ct).ConfigureAwait(false);
         }
 
         db.Remove(row);
@@ -177,7 +183,8 @@ public sealed class SqlProviderKeyStore : IProviderKeyStore, IProviderKeySecretR
     /// <remarks>
     /// Steps:
     /// 1. Find the row of exactly this scope (no fallback between scopes).
-    /// 2. Vault rows: read the secret from the recorded path. Encrypted rows: rebuild the associated data from the
+    /// 2. Vault rows: rebuild the path from the row's own tenant, project and provider, refuse when the stored path differs
+    ///    (no fallback), then read the secret. Encrypted rows: rebuild the associated data from the
     ///    row's own columns and decrypt; a mismatch raises ProviderKeyDecryptionException.
     /// 3. Wrap the plaintext with the row's opaque key id.
     /// </remarks>
@@ -198,7 +205,7 @@ public sealed class SqlProviderKeyStore : IProviderKeyStore, IProviderKeySecretR
                 throw new InvalidOperationException("A provider key is stored in Vault but Vault is not configured on this host.");
             }
 
-            apiKey = await _vault.ReadAsync(row.VaultPath, ct).ConfigureAwait(false);
+            apiKey = await _vault.ReadAsync(ExpectedVaultPath(row), ct).ConfigureAwait(false);
         }
         else
         {
@@ -213,6 +220,28 @@ public sealed class SqlProviderKeyStore : IProviderKeyStore, IProviderKeySecretR
         }
 
         return apiKey is null ? null : new ProviderCredential(row.ProviderKeyId, apiKey);
+    }
+
+    /// <summary>Rebuilds the Vault path a row must have and refuses a stored path that differs.</summary>
+    /// <param name="row">A Vault row.</param>
+    /// <returns>The verified path.</returns>
+    /// <exception cref="InvalidOperationException">The stored path is not the one derived from the row's own columns (value-free message).</exception>
+    /// <remarks>
+    /// Steps:
+    /// 1. Derive the path from the row's TenantId, ProjectId (or default) and ProviderId, never from the stored path.
+    /// 2. Compare it with the stored path ordinally; a mismatch means the row was altered or copied, so fail closed.
+    /// </remarks>
+    private string ExpectedVaultPath(ProviderKeyRecordBase row)
+    {
+        var projectId = row is ProjectProviderKeyRecord projectRow ? projectRow.ProjectId : (Guid?)null;
+        var expected = _vault!.BuildPath(row.TenantId, projectId, row.ProviderId);
+        if (!string.Equals(expected, row.VaultPath, StringComparison.Ordinal))
+        {
+            _logger.LogError("A provider key row's Vault path does not match its tenant, project and provider; refusing to use it (ProviderKeyId {ProviderKeyId}).", row.ProviderKeyId);
+            throw new InvalidOperationException("The stored Vault path does not match the key's own scope; refusing to use it.");
+        }
+
+        return expected;
     }
 
     /// <summary>Loads the row of exactly one slot.</summary>

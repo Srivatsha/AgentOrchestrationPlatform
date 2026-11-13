@@ -4,6 +4,8 @@
 // or deleted in ANOTHER process is picked up within that time; a change made in THIS process clears the
 // affected entries at once through Invalidate. The cache holds plaintext only inside ProviderCredential
 // objects, which never print their value. Only successful resolutions are cached, never a "missing" answer.
+// A generation counter changes on every Invalidate; Set refuses an entry whose loader started before the
+// last invalidation, so a resolve that read the old key cannot repopulate the cache after a delete/replace.
 
 using System.Collections.Concurrent;
 
@@ -18,6 +20,8 @@ public sealed class ProviderKeyCache : IProviderKeyCache
     private readonly ConcurrentDictionary<(Guid Tenant, Guid Project, string Provider), (ResolvedProviderKey Key, DateTimeOffset ExpiresAt)> _entries = new();
     private readonly TimeProvider _time;
     private readonly TimeSpan _ttl;
+    private readonly object _gate = new();
+    private long _generation;
 
     /// <summary>Creates the cache.</summary>
     /// <param name="time">The clock (replaceable in tests).</param>
@@ -52,35 +56,53 @@ public sealed class ProviderKeyCache : IProviderKeyCache
     }
 
     /// <inheritdoc/>
+    public long Generation => Interlocked.Read(ref _generation);
+
+    /// <inheritdoc/>
     /// <remarks>
     /// Steps:
+    /// 0. Under the gate (shared with Invalidate), drop the entry when a generation was given and it is no longer current.
     /// 1. Sweep expired entries when the cache has grown past 256 entries, so it cannot grow without bound.
     /// 2. Store the key with an expiry of now plus the time to live.
     /// </remarks>
-    public void Set(Guid tenantId, Guid? projectId, string providerId, ResolvedProviderKey key)
+    public bool Set(Guid tenantId, Guid? projectId, string providerId, ResolvedProviderKey key, long? generationAtStart = null)
     {
         var now = _time.GetUtcNow();
-        if (_entries.Count > 256)
+        lock (_gate)
         {
-            foreach (var pair in _entries.Where(p => p.Value.ExpiresAt <= now).ToList())
+            if (generationAtStart is { } started && started != _generation)
             {
-                _entries.TryRemove(pair.Key, out _);
+                return false;
             }
-        }
 
-        _entries[(tenantId, projectId ?? Guid.Empty, providerId)] = (key, now + _ttl);
+            if (_entries.Count > 256)
+            {
+                foreach (var pair in _entries.Where(p => p.Value.ExpiresAt <= now).ToList())
+                {
+                    _entries.TryRemove(pair.Key, out _);
+                }
+            }
+
+            _entries[(tenantId, projectId ?? Guid.Empty, providerId)] = (key, now + _ttl);
+            return true;
+        }
     }
 
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. Remove every entry of the tenant (all projects), and of the given provider only when one is named.
+    /// 1. Under the gate, advance the generation so in-flight loaders cannot store what they read earlier.
+    /// 2. Remove every entry of the tenant (all projects), and of the given provider only when one is named.
     /// </remarks>
     public void Invalidate(Guid tenantId, string? providerId)
     {
-        foreach (var cacheKey in _entries.Keys.Where(k => k.Tenant == tenantId && (providerId is null || k.Provider == providerId)).ToList())
+        lock (_gate)
         {
-            _entries.TryRemove(cacheKey, out _);
+            Interlocked.Increment(ref _generation);
+            foreach (var cacheKey in _entries.Keys.Where(k => k.Tenant == tenantId && (providerId is null || k.Provider == providerId)).ToList())
+            {
+                _entries.TryRemove(cacheKey, out _);
+            }
         }
     }
 }
