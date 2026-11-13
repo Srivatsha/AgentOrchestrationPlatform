@@ -21,7 +21,7 @@ What you can see and do depends on your **personas**. A persona is a named set o
 
 These are the personas a new tenant starts with. Your tenant may have changed them: the **Personas** page always shows the real list.
 
-- **Admin:** everything, including assigning and revoking personas.
+- **Admin:** everything, including assigning and revoking personas, and seeing every project.
 - **Project Owner:** everything except assigning and revoking personas.
 - **Author:** view and start runs, cancel runs, build workflows in Workflow Studio, and manage queues and assets. An Author cannot promote a workflow or decide an approval.
 - **Approver:** view runs and workflows, decide approvals, and promote workflows.
@@ -41,7 +41,7 @@ A **project** groups related workflows, assets, queues and runs.
 
 - The **project picker** appears on the Dashboard, Projects, Queues and Assets pages and in the Workflow Studio toolbar. Runs and Environments have their own **Project** filter. Every one offers an explicit **All projects** choice, and nothing is selected for you.
 - Your choice is held in the page address (`?projectId=`), not in your browser, so a link, a reload or Back restores the same view and you can share the link. Moving to another page from the menu starts at **All projects** again.
-- **All projects** shows everything in your tenant.
+- **All projects** shows every project you can see. That is the projects you are a member of, or all of them if you are an Admin. If you are not a member of any project, ask an Admin or a project owner to add you.
 
 See [Projects](/help/projects) for creating and managing projects.
 
@@ -53,7 +53,7 @@ The left navigation has five groups.
 - **Build:** [Workflow Studio](/help/workflow-studio).
 - **Release:** [Environments](/help/environments).
 - **Execution:** [Runs](/help/runs), [Approvals](/help/approvals) and [Queues](/help/queues).
-- **Configure:** [Projects](/help/projects), [Assets](/help/assets) and [Personas](/help/personas).
+- **Configure:** [Projects](/help/projects), [Assets](/help/assets), [Personas](/help/personas) and, for Admins, [Users](/help/users).
 
 Each page has a small **?** beside its title. It opens the part of this guide that explains that page. **Help** in the user menu and the footer **Docs** link open this guide too.
 

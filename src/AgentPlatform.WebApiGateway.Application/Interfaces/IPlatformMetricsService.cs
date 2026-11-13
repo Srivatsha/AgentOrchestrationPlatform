@@ -40,7 +40,7 @@ public interface IPlatformMetricsService
     /// <param name="projectId">Optional project to scope the run family to; null for the whole tenant.</param>
     /// <param name="windowStart">Start of the window (the window runs from here to now).</param>
     /// <returns>Every card's data.</returns>
-    Task<DashboardSummary> GetDashboardSummaryAsync(Guid tenantId, Guid? projectId, DateTimeOffset windowStart);
+    Task<DashboardSummary> GetDashboardSummaryAsync(Guid tenantId, Guid? projectId, DateTimeOffset windowStart, IReadOnlyCollection<Guid>? accessibleProjectIds = null);
 
     /// <summary>
     /// All-time metric rollups for one project (ratified in section 19; added 2026-10-30 for the Projects

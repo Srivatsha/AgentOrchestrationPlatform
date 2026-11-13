@@ -278,10 +278,8 @@ public static class WebApiGatewayServiceCollectionExtensions
 
         // Who may administer which project's AI keys and usage, and which project a Studio workflow belongs to
         // (derived server-side so a chat call's project is never a client value).
-        services.AddScoped<IProjectAccessResolver>(sp => new SqlProjectAccessResolver(
-            connectionString,
-            sp.GetRequiredService<AgentPlatform.IdentityAccess.Application.Interfaces.IPermissionChecker>()));
         services.AddScoped<IWorkflowProjectReader>(_ => new SqlWorkflowProjectReader(connectionString));
+        services.AddScoped<IProjectScopeReader>(_ => new SqlProjectScopeReader(connectionString));
 
         // Health checks against real dependencies, not just process liveness (§3 Deliverables).
         // Registered here, not in Program.cs, so RegistryReachabilityHealthCheck can take the

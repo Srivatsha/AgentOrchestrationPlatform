@@ -41,6 +41,12 @@ public sealed class FakeProjectStore : IProjectStore
     }
 
     /// <inheritdoc />
+    public ProjectRestoreOutcome RestoreOutcomeToReturn { get; set; } = ProjectRestoreOutcome.Restored;
+
+    /// <summary>Records the restore request and returns the scripted outcome.</summary>
+    /// <param name="projectId">The project asked to restore.</param>
+    public Task<ProjectRestoreOutcome> TryRestoreAsync(Guid projectId) => Task.FromResult(RestoreOutcomeToReturn);
+
     public Task<ProjectUpdateOutcome> UpdateAsync(Guid projectId, string name, string? description)
     {
         LastUpdateRequest = (projectId, name, description);

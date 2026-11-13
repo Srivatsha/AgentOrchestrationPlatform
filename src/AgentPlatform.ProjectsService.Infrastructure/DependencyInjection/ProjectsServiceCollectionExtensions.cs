@@ -46,6 +46,20 @@ public static class ProjectsServiceCollectionExtensions
     /// 4. Register TimeProvider.System and the two Application-layer services
     ///    (ProjectService/ProjectMembershipService) that compose the above.
     /// </remarks>
+    /// <summary>
+    /// build-admin-users: registers only the single project-access policy, for hosts (the Workflow Registry API) that
+    /// enforce project membership without hosting the Projects service itself. The host must also register an adapter
+    /// for <see cref="IPermissionChecker"/> backed by the database personas. <see cref="AddProjectsService"/> calls this.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="connectionString">The platform database connection string.</param>
+    /// <returns>The same collection.</returns>
+    public static IServiceCollection AddProjectAccessPolicy(this IServiceCollection services, string connectionString)
+    {
+        services.AddScoped<IProjectAccessPolicy>(sp => new SqlProjectAccessPolicy(connectionString, sp.GetRequiredService<IPermissionChecker>()));
+        return services;
+    }
+
     public static IServiceCollection AddProjectsService(this IServiceCollection services, string connectionString)
     {
         // AddDbContext's own configuration delegate is typed as the non-generic
@@ -64,6 +78,8 @@ public static class ProjectsServiceCollectionExtensions
         services.AddScoped<IProjectReader, EfProjectReader>();
         services.AddScoped<IProjectStore, EfProjectStore>();
         services.AddScoped<IProjectMemberStore, EfProjectMemberStore>();
+
+        services.AddProjectAccessPolicy(connectionString);
 
         services.AddScoped<CallerContextAccessor>();
         services.AddScoped<ICallerContextAccessor>(sp => sp.GetRequiredService<CallerContextAccessor>());

@@ -82,6 +82,6 @@ describe('contextual help links', () => {
         used.add(slug);
       }
     }
-    for (const slug of ['dashboard', 'runs', 'approvals', 'queues', 'projects', 'assets', 'personas', 'environments']) expect(used, slug).toContain(slug);
+    for (const slug of ['dashboard', 'runs', 'approvals', 'queues', 'projects', 'assets', 'personas', 'users', 'environments']) expect(used, slug).toContain(slug);
   });
 });

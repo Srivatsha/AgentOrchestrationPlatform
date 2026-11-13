@@ -39,6 +39,13 @@ describe('visibleNavGroups', () => {
     expect(labelsFor(undefined)).toEqual(OPEN_READS);
   });
 
+  it('shows Users only with the persona-management permission (Admin)', () => {
+    expect(labelsFor([])).not.toContain('Users');
+    expect(labelsFor([PERMISSIONS.projectsManage])).not.toContain('Users');
+    expect(labelsFor([PERMISSIONS.personasManage])).toContain('Users');
+    expect(labelsFor(undefined)).not.toContain('Users');
+  });
+
   it('drops a group left with no visible link', () => {
     const groups = [{ key: 'x', label: 'X', items: [{ to: '/a', label: 'A', icon: () => null, permission: 'a.b' }] }];
     expect(visibleNavGroups(groups, ['c.d'])).toEqual([]);

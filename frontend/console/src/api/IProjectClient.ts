@@ -25,8 +25,14 @@ export interface ProjectMember {
 
 /** Contract for the Projects module. */
 export interface IProjectClient {
-  /** Lists every active project visible to the ambient tenant. */
+  /** Lists the active projects the caller may see (the server filters by membership; an Admin sees all). */
   listProjects(): Promise<ProjectSummary[]>;
+
+  /** Lists archived projects: all for an Admin, the caller's own for an owner (the server decides). */
+  listArchivedProjects(): Promise<ProjectSummary[]>;
+
+  /** Restores an archived project. Admin or owner only; a 403 surfaces as `ApiError`. */
+  restoreProject(projectId: string): Promise<void>;
 
   /** Creates a project. Server-side requires the project-management permission; a 403 surfaces as `ApiError`. */
   createProject(name: string, description: string | null): Promise<{ projectId: string }>;

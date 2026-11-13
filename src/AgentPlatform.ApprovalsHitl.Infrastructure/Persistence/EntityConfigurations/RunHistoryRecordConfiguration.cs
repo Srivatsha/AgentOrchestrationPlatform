@@ -23,6 +23,7 @@ public sealed class RunHistoryRecordConfiguration : IEntityTypeConfiguration<Run
         builder.HasKey(x => x.RunId);
         builder.Property(x => x.RunId).ValueGeneratedNever();
 
+        builder.Property(x => x.WorkflowVersionId).IsRequired();
         builder.Property(x => x.TenantId)
             .HasConversion(t => t.Value, v => new TenantId(v))
             .IsRequired();

@@ -63,6 +63,12 @@ public sealed class ApprovalsHitlDbContext : DbContext, IHasTenantContextAccesso
     /// <summary><c>execution.RunHistory</c> - read-only, tenant-filtered parent (see this file's header).</summary>
     public DbSet<RunHistoryRecord> RunHistory => Set<RunHistoryRecord>();
 
+    /// <summary>Read-only mapping of registry.WorkflowVersions (run to workflow, for project resolution).</summary>
+    public DbSet<WorkflowVersionRefRecord> WorkflowVersions => Set<WorkflowVersionRefRecord>();
+
+    /// <summary>Read-only, tenant-filtered mapping of registry.WorkflowDefinitions (workflow to project).</summary>
+    public DbSet<WorkflowDefinitionRefRecord> WorkflowDefinitions => Set<WorkflowDefinitionRefRecord>();
+
     /// <summary><c>tenancy.Users</c> - read-only reference data.</summary>
     public DbSet<UserRecord> Users => Set<UserRecord>();
 
@@ -109,6 +115,8 @@ public sealed class ApprovalsHitlDbContext : DbContext, IHasTenantContextAccesso
         modelBuilder.ApplyConfiguration(new NotificationLogRecordConfiguration());
         modelBuilder.ApplyConfiguration(new SlaEscalationRecordConfiguration());
         modelBuilder.ApplyConfiguration(new RunHistoryRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new WorkflowVersionRefRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new WorkflowDefinitionRefRecordConfiguration());
         modelBuilder.ApplyConfiguration(new UserRecordConfiguration());
         modelBuilder.ApplyConfiguration(new RoleRecordConfiguration());
         modelBuilder.ApplyConfiguration(new TenantUserRoleRecordConfiguration());

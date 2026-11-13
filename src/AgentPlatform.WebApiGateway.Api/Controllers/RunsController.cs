@@ -38,6 +38,12 @@ public sealed class RunsController : ControllerBase
     private readonly IWorkflowRunRerunner _rerunner;
     /// <summary>Resource-based check that confines a trigger caller to its own workflow on run start.</summary>
     private readonly IAuthorizationService _authorization;
+    /// <summary>Per-request project membership (build-admin-users): a run is reachable only through a project the caller is a member of, or as a tenant Admin.</summary>
+    private readonly CallerProjectAccess _projectAccess;
+    /// <summary>Cheap run-to-project lookup used to gate single-run routes before any run data is read.</summary>
+    private readonly IRunListStore _runStore;
+    /// <summary>Resolves the project of the workflow being started.</summary>
+    private readonly IWorkflowProjectReader _workflowProjects;
     /// <summary>Tells a trigger caller (whose sub is a trigger id) from a user, so only a user is recorded as a run's starter.</summary>
     private readonly ITriggerCallerVerifier? _triggerVerifier;
 
@@ -49,6 +55,9 @@ public sealed class RunsController : ControllerBase
     /// <param name="canceller">Requests cooperative cancellation (section 22).</param>
     /// <param name="rerunner">Starts a run again from an earlier one (section 22).</param>
     /// <param name="authorization">Evaluates <see cref="StartWorkflowRequirement"/> against the requested workflow.</param>
+    /// <param name="projectAccess">Per-request project membership (build-admin-users): a run is reachable only through a project the caller is a member of, or as a tenant Admin.</param>
+    /// <param name="runStore">Cheap run-to-project lookup used to gate single-run routes before any run data is read.</param>
+    /// <param name="workflowProjects">Resolves the project of the workflow being started.</param>
     /// <param name="triggerVerifier">Identifies a trigger caller so it is recorded as TriggerId, not as a user (optional so existing callers compile).</param>
     public RunsController(
         IWorkflowRunService runService,
@@ -58,8 +67,14 @@ public sealed class RunsController : ControllerBase
         IWorkflowRunCanceller canceller,
         IWorkflowRunRerunner rerunner,
         IAuthorizationService authorization,
+        CallerProjectAccess projectAccess,
+        IRunListStore runStore,
+        IWorkflowProjectReader workflowProjects,
         ITriggerCallerVerifier? triggerVerifier = null)
     {
+        _projectAccess = projectAccess;
+        _runStore = runStore;
+        _workflowProjects = workflowProjects;
         _triggerVerifier = triggerVerifier;
         _authorization = authorization;
         _runService = runService;
@@ -123,6 +138,20 @@ public sealed class RunsController : ControllerBase
             // Attribution: the starter is the validated sub claim, never a body field. A trigger caller presents
             // the trigger id as its sub: that run records TriggerId and no user.
             var (startedByUserId, triggerId) = await ResolveStarterAsync(tenantId, cancellationToken).ConfigureAwait(false);
+
+            // Project membership: a person (not a trigger, whose identity was already checked against this
+            // workflow by StartWorkflowRequirement) must be a member of the workflow's project or a tenant Admin.
+            // A hidden workflow gets the exact response a missing one gets.
+            if (startedByUserId is not null)
+            {
+                var lookup = await _workflowProjects.FindAsync(tenantId.Value, workflowId.Value, cancellationToken).ConfigureAwait(false);
+                if (lookup.Exists && !await _projectAccess.CanAccessAsync(lookup.ProjectId, cancellationToken).ConfigureAwait(false))
+                {
+                    var served = HttpContext.RequestServices.GetRequiredService<AgentPlatform.WebApiGateway.Domain.ValueObjects.EnvironmentName>();
+                    throw new WorkflowNotPromotedException(workflowId.ToString(), served.ToString());
+                }
+            }
+
             var runId = await _runService
                 .StartRunAsync(new StartRunRequest(workflowId, request.InputPayloadJson, StartedByUserId: startedByUserId, TriggerId: triggerId), tenantId)
                 .ConfigureAwait(false);
@@ -182,7 +211,9 @@ public sealed class RunsController : ControllerBase
             return Problem(statusCode: StatusCodes.Status400BadRequest, title: "'from' must be earlier than 'to'.");
         }
 
-        var filter = new RunListFilter(projectId, statusFilter, workflowId, from?.ToUniversalTime(), to?.ToUniversalTime());
+        // Project membership: filtered in the query; a project filter the caller cannot reach yields an empty page, like an unknown project.
+        var filter = new RunListFilter(projectId, statusFilter, workflowId, from?.ToUniversalTime(), to?.ToUniversalTime(),
+            await _projectAccess.GetListFilterAsync(HttpContext.RequestAborted).ConfigureAwait(false));
         var runs = await _runReader.ListAsync(tenantId, filter, clampedPageSize, offset).ConfigureAwait(false);
         var nextCursor = runs.Count == clampedPageSize ? (offset + clampedPageSize).ToString() : null;
 
@@ -220,6 +251,7 @@ public sealed class RunsController : ControllerBase
         var tenantId = ResolveTenantId();
         try
         {
+            await EnsureRunVisibleAsync(parsedRunId, tenantId, cancellationToken).ConfigureAwait(false);
             await _canceller.RequestCancelAsync(parsedRunId, tenantId, requestedBy, request?.Reason, cancellationToken).ConfigureAwait(false);
             var summary = await _runReader.GetAsync(parsedRunId, tenantId, cancellationToken).ConfigureAwait(false);
             return Accepted($"/api/v1/runs/{parsedRunId}", new CancelRunHttpResponse(
@@ -254,6 +286,7 @@ public sealed class RunsController : ControllerBase
 
         try
         {
+            await EnsureRunVisibleAsync(parsedRunId, ResolveTenantId(), cancellationToken).ConfigureAwait(false);
             var newRunId = await _rerunner.RerunAsync(parsedRunId, ResolveTenantId(), cancellationToken, ResolveCallerUserId()).ConfigureAwait(false);
             return Accepted($"/api/v1/runs/{newRunId}", new StartRunHttpResponse(newRunId.ToString()));
         }
@@ -304,6 +337,7 @@ public sealed class RunsController : ControllerBase
 
         try
         {
+            await EnsureRunVisibleAsync(parsedRunId, tenantId, HttpContext.RequestAborted).ConfigureAwait(false);
             var summary = await _runService.GetRunAsync(parsedRunId, tenantId).ConfigureAwait(false);
             return Ok(ToHttpResponse(summary));
         }
@@ -334,6 +368,7 @@ public sealed class RunsController : ControllerBase
 
         try
         {
+            await EnsureRunVisibleAsync(parsedRunId, tenantId, cancellationToken).ConfigureAwait(false);
             var timeline = await _timelineService.GetTimelineAsync(parsedRunId, tenantId, cancellationToken).ConfigureAwait(false);
             var now = DateTime.UtcNow;
             return Ok(new RunTimelineHttpResponse(
@@ -406,6 +441,7 @@ public sealed class RunsController : ControllerBase
 
         try
         {
+            await EnsureRunVisibleAsync(parsedRunId, tenantId, cancellationToken).ConfigureAwait(false);
             var details = await stepDetails.GetStepDetailsAsync(parsedRunId, tenantId, nodeId, visit, cancellationToken).ConfigureAwait(false);
             if (details is null)
             {
@@ -447,6 +483,24 @@ public sealed class RunsController : ControllerBase
     }
 
     /// <summary>The one 404 every unknown-step case returns, with fixed text, so another tenant's run, a missing run and a missing step cannot be told apart.</summary>
+    /// <summary>
+    /// Project membership gate for every single-run route. Steps: (1) read the run's project with one cheap tenant-filtered
+    /// query; (2) a missing run falls through so the normal path reports it; (3) a run in a project the caller is not a member
+    /// of (and is not a tenant Admin for) throws the same RunNotFoundException a missing run produces, so the response is identical.
+    /// A run of a workflow with no project stays reachable (unchanged behaviour).
+    /// </summary>
+    /// <param name="runId">The run being addressed.</param>
+    /// <param name="tenantId">The tenant from the validated token.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    private async Task EnsureRunVisibleAsync(RunId runId, TenantId tenantId, CancellationToken cancellationToken)
+    {
+        var details = await _runStore.GetDetailsAsync(runId, tenantId, cancellationToken).ConfigureAwait(false);
+        if (details is not null && !await _projectAccess.CanAccessAsync(details.ProjectId, cancellationToken).ConfigureAwait(false))
+        {
+            throw new RunNotFoundException(runId.ToString());
+        }
+    }
+
     private ObjectResult StepNotFound() =>
         Problem(statusCode: StatusCodes.Status404NotFound, title: "The step was not found.");
 

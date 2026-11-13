@@ -42,18 +42,24 @@ public sealed class WorkflowStudioCollaborationController : ControllerBase
     private readonly IWorkflowAuditReader _audit;
     private readonly ITenantUserDirectory _directory;
     private readonly ITenantContextAccessor _tenantContext;
+    private readonly CallerProjectAccess _projectAccess;
+    private readonly IWorkflowProjectReader _workflowProjects;
+    private readonly IProjectScopeReader _projectScopes;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="comments">Comment store.</param>
     /// <param name="audit">Audit reader.</param>
     /// <param name="directory">Member directory.</param>
     /// <param name="tenantContext">The ambient, claims-populated tenant accessor.</param>
-    public WorkflowStudioCollaborationController(IWorkflowCommentStore comments, IWorkflowAuditReader audit, ITenantUserDirectory directory, ITenantContextAccessor tenantContext)
+    public WorkflowStudioCollaborationController(IWorkflowCommentStore comments, IWorkflowAuditReader audit, ITenantUserDirectory directory, ITenantContextAccessor tenantContext, CallerProjectAccess projectAccess, IWorkflowProjectReader workflowProjects, IProjectScopeReader projectScopes)
     {
         _comments = comments;
         _audit = audit;
         _directory = directory;
         _tenantContext = tenantContext;
+        _projectAccess = projectAccess;
+        _workflowProjects = workflowProjects;
+        _projectScopes = projectScopes;
     }
 
     /// <summary>Lists a workflow's comments.</summary>
@@ -62,7 +68,11 @@ public sealed class WorkflowStudioCollaborationController : ControllerBase
     [HttpGet("workflows/{workflowId:guid}/comments")]
     [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public Task<IActionResult> ListComments(Guid workflowId, CancellationToken ct) =>
-        Run(async () => Ok(await _comments.ListAsync(workflowId, Tenant(), ct).ConfigureAwait(false)));
+        Run(async () =>
+        {
+            await EnsureWorkflowVisibleAsync(workflowId, ct).ConfigureAwait(false);
+            return Ok(await _comments.ListAsync(workflowId, Tenant(), ct).ConfigureAwait(false));
+        });
 
     /// <summary>Adds a comment or reply.</summary>
     /// <param name="workflowId">The workflow.</param>
@@ -71,7 +81,11 @@ public sealed class WorkflowStudioCollaborationController : ControllerBase
     [HttpPost("workflows/{workflowId:guid}/comments")]
     [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public Task<IActionResult> AddComment(Guid workflowId, [FromBody] AddWorkflowCommentHttpRequest request, CancellationToken ct) =>
-        Run(async () => Ok(await _comments.AddAsync(workflowId, Tenant(), User_(), request.NodeId, request.ParentCommentId, request.Body ?? "", ct).ConfigureAwait(false)));
+        Run(async () =>
+        {
+            await EnsureWorkflowVisibleAsync(workflowId, ct).ConfigureAwait(false);
+            return Ok(await _comments.AddAsync(workflowId, Tenant(), User_(), request.NodeId, request.ParentCommentId, request.Body ?? "", ct).ConfigureAwait(false));
+        });
 
     /// <summary>Edits a comment (author only).</summary>
     /// <param name="commentId">The comment.</param>
@@ -80,7 +94,11 @@ public sealed class WorkflowStudioCollaborationController : ControllerBase
     [HttpPut("comments/{commentId:guid}")]
     [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public Task<IActionResult> EditComment(Guid commentId, [FromBody] EditWorkflowCommentHttpRequest request, CancellationToken ct) =>
-        Run(async () => Ok(await _comments.EditAsync(commentId, Tenant(), User_(), request.Body ?? "", ct).ConfigureAwait(false)));
+        Run(async () =>
+        {
+            await EnsureCommentVisibleAsync(commentId, ct).ConfigureAwait(false);
+            return Ok(await _comments.EditAsync(commentId, Tenant(), User_(), request.Body ?? "", ct).ConfigureAwait(false));
+        });
 
     /// <summary>Deletes a comment (author only).</summary>
     /// <param name="commentId">The comment.</param>
@@ -90,6 +108,7 @@ public sealed class WorkflowStudioCollaborationController : ControllerBase
     public Task<IActionResult> DeleteComment(Guid commentId, CancellationToken ct) =>
         Run(async () =>
         {
+            await EnsureCommentVisibleAsync(commentId, ct).ConfigureAwait(false);
             await _comments.DeleteAsync(commentId, Tenant(), User_(), ct).ConfigureAwait(false);
             return NoContent();
         });
@@ -101,7 +120,11 @@ public sealed class WorkflowStudioCollaborationController : ControllerBase
     [HttpPut("comments/{commentId:guid}/resolution")]
     [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public Task<IActionResult> Resolve(Guid commentId, [FromBody] ResolveWorkflowCommentHttpRequest request, CancellationToken ct) =>
-        Run(async () => Ok(await _comments.SetResolvedAsync(commentId, Tenant(), User_(), request.Resolved, ct).ConfigureAwait(false)));
+        Run(async () =>
+        {
+            await EnsureCommentVisibleAsync(commentId, ct).ConfigureAwait(false);
+            return Ok(await _comments.SetResolvedAsync(commentId, Tenant(), User_(), request.Resolved, ct).ConfigureAwait(false));
+        });
 
     /// <summary>The "who changed what" feed.</summary>
     /// <param name="workflowId">The workflow.</param>
@@ -109,7 +132,11 @@ public sealed class WorkflowStudioCollaborationController : ControllerBase
     [HttpGet("workflows/{workflowId:guid}/audit")]
     [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public Task<IActionResult> Audit(Guid workflowId, CancellationToken ct) =>
-        Run(async () => Ok(await _audit.ListAsync(workflowId, Tenant(), ct).ConfigureAwait(false)));
+        Run(async () =>
+        {
+            await EnsureWorkflowVisibleAsync(workflowId, ct).ConfigureAwait(false);
+            return Ok(await _audit.ListAsync(workflowId, Tenant(), ct).ConfigureAwait(false));
+        });
 
     /// <summary>Members of the caller's tenant (id + display name only).</summary>
     /// <param name="ct">Propagates cancellation.</param>
@@ -140,6 +167,30 @@ public sealed class WorkflowStudioCollaborationController : ControllerBase
     }
 
     /// <summary>The caller's tenant, from the validated request context rather than anything the client sent.</summary>
+    /// <summary>Project membership gate: a workflow in a project the caller cannot reach throws the same StudioWorkflowNotFoundException a missing workflow does.</summary>
+    /// <param name="workflowId">The workflow being addressed.</param>
+    /// <param name="ct">Cancellation.</param>
+    private async Task EnsureWorkflowVisibleAsync(Guid workflowId, CancellationToken ct)
+    {
+        var lookup = await _workflowProjects.FindAsync(Tenant(), workflowId, ct).ConfigureAwait(false);
+        if (lookup.Exists && !await _projectAccess.CanAccessAsync(lookup.ProjectId, ct).ConfigureAwait(false))
+        {
+            throw new StudioWorkflowNotFoundException(workflowId);
+        }
+    }
+
+    /// <summary>Project membership gate for comment-addressed routes: a comment on a workflow in a hidden project throws the same WorkflowCommentNotFoundException a missing comment does.</summary>
+    /// <param name="commentId">The comment being addressed.</param>
+    /// <param name="ct">Cancellation.</param>
+    private async Task EnsureCommentVisibleAsync(Guid commentId, CancellationToken ct)
+    {
+        var lookup = await _projectScopes.OfWorkflowCommentAsync(Tenant(), commentId, ct).ConfigureAwait(false);
+        if (lookup.Exists && !await _projectAccess.CanAccessAsync(lookup.ProjectId, ct).ConfigureAwait(false))
+        {
+            throw new WorkflowCommentNotFoundException(commentId);
+        }
+    }
+
     private Guid Tenant() => _tenantContext.Current.Value;
 
     /// <summary>The calling user from the validated "sub" claim.</summary>

@@ -41,10 +41,13 @@ public sealed class ApprovalInbox : IApprovalInbox
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<ApprovalTaskView>> ListAsync(TenantId tenantId, ApprovalListState state, int limit, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<ApprovalTaskView>> ListAsync(TenantId tenantId, ApprovalListState state, int limit, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null)
     {
+        // The Approvals service now applies the project-membership filter inside its own query (before the page is
+        // cut), so the ids returned here are already the caller's page of visible tasks. The enrichment's project
+        // filter below is defense in depth and drops nothing in normal operation, so a page is no longer cut short.
         var ids = await _approvals.ListVisibleTaskIdsAsync(state, limit, cancellationToken).ConfigureAwait(false);
-        return ids.Count == 0 ? Array.Empty<ApprovalTaskView>() : await _reader.GetAsync(tenantId, ids, cancellationToken).ConfigureAwait(false);
+        return ids.Count == 0 ? Array.Empty<ApprovalTaskView>() : await _reader.GetAsync(tenantId, ids, cancellationToken, accessibleProjectIds).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -55,7 +58,7 @@ public sealed class ApprovalInbox : IApprovalInbox
     /// 2. Enrich it, then mask secret asset values (build-asset-secrets) in, and add, the run's input and the preceding node's output: redacted first, then
     ///    shortened for display, so shortening can never cut a secret in half and let part of it escape.
     /// </remarks>
-    public async Task<ApprovalTaskDetailView> GetAsync(TenantId tenantId, Guid taskId, CancellationToken cancellationToken = default)
+    public async Task<ApprovalTaskDetailView> GetAsync(TenantId tenantId, Guid taskId, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null)
     {
         var pending = await _approvals.ListVisibleTaskIdsAsync(ApprovalListState.Pending, DetailVisibilityWindow, cancellationToken).ConfigureAwait(false);
         var visible = pending.Contains(taskId)
@@ -65,7 +68,7 @@ public sealed class ApprovalInbox : IApprovalInbox
             throw new ApprovalTaskNotFoundException(taskId.ToString());
         }
 
-        var view = (await _reader.GetAsync(tenantId, new[] { taskId }, cancellationToken).ConfigureAwait(false)).FirstOrDefault()
+        var view = (await _reader.GetAsync(tenantId, new[] { taskId }, cancellationToken, accessibleProjectIds).ConfigureAwait(false)).FirstOrDefault()
             ?? throw new ApprovalTaskNotFoundException(taskId.ToString());
 
         var input = await _reader.GetRunInputAsync(view.RunId, tenantId, cancellationToken).ConfigureAwait(false);

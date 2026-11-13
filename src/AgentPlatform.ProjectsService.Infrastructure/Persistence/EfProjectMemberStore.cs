@@ -128,6 +128,20 @@ public sealed class EfProjectMemberStore : IProjectMemberStore
         return records.Select(ToDomain).ToList();
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Look the id up in tenancy.Roles restricted to the four allowed member persona names (fixed list, passed as parameters).
+    /// 2. Assignable only when a row comes back.
+    /// </remarks>
+    public async Task<bool> IsAssignableMemberPersonaAsync(Guid personaRoleId)
+    {
+        var names = ProjectMemberPersonaNotAllowedException.AllowedPersonaNames;
+        return await _db.Database.SqlQuery<Guid>($@"SELECT RoleId AS Value FROM tenancy.Roles WHERE RoleId = {personaRoleId} AND Name IN ({names[0]}, {names[1]}, {names[2]}, {names[3]})")
+            .AnyAsync()
+            .ConfigureAwait(false);
+    }
+
     /// <summary>Maps one EF-mapped <see cref="ProjectMemberRecord"/> to its <see cref="ProjectMember"/> DTO.</summary>
     /// <param name="record">The record read back from the database.</param>
     private static ProjectMember ToDomain(ProjectMemberRecord record) =>

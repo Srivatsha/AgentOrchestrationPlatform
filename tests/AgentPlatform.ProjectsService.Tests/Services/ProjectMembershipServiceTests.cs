@@ -22,6 +22,7 @@ public sealed class ProjectMembershipServiceTests
 {
     private readonly FakeProjectMemberStore _store = new();
     private readonly FakePermissionChecker _permissionChecker = new();
+    private readonly FakeProjectAccessPolicy _access = new();
     private readonly Guid _tenantId = Guid.NewGuid();
     private readonly Guid _callerId = Guid.NewGuid();
     private readonly Guid _projectId = Guid.NewGuid();
@@ -32,6 +33,7 @@ public sealed class ProjectMembershipServiceTests
     private ProjectMembershipService CreateSut() => new(
         _store,
         _permissionChecker,
+        _access,
         new FixedTenantContextAccessor(_tenantId),
         new FixedCallerContextAccessor(_callerId),
         TimeProvider.System,
@@ -158,6 +160,21 @@ public sealed class ProjectMembershipServiceTests
 
         Assert.Single(members);
         Assert.Empty(_permissionChecker.Checks);
+    }
+
+    /// <summary>A persona outside the member allow-list (for example Admin) is refused with ProjectMemberPersonaNotAllowedException and nothing is stored.</summary>
+    [Fact]
+    public async Task AddMemberAsync_PersonaNotInAllowList_ThrowsProjectMemberPersonaNotAllowedException_AndNeverMutatesTheStore()
+    {
+        _permissionChecker.GrantAll = true;
+        _store.PersonaAssignable = false;
+        var sut = CreateSut();
+
+        var ex = await Assert.ThrowsAsync<ProjectMemberPersonaNotAllowedException>(
+            () => sut.AddMemberAsync(_projectId, _targetUserId, _personaRoleId));
+
+        Assert.Equal(_personaRoleId, ex.PersonaRoleId);
+        Assert.Empty(_store.Upserted);
     }
 
     /// <summary>ListMembersAsync throws ProjectNotFoundException when the target project is not visible to the ambient tenant (nonexistent or belonging to a different tenant).</summary>

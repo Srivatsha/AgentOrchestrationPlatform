@@ -28,9 +28,9 @@ public static class TriggerAdminEndpoints
     /// <returns>The same <paramref name="app"/>, for chaining.</returns>
     public static IEndpointRouteBuilder MapTriggerAdminEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/v1/workflows/{workflowId:guid}/triggers", ListAsync).RequirePermission(RegistryPermissions.View);
-        app.MapPost("/api/v1/workflows/{workflowId:guid}/triggers", CreateAsync).RequirePermission(RegistryPermissions.Author);
-        app.MapPut("/api/v1/workflows/{workflowId:guid}/triggers/{triggerId:guid}/enabled", SetEnabledAsync).RequirePermission(RegistryPermissions.Author);
+        app.MapGet("/api/v1/workflows/{workflowId:guid}/triggers", ListAsync).RequirePermission(RegistryPermissions.View).RequireProjectAccess();
+        app.MapPost("/api/v1/workflows/{workflowId:guid}/triggers", CreateAsync).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
+        app.MapPut("/api/v1/workflows/{workflowId:guid}/triggers/{triggerId:guid}/enabled", SetEnabledAsync).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
         return app;
     }
 

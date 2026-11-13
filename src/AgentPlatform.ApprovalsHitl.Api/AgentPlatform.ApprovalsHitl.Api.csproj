@@ -17,6 +17,9 @@
     <ProjectReference Include="..\AgentPlatform.ApprovalsHitl.Application\AgentPlatform.ApprovalsHitl.Application.csproj" />
     <ProjectReference Include="..\AgentPlatform.ApprovalsHitl.Infrastructure\AgentPlatform.ApprovalsHitl.Infrastructure.csproj" />
     <ProjectReference Include="..\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
+    <!-- Project membership (build-admin-users): the shared IProjectAccessPolicy and the database-persona permission checker it needs. -->
+    <ProjectReference Include="..\AgentPlatform.IdentityAccess.Infrastructure\AgentPlatform.IdentityAccess.Infrastructure.csproj" />
+    <ProjectReference Include="..\AgentPlatform.ProjectsService.Infrastructure\AgentPlatform.ProjectsService.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

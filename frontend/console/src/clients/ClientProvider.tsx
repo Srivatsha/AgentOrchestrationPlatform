@@ -37,6 +37,8 @@ import type { IProjectClient } from '../api/IProjectClient';
 import type { IQueueClient } from '../api/IQueueClient';
 import type { IAssetClient } from '../api/IAssetClient';
 import type { IPersonaClient } from '../api/IPersonaClient';
+import { HttpAdminUsersClient } from '../api/HttpAdminUsersClient';
+import type { IAdminUsersClient } from '../api/IAdminUsersClient';
 
 /** Every client interface a data-fetching hook in this app depends on. */
 export interface Clients {
@@ -47,6 +49,8 @@ export interface Clients {
   queueClient: IQueueClient;
   assetClient: IAssetClient;
   personaClient: IPersonaClient;
+  /** Admin user list, persona holders and the name-only directory (build-admin-users). */
+  adminUsersClient: IAdminUsersClient;
   /** Read-only agent catalog, for Studio's agent.invoke inspector and pin check. */
   agentCatalogClient: IAgentCatalogClient;
   /** Write operations on runs (start, cancel, run again). Only the views that act on runs read this one (ISP). */
@@ -87,6 +91,7 @@ function defaultClients(): Clients {
     queueClient: new HttpQueueClient(),
     assetClient: new HttpAssetClient(),
     personaClient: new HttpPersonaClient(),
+    adminUsersClient: new HttpAdminUsersClient(),
     agentCatalogClient: new HttpAgentCatalogClient(),
     runControlClient: runsClient,
     runTimelineClient: runsClient,

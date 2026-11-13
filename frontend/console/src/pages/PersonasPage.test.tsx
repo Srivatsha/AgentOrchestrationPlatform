@@ -11,6 +11,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { PersonasPage } from './PersonasPage';
 import { ClientProvider } from '../clients/ClientProvider';
 import type { IPersonaClient } from '../api/IPersonaClient';
+import { FakeAdminUsersClient } from '../test/fakeClients';
 import { ALL_CODES, AuthContextTestHarness, codesFor } from '../auth/testHarness';
 
 /** Renders the page over a fake client with one persona. */
@@ -24,7 +25,7 @@ function renderPage(codes: readonly string[] = ALL_CODES) {
   render(
     <MemoryRouter>
       <AuthContextTestHarness session={null} permissions={codes}>
-        <ClientProvider clients={{ personaClient }}>
+        <ClientProvider clients={{ personaClient, adminUsersClient: new FakeAdminUsersClient() }}>
           <PersonasPage />
         </ClientProvider>
       </AuthContextTestHarness>

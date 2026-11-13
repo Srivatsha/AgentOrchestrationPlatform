@@ -4,6 +4,8 @@
 // themselves. See ProjectsController.cs's header for why this returns Application DTOs directly.
 
 using AgentPlatform.QueuesService.Application.Interfaces;
+using AgentPlatform.WebApiGateway.Api.Auth;
+using AgentPlatform.WebApiGateway.Application.Interfaces;
 using AgentPlatform.QueuesService.Domain.Enums;
 using AgentPlatform.QueuesService.Domain.Exceptions;
 using Microsoft.AspNetCore.Authorization;
@@ -19,19 +21,46 @@ public sealed class QueuesController : ControllerBase
 {
     private readonly IWorkQueueManagementService _management;
     private readonly IQueueWriter _writer;
+    private readonly CallerProjectAccess _projectAccess;
+    private readonly IProjectScopeReader _projectScopes;
 
     /// <summary>Creates the controller.</summary>
-    public QueuesController(IWorkQueueManagementService management, IQueueWriter writer)
+    /// <param name="projectAccess">Per-request project membership: queues of projects the caller is not a member of are hidden.</param>
+    /// <param name="projectScopes">Resolves a queue's project before it is touched.</param>
+    public QueuesController(IWorkQueueManagementService management, IQueueWriter writer, CallerProjectAccess projectAccess, IProjectScopeReader projectScopes)
     {
         _management = management;
         _writer = writer;
+        _projectAccess = projectAccess;
+        _projectScopes = projectScopes;
     }
 
     /// <summary>Lists queues in the ambient tenant, each with live per-status item counts,
     /// optionally narrowed to one project via <c>?projectId=</c> (added 2026-10-30, flat project
     /// scoping).</summary>
     [HttpGet]
-    public async Task<IActionResult> List([FromQuery] Guid? projectId) => Ok(await _management.ListQueuesAsync(projectId).ConfigureAwait(false));
+    public async Task<IActionResult> List([FromQuery] Guid? projectId)
+    {
+        // Project membership: the list is narrowed to the caller's projects (plus queues with no project) before it leaves
+        // the controller; a project filter the caller cannot reach therefore yields an empty list, like an unknown project.
+        var queues = await _management.ListQueuesAsync(projectId).ConfigureAwait(false);
+        var scope = await _projectAccess.GetScopeAsync(HttpContext.RequestAborted).ConfigureAwait(false);
+        return Ok(queues.Where(q => scope.AllowsOrUnassigned(q.ProjectId)).ToList());
+    }
+
+    /// <summary>Project membership gate for queue-addressed routes: a queue in a project the caller cannot reach is the same QueueNotFoundException a missing queue produces.</summary>
+    /// <param name="queueId">The queue being addressed.</param>
+    private async Task EnsureQueueVisibleAsync(Guid queueId)
+    {
+        var queueProject = await _projectScopes.OfQueueAsync(TenantId(), queueId, HttpContext.RequestAborted).ConfigureAwait(false);
+        if (queueProject.Exists && !await _projectAccess.CanAccessAsync(queueProject.ProjectId, HttpContext.RequestAborted).ConfigureAwait(false))
+        {
+            throw new QueueNotFoundException(queueId);
+        }
+    }
+
+    /// <summary>The caller tenant from the validated tenant context.</summary>
+    private Guid TenantId() => HttpContext.RequestServices.GetRequiredService<AgentPlatform.MultiTenancy.Application.Interfaces.ITenantContextAccessor>().Current.Value;
 
     /// <summary>Creates a queue. Requires <c>queues.manage</c>. Returns 404 for a project id that is
     /// missing or belongs to another tenant (indistinguishable), and 409 for a duplicate queue name.</summary>
@@ -40,6 +69,8 @@ public sealed class QueuesController : ControllerBase
     {
         try
         {
+            // Project membership for a queue created in a project is enforced in the Queues service through its project validator
+            // (after the persona check, so a caller without the permission still gets 403).
             var queueId = await _management.CreateQueueAsync(request.Name, request.MaxRetries, request.ProjectId).ConfigureAwait(false);
             return Created($"/api/v1/queues/{queueId}", new { queueId });
         }
@@ -83,6 +114,7 @@ public sealed class QueuesController : ControllerBase
 
         try
         {
+            await EnsureQueueVisibleAsync(queueId).ConfigureAwait(false);
             return Ok(await _management.ListItemsPageAsync(queueId, page, Math.Clamp(pageSize, 1, 200), statusFilter).ConfigureAwait(false));
         }
         catch (QueueNotFoundException ex)
@@ -99,6 +131,12 @@ public sealed class QueuesController : ControllerBase
     {
         try
         {
+            var queueProject = await _projectScopes.OfQueueAsync(TenantId(), queueId, HttpContext.RequestAborted).ConfigureAwait(false);
+            if (queueProject.Exists && !await _projectAccess.CanAccessAsync(queueProject.ProjectId, HttpContext.RequestAborted).ConfigureAwait(false))
+            {
+                throw new QueueItemNotFoundException(itemId);
+            }
+
             await _management.RequeueItemAsync(itemId, queueId).ConfigureAwait(false);
             return NoContent();
         }
@@ -122,6 +160,7 @@ public sealed class QueuesController : ControllerBase
     {
         try
         {
+            await EnsureQueueVisibleAsync(queueId).ConfigureAwait(false);
             var itemId = await _writer.AddItemAsync(queueId, request.SpecificContentJson, request.Reference, request.Priority, request.DueDate).ConfigureAwait(false);
             return Created($"/api/v1/queues/{queueId}/items/{itemId}", new { itemId });
         }

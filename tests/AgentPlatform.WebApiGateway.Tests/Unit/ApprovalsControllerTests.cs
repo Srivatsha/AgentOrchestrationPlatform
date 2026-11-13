@@ -28,10 +28,14 @@ public sealed class ApprovalsControllerTests
     /// <param name="inbox">The fake <see cref="IApprovalInbox"/> to inject - defaults to a fresh empty fake.</param>
     private static ApprovalsController BuildController(FakeApprovalTaskService service, Guid userId, FakeApprovalInbox? inbox = null)
     {
-        var controller = new ApprovalsController(service, new ResolveApprovalHttpRequestValidator(), inbox ?? new FakeApprovalInbox());
+        var tenant = new FakeTenantContextAccessor();
+        var http = new DeferredHttpContextAccessor();
+        var controller = new ApprovalsController(service, new ResolveApprovalHttpRequestValidator(), inbox ?? new FakeApprovalInbox(),
+            ProjectAccessTestHelpers.AllowAll(tenant, http), new FakeProjectScopeReader());
         controller.ControllerContext = ControllerTestHelpers.BuildContext(
-            new FakeTenantContextAccessor(),
+            tenant,
             new Claim(JwtRegisteredClaimNames.Sub, userId.ToString()));
+        http.HttpContext = controller.ControllerContext.HttpContext;
         return controller;
     }
 

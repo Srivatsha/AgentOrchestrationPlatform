@@ -31,10 +31,13 @@ public sealed class RunOperationsControllerTests
         };
         var tenant = new FakeTenantContextAccessor();
         var user = Guid.NewGuid();
-        var controller = new RunsController(new FakeWorkflowRunService(), new StartRunHttpRequestValidator(), reader, new FakeRunTimelineService(), ops, ops, new FakeAuthorizationService())
+        var http = new DeferredHttpContextAccessor();
+        var controller = new RunsController(new FakeWorkflowRunService(), new StartRunHttpRequestValidator(), reader, new FakeRunTimelineService(), ops, ops, new FakeAuthorizationService(),
+            ProjectAccessTestHelpers.AllowAll(tenant, http), new FakeRunListStore(), new FakeWorkflowProjectReader())
         {
             ControllerContext = ControllerTestHelpers.BuildContext(tenant, new Claim(JwtRegisteredClaimNames.Sub, user.ToString())),
         };
+        http.HttpContext = controller.ControllerContext.HttpContext;
         return (controller, ops, reader, tenant, user);
     }
 

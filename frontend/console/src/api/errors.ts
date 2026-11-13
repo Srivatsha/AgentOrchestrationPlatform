@@ -23,15 +23,19 @@ export type ApiErrorKind =
 export class ApiError extends Error {
   public readonly status: number | null;
   public readonly kind: ApiErrorKind;
+  /** Machine-readable ProblemDetails `code` extension when the server sent one (e.g. `LastAdmin`), else null. */
+  public readonly code: string | null;
 
   /**
    * Builds a typed API error from an HTTP response (or a network-level failure).
    * @param message Human-readable message, safe to show directly in an error state.
    * @param status The HTTP status code, or `null` if the request never reached the server.
    * @param kind The coarse classification used for UI branching.
+   * @param code The server's machine-readable error code, when present.
    */
-  constructor(message: string, status: number | null, kind: ApiErrorKind) {
+  constructor(message: string, status: number | null, kind: ApiErrorKind, code: string | null = null) {
     super(message);
+    this.code = code;
     this.name = 'ApiError';
     this.status = status;
     this.kind = kind;
@@ -44,21 +48,23 @@ export class ApiError extends Error {
    * @returns A constructed `ApiError` describing it.
    * @remarks
    * Steps:
-   * 1. Attempt to parse a ProblemDetails JSON body for a human-readable `title`.
+   * 1. Attempt to parse a ProblemDetails JSON body for a human-readable `title` and the optional `code` extension.
    * 2. Map the status code to an `ApiErrorKind` the UI already knows how to render.
    * 3. Fall back to the response's status text if no ProblemDetails body is present.
    */
   static async fromResponse(response: Response): Promise<ApiError> {
     let title: string | null = null;
+    let code: string | null = null;
     try {
-      const body = (await response.clone().json()) as { title?: string };
+      const body = (await response.clone().json()) as { title?: string; code?: string };
       title = body?.title ?? null;
+      code = typeof body?.code === 'string' ? body.code : null;
     } catch {
       // Not a JSON/ProblemDetails body -- fall through to the generic message below.
     }
 
     const kind = ApiError.kindForStatus(response.status);
-    return new ApiError(title ?? response.statusText ?? `Request failed (${response.status})`, response.status, kind);
+    return new ApiError(title ?? response.statusText ?? `Request failed (${response.status})`, response.status, kind, code);
   }
 
   /** Maps a raw HTTP status to the coarse `ApiErrorKind` the UI branches on. */

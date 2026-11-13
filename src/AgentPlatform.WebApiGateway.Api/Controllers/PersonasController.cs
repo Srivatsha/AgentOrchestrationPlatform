@@ -72,7 +72,15 @@ public sealed class PersonasController : ControllerBase
         }
         catch (LastAdminAssignmentException ex)
         {
-            return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
+            // build-admin-users: a distinct, machine-readable error the Console can show instead of a generic failure.
+            var problem = new ProblemDetails
+            {
+                Status = StatusCodes.Status409Conflict,
+                Title = "The last Admin cannot be removed.",
+                Detail = ex.Message,
+            };
+            problem.Extensions["code"] = "LastAdmin";
+            return new ObjectResult(problem) { StatusCode = StatusCodes.Status409Conflict };
         }
     }
 }

@@ -42,7 +42,7 @@ public sealed class EfReleaseOverviewReader : IReleaseOverviewReader
     /// 5. Resolve author and promoter display names in one query.
     /// 6. Assemble one row per workflow with an entry per environment and the derived draft-ahead flag.
     /// </remarks>
-    public async Task<ReleaseOverviewPage> GetPageAsync(Guid? projectId, int? pageSize, string? cursor)
+    public async Task<ReleaseOverviewPage> GetPageAsync(Guid? projectId, int? pageSize, string? cursor, IReadOnlyCollection<Guid>? accessibleProjectIds = null)
     {
         var size = Math.Clamp(pageSize ?? IReleaseOverviewReader.DefaultPageSize, 1, IReleaseOverviewReader.MaxPageSize);
         var offset = DecodeCursor(cursor);
@@ -55,6 +55,15 @@ public sealed class EfReleaseOverviewReader : IReleaseOverviewReader
             .ToList();
 
         var query = _db.ActiveWorkflowDefinitions.AsNoTracking();
+
+        // Project membership (build-admin-users): null means unrestricted (tenant Admin); otherwise only the caller's projects
+        // (and workflows with no project), filtered in the query so paging stays correct.
+        if (accessibleProjectIds is not null)
+        {
+            var accessible = accessibleProjectIds.ToList();
+            query = query.Where(d => d.ProjectId == null || accessible.Contains(d.ProjectId.Value));
+        }
+
         if (projectId.HasValue)
         {
             query = query.Where(d => d.ProjectId == projectId.Value);

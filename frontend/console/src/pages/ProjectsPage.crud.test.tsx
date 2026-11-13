@@ -67,7 +67,7 @@ describe('ProjectsPage list', () => {
 
   it('shows the empty state when there are no active projects', async () => {
     renderPage(new FakeProjectClient([project({ statusCode: 'Archived' })]));
-    expect(await screen.findByText('No projects yet')).toBeInTheDocument();
+    expect(await screen.findByText('No projects to show')).toBeInTheDocument();
   });
 
   it('shows a failed load as an alert', async () => {

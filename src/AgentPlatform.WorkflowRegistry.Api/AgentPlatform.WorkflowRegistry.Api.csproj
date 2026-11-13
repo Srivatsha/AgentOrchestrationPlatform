@@ -19,6 +19,8 @@
     <ProjectReference Include="..\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
     <!-- Permission checks (build-permission-enforcement): the Registry asks the platform's single IPermissionChecker. -->
     <ProjectReference Include="..\AgentPlatform.IdentityAccess.Infrastructure\AgentPlatform.IdentityAccess.Infrastructure.csproj" />
+    <!-- Project membership (build-admin-users): the Registry enforces the single shared IProjectAccessPolicy. -->
+    <ProjectReference Include="..\AgentPlatform.ProjectsService.Infrastructure\AgentPlatform.ProjectsService.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -80,12 +80,21 @@ public sealed class StudioChatAttributionTests : IAsyncLifetime
         return Task.CompletedTask;
     }
 
-    private static WorkflowStudioChatController BuildController(IServiceProvider scoped, Guid userId) =>
+    private static WorkflowStudioChatController BuildController(IServiceProvider scoped, Guid userId)
+    {
+        var http = new DeferredHttpContextAccessor();
+        var controller = CreateController(scoped, userId, http);
+        http.HttpContext = controller.ControllerContext.HttpContext;
+        return controller;
+    }
+
+    private static WorkflowStudioChatController CreateController(IServiceProvider scoped, Guid userId, DeferredHttpContextAccessor http) =>
         new(
             scoped.GetRequiredService<ILlmGateway>(),
             scoped.GetRequiredService<ITenantContextAccessor>(),
             new FixedClassifier(),
             scoped.GetRequiredService<IChatSessionStore>(),
+            ProjectAccessTestHelpers.AllowAll(scoped.GetRequiredService<ITenantContextAccessor>(), http),
             scoped.GetRequiredService<IProjectReader>(),
             scoped.GetRequiredService<IWorkflowProjectReader>())
         {

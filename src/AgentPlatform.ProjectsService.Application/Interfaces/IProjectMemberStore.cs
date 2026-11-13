@@ -42,4 +42,12 @@ public interface IProjectMemberStore
     /// <summary>Lists every membership grant for a project.</summary>
     /// <param name="projectId">The project whose members to list.</param>
     Task<IReadOnlyList<ProjectMember>> ListAsync(Guid projectId);
+
+    /// <summary>
+    /// Whether the persona id is one a project member may carry (Project Owner, Author, Approver or Viewer, resolved by
+    /// name). Admin and unknown ids are not assignable.
+    /// </summary>
+    /// <param name="personaRoleId">The persona (role) id.</param>
+    /// <returns>True when assignable.</returns>
+    Task<bool> IsAssignableMemberPersonaAsync(Guid personaRoleId);
 }

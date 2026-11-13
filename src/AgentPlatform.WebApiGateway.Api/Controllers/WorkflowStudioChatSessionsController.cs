@@ -9,6 +9,7 @@
 
 using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
+using AgentPlatform.ProjectsService.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Api.Contracts;
 using AgentPlatform.WebApiGateway.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Domain.Exceptions;
@@ -26,14 +27,23 @@ public sealed class WorkflowStudioChatSessionsController : ControllerBase
 {
     private readonly IChatSessionStore _store;
     private readonly ITenantContextAccessor _tenantContext;
+    private readonly CallerProjectAccess _projectAccess;
+    private readonly IProjectReader _projects;
+    private readonly IWorkflowProjectReader _workflowProjects;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="store">The real session store this controller's actions delegate authorization and persistence to.</param>
     /// <param name="tenantContext">The ambient, claims-populated tenant accessor.</param>
-    public WorkflowStudioChatSessionsController(IChatSessionStore store, ITenantContextAccessor tenantContext)
+    /// <param name="projectAccess">Per-request project membership.</param>
+    /// <param name="projects">Validates a supplied project id belongs to the tenant.</param>
+    /// <param name="workflowProjects">Resolves the project of a supplied workflow id.</param>
+    public WorkflowStudioChatSessionsController(IChatSessionStore store, ITenantContextAccessor tenantContext, CallerProjectAccess projectAccess, IProjectReader projects, IWorkflowProjectReader workflowProjects)
     {
         _store = store;
         _tenantContext = tenantContext;
+        _projectAccess = projectAccess;
+        _projects = projects;
+        _workflowProjects = workflowProjects;
     }
 
     /// <summary>Creates a new chat session, owned by the calling user.</summary>
@@ -44,6 +54,24 @@ public sealed class WorkflowStudioChatSessionsController : ControllerBase
     [Authorize(Policy = AuthorizationPolicyNames.CanAuthorWorkflow)]
     public async Task<IActionResult> Create([FromBody] CreateChatSessionHttpRequest request, CancellationToken ct)
     {
+        // Project membership: a session may only be created in (and for a workflow of) a project the caller can reach; a
+        // project or workflow id that is missing, foreign or hidden is the same 404.
+        if (request.ProjectId is { } createProject
+            && (await _projects.FindAsync(createProject).ConfigureAwait(false) is null
+                || !await _projectAccess.CanAccessAsync(createProject, ct).ConfigureAwait(false)))
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: "The specified project was not found.");
+        }
+
+        if (request.WorkflowId is { } createWorkflow)
+        {
+            var lookup = await _workflowProjects.FindAsync(ResolveTenantId(), createWorkflow, ct).ConfigureAwait(false);
+            if (!lookup.Exists || !await _projectAccess.CanAccessAsync(lookup.ProjectId, ct).ConfigureAwait(false))
+            {
+                return Problem(statusCode: StatusCodes.Status404NotFound, title: $"Workflow '{createWorkflow}' was not found.");
+            }
+        }
+
         var sessionId = await _store.CreateSessionAsync(
             ResolveTenantId(), ResolveUserId(), request.ProjectId, request.WorkflowId, request.Title, ct).ConfigureAwait(false);
 
@@ -58,7 +86,8 @@ public sealed class WorkflowStudioChatSessionsController : ControllerBase
     [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public async Task<IActionResult> List([FromQuery] Guid? projectId, [FromQuery] Guid? workflowId, CancellationToken ct)
     {
-        var sessions = await _store.ListSessionsAsync(ResolveTenantId(), ResolveUserId(), projectId, ct, workflowId).ConfigureAwait(false);
+        var sessions = await _store.ListSessionsAsync(
+            ResolveTenantId(), ResolveUserId(), projectId, ct, workflowId, await _projectAccess.GetListFilterAsync(ct).ConfigureAwait(false)).ConfigureAwait(false);
         return Ok(sessions);
     }
 
@@ -71,6 +100,11 @@ public sealed class WorkflowStudioChatSessionsController : ControllerBase
     public async Task<IActionResult> Get(Guid sessionId, CancellationToken ct)
     {
         var detail = await _store.GetSessionAsync(sessionId, ResolveTenantId(), ResolveUserId(), ct).ConfigureAwait(false);
+        if (detail is not null && !await _projectAccess.CanAccessAsync(detail.ProjectId, ct).ConfigureAwait(false))
+        {
+            detail = null;
+        }
+
         return detail is null
             ? Problem(statusCode: StatusCodes.Status404NotFound, title: $"Chat session '{sessionId}' was not found.")
             : Ok(detail);
@@ -87,6 +121,7 @@ public sealed class WorkflowStudioChatSessionsController : ControllerBase
     {
         try
         {
+            await EnsureSessionProjectVisibleAsync(sessionId, ct).ConfigureAwait(false);
             await _store.ShareSessionAsync(sessionId, ResolveTenantId(), ResolveUserId(), request.UserId, ct).ConfigureAwait(false);
             return NoContent();
         }
@@ -111,6 +146,7 @@ public sealed class WorkflowStudioChatSessionsController : ControllerBase
     {
         try
         {
+            await EnsureSessionProjectVisibleAsync(sessionId, ct).ConfigureAwait(false);
             await _store.RevokeShareAsync(sessionId, ResolveTenantId(), ResolveUserId(), userId, ct).ConfigureAwait(false);
             return NoContent();
         }
@@ -125,6 +161,18 @@ public sealed class WorkflowStudioChatSessionsController : ControllerBase
     }
 
     /// <summary>Resolves the calling tenant from the ambient, claims-populated Multi-Tenancy accessor - the same pattern ApprovalsController.ResolveTenantId already establishes.</summary>
+    /// <summary>Project membership gate for session routes that mutate: a session in a project the caller cannot reach throws the same ChatSessionNotFoundException a missing session does.</summary>
+    /// <param name="sessionId">The session being changed.</param>
+    /// <param name="ct">Cancellation.</param>
+    private async Task EnsureSessionProjectVisibleAsync(Guid sessionId, CancellationToken ct)
+    {
+        var existing = await _store.GetSessionAsync(sessionId, ResolveTenantId(), ResolveUserId(), ct).ConfigureAwait(false);
+        if (existing is not null && !await _projectAccess.CanAccessAsync(existing.ProjectId, ct).ConfigureAwait(false))
+        {
+            throw new ChatSessionNotFoundException(sessionId);
+        }
+    }
+
     private Guid ResolveTenantId() => _tenantContext.Current.Value;
 
     /// <summary>Resolves the calling user from the validated "sub" claim - never from the request body, exactly as ApprovalsController.ResolveUserId already establishes.</summary>

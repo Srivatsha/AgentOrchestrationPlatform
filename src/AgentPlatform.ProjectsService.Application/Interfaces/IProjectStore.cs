@@ -12,6 +12,8 @@ using AgentPlatform.ProjectsService.Domain.Entities;
 public interface IProjectStore
 {
     /// <summary>Inserts a brand-new project row.</summary>
+    /// <remarks>Added by build-admin-users: in the SAME transaction the creator (project.CreatedBy) becomes a member carrying the Project Owner persona.</remarks>
+    /// <remarks>Added by build-admin-users: in the SAME transaction the creator (project.CreatedBy) becomes a member carrying the Project Owner persona.</remarks>
     /// <param name="project">The project to persist.</param>
     /// <exception cref="Domain.Exceptions.ProjectNameAlreadyExistsException">Thrown when the
     /// insert violates <c>UQ_Projects_Tenant_Name</c>.</exception>
@@ -43,6 +45,26 @@ public interface IProjectStore
     /// <exception cref="Domain.Exceptions.ProjectNameAlreadyExistsException">Thrown when the update
     /// violates <c>UQ_Projects_Tenant_Name</c>.</exception>
     Task<ProjectUpdateOutcome> UpdateAsync(Guid projectId, string name, string? description);
+
+    /// <summary>
+    /// Added by build-admin-users: the Archived -&gt; Active transition as one atomic conditional UPDATE.
+    /// </summary>
+    /// <param name="projectId">The project to restore, resolved within the ambient tenant only.</param>
+    /// <returns>Restored, AlreadyActive (idempotent success) or NotFound.</returns>
+    Task<ProjectRestoreOutcome> TryRestoreAsync(Guid projectId);
+}
+
+/// <summary>The outcomes of <see cref="IProjectStore.TryRestoreAsync"/>.</summary>
+public enum ProjectRestoreOutcome
+{
+    /// <summary>This call performed the Archived -&gt; Active transition.</summary>
+    Restored,
+
+    /// <summary>The project was already Active; restoring is idempotent.</summary>
+    AlreadyActive,
+
+    /// <summary>No such project is visible to the caller tenant.</summary>
+    NotFound,
 }
 
 /// <summary>The two possible outcomes of <see cref="IProjectStore.UpdateAsync"/>.</summary>

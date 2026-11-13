@@ -1,0 +1,247 @@
+/**
+ * File: ProjectMembersTab.tsx
+ * Added 2026-11-13 (build-admin-users). The project's Members tab: who belongs to the project and with which
+ * persona, plus Add (pick a tenant user by name and a member persona) and Remove. Membership decides who can
+ * see the project at all, so the controls show only when the matrix allows `project.members.manage`; the
+ * server decides for real (projects.manage AND Admin or owner of this project), and its 403, 400 and 404
+ * answers show as error alerts, never as a success. Names come from the name-only tenant directory, so no
+ * email appears here and no other tenant's users can be picked.
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useClients } from '../../clients/ClientProvider';
+import { usePersonas } from '../../hooks/usePersonas';
+import { Button, EmptyState } from '../ui';
+import { ConfirmDialog } from '../ConfirmDialog';
+import { IconUsers } from '../icons';
+import { ApiError } from '../../api/errors';
+import { useCanDo } from '../../auth/permissionMatrix';
+import type { DirectoryMember } from '../../api/IAdminUsersClient';
+import type { ProjectMember } from '../../api/IProjectClient';
+
+/** The personas a project member may hold; the server refuses Admin here, so the Console does not offer it. */
+export const MEMBER_PERSONA_NAMES: readonly string[] = ['Project Owner', 'Author', 'Approver', 'Viewer'];
+
+/**
+ * Turns a failed member change into a message a person can act on.
+ * @param e The thrown value.
+ * @param verb What was attempted, e.g. "add the member".
+ * @returns The text for the error alert.
+ * @remarks
+ * Steps:
+ * 1. A 403 says only an Admin or an owner of this project can change its members.
+ * 2. Any other ApiError (400 not in tenant or persona not allowed, 404) shows the server's message.
+ * 3. Anything else a generic line.
+ */
+export function describeMemberError(e: unknown, verb: string): string {
+  if (e instanceof ApiError && e.status === 403) {
+    return `Could not ${verb}: only an Admin or an owner of this project can change its members.`;
+  }
+  return `Could not ${verb}: ${e instanceof ApiError ? e.message : 'the request failed.'}`;
+}
+
+/**
+ * The Members tab for one project.
+ * @param projectId The project whose members are shown.
+ * @remarks
+ * Steps:
+ * 1. Load the members, the name-only directory and the personas.
+ * 2. Show a table of name and persona; names the directory cannot resolve show as "Unknown user".
+ * 3. With the permission, show Add (users not already members, member personas only) and a Remove per row.
+ * 4. Every write waits for the server; on success the list reloads, on failure an alert shows and nothing changes.
+ */
+export function ProjectMembersTab({ projectId }: { projectId: string }) {
+  const { projectClient, adminUsersClient } = useClients();
+  const { personas } = usePersonas();
+  const canManage = useCanDo('project.members.manage');
+  const [members, setMembers] = useState<ProjectMember[]>([]);
+  const [directory, setDirectory] = useState<DirectoryMember[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [directoryError, setDirectoryError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [newUserId, setNewUserId] = useState('');
+  const [newPersonaId, setNewPersonaId] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState<ProjectMember | null>(null);
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setIsLoading(true);
+    setLoadError(null);
+    setDirectoryError(null);
+    const directoryLoad = adminUsersClient.listDirectory().then(
+      (d) => ({ list: d, error: null as string | null }),
+      (e: unknown) => ({
+        list: [] as DirectoryMember[],
+        error: `Could not load the user directory: ${e instanceof ApiError ? e.message : 'the request failed.'}`,
+      }),
+    );
+    Promise.all([projectClient.listMembers(projectId), directoryLoad])
+      .then(([m, d]) => {
+        if (cancelled) return;
+        setMembers(m);
+        setDirectory(d.list);
+        setDirectoryError(d.error);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setLoadError(e instanceof ApiError ? e.message : 'Failed to load members.');
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectClient, adminUsersClient, projectId, reload]);
+
+  const refresh = useCallback(() => setReload((n) => n + 1), []);
+  /** Resolves a user id to a display name from the directory, or "Unknown user" when it is not listed. */
+  const nameOf = (userId: string) => directory.find((d) => d.userId === userId)?.displayName ?? 'Unknown user';
+  /** Resolves a persona role id to its persona name, or "Unknown persona" when it is not listed. */
+  const personaName = (roleId: string) => personas.find((p) => p.roleId === roleId)?.name ?? 'Unknown persona';
+  const memberPersonas = useMemo(() => personas.filter((p) => MEMBER_PERSONA_NAMES.includes(p.name)), [personas]);
+  const candidates = directory.filter((d) => !members.some((m) => m.userId === d.userId));
+
+  /** Adds the chosen user with the chosen persona; the server's answer decides success. */
+  async function handleAdd() {
+    setActionError(null);
+    setBusy(true);
+    try {
+      await projectClient.addMember(projectId, newUserId, newPersonaId);
+      setNewUserId('');
+      setNewPersonaId('');
+      refresh();
+    } catch (e) {
+      setActionError(describeMemberError(e, 'add the member'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Removes the member the user confirmed; the server's answer decides success. */
+  async function handleRemove(member: ProjectMember) {
+    setActionError(null);
+    setBusy(true);
+    try {
+      await projectClient.removeMember(projectId, member.userId);
+      refresh();
+    } catch (e) {
+      setActionError(describeMemberError(e, 'remove the member'));
+    } finally {
+      setBusy(false);
+      setRemoving(null);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      {isLoading && <p className="text-sm text-ink-soft">Loading members…</p>}
+      {loadError && (
+        <p className="text-sm text-danger" role="alert">
+          {loadError}
+        </p>
+      )}
+      {directoryError && (
+        <p className="text-sm text-danger" role="alert">
+          {directoryError} Member names and adding members are unavailable until it loads.
+        </p>
+      )}
+      {actionError && (
+        <p className="text-sm text-danger" role="alert">
+          {actionError}
+        </p>
+      )}
+
+      {canManage && !isLoading && !loadError && !directoryError && (
+        <form
+          className="flex flex-wrap items-end gap-2"
+          aria-label="Add a member"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleAdd();
+          }}
+        >
+          <div>
+            <label className="field-label" htmlFor="member-user">
+              User
+            </label>
+            <select id="member-user" className="field-input" value={newUserId} onChange={(e) => setNewUserId(e.target.value)}>
+              <option value="" disabled>
+                {candidates.length === 0 ? 'Everyone is already a member' : 'Select a user…'}
+              </option>
+              {candidates.map((d) => (
+                <option key={d.userId} value={d.userId}>
+                  {d.displayName}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="field-label" htmlFor="member-persona">
+              Persona in this project
+            </label>
+            <select id="member-persona" className="field-input" value={newPersonaId} onChange={(e) => setNewPersonaId(e.target.value)}>
+              <option value="" disabled>
+                Select a persona…
+              </option>
+              {memberPersonas.map((p) => (
+                <option key={p.roleId} value={p.roleId}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <Button type="submit" variant="primary" disabled={!newUserId || !newPersonaId || busy}>
+            {busy ? 'Working…' : 'Add member'}
+          </Button>
+        </form>
+      )}
+
+      {!isLoading && !loadError && members.length === 0 && (
+        <EmptyState
+          icon={<IconUsers size={28} />}
+          title="No members yet"
+          description="Only Admins and project owners can see this project until members are added."
+        />
+      )}
+
+      {!isLoading && !loadError && members.length > 0 && (
+        <div className="overflow-x-auto rounded-md border border-line bg-surface">
+          <table className="data-table">
+            <caption className="sr-only">Project members</caption>
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Persona</th>
+                {canManage && <th scope="col">Actions</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {members.map((m) => (
+                <tr key={m.userId}>
+                  <td className="font-medium text-ink">{nameOf(m.userId)}</td>
+                  <td className="text-ink-soft">{personaName(m.personaRoleId)}</td>
+                  {canManage && (
+                    <td>
+                      <Button size="sm" variant="danger-text" aria-label={`Remove ${nameOf(m.userId)}`} disabled={busy} onClick={() => setRemoving(m)}>
+                        Remove
+                      </Button>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {removing && (
+        <ConfirmDialog title="Remove member" confirmLabel="Remove" tone="danger" busy={busy} onConfirm={() => handleRemove(removing)} onCancel={() => setRemoving(null)}>
+          Remove <strong className="text-ink">{nameOf(removing.userId)}</strong> from this project? They can no longer see it. Their account and other
+          projects are not affected.
+        </ConfirmDialog>
+      )}
+    </div>
+  );
+}

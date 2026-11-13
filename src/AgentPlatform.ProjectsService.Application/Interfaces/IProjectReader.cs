@@ -23,4 +23,12 @@ public interface IProjectReader
     Task<ProjectSummary?> FindAsync(Guid projectId);
 
     Task<IReadOnlyList<ProjectSummary>> ListForTenantAsync();
+
+    /// <summary>
+    /// Added by build-admin-users: lists the tenant projects inside a caller access scope, filtered in the query.
+    /// </summary>
+    /// <param name="scope">Unrestricted (tenant Admin) or the explicit member project ids.</param>
+    /// <param name="archived">False for Active projects, true for Archived ones.</param>
+    /// <returns>The projects of the ambient tenant, ordered by name.</returns>
+    Task<IReadOnlyList<ProjectSummary>> ListAsync(ProjectAccessScope scope, bool archived);
 }

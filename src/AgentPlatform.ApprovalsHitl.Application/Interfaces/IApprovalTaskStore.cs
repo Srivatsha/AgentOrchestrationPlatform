@@ -85,4 +85,12 @@ public interface IApprovalTaskStore
     /// <param name="nodeId">The approval node.</param>
     /// <returns>The pending task, or <see langword="null"/>.</returns>
     Task<ApprovalTask?> FindPendingForNodeAsync(RunId runId, string nodeId);
+
+    /// <summary>
+    /// Resolves the project of a run's workflow (run -> workflow version -> workflow definition), constrained
+    /// to the ambient tenant. Null when the workflow has no project or the chain does not resolve.
+    /// </summary>
+    /// <param name="runId">The run.</param>
+    /// <returns>The project id, or null.</returns>
+    Task<Guid?> GetProjectIdAsync(RunId runId);
 }

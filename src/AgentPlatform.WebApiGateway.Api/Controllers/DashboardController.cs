@@ -24,16 +24,18 @@ public sealed class DashboardController : ControllerBase
     private readonly IPlatformMetricsService _metrics;
     private readonly ITenantContextAccessor _tenantContext;
     private readonly IProjectReader _projects;
+    private readonly CallerProjectAccess _projectAccess;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="metrics">The metrics rollup service.</param>
     /// <param name="tenantContext">The ambient, claim-derived tenant.</param>
     /// <param name="projects">Validates a supplied project id for the caller's tenant.</param>
-    public DashboardController(IPlatformMetricsService metrics, ITenantContextAccessor tenantContext, IProjectReader projects)
+    public DashboardController(IPlatformMetricsService metrics, ITenantContextAccessor tenantContext, IProjectReader projects, CallerProjectAccess projectAccess)
     {
         _metrics = metrics;
         _tenantContext = tenantContext;
         _projects = projects;
+        _projectAccess = projectAccess;
     }
 
     /// <summary>Returns every Dashboard card's data for the ambient tenant in one call; requires runs.view.</summary>
@@ -50,13 +52,17 @@ public sealed class DashboardController : ControllerBase
     [Authorize(Policy = AuthorizationPolicyNames.CanReadRun)]
     public async Task<IActionResult> GetSummary([FromQuery] int windowDays = 7, [FromQuery] Guid? projectId = null)
     {
-        if (projectId is not null && await _projects.FindAsync(projectId.Value).ConfigureAwait(false) is null)
+        // Project membership: a project the caller cannot reach is the same 404 as an unknown project.
+        if (projectId is not null
+            && (await _projects.FindAsync(projectId.Value).ConfigureAwait(false) is null
+                || !await _projectAccess.CanAccessAsync(projectId, HttpContext.RequestAborted).ConfigureAwait(false)))
         {
             return Problem(statusCode: StatusCodes.Status404NotFound, title: "The specified project was not found.");
         }
 
         var windowStart = DateTimeOffset.UtcNow.AddDays(-Math.Clamp(windowDays, 1, 90));
-        var summary = await _metrics.GetDashboardSummaryAsync(_tenantContext.Current.Value, projectId, windowStart).ConfigureAwait(false);
+        var summary = await _metrics.GetDashboardSummaryAsync(
+            _tenantContext.Current.Value, projectId, windowStart, await _projectAccess.GetListFilterAsync(HttpContext.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
         return Ok(summary);
     }
 }

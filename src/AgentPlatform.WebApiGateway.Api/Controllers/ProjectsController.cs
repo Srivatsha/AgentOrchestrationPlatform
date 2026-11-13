@@ -28,6 +28,8 @@ public sealed class ProjectsController : ControllerBase
     private readonly IProjectMembershipService _membership;
     /// <summary>Added 2026-10-30 (flat project scoping), for <see cref="GetMetrics"/> only.</summary>
     private readonly IPlatformMetricsService _metrics;
+    private readonly CallerProjectAccess _projectAccess;
+    private readonly IProjectAccessPolicy _policy;
     /// <summary>Added 2026-10-30 (flat project scoping), for <see cref="GetMetrics"/> only.</summary>
     private readonly ITenantContextAccessor _tenantContext;
 
@@ -37,18 +39,45 @@ public sealed class ProjectsController : ControllerBase
         IProjectService service,
         IProjectMembershipService membership,
         IPlatformMetricsService metrics,
-        ITenantContextAccessor tenantContext)
+        ITenantContextAccessor tenantContext,
+        CallerProjectAccess projectAccess,
+        IProjectAccessPolicy policy)
     {
         _reader = reader;
         _service = service;
         _membership = membership;
         _metrics = metrics;
+        _projectAccess = projectAccess;
+        _policy = policy;
         _tenantContext = tenantContext;
     }
 
     /// <summary>Lists every active project visible to the ambient tenant.</summary>
     [HttpGet]
-    public async Task<IActionResult> List() => Ok(await _reader.ListForTenantAsync().ConfigureAwait(false));
+    public async Task<IActionResult> List([FromQuery] string? status = null)
+    {
+        // Project membership: a non-Admin sees only the projects they are a member of, filtered in the query.
+        if (string.Equals(status, "archived", StringComparison.OrdinalIgnoreCase))
+        {
+            // Archived projects can be restored only by an Admin or an owner, so only those are listed: all of them for
+            // an Admin, otherwise the archived projects the caller owns.
+            var scope = await _projectAccess.IsAdministratorAsync(HttpContext.RequestAborted).ConfigureAwait(false)
+                ? AgentPlatform.ProjectsService.Application.Models.ProjectAccessScope.All()
+                : AgentPlatform.ProjectsService.Application.Models.ProjectAccessScope.Only(
+                    _projectAccess.UserId is { } userId
+                        ? await _policy.ListOwnedProjectIdsAsync(_tenantContext.Current.Value, userId, HttpContext.RequestAborted).ConfigureAwait(false)
+                        : Array.Empty<Guid>());
+            return Ok(await _reader.ListAsync(scope, archived: true).ConfigureAwait(false));
+        }
+
+        if (status is not null && !string.Equals(status, "active", StringComparison.OrdinalIgnoreCase))
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "The status filter must be 'active' or 'archived'.");
+        }
+
+        var memberScope = await _projectAccess.GetScopeAsync(HttpContext.RequestAborted).ConfigureAwait(false);
+        return Ok(await _reader.ListAsync(memberScope, archived: false).ConfigureAwait(false));
+    }
 
     /// <summary>Creates a project. Requires <c>projects.manage</c>, enforced by IProjectService itself.</summary>
     [HttpPost]
@@ -121,13 +150,36 @@ public sealed class ProjectsController : ControllerBase
     /// (CanReadRun) since build-permission-enforcement, because the rollups include run counts.
     /// Returns 404 for an unknown or other-tenant project (build-tenant-guards).
     /// </summary>
+    /// <summary>Restores an archived project (spec section 15 amendment): projects.manage plus Admin or owner of the project.</summary>
+    /// <param name="projectId">The project to restore.</param>
+    /// <returns>204, 403 (member but not owner/Admin, or no projects.manage), or 404 (missing, foreign tenant and not-a-member alike).</returns>
+    [HttpPost("{projectId:guid}/restore")]
+    public async Task<IActionResult> Restore(Guid projectId)
+    {
+        try
+        {
+            await _service.RestoreAsync(projectId).ConfigureAwait(false);
+            return NoContent();
+        }
+        catch (ProjectAuthorizationException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status403Forbidden, title: ex.Message);
+        }
+        catch (ProjectNotFoundException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
+        }
+    }
+
     [HttpGet("{projectId:guid}/metrics")]
     [Authorize(Policy = AuthorizationPolicyNames.CanReadRun)]
     public async Task<IActionResult> GetMetrics(Guid projectId)
     {
         // A project id that is missing OR belongs to another tenant resolves to null here, and both
         // get the identical 404 - never a 200 with zeros (build-tenant-guards, Cable G7).
-        if (await _reader.FindAsync(projectId).ConfigureAwait(false) is null)
+        // Project membership: a project the caller cannot reach is the same 404 as an unknown project.
+        if (await _reader.FindAsync(projectId).ConfigureAwait(false) is null
+            || !await _projectAccess.CanAccessAsync(projectId, HttpContext.RequestAborted).ConfigureAwait(false))
         {
             return Problem(statusCode: StatusCodes.Status404NotFound, title: "The specified project was not found.");
         }
@@ -168,6 +220,10 @@ public sealed class ProjectsController : ControllerBase
             return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
         }
         catch (ProjectMemberNotInTenantException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: ex.Message);
+        }
+        catch (ProjectMemberPersonaNotAllowedException ex)
         {
             return Problem(statusCode: StatusCodes.Status400BadRequest, title: ex.Message);
         }

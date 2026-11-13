@@ -23,14 +23,20 @@ public sealed class WorkflowLayoutsController : ControllerBase
 {
     private readonly IWorkflowLayoutStore _store;
     private readonly ITenantContextAccessor _tenantContext;
+    private readonly CallerProjectAccess _projectAccess;
+    private readonly IWorkflowProjectReader _workflowProjects;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="store">The layout store.</param>
     /// <param name="tenantContext">The ambient, claims-populated tenant accessor.</param>
-    public WorkflowLayoutsController(IWorkflowLayoutStore store, ITenantContextAccessor tenantContext)
+    /// <param name="projectAccess">Per-request project membership.</param>
+    /// <param name="workflowProjects">Resolves the project of the workflow the layout belongs to.</param>
+    public WorkflowLayoutsController(IWorkflowLayoutStore store, ITenantContextAccessor tenantContext, CallerProjectAccess projectAccess, IWorkflowProjectReader workflowProjects)
     {
         _store = store;
         _tenantContext = tenantContext;
+        _projectAccess = projectAccess;
+        _workflowProjects = workflowProjects;
     }
 
     /// <summary>Loads the saved layout for a workflow.</summary>
@@ -41,7 +47,10 @@ public sealed class WorkflowLayoutsController : ControllerBase
     [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public async Task<IActionResult> Get(Guid workflowId, CancellationToken ct)
     {
-        var layout = await _store.GetAsync(workflowId, ResolveTenantId(), ct).ConfigureAwait(false);
+        // Project membership: a workflow in a project the caller cannot reach reads exactly like a workflow with no saved layout.
+        var layout = await WorkflowVisibleAsync(workflowId, ct).ConfigureAwait(false)
+            ? await _store.GetAsync(workflowId, ResolveTenantId(), ct).ConfigureAwait(false)
+            : null;
         return layout is null
             ? Problem(statusCode: StatusCodes.Status404NotFound, title: $"No saved layout for workflow '{workflowId}'.")
             : Ok(layout);
@@ -58,6 +67,11 @@ public sealed class WorkflowLayoutsController : ControllerBase
     {
         try
         {
+            if (!await WorkflowVisibleAsync(workflowId, ct).ConfigureAwait(false))
+            {
+                throw new WorkflowLayoutWorkflowNotFoundException(workflowId);
+            }
+
             var stored = await _store.PutAsync(
                 workflowId, ResolveTenantId(), ResolveUserId(),
                 request.Positions ?? new Dictionary<string, NodeLayoutPosition>(),
@@ -75,6 +89,15 @@ public sealed class WorkflowLayoutsController : ControllerBase
     }
 
     /// <summary>Resolves the calling tenant from the ambient accessor.</summary>
+    /// <summary>Whether the workflow's project is reachable by the caller; a missing workflow, or one with no project, is left to the normal path.</summary>
+    /// <param name="workflowId">The workflow the layout belongs to.</param>
+    /// <param name="ct">Cancellation.</param>
+    private async Task<bool> WorkflowVisibleAsync(Guid workflowId, CancellationToken ct)
+    {
+        var lookup = await _workflowProjects.FindAsync(ResolveTenantId(), workflowId, ct).ConfigureAwait(false);
+        return !lookup.Exists || await _projectAccess.CanAccessAsync(lookup.ProjectId, ct).ConfigureAwait(false);
+    }
+
     private Guid ResolveTenantId() => _tenantContext.Current.Value;
 
     /// <summary>Resolves the calling user from the validated "sub" claim, never the body.</summary>

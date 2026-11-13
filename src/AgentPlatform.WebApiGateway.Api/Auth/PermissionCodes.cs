@@ -40,4 +40,7 @@ public static class PermissionCodes
     public const string LlmSettingsManage = "llm.settings.manage";
     /// <summary>View LLM usage (migration 0037; Admin tenant-wide, Project Owner for their own projects).</summary>
     public const string UsageView = "usage.view";
+
+    /// <summary>Tenant administration of personas and users (held only by the Admin persona).</summary>
+    public const string PersonasManage = "personas.manage";
 }

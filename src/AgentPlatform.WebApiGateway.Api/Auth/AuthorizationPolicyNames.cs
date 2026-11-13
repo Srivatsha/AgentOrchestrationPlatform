@@ -59,4 +59,7 @@ public static class AuthorizationPolicyNames
 
     /// <summary>usage.view: the LLM usage report (the controller limits a Project Owner to their projects).</summary>
     public const string CanViewUsage = "CanViewUsage";
+
+    /// <summary>Policy for the Admin-only user directory: requires personas.manage.</summary>
+    public const string CanManagePersonas = "CanManagePersonas";
 }

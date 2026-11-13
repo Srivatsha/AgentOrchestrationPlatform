@@ -61,7 +61,7 @@ public interface IApprovalTaskListReader
     /// <param name="taskIds">The ids the Approvals service said the caller may see.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>One view per id found, in the order of <paramref name="taskIds"/>.</returns>
-    Task<IReadOnlyList<ApprovalTaskView>> GetAsync(TenantId tenantId, IReadOnlyList<Guid> taskIds, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ApprovalTaskView>> GetAsync(TenantId tenantId, IReadOnlyList<Guid> taskIds, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null);
 
     /// <summary>Reads the run's input payload, tenant-scoped.</summary>
     /// <param name="runId">The run.</param>
@@ -80,7 +80,7 @@ public interface IApprovalInbox
     /// <param name="limit">Most rows.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The enriched tasks.</returns>
-    Task<IReadOnlyList<ApprovalTaskView>> ListAsync(TenantId tenantId, ApprovalListState state, int limit, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ApprovalTaskView>> ListAsync(TenantId tenantId, ApprovalListState state, int limit, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null);
 
     /// <summary>Reads one task with its decision context.</summary>
     /// <param name="tenantId">The caller's tenant.</param>
@@ -88,5 +88,5 @@ public interface IApprovalInbox
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The detail.</returns>
     /// <exception cref="Domain.Exceptions.ApprovalTaskNotFoundException">No such task visible to the caller (identical for another tenant's task).</exception>
-    Task<ApprovalTaskDetailView> GetAsync(TenantId tenantId, Guid taskId, CancellationToken cancellationToken = default);
+    Task<ApprovalTaskDetailView> GetAsync(TenantId tenantId, Guid taskId, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null);
 }

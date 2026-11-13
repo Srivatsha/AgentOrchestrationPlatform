@@ -27,14 +27,14 @@ public sealed class ProjectLlmKeysController : LlmControllerBase
 {
     private readonly IProviderKeyAdminService _keys;
     private readonly IProjectReader _projects;
-    private readonly IProjectAccessResolver _access;
+    private readonly IProjectAccessPolicy _access;
 
     /// <summary>Creates the controller.</summary>
     public ProjectLlmKeysController(
         ITenantContextAccessor tenantContext,
         IProviderKeyAdminService keys,
         IProjectReader projects,
-        IProjectAccessResolver access)
+        IProjectAccessPolicy access)
         : base(tenantContext)
     {
         _keys = keys;
@@ -84,6 +84,12 @@ public sealed class ProjectLlmKeysController : LlmControllerBase
     private async Task<IActionResult> ForProjectAsync(Guid projectId, Func<Task<IActionResult>> action, CancellationToken ct)
     {
         if (await _projects.FindAsync(projectId).ConfigureAwait(false) is null)
+        {
+            return NotFoundProblem();
+        }
+
+        // build-admin-users: not a member (or Admin) of the project gets the same 404 as a missing project.
+        if (!await _access.CanAccessProjectAsync(TenantId, UserId, projectId, ct).ConfigureAwait(false))
         {
             return NotFoundProblem();
         }

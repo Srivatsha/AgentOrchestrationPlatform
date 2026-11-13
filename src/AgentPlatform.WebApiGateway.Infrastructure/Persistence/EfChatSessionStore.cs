@@ -148,11 +148,19 @@ public sealed class EfChatSessionStore : IChatSessionStore
     /// 3. Order by UpdatedAt descending, projecting straight to ChatSessionSummary server-side -
     ///    never loading full message collections just to list sessions.
     /// </remarks>
-    public async Task<IReadOnlyList<ChatSessionSummary>> ListSessionsAsync(Guid tenantId, Guid callerUserId, Guid? projectId, CancellationToken ct, Guid? workflowId = null)
+    public async Task<IReadOnlyList<ChatSessionSummary>> ListSessionsAsync(Guid tenantId, Guid callerUserId, Guid? projectId, CancellationToken ct, Guid? workflowId = null, IReadOnlyCollection<Guid>? accessibleProjectIds = null)
     {
         var tenant = new TenantId(tenantId);
         var query = _dbContext.ChatSessions
             .Where(s => s.TenantId == tenant && (s.OwnerUserId == callerUserId || s.Shares.Any(sh => sh.SharedWithUserId == callerUserId)));
+
+        // Project membership (build-admin-users): null means unrestricted (tenant Admin); otherwise sessions of the
+        // caller's projects, or with no project, are listed. Filtered in the query itself.
+        if (accessibleProjectIds is not null)
+        {
+            var accessible = accessibleProjectIds.ToList();
+            query = query.Where(s => s.ProjectId == null || accessible.Contains(s.ProjectId.Value));
+        }
 
         if (projectId.HasValue)
         {

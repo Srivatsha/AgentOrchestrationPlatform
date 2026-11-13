@@ -45,7 +45,7 @@ public sealed class ApprovalTaskServiceTests
         var dispatcher = new NotificationDispatcher(channels, assigneeResolver, new NoOpNotificationLogStore(), clock, NullLogger<NotificationDispatcher>.Instance);
         var authorizationService = new ApprovalAuthorizationService(assigneeResolver, options);
 
-        var service = new ApprovalTaskService(store, dispatcher, authorizationService, eventPublisher, clock, NullLogger<ApprovalTaskService>.Instance);
+        var service = new ApprovalTaskService(store, dispatcher, authorizationService, eventPublisher, new FakeApprovalProjectAccess(), clock, NullLogger<ApprovalTaskService>.Instance);
 
         return (service, store, assigneeResolver, eventPublisher, clock);
     }

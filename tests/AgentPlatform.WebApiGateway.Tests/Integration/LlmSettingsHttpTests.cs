@@ -376,9 +376,10 @@ public sealed class LlmSettingsHttpTests : IClassFixture<AuthAndHealthIntegratio
         using var admin = await _tenant.ClientAsync(_factory.Default, "Admin");
 
         Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync($"/api/v1/projects/{_project1}/llm/provider-keys/anthropic", new { apiKey = FakeKey })).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await owner.PutAsJsonAsync($"/api/v1/projects/{_project2}/llm/provider-keys/anthropic", new { apiKey = FakeKey })).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await owner.GetAsync($"/api/v1/projects/{_project2}/llm/provider-keys")).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await owner.DeleteAsync($"/api/v1/projects/{_project2}/llm/provider-keys/anthropic")).StatusCode);
+        // A project the owner is not a member of is the same 404 as a missing one (build-admin-users): existence is not revealed.
+        Assert.Equal(HttpStatusCode.NotFound, (await owner.PutAsJsonAsync($"/api/v1/projects/{_project2}/llm/provider-keys/anthropic", new { apiKey = FakeKey })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync($"/api/v1/projects/{_project2}/llm/provider-keys")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await owner.DeleteAsync($"/api/v1/projects/{_project2}/llm/provider-keys/anthropic")).StatusCode);
 
         // A project of another tenant and a made-up project are the same 404, for the owner and for the admin alike.
         Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync($"/api/v1/projects/{_otherProject}/llm/provider-keys")).StatusCode);
@@ -500,7 +501,7 @@ public sealed class LlmSettingsHttpTests : IClassFixture<AuthAndHealthIntegratio
         Assert.Equal(100, ownerRow.GetProperty("promptTokens").GetInt64());
         Assert.False(string.IsNullOrWhiteSpace(ownerRow.GetProperty("userDisplayName").GetString()));
 
-        Assert.Equal(HttpStatusCode.Forbidden, (await owner.GetAsync($"/api/v1/usage?{range}&projectId={_project2}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync($"/api/v1/usage?{range}&projectId={_project2}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync($"/api/v1/usage?{range}&projectId={_otherProject}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync($"/api/v1/usage?{range}&projectId={_otherProject}")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync($"/api/v1/usage?{range}&projectId={_project1}")).StatusCode);

@@ -4,6 +4,8 @@
 // tenant; no tenant id is ever taken from the request. Requires workflows.view (RequirePermission). Registered from MapWorkflowDefinitionEndpoints. The literal segment
 // "release-overview" cannot collide with /workflows/{workflowId:guid} because that route is guid-constrained.
 
+using AgentPlatform.MultiTenancy.Application.Interfaces;
+using AgentPlatform.ProjectsService.Application.Interfaces;
 using AgentPlatform.WorkflowRegistry.Api.Auth;
 using AgentPlatform.WorkflowRegistry.Api.Contracts;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
@@ -29,11 +31,19 @@ public static class ReleaseOverviewEndpoints
     /// <param name="cursor">Cursor from the previous page's <c>nextCursor</c>.</param>
     /// <param name="reader">The injected reader.</param>
     /// <returns>200 with the page; 400 if the cursor is not one this endpoint issued.</returns>
-    private static async Task<IResult> GetAsync(Guid? projectId, int? pageSize, string? cursor, IReleaseOverviewReader reader)
+    private static async Task<IResult> GetAsync(
+        Guid? projectId, int? pageSize, string? cursor, HttpContext http, IReleaseOverviewReader reader, IProjectAccessPolicy policy, ITenantContextAccessor tenant)
     {
+        if (!CallerIdentity.TryGetUserId(http.User, out var caller))
+        {
+            return Results.Unauthorized();
+        }
+
         try
         {
-            var page = await reader.GetPageAsync(projectId, pageSize, cursor).ConfigureAwait(false);
+            // Project membership: filtered in the query (paging stays correct); a project the caller cannot reach yields an empty page.
+            var scope = await policy.GetAccessScopeAsync(tenant.Current.Value, caller.Value, http.RequestAborted).ConfigureAwait(false);
+            var page = await reader.GetPageAsync(projectId, pageSize, cursor, scope.Unrestricted ? null : scope.ProjectIds).ConfigureAwait(false);
             return Results.Ok(ToDto(page));
         }
         catch (ArgumentException)

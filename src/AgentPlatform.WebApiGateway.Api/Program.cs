@@ -124,7 +124,8 @@ builder.Services.AddAuthorizationBuilder()
     .AddPolicy(AuthorizationPolicyNames.CanManageTool, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.ToolsManage)))
     .AddPolicy(AuthorizationPolicyNames.CanPublishTool, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.ToolsPublish)))
     .AddPolicy(AuthorizationPolicyNames.CanManageLlmSettings, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.LlmSettingsManage)))
-    .AddPolicy(AuthorizationPolicyNames.CanViewUsage, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.UsageView)));
+    .AddPolicy(AuthorizationPolicyNames.CanViewUsage, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.UsageView)))
+    .AddPolicy(AuthorizationPolicyNames.CanManagePersonas, p => p.AddRequirements(new PermissionRequirement(PermissionCodes.PersonasManage)));
 
 // --- CORS: Console and Studio are both browser SPAs served from a different origin than this
 // Api (Vite dev servers on their own localhost ports; a real deployment would serve them from a
@@ -165,6 +166,8 @@ builder.Services.AddCors(options =>
 
 // The Approvals client forwards the caller's own bearer token (section 22).
 builder.Services.AddHttpContextAccessor();
+// build-admin-users: the per-request face of the single project-access policy.
+builder.Services.AddScoped<CallerProjectAccess>();
 builder.Services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.ICallerBearerToken, HttpContextCallerBearerToken>();
 
 // --- Input validation (OWASP A03/§3 Security checklist).

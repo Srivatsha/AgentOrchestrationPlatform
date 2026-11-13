@@ -100,6 +100,28 @@ public sealed class SqlRunListStore : IRunListStore
             command.Parameters.AddWithValue("@ProjectId", projectId);
         }
 
+        if (filter.AccessibleProjectIds is { } accessible)
+        {
+            // Project membership: the caller sees runs of workflows in their projects, or of workflows with no project.
+            if (accessible.Count == 0)
+            {
+                sql.Append(" AND wd.ProjectId IS NULL");
+            }
+            else
+            {
+                var names = new List<string>();
+                var index = 0;
+                foreach (var id in accessible)
+                {
+                    var name = "@Acc" + index++;
+                    names.Add(name);
+                    command.Parameters.AddWithValue(name, id);
+                }
+
+                sql.Append(" AND (wd.ProjectId IS NULL OR wd.ProjectId IN (").Append(string.Join(",", names)).Append("))");
+            }
+        }
+
         if (filter.Status is { } status)
         {
             sql.Append(" AND r.Status = @Status");

@@ -40,6 +40,7 @@ public sealed class ProjectCreationIntegrationTests
         var service = new ProjectService(
             store,
             new FakePermissionChecker { GrantAll = true },
+            TestSupport.AccessPolicy(grantAll: true),
             new FixedTenantContextAccessor(tenantId),
             new FixedCallerContextAccessor(callerId),
             TimeProvider.System,
@@ -78,6 +79,7 @@ public sealed class ProjectCreationIntegrationTests
         var serviceFirst = new ProjectService(
             new EfProjectStore(dbFirst),
             new FakePermissionChecker { GrantAll = true },
+            TestSupport.AccessPolicy(grantAll: true),
             new FixedTenantContextAccessor(tenantId),
             new FixedCallerContextAccessor(callerId),
             TimeProvider.System,
@@ -90,6 +92,7 @@ public sealed class ProjectCreationIntegrationTests
         var serviceSecond = new ProjectService(
             new EfProjectStore(dbSecond),
             new FakePermissionChecker { GrantAll = true },
+            TestSupport.AccessPolicy(grantAll: true),
             new FixedTenantContextAccessor(tenantId),
             new FixedCallerContextAccessor(callerId),
             TimeProvider.System,

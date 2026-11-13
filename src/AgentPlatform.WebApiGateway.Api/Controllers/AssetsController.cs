@@ -13,6 +13,7 @@
 using System.Text.Json;
 using AgentPlatform.AssetsService.Application.Interfaces;
 using AgentPlatform.AssetsService.Domain.Exceptions;
+using AgentPlatform.WebApiGateway.Api.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -27,20 +28,30 @@ public sealed class AssetsController : ControllerBase
     private readonly IAssetManagementReader _reader;
     private readonly IAssetWriter _writer;
     private readonly IAssetCreator _creator;
+    private readonly CallerProjectAccess _projectAccess;
 
     /// <summary>Creates the controller.</summary>
-    public AssetsController(IAssetManagementReader reader, IAssetWriter writer, IAssetCreator creator)
+    /// <param name="projectAccess">Per-request project membership: assets of projects the caller is not a member of are hidden.</param>
+    public AssetsController(IAssetManagementReader reader, IAssetWriter writer, IAssetCreator creator, CallerProjectAccess projectAccess)
     {
         _reader = reader;
         _writer = writer;
         _creator = creator;
+        _projectAccess = projectAccess;
     }
 
     /// <summary>Lists assets visible to the ambient tenant, optionally narrowed to one project via
     /// <c>?projectId=</c> (added 2026-10-30, flat project scoping). Credential-type rows never
     /// carry a value.</summary>
     [HttpGet]
-    public async Task<IActionResult> List([FromQuery] Guid? projectId) => Ok(await _reader.ListAssetsAsync(projectId).ConfigureAwait(false));
+    public async Task<IActionResult> List([FromQuery] Guid? projectId)
+    {
+        // Project membership: narrowed to the caller's projects (plus assets with no project) before it leaves the
+        // controller; a project filter the caller cannot reach yields an empty list, like an unknown project.
+        var assets = await _reader.ListAssetsAsync(projectId).ConfigureAwait(false);
+        var scope = await _projectAccess.GetScopeAsync(HttpContext.RequestAborted).ConfigureAwait(false);
+        return Ok(assets.Where(a => scope.AllowsOrUnassigned(a.ProjectId)).ToList());
+    }
 
     /// <summary>Creates or updates one asset. Requires <c>assets.manage</c>; dispatches to the one
     /// typed writer method matching <see cref="UpsertAssetRequest.AssetTypeName"/>.</summary>
@@ -65,6 +76,8 @@ public sealed class AssetsController : ControllerBase
 
         try
         {
+            // Project membership for a write into a project is enforced in the Assets service through its project validator
+            // (after the persona check, so a caller without the permission still gets 403): a hidden project is the same 404 as a missing one.
             switch (request.AssetTypeName)
             {
                 case "Text":

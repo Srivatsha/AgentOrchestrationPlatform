@@ -51,6 +51,7 @@ These apply to queue items.
 - **Asset:** a named configuration value that workflows look up by name. A credential asset is only a pointer.
 - **Tenant:** your organisation's private space. **Project:** a group of related work inside it.
 - **Persona:** a named set of permissions assigned to users.
+- **Project member:** a person added to a project with a persona. Access to a project follows membership: you see a project only if you are a member, or an Admin.
 
 ## Permissions
 
@@ -63,11 +64,11 @@ A permission decides whether you can see a page or use an action. Personas bundl
 - **workflows.view:** open Workflow Studio and Environments, and read workflows and versions.
 - **workflows.author:** create and edit workflows, save versions, restore versions, manage triggers, and use the AI chat.
 - **workflows.promote:** promote and roll back.
-- **projects.manage:** create, edit and archive projects.
+- **projects.manage:** create, edit, archive and restore projects, and manage project members. For an existing project you must also be an Admin or one of its owners.
 - **queues.manage:** create queues, add items and re-queue items.
 - **assets.manage:** create, edit and delete assets.
-- **personas.manage:** assign and revoke personas.
+- **personas.manage:** assign and revoke personas, and open Users (the list of people with their email). This is the Admin persona.
 - **llm.settings.manage:** open Models; set or delete AI provider keys (Admins for the whole tenant, Project Owners for their own projects). Changing the routing table and tenant keys also needs the Admin persona.
 - **usage.view:** see LLM usage (tokens and cost) on a project's Usage tab and on Models.
 
-Projects, Queues, Assets and Personas are open for reading to everyone in your tenant. Their buttons need the permission above.
+Queues, Assets and Personas are open for reading to everyone in your tenant. Projects show only the ones you are a member of (Admins see all). Their buttons need the permission above.

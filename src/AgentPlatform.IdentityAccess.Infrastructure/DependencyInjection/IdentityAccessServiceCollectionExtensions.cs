@@ -58,6 +58,10 @@ public static class IdentityAccessServiceCollectionExtensions
         services.AddScoped<IPersonaCatalog, PersonaCatalog>();
         services.AddScoped<IPersonaAssignmentService, PersonaAssignmentService>();
 
+        // build-admin-users: the Admin-only user directory (email and personas) and persona holders.
+        services.AddScoped<ITenantUserAdminReader, EfTenantUserAdminReader>();
+        services.AddScoped<ITenantUserAdminService, TenantUserAdminService>();
+
         return services;
     }
 }

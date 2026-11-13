@@ -1,10 +1,10 @@
 # Projects
 
-A **project** groups related workflows, assets, queues and runs, so a team can see its own work without the rest of the tenant's. Any signed-in user can look at projects. Creating, editing and archiving need the permission to manage projects.
+A **project** groups related workflows, assets, queues and runs, so a team can see its own work without the rest of the tenant's. You see only the projects you are a **member** of. Admins see every project. Creating, editing, archiving and managing members need the permission to manage projects, and for an existing project you must also be an Admin or an owner of it.
 
 ## The Projects page
 
-With no project chosen the page is **All projects**: it lists your projects, and you open one by selecting its name or by using the project picker at the top right of the page. The picker's address is `/projects/` followed by the project, so a link opens that project. The page then shows the selected project: its name and description, a row of totals, and up to six tabs. The tab is held in the page address (`?tab=`).
+With no project chosen the page is **All projects**: it lists your projects, and you open one by selecting its name or by using the project picker at the top right of the page. The picker's address is `/projects/` followed by the project, so a link opens that project. The page then shows the selected project: its name and description, a row of totals, and up to seven tabs. The tab is held in the page address (`?tab=`).
 
 ### Totals
 
@@ -19,8 +19,29 @@ With no project chosen the page is **All projects**: it lists your projects, and
 - **Assets:** the project's [assets](/help/assets).
 - **Queues:** the project's [queues](/help/queues).
 - **Runs:** the project's [runs](/help/runs). Back from a run returns to this tab.
+- **Members:** who belongs to the project and with which persona. See below.
 - **AI keys:** the project's own AI provider keys. It shows if you may manage LLM settings. See below.
 - **Usage:** the project's AI tokens and cost. It shows if you may view usage. See below.
+
+## Project members
+
+Membership decides who can see a project and its workflows, runs, queues and assets. A person who is not a member does not see the project at all. A project you cannot see is reported as not found.
+
+The **Members** tab lists each member's name and persona. If you are an Admin or an owner of the project, you also see the controls:
+
+1. Choose a **User** from the tenant. People who are already members are not offered.
+2. Choose the **Persona in this project**: Project Owner, Author, Approver or Viewer. Admin cannot be a project persona.
+3. Select **Add member**.
+
+To remove someone, select **Remove** on their row and confirm. They can no longer see the project. Their account and other projects are not affected.
+
+If you are not allowed, the server refuses and the tab shows an error: only an Admin or an owner of the project can change its members. The Console never shows a change as done unless the server accepted it.
+
+When you create a project, you become its Project Owner.
+
+## If you see no projects
+
+The page says **No projects to show**. You see only the projects you are a member of. Ask an Admin or the owner of the project to add you.
 
 ## AI keys and usage
 
@@ -49,6 +70,15 @@ If the name is already taken, the form says so.
 2. Confirm. The dialog explains what happens: the project leaves the project list and can no longer be selected. Its workflows, assets and queues are **not** deleted.
 
 If archiving fails, an error message is shown on the page.
+
+## Restore an archived project
+
+An Admin or an owner of a project can bring it back.
+
+1. On **All projects**, select **Show archived**. Admins see every archived project. Owners see their own.
+2. Select **Restore** on the project and confirm. The project returns to the list and can be selected again.
+
+Restoring deletes nothing. If it fails, for example because you are not allowed, an error message is shown and the project stays archived.
 
 ## If you cannot see New project, Edit or Archive
 

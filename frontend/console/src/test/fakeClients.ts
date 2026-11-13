@@ -14,6 +14,7 @@ import type { IProjectClient, ProjectMember, ProjectSummary } from '../api/IProj
 import type { IQueueClient, QueueItemStatus, QueueItemsPage, WorkQueueSummary } from '../api/IQueueClient';
 import type { AssetSummary, AssetTypeName, IAssetClient } from '../api/IAssetClient';
 import type { IPersonaClient, Persona } from '../api/IPersonaClient';
+import type { AdminUser, DirectoryMember, IAdminUsersClient, PersonaHolders } from '../api/IAdminUsersClient';
 import type { DashboardSummary, IDashboardClient, ProjectMetricsSummary } from '../api/IDashboardClient';
 import type { IWorkflowRunReadClient } from '../api/IWorkflowRunReadClient';
 import type { ApprovalDecision, ApprovalTask, ApprovalTaskDetail, RunDetail, RunSummaryPage } from '../api/types';
@@ -172,6 +173,7 @@ abstract class RecordingFake {
 /** A configurable fake `IProjectClient`: serves fixed projects and members, records writes. */
 export class FakeProjectClient extends RecordingFake implements IProjectClient {
   projects: ProjectSummary[];
+  archived: ProjectSummary[] = [];
   members: ProjectMember[];
 
   /**
@@ -188,6 +190,17 @@ export class FakeProjectClient extends RecordingFake implements IProjectClient {
   async listProjects(): Promise<ProjectSummary[]> {
     this.record('listProjects', []);
     return this.projects;
+  }
+
+  /** @returns The configured archived projects. */
+  async listArchivedProjects(): Promise<ProjectSummary[]> {
+    this.record('listArchivedProjects', []);
+    return this.archived;
+  }
+
+  /** Records the restore (or throws the scripted error). */
+  async restoreProject(projectId: string): Promise<void> {
+    this.record('restoreProject', [projectId]);
   }
 
   /** Records the create and returns a fixed id. */
@@ -335,6 +348,44 @@ export class FakePersonaClient extends RecordingFake implements IPersonaClient {
   /** Records the revoke (or throws the scripted error). */
   async revoke(userId: string, personaRoleId: string): Promise<void> {
     this.record('revoke', [userId, personaRoleId]);
+  }
+}
+
+/** A configurable fake `IAdminUsersClient`: serves fixed users, holders and directory, filters users by search text. */
+export class FakeAdminUsersClient extends RecordingFake implements IAdminUsersClient {
+  users: AdminUser[];
+  holders: PersonaHolders[];
+  directory: DirectoryMember[];
+
+  /**
+   * @param users What `listUsers` returns (filtered by the search text).
+   * @param holders What `listPersonaHolders` returns.
+   * @param directory What `listDirectory` returns.
+   */
+  constructor(users: AdminUser[] = [], holders: PersonaHolders[] = [], directory: DirectoryMember[] = []) {
+    super();
+    this.users = users;
+    this.holders = holders;
+    this.directory = directory;
+  }
+
+  /** @returns The users whose name or email contains the search text (case-insensitive). */
+  async listUsers(search?: string): Promise<AdminUser[]> {
+    this.record('listUsers', [search]);
+    const q = (search ?? '').trim().toLowerCase();
+    return q ? this.users.filter((u) => u.displayName.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)) : this.users;
+  }
+
+  /** @returns The configured persona holders. */
+  async listPersonaHolders(): Promise<PersonaHolders[]> {
+    this.record('listPersonaHolders', []);
+    return this.holders;
+  }
+
+  /** @returns The configured name-only directory. */
+  async listDirectory(): Promise<DirectoryMember[]> {
+    this.record('listDirectory', []);
+    return this.directory;
   }
 }
 

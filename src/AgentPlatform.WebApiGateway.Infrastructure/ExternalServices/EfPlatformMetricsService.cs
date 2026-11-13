@@ -39,8 +39,49 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
 
     /// <summary>Fixed join that resolves a run's project; appended only when a project filter is supplied. Never built from input.</summary>
     private const string RunProjectJoin =
-        " JOIN registry.WorkflowVersions wv ON wv.WorkflowVersionId = rh.WorkflowVersionId" +
-        " JOIN registry.WorkflowDefinitions wd ON wd.WorkflowId = wv.WorkflowId";
+        " LEFT JOIN registry.WorkflowVersions wv ON wv.WorkflowVersionId = rh.WorkflowVersionId" +
+        " LEFT JOIN registry.WorkflowDefinitions wd ON wd.WorkflowId = wv.WorkflowId";
+
+    private const string ApprovalProjectJoin =
+        " LEFT JOIN registry.WorkflowVersions wv ON wv.WorkflowVersionId = r.WorkflowVersionId" +
+        " LEFT JOIN registry.WorkflowDefinitions wd ON wd.WorkflowId = wv.WorkflowId";
+
+    /// <summary>
+    /// Project membership (build-admin-users): builds the fixed predicate that keeps rows of the caller's projects, or of
+    /// resources with no project. Null ids means unrestricted (a tenant Admin) and adds nothing. Only parameter names are
+    /// appended to the statement; the ids themselves are bound as parameters.
+    /// </summary>
+    /// <param name="projectColumn">The project column to test, e.g. wd.ProjectId.</param>
+    /// <param name="ids">The accessible project ids, or null for unrestricted.</param>
+    /// <returns>An empty string, or " AND (col IS NULL OR col IN (@acc0, ...))".</returns>
+    private static string ScopePredicate(string projectColumn, IReadOnlyCollection<Guid>? ids)
+    {
+        if (ids is null)
+        {
+            return string.Empty;
+        }
+
+        return ids.Count == 0
+            ? " AND " + projectColumn + " IS NULL"
+            : " AND (" + projectColumn + " IS NULL OR " + projectColumn + " IN (" + string.Join(",", ids.Select((_, i) => "@acc" + i)) + "))";
+    }
+
+    /// <summary>Binds the accessible project ids as @acc0..@accN parameters (a no-op for unrestricted).</summary>
+    /// <param name="command">The command carrying a <see cref="ScopePredicate"/>.</param>
+    /// <param name="ids">The accessible project ids, or null.</param>
+    private static void AddScopeParameters(SqlCommand command, IReadOnlyCollection<Guid>? ids)
+    {
+        if (ids is null)
+        {
+            return;
+        }
+
+        var index = 0;
+        foreach (var id in ids)
+        {
+            command.Parameters.Add("@acc" + index++, SqlDbType.UniqueIdentifier).Value = id;
+        }
+    }
 
     private readonly string _connectionString;
 
@@ -60,16 +101,16 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
     /// 3. Combine the five results into one <see cref="DashboardSummary"/>.
     /// The caller (DashboardController) has already validated projectId through IProjectReader.
     /// </remarks>
-    public async Task<DashboardSummary> GetDashboardSummaryAsync(Guid tenantId, Guid? projectId, DateTimeOffset windowStart)
+    public async Task<DashboardSummary> GetDashboardSummaryAsync(Guid tenantId, Guid? projectId, DateTimeOffset windowStart, IReadOnlyCollection<Guid>? accessibleProjectIds = null)
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync().ConfigureAwait(false);
 
-        var runs = await GetRunSummaryAsync(connection, tenantId, projectId, windowStart).ConfigureAwait(false);
-        var approvals = await GetApprovalSlaSummaryAsync(connection, tenantId, windowStart).ConfigureAwait(false);
-        var queues = await GetQueueThroughputSummaryAsync(connection, tenantId, null, windowStart).ConfigureAwait(false);
-        var cost = await GetCostSummaryAsync(connection, tenantId, windowStart).ConfigureAwait(false);
-        var agentActivity = await GetRecordedSessionSummaryAsync(connection, tenantId, windowStart).ConfigureAwait(false);
+        var runs = await GetRunSummaryAsync(connection, tenantId, projectId, windowStart, accessibleProjectIds).ConfigureAwait(false);
+        var approvals = await GetApprovalSlaSummaryAsync(connection, tenantId, windowStart, accessibleProjectIds).ConfigureAwait(false);
+        var queues = await GetQueueThroughputSummaryAsync(connection, tenantId, null, windowStart, accessibleProjectIds).ConfigureAwait(false);
+        var cost = await GetCostSummaryAsync(connection, tenantId, windowStart, accessibleProjectIds).ConfigureAwait(false);
+        var agentActivity = await GetRecordedSessionSummaryAsync(connection, tenantId, windowStart, accessibleProjectIds).ConfigureAwait(false);
 
         return new DashboardSummary(runs, approvals, queues, cost, agentActivity);
     }
@@ -206,8 +247,9 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
     /// <param name="projectId">Optional project filter, already validated by the caller.</param>
     /// <param name="windowStart">Start of the window for terminal statuses.</param>
     /// <returns>The run counts and success rate.</returns>
-    private static async Task<RunSummary> GetRunSummaryAsync(SqlConnection connection, Guid tenantId, Guid? projectId, DateTimeOffset windowStart)
+    private static async Task<RunSummary> GetRunSummaryAsync(SqlConnection connection, Guid tenantId, Guid? projectId, DateTimeOffset windowStart, IReadOnlyCollection<Guid>? accessibleProjectIds)
     {
+        var scoped = accessibleProjectIds is not null;
         var sql = @"
             SELECT
                 COUNT(CASE WHEN rh.Status = 'Queued' THEN 1 END) AS QueuedCount,
@@ -216,11 +258,12 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
                 COUNT(CASE WHEN rh.Status = 'Completed' AND rh.CompletedAt >= @WindowStart THEN 1 END) AS CompletedCount,
                 COUNT(CASE WHEN rh.Status = 'Failed' AND rh.CompletedAt >= @WindowStart THEN 1 END) AS FailedCount,
                 COUNT(CASE WHEN rh.Status = 'Cancelled' AND rh.CompletedAt >= @WindowStart THEN 1 END) AS CancelledCount
-            FROM execution.RunHistory rh" + (projectId is null ? string.Empty : RunProjectJoin) + @"
-            WHERE rh.TenantId = @TenantId" + (projectId is null ? string.Empty : " AND wd.ProjectId = @ProjectId") + ";";
+            FROM execution.RunHistory rh" + (projectId is null && !scoped ? string.Empty : RunProjectJoin) + @"
+            WHERE rh.TenantId = @TenantId" + (projectId is null ? string.Empty : " AND wd.ProjectId = @ProjectId") + ScopePredicate("wd.ProjectId", accessibleProjectIds) + ";";
 
         await using var command = CreateCommand(connection, sql, tenantId);
         AddWindowStart(command, windowStart);
+        AddScopeParameters(command, accessibleProjectIds);
         if (projectId is not null)
         {
             command.Parameters.Add("@ProjectId", SqlDbType.UniqueIdentifier).Value = projectId.Value;
@@ -258,37 +301,41 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
     /// <param name="tenantId">The caller's tenant.</param>
     /// <param name="windowStart">Start of the window for the median.</param>
     /// <returns>The approvals summary.</returns>
-    private static async Task<ApprovalSlaSummary> GetApprovalSlaSummaryAsync(SqlConnection connection, Guid tenantId, DateTimeOffset windowStart)
+    private static async Task<ApprovalSlaSummary> GetApprovalSlaSummaryAsync(SqlConnection connection, Guid tenantId, DateTimeOffset windowStart, IReadOnlyCollection<Guid>? accessibleProjectIds)
     {
-        const string countSql = @"
+        var countSql = @"
             SELECT
                 COUNT(CASE WHEN t.Status = 'Pending' THEN 1 END) AS PendingCount,
                 COUNT(CASE WHEN t.Status = 'Pending' AND t.SlaDeadline < SYSUTCDATETIME() THEN 1 END) AS BreachedCount
             FROM hitl.ApprovalTasks t
-            JOIN execution.RunHistory r ON r.RunId = t.RunId
-            WHERE r.TenantId = @TenantId;";
+            JOIN execution.RunHistory r ON r.RunId = t.RunId" + ApprovalProjectJoin + @"
+            WHERE r.TenantId = @TenantId" + ScopePredicate("wd.ProjectId", accessibleProjectIds) + ";";
 
         int pending;
         int breached;
         await using (var command = CreateCommand(connection, countSql, tenantId))
+        {
+            AddScopeParameters(command, accessibleProjectIds);
         await using (var reader = await command.ExecuteReaderAsync().ConfigureAwait(false))
         {
             await reader.ReadAsync().ConfigureAwait(false);
             pending = reader.GetInt32(0);
             breached = reader.GetInt32(1);
         }
+        }
 
         // OVER () repeats the one median on every row, so TOP 1 returns it; no qualifying row returns no row.
-        const string medianSql = @"
+        var medianSql = @"
             SELECT TOP 1 PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY CAST(DATEDIFF_BIG(MILLISECOND, t.CreatedAt, t.ResolvedAt) AS FLOAT)) OVER () AS MedianMs
             FROM hitl.ApprovalTasks t
-            JOIN execution.RunHistory r ON r.RunId = t.RunId
-            WHERE r.TenantId = @TenantId AND t.Status = 'Resolved' AND t.ResolvedAt IS NOT NULL AND t.ResolvedAt >= @WindowStart;";
+            JOIN execution.RunHistory r ON r.RunId = t.RunId" + ApprovalProjectJoin + @"
+            WHERE r.TenantId = @TenantId AND t.Status = 'Resolved' AND t.ResolvedAt IS NOT NULL AND t.ResolvedAt >= @WindowStart" + ScopePredicate("wd.ProjectId", accessibleProjectIds) + ";";
 
         double? medianMinutes = null;
         await using (var command = CreateCommand(connection, medianSql, tenantId))
         {
             AddWindowStart(command, windowStart);
+            AddScopeParameters(command, accessibleProjectIds);
             var scalar = await command.ExecuteScalarAsync().ConfigureAwait(false);
             if (scalar is double medianMs)
             {
@@ -321,7 +368,7 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
     /// <param name="projectId">Optional project filter (project metrics only; the dashboard passes null).</param>
     /// <param name="windowStart">Start of the window for completed items, or null for all-time.</param>
     /// <returns>The queue throughput summary.</returns>
-    private static async Task<QueueThroughputSummary> GetQueueThroughputSummaryAsync(SqlConnection connection, Guid tenantId, Guid? projectId, DateTimeOffset? windowStart)
+    private static async Task<QueueThroughputSummary> GetQueueThroughputSummaryAsync(SqlConnection connection, Guid tenantId, Guid? projectId, DateTimeOffset? windowStart, IReadOnlyCollection<Guid>? accessibleProjectIds = null)
     {
         var sql = $@"
             SELECT
@@ -335,9 +382,10 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
                          THEN CAST(DATEDIFF_BIG(MILLISECOND, i.StartedAt, i.EndedAt) AS FLOAT) END) AS AvgProcessingMs
             FROM queues.QueueItems i
             JOIN queues.WorkQueues q ON q.QueueId = i.QueueId
-            WHERE q.TenantId = @TenantId" + (projectId is null ? string.Empty : " AND q.ProjectId = @ProjectId") + ";";
+            WHERE q.TenantId = @TenantId" + (projectId is null ? string.Empty : " AND q.ProjectId = @ProjectId") + ScopePredicate("q.ProjectId", accessibleProjectIds) + ";";
 
         await using var command = CreateCommand(connection, sql, tenantId);
+        AddScopeParameters(command, accessibleProjectIds);
         var windowParameter = command.Parameters.Add("@WindowStart", SqlDbType.DateTime2);
         windowParameter.Value = windowStart is null ? DBNull.Value : windowStart.Value.UtcDateTime;
         if (projectId is not null)
@@ -365,19 +413,20 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
     /// <param name="tenantId">The caller's tenant.</param>
     /// <param name="windowStart">Start of the window.</param>
     /// <returns>The cost summary.</returns>
-    private static async Task<CostSummary> GetCostSummaryAsync(SqlConnection connection, Guid tenantId, DateTimeOffset windowStart)
+    private static async Task<CostSummary> GetCostSummaryAsync(SqlConnection connection, Guid tenantId, DateTimeOffset windowStart, IReadOnlyCollection<Guid>? accessibleProjectIds)
     {
-        const string sql = @"
+        var sql = @"
             SELECT
                 ISNULL(SUM(CostUsd), 0) AS TotalCostUsd,
                 ISNULL(SUM(CAST(PromptTokens AS BIGINT)), 0) AS TotalPromptTokens,
                 ISNULL(SUM(CAST(CompletionTokens AS BIGINT)), 0) AS TotalCompletionTokens,
                 COUNT(*) AS CallCount
             FROM observability.CostLedger
-            WHERE TenantId = @TenantId AND RecordedAt >= @WindowStart;";
+            WHERE TenantId = @TenantId AND RecordedAt >= @WindowStart" + ScopePredicate("ProjectId", accessibleProjectIds) + ";";
 
         await using var command = CreateCommand(connection, sql, tenantId);
         AddWindowStart(command, windowStart);
+        AddScopeParameters(command, accessibleProjectIds);
         await using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
         await reader.ReadAsync().ConfigureAwait(false);
 
@@ -397,18 +446,19 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
     /// <param name="tenantId">The caller's tenant.</param>
     /// <param name="windowStart">Start of the window for the started-in-window count.</param>
     /// <returns>The recorded-session counts.</returns>
-    private static async Task<AgentActivitySummary> GetRecordedSessionSummaryAsync(SqlConnection connection, Guid tenantId, DateTimeOffset windowStart)
+    private static async Task<AgentActivitySummary> GetRecordedSessionSummaryAsync(SqlConnection connection, Guid tenantId, DateTimeOffset windowStart, IReadOnlyCollection<Guid>? accessibleProjectIds)
     {
-        const string sql = @"
+        var sql = @"
             SELECT
                 COUNT(CASE WHEN s.EndedAt IS NULL THEN 1 END) AS ActiveCount,
                 COUNT(CASE WHEN s.StartedAt >= @WindowStart THEN 1 END) AS StartedInWindowCount
             FROM security.SessionRecordingIndex s
-            JOIN execution.RunHistory r ON r.RunId = s.RunId
-            WHERE r.TenantId = @TenantId;";
+            JOIN execution.RunHistory r ON r.RunId = s.RunId" + ApprovalProjectJoin + @"
+            WHERE r.TenantId = @TenantId" + ScopePredicate("wd.ProjectId", accessibleProjectIds) + ";";
 
         await using var command = CreateCommand(connection, sql, tenantId);
         AddWindowStart(command, windowStart);
+        AddScopeParameters(command, accessibleProjectIds);
         await using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
         await reader.ReadAsync().ConfigureAwait(false);
 

@@ -84,9 +84,15 @@ public sealed class EfWorkflowDefinitionStore : IWorkflowDefinitionStore
     /// <inheritdoc />
     /// <remarks>Reads through the tenant-filtered WorkflowDefinitions DbSet, optionally narrowed
     /// to one project - the same tenant isolation every other read in this store relies on.</remarks>
-    public async Task<IReadOnlyList<WorkflowSummary>> ListAsync(Guid? projectId)
+    public async Task<IReadOnlyList<WorkflowSummary>> ListAsync(Guid? projectId, IReadOnlyCollection<Guid>? accessibleProjectIds = null)
     {
         var query = _db.ActiveWorkflowDefinitions.AsNoTracking();
+        if (accessibleProjectIds is not null)
+        {
+            var accessible = accessibleProjectIds.ToList();
+            query = query.Where(d => d.ProjectId == null || accessible.Contains(d.ProjectId.Value));
+        }
+
         if (projectId.HasValue)
         {
             query = query.Where(d => d.ProjectId == projectId.Value);
