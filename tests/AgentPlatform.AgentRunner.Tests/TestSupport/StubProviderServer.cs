@@ -87,6 +87,13 @@ public sealed class StubProviderServer : IAsyncDisposable
                     context.Request.Headers.TryGetValue("Authorization", out var auth) ? auth.ToString() : null,
                     body);
                 server!._requests.Enqueue(request);
+                if (request.Path.EndsWith("/messages", StringComparison.Ordinal) && HasUnsafeToolId(body))
+                {
+                    // Like the real Anthropic API: tool_use.id and tool_use_id must match ^[a-zA-Z0-9_-]+$.
+                    Interlocked.Increment(ref count);
+                    return Results.Content("{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"tool_use ids must match ^[a-zA-Z0-9_-]+$\"}}", "application/json", statusCode: 400);
+                }
+
                 var (status, answer) = respond(Interlocked.Increment(ref count), request);
                 return Results.Content(answer, "application/json", statusCode: status);
             });
@@ -106,6 +113,55 @@ public sealed class StubProviderServer : IAsyncDisposable
         }
 
         throw new InvalidOperationException("No free port in 8500-8599 for the stub provider.");
+    }
+
+    /// <summary>Whether an Anthropic request body carries a tool_use id or tool_use_id that fails ^[a-zA-Z0-9_-]+$.</summary>
+    /// <param name="body">The request body text.</param>
+    /// <returns>True when any such id is unsafe; false when all are safe or the body is not JSON.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Parse the body; a non-JSON body is not this check's concern.
+    /// 2. Walk every element; for a tool_use object test its id, and for any object test its tool_use_id.
+    /// </remarks>
+    private static bool HasUnsafeToolId(string body)
+    {
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(body);
+            return Walk(document.RootElement);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
+
+        static bool Unsafe(System.Text.Json.JsonElement value) =>
+            value.ValueKind != System.Text.Json.JsonValueKind.String
+            || !System.Text.RegularExpressions.Regex.IsMatch(value.GetString() ?? string.Empty, "^[a-zA-Z0-9_-]+$");
+
+        static bool Walk(System.Text.Json.JsonElement element)
+        {
+            switch (element.ValueKind)
+            {
+                case System.Text.Json.JsonValueKind.Object:
+                    if (element.TryGetProperty("tool_use_id", out var useId) && Unsafe(useId))
+                    {
+                        return true;
+                    }
+
+                    if (element.TryGetProperty("type", out var type) && type.ValueKind == System.Text.Json.JsonValueKind.String
+                        && type.GetString() == "tool_use" && (!element.TryGetProperty("id", out var id) || Unsafe(id)))
+                    {
+                        return true;
+                    }
+
+                    return element.EnumerateObject().Any(p => Walk(p.Value));
+                case System.Text.Json.JsonValueKind.Array:
+                    return element.EnumerateArray().Any(Walk);
+                default:
+                    return false;
+            }
+        }
     }
 
     /// <summary>Whether something already accepts connections on a loopback port.</summary>

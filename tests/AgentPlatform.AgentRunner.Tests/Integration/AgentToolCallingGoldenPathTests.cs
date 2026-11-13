@@ -68,7 +68,10 @@ public sealed class AgentToolCallingGoldenPathTests
         ThreeCallsInOneResponse,
 
         /// <summary>Call the pinned tool twice in one response with the SAME id.</summary>
-        DuplicateIdInOneResponse
+        DuplicateIdInOneResponse,
+
+        /// <summary>Anthropic only: the same tool_use id in turn one and again in turn two, then an answer.</summary>
+        DuplicateIdAcrossTurns
     }
 
     /// <summary>Everything one test needs.</summary>
@@ -211,6 +214,7 @@ public sealed class AgentToolCallingGoldenPathTests
             [{"type":"tool_use","id":"toolu_dup","name":"lookup_items","input":{"q":"a"}},
              {"type":"tool_use","id":"toolu_dup","name":"lookup_items","input":{"q":"b"}}]
             """,
+        Scenario.DuplicateIdAcrossTurns => """[{"type":"tool_use","id":"toolu_same","name":"lookup_items","input":{"q":"a"}}]""",
         _ => """[{"type":"tool_use","id":"toolu_g1","name":"lookup_items","input":{"q":"invoice 7"}}]"""
     };
 
@@ -218,9 +222,11 @@ public sealed class AgentToolCallingGoldenPathTests
     private static (int Status, string Body) AnthropicResponse(Scenario scenario, StubRequest request)
     {
         using var document = JsonDocument.Parse(request.Body);
-        var hasResult = document.RootElement.GetProperty("messages").EnumerateArray().Any(m =>
-            m.GetProperty("content").ValueKind == JsonValueKind.Array
-            && m.GetProperty("content").EnumerateArray().Any(b => b.GetProperty("type").GetString() == "tool_result"));
+        var resultBlocks = document.RootElement.GetProperty("messages").EnumerateArray()
+            .Where(m => m.GetProperty("content").ValueKind == JsonValueKind.Array)
+            .SelectMany(m => m.GetProperty("content").EnumerateArray())
+            .Count(b => b.GetProperty("type").GetString() == "tool_result");
+        var hasResult = scenario == Scenario.DuplicateIdAcrossTurns ? resultBlocks >= 2 : resultBlocks >= 1;
         return hasResult
             ? (200, """{"content":[{"type":"text","text":"Invoice 7 found."}],"stop_reason":"end_turn","usage":{"input_tokens":70,"output_tokens":9}}""")
             : (200, "{\"content\":[{\"type\":\"text\",\"text\":\"Looking it up.\"}," + AnthropicToolUse(scenario)[1..^1] + "],\"stop_reason\":\"tool_use\",\"usage\":{\"input_tokens\":50,\"output_tokens\":20}}");
@@ -515,6 +521,27 @@ public sealed class AgentToolCallingGoldenPathTests
             : messages.EnumerateArray().Where(m => m.GetProperty("role").GetString() == "tool").Select(m => m.GetProperty("tool_call_id").GetString()).ToList();
         Assert.Equal(2, resultIds.Count);
         Assert.Equal(2, resultIds.Distinct().Count());
+    }
+
+    /// <summary>
+    /// Anthropic only: the same tool_use id reused in a later turn is refused as duplicate_id and renamed to a provider-safe id, so the stub
+    /// (which returns 400 for any id outside ^[a-zA-Z0-9_-]+$) lets the run reach its final answer; only the first call dispatches.
+    /// </summary>
+    [Fact]
+    public async Task DuplicateToolCallId_AcrossTurns_Anthropic_NodeDoesNotFail_WireIdsAreSafe()
+    {
+        await using var rig = await BuildAsync(Wire.Anthropic, Scenario.DuplicateIdAcrossTurns);
+
+        var result = await RunAsync(rig);
+
+        Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
+        var calls = OutputOf(result).GetProperty("toolCalls");
+        Assert.Equal(2, calls.GetArrayLength());
+        Assert.Equal("succeeded", calls[0].GetProperty("outcome").GetString());
+        Assert.Equal("refused", calls[1].GetProperty("outcome").GetString());
+        Assert.Contains("duplicate_id", calls[1].GetProperty("result").GetString());
+        Assert.Single(rig.Registry.Connector.Invocations);
+        Assert.Equal(3, rig.Stub.Requests.Count);
     }
 
     /// <summary>With no provider key stored, the call is refused before any HTTP request: the stub sees nothing and the node fails with a clear message.</summary>

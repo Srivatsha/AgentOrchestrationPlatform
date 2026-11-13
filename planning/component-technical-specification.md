@@ -819,8 +819,9 @@ flattened string:
 - **`harness.turn` is unchanged**: it still sends its assembled prompt as one `user` message and never carries typed messages.
 - **Malformed and unknown calls.** The provider adapter marks a tool call malformed (missing id or name, arguments that are not valid JSON or not
   a JSON object, or an id repeated within the response or reusing an earlier id on the node: reason `duplicate_id`, where the Harness first gives the
-  repeat a collision-free platform id so the conversation keeps unique ids for the provider). The Harness refuses such a call as a recorded `tool_call_malformed` outcome, and refuses a name that is not on the pinned
-  allow-list as `tool_not_allowed`; neither reaches `IToolInvoker` or the tool binding, and each is returned to the model as an error `tool` message.
+  repeat a collision-free, deterministic platform id such as `dup_{iteration}_{n}` so the conversation keeps unique ids for the provider; every id sent to a provider matches
+  `^[A-Za-z0-9_-]{1,40}$`, and a model id that does not is silently renamed `tc_{iteration}_{n}` and still dispatched, since the id is only a correlation key). For agent runs (`agent.invoke`) the Harness refuses such a call as a recorded `tool_call_malformed` outcome, and refuses a name that is not on the pinned
+  allow-list as `tool_not_allowed`; neither reaches `IToolInvoker` or the tool binding in an agent run (the `harness.turn` path is pre-existing and unchanged), and each is returned to the model as an error `tool` message.
   The model never selects a connector, an operation or a credential scope.
 - **Caps replace the fixed ceiling.** The old fixed 8 calls per response and 32 per node execution are now data: each agent version carries
   `MaxToolCallsPerResponse` (1 to 64) and `MaxToolCallsPerNode` (1 to 1000, never below the per-response value), both under a tenant-wide

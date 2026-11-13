@@ -519,15 +519,15 @@ public sealed class ToolCallingAdapterTests
             Request(
                 null,
                 new LlmMessage("user", "go"),
-                new LlmMessage("assistant", string.Empty, ToolCalls: new[] { new LlmToolCall("t1", "lookup_items", "{}"), new LlmToolCall("t1~dup1", "lookup_items", "{}") }),
+                new LlmMessage("assistant", string.Empty, ToolCalls: new[] { new LlmToolCall("t1", "lookup_items", "{}"), new LlmToolCall("dup_1_1", "lookup_items", "{}") }),
                 new LlmMessage("tool", """{"ok":true}""", ToolCallId: "t1"),
-                new LlmMessage("tool", """{"error":"tool_call_malformed"}""", ToolCallId: "t1~dup1", IsToolError: true)),
+                new LlmMessage("tool", """{"error":"tool_call_malformed"}""", ToolCallId: "dup_1_1", IsToolError: true)),
             default);
 
         var messages = JsonDocument.Parse(handler.LastRequestBody!).RootElement.GetProperty("messages");
         var useIds = messages[1].GetProperty("content").EnumerateArray().Select(b => b.GetProperty("id").GetString()).ToArray();
         var resultIds = messages[2].GetProperty("content").EnumerateArray().Select(b => b.GetProperty("tool_use_id").GetString()).ToArray();
-        Assert.Equal(new[] { "t1", "t1~dup1" }, useIds);
+        Assert.Equal(new[] { "t1", "dup_1_1" }, useIds);
         Assert.Equal(useIds, resultIds);
     }
 
@@ -541,15 +541,15 @@ public sealed class ToolCallingAdapterTests
             Request(
                 null,
                 new LlmMessage("user", "go"),
-                new LlmMessage("assistant", string.Empty, ToolCalls: new[] { new LlmToolCall("c1", "lookup_items", "{}"), new LlmToolCall("c1~dup1", "lookup_items", "{}") }),
+                new LlmMessage("assistant", string.Empty, ToolCalls: new[] { new LlmToolCall("c1", "lookup_items", "{}"), new LlmToolCall("dup_1_1", "lookup_items", "{}") }),
                 new LlmMessage("tool", """{"ok":true}""", ToolCallId: "c1"),
-                new LlmMessage("tool", """{"error":"tool_call_malformed"}""", ToolCallId: "c1~dup1", IsToolError: true)),
+                new LlmMessage("tool", """{"error":"tool_call_malformed"}""", ToolCallId: "dup_1_1", IsToolError: true)),
             default);
 
         var messages = JsonDocument.Parse(handler.LastRequestBody!).RootElement.GetProperty("messages");
         var callIds = messages[1].GetProperty("tool_calls").EnumerateArray().Select(c => c.GetProperty("id").GetString()).ToArray();
         var resultIds = new[] { messages[2].GetProperty("tool_call_id").GetString(), messages[3].GetProperty("tool_call_id").GetString() };
-        Assert.Equal(new[] { "c1", "c1~dup1" }, callIds);
+        Assert.Equal(new[] { "c1", "dup_1_1" }, callIds);
         Assert.Equal(callIds, resultIds);
     }
 

@@ -231,7 +231,7 @@ public sealed class AgentHarnessService : IAgentHarness
                 return new HarnessResult(HarnessOutcome.FinalAnswer, finalText, context, iterations, toolRecords);
             }
 
-            var uniqueCalls = EnsureUniqueToolCallIds(parsed.ToolCalls, usedToolCallIds);
+            var uniqueCalls = EnsureUniqueToolCallIds(parsed.ToolCalls, usedToolCallIds, iterations);
             var assistantTurn = AgentTurn.Create(
                 AgentTurnRole.Assistant,
                 response.AssistantText,
@@ -362,44 +362,74 @@ public sealed class AgentHarnessService : IAgentHarness
     }
 
     /// <summary>
-    /// Makes every tool call id in a response unique on this node: a model-supplied id repeated within the response, or
-    /// reusing an id from an earlier turn, is replaced by a platform-assigned id and flagged <c>duplicate_id</c> so it is refused.
+    /// Makes every tool call id in a response unique on this node and provider-safe: a model-supplied id repeated within the
+    /// response, or reusing an id from an earlier turn, is replaced by a platform-assigned id and flagged <c>duplicate_id</c> so
+    /// it is refused; an id that is not provider-safe is silently renamed and the call is otherwise handled normally.
     /// </summary>
     /// <param name="calls">The calls the parser produced for this response.</param>
     /// <param name="usedIds">Every id already used on this node; updated with the ids of this response.</param>
-    /// <returns>The calls in the same order, with colliding ids replaced.</returns>
+    /// <param name="iteration">The 1-based loop iteration, used to build deterministic platform ids.</param>
+    /// <returns>The calls in the same order, with colliding or unsafe ids replaced.</returns>
     /// <remarks>
-    /// Design: providers reject two tool results carrying the same id, so a collision cannot simply be passed on. The first
-    /// use of an id keeps it (and is handled normally). Every later use gets a fresh platform id
-    /// (<c>{id}~dup{n}</c>, bumped until unused) and the malformed reason <c>duplicate_id</c>. The history the provider next
-    /// sees therefore has unique ids on the assistant tool calls and on their tool results, the refused call is still answered
-    /// with an error result, and it is recorded and never dispatched. Ids are compared ordinally.
+    /// Design: providers reject two tool results carrying the same id, and Anthropic additionally requires ids to match
+    /// <c>^[a-zA-Z0-9_-]+$</c>, so neither a collision nor an unsafe id can simply be passed on (a history built on one provider
+    /// may be replayed to another through a fallback chain). A safe id is <c>[A-Za-z0-9_-]{1,40}</c>. Platform ids never embed
+    /// model text: <c>dup_{iteration}_{n}</c> for a duplicate and <c>tc_{iteration}_{n}</c> for an unsafe id, bumped until
+    /// unused, and deterministic (no randomness) because node results may be replayed. Choice for H1: an unsafe id is a silent
+    /// safe rename that still dispatches, since the id is only a correlation key; it is not a malformed refusal. Ids are
+    /// compared ordinally.
     /// Steps:
-    /// 1. For each call, if its id is unused, keep it and mark it used.
-    /// 2. Otherwise find the first free <c>{id}~dup{n}</c>, mark it used, and keep the call with that id and reason duplicate_id
-    ///    (an earlier malformed reason is kept, since the call is refused either way).
+    /// 1. For each call, if its id is safe and unused, keep it and mark it used.
+    /// 2. Otherwise pick the first free platform id (dup_ for a duplicate, tc_ for an unsafe id) and mark it used.
+    /// 3. A duplicate keeps an earlier malformed reason or gets duplicate_id; an unsafe id keeps its reason unchanged.
     /// </remarks>
-    private static IReadOnlyList<ParsedToolCall> EnsureUniqueToolCallIds(IReadOnlyList<ParsedToolCall> calls, HashSet<string> usedIds)
+    private static IReadOnlyList<ParsedToolCall> EnsureUniqueToolCallIds(
+        IReadOnlyList<ParsedToolCall> calls, HashSet<string> usedIds, int iteration)
     {
         var result = new List<ParsedToolCall>(calls.Count);
         foreach (var call in calls)
         {
-            if (usedIds.Add(call.ToolCallId))
+            var safe = IsProviderSafeToolCallId(call.ToolCallId);
+            if (safe && usedIds.Add(call.ToolCallId))
             {
                 result.Add(call);
                 continue;
             }
 
+            var prefix = safe ? "dup" : "tc";
             var n = 1;
             string fresh;
             do
             {
-                fresh = $"{call.ToolCallId}~dup{n++}";
+                fresh = $"{prefix}_{iteration}_{n++}";
             }
             while (!usedIds.Add(fresh));
-            result.Add(call with { ToolCallId = fresh, MalformedReason = call.MalformedReason ?? "duplicate_id" });
+            result.Add(call with { ToolCallId = fresh, MalformedReason = call.MalformedReason ?? (safe ? "duplicate_id" : null) });
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// True when the id is 1 to 40 characters of ASCII letters, digits, underscore or hyphen.
+    /// </summary>
+    /// <param name="id">The model-supplied tool call id.</param>
+    /// <returns>Whether every provider accepts the id as is.</returns>
+    private static bool IsProviderSafeToolCallId(string? id)
+    {
+        if (string.IsNullOrEmpty(id) || id.Length > 40)
+        {
+            return false;
+        }
+
+        foreach (var c in id)
+        {
+            if (!(c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '-'))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

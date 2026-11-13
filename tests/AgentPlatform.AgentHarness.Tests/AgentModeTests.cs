@@ -365,4 +365,40 @@ public class AgentModeTests
         Assert.Equal(2, ids.Length);
         Assert.Equal(2, ids.Distinct().Count());
     }
+
+    /// <summary>
+    /// Every id the harness records or sends back is provider-safe (1 to 40 of letters, digits, underscore, hyphen), covering a repeat in one
+    /// response, a filled call-1 repeated across turns, a model id equal to a generated form, and unsafe ids (a tilde, 60 characters).
+    /// </summary>
+    [Fact]
+    public async Task EveryIdProduced_IsProviderSafe_AndUnique()
+    {
+        var long60 = new string('x', 60);
+        var llm = new ScriptedLlmClient(new[]
+        {
+            new LlmResponse(null, CallsWithIds("lookup", "a", "a", "dup_1_1", "dup_1_1"), new TokenUsage(5, 5), false),
+            new LlmResponse(null, CallsWithIds("lookup", "call-1"), new TokenUsage(5, 5), false),
+            new LlmResponse(null, CallsWithIds("lookup", "call-1", "bad~id", long60), new TokenUsage(5, 5), false),
+            new LlmResponse("done", null, new TokenUsage(5, 5), false)
+        });
+        var binding = new RecordingBinding("lookup");
+
+        var result = await Harness(llm, new FakeToolInvoker()).RunTurnAsync(Request(new HarnessAgentOptions(binding, null, 5)), default);
+
+        Assert.Equal(HarnessOutcome.FinalAnswer, result.Outcome);
+        var recorded = result.ToolCalls!.Select(t => t.ToolCallId).ToArray();
+        Assert.Equal(recorded.Length, recorded.Distinct().Count());
+        Assert.All(recorded, id => Assert.Matches("^[a-zA-Z0-9_-]{1,40}$", id));
+        foreach (var request in llm.ReceivedRequests.Skip(1))
+        {
+            var resultIds = ToolResultIds(request);
+            Assert.Equal(resultIds.Length, resultIds.Distinct().Count());
+            Assert.All(resultIds, id => Assert.Matches("^[a-zA-Z0-9_-]{1,40}$", id));
+            var callIds = request.Messages!.Where(m => m.ToolCalls is not null).SelectMany(m => m.ToolCalls!).Select(c => c.ToolCallId).ToArray();
+            Assert.All(callIds, id => Assert.Matches("^[a-zA-Z0-9_-]{1,40}$", id));
+        }
+
+        // Unsafe ids are a silent rename: the call still dispatches (a, dup_1_1, call-1, bad~id renamed, long renamed => 6 dispatches).
+        Assert.Contains(result.ToolCalls!, t => !t.Refused && t.ToolCallId.StartsWith("tc_", StringComparison.Ordinal));
+    }
 }
