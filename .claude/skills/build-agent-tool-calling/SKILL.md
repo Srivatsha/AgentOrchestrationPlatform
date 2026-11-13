@@ -23,6 +23,11 @@ description: Tier 10 — agents call tools with real models (Anthropic and OpenA
 - Agent versions live in the `agents` schema (migrations 0033 and 0034); a new cap field needs an additive migration and a publish-time snapshot so a pinned version's caps never change.
 - Open follow-ups from agent invoke: archived tools aren't refused; `agents.view` is missing from the Console permission matrix; there's no SQL-level test for an unresolvable pinned tool. Include all three.
 
+## Update after build-llm-provider-settings (merged `6c77e95`, 2026-11-12)
+- Provider keys are now per project (tenant default optional), resolved per call and attached per `HttpRequestMessage` through `Options`; the old platform key is retired. Real-provider tool calling must use that path; never cache a key in an adapter.
+- Routing is in `llm.Routes`/`llm.RouteChainEntries` (spec §9); the dev tenant's `standard` and `high-accuracy` aliases point at Anthropic. Tests must not need a real key: use the stub HTTP provider.
+- Usage rows carry project, user and key ref; tool-calling turns must keep that attribution.
+
 ## Deliverables
 - [ ] Anthropic Messages and OpenAI Chat adapters send tool schemas, parse tool calls, and send tool results back in the provider's native format, behind the existing provider abstraction. Provider-specific shapes stay inside the adapters.
 - [ ] Separate message roles end to end (Harness request model, LLM Gateway request model, adapters), and spec §8 and §21 amended.
