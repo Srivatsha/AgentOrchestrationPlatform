@@ -244,6 +244,53 @@ See `.claude/skills/build-walking-skeleton/SKILL.md` for what this exercises
 end to end (a real DTF orchestration, a real HTTP connector call, restart/
 resume).
 
+## LLM provider keys: the key-encryption key and setting a key safely
+
+Provider API keys (Anthropic, OpenAI) are no longer read from user-secrets or appsettings. They are set per tenant or per project through the Web API Gateway (the Console's Models and AI keys pages, or `PUT /api/v1/llm/provider-keys/{providerId}` and `PUT /api/v1/projects/{projectId}/llm/provider-keys/{providerId}`), are write-only (the API only ever shows "set", the last 4 characters and when it changed), and are resolved per call: the project's key, then the tenant default (unless the tenant turned on "require project keys"). The old `LlmProviderKeys:anthropic` user-secret is not read any more; set the key through the API instead.
+
+Without Vault, keys are stored encrypted (AES-256-GCM) under a key-encryption key (KEK) that comes from configuration. With neither a KEK nor Vault, setting a key is refused (category `KeyStorageNotConfigured`); the platform never stores a key in plaintext.
+
+1. Generate a KEK once per machine. It is 32 random bytes, base64 encoded, and it must never be committed:
+
+   ```powershell
+   [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+   ```
+
+   Use this cryptographic generator only; do not build the key from `Get-Random`, which is not a cryptographic source.
+
+2. Give it to every host that stores or uses keys (the Web API Gateway stores keys and serves Studio chat; the Agent Runner uses them for runs). Both must hold the SAME KEK, or one host cannot decrypt what the other stored. Use user-secrets per project, or an environment variable:
+
+   ```powershell
+   dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKey" "<base64 from step 1>" --project src/AgentPlatform.WebApiGateway.Api
+   dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKey" "<base64 from step 1>" --project src/AgentPlatform.AgentRunner.Worker
+   # or: $env:LlmGateway__ProviderKeys__KeyEncryptionKey = "<base64 from step 1>"
+   ```
+
+   `LlmGateway:ProviderKeys:KeyEncryptionKeyId` (default `kek-1`) names the KEK and is stored with each ciphertext. A wrong-length or non-base64 KEK stops the host at startup with a message that names the setting and never prints the value. Rotating the KEK means setting a new id and re-entering the keys (a row written under another id is refused, not guessed at).
+
+3. Set a key through the API or the Console as an Admin (or as a Project Owner for their own project), never through a file. For example, with an Admin bearer token in `$token`:
+
+   ```powershell
+   Invoke-RestMethod -Method Put -Uri http://localhost:5000/api/v1/llm/provider-keys/anthropic `
+     -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' `
+     -Body (@{ apiKey = (Read-Host -AsSecureString "Key" | ConvertFrom-SecureString -AsPlainText) } | ConvertTo-Json)
+   ```
+
+   `ConvertFrom-SecureString -AsPlainText` needs PowerShell 7. On Windows PowerShell 5.1 read the key like this instead:
+
+   ```powershell
+   $secure = Read-Host -AsSecureString "Key"
+   $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+   try { $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+   # then use -Body (@{ apiKey = $plain } | ConvertTo-Json) and remove the variable: Remove-Variable plain
+   ```
+
+   The key is held in memory only for that request. Do not paste a real key into a script, a test, `appsettings*.json` or a commit. Tests use obvious fakes such as `sk-test-...` and generate their own KEK in memory.
+
+Settings that apply (all optional, none committed): `LlmGateway:ProviderKeys:KeyEncryptionKey`, `LlmGateway:ProviderKeys:KeyEncryptionKeyId`, `LlmGateway:ProviderKeys:CacheSeconds` (resolved-key cache, at most 30), and for Vault `LlmGateway:Vault:Address`, `LlmGateway:Vault:SecretPathPrefix` (a KV v2 data path that contains `/data/`, for example `secret/data/llm-gateway`; any other value stops the host at startup) and `LlmGateway:Vault:Token` (Vault wins over the KEK when its address is set; the token comes from user-secrets or an environment variable, never appsettings). A key change made through one host reaches the other host within the cache lifetime (30 seconds at most); the host that handled the change applies it at once.
+
+The dev tenant's model routing is seeded into the database (`llm.Routes`), so `classification` and `deep-reasoning` calls go to Anthropic and need a key for the project (or a tenant default) before an agent or Studio chat call can succeed. An Admin can point those routes at `fake-provider` (no key needed) from the Models page, or with `PUT /api/v1/llm/routes/ComplexityHint/{hint}`.
+
 ## Talking to the local Vault dev server
 
 ```bash

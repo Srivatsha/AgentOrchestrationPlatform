@@ -36,22 +36,26 @@ public sealed class DefaultModelRoutingPolicy : IModelRoutingPolicy
     private readonly ITenantRoutingTableProvider _routingTableProvider;
     private readonly ICircuitBreakerGate _circuitBreakerGate;
     private readonly ILlmProviderRegistry _providerRegistry;
+    private readonly IProviderKeyResolver _keyResolver;
     private readonly ILogger<DefaultModelRoutingPolicy> _logger;
 
-    /// <summary>Creates the policy over its three collaborators.</summary>
+    /// <summary>Creates the policy over its four collaborators.</summary>
     /// <param name="routingTableProvider">Supplies each tenant's ordered fallback chain.</param>
     /// <param name="circuitBreakerGate">Reports whether a given provider is currently circuit-broken.</param>
     /// <param name="providerRegistry">Resolves a provider id to its registered client instance.</param>
+    /// <param name="keyResolver">Resolves the per-call provider API key for each candidate that needs one.</param>
     /// <param name="logger">Logs fallback decisions.</param>
     public DefaultModelRoutingPolicy(
         ITenantRoutingTableProvider routingTableProvider,
         ICircuitBreakerGate circuitBreakerGate,
         ILlmProviderRegistry providerRegistry,
+        IProviderKeyResolver keyResolver,
         ILogger<DefaultModelRoutingPolicy> logger)
     {
         _routingTableProvider = routingTableProvider;
         _circuitBreakerGate = circuitBreakerGate;
         _providerRegistry = providerRegistry;
+        _keyResolver = keyResolver;
         _logger = logger;
     }
 
@@ -64,10 +68,17 @@ public sealed class DefaultModelRoutingPolicy : IModelRoutingPolicy
     ///    tenants may pin specific models for cost or compliance reasons.
     /// 3. If the preferred provider is circuit-broken (see reliability
     ///    notes), fall back to the next configured provider in order.
+    /// 3b. For a candidate whose client needs an API key, resolve the key for this call's tenant and project
+    ///    (project key, then tenant default unless the tenant requires project keys). A missing key makes
+    ///    that candidate unavailable and falls through to the next one, exactly like an open circuit; the
+    ///    call is refused with ProviderKeyMissing only when no candidate is usable and at least one was
+    ///    skipped for its key. Exception: when the skip was caused by the tenant's "require project keys"
+    ///    setting, a later key-free candidate (the fake provider) is NOT used; the call is refused with
+    ///    ProviderKeyMissing. A later provider for which the project has its own key is still allowed.
     /// 4. Return the resolved ILlmProviderClient plus the resolved model
-    ///    identifier to use.
+    ///    identifier, the chosen chain entry (for prices) and the resolved key to use.
     /// </remarks>
-    public Task<ResolvedRoute> ResolveAsync(LlmRequest request)
+    public async Task<ResolvedRoute> ResolveAsync(LlmRequest request)
     {
         IReadOnlyList<RoutingTableEntry> fallbackChain;
         try
@@ -76,12 +87,12 @@ public sealed class DefaultModelRoutingPolicy : IModelRoutingPolicy
             {
                 // An alias is a logical name; an unknown one is refused (deny by default), never guessed at
                 // and never passed through as a real model id.
-                fallbackChain = _routingTableProvider.GetAliasChain(request.TenantId, request.ModelAlias)
+                fallbackChain = await _routingTableProvider.GetAliasChainAsync(request.TenantId, request.ModelAlias).ConfigureAwait(false)
                     ?? throw new InvalidOperationException($"Model alias '{request.ModelAlias}' is not configured for tenant {request.TenantId}.");
             }
             else
             {
-                fallbackChain = _routingTableProvider.GetFallbackChain(request.TenantId, request.ComplexityHint);
+                fallbackChain = await _routingTableProvider.GetFallbackChainAsync(request.TenantId, request.ComplexityHint).ConfigureAwait(false);
             }
         }
         catch (InvalidOperationException ex)
@@ -96,6 +107,7 @@ public sealed class DefaultModelRoutingPolicy : IModelRoutingPolicy
         }
 
         var attempted = new List<string>(fallbackChain.Count);
+        ProviderKeyMissingException? firstMissingKey = null;
 
         foreach (var candidate in fallbackChain)
         {
@@ -118,7 +130,41 @@ public sealed class DefaultModelRoutingPolicy : IModelRoutingPolicy
                 continue;
             }
 
-            return Task.FromResult(new ResolvedRoute(client, candidate.ModelId));
+            // Under "require project keys", a candidate skipped for a missing key must not be replaced by a
+            // key-free provider (the fake): refuse with the ProviderKeyMissing category. Another provider
+            // for which the project has its own key remains allowed (handled below by resolving its key).
+            if (!client.RequiresApiKey && firstMissingKey is { ProjectKeyRequired: true })
+            {
+                _logger.LogWarning(
+                    "Refusing key-free provider {ProviderId} for tenant {TenantId}: a chain entry was skipped for a missing project key and the tenant requires project keys.",
+                    candidate.ProviderId, request.TenantId);
+                throw firstMissingKey;
+            }
+
+            ResolvedProviderKey? key = null;
+            if (client.RequiresApiKey)
+            {
+                try
+                {
+                    // The tenant and project are the platform-derived ones on the request, never client values.
+                    key = await _keyResolver.ResolveAsync(request.TenantId, request.ProjectId, candidate.ProviderId, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (ProviderKeyMissingException missing)
+                {
+                    firstMissingKey ??= missing;
+                    _logger.LogWarning(
+                        "No provider key for {ProviderId} (tenant {TenantId}, project {ProjectId}); falling back to the next configured candidate.",
+                        candidate.ProviderId, request.TenantId, request.ProjectId);
+                    continue;
+                }
+            }
+
+            return new ResolvedRoute(client, candidate.ModelId, key, candidate);
+        }
+
+        if (firstMissingKey is not null)
+        {
+            throw firstMissingKey;
         }
 
         throw new NoAvailableLlmProviderException(attempted);

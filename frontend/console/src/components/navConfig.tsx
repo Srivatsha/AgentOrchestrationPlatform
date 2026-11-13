@@ -14,6 +14,7 @@ import {
   IconApprovals,
   IconAssets,
   IconDashboard,
+  IconModels,
   IconPersonas,
   IconProjects,
   IconQueues,
@@ -79,6 +80,7 @@ export const NAV_GROUPS: readonly NavGroupDef[] = [
       { to: '/projects', label: 'Projects', icon: (size) => <IconProjects size={size} />, scoped: true },
       { to: '/assets', label: 'Assets', icon: (size) => <IconAssets size={size} />, scoped: true },
       { to: '/personas', label: 'Personas', icon: (size) => <IconPersonas size={size} /> },
+      { to: '/models', label: 'Models', icon: (size) => <IconModels size={size} />, permission: PERMISSIONS.llmSettingsManage },
     ],
   },
 ];

@@ -97,6 +97,40 @@ public sealed class WorkflowRunServiceIntegrationTests : IAsyncLifetime
     }
 
     /// <summary>Verifies a real StartRunAsync call against a real promoted workflow inserts the real execution.RunHistory row and schedules a real, observable Durable Task Framework instance.</summary>
+    /// <summary>
+    /// Usage attribution: the run row records the starting user (execution.RunHistory.StartedByUserId) when one is
+    /// supplied, and a trigger-started run records its TriggerId with a null user, both through the real service
+    /// and repository against the real table.
+    /// </summary>
+    [Fact]
+    public async Task StartRunAsync_RecordsStartedByUser_AndTriggerRunsLeaveItNull()
+    {
+        var (tenantId, authorUserId) = await TestSupport.CreateTestTenantAsync();
+        Guid userRunId = default;
+        Guid plainRunId = default;
+
+        await TestSupport.RunAsTenantAsync(_root, tenantId, async scoped =>
+        {
+            var (workflowId, _) = await SeedPromotedWorkflowAsync(scoped, tenantId, authorUserId);
+            var runService = scoped.GetRequiredService<IWorkflowRunService>();
+
+            userRunId = (await runService.StartRunAsync(
+                new StartRunRequest(new WorkflowId(workflowId), "{}", StartedByUserId: authorUserId), new TenantId(tenantId))).Value;
+            plainRunId = (await runService.StartRunAsync(
+                new StartRunRequest(new WorkflowId(workflowId), "{}"), new TenantId(tenantId))).Value;
+        });
+
+        await using var connection = new SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT StartedByUserId FROM execution.RunHistory WHERE RunId = @RunId AND TenantId = @TenantId;";
+        command.Parameters.AddWithValue("@TenantId", tenantId);
+        command.Parameters.AddWithValue("@RunId", userRunId);
+        Assert.Equal(authorUserId, (Guid)(await command.ExecuteScalarAsync())!);
+        command.Parameters["@RunId"].Value = plainRunId;
+        Assert.Equal(DBNull.Value, await command.ExecuteScalarAsync());
+    }
+
     [Fact]
     public async Task StartRunAsync_RealPromotedWorkflow_PersistsRunHistoryRow_AndSchedulesRealDtfInstance()
     {

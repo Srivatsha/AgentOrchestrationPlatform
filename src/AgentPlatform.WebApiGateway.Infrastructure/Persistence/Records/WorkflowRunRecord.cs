@@ -36,6 +36,9 @@ public sealed class WorkflowRunRecord : IHasTenant
     /// <summary>The run this one repeats (<c>execution.RunHistory.RerunOfRunId</c>), if any.</summary>
     public Guid? RerunOfRunId { get; set; }
 
+    /// <summary>The user who started the run (execution.RunHistory.StartedByUserId); null for a trigger run.</summary>
+    public Guid? StartedByUserId { get; set; }
+
     /// <summary>The run's current status code, matching <c>ref.RunStatusCodes</c>.</summary>
     public string Status { get; set; } = string.Empty;
 

@@ -77,7 +77,19 @@ public sealed class OpenAiChatCompletionsLlmProviderClient : ILlmProviderClient
         HttpResponseMessage response;
         try
         {
-            response = await _httpClient.PostAsJsonAsync("v1/chat/completions", openAiRequest, ct).ConfigureAwait(false);
+            // The per-call credential travels on this one HttpRequestMessage (never on DefaultRequestHeaders or a
+            // shared singleton), so two projects calling concurrently can never share a key. The delegating
+            // handler attaches the header from it.
+            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "v1/chat/completions")
+            {
+                Content = JsonContent.Create(openAiRequest, mediaType: null, options: ProviderCredentialRequestOption.JsonOptions)
+            };
+            if (request.Credential is not null)
+            {
+                httpRequest.Options.Set(ProviderCredentialRequestOption.Key, request.Credential);
+            }
+
+            response = await _httpClient.SendAsync(httpRequest, ct).ConfigureAwait(false);
         }
         catch (HttpRequestException ex)
         {

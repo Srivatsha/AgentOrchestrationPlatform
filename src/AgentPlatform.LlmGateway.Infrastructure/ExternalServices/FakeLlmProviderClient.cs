@@ -30,6 +30,9 @@ public sealed class FakeLlmProviderClient : ILlmProviderClient
     /// <inheritdoc/>
     public string ProviderId { get; }
 
+    /// <summary>The fake provider authenticates nothing, so the Gateway never resolves a key for it.</summary>
+    public bool RequiresApiKey => false;
+
     /// <summary>The model id this fake reports back on every successful call.</summary>
     public string ModelId { get; }
 

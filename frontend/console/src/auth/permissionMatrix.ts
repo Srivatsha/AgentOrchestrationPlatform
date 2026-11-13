@@ -35,6 +35,10 @@ export const ACTION_PERMISSIONS = {
   // Personas
   'persona.assign': PERMISSIONS.personasManage,
   'persona.revoke': PERMISSIONS.personasManage,
+  // LLM settings and usage (tenant-wide actions also need an Admin: see useLlmAccess)
+  'llm.manage': PERMISSIONS.llmSettingsManage,
+  'llm.keys.manage': PERMISSIONS.llmSettingsManage,
+  'usage.view': PERMISSIONS.usageView,
   // Workflow Studio and release
   'workflow.author': PERMISSIONS.workflowsAuthor,
   'studio.chat': PERMISSIONS.workflowsAuthor,

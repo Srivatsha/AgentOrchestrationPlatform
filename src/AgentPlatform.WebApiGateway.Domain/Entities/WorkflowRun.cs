@@ -44,6 +44,9 @@ public sealed class WorkflowRun
     /// <summary>The run this one repeats (<c>execution.RunHistory.RerunOfRunId</c>), or null for an original run.</summary>
     public Guid? RerunOfRunId { get; }
 
+    /// <summary>The user who started the run (<c>execution.RunHistory.StartedByUserId</c>), or null for a trigger-started run.</summary>
+    public Guid? StartedByUserId { get; }
+
     /// <summary>Whether the run has reached a final status (Completed, Failed or Cancelled).</summary>
     public bool IsTerminal => IsTerminalStatus(Status);
 
@@ -57,8 +60,9 @@ public sealed class WorkflowRun
     /// <param name="workflowVersionId">The promoted version this run will execute.</param>
     /// <param name="triggerId">The trigger that caused this run, or null for a direct API call.</param>
     /// <param name="rerunOfRunId">The run this one repeats, or null.</param>
-    public WorkflowRun(RunId runId, TenantId tenantId, WorkflowVersionId workflowVersionId, Guid? triggerId, Guid? rerunOfRunId = null)
+    public WorkflowRun(RunId runId, TenantId tenantId, WorkflowVersionId workflowVersionId, Guid? triggerId, Guid? rerunOfRunId = null, Guid? startedByUserId = null)
     {
+        StartedByUserId = startedByUserId;
         RerunOfRunId = rerunOfRunId;
         RunId = runId;
         TenantId = tenantId;
@@ -79,6 +83,7 @@ public sealed class WorkflowRun
     /// <param name="startedAt">The persisted start timestamp, if any.</param>
     /// <param name="completedAt">The persisted completion timestamp, if any.</param>
     /// <param name="rerunOfRunId">The persisted source run of a re-run, if any.</param>
+    /// <param name="startedByUserId">The persisted starting user, if any.</param>
     public WorkflowRun(
         RunId runId,
         TenantId tenantId,
@@ -87,8 +92,10 @@ public sealed class WorkflowRun
         RunStatus status,
         DateTime? startedAt,
         DateTime? completedAt,
-        Guid? rerunOfRunId = null)
+        Guid? rerunOfRunId = null,
+        Guid? startedByUserId = null)
     {
+        StartedByUserId = startedByUserId;
         RerunOfRunId = rerunOfRunId;
         RunId = runId;
         TenantId = tenantId;

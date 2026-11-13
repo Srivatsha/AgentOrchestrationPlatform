@@ -43,6 +43,15 @@ public sealed class CostLedgerRecord
     /// <summary>The workflow node that made the call: <c>NodeKey.FromNodeId</c> of its graph node id. Null for a call with no node, and for every row written before 0035_Observability_CostLedgerNodeKey.sql (never backfilled).</summary>
     public Guid? NodeKey { get; set; }
 
+    /// <summary>The project the call is attributed to (denormalized projection; migration 0037), or null.</summary>
+    public Guid? ProjectId { get; set; }
+
+    /// <summary>The user the call is attributed to (run starter or Studio author), or null for a trigger run.</summary>
+    public Guid? UserId { get; set; }
+
+    /// <summary>The opaque id of the provider key used (never the key); no foreign key so history survives key deletion.</summary>
+    public Guid? ProviderKeyRef { get; set; }
+
     /// <summary>When this row was recorded.</summary>
     public DateTime RecordedAt { get; set; }
 }

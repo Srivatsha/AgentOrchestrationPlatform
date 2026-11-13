@@ -89,7 +89,7 @@ public sealed class WorkflowRunService : IWorkflowRunService
             .ConfigureAwait(false);
 
         var runId = RunId.New();
-        var run = new WorkflowRun(runId, tenantId, workflowVersionId, triggerId: null, request.RerunOfRunId);
+        var run = new WorkflowRun(runId, tenantId, workflowVersionId, request.TriggerId, request.RerunOfRunId, request.StartedByUserId);
 
         await _quotaGuard.ReconcileIfAtCapacityAsync(tenantId).ConfigureAwait(false);
 

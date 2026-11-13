@@ -73,6 +73,11 @@ public interface ITenantTokenBudgetGuard
     /// if this call's recording pushed the respective ceiling to or past its limit (tenant checked
     /// first); otherwise <see cref="BudgetStatus.Ok"/>.
     /// </returns>
+    /// <remarks>
+    /// <c>projectId</c>, <c>userId</c> and <c>providerKeyRef</c> are written to the cost ledger row for usage attribution
+    /// (the opaque key id, never the key). They are optional so a caller with no project or user (a trigger run, an
+    /// unattributed call) records nulls.
+    /// </remarks>
     Task<BudgetStatus> RecordAndEvaluateAsync(
         Guid tenantId,
         Guid? runId,
@@ -83,5 +88,8 @@ public interface ITenantTokenBudgetGuard
         decimal costUsd,
         long? runTokenBudgetTokens,
         Guid? nodeKey,
-        CancellationToken ct);
+        CancellationToken ct,
+        Guid? projectId = null,
+        Guid? userId = null,
+        Guid? providerKeyRef = null);
 }

@@ -13,4 +13,10 @@ namespace AgentPlatform.LlmGateway.Application.Dtos;
 /// </summary>
 /// <param name="Client">The resolved provider adapter to call.</param>
 /// <param name="ModelId">The specific model identifier to request from <paramref name="Client"/>.</param>
-public sealed record ResolvedRoute(ILlmProviderClient Client, string ModelId);
+/// <param name="Key">The provider key resolved for this call and this chain entry, or null when the client needs none (the fake provider).</param>
+/// <param name="Entry">The chain entry that was chosen, carrying prices when the tenant's routing table records them (used to compute cost); null for a hand-built route.</param>
+public sealed record ResolvedRoute(
+    ILlmProviderClient Client,
+    string ModelId,
+    ResolvedProviderKey? Key = null,
+    AgentPlatform.LlmGateway.Application.Models.RoutingTableEntry? Entry = null);

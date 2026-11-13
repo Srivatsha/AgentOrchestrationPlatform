@@ -1,6 +1,8 @@
 // File: ConfigurationTenantRoutingTableProvider.cs
-// The real ITenantRoutingTableProvider, reading LlmRoutingOptions. See that options type's header
-// for why routing preference is configuration rather than a database table.
+// The appsettings-backed ITenantRoutingTableProvider, reading LlmRoutingOptions (LlmRouting:*). Since
+// build-llm-provider-settings the tenant routing table lives in llm.Routes; this class is now the FALLBACK
+// that DatabaseTenantRoutingTableProvider delegates to for a tenant that has no routing rows at all, so a
+// deployment that never configured the table behaves exactly as before.
 
 using AgentPlatform.LlmGateway.Application.Interfaces;
 using AgentPlatform.LlmGateway.Application.Models;
@@ -46,7 +48,15 @@ public sealed class ConfigurationTenantRoutingTableProvider : ITenantRoutingTabl
     /// (deny-by-default), or when a tenant with no override table has no matching platform default
     /// and no "default" catch-all chain either (a configuration error).
     /// </exception>
-    public IReadOnlyList<RoutingTableEntry> GetFallbackChain(Guid tenantId, string complexityHint)
+    public Task<IReadOnlyList<RoutingTableEntry>> GetFallbackChainAsync(Guid tenantId, string complexityHint, CancellationToken ct = default) =>
+        Task.FromResult(GetFallbackChain(tenantId, complexityHint));
+
+    /// <summary>Synchronous lookup of the appsettings chain for a hint (the logic the async method wraps).</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="complexityHint">The hint.</param>
+    /// <returns>The configured chain.</returns>
+    /// <exception cref="InvalidOperationException">Denied: a tenant override with no entry, or no entry and no default.</exception>
+    private IReadOnlyList<RoutingTableEntry> GetFallbackChain(Guid tenantId, string complexityHint)
     {
         var tenantKey = tenantId.ToString();
 
@@ -82,7 +92,14 @@ public sealed class ConfigurationTenantRoutingTableProvider : ITenantRoutingTabl
     /// 2. Fall back to the platform-wide alias table.
     /// 3. Return null when neither names the alias, so the routing policy refuses the call.
     /// </remarks>
-    public IReadOnlyList<RoutingTableEntry>? GetAliasChain(Guid tenantId, string modelAlias)
+    public Task<IReadOnlyList<RoutingTableEntry>?> GetAliasChainAsync(Guid tenantId, string modelAlias, CancellationToken ct = default) =>
+        Task.FromResult(GetAliasChain(tenantId, modelAlias));
+
+    /// <summary>Synchronous alias lookup in the appsettings tables (the logic the async method wraps).</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="modelAlias">The alias.</param>
+    /// <returns>The chain, or null when unknown.</returns>
+    private IReadOnlyList<RoutingTableEntry>? GetAliasChain(Guid tenantId, string modelAlias)
     {
         if (_options.TenantModelAliases.TryGetValue(tenantId.ToString(), out var tenantAliases)
             && tenantAliases.TryGetValue(modelAlias, out var tenantChain))

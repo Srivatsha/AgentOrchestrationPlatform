@@ -143,9 +143,15 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         // (tests, and the Worker's appsettings.Development.json); never in base configuration.
         var allowScriptedToolCalls = configuration.GetValue<bool>("LlmGateway:FakeProvider:AllowScriptedToolCalls");
         services.AddSingleton<ILlmProviderClient>(new FakeLlmProviderClient("fake-provider", allowScriptedToolCalls: allowScriptedToolCalls));
+        // The real provider clients, so a tenant's routing table (llm.Routes) can name them. They hold no key:
+        // each call carries the key the Gateway resolved for the run's project (project key, then tenant default),
+        // and a call with no usable key is refused with ProviderKeyMissing. Nothing is fetched at startup.
+        services.AddAnthropicProviderClient();
+        services.AddOpenAiProviderClient();
         services.Configure<LlmRoutingOptions>(configuration.GetSection(LlmRoutingOptions.SectionName));
 
         services.AddAgentHarness();
+        services.AddSingleton<IRunAttributionReader>(sp => new SqlRunAttributionReader(connectionString, sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<ILlmClient, LlmGatewayClientAdapter>();
         services.AddSingleton<IToolInvoker, ToolkitInvokerAdapter>();
 

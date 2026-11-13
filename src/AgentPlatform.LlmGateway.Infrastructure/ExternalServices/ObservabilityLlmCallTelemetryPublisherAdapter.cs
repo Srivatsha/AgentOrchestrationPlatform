@@ -65,7 +65,10 @@ public sealed class ObservabilityLlmCallTelemetryPublisherAdapter : ILlmCallTele
             PromptText: string.Join("\n", request.Messages.Select(m => $"{m.Role}: {m.Content}")),
             CompletionText: response.CompletionText,
             IsError: response.IsError,
-            ErrorMessage: response.ErrorMessage);
+            ErrorMessage: response.ErrorMessage,
+            ProjectId: request.ProjectId,
+            UserId: request.UserId,
+            ProviderKeyRef: response.ProviderKeyRef);
 
         _spanEmitter.EmitLlmCallSpan(telemetry);
     }

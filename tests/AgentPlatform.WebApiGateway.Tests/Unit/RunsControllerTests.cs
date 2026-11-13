@@ -186,4 +186,62 @@ public sealed class RunsControllerTests
         Assert.Empty(page.Items);
         Assert.Null(page.NextCursor);
     }
+
+    private sealed class FakeTriggerVerifier : ITriggerCallerVerifier
+    {
+        public bool IsTrigger { get; init; }
+
+        public Task<bool> IsEnabledTriggerAsync(Guid tenantId, Guid subjectId, Guid? workflowId, CancellationToken ct) => Task.FromResult(IsTrigger);
+    }
+
+    private static RunsController BuildAttributionController(FakeWorkflowRunService service, bool isTrigger, Guid subject, FakeRunOperations? operations = null)
+    {
+        operations ??= new FakeRunOperations();
+        var accessor = new FakeTenantContextAccessor { Current = new AgentPlatform.MultiTenancy.Domain.ValueObjects.TenantId(Guid.NewGuid()) };
+        var controller = new RunsController(service, new StartRunHttpRequestValidator(), new FakeWorkflowRunReader(), new FakeRunTimelineService(), operations, operations,
+            new FakeAuthorizationService(), new FakeTriggerVerifier { IsTrigger = isTrigger });
+        controller.ControllerContext = ControllerTestHelpers.BuildContext(accessor, new System.Security.Claims.Claim("sub", subject.ToString()));
+        return controller;
+    }
+
+    /// <summary>A user's run records the validated sub claim as its starter (usage attribution), and no trigger.</summary>
+    [Fact]
+    public async Task StartRun_UserCaller_RecordsSubClaimAsStarter()
+    {
+        var user = Guid.NewGuid();
+        var service = new FakeWorkflowRunService { StartResult = RunId.New() };
+        var controller = BuildAttributionController(service, isTrigger: false, user);
+
+        await controller.StartRun(new StartRunHttpRequest(Guid.NewGuid().ToString(), "{}"), CancellationToken.None);
+
+        Assert.Equal(user, service.LastStartCall!.Value.Request.StartedByUserId);
+        Assert.Null(service.LastStartCall!.Value.Request.TriggerId);
+    }
+
+    /// <summary>A trigger caller (sub is a trigger id) records TriggerId and leaves the user null: a trigger id is not a user.</summary>
+    [Fact]
+    public async Task StartRun_TriggerCaller_RecordsTriggerAndNoUser()
+    {
+        var trigger = Guid.NewGuid();
+        var service = new FakeWorkflowRunService { StartResult = RunId.New() };
+        var controller = BuildAttributionController(service, isTrigger: true, trigger);
+
+        await controller.StartRun(new StartRunHttpRequest(Guid.NewGuid().ToString(), "{}"), CancellationToken.None);
+
+        Assert.Null(service.LastStartCall!.Value.Request.StartedByUserId);
+        Assert.Equal(trigger, service.LastStartCall!.Value.Request.TriggerId);
+    }
+
+    /// <summary>A re-run is attributed to the user who clicked re-run, from the sub claim.</summary>
+    [Fact]
+    public async Task Rerun_RecordsCallerAsStarter()
+    {
+        var user = Guid.NewGuid();
+        var operations = new FakeRunOperations();
+        var controller = BuildAttributionController(new FakeWorkflowRunService(), isTrigger: false, user, operations);
+
+        await controller.Rerun(RunId.New().ToString(), CancellationToken.None);
+
+        Assert.Equal(user, operations.LastRerunStartedBy);
+    }
 }

@@ -6,12 +6,10 @@
 // accounting -> telemetry) - wired into this Gateway host for the first time by this change (see
 // WebApiGatewayServiceCollectionExtensions.cs's own comment on AddObservability/AddLlmGateway).
 //
-// No LLM provider key was ever committed, and none is sourced from appsettings/env vars (see
-// AddInMemoryProviderKeySecretStore's call site) - a real key is instead set locally via
-// `dotnet user-secrets set "LlmProviderKeys:anthropic" "<key>"`, read at Gateway startup. Without
-// one configured, a chat request genuinely fails at the key-fetch step, surfaced honestly as
-// WorkflowStudioChatHttpResponse { IsError: true, ErrorMessage: "No API key configured..." } -
-// this endpoint never fabricates a completion to paper over that gap, with or without a key set.
+// Provider keys: none is ever committed or read from appsettings. A key is set per tenant or per project through
+// the LLM settings API and resolved per call by the LLM Gateway (project key, then tenant default). With no key
+// resolvable the call fails honestly, surfaced as WorkflowStudioChatHttpResponse { IsError: true, ErrorMessage:
+// "ProviderKeyMissing: ..." } - this endpoint never fabricates a completion to paper over that gap.
 //
 // Updated 2026-11-01: optionally persists this turn via IChatSessionStore when the caller
 // supplies a SessionId (see WorkflowStudioChatHttpRequest.SessionId's own doc comment) - backing
@@ -23,6 +21,7 @@ using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.LlmGateway.Application.Dtos;
 using AgentPlatform.LlmGateway.Application.Interfaces;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
+using AgentPlatform.ProjectsService.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Api.Contracts;
 using AgentPlatform.WebApiGateway.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
@@ -123,14 +122,22 @@ public sealed class WorkflowStudioChatController : ControllerBase
     private readonly IPromptComplexityClassifier _complexityClassifier;
     /// <summary>Added 2026-11-01: persists this turn when the caller supplies a SessionId - see this file's own header and <see cref="WorkflowStudioChatHttpRequest.SessionId"/>'s own doc comment.</summary>
     private readonly IChatSessionStore _chatSessionStore;
+    /// <summary>Validates a derived project id against the caller's tenant (null in tests that do not exercise attribution).</summary>
+    private readonly IProjectReader? _projectReader;
+    /// <summary>Derives the project of a workflow from the tenant's definition (null in tests that do not exercise attribution).</summary>
+    private readonly IWorkflowProjectReader? _workflowProjects;
 
-    /// <summary>Creates the controller.</summary>
+    /// <summary>Creates the controller. The last two collaborators are optional so tests that do not exercise usage attribution still compile; the host always supplies them.</summary>
     public WorkflowStudioChatController(
         ILlmGateway llmGateway,
         ITenantContextAccessor tenantContext,
         IPromptComplexityClassifier complexityClassifier,
-        IChatSessionStore chatSessionStore)
+        IChatSessionStore chatSessionStore,
+        IProjectReader? projectReader = null,
+        IWorkflowProjectReader? workflowProjects = null)
     {
+        _projectReader = projectReader;
+        _workflowProjects = workflowProjects;
         _llmGateway = llmGateway;
         _tenantContext = tenantContext;
         _complexityClassifier = complexityClassifier;
@@ -155,6 +162,11 @@ public sealed class WorkflowStudioChatController : ControllerBase
     ///    conversation already carrying a lot of context (a large embedded graph, a long thread),
     ///    routes to the frontier tier - both tiers, and which real model backs each, are entirely a
     ///    LlmRouting:DefaultChainsByComplexityHint config change (appsettings), never a code change.
+    /// 2b. Usage attribution: derive the project server-side, never from the client. A supplied WorkflowId is read
+    ///    from the tenant's workflow definition (a missing or other-tenant workflow is the same 404); without one,
+    ///    the chat session's project is used. The project is validated with IProjectReader, and set on the request
+    ///    together with the author (the validated sub claim) so the cost ledger row carries project and user, and
+    ///    the project's own provider key is chosen.
     /// 3. RunId is an honest null - authoring-time chat has no real workflow run, and a synthesized
     ///    Guid.NewGuid() previously stood in for one, which genuinely broke once a real LLM call
     ///    succeeded far enough to reach observability.CostLedger's RunId foreign key (fixed
@@ -191,6 +203,32 @@ public sealed class WorkflowStudioChatController : ControllerBase
             return Problem(statusCode: StatusCodes.Status404NotFound, title: $"Chat session '{requestedSessionId}' was not found.");
         }
 
+        Guid? attributedProjectId = null;
+        if (request.WorkflowId is { } requestedWorkflowId)
+        {
+            var lookup = _workflowProjects is null
+                ? new WorkflowProjectLookup(true, null)
+                : await _workflowProjects.FindAsync(_tenantContext.Current.Value, requestedWorkflowId, ct).ConfigureAwait(false);
+            if (!lookup.Exists)
+            {
+                return Problem(statusCode: StatusCodes.Status404NotFound, title: $"Workflow '{requestedWorkflowId}' was not found.");
+            }
+
+            attributedProjectId = lookup.ProjectId;
+        }
+        else if (request.SessionId is { } attributedSessionId)
+        {
+            var session = await _chatSessionStore.GetSessionAsync(attributedSessionId, _tenantContext.Current.Value, ResolveUserId(), ct).ConfigureAwait(false);
+            attributedProjectId = session?.ProjectId;
+        }
+
+        if (attributedProjectId is { } derivedProject && _projectReader is not null
+            && await _projectReader.FindAsync(derivedProject).ConfigureAwait(false) is null)
+        {
+            // A project that no longer exists in this tenant is not an attribution target.
+            attributedProjectId = null;
+        }
+
         var nodeTypesSection = string.IsNullOrWhiteSpace(request.AvailableNodeTypesDescription)
             ? "(none supplied this turn - do not propose a workflow-operations block)"
             : request.AvailableNodeTypesDescription;
@@ -210,7 +248,9 @@ public sealed class WorkflowStudioChatController : ControllerBase
             TenantId: _tenantContext.Current.Value,
             NodeId: Guid.NewGuid(),
             ComplexityHint: complexityHint,
-            Messages: messages);
+            Messages: messages,
+            ProjectId: attributedProjectId,
+            UserId: ResolveUserId());
 
         var response = await _llmGateway.CompleteAsync(llmRequest, ct).ConfigureAwait(false);
 

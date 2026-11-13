@@ -262,47 +262,26 @@ public static class WebApiGatewayServiceCollectionExtensions
         services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.ITriggerCallerVerifier>(
             _ => new EfTriggerCallerVerifier(connectionString));
 
-        // Added 2026-10-30 (Workflow Studio AI chat): the real LLM Gateway pipeline, wired into
-        // this host for the first time (previously only AgentRunner.Infrastructure called
-        // AddLlmGateway). AddObservability() must run first (AddLlmGateway's own required call
-        // order - see LlmGatewayServiceCollectionExtensions.cs's header); AddMultiTenancy already
-        // ran above, satisfying the other half of that requirement. The cost ledger lives in the
-        // same database as everything else in this Gateway, so the already-validated
-        // "Gateway" connection string is reused rather than deriving a second one.
+        // The real LLM Gateway pipeline, hosted in-process for Studio chat. AddObservability() must run first
+        // (AddLlmGateway's own required call order - see LlmGatewayServiceCollectionExtensions.cs's header);
+        // AddMultiTenancy already ran above. The cost ledger and the llm schema live in the same database as
+        // everything else in this Gateway, so the already-validated "Gateway" connection string is reused.
         //
-        // Still no real Vault server reachable from this environment (no Docker daemon - see
-        // docs/local-development.md's own honest "what needs Docker running" note), so this still
-        // uses AddInMemoryProviderKeySecretStore rather than AddVaultProviderKeySecretStore - that
-        // class's own header is explicit that it is "intended for local development and tests
-        // standing in for a real Vault/Credential Broker deployment", which is exactly this. The
-        // DoD's "never in appsettings or an environment variable committed anywhere" (see
-        // IProviderKeySecretStore.cs's header) is a prohibition on COMMITTING a key to the repo,
-        // not on dotnet user-secrets - the same local-only, never-committed bootstrap mechanism
-        // VaultProviderKeyOptions.cs's own header describes for the Vault token itself. This
-        // project's UserSecretsId ("agentplatform-web-api-gateway") was already set on this host's
-        // csproj; WebApplication.CreateBuilder loads it automatically in Development, so a key set
-        // via:
-        //   dotnet user-secrets set "LlmProviderKeys:anthropic" "<key>" --project src/AgentPlatform.WebApiGateway.Api
-        // never touches appsettings, an environment variable, or git, and is read here under the
-        // "LlmProviderKeys" section. With no key set (the default, e.g. in CI or a fresh clone), the
-        // dictionary stays empty exactly as before - a chat request genuinely reaches the real
-        // Anthropic provider adapter and genuinely fails at the key-fetch step
-        // (ProviderApiKeyDelegatingHandler -> KeyNotFoundException, wrapped by PollyCircuitBreakerGate
-        // into LlmProviderCallException), which LlmGatewayService turns into a structured
-        // LlmResponse { IsError: true, ErrorMessage: "No API key configured..." } - never a
-        // fabricated completion. See WorkflowStudioChatController.cs for how that honest failure (or,
-        // with a real key configured, a real completion) is surfaced to Console's chat panel.
+        // PROVIDER KEYS (build-llm-provider-settings): there is no startup or shared key any more. Keys are set
+        // per tenant or per project through the API (PUT /api/v1/llm/provider-keys/{providerId} and the project
+        // equivalent), stored in Vault when LlmGateway:Vault:Address is configured, otherwise AES-256-GCM
+        // encrypted under LlmGateway:ProviderKeys:KeyEncryptionKey (user-secrets or environment, never committed),
+        // and resolved per call. The old LlmProviderKeys:anthropic user-secret is no longer read.
         services.AddObservability(configuration);
         services.AddLlmGateway(configuration, connectionString);
         services.AddAnthropicProviderClient();
 
-        var providerKeys = new Dictionary<string, string>();
-        var anthropicApiKey = configuration["LlmProviderKeys:anthropic"];
-        if (!string.IsNullOrWhiteSpace(anthropicApiKey))
-        {
-            providerKeys["anthropic"] = anthropicApiKey;
-        }
-        services.AddInMemoryProviderKeySecretStore(providerKeys);
+        // Who may administer which project's AI keys and usage, and which project a Studio workflow belongs to
+        // (derived server-side so a chat call's project is never a client value).
+        services.AddScoped<IProjectAccessResolver>(sp => new SqlProjectAccessResolver(
+            connectionString,
+            sp.GetRequiredService<AgentPlatform.IdentityAccess.Application.Interfaces.IPermissionChecker>()));
+        services.AddScoped<IWorkflowProjectReader>(_ => new SqlWorkflowProjectReader(connectionString));
 
         // Health checks against real dependencies, not just process liveness (§3 Deliverables).
         // Registered here, not in Program.cs, so RegistryReachabilityHealthCheck can take the

@@ -61,18 +61,22 @@ public static class TestSupport
     /// AddWebApiGatewayCore, exactly as Api/Program.cs wires them), plus a test-only fallback
     /// tenant resolution strategy.
     /// </summary>
-    public static ServiceProvider BuildServiceProvider()
+    public static ServiceProvider BuildServiceProvider(IDictionary<string, string?>? extraConfiguration = null, Action<IServiceCollection>? configureServices = null)
     {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["ConnectionStrings:Gateway"] = ConnectionString,
-                ["ConnectionStrings:WorkflowRegistry"] = ConnectionString,
-                ["DurableTask:TaskHubName"] = "AgentPlatformGatewayTests",
-                ["DurableTask:SchemaName"] = DtfSchemaName,
-                ["Gateway:Environment"] = "Dev"
-            })
-            .Build();
+        var settings = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Gateway"] = ConnectionString,
+            ["ConnectionStrings:WorkflowRegistry"] = ConnectionString,
+            ["DurableTask:TaskHubName"] = "AgentPlatformGatewayTests",
+            ["DurableTask:SchemaName"] = DtfSchemaName,
+            ["Gateway:Environment"] = "Dev"
+        };
+        foreach (var (key, value) in extraConfiguration ?? new Dictionary<string, string?>())
+        {
+            settings[key] = value;
+        }
+
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
 
         EnsureDtfSchema();
 
@@ -80,6 +84,7 @@ public static class TestSupport
         services.AddLogging();
         services.AddWebApiGatewayCore(configuration);
         services.AddTenantResolutionStrategy<FixedTenantResolutionStrategy>();
+        configureServices?.Invoke(services);
 
         return services.BuildServiceProvider();
     }

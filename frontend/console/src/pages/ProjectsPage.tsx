@@ -30,6 +30,7 @@
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar, EmptyState and the shared Tabs (still `?tab=`, same URL rules); the archive confirm uses the danger tone.
  *
  * Updated 2026-11-08 (build-console-permission-gating): New project, Edit and Archive project each show only when the permission matrix allows `project.create` / `project.edit` / `project.archive`; with none allowed, a read-only note shows.
+ * Updated 2026-11-12 (build-llm-provider-settings): two more project tabs, "AI keys" (write-only provider keys, `llm.settings.manage`) and "Usage" (LLM tokens and cost, `usage.view`); each tab hides for a user without its permission.
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/projects`).
  */
 import { useState } from 'react';
@@ -48,15 +49,20 @@ import { useCanDo, useIsReadOnly } from '../auth/permissionMatrix';
 import { AssetsPage } from './AssetsPage';
 import { QueuesPage } from './QueuesPage';
 import { RunListPage } from './RunListPage';
+import { ProjectAiKeysTab } from '../components/llm/ProjectAiKeysTab';
+import { ProjectUsageTab } from '../components/llm/ProjectUsageTab';
+import { useHasPermission, PERMISSIONS } from '../auth/permissions';
 import { ProjectWorkflowsTab } from '../studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab';
 
-type TabKey = 'workflows' | 'assets' | 'queues' | 'runs';
+type TabKey = 'workflows' | 'assets' | 'queues' | 'runs' | 'ai-keys' | 'usage';
 
 const TABS: ReadonlyArray<{ key: TabKey; label: string }> = [
   { key: 'workflows', label: 'Workflows' },
   { key: 'assets', label: 'Assets' },
   { key: 'queues', label: 'Queues' },
   { key: 'runs', label: 'Runs' },
+  { key: 'ai-keys', label: 'AI keys' },
+  { key: 'usage', label: 'Usage' },
 ];
 
 /**
@@ -88,13 +94,17 @@ export function ProjectsPage() {
   const canEdit = useCanDo('project.edit');
   const canArchive = useCanDo('project.archive');
   const readOnly = useIsReadOnly(['project.create', 'project.edit', 'project.archive']);
+  const canSeeKeys = useHasPermission(PERMISSIONS.llmSettingsManage);
+  const canSeeUsage = useHasPermission(PERMISSIONS.usageView);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
   // The active tab is held in the URL (`?tab=runs`), not component state, so Back from a run
   // returns to this project's Runs tab (with its filters) rather than resetting to Workflows.
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
-  const activeTab: TabKey = TABS.some((t) => t.key === tabParam) ? (tabParam as TabKey) : 'workflows';
+  // The AI keys and Usage tabs exist only for users holding their permission (UX only; the server re-checks).
+  const visibleTabs = TABS.filter((t) => (t.key === 'ai-keys' ? canSeeKeys : t.key === 'usage' ? canSeeUsage : true));
+  const activeTab: TabKey = visibleTabs.some((t) => t.key === tabParam) ? (tabParam as TabKey) : 'workflows';
   /** Switches tab by rewriting the URL, dropping the previous tab's own parameters (e.g. run filters). */
   const setActiveTab = (tab: TabKey, replace = false) => setSearchParams(tab === 'workflows' ? {} : { tab }, { replace });
 
@@ -322,7 +332,7 @@ export function ProjectsPage() {
 
           <Tabs
             label="Project sections"
-            tabs={TABS.map((t) => ({ id: t.key, label: t.label }))}
+            tabs={visibleTabs.map((t) => ({ id: t.key, label: t.label }))}
             value={activeTab}
             onChange={(id) => setActiveTab(id as TabKey)}
           />
@@ -331,6 +341,8 @@ export function ProjectsPage() {
           {activeTab === 'assets' && <AssetsPage projectId={selectedProject.projectId} />}
           {activeTab === 'queues' && <QueuesPage projectId={selectedProject.projectId} />}
           {activeTab === 'runs' && <RunListPage projectId={selectedProject.projectId} />}
+          {activeTab === 'ai-keys' && <ProjectAiKeysTab projectId={selectedProject.projectId} />}
+          {activeTab === 'usage' && <ProjectUsageTab projectId={selectedProject.projectId} />}
         </>
       )}
 

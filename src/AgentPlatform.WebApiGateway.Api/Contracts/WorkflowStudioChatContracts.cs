@@ -33,11 +33,17 @@ public sealed record WorkflowStudioChatMessageHttpRequest(string Role, string Co
 /// session the caller owns or was shared (created via POST /api/v1/workflow-studio/sessions) -
 /// this endpoint never creates a session implicitly.
 /// </param>
+/// <param name="WorkflowId">
+/// The workflow being edited (optional). Used ONLY to derive which project the call is attributed to: the server
+/// reads the project from the tenant's workflow definition, so a project id is never accepted from the client.
+/// A missing or other-tenant workflow is 404. Without it, the chat session's project (if a SessionId is given) is used.
+/// </param>
 public sealed record WorkflowStudioChatHttpRequest(
     string WorkflowGraphJson,
     IReadOnlyList<WorkflowStudioChatMessageHttpRequest> Messages,
     string? AvailableNodeTypesDescription = null,
-    Guid? SessionId = null);
+    Guid? SessionId = null,
+    Guid? WorkflowId = null);
 
 /// <summary>
 /// The response body. Always HTTP 200 when the Gateway pipeline itself ran (ILlmGateway.CompleteAsync

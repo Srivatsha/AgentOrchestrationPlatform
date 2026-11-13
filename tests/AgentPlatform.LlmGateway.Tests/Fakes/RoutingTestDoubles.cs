@@ -19,7 +19,18 @@ public sealed class FixedRoutingTableProvider : ITenantRoutingTableProvider
     public FixedRoutingTableProvider(params RoutingTableEntry[] chain) => _chain = chain;
 
     /// <inheritdoc/>
-    public IReadOnlyList<RoutingTableEntry> GetFallbackChain(Guid tenantId, string complexityHint) => _chain;
+    public Task<IReadOnlyList<RoutingTableEntry>> GetFallbackChainAsync(Guid tenantId, string complexityHint, CancellationToken ct = default) =>
+        Task.FromResult(_chain);
+
+    public Task<IReadOnlyList<RoutingTableEntry>?> GetAliasChainAsync(Guid tenantId, string modelAlias, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<RoutingTableEntry>?>(null);
+}
+
+/// <summary>A key resolver for tests whose providers need no key: any call is a test failure.</summary>
+public sealed class ThrowingKeyResolver : IProviderKeyResolver
+{
+    public Task<AgentPlatform.LlmGateway.Application.Dtos.ResolvedProviderKey> ResolveAsync(Guid tenantId, Guid? projectId, string providerId, CancellationToken ct) =>
+        throw new InvalidOperationException($"Key resolution was not expected for provider '{providerId}'.");
 }
 
 /// <summary>A circuit breaker gate whose open/closed state per provider id is set directly by the test - IsOpen only, ExecuteAsync is unused by routing-policy tests.</summary>

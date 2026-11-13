@@ -22,7 +22,10 @@
 // The raw JSON block is always stripped from what the user reads, including on transcript restore.
 // Updated 2026-11-08 (build-console-design-system): the user bubble text uses the accent-ink token, and the props interface is exported for the author-only gate.
 
+// Updated 2026-11-12 (build-llm-provider-settings): each turn sends the workflow's id (when it is a GUID) so usage and the provider key come from its project; a ProviderKeyMissing failure shows a friendly message linking to the project's AI keys tab.
+
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { IconSparkles } from '../../../components/icons';
 import { HttpProjectClient } from '../../../api/HttpProjectClient';
 import type { IProjectClient } from '../../../api/IProjectClient';
@@ -77,6 +80,8 @@ interface ProposalState {
 /** One rendered turn. `kind` distinguishes plain replies/user turns from an error or a change-proposal card, each styled differently. */
 interface DisplayMessage extends ChatMessage {
   readonly kind?: 'error' | 'proposal';
+  /** True for the "no provider key" failure, which renders a friendly message with a link to the project's AI keys tab. */
+  readonly keyMissing?: boolean;
   readonly proposal?: ProposalState;
 }
 
@@ -161,9 +166,21 @@ export function WorkflowStudioChatPanel({
 
     try {
       const availableNodeTypesDescription = describeNodeTypesForPrompt(nodeTypesRef.current);
-      const result = await client.sendTurn(graphJsonRef.current, history, availableNodeTypesDescription, sessionAtSend);
+      // The workflow id is sent only when it is a real GUID (a new, unsaved workflow has none), so usage is attributed to its project.
+      const result = isGuid(workflowId)
+        ? await client.sendTurn(graphJsonRef.current, history, availableNodeTypesDescription, sessionAtSend, workflowId)
+        : await client.sendTurn(graphJsonRef.current, history, availableNodeTypesDescription, sessionAtSend);
       if (result.kind !== 'replied') {
-        appendIfStillActive((prev) => [...prev, { role: 'assistant', content: result.message, kind: 'error' }]);
+        const keyMissing = result.code === 'ProviderKeyMissing';
+        appendIfStillActive((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            content: keyMissing ? 'No AI key is set for the project of this workflow, so the assistant cannot reply.' : result.message,
+            kind: 'error',
+            keyMissing,
+          },
+        ]);
         return;
       }
 
@@ -320,6 +337,18 @@ export function WorkflowStudioChatPanel({
               }
             >
               {message.content}
+              {message.keyMissing && (
+                <>
+                  {' '}
+                  {projectId ? (
+                    <Link to={`/projects/${projectId}?tab=ai-keys`} className="font-medium underline">
+                      Set a key on the project's AI keys tab
+                    </Link>
+                  ) : (
+                    <span>Ask an Admin or project owner to set a key on the project's AI keys tab.</span>
+                  )}
+                </>
+              )}
             </div>
           );
         })}

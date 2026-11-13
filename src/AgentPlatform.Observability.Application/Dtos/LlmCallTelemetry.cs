@@ -40,7 +40,10 @@ public sealed record LlmCallTelemetry(
     string PromptText,
     string CompletionText,
     bool IsError = false,
-    string? ErrorMessage = null)
+    string? ErrorMessage = null,
+    Guid? ProjectId = null,
+    Guid? UserId = null,
+    Guid? ProviderKeyRef = null)
 {
     /// <summary>
     /// One sentence: the total token count for this call.
