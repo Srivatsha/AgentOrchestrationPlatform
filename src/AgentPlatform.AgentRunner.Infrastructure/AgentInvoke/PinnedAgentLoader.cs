@@ -7,6 +7,7 @@
 
 using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.AgentCatalog.Domain.Enums;
+using AgentPlatform.AgentCatalog.Domain.Rules;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace AgentPlatform.AgentRunner.Infrastructure.AgentInvoke;
@@ -33,7 +34,10 @@ public sealed class PinnedAgentLoader
     /// 1. Read that exact version for this tenant; a missing or other-tenant version is the same answer (absent).
     /// 2. Refuse a Draft version, an archived agent, and a version that belongs to a different agent than the node names.
     /// 3. Read the exact pinned tool versions for this tenant; refuse if any is missing or not Published.
-    /// 4. Refuse two pinned tools that share a name (the model could not tell them apart).
+    /// 4. Refuse a pinned tool whose owning tool has been archived (clear reason, before any model call), a pinned tool whose name
+    ///    does not match the provider-safe pattern (letters, digits, underscore, hyphen, 1 to 64), and two pinned tools that share a name
+    ///    (the model could not tell them apart).
+    /// 5. Read the tenant's current tool-call maximum for the run's tenant; the caller enforces the lower of it and the version's caps.
     /// </remarks>
     public async Task<PinnedAgentLoadResult> LoadAsync(Guid tenantId, Guid agentId, Guid agentVersionId, CancellationToken cancellationToken)
     {
@@ -74,12 +78,26 @@ public sealed class PinnedAgentLoader
             return PinnedAgentLoadResult.Fail("A tool version pinned by the agent version is not published.");
         }
 
+        var archived = definitions.FirstOrDefault(d => d.IsArchived);
+        if (archived is not null)
+        {
+            return PinnedAgentLoadResult.Fail("A tool pinned by the agent version has been archived, so this agent version can no longer run.");
+        }
+
+        var badName = definitions.FirstOrDefault(d => !ToolNameRule.IsProviderSafe(d.ToolName));
+        if (badName is not null)
+        {
+            return PinnedAgentLoadResult.Fail($"A tool pinned by the agent version has a name that does not match {ToolNameRule.Pattern}, so no model provider would accept it.");
+        }
+
         var duplicate = definitions.GroupBy(d => d.ToolName, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1);
         if (duplicate is not null)
         {
             return PinnedAgentLoadResult.Fail($"The agent version pins two tools named '{duplicate.Key}'.");
         }
 
-        return PinnedAgentLoadResult.Ok(new PinnedAgent(version, definitions.Select(d => new PinnedTool(d)).ToList()));
+        var settings = scope.ServiceProvider.GetRequiredService<ITenantAgentSettingsService>();
+        var tenantMaximum = (await settings.GetAsync(tenantId, cancellationToken).ConfigureAwait(false)).ToLimits();
+        return PinnedAgentLoadResult.Ok(new PinnedAgent(version, definitions.Select(d => new PinnedTool(d)).ToList(), tenantMaximum));
     }
 }

@@ -116,12 +116,13 @@ public sealed class AgentInvokeExecutorTests
         Assert.Empty(rig.Sessions.Opens);
         Assert.Empty(rig.Registry.Connector.Invocations);
 
-        // The refusal reached the model as a tool-result turn (data), never inside the system instructions.
-        var secondPrompt = string.Join("\n", rig.Llm.ReceivedRequests.Last().Messages.Select(m => m.Content));
-        var resultIndex = secondPrompt.IndexOf("[tool-result]", StringComparison.Ordinal);
-        Assert.True(resultIndex > 0);
-        Assert.Contains("tool_not_allowed", secondPrompt[resultIndex..]);
-        Assert.DoesNotContain("tool_not_allowed", secondPrompt[..resultIndex]);
+        // The refusal reached the model as a typed "tool" message (data), never inside the system or user messages.
+        // (Roles intentionally changed by build-agent-tool-calling: it used to be a [tool-result] text segment in one user message.)
+        var lastMessages = rig.Llm.ReceivedRequests.Last().Messages;
+        var toolMessage = Assert.Single(lastMessages, m => m.Role == "tool");
+        Assert.Contains("tool_not_allowed", toolMessage.Content);
+        Assert.True(toolMessage.IsToolError);
+        Assert.All(lastMessages.Where(m => m.Role != "tool"), m => Assert.DoesNotContain("tool_not_allowed", m.Content));
     }
 
     /// <summary>Condition 2: malformed or oversized arguments, or arguments trying to set things the schema does not declare (url, host, headers), are refused before any connector or session is created.</summary>

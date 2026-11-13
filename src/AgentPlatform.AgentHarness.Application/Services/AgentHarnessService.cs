@@ -91,7 +91,9 @@ public sealed class AgentHarnessService : IAgentHarness
     /// <remarks>
     /// Steps (this component's own internal loop — see this file's header for why it is not the
     /// workflow graph's loop-back mechanism):
-    /// 0. Agent runs (request.Agent set; agent.invoke only): start from a fresh context, use the request's
+    /// 0. Agent runs (request.Agent set; agent.invoke only): send the prompt as typed role messages (system instructions, user
+    ///    task, assistant tool calls, tool results as Tool messages), and refuse a tool call the provider adapter flagged malformed
+    ///    as a recorded outcome before any dispatch. Start from a fresh context, use the request's
     ///    tool binding as the allow-list and the only dispatch path (a tool name outside it is refused
     ///    before dispatch and fed back as a structured result), the agent's own iteration ceiling, a strict
     ///    prompt-size limit (ContextLimitExceeded), and treat a failed LLM call as LlmCallFailed. Every
@@ -190,7 +192,9 @@ public sealed class AgentHarnessService : IAgentHarness
                 assembled.FlattenedText,
                 request.ToolSchemas,
                 new Dictionary<string, string> { ["complexity"] = "deep-reasoning" },
-                agent?.ModelAlias);
+                agent?.ModelAlias,
+                // Agent runs send typed role messages (spec section 8, amended 2026-11-12); harness.turn keeps its one flattened user message.
+                agent is null ? null : assembled.Messages);
 
             var response = await _llmClient.CompleteAsync(llmRequest, ct).ConfigureAwait(false);
             iterations++;
@@ -244,6 +248,20 @@ public sealed class AgentHarnessService : IAgentHarness
                 if (agent is null)
                 {
                     invocationResult = await _toolInvoker.InvokeAsync(invocationRequest, ct).ConfigureAwait(false);
+                }
+                else if (toolCall.MalformedReason is not null)
+                {
+                    // The provider adapter flagged this call malformed (no id or name, or arguments that are not a JSON
+                    // object). It is recorded as a refused outcome and never reaches the binding; it does not count toward a cap.
+                    refused = true;
+                    _logger.LogWarning(
+                        "Refused a malformed tool call ({Reason}) for run {RunId} node {NodeId}.",
+                        toolCall.MalformedReason, request.RunId, request.NodeId);
+                    invocationResult = new ToolInvocationResult(
+                        toolCall.ToolCallId,
+                        false,
+                        ToolRefusals.MalformedJson(toolCall.ToolName, toolCall.MalformedReason),
+                        ToolInvocationErrorKind.Refused);
                 }
                 else if (dispatchedThisResponse >= agent.MaxToolCallsPerResponse || dispatchedThisRun >= agent.MaxToolCallsPerRun)
                 {

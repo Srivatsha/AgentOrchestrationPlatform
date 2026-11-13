@@ -30,7 +30,7 @@ public sealed class NormalizedJsonToolCallParser : IToolCallParser
     private static readonly JsonSerializerOptions SerializerOptions = new() { PropertyNameCaseInsensitive = true };
 
     /// <summary>The wire shape one normalized tool-call entry is expected to deserialize into.</summary>
-    private sealed record RawToolCall(string? Id, string? Name, string? ArgumentsJson);
+    private sealed record RawToolCall(string? Id, string? Name, string? ArgumentsJson, string? Malformed = null);
 
     /// <summary>
     /// Parses the given response.
@@ -47,7 +47,8 @@ public sealed class NormalizedJsonToolCallParser : IToolCallParser
     /// 2. Otherwise, deserialize the payload as a JSON array of normalized tool-call objects and
     ///    map each into this component's own ParsedToolCall value object, defaulting a missing
     ///    id, name or arguments (so a nameless call is later refused as an unknown tool). An empty
-    ///    array is treated as a final answer.
+    ///    array is treated as a final answer. An optional "malformed" reason added by a provider adapter is carried onto
+    ///    the call (the Harness refuses such a call as a recorded outcome).
     /// </remarks>
     public ToolCallParseResult Parse(LlmResponse response)
     {
@@ -66,7 +67,8 @@ public sealed class NormalizedJsonToolCallParser : IToolCallParser
             .Select((raw, index) => new ParsedToolCall(
                 string.IsNullOrWhiteSpace(raw.Id) ? $"call-{index + 1}" : raw.Id,
                 raw.Name ?? string.Empty,
-                string.IsNullOrWhiteSpace(raw.ArgumentsJson) ? "{}" : raw.ArgumentsJson))
+                string.IsNullOrWhiteSpace(raw.ArgumentsJson) ? "{}" : raw.ArgumentsJson,
+                string.IsNullOrWhiteSpace(raw.Malformed) ? null : raw.Malformed))
             .ToList();
 
         return parsedCalls.Count == 0

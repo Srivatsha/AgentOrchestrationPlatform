@@ -15,10 +15,11 @@
 //    must derive the identical key to find a step's cost ledger rows, RFC 4122 ยง4.3 style) so the SAME node id always maps to the SAME
 //    Guid across every call in a run - telemetry spans for the same node stay joinable - without
 //    ever needing a lookup table or a schema change to either component.
-// 2. Harness's LlmRequest carries a flat PromptText, not a role-tagged message list - it is
-//    wrapped as a single "user" LlmMessage, since IPromptAssembler has already produced the final,
-//    fully-assembled prompt text by the time it reaches ILlmClient (see IPromptAssembler's own
-//    Steps text: "stable content first, volatile content last").
+// 2. harness.turn's LlmRequest carries a flat PromptText - it is wrapped as a single "user"
+//    LlmMessage, exactly as before. An agent run's LlmRequest carries typed role Messages (amended
+//    2026-11-12, build-agent-tool-calling): they map one-to-one onto the Gateway's typed LlmMessage list
+//    (system, user, assistant with tool calls, tool with its call id), and the offered tool schemas
+//    become typed LlmToolDefinitions, so a provider adapter sees separate roles and never one string.
 //
 // SCOPE MISMATCH (found running this chunk's own replay test against the real, composed pipeline
 // for the first time - exactly the kind of integration-seam defect this chunk's own tests exist to
@@ -70,8 +71,9 @@ public sealed class LlmGatewayClientAdapter : ILlmClient
     ///    rows. The Gateway uses the project to choose the project's provider key and records project and user
     ///    on the cost ledger row. A failed lookup fails the call: silently dropping to "no project" could send
     ///    the call out under the tenant default key.
-    /// 2. Map the Harness's flat-prompt request into the Gateway's chat-shaped LlmRequest, with a
-    ///    deterministic node Guid (see this file's own header).
+    /// 2. Map the Harness's request into the Gateway's chat-shaped LlmRequest, with a deterministic node Guid (see this
+    ///    file's own header): typed role messages when the Harness supplied them (agent runs), otherwise the flat prompt as
+    ///    one user message (harness.turn and context compaction). Tool schemas become typed tool definitions.
     /// 3. Call the real ILlmGateway.CompleteAsync - the full pipeline (redaction, routing, rate
     ///    limiting, circuit breaking, budget enforcement, telemetry) runs for real here.
     ///    The request also carries the optional model alias and the offered tool schemas (agent
@@ -97,14 +99,70 @@ public sealed class LlmGatewayClientAdapter : ILlmClient
             TenantId: request.TenantId,
             NodeId: NodeKey.FromNodeId(request.NodeId),
             ComplexityHint: request.Metadata.TryGetValue("complexity", out var complexity) ? complexity : "classification",
-            Messages: new[] { new GatewayDtos.LlmMessage("user", request.PromptText) },
+            Messages: request.Messages is { Count: > 0 } typed ? typed.Select(ToGatewayMessage).ToArray() : new[] { new GatewayDtos.LlmMessage("user", request.PromptText) },
             ModelAlias: string.IsNullOrWhiteSpace(request.ModelAlias) ? null : request.ModelAlias,
             ToolSchemas: request.ToolSchemas.Count > 0 ? request.ToolSchemas : null,
             ProjectId: attribution.ProjectId,
-            UserId: attribution.UserId);
+            UserId: attribution.UserId)
+        {
+            Tools = request.ToolSchemas.Count > 0 ? request.ToolSchemas.Select(ToToolDefinition).ToArray() : null
+        };
 
         var gatewayResponse = await llmGateway.CompleteAsync(gatewayRequest, ct).ConfigureAwait(false);
 
+        return ToHarnessResponse(request, gatewayResponse);
+    }
+
+    /// <summary>Maps a Harness typed message onto the Gateway's typed message.</summary>
+    /// <param name="message">The Harness message.</param>
+    /// <returns>The Gateway message with the same role, content, tool calls and call id.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">When the role is not one of the four known roles.</exception>
+    private static GatewayDtos.LlmMessage ToGatewayMessage(HarnessModels.PromptMessage message) => message.Role switch
+    {
+        HarnessModels.PromptMessageRole.System => new GatewayDtos.LlmMessage(GatewayDtos.LlmMessageRoles.System, message.Content),
+        HarnessModels.PromptMessageRole.User => new GatewayDtos.LlmMessage(GatewayDtos.LlmMessageRoles.User, message.Content),
+        HarnessModels.PromptMessageRole.Assistant => new GatewayDtos.LlmMessage(
+            GatewayDtos.LlmMessageRoles.Assistant,
+            message.Content,
+            ToolCalls: message.ToolCalls?.Select(c => new GatewayDtos.LlmToolCall(c.ToolCallId, c.ToolName, c.ArgumentsJson)).ToArray()),
+        HarnessModels.PromptMessageRole.Tool => new GatewayDtos.LlmMessage(
+            GatewayDtos.LlmMessageRoles.Tool, message.Content, ToolCallId: message.ToolCallId, IsToolError: message.IsToolError),
+        _ => throw new ArgumentOutOfRangeException(nameof(message), "Unknown prompt message role.")
+    };
+
+    /// <summary>Builds a typed tool definition from one offered tool schema document.</summary>
+    /// <param name="schemaJson">JSON <c>{ name, description, input_schema }</c>, built by the executor from the pinned tool version.</param>
+    /// <returns>The typed definition.</returns>
+    /// <exception cref="InvalidOperationException">When the document has no name or a non-object input_schema (the executor builds both, so this only guards a caller that bypassed it).</exception>
+    private static GatewayDtos.LlmToolDefinition ToToolDefinition(string schemaJson)
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(schemaJson);
+        var root = document.RootElement;
+        var name = root.TryGetProperty("name", out var n) ? n.GetString() : null;
+        var description = root.TryGetProperty("description", out var d) ? d.GetString() : null;
+        if (string.IsNullOrEmpty(name))
+        {
+            throw new InvalidOperationException("A tool schema needs a name.");
+        }
+
+        // A schema document with no input_schema offers a tool that takes no arguments; one with a non-object input_schema is refused.
+        var inputSchema = "{\"type\":\"object\",\"properties\":{}}";
+        if (root.TryGetProperty("input_schema", out var schema))
+        {
+            inputSchema = schema.ValueKind == System.Text.Json.JsonValueKind.Object
+                ? schema.GetRawText()
+                : throw new InvalidOperationException("A tool schema's input_schema must be a JSON object.");
+        }
+
+        return new GatewayDtos.LlmToolDefinition(name, description ?? string.Empty, inputSchema);
+    }
+
+    /// <summary>Maps the Gateway's response onto the Harness's.</summary>
+    /// <param name="request">The Harness request (tools offered or not decides whether tool calls are carried).</param>
+    /// <param name="gatewayResponse">The Gateway response.</param>
+    /// <returns>The Harness response.</returns>
+    private static HarnessModels.LlmResponse ToHarnessResponse(HarnessModels.LlmRequest request, GatewayDtos.LlmResponse gatewayResponse)
+    {
         return new HarnessModels.LlmResponse(
             AssistantText: gatewayResponse.IsError ? null : gatewayResponse.CompletionText,
             RawToolCallPayload: gatewayResponse.IsError || request.ToolSchemas.Count == 0 ? null : gatewayResponse.ToolCallsJson,

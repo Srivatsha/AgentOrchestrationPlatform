@@ -33,6 +33,8 @@ public sealed class CacheFriendlyPromptAssembler : IPromptAssembler
     ///    summary turn (System role, injected by IContextCompactor) is rendered like any other
     ///    turn here, since by the time it exists it is itself part of the growing, volatile
     ///    transcript, not the node's static instructions.
+    /// 4. Build the typed role messages for the same prompt (see BuildMessages): the one System message holds only the
+    ///    instructions, tool results are Tool messages. The flattened text and the typed list are two views of one prompt.
     /// </remarks>
     public AssembledPrompt Assemble(AgentContext context, string systemInstructions, IReadOnlyList<string> toolSchemas)
     {
@@ -51,7 +53,113 @@ public sealed class CacheFriendlyPromptAssembler : IPromptAssembler
             segments.Add(new PromptSegment(PromptSegmentKind.Volatile, RenderTurn(turn)));
         }
 
-        return new AssembledPrompt(segments);
+        return new AssembledPrompt(segments, BuildMessages(context, systemInstructions));
+    }
+
+    /// <summary>
+    /// Builds the typed role messages for an agent run: system instructions, then one message per transcript entry.
+    /// </summary>
+    /// <param name="context">The context to render.</param>
+    /// <param name="systemInstructions">The node's static system instructions.</param>
+    /// <returns>The messages, oldest first.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. The only System message is the node's own instructions (tool schemas travel as typed tool definitions on the request, not as text).
+    /// 2. A User turn is a User message. A compaction summary (System-role turn) is also a User message: it is derived from
+    ///    transcript data, including tool results, so it must never gain instruction authority.
+    /// 3. An Assistant turn is an Assistant message carrying its tool calls, if any. A ToolResult turn is one Tool message per outcome,
+    ///    each with the id of the call it answers and an error flag when the call failed or was refused.
+    /// 4. Providers reject a tool result with no matching call and a call with no result, which compaction could in principle produce;
+    ///    so unmatched Tool messages are dropped and calls with no later result are removed (an assistant message left empty is dropped).
+    /// </remarks>
+    private static IReadOnlyList<PromptMessage> BuildMessages(AgentContext context, string systemInstructions)
+    {
+        var messages = new List<PromptMessage> { new(PromptMessageRole.System, systemInstructions) };
+        foreach (var turn in context.Turns)
+        {
+            switch (turn.Role)
+            {
+                case AgentTurnRole.System:
+                case AgentTurnRole.User:
+                    messages.Add(new PromptMessage(PromptMessageRole.User, turn.TextContent ?? string.Empty));
+                    break;
+                case AgentTurnRole.Assistant:
+                    messages.Add(new PromptMessage(
+                        PromptMessageRole.Assistant,
+                        turn.TextContent ?? string.Empty,
+                        turn.ToolCalls.Count > 0 ? turn.ToolCalls : null));
+                    break;
+                case AgentTurnRole.ToolResult:
+                    foreach (var outcome in turn.ToolCallOutcomes)
+                    {
+                        messages.Add(new PromptMessage(
+                            PromptMessageRole.Tool, outcome.ResultJson, ToolCallId: outcome.ToolCallId, IsToolError: !outcome.Succeeded));
+                    }
+
+                    break;
+            }
+        }
+
+        return EnforceCallResultPairing(messages);
+    }
+
+    /// <summary>Keeps tool calls and tool results paired: drops results with no earlier call and removes calls with no later result.</summary>
+    /// <param name="messages">The messages in order.</param>
+    /// <returns>The messages with every remaining call answered and every remaining result matched.</returns>
+    private static IReadOnlyList<PromptMessage> EnforceCallResultPairing(List<PromptMessage> messages)
+    {
+        var calledIds = new HashSet<string>(StringComparer.Ordinal);
+        var answeredIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var message in messages)
+        {
+            if (message.Role == PromptMessageRole.Assistant && message.ToolCalls is not null)
+            {
+                foreach (var call in message.ToolCalls)
+                {
+                    calledIds.Add(call.ToolCallId);
+                }
+            }
+            else if (message.Role == PromptMessageRole.Tool && message.ToolCallId is not null && calledIds.Contains(message.ToolCallId))
+            {
+                answeredIds.Add(message.ToolCallId);
+            }
+        }
+
+        var paired = new List<PromptMessage>(messages.Count);
+        var seenCalls = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var message in messages)
+        {
+            if (message.Role == PromptMessageRole.Assistant && message.ToolCalls is not null)
+            {
+                var kept = message.ToolCalls.Where(c => answeredIds.Contains(c.ToolCallId)).ToList();
+                foreach (var call in kept)
+                {
+                    seenCalls.Add(call.ToolCallId);
+                }
+
+                if (kept.Count > 0)
+                {
+                    paired.Add(message with { ToolCalls = kept });
+                }
+                else if (message.Content.Length > 0)
+                {
+                    paired.Add(message with { ToolCalls = null });
+                }
+            }
+            else if (message.Role == PromptMessageRole.Tool)
+            {
+                if (message.ToolCallId is not null && seenCalls.Contains(message.ToolCallId))
+                {
+                    paired.Add(message);
+                }
+            }
+            else
+            {
+                paired.Add(message);
+            }
+        }
+
+        return paired;
     }
 
     /// <summary>

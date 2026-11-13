@@ -17,12 +17,20 @@ public sealed class AssembledPrompt
     public string FlattenedText { get; }
 
     /// <summary>
+    /// The same prompt as typed role messages (system instructions, user task, assistant tool calls, tool results).
+    /// Agent runs send this list; harness.turn sends <see cref="FlattenedText"/> as one user message, exactly as before.
+    /// </summary>
+    public IReadOnlyList<PromptMessage> Messages { get; }
+
+    /// <summary>
     /// Creates an assembled prompt from its ordered segments.
     /// </summary>
     /// <param name="segments">The prompt's segments, stable content first, volatile content last.</param>
-    public AssembledPrompt(IReadOnlyList<PromptSegment> segments)
+    /// <param name="messages">The typed role messages for the same prompt; empty when the assembler does not produce them.</param>
+    public AssembledPrompt(IReadOnlyList<PromptSegment> segments, IReadOnlyList<PromptMessage>? messages = null)
     {
         Segments = segments;
+        Messages = messages ?? Array.Empty<PromptMessage>();
         FlattenedText = string.Join("\n\n", segments.Select(s => s.Text));
     }
 

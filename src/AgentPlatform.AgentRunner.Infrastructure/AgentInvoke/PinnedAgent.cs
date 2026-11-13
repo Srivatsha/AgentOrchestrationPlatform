@@ -17,8 +17,14 @@ public sealed record PinnedTool(ToolVersionDefinition Definition)
 
 /// <summary>A pinned, validated agent version ready to run.</summary>
 /// <param name="Version">The Published agent version.</param>
-/// <param name="Tools">The tool versions it pins, all Published and uniquely named.</param>
-public sealed record PinnedAgent(AgentVersionDefinition Version, IReadOnlyList<PinnedTool> Tools);
+/// <param name="Tools">The tool versions it pins, all Published, not archived, uniquely named and with provider-safe names.</param>
+/// <param name="TenantMaximum">The tenant's tool-call maximum as read when the pin was loaded; the run is held to the lower of this and the version's own caps.</param>
+public sealed record PinnedAgent(AgentVersionDefinition Version, IReadOnlyList<PinnedTool> Tools, AgentToolCallLimits TenantMaximum)
+{
+    /// <summary>The caps this run is held to: the pinned version's own caps, lowered to the tenant maximum when that is lower.</summary>
+    public AgentToolCallLimits EffectiveToolCallLimits =>
+        new AgentToolCallLimits(Version.MaxToolCallsPerResponse, Version.MaxToolCallsPerNode).MinWith(TenantMaximum);
+}
 
 /// <summary>The outcome of loading a pin: the agent, or a clear reason it cannot run.</summary>
 /// <param name="Agent">The loaded agent, or null on failure.</param>
