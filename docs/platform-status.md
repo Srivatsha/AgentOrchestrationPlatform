@@ -21,7 +21,7 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 | Run status in lists and metrics | Accurate since `4e160c6`. The Runner records status as it happens |
 | Sign-in | A dev token issuer only (`DevAuthController`), with sign-in by name and a header tenant switch (since `90fdff4`). Real OIDC needs `build-identity-provider` and `build-console-sign-in` |
 | Authorization | Database personas decide every Gateway and Registry route through `IPermissionChecker` (since `2f15809`). Tokens carry identity only (`sub`, `tenant_id`). The Console gates on `permissionCodes` from `session/me` |
-| Agents as reusable objects | Definitions and API built (since `7ffd8b7`, migration 0033). Workflows run pinned agent versions with allow-listed tool calls through the `agent.invoke` node (since `d455d78`); real-model tool calling and the Library UI are still to come |
+| Agents as reusable objects | Definitions and API built (since `7ffd8b7`, migration 0033). Workflows run pinned agent versions with allow-listed tool calls through the `agent.invoke` node (since `d455d78`); real-model tool calling and the Agent Hub UI are still to come |
 | Queue processing | Queues store items, but nothing consumes them (`build-queue-consumer`) |
 | Reporting and operations views | Not built (tier 11) |
 

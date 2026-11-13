@@ -9,6 +9,7 @@ description: Tier 10 — OpenTelemetry traces and metrics from every service ove
 - Tier: 10
 - Depends on: `build-observability-library`, `build-llm-provider-settings` (project, user and key attribution on LLM calls)
 - Runs after `build-llm-provider-settings`, because both touch the LLM Gateway telemetry path.
+- Runs after `build-platform-api-consolidation` (owner, 2026-11-12), so it instruments the final three hosts: Platform API, Agent Runner Worker and Credential Broker.
 
 ## Source of truth
 - Spec §9 step 6: the LLM Gateway emits an **OpenInference-shaped span** via `ILlmSpanEmitter` for every call, tagged with RunId, NodeId and TenantId. Build on that emitter and the Observability library; don't add a second LLM telemetry path.

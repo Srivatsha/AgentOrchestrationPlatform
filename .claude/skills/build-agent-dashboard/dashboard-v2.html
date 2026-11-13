@@ -138,13 +138,13 @@
 
 <script type="application/json" id="dashboard-data">{
   "meta": {
-    "snapshotAt": "2026-11-13T01:22:56.807Z",
-    "rosterLastUpdated": "2026-11-08T21:22:07.001Z",
+    "snapshotAt": "2026-11-13T02:00:31.852Z",
+    "rosterLastUpdated": "2026-11-13T01:31:03.393Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
       ".claude/skills/master-build-orchestrator/SKILL.md",
-      "all 68 chunk .claude/skills/build-*/SKILL.md files"
+      "all 70 chunk .claude/skills/build-*/SKILL.md files"
     ]
   },
   "agentTypes": [
@@ -1261,6 +1261,70 @@
       "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-11-12T21:06:17.413Z"
+    },
+    {
+      "name": "Architect-Tools",
+      "type": "architect",
+      "chunk": "build-agent-tool-calling",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-13T01:27:15.945Z"
+    },
+    {
+      "name": "Sif",
+      "type": "data-engineer-agent",
+      "chunk": "build-agent-tool-calling",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-13T01:27:16.048Z"
+    },
+    {
+      "name": "Peggy Carter",
+      "type": "middleware-api-agent",
+      "chunk": "build-agent-tool-calling",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-13T01:31:03.271Z"
+    },
+    {
+      "name": "Leonora",
+      "type": "architect",
+      "chunk": "build-admin-users",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-13T01:33:52.706Z"
+    },
+    {
+      "name": "Laura Kinney",
+      "type": "data-engineer-agent",
+      "chunk": "build-admin-users",
+      "status": "Assigned",
+      "presence": "Offline",
+      "startedAt": "2026-11-13T01:33:52.706Z"
+    },
+    {
+      "name": "Jessica Drew",
+      "type": "middleware-api-agent",
+      "chunk": "build-admin-users",
+      "status": "Assigned",
+      "presence": "Offline",
+      "startedAt": "2026-11-13T01:33:52.706Z"
+    },
+    {
+      "name": "Sentinel-Admin",
+      "type": "security-agent",
+      "chunk": "build-admin-users",
+      "status": "Assigned",
+      "presence": "Offline",
+      "startedAt": "2026-11-13T01:33:52.706Z"
+    },
+    {
+      "name": "Kate Bishop",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-admin-users",
+      "status": "Assigned",
+      "presence": "Offline",
+      "startedAt": "2026-11-13T01:33:52.706Z"
     }
   ],
   "chunks": [
@@ -1994,10 +2058,10 @@
       "dependsOn": "See ledger notes",
       "blocks": "See ledger notes",
       "precondition": null,
-      "preStart": "Not started",
-      "postCompletion": "Not started",
+      "preStart": "Closed",
+      "postCompletion": "Closed",
       "revisionCycles": 0,
-      "notes": "Added 2026-11-02 — **user-directed, ad-hoc feature pass on the already-Approved `build-agent-studio-ui`/`build-console-ui` apps, run outside the Architect pre-start gate** (so both verdict columns honestly stay `Not started`: no Architect verdict has been issued). Driver: Valkyrie (orchestrator session). Scope: an 18-item Workflow Studio gap analysis, dispatched in two waves of parallel specialists with explicit per-agent file ownership. **Wave 1 implemented** (canvas interaction + saved layouts, migration 0021; version history/promotion/rollback/optimistic-concurrency + claims-based identity on Registry writes; persistent shareable chat sessions + AI-edit preview + session access-control fix; node library: wait/fork/join/for-each/sub-workflow/retry-timeout/webhook-notify, real DTF executors) — orchestrator build/test/live verification in progress. **Wave 2 pending**: real runs + live run overlay + triggers/schedules, data mapping + asset binding, comments/audit + templates/import. Earlier commits in this same thread (pre-dating this row): chat persistence, node input/config/output schema, autosave, AI reachability/terminal-start fixes, edge geometry, zoom/vertical flow, edit project/workflow, readable names, CORS fix. Recommend an Architect post-completion review of this whole pass once wave 2 lands. **Status 2026-11-05:** wave 2 is committed (`eb95367`), followed by delete (`6d22088`) and fixes from an Architect review run by another session (`7f55dc9`). That review's verdict has not been written here, so these columns stay `Not started` until it is.",
+      "notes": "**Closed 2026-11-12 (owner): the feature pass was completed and merged back in November outside the Architect gate, and later chunks (studio run polish, release console, run visualizer) built on it; there is nothing left to build.** Added 2026-11-02 — **user-directed, ad-hoc feature pass on the already-Approved `build-agent-studio-ui`/`build-console-ui` apps, run outside the Architect pre-start gate** (so both verdict columns honestly stay `Not started`: no Architect verdict has been issued). Driver: Valkyrie (orchestrator session). Scope: an 18-item Workflow Studio gap analysis, dispatched in two waves of parallel specialists with explicit per-agent file ownership. **Wave 1 implemented** (canvas interaction + saved layouts, migration 0021; version history/promotion/rollback/optimistic-concurrency + claims-based identity on Registry writes; persistent shareable chat sessions + AI-edit preview + session access-control fix; node library: wait/fork/join/for-each/sub-workflow/retry-timeout/webhook-notify, real DTF executors) — orchestrator build/test/live verification in progress. **Wave 2 pending**: real runs + live run overlay + triggers/schedules, data mapping + asset binding, comments/audit + templates/import. Earlier commits in this same thread (pre-dating this row): chat persistence, node input/config/output schema, autosave, AI reachability/terminal-start fixes, edge geometry, zoom/vertical flow, edit project/workflow, readable names, CORS fix. Recommend an Architect post-completion review of this whole pass once wave 2 lands. **Status 2026-11-05:** wave 2 is committed (`eb95367`), followed by delete (`6d22088`) and fixes from an Architect review run by another session (`7f55dc9`). That review's verdict has not been written here, so these columns stay `Not started` until it is.",
       "assignedAgent": "Valkyrie",
       "deliverables": [
         "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
@@ -2850,11 +2914,11 @@
       "dependsOn": "`build-permission-enforcement`, `build-identity-access-service`, `build-projects-service`",
       "blocks": "nothing currently planned",
       "precondition": null,
-      "preStart": "Not started",
+      "preStart": "Approved",
       "postCompletion": "Not started",
       "revisionCycles": 0,
-      "notes": "Added 2026-11-05 (gap closure, component spec §23). User directory, personas by name, who holds what, project members, archived projects.",
-      "assignedAgent": null,
+      "notes": "Added 2026-11-05 (gap closure, component spec §23). User directory, personas by name, who holds what, project members, archived projects.<br/>Architect Leonora, pre-start 2026-11-12 (master `6529ff8`): **Approved**. All three dependencies show Post-Completion Approved (`build-permission-enforcement`, `build-identity-access-service`, `build-projects-service`). Brief carries the owner decision of 2026-11-12 (project access follows per-user membership); spec §15 still calls a project \"an organizing label ... not a second tenancy boundary\" and §23 lists projects, queues and assets as open to any tenant member, so both need a planning amendment (ready-to-paste text goes to the coordinator; tenant isolation itself is unchanged, so not a blocker). Code checked: `projects.ProjectMembers` (RoleId NOT NULL, TenantId from 0018), `IProjectMembershipService`, Gateway `IProjectAccessResolver`/`SqlProjectAccessResolver` (Admin = `personas.manage`, Project Owner limited by membership) exist as described; last migration 0037. Design set for the specialists: one shared membership check (extend, not duplicate, the resolver logic) used by Gateway and Registry; tenant personas still decide what a member may do; backfill adds every tenant member to every project without granting new Project Owner rights; membership writes limited to Admin or that project's owner; the creator joins a new project. Scope collision: `build-agent-tool-calling` (C:wt\tools, Pre-Start Approved) owns LLM Gateway, Runner, Agent Catalog and `agents.view`; this chunk leaves agent catalog routes alone and expects a small `permissionMatrix.ts` conflict. Isolation: branch `feat/admin-users`, worktree `C:wtadmin`, DB `AgentPlatformAdmin`, ports 87xx. Routed: Phase A migration `data-engineer-agent` (Laura Kinney), enforcement `middleware-api-agent` (Jessica Drew), phase A review `security-agent` (Sentinel-Admin, mandatory), phase B `ui-ux-ax-agent` (Kate Bishop). Dispatched.",
+      "assignedAgent": "Jessica Drew",
       "deliverables": [
         "**Project membership enforced per user** (owner decision above).",
         "Admin-only user list API for the tenant, with personas, separate from the name-only `directory/members` route",
@@ -3136,17 +3200,17 @@
       "dependsOn": "`build-agent-invoke` (merged `d455d78`), `build-llm-provider-settings` (per-project keys and model catalog)",
       "blocks": "",
       "precondition": null,
-      "preStart": "Not started",
+      "preStart": "Approved",
       "postCompletion": "Not started",
       "revisionCycles": 0,
-      "notes": "Added 2026-11-12 (owner yes to the agent-invoke follow-ups): tool calling with real Anthropic and OpenAI models, separate message roles (spec 8 and 21 amended), tool-call caps per agent version under a tenant maximum, cross-project agent pins allowed (recorded in spec 21), archived tools refused. After build-llm-provider-settings. Architect on Opus; security and QA mandatory.",
-      "assignedAgent": null,
+      "notes": "Added 2026-11-12 (owner yes to the agent-invoke follow-ups): tool calling with real Anthropic and OpenAI models, separate message roles (spec 8 and 21 amended), tool-call caps per agent version under a tenant maximum, cross-project agent pins allowed (recorded in spec 21), archived tools refused. After build-llm-provider-settings. Architect on Opus; security and QA mandatory. <br/>Architect Architect-Tools, pre-start 2026-11-12: **Approved with conditions**. Both dependencies show Post-Completion Approved and are merged (`build-agent-invoke` `d455d78`, `build-llm-provider-settings` `6c77e95`). Brief's Current state checked against master `402c133`: `AnthropicMessagesLlmProviderClient` and `OpenAiChatCompletionsLlmProviderClient` send no tools and parse no tool calls (Anthropic skips `tool_use` blocks); `LlmGatewayClientAdapter` wraps the assembled prompt as one `user` message; the Harness `LlmRequest` carries one `PromptText` (Harness context already keeps typed turns, `IPromptAssembler` flattens them); caps are `HarnessAgentOptions.DefaultMaxToolCallsPerResponse = 8` and `DefaultMaxToolCallsPerRun = 32`; `agents.AgentVersions` has no cap columns and its immutability trigger (0033) compares columns one by one; `permissionMatrix.ts` has no `agents.*` entry. Last migration 0037 (two files), so the next is 0038. Not stale against spec 8, 9, 21. **Gaps the brief leaves open, closed here:** (G1) there is no tool archive operation (`agents.Tools.ArchivedAt` exists, nothing sets it), so \"archived tools refused\" needs one: `ArchiveToolAsync` (`tools.manage`, idempotent, same shape and 404 rules as agent archive) and `POST /api/v1/tools/{toolId}/archive`; a tool counts as archived when `agents.Tools.ArchivedAt` is set. (G2) No Library console exists (`build-library-console` not started), so the caps UI is the Studio inspector only (read-only, pinned version); no agent version editor is built here. (G3) Anthropic and OpenAI accept only tool names matching `^[A-Za-z0-9_-]{1,64}$`; catalog names allow 100 characters of anything. **Conditions:** (C1) Roles: the normalized Gateway `LlmMessage` gains roles `system`, `user`, `assistant` (optional typed tool calls: id, name, arguments JSON) and `tool` (tool call id, content); the Harness request to the LLM client carries the same typed list, not one string. For `agent.invoke`, system instructions go only in `system`, task input in `user`, tool results only in `tool` messages (never `system`, never concatenated into a user string). `harness.turn` keeps its prompt as one `user` message (its tests unchanged). Stable content stays first (spec 8 checklist). (C2) Tool definitions travel as a typed Gateway DTO (name, description, input schema JSON) built from the pinned Published captured tool identity; provider JSON shapes live only inside the two adapters. Anthropic: top-level `system`, `tools[].input_schema`, `tool_use` blocks in, consecutive tool results merged into one `user` message of `tool_result` blocks with `tool_use_id`. OpenAI: `tools[].type=function`, assistant `tool_calls` with string `arguments`, `role: tool` with `tool_call_id`. A tool name outside G3's pattern is refused at tool publish going forward, at agent publish, and at run time before any provider call (clear error, never silently renamed). (C3) Malformed tool calls (invalid arguments JSON, missing id or name, arguments not an object) are refused as a recorded tool outcome; an unknown or unpinned tool name is refused before dispatch and never reaches `IConnectorRegistry` or `ISessionProvider`; the model never selects connector, operation, credential target or scope. (C4) Every model turn is its own `ILlmGateway.CompleteAsync` call, so redaction, routing, per-call key resolution, budget and usage attribution (project, user, key ref, node) apply per turn; tool results and tool-call arguments pass through `IRedactionFilter`; no key cached in an adapter (keys stay on `HttpRequestMessage.Options`). (C5) Caps: additive migration 0038 adds `MaxToolCallsPerResponse` and `MaxToolCallsPerNode` to `agents.AgentVersions` (NOT NULL, existing rows backfilled to 8 and 32, CHECK 1-64 and 1-1000, per response not above per node), adds both to the immutability trigger (a published row's caps never change: that is the publish snapshot), and adds `agents.TenantAgentSettings` (TenantId PK, both maximums, UpdatedAt, UpdatedByUserId) with grants; no row means configured platform defaults (8 and 32). Validated on draft save and on publish against the tenant maximum; the executor enforces min(version, current tenant maximum) inside the activity; `GET`/`PUT /api/v1/agents/settings` for tenant administrators only (same admin rule as LLM settings), tenant from the validated caller; lowering the maximum never edits versions. (C6) Archived tools refused when added to an agent draft, at agent publish, at promotion (existing gate) and at run time in the pinned-agent loader (clear code, no dispatch). (C7) `agents.view` added to the Console `permissionMatrix.ts` with a test. (C8) SQL-level test on real SQL: a published agent version whose pinned tool version cannot be resolved (missing, other tenant, archived) makes the real loader refuse. (C9) Adapter tests on recorded provider JSON for both providers (schema out, tool call in, tool result out, multi-turn, malformed refused, unknown refused); a golden path through the real `AgentInvokeNodeExecutor`, Harness, `LlmGatewayService` and each real adapter against an in-process stub HTTP server on 85xx speaking each wire format, with a project key resolved through the real key store, asserting the key header per request, separate roles on the wire and a usage row per turn; a resume test proving a run keeps its pinned version's caps after a newer version with different caps is published; no live calls, no real keys. (C10) Orchestration unchanged (executors run as activities); any orchestration edit versioned. Spec 8, 9 (roles and tool definitions on `LlmRequest`) and 21 (roles, caps, tenant maximum, cross-project pins within a tenant allowed, archived tools refused, tool-name pattern) amended; data model spec `.md` and `.html` updated. Clean Architecture, docs and NLog conventions; no commit trailers or AI mentions; status docs not edited on the branch. Scope collision: no other chunk is Pre-Start Approved and unfinished. Isolation: branch `feat/agent-tool-calling` (created from `402c133`), worktree `C:\\wt\\tools`, DB `AgentPlatformTools`, ports 85xx. Specialists: `data-engineer-agent` Sif (migration 0038, data model spec); `middleware-api-agent` Peggy Carter (adapters, roles, caps, executor, archive and promotion rules, spec amendments); `ui-ux-ax-agent` Jessica Jones (Studio inspector caps, permission matrix, help). Mandatory reviewers: `security-agent` Sentinel-Tools, `qa-test-engineer-agent` Captain Britain. Dispatched one at a time in the foreground.",
+      "assignedAgent": "Peggy Carter",
       "deliverables": [
         "Anthropic Messages and OpenAI Chat adapters send tool schemas, parse tool calls, and send tool results back in the provider's native format, behind the existing provider abstraction. Provider-specific shapes stay inside the adapters.",
         "Separate message roles end to end (Harness request model, LLM Gateway request model, adapters), and spec §8 and §21 amended.",
         "Per-version caps (per response, per node) with a tenant maximum setting; validated on draft save and on publish; the executor enforces min(version, tenant maximum).",
         "Archived tool versions refused at pin and at run; `agents.view` added to the Console permission matrix; a SQL-level test for an unresolvable pinned tool.",
-        "Studio and Library: the agent version editor (where it exists) shows the caps; the Studio inspector shows them read-only for a pinned version.",
+        "Studio and Agent Hub: the agent version editor (where it exists) shows the caps; the Studio inspector shows them read-only for a pinned version.",
         "Help pages updated."
       ],
       "definitionOfDone": [
@@ -3160,6 +3224,39 @@
         "Do not let a model choose a connector, operation or credential scope.",
         "Do not put tool results in the system role.",
         "Do not make live provider calls in tests."
+      ]
+    },
+    {
+      "id": "build-platform-api-consolidation",
+      "tier": "10",
+      "description": "Tier 10 — three executables, one per trust zone (Platform API, Agent Runner Worker, Credential Broker), with user and service callers told apart by principal type and segregated by database permission sets.",
+      "dependsOn": "`build-permission-enforcement`, `build-admin-users` (project membership changes the same routes), `build-agent-tool-calling` (touches the Runner), `build-run-operations`, `build-approvals-hitl`, `build-workflow-registry`, `build-web-api-gateway`",
+      "blocks": "`build-opentelemetry` (instrument the final set of hosts)",
+      "precondition": null,
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "Added 2026-11-12 (owner, option A): three executables, one per trust zone (Platform API = Gateway + Registry + Approvals with the trigger scheduler and SLA escalations as background services; Agent Runner Worker; Credential Broker). Callers told apart by principal kind (user vs service) and segregated by database permission sets; asymmetric service tokens so the Platform API can validate but not mint them; internal routes under one prefix for network policy. Runs after build-agent-tool-calling and build-admin-users; before build-opentelemetry. Architect on Opus; security-agent mandatory with re-review; devops-agent for deployment files.",
+      "assignedAgent": null,
+      "deliverables": [
+        "`AgentPlatform.PlatformApi` host composing the Gateway, Registry and Approvals components, plus the two background services. The old `WebApiGateway.Api`, `WorkflowRegistry.Api`, `WorkflowRegistry.Worker`, `ApprovalsHitl.Api` and `ApprovalsHitl.Worker` hosts are removed, or reduced to thin compatibility shims for one release if the Architect judges that safer (record which).",
+        "Principal kinds, service accounts and service permission sets as designed; every existing route assigned a principal kind and a permission; the route-enumeration test fails on any route without both.",
+        "Runner switched to asymmetric service tokens and the new internal routes; the Gateway-to-Approvals and Gateway-to-Registry HTTP hops become in-process calls behind the existing interfaces.",
+        "One API port (5000); the Console calls only it. Registry and Approvals URLs disappear from configuration.",
+        "`scripts/dev-services-up.ps1` and `.sh` start three .NET processes and the Console; the Approvals SLA escalations now run in dev too.",
+        "Deployment files: docker-compose, `infra/k8s`, Terraform network policy, and `docs/network-isolation-design.md` rewritten for three trust zones, including the internal-route ingress rule.",
+        "Docs: `CLAUDE.md` (layout, ports, shared resources), `docs/local-development.md`, `docs/platform-status.md`."
+      ],
+      "definitionOfDone": [
+        "Every route family keeps its current behaviour (existing suites pass against the new host).",
+        "New tests: - a user token is refused on every service route and a service token on every person route; - a service account can do only what its permission set allows; - a forged or user-key-signed service token is refused; - only one instance runs the trigger scheduler under the lease; - triggers still start runs, approvals still pause and resume runs, and cancel still closes tasks.",
+        "A memory comparison before and after on this machine, in the report.",
+        "Full backend and Console suites pass. Security sign-off with re-reviews."
+      ],
+      "doNot": [
+        "Do not merge the Agent Runner Worker or the Credential Broker into the Platform API.",
+        "Do not give any service account a user persona, or any user a service permission.",
+        "Do not merge component code or databases; only the hosting changes."
       ]
     },
     {
@@ -3196,7 +3293,7 @@
     {
       "id": "build-library-console",
       "tier": "10",
-      "description": "Tier 10 — the Console's Library: agents, tools, connectors, and node types, plus the Studio agent picker.",
+      "description": "Tier 10 — the Console's Agent Hub (formerly Library): agents, tools, connectors, and node types, plus the Studio agent picker.",
       "dependsOn": "`build-agent-catalog`, `build-agent-invoke`, `build-console-ui`, `build-agent-studio-ui`, `build-agent-catalog-hardening`",
       "blocks": "nothing currently planned",
       "precondition": null,
@@ -3206,7 +3303,7 @@
       "notes": "Added 2026-11-05 (gap closure, component spec §23). Library section and Studio picker, split out of `build-agent-catalog`.",
       "assignedAgent": null,
       "deliverables": [
-        "Library section with Agents, Tools, Connectors, and Node types tabs",
+        "Agent Hub section with Agents, Tools, Connectors, and Node types tabs",
         "Agent editor: instructions, model alias, tools, limits, version history, diff, and publish",
         "Tool editor: connector, input schema, side effect, and credential scope name",
         "Each item shows owner, version, status, and where it is used",
@@ -3221,6 +3318,42 @@
       "doNot": [
         "Do not ship tabs for capabilities with no runtime, such as knowledge bundles",
         "Do not call a real connector or LLM from Studio's simulator"
+      ]
+    },
+    {
+      "id": "build-prompt-library",
+      "tier": "10",
+      "description": "Tier 10 — reusable, versioned prompts in Agent Hub, pinned by version from agents and LLM steps, with second-person publish, usage per prompt version, and a playground on the project's own key.",
+      "dependsOn": "`build-agent-catalog`, `build-agent-invoke`, `build-agent-tool-calling` (separate system and task roles, which is where prompts plug in), `build-library-console` (Agent Hub screens), `build-llm-provider-settings` (project keys, usage attribution)",
+      "blocks": "",
+      "precondition": null,
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "Added 2026-11-12 (owner yes to all three): reusable, versioned prompts in an Agent Hub Prompts tab, usable by agents and LLM steps, pinned by version (never latest), second-person publish like tools, usage per prompt version, and a playground on the project's own key. After build-library-console and build-agent-tool-calling. Architect on Opus; security and QA mandatory.",
+      "assignedAgent": null,
+      "deliverables": [
+        "**Prompts and prompt versions** in the Agent Catalog component (next free migration): name, purpose, role (System or Task), template text, declared variables (name, type, required, description), example inputs, optional model hint (a logical alias, never a real model id), status Draft, Published or Archived. Published versions are immutable (trigger, as for agents and tools).",
+        "**Maker-checker publish:** permissions `prompts.manage` (Admin, Project Owner, Author) and `prompts.publish` (Admin, Project Owner, Approver), seeded by migration; the publisher must differ from the version's author; publish exactly the reviewed version (row version check).",
+        "**Pinning:** an agent version may pin a System prompt version and optionally a Task prompt version in place of inline instructions (inline stays supported); a `harness.turn` node may pin prompt versions by id. Only Published versions can be pinned; drafts and \"latest\" are refused at save, at promote (extend the promotion gate) and at run.",
+        "**Rendering:** variables are filled from the agent's or step's inputs and bindings with the existing binding rules; a missing required variable fails the step with category Validation; secret assets can't be inserted. Rendering happens in an activity so replay stays deterministic, and the rendered text plus the prompt version id is recorded for step details (redacted on read, as today).",
+        "**Usage per prompt version:** record the prompt version id on LLM calls (a nullable column on `observability.CostLedger` and on the LLM call telemetry), and show cost, tokens and latency per prompt version.",
+        "**Agent Hub Prompts tab:** list with search; editor with variables and examples; version history and diff; publish (second person); \"Used by\" (agents and workflows pinning each version); usage per version; **Playground**: choose a model alias, fill sample values, run once on the project's key (usage recorded with the user and project), view the rendered prompt and the response.",
+        "**Studio and agent editor:** pick a prompt version for a `harness.turn` step and for an agent version; show the pinned version read-only on pinned items.",
+        "Help pages for prompts, the playground, and pinning."
+      ],
+      "definitionOfDone": [
+        "Real-database tests for: - immutability of published versions; - publish by a second person only, and of the reviewed version only; - pin rules (draft, archived, other tenant and \"latest\" refused); - promotion-gate checks; - usage rows carrying the prompt version id; - tenant and project isolation.",
+        "A replay test: a resumed run keeps its pinned prompt version after a newer version is published.",
+        "Rendering tests: typed variables, a missing required variable, secret-asset refusal, and escaping, so a variable value can't inject template syntax.",
+        "The playground spends the project key and records usage; it is refused without `prompts.manage` or project membership.",
+        "Full backend and Console suites pass. Security and QA sign-off, with re-reviews."
+      ],
+      "doNot": [
+        "Do not resolve \"latest\" at run time.",
+        "Do not put tool results or variable values into the system role unless the prompt's own role is System and the value is a declared variable.",
+        "Do not let a prompt carry a real model id or provider key.",
+        "Do not build evaluation test sets or automatic A/B splits yet (later chunk)."
       ]
     },
     {

@@ -33,7 +33,7 @@ description: Tier 10 — agents call tools with real models (Anthropic and OpenA
 - [ ] Separate message roles end to end (Harness request model, LLM Gateway request model, adapters), and spec §8 and §21 amended.
 - [ ] Per-version caps (per response, per node) with a tenant maximum setting; validated on draft save and on publish; the executor enforces min(version, tenant maximum).
 - [ ] Archived tool versions refused at pin and at run; `agents.view` added to the Console permission matrix; a SQL-level test for an unresolvable pinned tool.
-- [ ] Studio and Library: the agent version editor (where it exists) shows the caps; the Studio inspector shows them read-only for a pinned version.
+- [ ] Studio and Agent Hub: the agent version editor (where it exists) shows the caps; the Studio inspector shows them read-only for a pinned version.
 - [ ] Help pages updated.
 
 ## Definition of done
