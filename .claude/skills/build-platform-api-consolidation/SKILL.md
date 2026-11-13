@@ -19,6 +19,14 @@ description: Tier 10 — three executables, one per trust zone (Platform API, Ag
 - **Callers are told apart by who they are, and segregated by permission sets**: "Security review should be able to distinguish between the caller and users, and segregate them based on the permission sets."
 - Spec §20 already plans this split: OIDC Authorization Code with PKCE for people, client credentials for services.
 
+## Current state (coordinator, master `7b4754c`, 2026-11-13)
+- Both blocking chunks are merged: agent tool calling (`a1894c8`, migration 0038) and admin users (`55284b5`, migration 0039). Last migration 0039.
+- Project membership: `IProjectAccessPolicy` (ProjectsService) is used by the Gateway (`CallerProjectAccess`, `IProjectScopeReader`), the Registry (`ProjectAccessFilter` endpoint filter) and the Approvals API (`IApprovalProjectAccess`). After the merge these become one host: keep exactly one policy registration and keep the Registry filter on every workflow- and version-addressed route.
+- Current hosts and ports: Web API Gateway :5000, Workflow Registry API :5130, Workflow Registry Worker, Approvals API :5299, Approvals Worker (not started by dev-services-up), Agent Runner Worker, Credential Broker :8443.
+- Service callers today: the Runner calls the Approvals API with a symmetric service token (`ServiceAuth:*`); the Registry Worker signs a Gateway user-style token with the shared `Jwt` key to start trigger runs (`POST /api/v1/runs`). Both move to the principal-kind design below.
+- The Approvals API suite once took 49 minutes in a chunk run (probably email retry delays); check notification retry settings in tests so the merged host's suites stay fast.
+- Nothing else runs in parallel with this chunk: it changes every host, so other chunks wait.
+
 ## Diagram
 `docs/architecture/swyft-architecture.drawio` (open in draw.io or the VS Code Draw.io extension): page 1 is the target architecture, page 2 the Platform API internals, page 3 today versus target. Keep it current as part of this chunk.
 
