@@ -149,6 +149,8 @@ public sealed class AgentHarnessService : IAgentHarness
         // Every tool call id seen on this node so far (earlier turns, including ones a later compaction may drop).
         var usedToolCallIds = new HashSet<string>(
             context.Turns.SelectMany(t => t.ToolCalls).Select(c => c.ToolCallId), StringComparer.Ordinal);
+        // Every raw model-supplied id seen on this node (seeded from the context like the set above), so a repeated unsafe id is caught.
+        var seenModelIds = new HashSet<string>(usedToolCallIds, StringComparer.Ordinal);
         var dispatchedThisRun = 0;
         // Tools are only ever dispatched when the request offered some (an agent run, or harness.turn with
         // schemas). A provider response carrying tool calls for a request that offered none is never acted on.
@@ -231,7 +233,7 @@ public sealed class AgentHarnessService : IAgentHarness
                 return new HarnessResult(HarnessOutcome.FinalAnswer, finalText, context, iterations, toolRecords);
             }
 
-            var uniqueCalls = EnsureUniqueToolCallIds(parsed.ToolCalls, usedToolCallIds, iterations);
+            var uniqueCalls = EnsureUniqueToolCallIds(parsed.ToolCalls, usedToolCallIds, seenModelIds, iterations);
             var assistantTurn = AgentTurn.Create(
                 AgentTurnRole.Assistant,
                 response.AssistantText,
@@ -368,6 +370,7 @@ public sealed class AgentHarnessService : IAgentHarness
     /// </summary>
     /// <param name="calls">The calls the parser produced for this response.</param>
     /// <param name="usedIds">Every id already used on this node; updated with the ids of this response.</param>
+    /// <param name="seenModelIds">Every raw model-supplied id already seen on this node (safe or not); updated with this response's.</param>
     /// <param name="iteration">The 1-based loop iteration, used to build deterministic platform ids.</param>
     /// <returns>The calls in the same order, with colliding or unsafe ids replaced.</returns>
     /// <remarks>
@@ -377,26 +380,31 @@ public sealed class AgentHarnessService : IAgentHarness
     /// model text: <c>dup_{iteration}_{n}</c> for a duplicate and <c>tc_{iteration}_{n}</c> for an unsafe id, bumped until
     /// unused, and deterministic (no randomness) because node results may be replayed. Choice for H1: an unsafe id is a silent
     /// safe rename that still dispatches, since the id is only a correlation key; it is not a malformed refusal. Ids are
-    /// compared ordinally.
+    /// compared ordinally. A raw model id seen earlier on the node is a duplicate even when it is unsafe (its first use was renamed).
+    /// A new, safe model id that matches a platform id handed out earlier on the node is also refused as <c>duplicate_id</c>
+    /// (fails closed; the model sees an error result and can retry).
     /// Steps:
-    /// 1. For each call, if its id is safe and unused, keep it and mark it used.
-    /// 2. Otherwise pick the first free platform id (dup_ for a duplicate, tc_ for an unsafe id) and mark it used.
-    /// 3. A duplicate keeps an earlier malformed reason or gets duplicate_id; an unsafe id keeps its reason unchanged.
+    /// 1. For each call, note whether its raw id was already seen on the node, and record it as seen.
+    /// 2. If the id is safe, not a raw repeat and unused, keep it and mark it used.
+    /// 3. Otherwise pick the first free platform id (dup_ for a duplicate or raw repeat, tc_ for a first-time unsafe id) and mark it used.
+    /// 4. A duplicate keeps an earlier malformed reason or gets duplicate_id; a first-time unsafe id keeps its reason unchanged.
     /// </remarks>
     private static IReadOnlyList<ParsedToolCall> EnsureUniqueToolCallIds(
-        IReadOnlyList<ParsedToolCall> calls, HashSet<string> usedIds, int iteration)
+        IReadOnlyList<ParsedToolCall> calls, HashSet<string> usedIds, HashSet<string> seenModelIds, int iteration)
     {
         var result = new List<ParsedToolCall>(calls.Count);
         foreach (var call in calls)
         {
             var safe = IsProviderSafeToolCallId(call.ToolCallId);
-            if (safe && usedIds.Add(call.ToolCallId))
+            var rawRepeat = !string.IsNullOrEmpty(call.ToolCallId) && !seenModelIds.Add(call.ToolCallId);
+            if (safe && !rawRepeat && usedIds.Add(call.ToolCallId))
             {
                 result.Add(call);
                 continue;
             }
 
-            var prefix = safe ? "dup" : "tc";
+            var duplicate = safe || rawRepeat;
+            var prefix = duplicate ? "dup" : "tc";
             var n = 1;
             string fresh;
             do
@@ -404,7 +412,7 @@ public sealed class AgentHarnessService : IAgentHarness
                 fresh = $"{prefix}_{iteration}_{n++}";
             }
             while (!usedIds.Add(fresh));
-            result.Add(call with { ToolCallId = fresh, MalformedReason = call.MalformedReason ?? (safe ? "duplicate_id" : null) });
+            result.Add(call with { ToolCallId = fresh, MalformedReason = call.MalformedReason ?? (duplicate ? "duplicate_id" : null) });
         }
 
         return result;

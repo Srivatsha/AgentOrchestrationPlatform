@@ -816,7 +816,7 @@ flattened string:
   keeps working. Tool schemas travel as typed tool definitions on the request (§9), not as prompt text.
 - **Pairing.** A provider rejects a tool result with no matching call and a call with no result, so `IPromptAssembler` drops a result whose call was
   compacted away and removes a call whose result is missing.
-- **`harness.turn` is unchanged**: it still sends its assembled prompt as one `user` message and never carries typed messages.
+- **`harness.turn` wire behaviour is unchanged**: it still sends its assembled prompt as one `user` message and never carries typed messages. On `harness.turn`, duplicate or unsafe ids are also replaced by platform ids (`dup_*`/`tc_*`), used only for correlation (invoker request id, stored context); its dispatch behaviour is unchanged (malformed reasons are not enforced there, as before), and since it sends no typed messages, nothing changes on the wire.
 - **Malformed and unknown calls.** The provider adapter marks a tool call malformed (missing id or name, arguments that are not valid JSON or not
   a JSON object, or an id repeated within the response or reusing an earlier id on the node: reason `duplicate_id`, where the Harness first gives the
   repeat a collision-free, deterministic platform id such as `dup_{iteration}_{n}` so the conversation keeps unique ids for the provider; every id sent to a provider matches
