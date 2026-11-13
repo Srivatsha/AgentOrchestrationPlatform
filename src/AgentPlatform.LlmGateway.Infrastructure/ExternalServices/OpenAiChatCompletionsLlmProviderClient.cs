@@ -16,6 +16,9 @@ namespace AgentPlatform.LlmGateway.Infrastructure.ExternalServices;
 
 using System.Diagnostics;
 using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 using AgentPlatform.LlmGateway.Application.Dtos;
@@ -53,12 +56,13 @@ public sealed class OpenAiChatCompletionsLlmProviderClient : ILlmProviderClient
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. Map the normalized LlmRequest onto OpenAI's real request shape - unlike Anthropic,
-    ///    OpenAI's "messages" array accepts a "system" role entry directly, so no special-casing
-    ///    is needed here.
+    /// 1. Map the normalized LlmRequest onto OpenAI's real request shape (see BuildRequestBody) - unlike Anthropic,
+    ///    OpenAI's "messages" array accepts a "system" role entry directly; typed tool definitions become
+    ///    tools[] of type "function", assistant tool calls become tool_calls with string arguments, and each
+    ///    "tool" message becomes a role "tool" message with its tool_call_id.
     /// 2. POST to /v1/chat/completions and time the call.
-    /// 3. Parse OpenAI's real response envelope (choices[0].message.content, usage.prompt_tokens/
-    ///    completion_tokens).
+    /// 3. Parse OpenAI's real response envelope (choices[0].message.content and tool_calls, usage.prompt_tokens/
+    ///    completion_tokens); tool_calls become the normalized ToolCallsJson (malformed ones flagged).
     /// 4. Compute cost from this adapter's fixed rate card and return the normalized LlmResponse.
     /// </remarks>
     /// <exception cref="LlmProviderCallException">Thrown on any HTTP failure, non-success status, or unparseable response - including 429 rate-limit responses, flagged via IsRateLimitError.</exception>
@@ -68,10 +72,7 @@ public sealed class OpenAiChatCompletionsLlmProviderClient : ILlmProviderClient
             ? requestedModel
             : "gpt-4o";
 
-        var openAiRequest = new OpenAiChatCompletionRequest(
-            Model: modelId,
-            Messages: request.Messages.Select(m => new OpenAiChatMessage(m.Role, m.Content)).ToArray(),
-            MaxTokens: request.MaxOutputTokens);
+        var requestBody = BuildRequestBody(request, modelId);
 
         var stopwatch = Stopwatch.StartNew();
         HttpResponseMessage response;
@@ -82,7 +83,7 @@ public sealed class OpenAiChatCompletionsLlmProviderClient : ILlmProviderClient
             // handler attaches the header from it.
             using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "v1/chat/completions")
             {
-                Content = JsonContent.Create(openAiRequest, mediaType: null, options: ProviderCredentialRequestOption.JsonOptions)
+                Content = new StringContent(requestBody.ToJsonString(), Encoding.UTF8, "application/json")
             };
             if (request.Credential is not null)
             {
@@ -113,21 +114,121 @@ public sealed class OpenAiChatCompletionsLlmProviderClient : ILlmProviderClient
             ?? throw new LlmProviderCallException(ProviderId, isRateLimitError: false, "OpenAI Chat Completions API response body could not be parsed.");
 
         var completionText = body.Choices?.FirstOrDefault()?.Message?.Content ?? string.Empty;
+        var toolCallsJson = ProviderToolCallSupport.Normalize(
+            (body.Choices?.FirstOrDefault()?.Message?.ToolCalls ?? Array.Empty<OpenAiToolCall>())
+                .Select(c => new ProviderToolCallSupport.RawToolCall(c.Id, c.Function?.Name, c.Function?.Arguments))
+                .ToList());
         var promptTokens = body.Usage?.PromptTokens ?? 0;
         var completionTokens = body.Usage?.CompletionTokens ?? 0;
         var costUsd = (promptTokens * InputRatePerMillionTokensUsd + completionTokens * OutputRatePerMillionTokensUsd) / 1_000_000m;
 
-        return new LlmResponse(ProviderId, modelId, completionText, promptTokens, completionTokens, stopwatch.Elapsed, costUsd, BudgetStatus.Ok);
+        return new LlmResponse(ProviderId, modelId, completionText, promptTokens, completionTokens, stopwatch.Elapsed, costUsd, BudgetStatus.Ok, ToolCallsJson: toolCallsJson);
     }
 
-    /// <summary>One message in OpenAI's real "messages" array shape.</summary>
-    private sealed record OpenAiChatMessage([property: JsonPropertyName("role")] string Role, [property: JsonPropertyName("content")] string Content);
+    /// <summary>Builds the OpenAI Chat Completions request body from the normalized request.</summary>
+    /// <param name="request">The (already redacted) normalized request.</param>
+    /// <param name="modelId">The resolved model id.</param>
+    /// <returns>The JSON body.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Each message keeps its role. An assistant message with tool calls carries tool_calls of
+    ///    { id, type: "function", function: { name, arguments: string } } and null content when it has no text.
+    /// 2. A "tool" message becomes { role: "tool", tool_call_id, content }, one per call (OpenAI wants them separate).
+    /// 3. Typed tool definitions become tools[] of { type: "function", function: { name, description, parameters } }.
+    /// 4. max_tokens is written only when set.
+    /// </remarks>
+    private static JsonObject BuildRequestBody(LlmRequest request, string modelId)
+    {
+        var messages = new JsonArray();
+        foreach (var message in request.Messages)
+        {
+            switch (message.Role)
+            {
+                case LlmMessageRoles.Tool:
+                    messages.Add(new JsonObject
+                    {
+                        ["role"] = "tool",
+                        ["tool_call_id"] = message.ToolCallId ?? string.Empty,
+                        ["content"] = message.Content
+                    });
+                    break;
+                case LlmMessageRoles.Assistant when message.ToolCalls is { Count: > 0 } calls:
+                    var toolCalls = new JsonArray();
+                    foreach (var call in calls)
+                    {
+                        toolCalls.Add(new JsonObject
+                        {
+                            ["id"] = call.Id,
+                            ["type"] = "function",
+                            ["function"] = new JsonObject
+                            {
+                                ["name"] = call.Name,
+                                ["arguments"] = ProviderToolCallSupport.ArgumentsForProvider(call.ArgumentsJson).ToJsonString()
+                            }
+                        });
+                    }
 
-    /// <summary>The real request body shape for POST /v1/chat/completions.</summary>
-    private sealed record OpenAiChatCompletionRequest(
-        [property: JsonPropertyName("model")] string Model,
-        [property: JsonPropertyName("messages")] OpenAiChatMessage[] Messages,
-        [property: JsonPropertyName("max_tokens")] int? MaxTokens);
+                    messages.Add(new JsonObject
+                    {
+                        ["role"] = "assistant",
+                        ["content"] = string.IsNullOrEmpty(message.Content) ? null : message.Content,
+                        ["tool_calls"] = toolCalls
+                    });
+                    break;
+                default:
+                    messages.Add(new JsonObject { ["role"] = message.Role, ["content"] = message.Content });
+                    break;
+            }
+        }
+
+        var body = new JsonObject
+        {
+            ["model"] = modelId,
+            ["messages"] = messages
+        };
+        if (request.MaxOutputTokens is { } maxTokens)
+        {
+            body["max_tokens"] = maxTokens;
+        }
+
+        if (request.Tools is { Count: > 0 } tools)
+        {
+            var toolArray = new JsonArray();
+            foreach (var tool in tools)
+            {
+                toolArray.Add(new JsonObject
+                {
+                    ["type"] = "function",
+                    ["function"] = new JsonObject
+                    {
+                        ["name"] = tool.Name,
+                        ["description"] = tool.Description,
+                        ["parameters"] = ProviderToolCallSupport.ParseSchema(tool)
+                    }
+                });
+            }
+
+            body["tools"] = toolArray;
+        }
+
+        return body;
+    }
+
+    /// <summary>One message in OpenAI's real response "choices[].message" shape.</summary>
+    private sealed record OpenAiChatMessage(
+        [property: JsonPropertyName("role")] string? Role,
+        [property: JsonPropertyName("content")] string? Content,
+        [property: JsonPropertyName("tool_calls")] OpenAiToolCall[]? ToolCalls = null);
+
+    /// <summary>One tool call in a response message.</summary>
+    private sealed record OpenAiToolCall(
+        [property: JsonPropertyName("id")] string? Id,
+        [property: JsonPropertyName("function")] OpenAiFunctionCall? Function);
+
+    /// <summary>The function part of a response tool call; Arguments is a JSON string.</summary>
+    private sealed record OpenAiFunctionCall(
+        [property: JsonPropertyName("name")] string? Name,
+        [property: JsonPropertyName("arguments")] string? Arguments);
 
     /// <summary>The real response envelope shape for POST /v1/chat/completions.</summary>
     private sealed record OpenAiChatCompletionResponse(

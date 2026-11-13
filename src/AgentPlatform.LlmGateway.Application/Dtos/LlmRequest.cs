@@ -76,15 +76,32 @@ public sealed record LlmRequest(
     public ProviderCredential? Credential { get; init; }
 
     /// <summary>
+    /// The typed tool definitions offered to the model for this call (spec section 9, amended 2026-11-12). Provider adapters
+    /// read only this list to build their native tool schemas; <see cref="ToolSchemas"/> remains the older JSON form the
+    /// scripted fake provider reads. Null or empty means no tools.
+    /// </summary>
+    public IReadOnlyList<LlmToolDefinition>? Tools { get; init; }
+
+    /// <summary>
     /// Returns a copy of this request with every message's <see cref="LlmMessage.Content"/>
-    /// replaced by <paramref name="redactedContents"/>, preserving role/order/sensitivity flags.
+    /// replaced by <paramref name="redactedContents"/>, preserving role/order/sensitivity flags, and with the arguments of
+    /// every assistant tool call passed through <paramref name="redactToolArguments"/>.
     /// Used by <see cref="Services.LlmGatewayService"/> to produce the redacted-outbound request
     /// without mutating the original (the original is never sent anywhere once this exists).
     /// </summary>
     /// <param name="redactedContents">Redacted content, one per message, in the same order as <see cref="Messages"/>.</param>
-    /// <returns>A new <see cref="LlmRequest"/> whose messages carry the redacted content.</returns>
+    /// <param name="redactToolArguments">Redacts one tool call's arguments JSON text and returns JSON text. Null leaves tool
+    /// call arguments untouched, which is only correct for a request that has none; the Gateway always supplies it.</param>
+    /// <returns>A new <see cref="LlmRequest"/> whose messages carry the redacted content and arguments.</returns>
     /// <exception cref="ArgumentException">Thrown when the count of <paramref name="redactedContents"/> does not match <see cref="Messages"/>.</exception>
-    public LlmRequest WithRedactedMessages(IReadOnlyList<string> redactedContents)
+    /// <remarks>
+    /// Steps:
+    /// 1. Require one redacted content per message.
+    /// 2. Copy each message with its redacted content.
+    /// 3. For an assistant message with tool calls, replace each call's arguments with the redacted arguments;
+    ///    a message flagged sensitive has its call arguments replaced by an empty object (the hard mask).
+    /// </remarks>
+    public LlmRequest WithRedactedMessages(IReadOnlyList<string> redactedContents, Func<string, string>? redactToolArguments = null)
     {
         if (redactedContents.Count != Messages.Count)
         {
@@ -94,7 +111,18 @@ public sealed record LlmRequest(
         var redactedMessages = new LlmMessage[Messages.Count];
         for (var i = 0; i < Messages.Count; i++)
         {
-            redactedMessages[i] = Messages[i] with { Content = redactedContents[i] };
+            var message = Messages[i] with { Content = redactedContents[i] };
+            if (message.ToolCalls is { Count: > 0 } calls && redactToolArguments is not null)
+            {
+                message = message with
+                {
+                    ToolCalls = calls
+                        .Select(c => c with { ArgumentsJson = Messages[i].IsSensitive ? "{}" : redactToolArguments(c.ArgumentsJson) })
+                        .ToArray()
+                };
+            }
+
+            redactedMessages[i] = message;
         }
 
         return this with { Messages = redactedMessages };

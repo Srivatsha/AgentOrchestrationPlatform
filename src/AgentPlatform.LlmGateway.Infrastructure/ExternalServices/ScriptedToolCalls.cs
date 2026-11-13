@@ -37,6 +37,7 @@ internal static class ScriptedToolCalls
     /// <param name="promptText">The whole prompt text sent to the provider (already redacted).</param>
     /// <param name="toolSchemas">The tool schemas offered with the request (at least one).</param>
     /// <param name="allowDirective">Whether a <c>FAKE_TOOL_CALL:</c> directive in the prompt is honoured; false ignores it and uses the default first-offered-tool behaviour.</param>
+    /// <param name="hasToolMessage">True when the request carries a typed <c>tool</c> role message (a tool result), which counts like the text marker.</param>
     /// <returns>A JSON array <c>[{ id, name, argumentsJson }]</c> for the Harness's normalized parser, or null for "answer in text".</returns>
     /// <remarks>
     /// Steps:
@@ -45,10 +46,10 @@ internal static class ScriptedToolCalls
     /// 3. With no directive, pick the first offered tool and synthesize arguments from its required properties.
     /// 4. Emit one call with a deterministic id.
     /// </remarks>
-    public static string? Build(string promptText, IReadOnlyList<string> toolSchemas, bool allowDirective)
+    public static string? Build(string promptText, IReadOnlyList<string> toolSchemas, bool allowDirective, bool hasToolMessage = false)
     {
         var script = allowDirective ? TryReadDirective(promptText) : null;
-        var hasToolResult = promptText.Contains(ToolResultMarker, StringComparison.Ordinal);
+        var hasToolResult = hasToolMessage || promptText.Contains(ToolResultMarker, StringComparison.Ordinal);
 
         if (hasToolResult && script?.Repeat != true)
         {
