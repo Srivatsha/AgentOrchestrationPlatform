@@ -19,6 +19,9 @@ description: Tier 10 — three executables, one per trust zone (Platform API, Ag
 - **Callers are told apart by who they are, and segregated by permission sets**: "Security review should be able to distinguish between the caller and users, and segregate them based on the permission sets."
 - Spec §20 already plans this split: OIDC Authorization Code with PKCE for people, client credentials for services.
 
+## Diagram
+`docs/architecture/swyft-architecture.drawio` (open in draw.io or the VS Code Draw.io extension): page 1 is the target architecture, page 2 the Platform API internals, page 3 today versus target. Keep it current as part of this chunk.
+
 ## Design (required; the Architect may refine and records any change in the ledger)
 - **Two principal kinds.** Every request resolves to exactly one of:
   - a **user principal**: a user token (dev issuer today, Keycloak later), resolved to a tenant user whose personas decide permissions (unchanged);
