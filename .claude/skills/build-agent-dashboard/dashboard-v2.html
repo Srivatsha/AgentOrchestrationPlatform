@@ -138,13 +138,13 @@
 
 <script type="application/json" id="dashboard-data">{
   "meta": {
-    "snapshotAt": "2026-11-13T02:00:31.852Z",
-    "rosterLastUpdated": "2026-11-13T01:31:03.393Z",
+    "snapshotAt": "2026-11-13T19:56:22.893Z",
+    "rosterLastUpdated": "2026-11-13T15:05:30.423Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
       ".claude/skills/master-build-orchestrator/SKILL.md",
-      "all 70 chunk .claude/skills/build-*/SKILL.md files"
+      "all 72 chunk .claude/skills/build-*/SKILL.md files"
     ]
   },
   "agentTypes": [
@@ -1266,8 +1266,8 @@
       "name": "Architect-Tools",
       "type": "architect",
       "chunk": "build-agent-tool-calling",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-13T01:27:15.945Z"
     },
     {
@@ -1282,23 +1282,23 @@
       "name": "Peggy Carter",
       "type": "middleware-api-agent",
       "chunk": "build-agent-tool-calling",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-13T01:31:03.271Z"
     },
     {
       "name": "Leonora",
       "type": "architect",
       "chunk": "build-admin-users",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-13T01:33:52.706Z"
     },
     {
       "name": "Laura Kinney",
       "type": "data-engineer-agent",
       "chunk": "build-admin-users",
-      "status": "Assigned",
+      "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-11-13T01:33:52.706Z"
     },
@@ -1306,7 +1306,7 @@
       "name": "Jessica Drew",
       "type": "middleware-api-agent",
       "chunk": "build-admin-users",
-      "status": "Assigned",
+      "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-11-13T01:33:52.706Z"
     },
@@ -1314,7 +1314,7 @@
       "name": "Sentinel-Admin",
       "type": "security-agent",
       "chunk": "build-admin-users",
-      "status": "Assigned",
+      "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-11-13T01:33:52.706Z"
     },
@@ -1322,9 +1322,33 @@
       "name": "Kate Bishop",
       "type": "ui-ux-ax-agent",
       "chunk": "build-admin-users",
-      "status": "Assigned",
+      "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-11-13T01:33:52.706Z"
+    },
+    {
+      "name": "Jessica Jones",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-agent-tool-calling",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-13T14:14:22.052Z"
+    },
+    {
+      "name": "Sentinel-Tools",
+      "type": "security-agent",
+      "chunk": "build-agent-tool-calling",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-13T14:18:31.177Z"
+    },
+    {
+      "name": "Captain Britain",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-agent-tool-calling",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-13T14:23:50.783Z"
     }
   ],
   "chunks": [
@@ -2915,9 +2939,9 @@
       "blocks": "nothing currently planned",
       "precondition": null,
       "preStart": "Approved",
-      "postCompletion": "Not started",
-      "revisionCycles": 0,
-      "notes": "Added 2026-11-05 (gap closure, component spec §23). User directory, personas by name, who holds what, project members, archived projects.<br/>Architect Leonora, pre-start 2026-11-12 (master `6529ff8`): **Approved**. All three dependencies show Post-Completion Approved (`build-permission-enforcement`, `build-identity-access-service`, `build-projects-service`). Brief carries the owner decision of 2026-11-12 (project access follows per-user membership); spec §15 still calls a project \"an organizing label ... not a second tenancy boundary\" and §23 lists projects, queues and assets as open to any tenant member, so both need a planning amendment (ready-to-paste text goes to the coordinator; tenant isolation itself is unchanged, so not a blocker). Code checked: `projects.ProjectMembers` (RoleId NOT NULL, TenantId from 0018), `IProjectMembershipService`, Gateway `IProjectAccessResolver`/`SqlProjectAccessResolver` (Admin = `personas.manage`, Project Owner limited by membership) exist as described; last migration 0037. Design set for the specialists: one shared membership check (extend, not duplicate, the resolver logic) used by Gateway and Registry; tenant personas still decide what a member may do; backfill adds every tenant member to every project without granting new Project Owner rights; membership writes limited to Admin or that project's owner; the creator joins a new project. Scope collision: `build-agent-tool-calling` (C:wt\tools, Pre-Start Approved) owns LLM Gateway, Runner, Agent Catalog and `agents.view`; this chunk leaves agent catalog routes alone and expects a small `permissionMatrix.ts` conflict. Isolation: branch `feat/admin-users`, worktree `C:wtadmin`, DB `AgentPlatformAdmin`, ports 87xx. Routed: Phase A migration `data-engineer-agent` (Laura Kinney), enforcement `middleware-api-agent` (Jessica Drew), phase A review `security-agent` (Sentinel-Admin, mandatory), phase B `ui-ux-ax-agent` (Kate Bishop). Dispatched.",
+      "postCompletion": "Approved",
+      "revisionCycles": 1,
+      "notes": "Added 2026-11-05 (gap closure, component spec §23). User directory, personas by name, who holds what, project members, archived projects.<br/>Architect Leonora, pre-start 2026-11-12 (master `6529ff8`): **Approved**. All three dependencies show Post-Completion Approved (`build-permission-enforcement`, `build-identity-access-service`, `build-projects-service`). Brief carries the owner decision of 2026-11-12 (project access follows per-user membership); spec §15 still calls a project \"an organizing label ... not a second tenancy boundary\" and §23 lists projects, queues and assets as open to any tenant member, so both need a planning amendment (ready-to-paste text goes to the coordinator; tenant isolation itself is unchanged, so not a blocker). Code checked: `projects.ProjectMembers` (RoleId NOT NULL, TenantId from 0018), `IProjectMembershipService`, Gateway `IProjectAccessResolver`/`SqlProjectAccessResolver` (Admin = `personas.manage`, Project Owner limited by membership) exist as described; last migration 0037. Design set for the specialists: one shared membership check (extend, not duplicate, the resolver logic) used by Gateway and Registry; tenant personas still decide what a member may do; backfill adds every tenant member to every project without granting new Project Owner rights; membership writes limited to Admin or that project's owner; the creator joins a new project. Scope collision: `build-agent-tool-calling` (C:wt\tools, Pre-Start Approved) owns LLM Gateway, Runner, Agent Catalog and `agents.view`; this chunk leaves agent catalog routes alone and expects a small `permissionMatrix.ts` conflict. Isolation: branch `feat/admin-users`, worktree `C:wtadmin`, DB `AgentPlatformAdmin`, ports 87xx. Routed: Phase A migration `data-engineer-agent` (Laura Kinney), enforcement `middleware-api-agent` (Jessica Drew), phase A review `security-agent` (Sentinel-Admin, mandatory), phase B `ui-ux-ax-agent` (Kate Bishop). Dispatched.<br/>Progress (Leonora, 2026-11-13): phase A on `feat/admin-users`: `75186de` backfill 0038 (Laura Kinney), `fd36f2d`, `89ed3d4` enforcement, admin users, restore, DevSeed/0005 (Jessica Drew; first dispatch cut off by the usage limit, resumed). Sentinel-Admin phase A review: Needs Revision (B1 Approvals API on 5299 resolvable directly by non-members; B2 no real-policy deny tests for chat and approvals); fixed in `65c8f22`; Sentinel-Admin re-review **Approve**. Phase B dispatched.<br/>Post-completion round 1 (Leonora, 2026-11-13): **Needs Revision** (documentation only): `AdminUsersHttpTests` constructor, lifecycle and 8 test methods lack doc comments; private constructors of `ProjectAccessScope` and `ApprovalProjectScope` lack doc comments; `ProjectMembersTab` helpers undocumented and a failed directory load is swallowed (shows \"Unknown user\"); `users.md` says email appears only on the Users page (also in the Admin-only grant dialog). Sentinel-Admin phase B review: Approve.<br/>Post-completion (Leonora, 2026-11-13): **Approved** after one revision cycle (`2c72ad8` C# doc comments, `e2602b5` Members tab directory error, doc comments, users help). Branch `feat/admin-users` (C:wtadmin): `75186de`, `fd36f2d`, `89ed3d4`, `65c8f22`, `c353d8b`, `2ff9846` (backfill renumbered to **0039** because `build-agent-tool-calling` takes 0038), `8ddeda9` (merge of master `42b6cfe`, clean), `2c72ad8`, `e2602b5`. Verified by the Architect on AgentPlatformAdmin: solution build 0 errors; ProjectsService 53/53, IdentityAccess 30/30, WorkflowRegistry 207/207, ApprovalsHitl 87/87 (run took 49 min, notification retries), WebApiGateway 762/762 (re-run after the revision); Console 123 files, 1055/1055, `npm run build` ok (main JS 910.18 kB, 263.42 kB gzip; delta against master not measured). Design: one `IProjectAccessPolicy`/`SqlProjectAccessPolicy` (ProjectsService) used by Gateway (`CallerProjectAccess`, `IProjectScopeReader`, validator adapters), Registry (`ProjectAccessFilter`) and Approvals API (`IApprovalProjectAccess` port); lists filtered in SQL (queues and assets in memory, unpaged); hidden = same 404 as missing. Checked: file headers on all changed files, no Console.Write/AddConsole/console.log, reference graph (Application refs unchanged; Infrastructure imported only in Program.cs), real policy exercised by integration tests, no commit trailers. Security (Sentinel-Admin, mandatory): phase A Needs Revision (B1 Approvals API resolvable directly by non-members, B2 missing deny tests for chat and approvals), fixed in `65c8f22`, re-review Approve; phase B and merge Approve. Status docs not edited on the branch (blocks in the report). Not verified: browser run of the new screens; DbUp run of 0039 on a copy of AgentPlatformDev. Open owner decisions: no-project resources stay open to persona holders; agents and tools catalog routes not membership-gated, and cross-project agent pins can reach another project's tools (Sentinel recommends tools and credentials resolve in the pinning run's project, sharing opt-in); per-project powers need the tenant `projects.manage` plus an owner member row; archived projects visible to Admin and owners only; notifications still reach non-member approvers. Follow-ups: parameter-count limit on long project lists (about 2,000 projects), last-owner guard, name-collision probing, chat session project derived from workflow, member list returns ids only. Resources released: AgentPlatformAdmin dropped, nothing on 87xx, worktree clean.",
       "assignedAgent": "Jessica Drew",
       "deliverables": [
         "**Project membership enforced per user** (owner decision above).",
@@ -2940,6 +2964,32 @@
         "Do not expose users from another tenant",
         "Do not build invitations here; they arrive through `build-identity-provider`"
       ]
+    },
+    {
+      "id": "build-membership-hardening",
+      "tier": "9",
+      "description": "Tier 9 — follow-ups from project membership: a last-owner guard, no parameter ceiling on membership-filtered lists, approval notifications only to members, and the smaller gaps the security review listed.",
+      "dependsOn": "`build-admin-users` (merged `55284b5`)",
+      "blocks": "",
+      "precondition": null,
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "Added 2026-11-13 (owner): last-owner guard, no SQL parameter ceiling on membership-filtered lists, approval notifications only to members, chat sessions derive their project, member names in the member list, one Admin check in Approvals, name-collision disclosure. security-agent mandatory.",
+      "assignedAgent": null,
+      "deliverables": [
+        "**Last-owner guard:** removing or demoting the last Project Owner member of a project is refused with 409 and a clear code; an Admin can still assign a new owner first.",
+        "**No parameter ceiling:** membership-filtered lists must not bind one SQL parameter per accessible project. Today a user in about 2,000 or more projects gets a 500. Use a join or a table-valued parameter, and add a test with more than 2,100 projects.",
+        "**Approval notifications only to members:** an approval assigned to a role notifies only approvers who are members of the run's project or tenant Admins.",
+        "**Chat sessions** derive their project from the workflow, not from the request.",
+        "**Member list API** returns display names, so the Console never shows \"Unknown user\" for a real member.",
+        "**One Admin check** in Approvals (`personas.manage`), replacing the configured role-name rule.",
+        "**Name collisions:** workflow and project names are unique per tenant, so creating one can reveal that a hidden project uses a name. Make the error say only \"not available\", and decide with the owner whether names should become unique per project."
+      ],
+      "definitionOfDone": [
+        "Tests for each item against the real database; full Gateway, Registry, Approvals, Projects and Console suites pass; security sign-off."
+      ],
+      "doNot": []
     },
     {
       "id": "build-audit-viewer",
@@ -3201,9 +3251,9 @@
       "blocks": "",
       "precondition": null,
       "preStart": "Approved",
-      "postCompletion": "Not started",
-      "revisionCycles": 0,
-      "notes": "Added 2026-11-12 (owner yes to the agent-invoke follow-ups): tool calling with real Anthropic and OpenAI models, separate message roles (spec 8 and 21 amended), tool-call caps per agent version under a tenant maximum, cross-project agent pins allowed (recorded in spec 21), archived tools refused. After build-llm-provider-settings. Architect on Opus; security and QA mandatory. <br/>Architect Architect-Tools, pre-start 2026-11-12: **Approved with conditions**. Both dependencies show Post-Completion Approved and are merged (`build-agent-invoke` `d455d78`, `build-llm-provider-settings` `6c77e95`). Brief's Current state checked against master `402c133`: `AnthropicMessagesLlmProviderClient` and `OpenAiChatCompletionsLlmProviderClient` send no tools and parse no tool calls (Anthropic skips `tool_use` blocks); `LlmGatewayClientAdapter` wraps the assembled prompt as one `user` message; the Harness `LlmRequest` carries one `PromptText` (Harness context already keeps typed turns, `IPromptAssembler` flattens them); caps are `HarnessAgentOptions.DefaultMaxToolCallsPerResponse = 8` and `DefaultMaxToolCallsPerRun = 32`; `agents.AgentVersions` has no cap columns and its immutability trigger (0033) compares columns one by one; `permissionMatrix.ts` has no `agents.*` entry. Last migration 0037 (two files), so the next is 0038. Not stale against spec 8, 9, 21. **Gaps the brief leaves open, closed here:** (G1) there is no tool archive operation (`agents.Tools.ArchivedAt` exists, nothing sets it), so \"archived tools refused\" needs one: `ArchiveToolAsync` (`tools.manage`, idempotent, same shape and 404 rules as agent archive) and `POST /api/v1/tools/{toolId}/archive`; a tool counts as archived when `agents.Tools.ArchivedAt` is set. (G2) No Library console exists (`build-library-console` not started), so the caps UI is the Studio inspector only (read-only, pinned version); no agent version editor is built here. (G3) Anthropic and OpenAI accept only tool names matching `^[A-Za-z0-9_-]{1,64}$`; catalog names allow 100 characters of anything. **Conditions:** (C1) Roles: the normalized Gateway `LlmMessage` gains roles `system`, `user`, `assistant` (optional typed tool calls: id, name, arguments JSON) and `tool` (tool call id, content); the Harness request to the LLM client carries the same typed list, not one string. For `agent.invoke`, system instructions go only in `system`, task input in `user`, tool results only in `tool` messages (never `system`, never concatenated into a user string). `harness.turn` keeps its prompt as one `user` message (its tests unchanged). Stable content stays first (spec 8 checklist). (C2) Tool definitions travel as a typed Gateway DTO (name, description, input schema JSON) built from the pinned Published captured tool identity; provider JSON shapes live only inside the two adapters. Anthropic: top-level `system`, `tools[].input_schema`, `tool_use` blocks in, consecutive tool results merged into one `user` message of `tool_result` blocks with `tool_use_id`. OpenAI: `tools[].type=function`, assistant `tool_calls` with string `arguments`, `role: tool` with `tool_call_id`. A tool name outside G3's pattern is refused at tool publish going forward, at agent publish, and at run time before any provider call (clear error, never silently renamed). (C3) Malformed tool calls (invalid arguments JSON, missing id or name, arguments not an object) are refused as a recorded tool outcome; an unknown or unpinned tool name is refused before dispatch and never reaches `IConnectorRegistry` or `ISessionProvider`; the model never selects connector, operation, credential target or scope. (C4) Every model turn is its own `ILlmGateway.CompleteAsync` call, so redaction, routing, per-call key resolution, budget and usage attribution (project, user, key ref, node) apply per turn; tool results and tool-call arguments pass through `IRedactionFilter`; no key cached in an adapter (keys stay on `HttpRequestMessage.Options`). (C5) Caps: additive migration 0038 adds `MaxToolCallsPerResponse` and `MaxToolCallsPerNode` to `agents.AgentVersions` (NOT NULL, existing rows backfilled to 8 and 32, CHECK 1-64 and 1-1000, per response not above per node), adds both to the immutability trigger (a published row's caps never change: that is the publish snapshot), and adds `agents.TenantAgentSettings` (TenantId PK, both maximums, UpdatedAt, UpdatedByUserId) with grants; no row means configured platform defaults (8 and 32). Validated on draft save and on publish against the tenant maximum; the executor enforces min(version, current tenant maximum) inside the activity; `GET`/`PUT /api/v1/agents/settings` for tenant administrators only (same admin rule as LLM settings), tenant from the validated caller; lowering the maximum never edits versions. (C6) Archived tools refused when added to an agent draft, at agent publish, at promotion (existing gate) and at run time in the pinned-agent loader (clear code, no dispatch). (C7) `agents.view` added to the Console `permissionMatrix.ts` with a test. (C8) SQL-level test on real SQL: a published agent version whose pinned tool version cannot be resolved (missing, other tenant, archived) makes the real loader refuse. (C9) Adapter tests on recorded provider JSON for both providers (schema out, tool call in, tool result out, multi-turn, malformed refused, unknown refused); a golden path through the real `AgentInvokeNodeExecutor`, Harness, `LlmGatewayService` and each real adapter against an in-process stub HTTP server on 85xx speaking each wire format, with a project key resolved through the real key store, asserting the key header per request, separate roles on the wire and a usage row per turn; a resume test proving a run keeps its pinned version's caps after a newer version with different caps is published; no live calls, no real keys. (C10) Orchestration unchanged (executors run as activities); any orchestration edit versioned. Spec 8, 9 (roles and tool definitions on `LlmRequest`) and 21 (roles, caps, tenant maximum, cross-project pins within a tenant allowed, archived tools refused, tool-name pattern) amended; data model spec `.md` and `.html` updated. Clean Architecture, docs and NLog conventions; no commit trailers or AI mentions; status docs not edited on the branch. Scope collision: no other chunk is Pre-Start Approved and unfinished. Isolation: branch `feat/agent-tool-calling` (created from `402c133`), worktree `C:\\wt\\tools`, DB `AgentPlatformTools`, ports 85xx. Specialists: `data-engineer-agent` Sif (migration 0038, data model spec); `middleware-api-agent` Peggy Carter (adapters, roles, caps, executor, archive and promotion rules, spec amendments); `ui-ux-ax-agent` Jessica Jones (Studio inspector caps, permission matrix, help). Mandatory reviewers: `security-agent` Sentinel-Tools, `qa-test-engineer-agent` Captain Britain. Dispatched one at a time in the foreground.",
+      "postCompletion": "Approved",
+      "revisionCycles": 2,
+      "notes": "Added 2026-11-12 (owner yes to the agent-invoke follow-ups): tool calling with real Anthropic and OpenAI models, separate message roles (spec 8 and 21 amended), tool-call caps per agent version under a tenant maximum, cross-project agent pins allowed (recorded in spec 21), archived tools refused. After build-llm-provider-settings. Architect on Opus; security and QA mandatory. <br/>Architect Architect-Tools, pre-start 2026-11-12: **Approved with conditions**. Both dependencies show Post-Completion Approved and are merged (`build-agent-invoke` `d455d78`, `build-llm-provider-settings` `6c77e95`). Brief's Current state checked against master `402c133`: `AnthropicMessagesLlmProviderClient` and `OpenAiChatCompletionsLlmProviderClient` send no tools and parse no tool calls (Anthropic skips `tool_use` blocks); `LlmGatewayClientAdapter` wraps the assembled prompt as one `user` message; the Harness `LlmRequest` carries one `PromptText` (Harness context already keeps typed turns, `IPromptAssembler` flattens them); caps are `HarnessAgentOptions.DefaultMaxToolCallsPerResponse = 8` and `DefaultMaxToolCallsPerRun = 32`; `agents.AgentVersions` has no cap columns and its immutability trigger (0033) compares columns one by one; `permissionMatrix.ts` has no `agents.*` entry. Last migration 0037 (two files), so the next is 0038. Not stale against spec 8, 9, 21. **Gaps the brief leaves open, closed here:** (G1) there is no tool archive operation (`agents.Tools.ArchivedAt` exists, nothing sets it), so \"archived tools refused\" needs one: `ArchiveToolAsync` (`tools.manage`, idempotent, same shape and 404 rules as agent archive) and `POST /api/v1/tools/{toolId}/archive`; a tool counts as archived when `agents.Tools.ArchivedAt` is set. (G2) No Library console exists (`build-library-console` not started), so the caps UI is the Studio inspector only (read-only, pinned version); no agent version editor is built here. (G3) Anthropic and OpenAI accept only tool names matching `^[A-Za-z0-9_-]{1,64}$`; catalog names allow 100 characters of anything. **Conditions:** (C1) Roles: the normalized Gateway `LlmMessage` gains roles `system`, `user`, `assistant` (optional typed tool calls: id, name, arguments JSON) and `tool` (tool call id, content); the Harness request to the LLM client carries the same typed list, not one string. For `agent.invoke`, system instructions go only in `system`, task input in `user`, tool results only in `tool` messages (never `system`, never concatenated into a user string). `harness.turn` keeps its prompt as one `user` message (its tests unchanged). Stable content stays first (spec 8 checklist). (C2) Tool definitions travel as a typed Gateway DTO (name, description, input schema JSON) built from the pinned Published captured tool identity; provider JSON shapes live only inside the two adapters. Anthropic: top-level `system`, `tools[].input_schema`, `tool_use` blocks in, consecutive tool results merged into one `user` message of `tool_result` blocks with `tool_use_id`. OpenAI: `tools[].type=function`, assistant `tool_calls` with string `arguments`, `role: tool` with `tool_call_id`. A tool name outside G3's pattern is refused at tool publish going forward, at agent publish, and at run time before any provider call (clear error, never silently renamed). (C3) Malformed tool calls (invalid arguments JSON, missing id or name, arguments not an object) are refused as a recorded tool outcome; an unknown or unpinned tool name is refused before dispatch and never reaches `IConnectorRegistry` or `ISessionProvider`; the model never selects connector, operation, credential target or scope. (C4) Every model turn is its own `ILlmGateway.CompleteAsync` call, so redaction, routing, per-call key resolution, budget and usage attribution (project, user, key ref, node) apply per turn; tool results and tool-call arguments pass through `IRedactionFilter`; no key cached in an adapter (keys stay on `HttpRequestMessage.Options`). (C5) Caps: additive migration 0038 adds `MaxToolCallsPerResponse` and `MaxToolCallsPerNode` to `agents.AgentVersions` (NOT NULL, existing rows backfilled to 8 and 32, CHECK 1-64 and 1-1000, per response not above per node), adds both to the immutability trigger (a published row's caps never change: that is the publish snapshot), and adds `agents.TenantAgentSettings` (TenantId PK, both maximums, UpdatedAt, UpdatedByUserId) with grants; no row means configured platform defaults (8 and 32). Validated on draft save and on publish against the tenant maximum; the executor enforces min(version, current tenant maximum) inside the activity; `GET`/`PUT /api/v1/agents/settings` for tenant administrators only (same admin rule as LLM settings), tenant from the validated caller; lowering the maximum never edits versions. (C6) Archived tools refused when added to an agent draft, at agent publish, at promotion (existing gate) and at run time in the pinned-agent loader (clear code, no dispatch). (C7) `agents.view` added to the Console `permissionMatrix.ts` with a test. (C8) SQL-level test on real SQL: a published agent version whose pinned tool version cannot be resolved (missing, other tenant, archived) makes the real loader refuse. (C9) Adapter tests on recorded provider JSON for both providers (schema out, tool call in, tool result out, multi-turn, malformed refused, unknown refused); a golden path through the real `AgentInvokeNodeExecutor`, Harness, `LlmGatewayService` and each real adapter against an in-process stub HTTP server on 85xx speaking each wire format, with a project key resolved through the real key store, asserting the key header per request, separate roles on the wire and a usage row per turn; a resume test proving a run keeps its pinned version's caps after a newer version with different caps is published; no live calls, no real keys. (C10) Orchestration unchanged (executors run as activities); any orchestration edit versioned. Spec 8, 9 (roles and tool definitions on `LlmRequest`) and 21 (roles, caps, tenant maximum, cross-project pins within a tenant allowed, archived tools refused, tool-name pattern) amended; data model spec `.md` and `.html` updated. Clean Architecture, docs and NLog conventions; no commit trailers or AI mentions; status docs not edited on the branch. Scope collision: no other chunk is Pre-Start Approved and unfinished. Isolation: branch `feat/agent-tool-calling` (created from `402c133`), worktree `C:\\wt\\tools`, DB `AgentPlatformTools`, ports 85xx. Specialists: `data-engineer-agent` Sif (migration 0038, data model spec); `middleware-api-agent` Peggy Carter (adapters, roles, caps, executor, archive and promotion rules, spec amendments); `ui-ux-ax-agent` Jessica Jones (Studio inspector caps, permission matrix, help). Mandatory reviewers: `security-agent` Sentinel-Tools, `qa-test-engineer-agent` Captain Britain. Dispatched one at a time in the foreground. <br/>Post-completion review #1 (Architect-Tools, 2026-11-13): **Needs Revision** (cycle 1). Branch `feat/agent-tool-calling` (C:\\wt\\tools): `779beee` migration 0038 (Sif); `78fc937`, `cb9dac7`, `8579a63`, `3a5a692`, `7e20d98` backend, spec 8/9/21 and `agents.view` (Peggy Carter; the first session stopped on a usage limit after `3a5a692` and was resumed); `24a01a1` merge of master `42b6cfe` (docs only); `0b14593` Studio caps and help pages (Jessica Jones). Mandatory reviewers: security (Sentinel-Tools) **Sign-off**, no blocking findings, notes N1-N7; QA (Captain Britain) **Sign-off**, no blocking findings, ran LlmGateway 164, AgentHarness 48, AgentRunner 351, AgentCatalog 181, all passing; golden path class stable over two more runs. Architect checks: headers on all 70 changed files, no undocumented methods found in changed `src` files, no `.csproj` change (reference graph unchanged), no Console.Write or AddConsole. Gaps, each sent back: (R1) C5's run-time min with the tenant's per-response maximum is untested; a test where version (4,10) and tenant maximum (2,10) meet three calls in one response must give 2 dispatched and 1 `tool_limit_exceeded`. (R2) Duplicate tool call ids within a response or across the node's turns are not detected, and the `call-{n}` fill for a missing id can collide with a model id, so a prompt-injected tool result can make the provider reject the next turn and fail the node: refuse duplicates as a malformed outcome (`duplicate_id`, no dispatch) and make filled ids collision-free; test both providers. (R3) No test proves a tool result containing `\"},{\"role\":\"system\",\"content\":\"x` stays inside one tool message or `tool_result` block on the wire (both adapters). (R4) `LlmGatewayServiceCollectionExtensions.cs` starts with two UTF-8 byte-order marks; keep one. (R5) Add an OpenAI fixture with assistant text plus `tool_calls`. Re-review: security re-reviews R2, QA re-reviews R1, R3, R5. <br/>Post-completion review #2 (Architect-Tools, 2026-11-13): **Needs Revision** (cycle 2). Revision `d543961` fixed R1, R3, R4, R5 (LlmGateway 171, AgentHarness 51, AgentRunner 355 per the specialist; security confirmed R3 and R4 and ran LlmGateway 171/171 and AgentHarness 51/51). Security re-review of R2 (Sentinel-Tools): **Blocking B1**. The platform id for a duplicate, `{id}~dup{n}` (`AgentHarnessService.EnsureUniqueToolCallIds`), contains `~`, which Anthropic's `tool_use` id pattern `^[a-zA-Z0-9_-]+$` rejects. A history built on OpenAI and replayed to Anthropic through a fallback chain fails with 400 and LlmCallFailed, the outcome R2 was meant to remove; the adapter test asserted `t1~dup1` on the wire. Sent back: (B1) a provider-safe platform id that does not depend on the model's text (characters `[A-Za-z0-9_-]`, at most 40), still bumped against the seen set; tests that every generated id matches `^[a-zA-Z0-9_-]{1,40}$` (repeat, a filled `call-1` repeated across turns, a model id equal to the generated form), the Anthropic golden-path stub returning 400 on an invalid id, with a cross-turn duplicate case, and the two `_HistoryWithPlatformAssignedId_` tests updated. (H1, same fix at first use) a model-supplied id that is not provider-safe is replaced by a platform id, not passed through. (N2) Scope the spec 8 sentence \"malformed calls never reach IToolInvoker\" to agent runs (the `harness.turn` path predates this chunk and is unchanged). QA re-review of R1, R3, R5 and the changed test doubles follows the security re-review. <br/>Post-completion (Architect-Tools, 2026-11-13): **Approved** after two revision cycles. Branch `feat/agent-tool-calling` (C:\\wt\\tools), tip `60e9e65`, contains master `42b6cfe` (merge `24a01a1`, docs only). Commits: `779beee` migration 0038; `78fc937` Gateway roles, typed tool definitions, Anthropic and OpenAI adapters; `cb9dac7` Harness and Runner roles, malformed refusal, caps at run time, archived and badly named tools refused; `8579a63` catalog caps, tenant settings, tool archive, name pattern, promotion refuses archived tools, Gateway routes; `3a5a692` stub-provider golden paths, caps replay, real-loader unresolvable pins; `7e20d98` spec 8/9/21 and `agents.view`; `0b14593` Studio caps and help pages; `d543961` revision 1 (R1-R5); `8ce857c` provider-safe ids (B1); `60e9e65` raw repeat of an unsafe id refused, spec 8 wording on `harness.turn` ids. Re-review of cycle 2: security re-review of B1 (Sentinel-Tools) **Closed**, no new blocking issue (ran AgentHarness 52/52, AgentRunner 356/356 at `8ce857c`); the follow-up `60e9e65` closes its notes H2 and H3 and the spec wording note; QA re-review (Captain Britain) of all three revision commits **Sign-off** (ran LlmGateway 171, AgentHarness 53, AgentRunner 356; no assertion weakened; `harness.turn` tests unchanged). Verified by the Architect at `60e9e65` on AgentPlatformTools, one suite at a time: solution build 0 errors; LlmGateway 171, AgentHarness 53, AgentRunner 356, AgentCatalog 181, WorkflowRegistry 197, WebApiGateway 750, AgentRuntime 21, AgentToolkit 103, ApprovalsHitl 82, AssetsService 91, CredentialBroker 25, IdentityAccess 30, MultiTenancy 27, Observability 31, ProjectsService 49, QueuesService 45, all passing; Console from `C:\\wt\\tools\\frontend\\console` with `npx vitest run --root .`: 121 files, 1026 of 1026; `npm run build` ok. DoD: recorded-JSON adapter tests for both providers (schema out, call in, result out natively, multi-turn, malformed, unknown, hostile content cannot forge a role, text with tool calls); golden path through the real executor, Harness, `LlmGatewayService`, adapters and SQL key store against a loopback Kestrel stub on 85xx (key header on every request, separate roles on the wire, one usage row per turn with project, user and key ref; the Anthropic stub returns 400 on an invalid id); replay of v1 keeps its caps after v2 is published with higher and with lower caps; tenant maximum lowers both caps at run time. Do-not list: model never chooses connector, operation or scope (`PinnedToolBinding` takes them from the pinned version); tool results only in `tool`/`tool_result`; no live calls or real keys. Conventions: headers on every changed file, doc comments with Steps, no `.csproj` change, NLog only, no orchestration file touched, no `docs/` edits, help pages `workflow-studio.md` and `models.md` updated, no commit trailers. Spec amended: 8 (roles, typed messages, malformed reasons including `duplicate_id`, platform ids `dup_*`/`tc_*`, caps under tenant maximum), 9 (`LlmRequest` roles and `LlmToolDefinition`, provider shapes only in adapters), 21 (roles, caps with publish snapshot, `GET`/`PUT /api/v1/agents/settings`, cross-project pins within a tenant allowed, archived tools refused, tool archive route, name pattern `^[A-Za-z0-9_-]{1,64}$`); data model spec `.md` and `.html` for 0038. Not verified: no live Anthropic or OpenAI call (by design); no browser check of the Studio caps block; ChaosHarness not run. Follow-ups: archive is irreversible and open to `tools.manage` (Author), so consider unarchive or an Owner-only archive; a cross-project pin plus project membership (`build-admin-users`) can let a project B author reach project A's credential-scoped tools, so decide this when that amendment is written; the Studio caps block calls the settings route for non-admins and gets a 403 (gate it on a client admin check); refused or malformed calls do not count toward caps (bounded by iterations and budget); `harness.turn` still dispatches malformed calls (predates this chunk). Apply: `--seed` runs 0038; existing versions get caps 8 and 32.",
       "assignedAgent": "Peggy Carter",
       "deliverables": [
         "Anthropic Messages and OpenAI Chat adapters send tool schemas, parse tool calls, and send tool results back in the provider's native format, behind the existing provider abstraction. Provider-specific shapes stay inside the adapters.",
@@ -3355,6 +3405,32 @@
         "Do not let a prompt carry a real model id or provider key.",
         "Do not build evaluation test sets or automatic A/B splits yet (later chunk)."
       ]
+    },
+    {
+      "id": "build-agent-sharing",
+      "tier": "10",
+      "description": "Tier 10 — agents and tools follow project membership, with opt-in sharing to the tenant, and an agent always runs with the credentials, assets and LLM key of the project that runs it.",
+      "dependsOn": "`build-admin-users` (merged `55284b5`), `build-agent-tool-calling` (merged `a1894c8`), `build-agent-catalog`, `build-agent-invoke`",
+      "blocks": "",
+      "precondition": null,
+      "preStart": "Not started",
+      "postCompletion": "Not started",
+      "revisionCycles": 0,
+      "notes": "Added 2026-11-13 (owner accepted Sentinel-Admin's recommendation): agents and tools follow project membership; sharing to the tenant is opt-in (owner or Admin); pinning needs membership or a shared version; credentials, assets, bindings and the LLM key always resolve in the running project; run steps record both projects. Architect on Opus; security and QA mandatory.",
+      "assignedAgent": null,
+      "deliverables": [
+        "Sharing column(s) and migration (next free number), defaulting existing agents to `Project` scope, unless that would break an existing cross-project pin. In that case default those agents to `Tenant` and list them in the report.",
+        "Rule 1 enforced and tested: credential leases, asset bindings and the LLM key for an `agent.invoke` step use the run's project.",
+        "Rules 2–4 enforced on the server, with the same-404 behaviour; promotion gate issue `AGENT_NOT_SHARED`.",
+        "Run step records both project ids; the step drawer shows \"Agent from project X\".",
+        "Spec §21 amended."
+      ],
+      "definitionOfDone": [
+        "Real-database tests for: - a project B author cannot read, pin or run project A's unshared agent; - a tenant-shared version can be pinned and runs with B's credentials and key; - changing sharing needs owner or Admin; - a run started before a share was revoked keeps its pinned behaviour per the rule recorded in §21 (decide and document); - every catalog route family respects membership.",
+        "A replay test for the run-start check.",
+        "Full suites pass. Security and QA sign-off, with re-reviews."
+      ],
+      "doNot": []
     },
     {
       "id": "build-operations-console",

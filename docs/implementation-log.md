@@ -9,6 +9,13 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-13: Agent tool calling and project membership
+`a1894c8` merges `feat/agent-tool-calling`; `55284b5` merges `feat/admin-users` through `integ/tools-admin`, whose fix `90bb212` moves the new tenant-settings check in `AgentsController` onto `IProjectAccessPolicy` (the two branches compiled alone but not together). Combined checks: solution build clean; Gateway 788, Agent Catalog 181, Workflow Registry 207, Projects 53, Agent Runner 356, Console 1,063.
+- **Tool calling** (`build-agent-tool-calling`, Architect-Tools on Opus, 2 revision cycles; built by Sif, Peggy Carter and Jessica Jones; security by Sentinel-Tools, QA by Captain Britain): real-model tool calls for Anthropic and OpenAI with per-project keys, separate message roles (spec §8, §9, §21 amended), refused malformed and unknown calls, per-version caps under a tenant maximum (migration 0038), tool archive, provider-safe tool names.
+- **Admin users and project membership** (`build-admin-users`, Architect Leonora on Opus, 1 revision cycle; built by Laura Kinney, Jessica Drew and Kate Bishop; security by Sentinel-Admin, whose review found the Approvals API could be called directly by a non-member, fixed and re-reviewed): one `IProjectAccessPolicy` across Gateway, Registry and Approvals; membership backfill (migration 0039); user directory, persona holders, project restore, `LastAdmin`; Console Users page, Members tab, archived projects. Spec §15 and §23 amended.
+- **Apply:** `--seed` (0038, 0039, DevSeed 0005), then restart.
+- **Owner decisions (2026-11-13):** tool archive limited to Admin and Project Owner with an unarchive, the Studio settings read gated for non-admins, and refused calls counted toward caps go into `build-library-console`; agents and tools follow membership with opt-in sharing (`build-agent-sharing`); resources with no project stay open; the last-owner guard, the parameter ceiling and notifications to non-members go into `build-membership-hardening`.
+
 ## 2026-11-12: LLM provider settings
 `6c77e95` merges `feat/llm-provider-settings`. Chunk `build-llm-provider-settings`: Architect-LlmKeys (Opus), 1 revision cycle, built by Sharon Carter (data), Dum Dum Dugan (backend) and Yelena Belova (Console), security review by Sentinel-LlmKeys (approved; nine hardening fixes re-reviewed).
 - Spec §9 completed: the LLM Gateway routing table moved from appsettings into `llm.*` tables, so an Admin switches the model behind an alias in one edit.

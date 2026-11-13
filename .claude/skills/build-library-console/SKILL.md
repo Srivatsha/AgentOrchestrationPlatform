@@ -15,6 +15,11 @@ description: Tier 10 — the Console's Agent Hub (formerly Library): agents, too
 ## Source of truth
 - `planning/component-technical-specification.md` §21's Console section
 
+## Owner decisions folded in (2026-11-13, from build-agent-tool-calling)
+- **Tool archive:** only Admin and Project Owner may archive a tool, and there is an **unarchive** (restores the tool; agents pinning it work again). Server-side permission and tests, not only hidden buttons.
+- **Studio caps block:** don't call `GET /api/v1/agents/settings` for callers who aren't tenant administrators (no 403 noise); show the version's caps only.
+- **Refused tool calls count toward the caps** (malformed, unknown and refused calls each use one call), so a model cannot loop on refused calls up to MaxIterations.
+
 ## Deliverables
 - [ ] Agent Hub section with Agents, Tools, Connectors, and Node types tabs
 - [ ] Agent editor: instructions, model alias, tools, limits, version history, diff, and publish

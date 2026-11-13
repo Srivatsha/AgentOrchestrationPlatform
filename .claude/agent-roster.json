@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-08T21:22:07.001Z",
+  "lastUpdated": "2026-11-13T15:05:30.423Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -286,8 +286,8 @@
     {
       "id": "build-admin-users",
       "tier": "9",
-      "status": "Not started",
-      "assignedAgent": null
+      "status": "Completed",
+      "assignedAgent": "Jessica Drew"
     },
     {
       "id": "build-audit-viewer",
@@ -372,6 +372,12 @@
       "tier": "12",
       "status": "Not started",
       "assignedAgent": null
+    },
+    {
+      "id": "build-agent-tool-calling",
+      "tier": "10",
+      "status": "Completed",
+      "assignedAgent": "Peggy Carter"
     }
   ],
   "agents": [
@@ -1514,6 +1520,105 @@
       "status": "Completed",
       "startedAt": "2026-11-12T21:06:17.413Z",
       "completedAt": "2026-11-13T01:02:09.405Z"
+    },
+    {
+      "name": "Architect-Tools",
+      "type": "architect",
+      "chunk": "build-agent-tool-calling",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-13T01:27:15.945Z",
+      "completedAt": "2026-11-13T15:05:30.295Z"
+    },
+    {
+      "name": "Sif",
+      "type": "data-engineer-agent",
+      "chunk": "build-agent-tool-calling",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-13T01:27:16.048Z",
+      "completedAt": "2026-11-13T01:31:03.164Z"
+    },
+    {
+      "name": "Peggy Carter",
+      "type": "middleware-api-agent",
+      "chunk": "build-agent-tool-calling",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-13T01:31:03.271Z",
+      "completedAt": "2026-11-13T14:51:12.571Z"
+    },
+    {
+      "name": "Leonora",
+      "type": "architect",
+      "chunk": "build-admin-users",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-13T01:33:52.706Z",
+      "completedAt": "2026-11-13T16:15:44.728Z"
+    },
+    {
+      "name": "Laura Kinney",
+      "type": "data-engineer-agent",
+      "chunk": "build-admin-users",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-13T01:33:52.706Z",
+      "completedAt": "2026-11-13T16:15:44.728Z"
+    },
+    {
+      "name": "Jessica Drew",
+      "type": "middleware-api-agent",
+      "chunk": "build-admin-users",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-13T01:33:52.706Z",
+      "completedAt": "2026-11-13T16:15:44.728Z"
+    },
+    {
+      "name": "Sentinel-Admin",
+      "type": "security-agent",
+      "chunk": "build-admin-users",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-13T01:33:52.706Z",
+      "completedAt": "2026-11-13T16:15:44.728Z"
+    },
+    {
+      "name": "Kate Bishop",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-admin-users",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-13T01:33:52.706Z",
+      "completedAt": "2026-11-13T16:15:44.728Z"
+    },
+    {
+      "name": "Jessica Jones",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-agent-tool-calling",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-13T14:14:22.052Z",
+      "completedAt": "2026-11-13T14:18:31.060Z"
+    },
+    {
+      "name": "Sentinel-Tools",
+      "type": "security-agent",
+      "chunk": "build-agent-tool-calling",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-13T14:18:31.177Z",
+      "completedAt": "2026-11-13T14:48:02.668Z"
+    },
+    {
+      "name": "Captain Britain",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-agent-tool-calling",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-13T14:23:50.783Z",
+      "completedAt": "2026-11-13T15:05:30.192Z"
     }
   ]
 }

@@ -1397,8 +1397,9 @@ A grouping context above workflows, runs, queues, and assets — the UI-facing u
 scopes to, the same role UiPath's "Folder" plays. Owns `projects.Projects` and
 `projects.ProjectMembers` only; it does not own workflows, runs, queues, or assets themselves —
 those remain owned by their existing services and merely carry an optional `ProjectId` pointer
-added by an additive migration (§15 DDL note below). A project is an organizing label its owner can
-apply, not a second tenancy boundary — tenant isolation (§12) is unaffected and sits above it.
+added by an additive migration (§15 DDL note below). Tenant isolation (§12) sits above projects.
+
+**Project membership is enforced (amended 2026-11-13, `build-admin-users`, owner decision 2026-11-12).** A caller may reach a project, and anything in it, only as a member or as a tenant Admin (`personas.manage`). `IProjectAccessPolicy` is the only implementation of that check, used by the Gateway, the Registry and the Approvals API. A resource in a project the caller cannot reach is indistinguishable from a missing one (same status and body). Lists are filtered server-side. Membership writes, update, archive and restore (`IProjectService.RestoreAsync`) require `projects.manage` and Admin or owner of the project. Creation makes the creator a Project Owner member. Member personas are limited to Project Owner, Author, Approver and Viewer. Resources with no project are not restricted (owner, 2026-11-13).
 
 ### SOLID application
 - **SRP** — `IProjectService` (CRUD on the project itself) is separate from `IProjectMembershipService`
@@ -2742,8 +2743,7 @@ one winner; the loser gets the 409 "already handled".
   - Studio routes:
     - chat, chat-session writes and layout save require `workflows.author`;
     - Studio reads, comments, audit and the member directory require `workflows.view`.
-  - Open to any tenant member: projects, queues, assets and persona reads. Whether to add read
-    permissions for these is an open owner decision.
+  - **Updated 2026-11-13 (`build-admin-users`):** personas decide the action, membership decides the project. A member row's persona confers no project powers; only the Project Owner member row does. Admin sees all projects of their own tenant. Email addresses are returned only by the Admin-only user directory (`GET /api/v1/admin/users`). The last Admin cannot be revoked (409, code `LastAdmin`). Resources with no project stay open to persona holders.
 
 ### Checklist
 
