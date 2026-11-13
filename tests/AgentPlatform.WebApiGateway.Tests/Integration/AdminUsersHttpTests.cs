@@ -15,6 +15,7 @@ using Xunit;
 
 namespace AgentPlatform.WebApiGateway.Tests.Integration;
 
+/// <summary>Admin user administration routes over HTTP; see this file's header.</summary>
 public sealed class AdminUsersHttpTests : IClassFixture<AuthAndHealthIntegrationTests.GatewayFactory>, IAsyncLifetime
 {
     private static readonly string[] Admins = { "Admin" };
@@ -24,17 +25,26 @@ public sealed class AdminUsersHttpTests : IClassFixture<AuthAndHealthIntegration
     private PersonaTenant _tenant = null!;
     private PersonaTenant _other = null!;
 
+    /// <summary>Creates the class with the shared host.</summary>
+    /// <param name="factory">The real Gateway host.</param>
     public AdminUsersHttpTests(AuthAndHealthIntegrationTests.GatewayFactory factory)
     {
         _factory = factory;
     }
 
+    /// <summary>Seeds two throwaway tenants, one persona-per-user, so tenant scoping can be proven.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Create the tenant under test with one user per persona plus a persona-less member.
+    /// 2. Create a second tenant whose users must never appear in the first tenant's results.
+    /// </remarks>
     public async Task InitializeAsync()
     {
         _tenant = await PersonaTenant.CreateAsync();
         _other = await PersonaTenant.CreateAsync();
     }
 
+    /// <summary>Nothing to clean up (throwaway tenants).</summary>
     public Task DisposeAsync() => Task.CompletedTask;
 
     /// <summary>The Admin-only routes: method, path, admitted personas, refused personas (feeds the route-enumeration guard).</summary>
@@ -44,6 +54,17 @@ public sealed class AdminUsersHttpTests : IClassFixture<AuthAndHealthIntegration
         yield return new object[] { "GET", "/api/v1/admin/personas/holders", Admins, NotAdmins };
     }
 
+    /// <summary>Calling an Admin route with no bearer token is 401.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Build a client with no token.
+    /// 2. Send the route's request.
+    /// 3. Assert 401 Unauthorized.
+    /// </remarks>
+    /// <param name="method">HTTP method.</param>
+    /// <param name="path">Route path.</param>
+    /// <param name="admitted">Admitted personas (unused here).</param>
+    /// <param name="refused">Refused personas (unused here).</param>
     [Theory]
     [MemberData(nameof(Routes))]
     public async Task NoToken_Is401(string method, string path, string[] admitted, string[] refused)
@@ -54,6 +75,17 @@ public sealed class AdminUsersHttpTests : IClassFixture<AuthAndHealthIntegration
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
+    /// <summary>Every non-Admin persona (and a persona-less member) gets 403, and the refusal body leaks no email.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. For each refused persona, build a client with that persona's token.
+    /// 2. Send the route's request.
+    /// 3. Assert 403 Forbidden and that the body contains no "@".
+    /// </remarks>
+    /// <param name="method">HTTP method.</param>
+    /// <param name="path">Route path.</param>
+    /// <param name="admitted">Admitted personas (unused here).</param>
+    /// <param name="refused">Personas that must be refused.</param>
     [Theory]
     [MemberData(nameof(Routes))]
     public async Task RefusedPersonas_Are403_AndSeeNoEmail(string method, string path, string[] admitted, string[] refused)
@@ -68,6 +100,17 @@ public sealed class AdminUsersHttpTests : IClassFixture<AuthAndHealthIntegration
         }
     }
 
+    /// <summary>The Admin persona gets 200 from every Admin route.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. For each admitted persona, build a client with that persona's token.
+    /// 2. Send the route's request.
+    /// 3. Assert 200 OK.
+    /// </remarks>
+    /// <param name="method">HTTP method.</param>
+    /// <param name="path">Route path.</param>
+    /// <param name="admitted">Personas that must be admitted.</param>
+    /// <param name="refused">Refused personas (unused here).</param>
     [Theory]
     [MemberData(nameof(Routes))]
     public async Task Admin_Gets200(string method, string path, string[] admitted, string[] refused)
@@ -82,6 +125,13 @@ public sealed class AdminUsersHttpTests : IClassFixture<AuthAndHealthIntegration
     }
 
     /// <summary>The user list is the caller's tenant only, carries email and personas, and a user of another tenant never appears.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Fetch the list as the Admin.
+    /// 2. Assert every tenant member is listed and no other-tenant user is.
+    /// 3. Assert the Author row carries an email, status Active and the Author persona.
+    /// 4. Assert the persona-less member is NoPersona with an empty persona list.
+    /// </remarks>
     [Fact]
     public async Task UserList_IsTenantScoped_WithEmailAndPersonas()
     {
@@ -103,6 +153,13 @@ public sealed class AdminUsersHttpTests : IClassFixture<AuthAndHealthIntegration
     }
 
     /// <summary>Search matches display name or email (case-insensitive contains) inside the tenant, and wildcard characters are literal.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read a sample user's email from the full list.
+    /// 2. Search by the upper-cased email and assert exactly that user returns.
+    /// 3. Search for "%" and assert nothing matches (literal, not a wildcard).
+    /// 4. Search for a random token and assert an empty result.
+    /// </remarks>
     [Fact]
     public async Task UserList_Search_MatchesNameOrEmail_AndTreatsWildcardsLiterally()
     {
@@ -123,6 +180,11 @@ public sealed class AdminUsersHttpTests : IClassFixture<AuthAndHealthIntegration
     }
 
     /// <summary>Email is returned by the Admin route only: the name-only Studio directory every viewer can read carries no email.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. For Admin, Author and Viewer, fetch the Studio directory.
+    /// 2. Assert the body contains no "@" and no "email" property.
+    /// </remarks>
     [Fact]
     public async Task Email_NeverAppearsOnTheStudioDirectory_ForAnyPersona()
     {
@@ -136,6 +198,11 @@ public sealed class AdminUsersHttpTests : IClassFixture<AuthAndHealthIntegration
     }
 
     /// <summary>Persona holders lists every persona, with the people who hold it (names only) and an empty list for a persona nobody holds.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Fetch the holders list as the Admin and assert no "@" in the body.
+    /// 2. Assert the Admin persona lists this tenant's Admin and not the other tenant's.
+    /// </remarks>
     [Fact]
     public async Task PersonaHolders_ListsWhoHoldsWhat_WithoutEmail()
     {
@@ -150,6 +217,12 @@ public sealed class AdminUsersHttpTests : IClassFixture<AuthAndHealthIntegration
     }
 
     /// <summary>Revoking the sole Admin is refused with a distinct 409 and the machine-readable code LastAdmin; with a second Admin it succeeds.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Try to revoke the only Admin and assert 409 with code LastAdmin.
+    /// 2. Assert the Admin assignment row still exists.
+    /// 3. Assign Admin to a second user, then revoke the first and assert 204 for both.
+    /// </remarks>
     [Fact]
     public async Task RevokingTheLastAdmin_Is409_WithCodeLastAdmin_AndSucceedsWithASecondAdmin()
     {

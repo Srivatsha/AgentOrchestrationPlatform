@@ -11,6 +11,9 @@ public sealed class ProjectAccessScope
 {
     private readonly HashSet<Guid> _ids;
 
+    /// <summary>Builds a scope; reachable only through the static factories.</summary>
+    /// <param name="unrestricted">True when every project is allowed.</param>
+    /// <param name="ids">The allowed project ids (ignored when unrestricted).</param>
     private ProjectAccessScope(bool unrestricted, IEnumerable<Guid> ids)
     {
         Unrestricted = unrestricted;

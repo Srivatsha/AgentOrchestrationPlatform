@@ -14,16 +14,30 @@ namespace AgentPlatform.ProjectsService.Tests.Integration;
 /// <summary>Direct integration tests of <c>SqlProjectAccessPolicy</c>; see this file's header.</summary>
 public sealed class SqlProjectAccessPolicyIntegrationTests
 {
+    /// <summary>Permission checker stub: only the listed users hold personas.manage.</summary>
     private sealed class FixedPermissions : IPermissionChecker
     {
         private readonly HashSet<Guid> _admins;
 
+        /// <summary>Creates the stub.</summary>
+        /// <param name="admins">User ids that hold personas.manage.</param>
         public FixedPermissions(params Guid[] admins) => _admins = admins.ToHashSet();
 
+        /// <summary>Answers true only for personas.manage held by a listed user.</summary>
+        /// <param name="tenantId">The tenant (ignored).</param>
+        /// <param name="userId">The user to check.</param>
+        /// <param name="permissionCode">The permission code.</param>
+        /// <returns>True when the user is a listed admin and the code is personas.manage.</returns>
         public Task<bool> HasPermissionAsync(Guid tenantId, Guid userId, string permissionCode) =>
             Task.FromResult(permissionCode == "personas.manage" && _admins.Contains(userId));
     }
 
+    /// <summary>Inserts a project membership row for a user under the named persona.</summary>
+    /// <param name="connection">An open connection.</param>
+    /// <param name="tenantId">The tenant owning the project.</param>
+    /// <param name="projectId">The project.</param>
+    /// <param name="userId">The member to add.</param>
+    /// <param name="persona">The persona (role) name the member holds in the project.</param>
     private async Task AddMemberAsync(SqlConnection connection, Guid tenantId, Guid projectId, Guid userId, string persona)
     {
         await using var command = connection.CreateCommand();
