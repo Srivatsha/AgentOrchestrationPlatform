@@ -2369,6 +2369,8 @@ CREATE TABLE agents.AgentVersions (
     ModelAlias          NVARCHAR(100)    NULL, -- NULL = the tenant's default route
     MaxIterations       INT              NOT NULL,
     MaxContextTokens    INT              NOT NULL,
+    MaxToolCallsPerResponse INT          NOT NULL DEFAULT 8  CHECK (MaxToolCallsPerResponse BETWEEN 1 AND 64),  -- 0038
+    MaxToolCallsPerNode     INT          NOT NULL DEFAULT 32 CHECK (MaxToolCallsPerNode BETWEEN 1 AND 1000),    -- 0038; per response <= per node
     AuthoredBy          UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId),
     PublishedBy         UNIQUEIDENTIFIER NULL REFERENCES tenancy.Users(UserId),
     CreatedAt           DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
@@ -2411,6 +2413,16 @@ CREATE TABLE agents.AgentVersionTools (
     AgentVersionId  UNIQUEIDENTIFIER NOT NULL REFERENCES agents.AgentVersions(AgentVersionId),
     ToolVersionId   UNIQUEIDENTIFIER NOT NULL REFERENCES agents.ToolVersions(ToolVersionId),
     CONSTRAINT PK_AgentVersionTools PRIMARY KEY (AgentVersionId, ToolVersionId)
+);
+
+-- 0038: one optional row per tenant; NO ROW means the platform defaults (8 and 32), applied in code.
+CREATE TABLE agents.TenantAgentSettings (
+    TenantId                UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_TenantAgentSettings PRIMARY KEY REFERENCES tenancy.Tenants(TenantId),
+    MaxToolCallsPerResponse INT              NOT NULL CHECK (MaxToolCallsPerResponse BETWEEN 1 AND 64),
+    MaxToolCallsPerNode     INT              NOT NULL CHECK (MaxToolCallsPerNode BETWEEN 1 AND 1000),
+    UpdatedAt               DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
+    UpdatedByUserId         UNIQUEIDENTIFIER NULL REFERENCES tenancy.Users(UserId),
+    CONSTRAINT CK_TenantAgentSettings_Order CHECK (MaxToolCallsPerResponse <= MaxToolCallsPerNode)
 );
 ```
 
