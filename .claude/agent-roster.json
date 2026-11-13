@@ -1474,9 +1474,10 @@
       "name": "Architect-LlmKeys",
       "type": "architect",
       "chunk": "build-llm-provider-settings",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-12T08:15:53.760Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-12T08:15:53.760Z",
+      "completedAt": "2026-11-13T01:02:09.516Z"
     },
     {
       "name": "Sharon Carter",
@@ -1491,9 +1492,28 @@
       "name": "Dum Dum Dugan",
       "type": "middleware-api-agent",
       "chunk": "build-llm-provider-settings",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-12T08:21:50.867Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-12T08:21:50.867Z",
+      "completedAt": "2026-11-12T20:51:23.214Z"
+    },
+    {
+      "name": "Yelena Belova",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-llm-provider-settings",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-12T20:51:23.325Z",
+      "completedAt": "2026-11-12T21:06:17.171Z"
+    },
+    {
+      "name": "Sentinel-LlmKeys",
+      "type": "security-agent",
+      "chunk": "build-llm-provider-settings",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-12T21:06:17.413Z",
+      "completedAt": "2026-11-13T01:02:09.405Z"
     }
   ]
 }

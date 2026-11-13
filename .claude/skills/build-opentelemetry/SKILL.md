@@ -20,6 +20,14 @@ description: Tier 10 — OpenTelemetry traces and metrics from every service ove
 - `src/AgentPlatform.Observability.*` has its own telemetry model: an `ObservabilityActivitySource`, an `ActivityTraceEnricher`, and two keyed `ITelemetryExporter` groups ("general" and "llm") with sampling. Exporters are only `File` and `Null` (`ObservabilityServiceCollectionExtensions.CreateExporter`). No OpenTelemetry SDK or OTLP package is referenced.
 - The LLM Gateway publishes LLM call telemetry through `ILlmCallTelemetryPublisher`. Every service's appsettings sets `Observability:GeneralTraceExporter` and `LlmSpanExporter` (dev: `Null`).
 
+## Folded-in follow-ups from build-llm-provider-settings (owner, 2026-11-12)
+- Orphaned Vault secrets: replacing a Vault-held key on a host without Vault (or after a prefix change) leaves the old secret behind; the delete path rewrites every `/data/` segment instead of only the first.
+- A test that the Vault client never logs headers.
+- Rolling key-encryption key rotation (accept old and new key ids while re-encrypting), instead of re-entering every key.
+- Composite foreign keys so a project key row's project belongs to its tenant.
+- With "require project keys" on, a chain that puts the fake provider first must not answer.
+- The Console shows a clear message when a key delete is refused with 409.
+
 ## Deliverables
 - [ ] OpenTelemetry SDK in every service host (Gateway, Registry API and Worker, Runner Worker, Approvals, Credential Broker), with pinned package versions, configured from `Observability:Otlp` (endpoint, protocol, headers from a secret source, sampling). When no endpoint is set, nothing is exported and nothing fails. Keep `File` and `Null` as options.
 - [ ] Tracing: ASP.NET Core, HttpClient and SQL client instrumentation; W3C trace context propagated Gateway → Runner (through the run start and DTF activities, without breaking replay determinism) → LLM Gateway, Toolkit, Credential Broker and Approvals, so one run is one trace. Activity names for run, node and tool call.

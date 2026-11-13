@@ -9,6 +9,15 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-12: LLM provider settings
+`6c77e95` merges `feat/llm-provider-settings`. Chunk `build-llm-provider-settings`: Architect-LlmKeys (Opus), 1 revision cycle, built by Sharon Carter (data), Dum Dum Dugan (backend) and Yelena Belova (Console), security review by Sentinel-LlmKeys (approved; nine hardening fixes re-reviewed).
+- Spec §9 completed: the LLM Gateway routing table moved from appsettings into `llm.*` tables, so an Admin switches the model behind an alias in one edit.
+- Provider API keys per project with an optional tenant default and a "require project keys" setting; write-only; Vault or the AES-256-GCM dev store; applied per request.
+- Usage recorded per project, user and key reference; usage API and project Usage tab; runs record who started them.
+- Tests: LLM Gateway 131, Gateway 724, Agent Runner 326, Projects 49, Identity Access 30, Observability 31, Console 1,018; all pass.
+- **Apply:** `--seed` (0037 and DevSeed 0004), then set a key-encryption key on both hosts and a tenant default Anthropic key on Configure > Models (see docs/local-development.md). Until then, routes on Anthropic return `ProviderKeyMissing`; the `default` route stays on the fake provider.
+- **Owner decisions:** the platform-wide key is retired; project access must follow per-user project membership (added to `build-admin-users`); the reviewers' follow-ups (PowerShell 5.1 key command, now fixed here; orphaned Vault secrets; Vault header-logging test; key-encryption key rotation; project-in-tenant foreign keys; require-project-keys with fake-first chains) go into `build-opentelemetry`.
+
 ## 2026-11-12: Console module tests
 `c4ae379` merges `feat/console-module-tests`. Chunk `build-console-module-tests`: Architect-MTests, approved first time, built by Darkhawk (Console) and Warlock (backend tests), QA review by Reviewer-QA-MTests. The Architect also re-reviewed `build-console-orchestrator-modules` and approved it (all 19 gaps mapped to the chunks that closed them).
 - Reliable Console suite: the TestRunDialog focus assertion now waits for the focus effect; vitest uses a 30s test and hook timeout, a 10s Testing Library async timeout and 4 workers by default (`VITEST_MAX_WORKERS` overrides; owner: keep 4 locally, CI may use more). Five consecutive full runs passed on a quiet machine (112 files, 970 tests).

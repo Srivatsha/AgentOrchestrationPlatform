@@ -253,7 +253,8 @@ Without Vault, keys are stored encrypted (AES-256-GCM) under a key-encryption ke
 1. Generate a KEK once per machine. It is 32 random bytes, base64 encoded, and it must never be committed:
 
    ```powershell
-   [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+   # Works in Windows PowerShell 5.1 and PowerShell 7:
+   $b = New-Object byte[] 32; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
    ```
 
    Use this cryptographic generator only; do not build the key from `Get-Random`, which is not a cryptographic source.
