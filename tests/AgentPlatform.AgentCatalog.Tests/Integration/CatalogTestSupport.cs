@@ -182,11 +182,17 @@ internal static class CatalogTestSupport
         return new Actor(
             tenantId,
             userId,
-            new AgentCatalogWriter(agentStore, projects, guard, validation, limits, NullLogger<AgentCatalogWriter>.Instance),
+            new AgentCatalogWriter(agentStore, projects, guard, validation, limits, SettingsService(limits), NullLogger<AgentCatalogWriter>.Instance),
             new ToolCatalogWriter(toolStore, projects, guard, validation, NullLogger<ToolCatalogWriter>.Instance),
             new AgentCatalogReader(agentStore),
             new ToolCatalogReader(toolStore));
     }
+
+    /// <summary>Builds the real tenant tool-call settings service over the test database.</summary>
+    /// <param name="limits">The catalog limits that carry the platform defaults.</param>
+    /// <returns>The service.</returns>
+    public static TenantAgentSettingsService SettingsService(AgentCatalogLimits? limits = null) =>
+        new(new SqlTenantAgentSettingsStore(ConnectionString), limits ?? new AgentCatalogLimits(), NullLogger<TenantAgentSettingsService>.Instance);
 
     /// <summary>Publishes an agent version the way the Console does: with the row version the reviewer just read.</summary>
     /// <param name="actor">The publisher.</param>

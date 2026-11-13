@@ -102,6 +102,8 @@ internal static class SqlCatalogSupport
         50325 or 50333 => new AgentCatalogConflictException("A published version cannot be deleted."),
         50326 or 50334 => new AgentCatalogConflictException("A version cannot be created already published."),
         50343 => new AgentCatalogValidationException("One or more tool versions were not found."),
+        547 when ex.Message.Contains("CK_AgentVersions_", StringComparison.Ordinal) =>
+            new AgentCatalogValidationException("The tool-call caps are out of range: per response 1 to 64, per node 1 to 1000, per response not above per node."),
         547 when ex.Message.Contains("ConnectorRegistry", StringComparison.Ordinal) =>
             new AgentCatalogValidationException("ConnectorType is not registered in the connector registry."),
         _ => null,

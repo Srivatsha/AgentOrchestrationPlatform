@@ -119,6 +119,19 @@ public sealed class ToolsController : CatalogControllerBase
         return Ok(new { toolVersionId });
     });
 
+    /// <summary>Archives a tool (idempotent). It disappears from lists and cannot be added to an agent; an agent version that already
+    /// pins one of its versions is refused at publish, at promotion and at run time. Nothing is deleted.</summary>
+    /// <param name="toolId">The tool id.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>204; 404 for a missing or other-tenant tool; 403 without tools.manage.</returns>
+    [HttpPost("{toolId:guid}/archive")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageTool)]
+    public Task<IActionResult> Archive(Guid toolId, CancellationToken cancellationToken) => RunAsync(async () =>
+    {
+        await _writer.ArchiveToolAsync(toolId, cancellationToken).ConfigureAwait(false);
+        return NoContent();
+    });
+
     /// <summary>Publishes a draft tool version. Its content, name and description are immutable from then on. The author
     /// cannot publish a version that writes or has a credential scope.</summary>
     /// <remarks>Requires an If-Match header with the version's ETag: missing is 428, malformed 400, stale 409 (nothing changes).</remarks>

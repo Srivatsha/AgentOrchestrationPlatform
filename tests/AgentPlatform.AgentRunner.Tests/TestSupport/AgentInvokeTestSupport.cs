@@ -117,6 +117,12 @@ public static class AgentInvokeTestSupport
         return new World(tenantId, ActAs(tenantId, authorId, AuthorCodes), ActAs(tenantId, approverId, ApproverCodes));
     }
 
+    /// <summary>Builds the real tenant tool-call settings service over the test database.</summary>
+    /// <param name="limits">The catalog limits that carry the platform defaults.</param>
+    /// <returns>The service.</returns>
+    public static TenantAgentSettingsService SettingsService(AgentCatalogLimits? limits = null) =>
+        new(new SqlTenantAgentSettingsStore(SqlTestSupport.ConnectionString), limits ?? new AgentCatalogLimits(), NullLogger<TenantAgentSettingsService>.Instance);
+
     /// <summary>Builds the real catalog services for one user.</summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="userId">The acting user.</param>
@@ -131,7 +137,7 @@ public static class AgentInvokeTestSupport
         var guard = new CatalogCallerGuard(new FixedTenant(tenantId), new FixedCaller(userId), new FixedPermissions(codes), NullLogger<CatalogCallerGuard>.Instance);
         return new Actor(
             tenantId, userId,
-            new AgentCatalogWriter(agentStore, new AnyProject(), guard, validation, limits, NullLogger<AgentCatalogWriter>.Instance),
+            new AgentCatalogWriter(agentStore, new AnyProject(), guard, validation, limits, SettingsService(limits), NullLogger<AgentCatalogWriter>.Instance),
             new ToolCatalogWriter(toolStore, new AnyProject(), guard, validation, NullLogger<ToolCatalogWriter>.Instance),
             new AgentCatalogReader(agentStore),
             new ToolCatalogReader(toolStore));

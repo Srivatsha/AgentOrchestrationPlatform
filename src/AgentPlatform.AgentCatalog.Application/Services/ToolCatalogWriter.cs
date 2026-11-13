@@ -92,7 +92,8 @@ public sealed class ToolCatalogWriter : IToolCatalogWriter
     /// 1. Require tools.publish; parse the expected row version (missing = precondition required, malformed = validation error).
     /// 2. The store locks the draft in the caller's tenant, compares the row version under that lock (stale = conflict,
     ///    nothing changed) and re-validates the content inside the transaction.
-    /// 3. Inside that transaction, refuse the author when the version writes or has a credential scope (maker-checker).
+    /// 3. Inside that transaction, refuse a tool name that breaks the provider-safe pattern (letters, digits, underscore, hyphen,
+    ///    1 to 64 characters), then refuse the author when the version writes or has a credential scope (maker-checker).
     /// 4. The store captures the tool's name and description, then sets Published, PublishedBy and PublishedAt; the
     ///    content and the captured identity are immutable from here.
     /// </remarks>
@@ -107,6 +108,12 @@ public sealed class ToolCatalogWriter : IToolCatalogWriter
                 _validation.ValidateToolDraft(new ToolDraft(
                     version.ConnectorType, version.OperationConfigJson, version.InputSchemaJson,
                     version.SideEffect, version.CredentialTargetType, version.CredentialScopeName));
+
+                if (!ToolNameRule.IsProviderSafe(version.ToolName))
+                {
+                    throw new AgentCatalogValidationException(
+                        $"The tool's name must match {ToolNameRule.Pattern} (letters, digits, underscore and hyphen, up to 64 characters) so every model provider accepts it. Rename the tool, then publish.");
+                }
 
                 if (MakerCheckerRule.IsToolPublishViolation(
                         userId, version.AuthoredBy, version.SideEffect == ToolSideEffect.Write, version.CredentialScopeName))
@@ -132,5 +139,19 @@ public sealed class ToolCatalogWriter : IToolCatalogWriter
         }
 
         _logger.LogInformation("Agent catalog: tool version {ToolVersionId} published by {UserId} in tenant {TenantId}.", toolVersionId, userId, tenantId);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Require tools.manage; take the tenant and the actor from the caller (never a request field).
+    /// 2. The store sets ArchivedAt only for a tool of this tenant (missing or foreign = not found) and leaves an already archived tool unchanged.
+    /// 3. Log the archive with tool, user and tenant.
+    /// </remarks>
+    public async Task ArchiveToolAsync(Guid toolId, CancellationToken cancellationToken)
+    {
+        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ToolsManage).ConfigureAwait(false);
+        await _store.ArchiveAsync(tenantId, toolId, cancellationToken).ConfigureAwait(false);
+        _logger.LogInformation("Agent catalog: tool {ToolId} archived by {UserId} in tenant {TenantId}.", toolId, userId, tenantId);
     }
 }

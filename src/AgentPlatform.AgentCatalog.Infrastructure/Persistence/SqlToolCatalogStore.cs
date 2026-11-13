@@ -26,7 +26,7 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                COALESCE(tv.CapturedToolName, t.Name), COALESCE(tv.CapturedToolDescription, t.Description), tv.VersionNumber, tv.Status,
                tv.ConnectorType, tv.OperationConfigJson, tv.InputSchemaJson, tv.SideEffect,
                tv.CredentialTargetType, tv.CredentialScopeName, tv.AuthoredBy, tv.PublishedBy, tv.CreatedAt, tv.PublishedAt,
-               tv.[RowVersion]
+               tv.[RowVersion], CASE WHEN t.ArchivedAt IS NULL THEN 0 ELSE 1 END
         FROM agents.ToolVersions tv
         INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId";
 
@@ -91,6 +91,20 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
         }
 
         return toolId;
+    }
+
+    /// <inheritdoc />
+    public async Task ArchiveAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = SqlCatalogSupport.Command(
+            connection, null,
+            "UPDATE agents.Tools SET ArchivedAt = ISNULL(ArchivedAt, SYSUTCDATETIME()) WHERE ToolId = @ToolId AND TenantId = @T;",
+            ("@ToolId", toolId), ("@T", tenantId));
+        if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 0)
+        {
+            throw new AgentCatalogNotFoundException();
+        }
     }
 
     /// <inheritdoc />
@@ -273,7 +287,8 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                 reader.IsDBNull(11) ? null : reader.GetString(11), reader.IsDBNull(12) ? null : reader.GetString(12),
                 reader.GetGuid(13), reader.IsDBNull(14) ? null : reader.GetGuid(14),
                 reader.GetDateTime(15), reader.IsDBNull(16) ? null : reader.GetDateTime(16),
-                RowVersionToken.Format((byte[])reader.GetValue(17))));
+                RowVersionToken.Format((byte[])reader.GetValue(17)),
+                reader.GetInt32(18) == 1));
         }
 
         return list;

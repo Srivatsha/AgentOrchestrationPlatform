@@ -64,6 +64,7 @@ public sealed class CatalogValidation
 
     /// <summary>Validates an agent draft's own content (tool existence and status are checked by the store and at publish).</summary>
     /// <param name="draft">The draft content.</param>
+    /// <param name="tenantMaximum">The tenant's tool-call maximum to hold the draft's caps to, or null to check only the absolute ranges.</param>
     /// <exception cref="AgentCatalogValidationException">When any limit, the alias or the tool list breaks a rule.</exception>
     /// <remarks>
     /// Steps:
@@ -71,8 +72,9 @@ public sealed class CatalogValidation
     /// 2. The alias is null or one of the configured logical aliases (case-insensitive).
     /// 3. Iterations and context tokens are between 1 and the configured limits.
     /// 4. The tool list has no empty or repeated id and is within the configured count.
+    /// 5. Tool-call caps (when given): per response 1 to 64, per node 1 to 1000, per response not above per node, and neither above the tenant maximum.
     /// </remarks>
-    public void ValidateAgentDraft(AgentDraft draft)
+    public void ValidateAgentDraft(AgentDraft draft, AgentToolCallLimits? tenantMaximum = null)
     {
         var errors = new List<string>();
         if (string.IsNullOrWhiteSpace(draft.SystemInstructions))
@@ -110,7 +112,45 @@ public sealed class CatalogValidation
             errors.Add("ToolVersionIds must not contain an empty or repeated id.");
         }
 
+        ValidateCaps(draft.MaxToolCallsPerResponse, draft.MaxToolCallsPerNode, tenantMaximum, errors);
         Throw(errors);
+    }
+
+    /// <summary>Adds an error for each tool-call cap that is out of range, misordered, or above the tenant maximum.</summary>
+    /// <param name="perResponse">The per-response cap, or null when not supplied (nothing to check).</param>
+    /// <param name="perNode">The per-node cap, or null when not supplied.</param>
+    /// <param name="tenantMaximum">The tenant maximum, or null for none.</param>
+    /// <param name="errors">Collects the problems.</param>
+    private static void ValidateCaps(int? perResponse, int? perNode, AgentToolCallLimits? tenantMaximum, List<string> errors)
+    {
+        if (perResponse is { } response)
+        {
+            if (response < 1 || response > AgentToolCallLimits.AbsolutePerResponse)
+            {
+                errors.Add($"MaxToolCallsPerResponse must be between 1 and {AgentToolCallLimits.AbsolutePerResponse}.");
+            }
+            else if (tenantMaximum is not null && response > tenantMaximum.MaxToolCallsPerResponse)
+            {
+                errors.Add($"MaxToolCallsPerResponse must be at most the tenant maximum of {tenantMaximum.MaxToolCallsPerResponse}.");
+            }
+        }
+
+        if (perNode is { } node)
+        {
+            if (node < 1 || node > AgentToolCallLimits.AbsolutePerNode)
+            {
+                errors.Add($"MaxToolCallsPerNode must be between 1 and {AgentToolCallLimits.AbsolutePerNode}.");
+            }
+            else if (tenantMaximum is not null && node > tenantMaximum.MaxToolCallsPerNode)
+            {
+                errors.Add($"MaxToolCallsPerNode must be at most the tenant maximum of {tenantMaximum.MaxToolCallsPerNode}.");
+            }
+        }
+
+        if (perResponse is { } r && perNode is { } n && r >= 1 && n >= 1 && r > n)
+        {
+            errors.Add("MaxToolCallsPerResponse must not be more than MaxToolCallsPerNode.");
+        }
     }
 
     /// <summary>Validates a tool draft's own content (the connector type's existence is enforced by the store and a foreign key).</summary>
