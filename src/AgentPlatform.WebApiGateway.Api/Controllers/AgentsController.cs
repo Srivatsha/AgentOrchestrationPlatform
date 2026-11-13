@@ -1,4 +1,6 @@
 // File: AgentsController.cs
+// Updated 2026-11-13 (integration of build-agent-tool-calling with build-admin-users): the tenant-administrator
+// check uses the single IProjectAccessPolicy that build-admin-users introduced in place of IProjectAccessResolver.
 // HTTP entry point for reusable Agent definitions (spec section 21). It holds no business logic: it
 // resolves the tenant from the validated caller, calls IAgentCatalogReader / IAgentCatalogWriter, and
 // CatalogControllerBase maps their exceptions. Authorization is a named policy on every action, each
@@ -38,7 +40,7 @@ public sealed class AgentsController : CatalogControllerBase
     private readonly IProjectValidator _projects;
     private readonly ITenantContextAccessor _tenant;
     private readonly ITenantAgentSettingsService _settings;
-    private readonly IProjectAccessResolver _access;
+    private readonly AgentPlatform.ProjectsService.Application.Interfaces.IProjectAccessPolicy _access;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="reader">Catalog reads.</param>
@@ -53,7 +55,7 @@ public sealed class AgentsController : CatalogControllerBase
         IProjectValidator projects,
         ITenantContextAccessor tenant,
         ITenantAgentSettingsService settings,
-        IProjectAccessResolver access)
+        AgentPlatform.ProjectsService.Application.Interfaces.IProjectAccessPolicy access)
     {
         _reader = reader;
         _writer = writer;
