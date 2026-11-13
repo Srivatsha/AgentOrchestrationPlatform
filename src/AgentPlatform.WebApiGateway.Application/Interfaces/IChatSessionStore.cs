@@ -114,7 +114,7 @@ public interface IChatSessionStore
     /// <param name="projectId">If supplied, restricts the list to sessions scoped to this project only.</param>
     /// <param name="ct">Propagates cancellation.</param>
     /// <param name="workflowId">If supplied, restricts the list to sessions scoped to this workflow only - the Studio chat panel scopes its session switcher to the open workflow.</param>
-    Task<IReadOnlyList<ChatSessionSummary>> ListSessionsAsync(Guid tenantId, Guid callerUserId, Guid? projectId, CancellationToken ct, Guid? workflowId = null);
+    Task<IReadOnlyList<ChatSessionSummary>> ListSessionsAsync(Guid tenantId, Guid callerUserId, Guid? projectId, CancellationToken ct, Guid? workflowId = null, IReadOnlyCollection<Guid>? accessibleProjectIds = null);
 
     /// <summary>
     /// Whether <paramref name="callerUserId"/> may write into the session: true only for its owner

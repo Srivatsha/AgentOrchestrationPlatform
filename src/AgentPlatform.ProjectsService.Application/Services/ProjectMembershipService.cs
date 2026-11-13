@@ -37,6 +37,7 @@ public sealed class ProjectMembershipService : IProjectMembershipService
 
     private readonly IProjectMemberStore _store;
     private readonly IPermissionChecker _permissionChecker;
+    private readonly IProjectAccessPolicy _access;
     private readonly ITenantContextAccessor _tenantContext;
     private readonly ICallerContextAccessor _callerContext;
     private readonly TimeProvider _timeProvider;
@@ -45,6 +46,7 @@ public sealed class ProjectMembershipService : IProjectMembershipService
     /// <summary>Creates the service.</summary>
     /// <param name="store">Persistence port for <c>projects.ProjectMembers</c>.</param>
     /// <param name="permissionChecker">The platform's authorization seam (see IPermissionChecker.cs's header).</param>
+    /// <param name="access">The single project-access policy (build-admin-users): membership writes need an owner or Admin of the project, reads need access.</param>
     /// <param name="tenantContext">Ambient tenant accessor - the permission check's target tenant.</param>
     /// <param name="callerContext">Ambient caller accessor - the permission check's subject.</param>
     /// <param name="timeProvider">Source of the current time, injectable for deterministic tests.</param>
@@ -52,6 +54,7 @@ public sealed class ProjectMembershipService : IProjectMembershipService
     public ProjectMembershipService(
         IProjectMemberStore store,
         IPermissionChecker permissionChecker,
+        IProjectAccessPolicy access,
         ITenantContextAccessor tenantContext,
         ICallerContextAccessor callerContext,
         TimeProvider timeProvider,
@@ -59,6 +62,7 @@ public sealed class ProjectMembershipService : IProjectMembershipService
     {
         _store = store;
         _permissionChecker = permissionChecker;
+        _access = access;
         _tenantContext = tenantContext;
         _callerContext = callerContext;
         _timeProvider = timeProvider;
@@ -83,6 +87,8 @@ public sealed class ProjectMembershipService : IProjectMembershipService
         {
             throw new ProjectNotFoundException(projectId);
         }
+
+        await EnsureCallerCanAdministerAsync(projectId).ConfigureAwait(false);
 
         var member = new ProjectMember(projectId, userId, personaRoleId, _timeProvider.GetUtcNow());
         await _store.UpsertAsync(member).ConfigureAwait(false);
@@ -109,6 +115,8 @@ public sealed class ProjectMembershipService : IProjectMembershipService
             throw new ProjectNotFoundException(projectId);
         }
 
+        await EnsureCallerCanAdministerAsync(projectId).ConfigureAwait(false);
+
         var removed = await _store.RemoveAsync(projectId, userId).ConfigureAwait(false);
         _logger.LogInformation("Membership removal for user {UserId} on project {ProjectId}: {Outcome}.", userId, projectId, removed ? "removed" : "was already not a member");
     }
@@ -130,7 +138,37 @@ public sealed class ProjectMembershipService : IProjectMembershipService
             throw new ProjectNotFoundException(projectId);
         }
 
+        // build-admin-users: reading the member list needs access to the project (member or Admin); anyone else sees the same 404.
+        if (!await _access.CanAccessProjectAsync(_tenantContext.Current.Value, _callerContext.CurrentUserId, projectId, CancellationToken.None).ConfigureAwait(false))
+        {
+            throw new ProjectNotFoundException(projectId);
+        }
+
         return await _store.ListAsync(projectId).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Per-project gate for membership writes (defense in depth; today any projects.manage holder could add
+    /// themselves to any project, which would defeat membership). Steps: (1) no access to the project ->
+    /// ProjectNotFoundException (same as missing); (2) a member who is neither tenant Admin nor owner of the
+    /// project -> ProjectAuthorizationException.
+    /// </summary>
+    /// <param name="projectId">The project whose membership is being changed.</param>
+    private async Task EnsureCallerCanAdministerAsync(Guid projectId)
+    {
+        var tenantId = _tenantContext.Current.Value;
+        var callerId = _callerContext.CurrentUserId;
+
+        if (!await _access.CanAccessProjectAsync(tenantId, callerId, projectId, CancellationToken.None).ConfigureAwait(false))
+        {
+            throw new ProjectNotFoundException(projectId);
+        }
+
+        if (!await _access.CanAdministerProjectAsync(tenantId, callerId, projectId, CancellationToken.None).ConfigureAwait(false))
+        {
+            _logger.LogWarning("User {UserId} is a member of project {ProjectId} but not its owner or a tenant Admin; membership write denied.", callerId, projectId);
+            throw new ProjectAuthorizationException(tenantId, callerId);
+        }
     }
 
     /// <summary>

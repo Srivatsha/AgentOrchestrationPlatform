@@ -32,7 +32,7 @@ public sealed class LlmSettingsController : LlmControllerBase
     private readonly IRoutingAdminService _routing;
     private readonly ITenantLlmSettingsService _settings;
     private readonly IProviderKeyAdminService _keys;
-    private readonly IProjectAccessResolver _access;
+    private readonly AgentPlatform.ProjectsService.Application.Interfaces.IProjectAccessPolicy _access;
 
     /// <summary>Creates the controller.</summary>
     public LlmSettingsController(
@@ -40,7 +40,7 @@ public sealed class LlmSettingsController : LlmControllerBase
         IRoutingAdminService routing,
         ITenantLlmSettingsService settings,
         IProviderKeyAdminService keys,
-        IProjectAccessResolver access)
+        AgentPlatform.ProjectsService.Application.Interfaces.IProjectAccessPolicy access)
         : base(tenantContext)
     {
         _routing = routing;

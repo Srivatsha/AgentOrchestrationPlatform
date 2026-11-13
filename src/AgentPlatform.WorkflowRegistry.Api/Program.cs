@@ -9,6 +9,7 @@
 
 using AgentPlatform.IdentityAccess.Infrastructure.DependencyInjection;
 using AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection;
+using AgentPlatform.ProjectsService.Infrastructure.DependencyInjection;
 using AgentPlatform.WorkflowRegistry.Api.Auth;
 using AgentPlatform.WorkflowRegistry.Api.Endpoints;
 using AgentPlatform.WorkflowRegistry.Infrastructure.DependencyInjection;
@@ -66,6 +67,10 @@ builder.Services.AddWorkflowRegistry(builder.Configuration);
 // the shared-secret webhook asks IPermissionChecker, whose cache is request-scoped.
 builder.Services.AddIdentityAccess(tenancyConnectionString);
 builder.Services.AddRegistryPermissionPolicies();
+
+// build-admin-users: project membership. The single shared policy plus the adapter that gives it the database personas.
+builder.Services.AddProjectAccessPolicy(tenancyConnectionString);
+builder.Services.AddScoped<AgentPlatform.ProjectsService.Application.Interfaces.IPermissionChecker, ProjectsPermissionCheckerAdapter>();
 
 // --- CORS (Architect decision (4), recorded at build-agent-studio-ui's revision cycle 1):
 // Studio is a browser SPA calling this Api's own save-draft endpoint directly (HttpWorkflowPublishClient

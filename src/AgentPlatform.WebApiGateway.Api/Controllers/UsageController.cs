@@ -31,14 +31,14 @@ public sealed class UsageController : LlmControllerBase
 
     private readonly IUsageQueryService _usage;
     private readonly IProjectReader _projects;
-    private readonly IProjectAccessResolver _access;
+    private readonly IProjectAccessPolicy _access;
 
     /// <summary>Creates the controller.</summary>
     public UsageController(
         ITenantContextAccessor tenantContext,
         IUsageQueryService usage,
         IProjectReader projects,
-        IProjectAccessResolver access)
+        IProjectAccessPolicy access)
         : base(tenantContext)
     {
         _usage = usage;
@@ -97,6 +97,13 @@ public sealed class UsageController : LlmControllerBase
             allowed = await _access.ListOwnedProjectIdsAsync(TenantId, UserId, ct).ConfigureAwait(false);
             if (projectId is { } p && !allowed.Contains(p))
             {
+                // build-admin-users: a project the caller is not even a member of is the same 404 as a missing one;
+                // a member who is not an owner keeps the existing 403.
+                if (!await _access.CanAccessProjectAsync(TenantId, UserId, p, ct).ConfigureAwait(false))
+                {
+                    return NotFoundProblem();
+                }
+
                 return Problem(statusCode: StatusCodes.Status403Forbidden, title: "Usage of this project is visible to a tenant administrator or an owner of the project.");
             }
         }

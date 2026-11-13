@@ -7,6 +7,8 @@
 // ITenantContextAccessor.Current being populated. Every route also carries a permission policy
 // (RequirePermission): reads need workflows.view, create/update/save-draft/delete need workflows.author.
 
+using AgentPlatform.MultiTenancy.Application.Interfaces;
+using AgentPlatform.ProjectsService.Application.Interfaces;
 using AgentPlatform.WorkflowRegistry.Api.Auth;
 using AgentPlatform.WorkflowRegistry.Api.Contracts;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
@@ -31,12 +33,12 @@ public static class WorkflowDefinitionEndpoints
     {
         app.MapPost("/api/v1/workflows", CreateAsync).RequirePermission(RegistryPermissions.Author);
         app.MapGet("/api/v1/workflows", ListAsync).RequirePermission(RegistryPermissions.View);
-        app.MapGet("/api/v1/workflows/{workflowId:guid}", GetAsync).RequirePermission(RegistryPermissions.View);
-        app.MapPut("/api/v1/workflows/{workflowId:guid}", UpdateAsync).RequirePermission(RegistryPermissions.Author);
-        app.MapDelete("/api/v1/workflows/{workflowId:guid}", DeleteAsync).RequirePermission(RegistryPermissions.Author);
-        app.MapPost("/api/v1/workflows/{workflowId:guid}/versions/draft", SaveDraftAsync).RequirePermission(RegistryPermissions.Author);
-        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/draft", GetLatestDraftGraphAsync).RequirePermission(RegistryPermissions.View);
-        app.MapGet("/api/v1/workflows/{workflowId:guid}/promoted", GetPromotedGraphAsync).RequirePermission(RegistryPermissions.View);
+        app.MapGet("/api/v1/workflows/{workflowId:guid}", GetAsync).RequirePermission(RegistryPermissions.View).RequireProjectAccess();
+        app.MapPut("/api/v1/workflows/{workflowId:guid}", UpdateAsync).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
+        app.MapDelete("/api/v1/workflows/{workflowId:guid}", DeleteAsync).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
+        app.MapPost("/api/v1/workflows/{workflowId:guid}/versions/draft", SaveDraftAsync).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
+        app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/draft", GetLatestDraftGraphAsync).RequirePermission(RegistryPermissions.View).RequireProjectAccess();
+        app.MapGet("/api/v1/workflows/{workflowId:guid}/promoted", GetPromotedGraphAsync).RequirePermission(RegistryPermissions.View).RequireProjectAccess();
         app.MapWorkflowVersionEndpoints();
         app.MapReleaseOverviewEndpoints();
 
@@ -55,11 +57,20 @@ public static class WorkflowDefinitionEndpoints
     /// <param name="http">The request context, for the validated caller identity.</param>
     /// <param name="store">The injected <see cref="IWorkflowDefinitionStore"/>.</param>
     /// <returns>201 with the new workflow's id; 401 with no valid caller; 409 if the name is already taken in this tenant.</returns>
-    private static async Task<IResult> CreateAsync(CreateWorkflowHttpRequest request, HttpContext http, IWorkflowDefinitionStore store)
+    private static async Task<IResult> CreateAsync(
+        CreateWorkflowHttpRequest request, HttpContext http, IWorkflowDefinitionStore store, IProjectAccessPolicy policy, ITenantContextAccessor tenant)
     {
         if (!CallerIdentity.TryGetUserId(http.User, out var creator))
         {
             return Results.Unauthorized();
+        }
+
+        // Project membership: authoring into a project needs access to it. The policy re-checks the project belongs to the
+        // caller's tenant, so a missing, foreign-tenant or not-a-member project id all return the same 404.
+        if (request.ProjectId is { } targetProject
+            && !await policy.CanAccessProjectAsync(tenant.Current.Value, creator.Value, targetProject, http.RequestAborted).ConfigureAwait(false))
+        {
+            return Results.NotFound();
         }
 
         try
@@ -155,9 +166,17 @@ public static class WorkflowDefinitionEndpoints
     /// </summary>
     /// <param name="projectId">Optional project filter, from the query string.</param>
     /// <param name="store">The injected <see cref="IWorkflowDefinitionStore"/>.</param>
-    private static async Task<IResult> ListAsync(Guid? projectId, IWorkflowDefinitionStore store)
+    private static async Task<IResult> ListAsync(
+        Guid? projectId, HttpContext http, IWorkflowDefinitionStore store, IProjectAccessPolicy policy, ITenantContextAccessor tenant)
     {
-        var summaries = await store.ListAsync(projectId).ConfigureAwait(false);
+        if (!CallerIdentity.TryGetUserId(http.User, out var caller))
+        {
+            return Results.Unauthorized();
+        }
+
+        // Project membership: filtered in the query; a project filter the caller cannot reach yields an empty list, like an unknown project.
+        var scope = await policy.GetAccessScopeAsync(tenant.Current.Value, caller.Value, http.RequestAborted).ConfigureAwait(false);
+        var summaries = await store.ListAsync(projectId, scope.Unrestricted ? null : scope.ProjectIds).ConfigureAwait(false);
         var response = summaries.Select(s => new WorkflowSummaryHttpDto(s.WorkflowId, s.Name, s.Description, s.ProjectId, s.CreatedAtUtc)).ToList();
         return Results.Ok(response);
     }

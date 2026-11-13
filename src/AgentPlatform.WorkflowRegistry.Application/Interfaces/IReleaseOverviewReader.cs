@@ -21,5 +21,5 @@ public interface IReleaseOverviewReader
     /// <param name="pageSize">Requested page size; clamped to 1..<see cref="MaxPageSize"/>, defaulting to <see cref="DefaultPageSize"/> when null.</param>
     /// <param name="cursor">The <see cref="ReleaseOverviewPage.NextCursor"/> from the previous page, or null for the first page.</param>
     /// <exception cref="ArgumentException">The cursor is not one this reader issued.</exception>
-    Task<ReleaseOverviewPage> GetPageAsync(Guid? projectId, int? pageSize, string? cursor);
+    Task<ReleaseOverviewPage> GetPageAsync(Guid? projectId, int? pageSize, string? cursor, IReadOnlyCollection<Guid>? accessibleProjectIds = null);
 }

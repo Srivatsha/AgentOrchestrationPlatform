@@ -73,6 +73,27 @@ public sealed class EfProjectReader : IProjectReader
         return records.Select(ToSummary).ToList();
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Filter the ambient tenant's projects by the requested status (Active or Archived).
+    /// 2. Unless the scope is unrestricted, restrict to the scope's project ids in the query itself.
+    /// </remarks>
+    public async Task<IReadOnlyList<ProjectSummary>> ListAsync(ProjectAccessScope scope, bool archived)
+    {
+        var statusId = (archived ? ProjectStatus.Archived : ProjectStatus.Active).ToStatusId();
+        var query = _db.Projects.Where(p => p.StatusId == statusId);
+
+        if (!scope.Unrestricted)
+        {
+            var ids = scope.ProjectIds.ToList();
+            query = query.Where(p => ids.Contains(p.ProjectId));
+        }
+
+        var records = await query.OrderBy(p => p.Name).ToListAsync().ConfigureAwait(false);
+        return records.Select(ToSummary).ToList();
+    }
+
     /// <summary>Maps one EF-mapped <see cref="ProjectRecord"/> to its read-side <see cref="ProjectSummary"/>.</summary>
     /// <param name="record">The record read back from the database.</param>
     private static ProjectSummary ToSummary(ProjectRecord record) => new(

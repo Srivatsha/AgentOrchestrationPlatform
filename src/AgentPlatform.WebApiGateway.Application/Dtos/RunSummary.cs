@@ -66,9 +66,11 @@ public sealed record RunDetails(
 /// <param name="WorkflowId">Only runs of this workflow.</param>
 /// <param name="FromUtc">Only runs started at or after this instant (a run not yet started counts as started now).</param>
 /// <param name="ToUtc">Only runs started before this instant.</param>
+/// <param name="AccessibleProjectIds">Project membership (build-admin-users): null means unrestricted (a tenant Admin); otherwise only runs of workflows in these projects, or of workflows with no project, are returned. Set by the controller from the validated caller, never from a request parameter.</param>
 public sealed record RunListFilter(
     Guid? ProjectId = null,
     Domain.Enums.RunStatus? Status = null,
     Guid? WorkflowId = null,
     DateTime? FromUtc = null,
-    DateTime? ToUtc = null);
+    DateTime? ToUtc = null,
+    IReadOnlyCollection<Guid>? AccessibleProjectIds = null);

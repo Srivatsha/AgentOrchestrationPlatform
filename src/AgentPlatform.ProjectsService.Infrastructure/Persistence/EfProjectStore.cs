@@ -33,6 +33,9 @@ public sealed class EfProjectStore : IProjectStore
     /// build-web-api-gateway's EfIdempotencyStore.cs precedent for the identical translation.</summary>
     private static readonly int[] UniqueConstraintViolationErrorNumbers = { 2627, 2601 };
 
+    /// <summary>The persona name given to a project's creator as their member row (the per-project owner persona).</summary>
+    private const string ProjectOwnerPersonaName = "Project Owner";
+
     private readonly ProjectsDbContext _db;
 
     /// <summary>Creates the store.</summary>
@@ -66,14 +69,55 @@ public sealed class EfProjectStore : IProjectStore
 
         _db.Projects.Add(record);
 
+        // build-admin-users: the project row and the creator's Project Owner membership commit together.
+        await using var transaction = await _db.Database.BeginTransactionAsync().ConfigureAwait(false);
         try
         {
             await _db.SaveChangesAsync().ConfigureAwait(false);
+
+            var memberRows = await _db.Database.ExecuteSqlInterpolatedAsync($@"
+                INSERT INTO projects.ProjectMembers (ProjectId, TenantId, UserId, RoleId, AddedAt)
+                SELECT {project.ProjectId.Value}, {project.TenantId}, {project.CreatedBy}, r.RoleId, {project.CreatedAt.UtcDateTime}
+                FROM tenancy.Roles r
+                WHERE r.Name = {ProjectOwnerPersonaName};").ConfigureAwait(false);
+
+            if (memberRows != 1)
+            {
+                throw new InvalidOperationException("The Project Owner persona is not seeded, so the creator cannot be made an owner of the new project.");
+            }
+
+            await transaction.CommitAsync().ConfigureAwait(false);
         }
         catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: var number } && UniqueConstraintViolationErrorNumbers.Contains(number))
         {
             throw new ProjectNameAlreadyExistsException(project.TenantId, project.Name, ex);
         }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Run ONE atomic UPDATE ... WHERE ProjectId = @id AND StatusId = Archived (tenant-filtered DbSet).
+    /// 2. rowsAffected = 1 means this call performed the transition - return Restored.
+    /// 3. Otherwise one diagnostic-only read distinguishes "already Active" from "not visible to this tenant".
+    /// </remarks>
+    public async Task<ProjectRestoreOutcome> TryRestoreAsync(Guid projectId)
+    {
+        var activeStatusId = ProjectStatus.Active.ToStatusId();
+        var archivedStatusId = ProjectStatus.Archived.ToStatusId();
+
+        var rowsAffected = await _db.Projects
+            .Where(p => p.ProjectId == projectId && p.StatusId == archivedStatusId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(p => p.StatusId, activeStatusId))
+            .ConfigureAwait(false);
+
+        if (rowsAffected == 1)
+        {
+            return ProjectRestoreOutcome.Restored;
+        }
+
+        var visibleToTenant = await _db.Projects.AnyAsync(p => p.ProjectId == projectId).ConfigureAwait(false);
+        return visibleToTenant ? ProjectRestoreOutcome.AlreadyActive : ProjectRestoreOutcome.NotFound;
     }
 
     /// <inheritdoc />

@@ -122,6 +122,7 @@ public sealed class WorkflowStudioChatController : ControllerBase
     private readonly IPromptComplexityClassifier _complexityClassifier;
     /// <summary>Added 2026-11-01: persists this turn when the caller supplies a SessionId - see this file's own header and <see cref="WorkflowStudioChatHttpRequest.SessionId"/>'s own doc comment.</summary>
     private readonly IChatSessionStore _chatSessionStore;
+    private readonly CallerProjectAccess _projectAccess;
     /// <summary>Validates a derived project id against the caller's tenant (null in tests that do not exercise attribution).</summary>
     private readonly IProjectReader? _projectReader;
     /// <summary>Derives the project of a workflow from the tenant's definition (null in tests that do not exercise attribution).</summary>
@@ -133,6 +134,7 @@ public sealed class WorkflowStudioChatController : ControllerBase
         ITenantContextAccessor tenantContext,
         IPromptComplexityClassifier complexityClassifier,
         IChatSessionStore chatSessionStore,
+        CallerProjectAccess projectAccess,
         IProjectReader? projectReader = null,
         IWorkflowProjectReader? workflowProjects = null)
     {
@@ -142,6 +144,7 @@ public sealed class WorkflowStudioChatController : ControllerBase
         _tenantContext = tenantContext;
         _complexityClassifier = complexityClassifier;
         _chatSessionStore = chatSessionStore;
+        _projectAccess = projectAccess;
     }
 
     /// <summary>
@@ -203,13 +206,24 @@ public sealed class WorkflowStudioChatController : ControllerBase
             return Problem(statusCode: StatusCodes.Status404NotFound, title: $"Chat session '{requestedSessionId}' was not found.");
         }
 
+        // Project membership: a session of a project the caller is not a member of is the same 404 as a missing session.
+        if (request.SessionId is { } projectedSessionId)
+        {
+            var existing = await _chatSessionStore.GetSessionAsync(projectedSessionId, _tenantContext.Current.Value, ResolveUserId(), ct).ConfigureAwait(false);
+            if (existing is not null && !await _projectAccess.CanAccessAsync(existing.ProjectId, ct).ConfigureAwait(false))
+            {
+                return Problem(statusCode: StatusCodes.Status404NotFound, title: $"Chat session '{projectedSessionId}' was not found.");
+            }
+        }
+
         Guid? attributedProjectId = null;
         if (request.WorkflowId is { } requestedWorkflowId)
         {
             var lookup = _workflowProjects is null
                 ? new WorkflowProjectLookup(true, null)
                 : await _workflowProjects.FindAsync(_tenantContext.Current.Value, requestedWorkflowId, ct).ConfigureAwait(false);
-            if (!lookup.Exists)
+            // Project membership: a workflow in a project the caller is not a member of is the same 404 as a missing workflow.
+            if (!lookup.Exists || !await _projectAccess.CanAccessAsync(lookup.ProjectId, ct).ConfigureAwait(false))
             {
                 return Problem(statusCode: StatusCodes.Status404NotFound, title: $"Workflow '{requestedWorkflowId}' was not found.");
             }

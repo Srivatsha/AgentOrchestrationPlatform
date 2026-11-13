@@ -31,16 +31,22 @@ public sealed class ApprovalsController : ControllerBase
     private readonly IApprovalTaskService _approvalTaskService;
     private readonly IValidator<ResolveApprovalHttpRequest> _resolveValidator;
     private readonly IApprovalInbox _inbox;
+    private readonly CallerProjectAccess _projectAccess;
+    private readonly IProjectScopeReader _projectScopes;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="approvalTaskService">Resolves tasks through the Approvals service, as the caller.</param>
     /// <param name="resolveValidator">Rejects a malformed resolve request before it reaches the service.</param>
     /// <param name="inbox">Lists and reads the tasks the caller may see.</param>
-    public ApprovalsController(IApprovalTaskService approvalTaskService, IValidator<ResolveApprovalHttpRequest> resolveValidator, IApprovalInbox inbox)
+    /// <param name="projectAccess">Per-request project membership: tasks of workflows in projects the caller is not a member of are hidden.</param>
+    /// <param name="projectScopes">Resolves a task's project before it is resolved.</param>
+    public ApprovalsController(IApprovalTaskService approvalTaskService, IValidator<ResolveApprovalHttpRequest> resolveValidator, IApprovalInbox inbox, CallerProjectAccess projectAccess, IProjectScopeReader projectScopes)
     {
         _approvalTaskService = approvalTaskService;
         _resolveValidator = resolveValidator;
         _inbox = inbox;
+        _projectAccess = projectAccess;
+        _projectScopes = projectScopes;
     }
 
     /// <summary>Lists approval tasks the caller may see.</summary>
@@ -70,7 +76,8 @@ public sealed class ApprovalsController : ControllerBase
 
         try
         {
-            var tasks = await _inbox.ListAsync(ResolveTenantId(), listState, Math.Clamp(limit, 1, 200), cancellationToken).ConfigureAwait(false);
+            var tasks = await _inbox.ListAsync(ResolveTenantId(), listState, Math.Clamp(limit, 1, 200), cancellationToken,
+                await _projectAccess.GetListFilterAsync(cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
             return Ok(tasks.Select(ToResponse).ToList());
         }
         catch (ApprovalsServiceUnavailableException ex)
@@ -94,7 +101,8 @@ public sealed class ApprovalsController : ControllerBase
 
         try
         {
-            var detail = await _inbox.GetAsync(ResolveTenantId(), parsedTaskId.Value, cancellationToken).ConfigureAwait(false);
+            var detail = await _inbox.GetAsync(ResolveTenantId(), parsedTaskId.Value, cancellationToken,
+                await _projectAccess.GetListFilterAsync(cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
             return Ok(new ApprovalTaskDetailHttpResponse(ToResponse(detail.Task), detail.RunInputJson, detail.PrecedingOutputJson, detail.Truncated));
         }
         catch (ApprovalTaskNotFoundException ex)
@@ -130,6 +138,14 @@ public sealed class ApprovalsController : ControllerBase
         if (!ApprovalTaskId.TryParse(taskId, out var parsedTaskId))
         {
             return Problem(statusCode: StatusCodes.Status404NotFound, title: $"Approval task '{taskId}' was not found.");
+        }
+
+        // Project membership: a task of a workflow in a project the caller is not a member of (and not Admin for)
+        // gets exactly the response a missing task gets, before the Approvals service is called.
+        var taskProject = await _projectScopes.OfApprovalTaskAsync(ResolveTenantId().Value, parsedTaskId.Value, HttpContext.RequestAborted).ConfigureAwait(false);
+        if (taskProject.Exists && !await _projectAccess.CanAccessAsync(taskProject.ProjectId, HttpContext.RequestAborted).ConfigureAwait(false))
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: new ApprovalTaskNotFoundException(parsedTaskId.Value.ToString()).Message);
         }
 
         var resolverUserId = ResolveUserId();

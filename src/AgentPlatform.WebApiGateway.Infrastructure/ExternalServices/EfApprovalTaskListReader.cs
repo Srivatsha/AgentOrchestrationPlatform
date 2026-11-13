@@ -36,7 +36,7 @@ public sealed class EfApprovalTaskListReader : IApprovalTaskListReader
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<ApprovalTaskView>> GetAsync(TenantId tenantId, IReadOnlyList<Guid> taskIds, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<ApprovalTaskView>> GetAsync(TenantId tenantId, IReadOnlyList<Guid> taskIds, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null)
     {
         if (taskIds.Count == 0)
         {
@@ -45,6 +45,16 @@ public sealed class EfApprovalTaskListReader : IApprovalTaskListReader
 
         var ids = taskIds.Take(MaxIds).ToList();
         var placeholders = string.Join(",", ids.Select((_, i) => "@p" + i));
+
+        // Project membership (build-admin-users): null means unrestricted (tenant Admin); otherwise only tasks of
+        // workflows in the caller's projects, or of workflows with no project, are returned.
+        var projectFilter = string.Empty;
+        if (accessibleProjectIds is not null)
+        {
+            projectFilter = accessibleProjectIds.Count == 0
+                ? " AND wd.ProjectId IS NULL"
+                : " AND (wd.ProjectId IS NULL OR wd.ProjectId IN (" + string.Join(",", accessibleProjectIds.Select((_, i) => "@a" + i)) + "))";
+        }
 
         var sql = $@"
             SELECT t.ApprovalTaskId, t.RunId, t.NodeId, t.AssigneeRule, t.Status, t.CreatedAt, t.SlaDeadline,
@@ -57,12 +67,21 @@ public sealed class EfApprovalTaskListReader : IApprovalTaskListReader
             LEFT JOIN registry.WorkflowDefinitions wd ON wd.WorkflowId = wv.WorkflowId
             LEFT JOIN tenancy.Users ru ON ru.UserId = t.ResolvedBy
             LEFT JOIN tenancy.Users au ON au.UserId = TRY_CAST(CASE WHEN t.AssigneeRule LIKE 'user:%' THEN SUBSTRING(t.AssigneeRule, 6, 64) END AS UNIQUEIDENTIFIER)
-            WHERE r.TenantId = @TenantId AND t.ApprovalTaskId IN ({placeholders});";
+            WHERE r.TenantId = @TenantId AND t.ApprovalTaskId IN ({placeholders}){projectFilter};";
 
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new SqlCommand(sql, connection);
         command.Parameters.AddWithValue("@TenantId", tenantId.Value);
+        if (accessibleProjectIds is not null)
+        {
+            var accessible = accessibleProjectIds.ToList();
+            for (var i = 0; i < accessible.Count; i++)
+            {
+                command.Parameters.AddWithValue("@a" + i, accessible[i]);
+            }
+        }
+
         for (var i = 0; i < ids.Count; i++)
         {
             command.Parameters.AddWithValue("@p" + i, ids[i]);

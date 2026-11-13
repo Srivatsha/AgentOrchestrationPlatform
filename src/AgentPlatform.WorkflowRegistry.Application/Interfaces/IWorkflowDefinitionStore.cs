@@ -37,7 +37,8 @@ public interface IWorkflowDefinitionStore : IWorkflowVersionReader
     /// <param name="projectId">When given, only workflows belonging to this project; when null,
     /// every workflow visible to the current tenant.</param>
     /// <returns>Matching workflows, newest first.</returns>
-    Task<IReadOnlyList<WorkflowSummary>> ListAsync(Guid? projectId);
+    /// <remarks>build-admin-users: <paramref name="accessibleProjectIds"/> narrows the list in the query - null means unrestricted (a tenant Admin), otherwise only workflows in those projects, or with no project, are returned.</remarks>
+    Task<IReadOnlyList<WorkflowSummary>> ListAsync(Guid? projectId, IReadOnlyCollection<Guid>? accessibleProjectIds = null);
 
     /// <summary>
     /// Saves a new draft version of a workflow graph.

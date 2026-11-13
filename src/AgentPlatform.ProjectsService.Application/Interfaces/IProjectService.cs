@@ -35,4 +35,14 @@ public interface IProjectService
     /// the same real <c>UQ_Projects_Tenant_Name</c> constraint <see cref="CreateAsync"/> relies on
     /// is the actual backstop here too.</exception>
     Task UpdateAsync(Guid projectId, string name, string? description);
+
+    /// <summary>
+    /// Added by build-admin-users (spec section 15 amendment): reverses <see cref="ArchiveAsync"/>, returning an
+    /// Archived project to Active. Idempotent: restoring an Active project is a no-op. Requires projects.manage
+    /// AND administration of that project (tenant Admin or an owner of it), enforced here in the application layer.
+    /// </summary>
+    /// <param name="projectId">The project to restore, resolved within the ambient tenant only.</param>
+    /// <exception cref="Domain.Exceptions.ProjectAuthorizationException">Caller lacks projects.manage, or is a member but not an owner/Admin.</exception>
+    /// <exception cref="Domain.Exceptions.ProjectNotFoundException">Missing, foreign-tenant and not-a-member are indistinguishable.</exception>
+    Task RestoreAsync(Guid projectId);
 }

@@ -35,6 +35,7 @@ public sealed class ProjectService : IProjectService
 
     private readonly IProjectStore _store;
     private readonly IPermissionChecker _permissionChecker;
+    private readonly IProjectAccessPolicy _access;
     private readonly ITenantContextAccessor _tenantContext;
     private readonly ICallerContextAccessor _callerContext;
     private readonly TimeProvider _timeProvider;
@@ -43,6 +44,7 @@ public sealed class ProjectService : IProjectService
     /// <summary>Creates the service.</summary>
     /// <param name="store">Persistence port for <c>projects.Projects</c>.</param>
     /// <param name="permissionChecker">The platform's authorization seam (see IPermissionChecker.cs's header).</param>
+    /// <param name="access">The single project-access policy: who may administer which project (build-admin-users).</param>
     /// <param name="tenantContext">Ambient tenant accessor - supplies the new project's TenantId and the permission check's target tenant.</param>
     /// <param name="callerContext">Ambient caller accessor - supplies the new project's CreatedBy and the permission check's subject.</param>
     /// <param name="timeProvider">Source of the current time, injectable for deterministic tests.</param>
@@ -50,6 +52,7 @@ public sealed class ProjectService : IProjectService
     public ProjectService(
         IProjectStore store,
         IPermissionChecker permissionChecker,
+        IProjectAccessPolicy access,
         ITenantContextAccessor tenantContext,
         ICallerContextAccessor callerContext,
         TimeProvider timeProvider,
@@ -57,6 +60,7 @@ public sealed class ProjectService : IProjectService
     {
         _store = store;
         _permissionChecker = permissionChecker;
+        _access = access;
         _tenantContext = tenantContext;
         _callerContext = callerContext;
         _timeProvider = timeProvider;
@@ -71,8 +75,9 @@ public sealed class ProjectService : IProjectService
     /// 2. Read TenantId from the ambient tenant accessor and CreatedBy from the ambient caller
     ///    accessor - neither is a parameter of this fixed interface method.
     /// 3. Construct a new, Active Project aggregate (validates a non-blank name).
-    /// 4. Insert it. A UNIQUE constraint collision on (TenantId, Name) surfaces from the store as
-    ///    ProjectNameAlreadyExistsException - propagated, not caught here.
+    /// 4. Insert it. The store also makes the creator a member with the Project Owner persona in the same
+    ///    transaction (build-admin-users). A UNIQUE constraint collision on (TenantId, Name) surfaces from
+    ///    the store as ProjectNameAlreadyExistsException - propagated, not caught here.
     /// 5. Return the new project's id.
     /// </remarks>
     public async Task<Guid> CreateAsync(string name, string? description)
@@ -107,6 +112,7 @@ public sealed class ProjectService : IProjectService
     public async Task ArchiveAsync(Guid projectId)
     {
         await EnsureCallerCanManageAsync().ConfigureAwait(false);
+        await EnsureCallerCanAdministerProjectAsync(projectId).ConfigureAwait(false);
 
         var outcome = await _store.TryArchiveAsync(projectId).ConfigureAwait(false);
 
@@ -143,6 +149,7 @@ public sealed class ProjectService : IProjectService
     public async Task UpdateAsync(Guid projectId, string name, string? description)
     {
         await EnsureCallerCanManageAsync().ConfigureAwait(false);
+        await EnsureCallerCanAdministerProjectAsync(projectId).ConfigureAwait(false);
 
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -160,6 +167,59 @@ public sealed class ProjectService : IProjectService
                 throw new ProjectNotFoundException(projectId);
             default:
                 throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Unknown ProjectUpdateOutcome.");
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Added by build-admin-users. Steps:
+    /// 1. Require projects.manage, then administration of this project (Admin or owner), as for Archive.
+    /// 2. Delegate to IProjectStore.TryRestoreAsync - one atomic conditional UPDATE.
+    /// 3. AlreadyActive is an idempotent no-op; NotFound throws ProjectNotFoundException.
+    /// </remarks>
+    public async Task RestoreAsync(Guid projectId)
+    {
+        await EnsureCallerCanManageAsync().ConfigureAwait(false);
+        await EnsureCallerCanAdministerProjectAsync(projectId).ConfigureAwait(false);
+
+        var outcome = await _store.TryRestoreAsync(projectId).ConfigureAwait(false);
+
+        switch (outcome)
+        {
+            case ProjectRestoreOutcome.Restored:
+                _logger.LogInformation("Project {ProjectId} restored.", projectId);
+                break;
+            case ProjectRestoreOutcome.AlreadyActive:
+                _logger.LogDebug("Project {ProjectId} restore requested but it was already active; treated as a no-op.", projectId);
+                break;
+            case ProjectRestoreOutcome.NotFound:
+                throw new ProjectNotFoundException(projectId);
+            default:
+                throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Unknown ProjectRestoreOutcome.");
+        }
+    }
+
+    /// <summary>
+    /// Per-project gate for lifecycle writes (defense in depth, enforced here and not only in a controller).
+    /// Steps: (1) a caller with no access to the project (missing, foreign tenant, not a member) gets
+    /// ProjectNotFoundException so existence is never revealed; (2) a member who is neither a tenant Admin
+    /// nor an owner of the project gets ProjectAuthorizationException.
+    /// </summary>
+    /// <param name="projectId">The project being changed.</param>
+    private async Task EnsureCallerCanAdministerProjectAsync(Guid projectId)
+    {
+        var tenantId = _tenantContext.Current.Value;
+        var callerId = _callerContext.CurrentUserId;
+
+        if (!await _access.CanAccessProjectAsync(tenantId, callerId, projectId, CancellationToken.None).ConfigureAwait(false))
+        {
+            throw new ProjectNotFoundException(projectId);
+        }
+
+        if (!await _access.CanAdministerProjectAsync(tenantId, callerId, projectId, CancellationToken.None).ConfigureAwait(false))
+        {
+            _logger.LogWarning("User {UserId} is a member of project {ProjectId} but not its owner or a tenant Admin; project write denied.", callerId, projectId);
+            throw new ProjectAuthorizationException(tenantId, callerId);
         }
     }
 
