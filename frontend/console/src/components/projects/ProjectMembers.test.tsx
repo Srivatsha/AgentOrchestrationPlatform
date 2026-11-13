@@ -26,11 +26,11 @@ const DIRECTORY = [
 const MEMBERS = [{ projectId: 'p1', userId: 'u1', personaRoleId: 'r-owner', addedAt: '' }];
 
 /** Renders the members tab over fakes. */
-function renderMembers(project: FakeProjectClient, codes: readonly string[] = ALL_CODES) {
+function renderMembers(project: FakeProjectClient, codes: readonly string[] = ALL_CODES, admin = new FakeAdminUsersClient([], [], DIRECTORY)) {
   render(
     <AuthContextTestHarness session={null} permissions={codes}>
       <ClientProvider
-        clients={{ projectClient: project, personaClient: new FakePersonaClient(PERSONAS), adminUsersClient: new FakeAdminUsersClient([], [], DIRECTORY) }}
+        clients={{ projectClient: project, personaClient: new FakePersonaClient(PERSONAS), adminUsersClient: admin }}
       >
         <ProjectMembersTab projectId="p1" />
       </ClientProvider>
@@ -113,6 +113,16 @@ describe('ProjectMembersTab', () => {
     project.failOn.listMembers = new ApiError('Not found', 404, 'not-found');
     renderMembers(project);
     expect(await screen.findByRole('alert')).toHaveTextContent('Not found');
+  });
+
+  it('shows a directory failure as an alert, keeps members listed and does not claim everyone is a member', async () => {
+    const admin = new FakeAdminUsersClient([], [], DIRECTORY);
+    admin.failOn.listDirectory = new ApiError('Directory down', 503, 'service-unavailable');
+    renderMembers(new FakeProjectClient([], MEMBERS), ALL_CODES, admin);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the user directory: Directory down');
+    expect(screen.getByRole('table', { name: 'Project members' })).toBeInTheDocument();
+    expect(screen.queryByText('Everyone is already a member')).not.toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'Add a member' })).not.toBeInTheDocument();
   });
 });
 

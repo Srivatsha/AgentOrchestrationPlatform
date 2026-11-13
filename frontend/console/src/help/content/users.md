@@ -6,7 +6,7 @@ If you cannot see **Users** in the left navigation, you are not an Admin. If you
 
 ## Find a user
 
-Type part of a name or email in **Search users**. The list narrows as you type. Email appears only on this page.
+Type part of a name or email in **Search users**. The list narrows as you type. Email appears on this page, and Admins also see "name (email)" in the Assign and Revoke dialog on the Personas page.
 
 ## What the columns mean
 

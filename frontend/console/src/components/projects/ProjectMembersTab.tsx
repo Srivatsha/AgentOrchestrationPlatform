@@ -57,6 +57,7 @@ export function ProjectMembersTab({ projectId }: { projectId: string }) {
   const [directory, setDirectory] = useState<DirectoryMember[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [directoryError, setDirectoryError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [newUserId, setNewUserId] = useState('');
   const [newPersonaId, setNewPersonaId] = useState('');
@@ -68,11 +69,20 @@ export function ProjectMembersTab({ projectId }: { projectId: string }) {
     let cancelled = false;
     setIsLoading(true);
     setLoadError(null);
-    Promise.all([projectClient.listMembers(projectId), adminUsersClient.listDirectory().catch(() => [] as DirectoryMember[])])
+    setDirectoryError(null);
+    const directoryLoad = adminUsersClient.listDirectory().then(
+      (d) => ({ list: d, error: null as string | null }),
+      (e: unknown) => ({
+        list: [] as DirectoryMember[],
+        error: `Could not load the user directory: ${e instanceof ApiError ? e.message : 'the request failed.'}`,
+      }),
+    );
+    Promise.all([projectClient.listMembers(projectId), directoryLoad])
       .then(([m, d]) => {
         if (cancelled) return;
         setMembers(m);
-        setDirectory(d);
+        setDirectory(d.list);
+        setDirectoryError(d.error);
       })
       .catch((e: unknown) => {
         if (!cancelled) setLoadError(e instanceof ApiError ? e.message : 'Failed to load members.');
@@ -86,7 +96,9 @@ export function ProjectMembersTab({ projectId }: { projectId: string }) {
   }, [projectClient, adminUsersClient, projectId, reload]);
 
   const refresh = useCallback(() => setReload((n) => n + 1), []);
+  /** Resolves a user id to a display name from the directory, or "Unknown user" when it is not listed. */
   const nameOf = (userId: string) => directory.find((d) => d.userId === userId)?.displayName ?? 'Unknown user';
+  /** Resolves a persona role id to its persona name, or "Unknown persona" when it is not listed. */
   const personaName = (roleId: string) => personas.find((p) => p.roleId === roleId)?.name ?? 'Unknown persona';
   const memberPersonas = useMemo(() => personas.filter((p) => MEMBER_PERSONA_NAMES.includes(p.name)), [personas]);
   const candidates = directory.filter((d) => !members.some((m) => m.userId === d.userId));
@@ -130,13 +142,18 @@ export function ProjectMembersTab({ projectId }: { projectId: string }) {
           {loadError}
         </p>
       )}
+      {directoryError && (
+        <p className="text-sm text-danger" role="alert">
+          {directoryError} Member names and adding members are unavailable until it loads.
+        </p>
+      )}
       {actionError && (
         <p className="text-sm text-danger" role="alert">
           {actionError}
         </p>
       )}
 
-      {canManage && !isLoading && !loadError && (
+      {canManage && !isLoading && !loadError && !directoryError && (
         <form
           className="flex flex-wrap items-end gap-2"
           aria-label="Add a member"
