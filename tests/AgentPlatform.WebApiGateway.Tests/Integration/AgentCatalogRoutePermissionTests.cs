@@ -7,6 +7,8 @@
 // create, save-draft and archive of an agent need agents.manage (Admin, Project Owner, Author); publish
 // needs agents.publish (Admin, Project Owner, Approver); tool create and draft need tools.manage
 // (Admin, Project Owner, Author); tool publish needs tools.publish (Admin, Project Owner, Approver).
+// Amended 2026-11-12 (build-agent-tool-calling): GET and PUT /api/v1/agents/settings (the tenant tool-call maximum) need agents.manage AND
+// a tenant administrator, so only Admin is admitted; POST /api/v1/tools/{id}/archive needs tools.manage (Admin, Project Owner, Author).
 // A publish without If-Match reaches the controller and is answered 428. For every route: no token is 401, a refused persona is
 // 403, an admitted persona is neither. Refused writes are proven to persist nothing.
 // GatewayRouteEnumerationTests reads Routes() to prove every policy route has a matrix entry.
@@ -27,6 +29,9 @@ public sealed class AgentCatalogRoutePermissionTests : IClassFixture<AuthAndHeal
     private static readonly string[] Publishers = { "Admin", "Project Owner", "Approver" };
     private static readonly string[] NotPublishers = { "Author", "Viewer", PersonaTenant.None };
     private static readonly string[] NoneOnly = { PersonaTenant.None };
+    private static readonly string[] AdminOnly = { "Admin" };
+    // Project Owner and Author hold agents.manage but are not tenant administrators, so the tenant-wide settings route refuses them too.
+    private static readonly string[] NotAdmin = { "Project Owner", "Author", "Approver", "Viewer", PersonaTenant.None };
 
     private readonly WebApplicationFactory<Program> _factory;
     private PersonaTenant _tenant = null!;
@@ -66,12 +71,15 @@ public sealed class AgentCatalogRoutePermissionTests : IClassFixture<AuthAndHeal
         yield return new object[] { "PUT", "/api/v1/agents/{AGENT}/draft", Managers, NotManagers };
         yield return new object[] { "POST", "/api/v1/agents/versions/{RANDOM}/publish", Publishers, NotPublishers };
         yield return new object[] { "POST", "/api/v1/agents/{AGENT}/archive", Managers, NotManagers };
+        yield return new object[] { "GET", "/api/v1/agents/settings", AdminOnly, NotAdmin };
+        yield return new object[] { "PUT", "/api/v1/agents/settings", AdminOnly, NotAdmin };
         yield return new object[] { "GET", "/api/v1/tools", Everyone, NoneOnly };
         yield return new object[] { "GET", "/api/v1/tools/{TOOL}", Everyone, NoneOnly };
         yield return new object[] { "GET", "/api/v1/tools/versions/{RANDOM}", Everyone, NoneOnly };
         yield return new object[] { "POST", "/api/v1/tools", Managers, NotManagers };
         yield return new object[] { "PUT", "/api/v1/tools/{TOOL}/draft", Managers, NotManagers };
         yield return new object[] { "POST", "/api/v1/tools/versions/{RANDOM}/publish", Publishers, NotPublishers };
+        yield return new object[] { "POST", "/api/v1/tools/{TOOL}/archive", Managers, NotManagers };
     }
 
     /// <summary>Sends one request with a body suited to the route and returns the status.</summary>
@@ -99,6 +107,11 @@ public sealed class AgentCatalogRoutePermissionTests : IClassFixture<AuthAndHeal
     /// <param name="path">The route path; an agents draft path gets an agent body, any other draft path a tool body.</param>
     private static object BodyFor(string method, string path)
     {
+        if (path.EndsWith("/agents/settings", StringComparison.Ordinal))
+        {
+            return new { maxToolCallsPerResponse = 8, maxToolCallsPerNode = 32 };
+        }
+
         if (path.EndsWith("/draft", StringComparison.Ordinal) && path.Contains("/agents/", StringComparison.Ordinal))
         {
             return new { systemInstructions = "You help.", modelAlias = "standard", maxIterations = 5, maxContextTokens = 4000, toolVersionIds = Array.Empty<Guid>() };

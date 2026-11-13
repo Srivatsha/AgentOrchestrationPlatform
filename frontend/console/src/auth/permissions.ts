@@ -25,6 +25,7 @@ export const PERMISSIONS = {
   assetsManage: 'assets.manage',
   llmSettingsManage: 'llm.settings.manage',
   usageView: 'usage.view',
+  agentsView: 'agents.view',
 } as const;
 
 /** The outcome of asking "does the user hold this code": still loading, yes, no, or the lookup failed. */

@@ -27,6 +27,21 @@ export interface AgentCatalogVersion {
   status: AgentVersionStatus;
   /** The tool versions the agent may call (its allow-list), by id. */
   toolVersionIds: string[];
+  /** Most tool calls the model may make in one response (1-64). Absent on data from before the caps existed. */
+  maxToolCallsPerResponse?: number;
+  /** Most tool calls one agent.invoke step may make in total (1-1000). Absent on data from before the caps existed. */
+  maxToolCallsPerNode?: number;
+}
+
+/** The tenant-wide tool-call maximum (`GET /api/v1/agents/settings`); only tenant administrators may read it. */
+export interface AgentToolCallSettings {
+  maxToolCallsPerResponse: number;
+  maxToolCallsPerNode: number;
+  isPlatformDefault: boolean;
+  platformDefaultMaxToolCallsPerResponse: number;
+  platformDefaultMaxToolCallsPerNode: number;
+  updatedAt: string | null;
+  updatedByUserId: string | null;
 }
 
 /** One agent with all of its versions. */
@@ -42,4 +57,10 @@ export interface IAgentCatalogClient {
 
   /** Reads one agent with all of its versions (a missing or foreign agent is a 404 `not-found` error). */
   getAgent(agentId: string): Promise<AgentCatalogDetail>;
+
+  /**
+   * Reads the tenant's tool-call maximum. Needs `agents.manage` and a tenant administrator, so most callers
+   * get a 403 (`forbidden`); callers must treat any rejection as "maximum not shown", never as a failure.
+   */
+  getToolCallSettings(): Promise<AgentToolCallSettings>;
 }

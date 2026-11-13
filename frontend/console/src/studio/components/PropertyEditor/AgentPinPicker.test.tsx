@@ -30,6 +30,7 @@ function client(overrides: Partial<IAgentCatalogClient> = {}): IAgentCatalogClie
   return {
     listAgents: vi.fn().mockResolvedValue([detail.agent]),
     getAgent: vi.fn().mockResolvedValue(detail),
+    getToolCallSettings: vi.fn().mockRejectedValue(new ApiError('no', 403, 'forbidden')),
     ...overrides,
   };
 }

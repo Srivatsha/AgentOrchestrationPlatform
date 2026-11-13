@@ -24,6 +24,11 @@ namespace AgentPlatform.AgentHarness.Application.Models;
 /// (e.g. <c>"classification"</c> vs <c>"deep-reasoning"</c>) per §9's own documented read of this field.
 /// </param>
 /// <param name="ModelAlias">Optional logical model alias (agent runs). The LLM Gateway's routing resolves it; null means the tenant default route.</param>
+/// <param name="Messages">
+/// Typed role messages (agent runs only, amended 2026-11-12): system instructions, the user task, assistant tool calls and tool
+/// results as separate messages. When set, the client sends these instead of <paramref name="PromptText"/>, which is then only a
+/// flattened copy kept for size checks and logging. Null for harness.turn, which sends <paramref name="PromptText"/> as one user message.
+/// </param>
 public sealed record LlmRequest(
     Guid RunId,
     string NodeId,
@@ -31,4 +36,5 @@ public sealed record LlmRequest(
     string PromptText,
     IReadOnlyList<string> ToolSchemas,
     IReadOnlyDictionary<string, string> Metadata,
-    string? ModelAlias = null);
+    string? ModelAlias = null,
+    IReadOnlyList<PromptMessage>? Messages = null);

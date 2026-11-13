@@ -5,7 +5,7 @@
  * same-origin `/api` proxy are the same as every other Console client.
  */
 import { apiFetch } from './httpClient';
-import type { AgentCatalogDetail, AgentCatalogSummary, IAgentCatalogClient } from './IAgentCatalogClient';
+import type { AgentCatalogDetail, AgentCatalogSummary, AgentToolCallSettings, IAgentCatalogClient } from './IAgentCatalogClient';
 
 /** HTTP-backed `IAgentCatalogClient`. */
 export class HttpAgentCatalogClient implements IAgentCatalogClient {
@@ -27,5 +27,14 @@ export class HttpAgentCatalogClient implements IAgentCatalogClient {
    */
   getAgent(agentId: string): Promise<AgentCatalogDetail> {
     return apiFetch<AgentCatalogDetail>(`/api/v1/agents/${encodeURIComponent(agentId)}`);
+  }
+
+  /**
+   * Reads the tenant's tool-call maximum.
+   * @returns The tenant maximum and the platform defaults.
+   * @remarks Steps: GET the settings route; a non-administrator gets a 403, surfaced as an `ApiError` of kind `forbidden`.
+   */
+  getToolCallSettings(): Promise<AgentToolCallSettings> {
+    return apiFetch<AgentToolCallSettings>('/api/v1/agents/settings');
   }
 }

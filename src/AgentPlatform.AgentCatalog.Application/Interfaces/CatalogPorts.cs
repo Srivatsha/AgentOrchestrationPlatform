@@ -64,6 +64,9 @@ public interface IToolCatalogStore
     /// <summary>Inserts a tool; a taken name throws conflict.</summary>
     Task<Guid> InsertToolAsync(Guid tenantId, CreateToolRequest request, CancellationToken cancellationToken);
 
+    /// <summary>Sets the tool's ArchivedAt if unset (idempotent). Throws not-found for a missing or other-tenant tool.</summary>
+    Task ArchiveAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken);
+
     /// <summary>Updates or creates the tool's draft; throws not-found, conflict (archived) or validation (unregistered connector type).</summary>
     Task<Guid> SaveDraftAsync(Guid tenantId, Guid toolId, Guid authorUserId, ToolDraft draft, CancellationToken cancellationToken);
 
@@ -77,6 +80,16 @@ public interface IToolCatalogStore
         byte[] expectedRowVersion,
         Action<ToolVersionDefinition> validate,
         CancellationToken cancellationToken);
+}
+
+/// <summary>Persistence for a tenant's tool-call maximum (agents.TenantAgentSettings; no row means the platform defaults).</summary>
+public interface ITenantAgentSettingsStore
+{
+    /// <summary>Finds the tenant's row, or null when the tenant never set a maximum.</summary>
+    Task<TenantAgentSettingsRow?> FindAsync(Guid tenantId, CancellationToken cancellationToken);
+
+    /// <summary>Inserts or replaces the tenant's row, recording who changed it.</summary>
+    Task UpsertAsync(Guid tenantId, AgentToolCallLimits limits, Guid actorUserId, CancellationToken cancellationToken);
 }
 
 /// <summary>Who is calling. Populated once per request by the host, after authentication.</summary>

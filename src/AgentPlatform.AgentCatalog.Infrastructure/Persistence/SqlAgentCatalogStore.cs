@@ -29,7 +29,8 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
     private const string VersionSelect = @"
         SELECT av.AgentVersionId, av.AgentId, a.ProjectId, a.Name, av.VersionNumber, av.Status, av.SystemInstructions,
                av.ModelAlias, av.MaxIterations, av.MaxContextTokens, av.AuthoredBy, av.PublishedBy, av.CreatedAt, av.PublishedAt,
-               av.[RowVersion], CASE WHEN a.ArchivedAt IS NULL THEN 0 ELSE 1 END
+               av.[RowVersion], CASE WHEN a.ArchivedAt IS NULL THEN 0 ELSE 1 END,
+               av.MaxToolCallsPerResponse, av.MaxToolCallsPerNode
         FROM agents.AgentVersions av
         INNER JOIN agents.Agents a ON a.AgentId = av.AgentId";
 
@@ -94,7 +95,7 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
     /// Steps:
     /// 1. Lock the agent row (UPDLOCK, HOLDLOCK), filtered by tenant: none means not found; archived is a conflict.
     /// 2. Require every pinned tool version to exist in the tenant, to be tenant-wide or in the agent's own project,
-    ///    and to be Published (owner decision 2026-11-11): a Draft tool's content could change after the agent's
+    ///    to be Published, and to belong to a tool that is not archived (amended 2026-11-12), and write the tool-call caps (owner decision 2026-11-11 for Published): a Draft tool's content could change after the agent's
     ///    reviewer has seen it, so an agent may only pin immutable tool versions.
     /// 3. If a Draft exists, update it in place and set AuthoredBy to the caller (the LAST saver is the author);
     ///    otherwise insert the next version number as a new Draft.
@@ -138,6 +139,14 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                 throw new AgentCatalogValidationException("An agent can only use published tool versions. Publish the tool first.");
             }
 
+            if (tools.Any(t => t.IsArchived))
+            {
+                throw new AgentCatalogValidationException("An archived tool cannot be added to an agent. Choose a current tool.");
+            }
+
+            var perResponse = draft.MaxToolCallsPerResponse ?? throw new InvalidOperationException("The writer resolves the tool-call caps before the store is called.");
+            var perNode = draft.MaxToolCallsPerNode ?? throw new InvalidOperationException("The writer resolves the tool-call caps before the store is called.");
+
             Guid? draftId;
             await using (var findDraft = SqlCatalogSupport.Command(
                 connection, transaction,
@@ -154,10 +163,11 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                 await using var update = SqlCatalogSupport.Command(
                     connection, transaction,
                     @"UPDATE agents.AgentVersions
-                      SET SystemInstructions = @I, ModelAlias = @M, MaxIterations = @MI, MaxContextTokens = @MC, AuthoredBy = @U
+                      SET SystemInstructions = @I, ModelAlias = @M, MaxIterations = @MI, MaxContextTokens = @MC, AuthoredBy = @U,
+                          MaxToolCallsPerResponse = @TR, MaxToolCallsPerNode = @TN
                       WHERE AgentVersionId = @V AND Status = 'Draft';",
                     ("@I", draft.SystemInstructions), ("@M", draft.ModelAlias), ("@MI", draft.MaxIterations),
-                    ("@MC", draft.MaxContextTokens), ("@U", authorUserId), ("@V", versionId));
+                    ("@MC", draft.MaxContextTokens), ("@U", authorUserId), ("@V", versionId), ("@TR", perResponse), ("@TN", perNode));
                 await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
                 await using var clear = SqlCatalogSupport.Command(
@@ -170,11 +180,12 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                 await using var insert = SqlCatalogSupport.Command(
                     connection, transaction,
                     @"INSERT INTO agents.AgentVersions
-                        (AgentVersionId, AgentId, VersionNumber, Status, SystemInstructions, ModelAlias, MaxIterations, MaxContextTokens, AuthoredBy)
-                      SELECT @V, @A, ISNULL(MAX(VersionNumber), 0) + 1, 'Draft', @I, @M, @MI, @MC, @U
+                        (AgentVersionId, AgentId, VersionNumber, Status, SystemInstructions, ModelAlias, MaxIterations, MaxContextTokens, AuthoredBy,
+                         MaxToolCallsPerResponse, MaxToolCallsPerNode)
+                      SELECT @V, @A, ISNULL(MAX(VersionNumber), 0) + 1, 'Draft', @I, @M, @MI, @MC, @U, @TR, @TN
                       FROM agents.AgentVersions WHERE AgentId = @A;",
                     ("@V", versionId), ("@A", agentId), ("@I", draft.SystemInstructions), ("@M", draft.ModelAlias),
-                    ("@MI", draft.MaxIterations), ("@MC", draft.MaxContextTokens), ("@U", authorUserId));
+                    ("@MI", draft.MaxIterations), ("@MC", draft.MaxContextTokens), ("@U", authorUserId), ("@TR", perResponse), ("@TN", perNode));
                 await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
@@ -285,7 +296,7 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
         SqlConnection connection, SqlTransaction? transaction, string whereClause, CancellationToken cancellationToken,
         params (string Name, object? Value)[] parameters)
     {
-        var rows = new List<(Guid Id, Guid AgentId, Guid? ProjectId, string Name, int Number, DefinitionStatus Status, string Instructions, string? Alias, int MaxIterations, int MaxContext, Guid Author, Guid? Publisher, DateTime Created, DateTime? PublishedAt, string RowVersion, bool Archived)>();
+        var rows = new List<(Guid Id, Guid AgentId, Guid? ProjectId, string Name, int Number, DefinitionStatus Status, string Instructions, string? Alias, int MaxIterations, int MaxContext, Guid Author, Guid? Publisher, DateTime Created, DateTime? PublishedAt, string RowVersion, bool Archived, int ToolCallsPerResponse, int ToolCallsPerNode)>();
         await using (var command = SqlCatalogSupport.Command(connection, transaction, VersionSelect + " " + whereClause + " ORDER BY av.AgentId, av.VersionNumber", parameters))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -296,7 +307,8 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                     Enum.Parse<DefinitionStatus>(reader.GetString(5)), reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7),
                     reader.GetInt32(8), reader.GetInt32(9), reader.GetGuid(10), reader.IsDBNull(11) ? null : reader.GetGuid(11),
                     reader.GetDateTime(12), reader.IsDBNull(13) ? null : reader.GetDateTime(13),
-                    RowVersionToken.Format((byte[])reader.GetValue(14)), reader.GetInt32(15) == 1));
+                    RowVersionToken.Format((byte[])reader.GetValue(14)), reader.GetInt32(15) == 1,
+                    reader.GetInt32(16), reader.GetInt32(17)));
             }
         }
 
@@ -324,7 +336,8 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
         return rows.Select(r => new AgentVersionDefinition(
             r.Id, r.AgentId, r.ProjectId, r.Name, r.Number, r.Status, r.Instructions, r.Alias, r.MaxIterations, r.MaxContext,
             r.Author, r.Publisher, r.Created, r.PublishedAt,
-            links.TryGetValue(r.Id, out var toolIds) ? toolIds : new List<Guid>(), r.RowVersion, r.Archived)).ToList();
+            links.TryGetValue(r.Id, out var toolIds) ? toolIds : new List<Guid>(), r.RowVersion, r.Archived,
+            r.ToolCallsPerResponse, r.ToolCallsPerNode)).ToList();
     }
 
     /// <summary>Reads agent summaries (latest, draft and latest-published version info) matching a constant WHERE fragment.</summary>

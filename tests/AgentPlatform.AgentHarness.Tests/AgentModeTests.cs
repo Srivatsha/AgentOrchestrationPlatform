@@ -115,6 +115,18 @@ public class AgentModeTests
         Guid.NewGuid(), "node-1", Guid.NewGuid(), "You are an agent.", "Do it.", schemas ?? new[] { "{\"name\":\"lookup\"}" },
         TokenBudget.Create(maxContext, 1000), agent);
 
+    /// <summary>Builds a run of tool-call responses whose call ids are all different (the Harness refuses a reused id), standing in for a never-ending model.</summary>
+    /// <param name="name">The tool name.</param>
+    /// <param name="callsPerResponse">How many calls each response carries.</param>
+    /// <param name="responses">How many responses to script.</param>
+    /// <returns>The scripted responses.</returns>
+    private static List<LlmResponse> UniqueIdResponses(string name, int callsPerResponse, int responses) =>
+        Enumerable.Range(0, responses).Select(r => new LlmResponse(
+            null,
+            "[" + string.Join(",", Enumerable.Range(0, callsPerResponse).Select(i => $"{{\"id\":\"r{r}c{i}\",\"name\":\"{name}\",\"argumentsJson\":\"{{}}\"}}")) + "]",
+            new TokenUsage(5, 5),
+            false)).ToList();
+
     /// <summary>Builds a payload of many calls to one tool.</summary>
     /// <param name="name">The tool name.</param>
     /// <param name="count">How many calls.</param>
@@ -149,7 +161,7 @@ public class AgentModeTests
     [Fact]
     public async Task AllowedTool_UsesBinding_AgentCeilingAndAliasApply()
     {
-        var llm = ScriptedLlmClient.Repeating(new LlmResponse(null, Call("lookup"), new TokenUsage(5, 5), false));
+        var llm = new ScriptedLlmClient(UniqueIdResponses("lookup", 1, 10));
         var invoker = new FakeToolInvoker();
         var binding = new RecordingBinding("lookup");
 
@@ -261,7 +273,7 @@ public class AgentModeTests
     [Fact]
     public async Task ManyCallsAcrossResponses_AreCappedPerRun()
     {
-        var llm = ScriptedLlmClient.Repeating(new LlmResponse(null, ManyCalls("lookup", 5), new TokenUsage(5, 5), false));
+        var llm = new ScriptedLlmClient(UniqueIdResponses("lookup", 5, 10));
         var binding = new RecordingBinding("lookup");
 
         var result = await Harness(llm, new FakeToolInvoker()).RunTurnAsync(Request(new HarnessAgentOptions(binding, null, 4, 8, 12)), default);
@@ -289,5 +301,141 @@ public class AgentModeTests
         var llm2 = ScriptedLlmClient.Repeating(new LlmResponse("hi", null, new TokenUsage(1, 1), false));
         await Harness(llm2, new FakeToolInvoker(), turnStore).RunTurnAsync(Request(null), default);
         Assert.Equal(1, turnStore.Saves);
+    }
+
+    /// <summary>Builds a payload with one call per given id, all to the same tool.</summary>
+    /// <param name="name">The tool name.</param>
+    /// <param name="ids">The ids to use, in order (may repeat).</param>
+    /// <returns>The normalized JSON payload.</returns>
+    private static string CallsWithIds(string name, params string[] ids) =>
+        "[" + string.Join(",", ids.Select(id => $"{{\"id\":\"{id}\",\"name\":\"{name}\",\"argumentsJson\":\"{{}}\"}}")) + "]";
+
+    /// <summary>The ids of the tool-role messages in a request, in order.</summary>
+    /// <param name="request">The request the model received.</param>
+    /// <returns>The tool call ids of the tool messages.</returns>
+    private static string[] ToolResultIds(LlmRequest request) =>
+        request.Messages!.Where(m => m.Role == PromptMessageRole.Tool).Select(m => m.ToolCallId!).ToArray();
+
+    /// <summary>
+    /// A model-supplied id repeated within one response: the first call runs, the repeat is refused as a recorded malformed outcome with
+    /// reason duplicate_id and never dispatched, the node does not fail, and the next request carries two tool results with DIFFERENT ids.
+    /// </summary>
+    [Fact]
+    public async Task DuplicateIdWithinOneResponse_IsRefusedAsDuplicateId_AndConversationKeepsUniqueIds()
+    {
+        var llm = new ScriptedLlmClient(new[]
+        {
+            new LlmResponse(null, CallsWithIds("lookup", "dup", "dup"), new TokenUsage(5, 5), false),
+            new LlmResponse("done", null, new TokenUsage(5, 5), false)
+        });
+        var binding = new RecordingBinding("lookup");
+
+        var result = await Harness(llm, new FakeToolInvoker()).RunTurnAsync(Request(new HarnessAgentOptions(binding, null, 5)), default);
+
+        Assert.Equal(HarnessOutcome.FinalAnswer, result.Outcome);
+        Assert.Equal(1, binding.Calls);
+        Assert.Equal(2, result.ToolCalls!.Count);
+        Assert.False(result.ToolCalls[0].Refused);
+        Assert.True(result.ToolCalls[1].Refused);
+        Assert.Contains("tool_call_malformed", result.ToolCalls[1].ResultJson);
+        Assert.Contains("duplicate_id", result.ToolCalls[1].ResultJson);
+        var ids = ToolResultIds(llm.ReceivedRequests[1]);
+        Assert.Equal(2, ids.Length);
+        Assert.Equal(2, ids.Distinct().Count());
+    }
+
+    /// <summary>An id reused from an earlier turn of the same node is refused as duplicate_id, never dispatched, and the run continues to a final answer.</summary>
+    [Fact]
+    public async Task IdReusedFromAnEarlierTurn_IsRefusedAsDuplicateId_AndTheNodeDoesNotFail()
+    {
+        var llm = new ScriptedLlmClient(new[]
+        {
+            new LlmResponse(null, CallsWithIds("lookup", "same"), new TokenUsage(5, 5), false),
+            new LlmResponse(null, CallsWithIds("lookup", "same"), new TokenUsage(5, 5), false),
+            new LlmResponse("done", null, new TokenUsage(5, 5), false)
+        });
+        var binding = new RecordingBinding("lookup");
+
+        var result = await Harness(llm, new FakeToolInvoker()).RunTurnAsync(Request(new HarnessAgentOptions(binding, null, 5)), default);
+
+        Assert.Equal(HarnessOutcome.FinalAnswer, result.Outcome);
+        Assert.Equal(1, binding.Calls);
+        Assert.Contains("duplicate_id", result.ToolCalls![1].ResultJson);
+        var ids = ToolResultIds(llm.ReceivedRequests[2]);
+        Assert.Equal(2, ids.Length);
+        Assert.Equal(2, ids.Distinct().Count());
+    }
+
+    /// <summary>
+    /// Every id the harness records or sends back is provider-safe (1 to 40 of letters, digits, underscore, hyphen), covering a repeat in one
+    /// response, a filled call-1 repeated across turns, a model id equal to a generated form, and unsafe ids (a tilde, 60 characters).
+    /// </summary>
+    [Fact]
+    public async Task EveryIdProduced_IsProviderSafe_AndUnique()
+    {
+        var long60 = new string('x', 60);
+        var llm = new ScriptedLlmClient(new[]
+        {
+            new LlmResponse(null, CallsWithIds("lookup", "a", "a", "dup_1_1", "dup_1_1"), new TokenUsage(5, 5), false),
+            new LlmResponse(null, CallsWithIds("lookup", "call-1"), new TokenUsage(5, 5), false),
+            new LlmResponse(null, CallsWithIds("lookup", "call-1", "bad~id", long60), new TokenUsage(5, 5), false),
+            new LlmResponse("done", null, new TokenUsage(5, 5), false)
+        });
+        var binding = new RecordingBinding("lookup");
+
+        var result = await Harness(llm, new FakeToolInvoker()).RunTurnAsync(Request(new HarnessAgentOptions(binding, null, 5)), default);
+
+        Assert.Equal(HarnessOutcome.FinalAnswer, result.Outcome);
+        var recorded = result.ToolCalls!.Select(t => t.ToolCallId).ToArray();
+        Assert.Equal(recorded.Length, recorded.Distinct().Count());
+        Assert.All(recorded, id => Assert.Matches("^[a-zA-Z0-9_-]{1,40}$", id));
+        foreach (var request in llm.ReceivedRequests.Skip(1))
+        {
+            var resultIds = ToolResultIds(request);
+            Assert.Equal(resultIds.Length, resultIds.Distinct().Count());
+            Assert.All(resultIds, id => Assert.Matches("^[a-zA-Z0-9_-]{1,40}$", id));
+            var callIds = request.Messages!.Where(m => m.ToolCalls is not null).SelectMany(m => m.ToolCalls!).Select(c => c.ToolCallId).ToArray();
+            Assert.All(callIds, id => Assert.Matches("^[a-zA-Z0-9_-]{1,40}$", id));
+        }
+
+        // Unsafe ids are a silent rename: the call still dispatches. Dispatched: a, call-1, bad~id (renamed), long (renamed) = 4.
+        // Refused: the repeated a (it takes platform id dup_1_1), the model's dup_1_1 (collides with that platform id), the second
+        // dup_1_1, and the repeated call-1 = 4.
+        Assert.Equal(4, binding.Calls);
+        Assert.Equal(4, result.ToolCalls!.Count(t => !t.Refused));
+        Assert.Equal(4, result.ToolCalls!.Count(t => t.Refused));
+        Assert.Contains(result.ToolCalls!, t => !t.Refused && t.ToolCallId.StartsWith("tc_", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// An unsafe model id reused in a later turn: turn 1 dispatches it under a platform tc_ id, turn 2 refuses the raw repeat as
+    /// duplicate_id (never dispatched), and every id sent or recorded stays provider-safe and unique.
+    /// </summary>
+    [Fact]
+    public async Task UnsafeIdReusedInALaterTurn_IsRefusedAsDuplicateId()
+    {
+        var llm = new ScriptedLlmClient(new[]
+        {
+            new LlmResponse(null, CallsWithIds("lookup", "bad~id"), new TokenUsage(5, 5), false),
+            new LlmResponse(null, CallsWithIds("lookup", "bad~id"), new TokenUsage(5, 5), false),
+            new LlmResponse("done", null, new TokenUsage(5, 5), false)
+        });
+        var binding = new RecordingBinding("lookup");
+
+        var result = await Harness(llm, new FakeToolInvoker()).RunTurnAsync(Request(new HarnessAgentOptions(binding, null, 5)), default);
+
+        Assert.Equal(HarnessOutcome.FinalAnswer, result.Outcome);
+        Assert.Equal(1, binding.Calls);
+        Assert.Equal(2, result.ToolCalls!.Count);
+        Assert.False(result.ToolCalls[0].Refused);
+        Assert.StartsWith("tc_", result.ToolCalls[0].ToolCallId, StringComparison.Ordinal);
+        Assert.True(result.ToolCalls[1].Refused);
+        Assert.Contains("duplicate_id", result.ToolCalls[1].ResultJson);
+        var recorded = result.ToolCalls.Select(t => t.ToolCallId).ToArray();
+        Assert.Equal(2, recorded.Distinct().Count());
+        Assert.All(recorded, id => Assert.Matches("^[a-zA-Z0-9_-]{1,40}$", id));
+        var ids = ToolResultIds(llm.ReceivedRequests[2]);
+        Assert.Equal(2, ids.Distinct().Count());
+        Assert.All(ids, id => Assert.Matches("^[a-zA-Z0-9_-]{1,40}$", id));
     }
 }

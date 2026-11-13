@@ -17,6 +17,11 @@ namespace AgentPlatform.AgentHarness.Domain.ValueObjects;
 /// <param name="ToolName">The name of the tool/connector capability being invoked.</param>
 /// <param name="ArgumentsJson">
 /// The tool call's arguments, already normalized to a JSON object string regardless of how the
-/// origin provider encoded them.
+/// origin provider encoded them (for a malformed call, the text exactly as the model sent it).
 /// </param>
-public sealed record ParsedToolCall(string ToolCallId, string ToolName, string ArgumentsJson);
+/// <param name="MalformedReason">
+/// Set (for example <c>arguments_not_json</c>) when the provider adapter found the call malformed: a missing id or name, or
+/// arguments that are not a JSON object. A malformed call is refused as a recorded tool outcome and never dispatched.
+/// Null for a well-formed call.
+/// </param>
+public sealed record ParsedToolCall(string ToolCallId, string ToolName, string ArgumentsJson, string? MalformedReason = null);

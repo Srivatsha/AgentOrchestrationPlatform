@@ -4,13 +4,15 @@
 // shows every version's number and status but lets only Published ones be chosen, and never offers
 // "latest". It states plainly when the catalog cannot be read (including a 403: the agents.view
 // permission) and when the stored pin is missing from the catalog or not Published, so a pin that
-// will fail promotion is visible here rather than discovered later.
+// will fail promotion is visible here rather than discovered later. For a pinned Published version it
+// also shows that version's tool-call caps, read-only (AgentToolCallCaps).
 
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '../../../api/errors';
 import type { AgentCatalogDetail, AgentCatalogSummary, IAgentCatalogClient } from '../../../api/IAgentCatalogClient';
 import { AGENT_ID_KEY, AGENT_VERSION_ID_KEY } from '../../domain/nodeTypes/agentInvokeNodeType';
 import type { GraphNode } from '../../domain/types';
+import { AgentToolCallCaps } from './AgentToolCallCaps';
 
 /** Props for the agent pin picker. */
 export interface AgentPinPickerProps {
@@ -194,6 +196,7 @@ export function AgentPinPicker({ node, agentCatalog, onPropertyChange }: AgentPi
           {pinStatus.text}
         </p>
       )}
+      {pinned && pinned.status === 'Published' && <AgentToolCallCaps version={pinned} agentCatalog={agentCatalog} />}
       <p className="text-xs text-ink-muted">
         The agent can only call the tools on the pinned version&apos;s allow-list. There is no &quot;latest&quot;: publishing a newer version never changes this step.
       </p>

@@ -68,7 +68,8 @@ public sealed class AgentPinResolver : IAgentPinResolver
                     string.IsNullOrEmpty(t.ToolName) ? t.ToolVersionId.ToString() : t.ToolName,
                     t.Status == DefinitionStatus.Published,
                     t.CredentialTargetType,
-                    t.CredentialScopeName))
+                    t.CredentialScopeName,
+                    t.IsArchived))
                 .ToList();
 
             result[version.AgentVersionId] = new ResolvedAgentPin(

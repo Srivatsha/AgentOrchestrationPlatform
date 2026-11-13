@@ -144,15 +144,17 @@ public static class LlmGatewayServiceCollectionExtensions
     /// verification status.
     /// </summary>
     /// <param name="services">The service collection to add to.</param>
+    /// <param name="baseAddress">Optional base address replacing https://api.anthropic.com (for a proxy, or the in-process stub in tests); must be https, or http on a loopback address. Set by code at composition, never from a request.</param>
     /// <returns>The same <paramref name="services"/>, for chaining.</returns>
-    public static IServiceCollection AddAnthropicProviderClient(this IServiceCollection services)
+    public static IServiceCollection AddAnthropicProviderClient(this IServiceCollection services, Uri? baseAddress = null)
     {
+        var address = ValidatedProviderAddress(baseAddress, "https://api.anthropic.com");
         // NOTE: the key-attaching handler is constructed inline inside AddHttpMessageHandler, never as its own
         // named DI registration - each call site captures its own provider id and header-shaping delegate in
         // its own closure, so two providers can never be wired to each other's header shape.
         services.AddHttpClient<AnthropicMessagesLlmProviderClient>(client =>
         {
-            client.BaseAddress = new Uri("https://api.anthropic.com");
+            client.BaseAddress = address;
         }).RemoveAllLoggers().AddHttpMessageHandler(_ => new ProviderApiKeyDelegatingHandler(
             "anthropic",
             (request, key) =>
@@ -171,19 +173,38 @@ public static class LlmGatewayServiceCollectionExtensions
     /// <see cref="OpenAiChatCompletionsLlmProviderClient"/>'s own header for its unit-tested-only verification status.
     /// </summary>
     /// <param name="services">The service collection to add to.</param>
+    /// <param name="baseAddress">Optional base address replacing https://api.openai.com; same rules as for the Anthropic client.</param>
     /// <returns>The same <paramref name="services"/>, for chaining.</returns>
-    public static IServiceCollection AddOpenAiProviderClient(this IServiceCollection services)
+    public static IServiceCollection AddOpenAiProviderClient(this IServiceCollection services, Uri? baseAddress = null)
     {
+        var address = ValidatedProviderAddress(baseAddress, "https://api.openai.com");
         // See AddAnthropicProviderClient's comment above for why this handler is constructed inline.
         services.AddHttpClient<OpenAiChatCompletionsLlmProviderClient>(client =>
         {
-            client.BaseAddress = new Uri("https://api.openai.com");
+            client.BaseAddress = address;
         }).RemoveAllLoggers().AddHttpMessageHandler(_ => new ProviderApiKeyDelegatingHandler(
             "openai",
             (request, key) => request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key)));
 
         services.AddTransient<ILlmProviderClient>(sp => sp.GetRequiredService<OpenAiChatCompletionsLlmProviderClient>());
         return services;
+    }
+
+    /// <summary>Returns the provider base address to use, refusing anything that is not https (loopback http allowed) so a provider key is never sent in cleartext over a network.</summary>
+    /// <param name="requested">The caller's override, or null for the provider's public address.</param>
+    /// <param name="defaultAddress">The provider's public https address.</param>
+    /// <returns>The validated absolute address.</returns>
+    /// <exception cref="InvalidOperationException">When the override is relative, carries credentials in the URL, or is plain http to a non-loopback host.</exception>
+    private static Uri ValidatedProviderAddress(Uri? requested, string defaultAddress)
+    {
+        var address = requested ?? new Uri(defaultAddress);
+        if (!address.IsAbsoluteUri || !string.IsNullOrEmpty(address.UserInfo)
+            || (address.Scheme != Uri.UriSchemeHttps && !(address.Scheme == Uri.UriSchemeHttp && address.IsLoopback)))
+        {
+            throw new InvalidOperationException("A provider base address must be an absolute https URL (plain http only for a loopback host) with no embedded credentials.");
+        }
+
+        return address;
     }
 
     /// <summary>

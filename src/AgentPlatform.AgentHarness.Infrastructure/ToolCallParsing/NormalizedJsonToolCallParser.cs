@@ -30,7 +30,7 @@ public sealed class NormalizedJsonToolCallParser : IToolCallParser
     private static readonly JsonSerializerOptions SerializerOptions = new() { PropertyNameCaseInsensitive = true };
 
     /// <summary>The wire shape one normalized tool-call entry is expected to deserialize into.</summary>
-    private sealed record RawToolCall(string? Id, string? Name, string? ArgumentsJson);
+    private sealed record RawToolCall(string? Id, string? Name, string? ArgumentsJson, string? Malformed = null);
 
     /// <summary>
     /// Parses the given response.
@@ -47,7 +47,8 @@ public sealed class NormalizedJsonToolCallParser : IToolCallParser
     /// 2. Otherwise, deserialize the payload as a JSON array of normalized tool-call objects and
     ///    map each into this component's own ParsedToolCall value object, defaulting a missing
     ///    id, name or arguments (so a nameless call is later refused as an unknown tool). An empty
-    ///    array is treated as a final answer.
+    ///    array is treated as a final answer. An optional "malformed" reason added by a provider adapter is carried onto
+    ///    the call (the Harness refuses such a call as a recorded outcome).
     /// </remarks>
     public ToolCallParseResult Parse(LlmResponse response)
     {
@@ -62,15 +63,41 @@ public sealed class NormalizedJsonToolCallParser : IToolCallParser
         // A model (or provider adapter) can leave a field out. Defaulting here, rather than passing a null
         // on, means a call with no name is simply an unknown tool the Harness's allow-list refuses, and a
         // call with no arguments is an empty object - never a NullReferenceException deep in the loop.
+        // The fill for a missing id must never equal an id the model did supply in this response, or the two
+        // calls would share an id; the fill is bumped (call-1, call-1-1, ...) until it is free.
+        var takenIds = new HashSet<string>(
+            rawCalls.Where(r => !string.IsNullOrWhiteSpace(r.Id)).Select(r => r.Id!), StringComparer.Ordinal);
         var parsedCalls = rawCalls
             .Select((raw, index) => new ParsedToolCall(
-                string.IsNullOrWhiteSpace(raw.Id) ? $"call-{index + 1}" : raw.Id,
+                string.IsNullOrWhiteSpace(raw.Id) ? FillId(index, takenIds) : raw.Id,
                 raw.Name ?? string.Empty,
-                string.IsNullOrWhiteSpace(raw.ArgumentsJson) ? "{}" : raw.ArgumentsJson))
+                string.IsNullOrWhiteSpace(raw.ArgumentsJson) ? "{}" : raw.ArgumentsJson,
+                string.IsNullOrWhiteSpace(raw.Malformed) ? null : raw.Malformed))
             .ToList();
 
         return parsedCalls.Count == 0
             ? ToolCallParseResult.FinalAnswer(response.AssistantText ?? string.Empty)
             : ToolCallParseResult.ToolCallRequest(parsedCalls);
+    }
+
+    /// <summary>Builds a platform id for a call that arrived without one, guaranteed not to equal any id in <paramref name="takenIds"/>.</summary>
+    /// <param name="index">The call's zero-based position in the response.</param>
+    /// <param name="takenIds">The model-supplied ids in this response plus fills already issued; updated with the id chosen.</param>
+    /// <returns>An unused id starting <c>call-{index+1}</c>.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Start from call-{index+1}.
+    /// 2. While that id is taken, append -1, -2, ... until it is free, then record it as taken.
+    /// </remarks>
+    private static string FillId(int index, HashSet<string> takenIds)
+    {
+        var candidate = $"call-{index + 1}";
+        var n = 1;
+        while (!takenIds.Add(candidate))
+        {
+            candidate = $"call-{index + 1}-{n++}";
+        }
+
+        return candidate;
     }
 }

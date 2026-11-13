@@ -49,3 +49,7 @@ The **Require project keys** setting is off by default. When it is on, a project
 ## Usage across projects
 
 If you may view usage, the page ends with a tenant-wide report of tokens and cost by project and model. Choose the **From** and **To** dates (days are UTC; the default is the last 30 days and the most is 366). The last row is the total. A project's own report is on its **Usage** tab.
+
+## Agents that call tools
+
+An agent step that calls tools uses the same aliases and the project's own provider key, the same as any other model call. Each model turn is routed, redacted, budgeted and counted separately. How many tool calls an agent may make is a limit on its version, not a model setting; see **Workflow Studio**.

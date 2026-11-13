@@ -1,0 +1,90 @@
+// File: TenantAgentSettingsService.cs
+// ITenantAgentSettingsService: the tenant-wide maximum for agent tool calls (spec section 21, amended
+// 2026-11-12). No row means the configured platform defaults. The service never trusts a client: the tenant and
+// the acting user are passed in by the host from the validated token, and the controller applies the same
+// tenant-administrator rule as the LLM settings before calling it. Values are validated here against the same
+// ranges the database CHECK constraints enforce, so a refusal is a clear 400 rather than a SQL error.
+
+using AgentPlatform.AgentCatalog.Application.Interfaces;
+using AgentPlatform.AgentCatalog.Application.Models;
+using AgentPlatform.AgentCatalog.Domain.Exceptions;
+using Microsoft.Extensions.Logging;
+
+namespace AgentPlatform.AgentCatalog.Application.Services;
+
+/// <summary>Reads and writes the tenant's tool-call maximum.</summary>
+public sealed class TenantAgentSettingsService : ITenantAgentSettingsService
+{
+    private readonly ITenantAgentSettingsStore _store;
+    private readonly AgentCatalogLimits _limits;
+    private readonly ILogger<TenantAgentSettingsService> _logger;
+
+    /// <summary>Creates the service.</summary>
+    /// <param name="store">Persistence.</param>
+    /// <param name="limits">The configured platform defaults.</param>
+    /// <param name="logger">Records changes.</param>
+    public TenantAgentSettingsService(ITenantAgentSettingsStore store, AgentCatalogLimits limits, ILogger<TenantAgentSettingsService> logger)
+    {
+        _store = store;
+        _limits = limits;
+        _logger = logger;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the tenant's row (tenant-filtered in SQL).
+    /// 2. With no row, the maximum is the platform default; otherwise the row's values, with who and when.
+    /// </remarks>
+    public async Task<AgentToolCallSettings> GetAsync(Guid tenantId, CancellationToken cancellationToken)
+    {
+        var defaults = _limits.PlatformDefaults();
+        var row = await _store.FindAsync(tenantId, cancellationToken).ConfigureAwait(false);
+        return row is null
+            ? new AgentToolCallSettings(
+                defaults.MaxToolCallsPerResponse, defaults.MaxToolCallsPerNode, true,
+                defaults.MaxToolCallsPerResponse, defaults.MaxToolCallsPerNode, null, null)
+            : new AgentToolCallSettings(
+                row.Limits.MaxToolCallsPerResponse, row.Limits.MaxToolCallsPerNode, false,
+                defaults.MaxToolCallsPerResponse, defaults.MaxToolCallsPerNode, row.UpdatedAt, row.UpdatedByUserId);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Validate 1 to 64 per response, 1 to 1000 per node, per response not above per node (all problems reported together).
+    /// 2. Upsert the tenant's row with the acting user.
+    /// 3. Log tenant, values and actor; no existing version is edited.
+    /// 4. Return the stored settings.
+    /// </remarks>
+    public async Task<AgentToolCallSettings> SetAsync(
+        Guid tenantId, int maxToolCallsPerResponse, int maxToolCallsPerNode, Guid actorUserId, CancellationToken cancellationToken)
+    {
+        var errors = new List<string>();
+        if (maxToolCallsPerResponse < 1 || maxToolCallsPerResponse > AgentToolCallLimits.AbsolutePerResponse)
+        {
+            errors.Add($"MaxToolCallsPerResponse must be between 1 and {AgentToolCallLimits.AbsolutePerResponse}.");
+        }
+
+        if (maxToolCallsPerNode < 1 || maxToolCallsPerNode > AgentToolCallLimits.AbsolutePerNode)
+        {
+            errors.Add($"MaxToolCallsPerNode must be between 1 and {AgentToolCallLimits.AbsolutePerNode}.");
+        }
+
+        if (errors.Count == 0 && maxToolCallsPerResponse > maxToolCallsPerNode)
+        {
+            errors.Add("MaxToolCallsPerResponse must not be more than MaxToolCallsPerNode.");
+        }
+
+        if (errors.Count > 0)
+        {
+            throw new AgentCatalogValidationException(errors);
+        }
+
+        await _store.UpsertAsync(tenantId, new AgentToolCallLimits(maxToolCallsPerResponse, maxToolCallsPerNode), actorUserId, cancellationToken).ConfigureAwait(false);
+        _logger.LogInformation(
+            "Agent catalog: tenant {TenantId} tool-call maximum set to {PerResponse} per response and {PerNode} per node by {UserId}.",
+            tenantId, maxToolCallsPerResponse, maxToolCallsPerNode, actorUserId);
+        return await GetAsync(tenantId, cancellationToken).ConfigureAwait(false);
+    }
+}

@@ -93,7 +93,11 @@ public sealed class FakeLlmProviderClient : ILlmProviderClient
             // Tools were offered: behave like a scripted tool-calling model. Requests with no tools
             // (every pre-existing caller) never reach this branch and behave exactly as before.
             var promptText = string.Join('\n', request.Messages.Select(m => m.Content));
-            toolCallsJson = ScriptedToolCalls.Build(promptText, request.ToolSchemas, AllowScriptedToolCalls);
+            // A typed "tool" message (agent runs) counts as a tool result just like the older [tool-result] text marker.
+            var hasToolMessage = request.Messages.Any(m => m.Role == LlmMessageRoles.Tool);
+            var priorToolResults = request.Messages.Count(m => m.Role == LlmMessageRoles.Tool)
+                + System.Text.RegularExpressions.Regex.Count(promptText, System.Text.RegularExpressions.Regex.Escape("[tool-result]"));
+            toolCallsJson = ScriptedToolCalls.Build(promptText, request.ToolSchemas, AllowScriptedToolCalls, hasToolMessage, priorToolResults);
             completionText = toolCallsJson is null
                 ? "[fake-final-answer after tool result]"
                 : string.Empty;
