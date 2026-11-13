@@ -27,8 +27,11 @@ public sealed class RunsControllerTests
     private static RunsController BuildController(FakeWorkflowRunService service, FakeTenantContextAccessor accessor, FakeWorkflowRunReader? reader = null, FakeRunOperations? operations = null, FakeAuthorizationService? authorization = null)
     {
         operations ??= new FakeRunOperations();
-        var controller = new RunsController(service, new StartRunHttpRequestValidator(), reader ?? new FakeWorkflowRunReader(), new FakeRunTimelineService(), operations, operations, authorization ?? new FakeAuthorizationService());
+        var http = new DeferredHttpContextAccessor();
+        var controller = new RunsController(service, new StartRunHttpRequestValidator(), reader ?? new FakeWorkflowRunReader(), new FakeRunTimelineService(), operations, operations, authorization ?? new FakeAuthorizationService(),
+            ProjectAccessTestHelpers.AllowAll(accessor, http), new FakeRunListStore(), new FakeWorkflowProjectReader());
         controller.ControllerContext = ControllerTestHelpers.BuildContext(accessor);
+        http.HttpContext = controller.ControllerContext.HttpContext;
         return controller;
     }
 
@@ -198,9 +201,11 @@ public sealed class RunsControllerTests
     {
         operations ??= new FakeRunOperations();
         var accessor = new FakeTenantContextAccessor { Current = new AgentPlatform.MultiTenancy.Domain.ValueObjects.TenantId(Guid.NewGuid()) };
+        var http = new DeferredHttpContextAccessor();
         var controller = new RunsController(service, new StartRunHttpRequestValidator(), new FakeWorkflowRunReader(), new FakeRunTimelineService(), operations, operations,
-            new FakeAuthorizationService(), new FakeTriggerVerifier { IsTrigger = isTrigger });
+            new FakeAuthorizationService(), ProjectAccessTestHelpers.AllowAll(accessor, http), new FakeRunListStore(), new FakeWorkflowProjectReader(), new FakeTriggerVerifier { IsTrigger = isTrigger });
         controller.ControllerContext = ControllerTestHelpers.BuildContext(accessor, new System.Security.Claims.Claim("sub", subject.ToString()));
+        http.HttpContext = controller.ControllerContext.HttpContext;
         return controller;
     }
 

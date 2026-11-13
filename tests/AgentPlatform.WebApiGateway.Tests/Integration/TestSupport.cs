@@ -216,6 +216,17 @@ public static class TestSupport
         {
             await GrantPersonaAsync(tenantId, userId, personaName).ConfigureAwait(false);
         }
+        else
+        {
+            // A tenant member holding no persona (the "NoPersona" user the Admin user list reports).
+            await using var member = new SqlConnection(ConnectionString);
+            await member.OpenAsync().ConfigureAwait(false);
+            await using var memberCommand = member.CreateCommand();
+            memberCommand.CommandText = "INSERT INTO tenancy.TenantUsers (TenantId, UserId) VALUES (@TenantId, @UserId);";
+            memberCommand.Parameters.AddWithValue("@TenantId", tenantId);
+            memberCommand.Parameters.AddWithValue("@UserId", userId);
+            await memberCommand.ExecuteNonQueryAsync().ConfigureAwait(false);
+        }
 
         return userId;
     }

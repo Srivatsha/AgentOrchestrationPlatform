@@ -49,6 +49,16 @@ public static class TestSupport
     /// <param name="connection">An open connection to the real shared database.</param>
     /// <param name="name">A unique, human-readable tenant name (must satisfy the table's UNIQUE constraint).</param>
     /// <returns>The newly generated TenantId.</returns>
+    /// <summary>Builds the REAL SqlProjectAccessPolicy over the test database, with a permission checker whose GrantAll decides tenant-Admin-ness (personas.manage).</summary>
+    /// <param name="grantAll">True makes every permission (including personas.manage) granted, i.e. a tenant Admin.</param>
+    public static AgentPlatform.ProjectsService.Application.Interfaces.IProjectAccessPolicy AccessPolicy(bool grantAll) =>
+        AccessPolicy(new AgentPlatform.ProjectsService.Tests.Fakes.FakePermissionChecker { GrantAll = grantAll });
+
+    /// <summary>Builds the REAL SqlProjectAccessPolicy over the test database using the supplied permission checker.</summary>
+    /// <param name="permissions">The checker deciding whether the caller holds personas.manage.</param>
+    public static AgentPlatform.ProjectsService.Application.Interfaces.IProjectAccessPolicy AccessPolicy(AgentPlatform.ProjectsService.Application.Interfaces.IPermissionChecker permissions) =>
+        new SqlProjectAccessPolicy(ConnectionString, permissions);
+
     public static async Task<Guid> SeedTenantAsync(SqlConnection connection, string name)
     {
         var tenantId = Guid.NewGuid();

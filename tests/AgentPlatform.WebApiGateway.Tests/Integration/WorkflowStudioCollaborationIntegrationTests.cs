@@ -66,15 +66,22 @@ public sealed class WorkflowStudioCollaborationIntegrationTests : IAsyncLifetime
     }
 
     /// <summary>Builds the controller as a given user, so the identity comes from claims as in production.</summary>
-    private static WorkflowStudioCollaborationController Controller(IServiceProvider scoped, Guid userId) =>
-        new(scoped.GetRequiredService<IWorkflowCommentStore>(), scoped.GetRequiredService<IWorkflowAuditReader>(),
-            scoped.GetRequiredService<ITenantUserDirectory>(), scoped.GetRequiredService<ITenantContextAccessor>())
+    private static WorkflowStudioCollaborationController Controller(IServiceProvider scoped, Guid userId)
+    {
+        var http = new AgentPlatform.WebApiGateway.Tests.Unit.DeferredHttpContextAccessor();
+        var controller = new WorkflowStudioCollaborationController(scoped.GetRequiredService<IWorkflowCommentStore>(), scoped.GetRequiredService<IWorkflowAuditReader>(),
+            scoped.GetRequiredService<ITenantUserDirectory>(), scoped.GetRequiredService<ITenantContextAccessor>(),
+            AgentPlatform.WebApiGateway.Tests.Unit.ProjectAccessTestHelpers.AllowAll(scoped.GetRequiredService<ITenantContextAccessor>(), http),
+            scoped.GetRequiredService<IWorkflowProjectReader>(), scoped.GetRequiredService<IProjectScopeReader>())
         {
             ControllerContext = new ControllerContext
             {
                 HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim("sub", userId.ToString()) }, "test")) }
             }
         };
+        http.HttpContext = controller.ControllerContext.HttpContext;
+        return controller;
+    }
 
     /// <summary>Reads the HTTP status from an action result.</summary>
     private static int Status(IActionResult r) => r switch

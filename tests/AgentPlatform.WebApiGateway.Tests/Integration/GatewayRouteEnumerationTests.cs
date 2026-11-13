@@ -41,6 +41,7 @@ public sealed class GatewayRouteEnumerationTests : IClassFixture<AuthAndHealthIn
         ["POST api/v1/projects"] = Gated,
         ["PUT api/v1/projects/{}"] = Gated,
         ["POST api/v1/projects/{}/archive"] = Gated,
+        ["POST api/v1/projects/{}/restore"] = Gated,
         ["POST api/v1/projects/{}/members"] = Gated,
         ["DELETE api/v1/projects/{}/members/{}"] = Gated,
         ["POST api/v1/queues"] = Gated,
@@ -104,7 +105,7 @@ public sealed class GatewayRouteEnumerationTests : IClassFixture<AuthAndHealthIn
     {
         var policyRoutes = MappedEndpoints().Where(m => m.HasPolicy).Select(m => m.Key).Distinct().OrderBy(k => k, StringComparer.Ordinal).ToList();
 
-        var covered = RunOperationsPermissionTests.Routes().Concat(StudioRoutePermissionTests.Routes()).Concat(AgentCatalogRoutePermissionTests.Routes()).Concat(LlmSettingsHttpTests.Routes())
+        var covered = RunOperationsPermissionTests.Routes().Concat(StudioRoutePermissionTests.Routes()).Concat(AgentCatalogRoutePermissionTests.Routes()).Concat(LlmSettingsHttpTests.Routes()).Concat(AdminUsersHttpTests.Routes())
             .Select(r => Normalize((string)r[0], (string)r[1]))
             .Where(key => !AllowList.ContainsKey(key))
             .Distinct().OrderBy(k => k, StringComparer.Ordinal).ToList();

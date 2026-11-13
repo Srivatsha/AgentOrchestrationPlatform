@@ -22,6 +22,7 @@ public sealed class ProjectMembershipServiceTests
 {
     private readonly FakeProjectMemberStore _store = new();
     private readonly FakePermissionChecker _permissionChecker = new();
+    private readonly FakeProjectAccessPolicy _access = new();
     private readonly Guid _tenantId = Guid.NewGuid();
     private readonly Guid _callerId = Guid.NewGuid();
     private readonly Guid _projectId = Guid.NewGuid();
@@ -32,6 +33,7 @@ public sealed class ProjectMembershipServiceTests
     private ProjectMembershipService CreateSut() => new(
         _store,
         _permissionChecker,
+        _access,
         new FixedTenantContextAccessor(_tenantId),
         new FixedCallerContextAccessor(_callerId),
         TimeProvider.System,

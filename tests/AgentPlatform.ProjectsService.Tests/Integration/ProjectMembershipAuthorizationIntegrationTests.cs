@@ -43,6 +43,7 @@ public sealed class ProjectMembershipAuthorizationIntegrationTests
         var service = new ProjectMembershipService(
             store,
             permissionChecker,
+            TestSupport.AccessPolicy(permissionChecker),
             new FixedTenantContextAccessor(tenantId),
             new FixedCallerContextAccessor(unauthorizedCallerId),
             TimeProvider.System,
@@ -81,6 +82,7 @@ public sealed class ProjectMembershipAuthorizationIntegrationTests
         var service = new ProjectMembershipService(
             store,
             permissionChecker,
+            TestSupport.AccessPolicy(permissionChecker),
             new FixedTenantContextAccessor(tenantId),
             new FixedCallerContextAccessor(authorizedCallerId),
             TimeProvider.System,

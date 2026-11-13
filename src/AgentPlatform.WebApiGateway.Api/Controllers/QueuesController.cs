@@ -69,11 +69,8 @@ public sealed class QueuesController : ControllerBase
     {
         try
         {
-            if (!await _projectAccess.CanAccessAsync(request.ProjectId, HttpContext.RequestAborted).ConfigureAwait(false))
-            {
-                throw new QueueProjectNotFoundException();
-            }
-
+            // Project membership for a queue created in a project is enforced in the Queues service through its project validator
+            // (after the persona check, so a caller without the permission still gets 403).
             var queueId = await _management.CreateQueueAsync(request.Name, request.MaxRetries, request.ProjectId).ConfigureAwait(false);
             return Created($"/api/v1/queues/{queueId}", new { queueId });
         }

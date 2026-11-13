@@ -346,7 +346,7 @@ public sealed class FakeApprovalTaskListReader : IApprovalTaskListReader
     public TenantId? LastTenantId { get; private set; }
 
     /// <summary>Records the call and returns the known views for the ids asked.</summary>
-    public Task<IReadOnlyList<ApprovalTaskView>> GetAsync(TenantId tenantId, IReadOnlyList<Guid> taskIds, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<ApprovalTaskView>> GetAsync(TenantId tenantId, IReadOnlyList<Guid> taskIds, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null)
     {
         LastTenantId = tenantId;
         IReadOnlyList<ApprovalTaskView> found = taskIds.Select(id => Items.FirstOrDefault(i => i.TaskId == id)).Where(v => v is not null).Select(v => v!).ToList();
@@ -372,7 +372,7 @@ public sealed class FakeApprovalInbox : IApprovalInbox
     public TenantId? LastTenantId { get; private set; }
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<ApprovalTaskView>> ListAsync(TenantId tenantId, ApprovalListState state, int limit, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<ApprovalTaskView>> ListAsync(TenantId tenantId, ApprovalListState state, int limit, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null)
     {
         LastTenantId = tenantId;
         LastState = state;
@@ -380,7 +380,7 @@ public sealed class FakeApprovalInbox : IApprovalInbox
     }
 
     /// <inheritdoc />
-    public Task<ApprovalTaskDetailView> GetAsync(TenantId tenantId, Guid taskId, CancellationToken cancellationToken = default)
+    public Task<ApprovalTaskDetailView> GetAsync(TenantId tenantId, Guid taskId, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null)
     {
         LastTenantId = tenantId;
         return GetException is not null ? Task.FromException<ApprovalTaskDetailView>(GetException) : Task.FromResult(Detail!);
@@ -479,4 +479,64 @@ public sealed class FakeAuthorizationService : Microsoft.AspNetCore.Authorizatio
     /// <summary>Policy-name checks are not used by the controller under test.</summary>
     public Task<Microsoft.AspNetCore.Authorization.AuthorizationResult> AuthorizeAsync(System.Security.Claims.ClaimsPrincipal user, object? resource, string policyName) =>
         throw new NotSupportedException();
+}
+
+// ---- build-admin-users: project-membership test doubles --------------------------------------------------------
+
+/// <summary>Lets a test build a CallerProjectAccess before the controller's HttpContext exists, then attach it.</summary>
+public sealed class DeferredHttpContextAccessor : Microsoft.AspNetCore.Http.IHttpContextAccessor
+{
+    /// <summary>The request the helper reads the validated subject from; assign after the controller context is built.</summary>
+    public Microsoft.AspNetCore.Http.HttpContext? HttpContext { get; set; }
+}
+
+/// <summary>A policy that treats every caller as a tenant Admin: unit tests of unrelated behaviour keep their meaning. Membership itself is covered by ProjectMembershipEnforcementTests with the real SQL policy.</summary>
+public sealed class AllowAllProjectAccessPolicy : AgentPlatform.ProjectsService.Application.Interfaces.IProjectAccessPolicy
+{
+    /// <inheritdoc/>
+    public Task<bool> IsTenantAdministratorAsync(Guid tenantId, Guid userId, CancellationToken ct) => Task.FromResult(true);
+
+    /// <inheritdoc/>
+    public Task<AgentPlatform.ProjectsService.Application.Models.ProjectAccessScope> GetAccessScopeAsync(Guid tenantId, Guid userId, CancellationToken ct) =>
+        Task.FromResult(AgentPlatform.ProjectsService.Application.Models.ProjectAccessScope.All());
+
+    /// <inheritdoc/>
+    public Task<bool> CanAccessProjectAsync(Guid tenantId, Guid userId, Guid projectId, CancellationToken ct) => Task.FromResult(true);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyCollection<Guid>> ListOwnedProjectIdsAsync(Guid tenantId, Guid userId, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyCollection<Guid>>(Array.Empty<Guid>());
+
+    /// <inheritdoc/>
+    public Task<bool> CanAdministerProjectAsync(Guid tenantId, Guid userId, Guid projectId, CancellationToken ct) => Task.FromResult(true);
+}
+
+/// <summary>Builds the per-request project access helper for unit tests.</summary>
+public static class ProjectAccessTestHelpers
+{
+    /// <summary>A CallerProjectAccess whose policy allows everything.</summary>
+    /// <param name="tenant">The tenant accessor the controller also uses.</param>
+    /// <param name="http">The deferred accessor to attach the controller's HttpContext to after construction.</param>
+    public static AgentPlatform.WebApiGateway.Api.Auth.CallerProjectAccess AllowAll(AgentPlatform.MultiTenancy.Application.Interfaces.ITenantContextAccessor tenant, DeferredHttpContextAccessor http) =>
+        new(new AllowAllProjectAccessPolicy(), tenant, http);
+}
+
+/// <summary>Workflow-project reader fake: every workflow exists and has no project.</summary>
+public sealed class FakeWorkflowProjectReader : IWorkflowProjectReader
+{
+    /// <inheritdoc/>
+    public Task<WorkflowProjectLookup> FindAsync(Guid tenantId, Guid workflowId, CancellationToken ct) => Task.FromResult(new WorkflowProjectLookup(true, null));
+}
+
+/// <summary>Project-scope reader fake: nothing is found, so project gating falls through to the code under test.</summary>
+public sealed class FakeProjectScopeReader : IProjectScopeReader
+{
+    /// <inheritdoc/>
+    public Task<WorkflowProjectLookup> OfQueueAsync(Guid tenantId, Guid queueId, CancellationToken ct) => Task.FromResult(new WorkflowProjectLookup(false, null));
+
+    /// <inheritdoc/>
+    public Task<WorkflowProjectLookup> OfApprovalTaskAsync(Guid tenantId, Guid taskId, CancellationToken ct) => Task.FromResult(new WorkflowProjectLookup(false, null));
+
+    /// <inheritdoc/>
+    public Task<WorkflowProjectLookup> OfWorkflowCommentAsync(Guid tenantId, Guid commentId, CancellationToken ct) => Task.FromResult(new WorkflowProjectLookup(false, null));
 }

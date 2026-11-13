@@ -29,6 +29,7 @@ public sealed class ServiceGatedWritePermissionTests : IClassFixture<AuthAndHeal
         "POST api/v1/projects",
         "PUT api/v1/projects/{}",
         "POST api/v1/projects/{}/archive",
+        "POST api/v1/projects/{}/restore",
         "POST api/v1/projects/{}/members",
         "DELETE api/v1/projects/{}/members/{}",
         "POST api/v1/queues",
@@ -92,7 +93,8 @@ public sealed class ServiceGatedWritePermissionTests : IClassFixture<AuthAndHeal
 
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsJsonAsync($"/api/v1/projects/{projectId}/members", new { userId = target, personaRoleId = viewerRole })).StatusCode);
         var members = "SELECT COUNT(*) FROM projects.ProjectMembers WHERE ProjectId = @P";
-        Assert.Equal(1, await PersonaTenant.ScalarAsync(members, ("@P", projectId)));
+        // The creating Admin is a member (Project Owner persona) of the new project, plus the member just added.
+        Assert.Equal(2, await PersonaTenant.ScalarAsync(members, ("@P", projectId)));
 
         foreach (var persona in Refused)
         {
@@ -105,15 +107,32 @@ public sealed class ServiceGatedWritePermissionTests : IClassFixture<AuthAndHeal
 
         Assert.Equal(1, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM projects.Projects WHERE ProjectId = @P AND Name = 'original'", ("@P", projectId)));
         Assert.Equal(statusBefore, await PersonaTenant.ScalarAsync("SELECT StatusId FROM projects.Projects WHERE ProjectId = @P", ("@P", projectId)));
-        Assert.Equal(1, await PersonaTenant.ScalarAsync(members, ("@P", projectId)));
+        Assert.Equal(2, await PersonaTenant.ScalarAsync(members, ("@P", projectId)));
 
+        // A Project Owner persona holds projects.manage tenant-wide, but is not a member of this project: the same 404 as a missing project
+        // (build-admin-users). Once an Admin makes them a member with the Project Owner persona they can manage it.
         using var owner = await _tenant.ClientAsync(_factory, "Project Owner");
+        var ownerRole = await RoleIdAsync("Project Owner");
+        Assert.Equal(HttpStatusCode.NotFound, (await owner.PutAsJsonAsync($"/api/v1/projects/{projectId}", new { name = "renamed", description = "x" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsJsonAsync($"/api/v1/projects/{projectId}/members", new { userId = _tenant.Users["Project Owner"], personaRoleId = ownerRole })).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await owner.PutAsJsonAsync($"/api/v1/projects/{projectId}", new { name = "renamed", description = "x" })).StatusCode);
         Assert.Equal(1, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM projects.Projects WHERE ProjectId = @P AND Name = 'renamed'", ("@P", projectId)));
         Assert.Equal(HttpStatusCode.NoContent, (await owner.DeleteAsync($"/api/v1/projects/{projectId}/members/{target}")).StatusCode);
-        Assert.Equal(0, await PersonaTenant.ScalarAsync(members, ("@P", projectId)));
+        Assert.Equal(2, await PersonaTenant.ScalarAsync(members, ("@P", projectId)));
         Assert.Equal(HttpStatusCode.NoContent, (await owner.PostAsync($"/api/v1/projects/{projectId}/archive", null)).StatusCode);
         Assert.NotEqual(statusBefore, await PersonaTenant.ScalarAsync("SELECT StatusId FROM projects.Projects WHERE ProjectId = @P", ("@P", projectId)));
+
+        // Restore (build-admin-users) needs projects.manage plus Admin or owner: refused personas get 403 and the project stays archived;
+        // the owner member restores it.
+        foreach (var persona in Refused)
+        {
+            using var client = await _tenant.ClientAsync(_factory, persona);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync($"/api/v1/projects/{projectId}/restore", null)).StatusCode);
+        }
+
+        Assert.NotEqual(statusBefore, await PersonaTenant.ScalarAsync("SELECT StatusId FROM projects.Projects WHERE ProjectId = @P", ("@P", projectId)));
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.PostAsync($"/api/v1/projects/{projectId}/restore", null)).StatusCode);
+        Assert.Equal(statusBefore, await PersonaTenant.ScalarAsync("SELECT StatusId FROM projects.Projects WHERE ProjectId = @P", ("@P", projectId)));
     }
 
     /// <summary>Queues: create and add-item need queues.manage; a Viewer and a persona-less member are refused and nothing is stored.</summary>

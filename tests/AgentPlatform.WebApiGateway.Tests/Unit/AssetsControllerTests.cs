@@ -99,10 +99,13 @@ public sealed class AssetsControllerTests
     private static (AssetsController Controller, RecordingAssets Assets) Build()
     {
         var assets = new RecordingAssets();
-        var controller = new AssetsController(assets, assets, assets)
+        var tenant = new FakeTenantContextAccessor();
+        var http = new DeferredHttpContextAccessor();
+        var controller = new AssetsController(assets, assets, assets, ProjectAccessTestHelpers.AllowAll(tenant, http))
         {
-            ControllerContext = ControllerTestHelpers.BuildContext(new FakeTenantContextAccessor()),
+            ControllerContext = ControllerTestHelpers.BuildContext(tenant),
         };
+        http.HttpContext = controller.ControllerContext.HttpContext;
         return (controller, assets);
     }
 

@@ -18,6 +18,7 @@ public sealed class ProjectServiceTests
 {
     private readonly FakeProjectStore _store = new();
     private readonly FakePermissionChecker _permissionChecker = new() { GrantAll = true };
+    private readonly FakeProjectAccessPolicy _access = new();
     private readonly Guid _tenantId = Guid.NewGuid();
     private readonly Guid _callerId = Guid.NewGuid();
     private readonly DateTimeOffset _now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
@@ -26,6 +27,7 @@ public sealed class ProjectServiceTests
     private ProjectService CreateSut() => new(
         _store,
         _permissionChecker,
+        _access,
         new FixedTenantContextAccessor(_tenantId),
         new FixedCallerContextAccessor(_callerId),
         new ManualTimeProvider(_now),

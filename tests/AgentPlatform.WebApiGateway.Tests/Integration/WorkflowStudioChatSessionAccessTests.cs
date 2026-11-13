@@ -95,14 +95,17 @@ public sealed class WorkflowStudioChatSessionAccessTests : IAsyncLifetime
     /// <summary>Builds the controller as a given user, so the identity comes from claims as in production.</summary>
     private static WorkflowStudioChatController BuildController(IServiceProvider scoped, Guid callerUserId, CountingLlmGateway gateway)
     {
+        var http = new DeferredHttpContextAccessor();
         var controller = new WorkflowStudioChatController(
             gateway,
             scoped.GetRequiredService<ITenantContextAccessor>(),
             new FixedClassifier(),
-            scoped.GetRequiredService<IChatSessionStore>())
+            scoped.GetRequiredService<IChatSessionStore>(),
+            ProjectAccessTestHelpers.AllowAll(scoped.GetRequiredService<ITenantContextAccessor>(), http))
         {
             ControllerContext = ControllerTestHelpers.BuildContext(new FakeTenantContextAccessor(), new Claim("sub", callerUserId.ToString())),
         };
+        http.HttpContext = controller.ControllerContext.HttpContext;
         return controller;
     }
 

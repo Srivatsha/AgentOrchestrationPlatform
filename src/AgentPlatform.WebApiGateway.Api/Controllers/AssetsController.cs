@@ -76,12 +76,8 @@ public sealed class AssetsController : ControllerBase
 
         try
         {
-            // Project membership: writing into a project needs access to it; a hidden project is the same 404 as a missing one.
-            if (!await _projectAccess.CanAccessAsync(request.ProjectId, HttpContext.RequestAborted).ConfigureAwait(false))
-            {
-                throw new AssetProjectNotFoundException();
-            }
-
+            // Project membership for a write into a project is enforced in the Assets service through its project validator
+            // (after the persona check, so a caller without the permission still gets 403): a hidden project is the same 404 as a missing one.
             switch (request.AssetTypeName)
             {
                 case "Text":
@@ -165,11 +161,6 @@ public sealed class AssetsController : ControllerBase
     {
         try
         {
-            if (!await _projectAccess.CanAccessAsync(projectId, HttpContext.RequestAborted).ConfigureAwait(false))
-            {
-                throw new AssetProjectNotFoundException();
-            }
-
             await _writer.DeleteAsync(name, projectId).ConfigureAwait(false);
             return NoContent();
         }
