@@ -1,4 +1,4 @@
--- File: 0038_Projects_MembershipBackfill.sql
+-- File: 0039_Projects_MembershipBackfill.sql
 -- build-admin-users, phase A (data migration). Owner decision 2026-11-12: project access follows
 -- per-user membership in projects.ProjectMembers - a user may view, run, author or chat in a project
 -- only when they are a member of it (or a tenant Admin). Before the server starts enforcing that,
@@ -32,8 +32,8 @@
 -- created database the dev seed projects are created after this script and are not backfilled. On an
 -- existing database (the real upgrade path) every project already exists and is covered.
 --
--- NUMBERING: provisional; the parallel build-agent-tool-calling chunk may also take 0038 and the
--- Architect renumbers at merge. Self-contained, with no GO batches.
+-- NUMBERING: renumbered from 0038 to 0039 because build-agent-tool-calling takes 0038
+-- (0038_Agents_ToolCallCaps.sql). Self-contained, with no GO batches.
 
 INSERT INTO projects.ProjectMembers (ProjectId, UserId, RoleId, AddedAt, TenantId)
 SELECT p.ProjectId, tu.UserId, best.RoleId, SYSUTCDATETIME(), p.TenantId

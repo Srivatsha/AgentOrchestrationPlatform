@@ -63,13 +63,13 @@ public sealed class ApprovalsHitlDbContext : DbContext, IHasTenantContextAccesso
     /// <summary><c>execution.RunHistory</c> - read-only, tenant-filtered parent (see this file's header).</summary>
     public DbSet<RunHistoryRecord> RunHistory => Set<RunHistoryRecord>();
 
-    /// <summary><c>tenancy.Users</c> - read-only reference data.</summary>
     /// <summary>Read-only mapping of registry.WorkflowVersions (run to workflow, for project resolution).</summary>
     public DbSet<WorkflowVersionRefRecord> WorkflowVersions => Set<WorkflowVersionRefRecord>();
 
     /// <summary>Read-only, tenant-filtered mapping of registry.WorkflowDefinitions (workflow to project).</summary>
     public DbSet<WorkflowDefinitionRefRecord> WorkflowDefinitions => Set<WorkflowDefinitionRefRecord>();
 
+    /// <summary><c>tenancy.Users</c> - read-only reference data.</summary>
     public DbSet<UserRecord> Users => Set<UserRecord>();
 
     /// <summary><c>tenancy.Roles</c> - read-only reference data.</summary>

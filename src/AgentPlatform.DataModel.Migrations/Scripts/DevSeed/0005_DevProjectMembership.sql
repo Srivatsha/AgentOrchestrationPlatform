@@ -1,6 +1,6 @@
 -- File: 0005_DevProjectMembership.sql
--- build-admin-users: dev seed companion to Schema/0038_Projects_MembershipBackfill.sql. DevSeed scripts run AFTER
--- all Schema scripts, so the projects created by DevSeed/0003 on a freshly built database appear after the 0038
+-- build-admin-users: dev seed companion to Schema/0039_Projects_MembershipBackfill.sql. DevSeed scripts run AFTER
+-- all Schema scripts, so the projects created by DevSeed/0003 on a freshly built database appear after the 0039
 -- backfill ran and would have no members (and, now that project access follows membership, nobody but an Admin
 -- could see them). This script applies the same rule to them: every tenant member becomes a member of every
 -- project in their tenant, with the user's highest tenant persona (Admin > Author > Approver > Viewer, Viewer as
