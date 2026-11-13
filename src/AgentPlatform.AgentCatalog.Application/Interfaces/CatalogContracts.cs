@@ -97,4 +97,34 @@ public interface IToolCatalogWriter
     /// 4. Capture the tool's name and description onto the version and set Published; both are immutable from here.
     /// </remarks>
     Task PublishVersionAsync(Guid toolVersionId, string? expectedRowVersion, CancellationToken cancellationToken);
+
+    /// <summary>Archives a tool (idempotent); requires tools.manage. Amended 2026-11-12 (build-agent-tool-calling).</summary>
+    /// <param name="toolId">The tool to archive; a missing or other-tenant tool is not found.</param>
+    /// <param name="cancellationToken">Cancels the archive.</param>
+    /// <remarks>
+    /// An archived tool disappears from lists and can no longer be added to an agent draft. An agent version that already
+    /// pins one of its versions is refused at publish, at promotion and at run time (the run fails before any model call
+    /// with a clear reason); nothing is deleted.
+    /// </remarks>
+    Task ArchiveToolAsync(Guid toolId, CancellationToken cancellationToken);
+}
+
+/// <summary>Reads and changes a tenant's tool-call maximum (amended 2026-11-12, build-agent-tool-calling).</summary>
+public interface ITenantAgentSettingsService
+{
+    /// <summary>Reads the tenant's maximum; with no row it is the configured platform default.</summary>
+    /// <param name="tenantId">The tenant (from the validated token or the run).</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The effective maximum and where it came from.</returns>
+    Task<AgentToolCallSettings> GetAsync(Guid tenantId, CancellationToken cancellationToken);
+
+    /// <summary>Sets the tenant's maximum. Lowering it never edits an existing version; the Runner enforces the lower of the two.</summary>
+    /// <param name="tenantId">The tenant (from the validated token).</param>
+    /// <param name="maxToolCallsPerResponse">1 to 64.</param>
+    /// <param name="maxToolCallsPerNode">1 to 1000, at least the per-response value.</param>
+    /// <param name="actorUserId">The authenticated user making the change.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The stored settings.</returns>
+    /// <exception cref="AgentPlatform.AgentCatalog.Domain.Exceptions.AgentCatalogValidationException">When a value is out of range or the order is wrong.</exception>
+    Task<AgentToolCallSettings> SetAsync(Guid tenantId, int maxToolCallsPerResponse, int maxToolCallsPerNode, Guid actorUserId, CancellationToken cancellationToken);
 }

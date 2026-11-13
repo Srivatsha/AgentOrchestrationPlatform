@@ -91,7 +91,9 @@ public sealed class AgentHarnessService : IAgentHarness
     /// <remarks>
     /// Steps (this component's own internal loop — see this file's header for why it is not the
     /// workflow graph's loop-back mechanism):
-    /// 0. Agent runs (request.Agent set; agent.invoke only): start from a fresh context, use the request's
+    /// 0. Agent runs (request.Agent set; agent.invoke only): send the prompt as typed role messages (system instructions, user
+    ///    task, assistant tool calls, tool results as Tool messages), and refuse a tool call the provider adapter flagged malformed
+    ///    as a recorded outcome before any dispatch. Start from a fresh context, use the request's
     ///    tool binding as the allow-list and the only dispatch path (a tool name outside it is refused
     ///    before dispatch and fed back as a structured result), the agent's own iteration ceiling, a strict
     ///    prompt-size limit (ContextLimitExceeded), and treat a failed LLM call as LlmCallFailed. Every
@@ -144,6 +146,11 @@ public sealed class AgentHarnessService : IAgentHarness
         var agent = request.Agent;
         var ceiling = agent?.MaxIterations ?? _options.MaxToolCallIterations;
         var toolRecords = agent is null ? null : new List<HarnessToolCallRecord>();
+        // Every tool call id seen on this node so far (earlier turns, including ones a later compaction may drop).
+        var usedToolCallIds = new HashSet<string>(
+            context.Turns.SelectMany(t => t.ToolCalls).Select(c => c.ToolCallId), StringComparer.Ordinal);
+        // Every raw model-supplied id seen on this node (seeded from the context like the set above), so a repeated unsafe id is caught.
+        var seenModelIds = new HashSet<string>(usedToolCallIds, StringComparer.Ordinal);
         var dispatchedThisRun = 0;
         // Tools are only ever dispatched when the request offered some (an agent run, or harness.turn with
         // schemas). A provider response carrying tool calls for a request that offered none is never acted on.
@@ -190,7 +197,9 @@ public sealed class AgentHarnessService : IAgentHarness
                 assembled.FlattenedText,
                 request.ToolSchemas,
                 new Dictionary<string, string> { ["complexity"] = "deep-reasoning" },
-                agent?.ModelAlias);
+                agent?.ModelAlias,
+                // Agent runs send typed role messages (spec section 8, amended 2026-11-12); harness.turn keeps its one flattened user message.
+                agent is null ? null : assembled.Messages);
 
             var response = await _llmClient.CompleteAsync(llmRequest, ct).ConfigureAwait(false);
             iterations++;
@@ -224,16 +233,17 @@ public sealed class AgentHarnessService : IAgentHarness
                 return new HarnessResult(HarnessOutcome.FinalAnswer, finalText, context, iterations, toolRecords);
             }
 
+            var uniqueCalls = EnsureUniqueToolCallIds(parsed.ToolCalls, usedToolCallIds, seenModelIds, iterations);
             var assistantTurn = AgentTurn.Create(
                 AgentTurnRole.Assistant,
                 response.AssistantText,
-                toolCalls: parsed.ToolCalls,
+                toolCalls: uniqueCalls,
                 knownTokenCount: response.Usage.CompletionTokens);
             context = context.WithAppendedTurn(assistantTurn);
 
-            var outcomes = new List<ToolCallOutcome>(parsed.ToolCalls.Count);
+            var outcomes = new List<ToolCallOutcome>(uniqueCalls.Count);
             var dispatchedThisResponse = 0;
-            foreach (var toolCall in parsed.ToolCalls)
+            foreach (var toolCall in uniqueCalls)
             {
                 ct.ThrowIfCancellationRequested();
 
@@ -244,6 +254,20 @@ public sealed class AgentHarnessService : IAgentHarness
                 if (agent is null)
                 {
                     invocationResult = await _toolInvoker.InvokeAsync(invocationRequest, ct).ConfigureAwait(false);
+                }
+                else if (toolCall.MalformedReason is not null)
+                {
+                    // The provider adapter flagged this call malformed (no id or name, or arguments that are not a JSON
+                    // object). It is recorded as a refused outcome and never reaches the binding; it does not count toward a cap.
+                    refused = true;
+                    _logger.LogWarning(
+                        "Refused a malformed tool call ({Reason}) for run {RunId} node {NodeId}.",
+                        toolCall.MalformedReason, request.RunId, request.NodeId);
+                    invocationResult = new ToolInvocationResult(
+                        toolCall.ToolCallId,
+                        false,
+                        ToolRefusals.MalformedJson(toolCall.ToolName, toolCall.MalformedReason),
+                        ToolInvocationErrorKind.Refused);
                 }
                 else if (dispatchedThisResponse >= agent.MaxToolCallsPerResponse || dispatchedThisRun >= agent.MaxToolCallsPerRun)
                 {
@@ -337,5 +361,83 @@ public sealed class AgentHarnessService : IAgentHarness
 
         var taskTurn = AgentTurn.Create(AgentTurnRole.User, request.TaskInput, isPinned: true);
         return context.WithAppendedTurn(taskTurn);
+    }
+
+    /// <summary>
+    /// Makes every tool call id in a response unique on this node and provider-safe: a model-supplied id repeated within the
+    /// response, or reusing an id from an earlier turn, is replaced by a platform-assigned id and flagged <c>duplicate_id</c> so
+    /// it is refused; an id that is not provider-safe is silently renamed and the call is otherwise handled normally.
+    /// </summary>
+    /// <param name="calls">The calls the parser produced for this response.</param>
+    /// <param name="usedIds">Every id already used on this node; updated with the ids of this response.</param>
+    /// <param name="seenModelIds">Every raw model-supplied id already seen on this node (safe or not); updated with this response's.</param>
+    /// <param name="iteration">The 1-based loop iteration, used to build deterministic platform ids.</param>
+    /// <returns>The calls in the same order, with colliding or unsafe ids replaced.</returns>
+    /// <remarks>
+    /// Design: providers reject two tool results carrying the same id, and Anthropic additionally requires ids to match
+    /// <c>^[a-zA-Z0-9_-]+$</c>, so neither a collision nor an unsafe id can simply be passed on (a history built on one provider
+    /// may be replayed to another through a fallback chain). A safe id is <c>[A-Za-z0-9_-]{1,40}</c>. Platform ids never embed
+    /// model text: <c>dup_{iteration}_{n}</c> for a duplicate and <c>tc_{iteration}_{n}</c> for an unsafe id, bumped until
+    /// unused, and deterministic (no randomness) because node results may be replayed. Choice for H1: an unsafe id is a silent
+    /// safe rename that still dispatches, since the id is only a correlation key; it is not a malformed refusal. Ids are
+    /// compared ordinally. A raw model id seen earlier on the node is a duplicate even when it is unsafe (its first use was renamed).
+    /// A new, safe model id that matches a platform id handed out earlier on the node is also refused as <c>duplicate_id</c>
+    /// (fails closed; the model sees an error result and can retry).
+    /// Steps:
+    /// 1. For each call, note whether its raw id was already seen on the node, and record it as seen.
+    /// 2. If the id is safe, not a raw repeat and unused, keep it and mark it used.
+    /// 3. Otherwise pick the first free platform id (dup_ for a duplicate or raw repeat, tc_ for a first-time unsafe id) and mark it used.
+    /// 4. A duplicate keeps an earlier malformed reason or gets duplicate_id; a first-time unsafe id keeps its reason unchanged.
+    /// </remarks>
+    private static IReadOnlyList<ParsedToolCall> EnsureUniqueToolCallIds(
+        IReadOnlyList<ParsedToolCall> calls, HashSet<string> usedIds, HashSet<string> seenModelIds, int iteration)
+    {
+        var result = new List<ParsedToolCall>(calls.Count);
+        foreach (var call in calls)
+        {
+            var safe = IsProviderSafeToolCallId(call.ToolCallId);
+            var rawRepeat = !string.IsNullOrEmpty(call.ToolCallId) && !seenModelIds.Add(call.ToolCallId);
+            if (safe && !rawRepeat && usedIds.Add(call.ToolCallId))
+            {
+                result.Add(call);
+                continue;
+            }
+
+            var duplicate = safe || rawRepeat;
+            var prefix = duplicate ? "dup" : "tc";
+            var n = 1;
+            string fresh;
+            do
+            {
+                fresh = $"{prefix}_{iteration}_{n++}";
+            }
+            while (!usedIds.Add(fresh));
+            result.Add(call with { ToolCallId = fresh, MalformedReason = call.MalformedReason ?? (duplicate ? "duplicate_id" : null) });
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// True when the id is 1 to 40 characters of ASCII letters, digits, underscore or hyphen.
+    /// </summary>
+    /// <param name="id">The model-supplied tool call id.</param>
+    /// <returns>Whether every provider accepts the id as is.</returns>
+    private static bool IsProviderSafeToolCallId(string? id)
+    {
+        if (string.IsNullOrEmpty(id) || id.Length > 40)
+        {
+            return false;
+        }
+
+        foreach (var c in id)
+        {
+            if (!(c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '-'))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

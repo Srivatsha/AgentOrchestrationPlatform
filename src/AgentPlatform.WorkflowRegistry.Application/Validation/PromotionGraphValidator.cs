@@ -110,7 +110,7 @@ public static class PromotionGraphValidator
     /// Steps:
     /// 1. AgentVersionId must be a literal GUID (a binding or the word latest is refused: a run never resolves latest).
     /// 2. The version must exist for this tenant, be Published, belong to the named AgentId, and its agent must not be archived.
-    /// 3. Every tool version it pins must resolve for this tenant (TOOL_VERSION_NOT_FOUND otherwise, compared against the pinned count) and be Published (checked again because promotion is the last gate).
+    /// 3. Every tool version it pins must resolve for this tenant (TOOL_VERSION_NOT_FOUND otherwise, compared against the pinned count), be Published (checked again because promotion is the last gate), and belong to a tool that is not archived (TOOL_ARCHIVED, amended 2026-11-12).
     /// The credential scopes the tools ask for are checked against the allowed list by the caller, using the same derivation the promote path declares.
     /// </remarks>
     private static IEnumerable<PromotionIssue> CheckAgentPins(WorkflowGraphDocument graph, IReadOnlyDictionary<Guid, ResolvedAgentPin>? agentPins)
@@ -159,6 +159,11 @@ public static class PromotionGraphValidator
             foreach (var tool in pin.Tools.Where(t => !t.IsPublished))
             {
                 yield return new PromotionIssue("TOOL_VERSION_NOT_PUBLISHED", $"{Name(node)} uses tool '{tool.ToolName}', whose pinned version is not published.", node.NodeId);
+            }
+
+            foreach (var tool in pin.Tools.Where(t => t.IsArchived))
+            {
+                yield return new PromotionIssue("TOOL_ARCHIVED", $"{Name(node)} uses tool '{tool.ToolName}', which has been archived. Pin an agent version that uses a current tool.", node.NodeId);
             }
         }
     }

@@ -63,14 +63,47 @@ public sealed class LlmGatewayService : ILlmGateway
         _logger = logger;
     }
 
+    /// <summary>The <see cref="LlmResponse.ErrorCategory"/> for a request refused because an offered tool name is invalid or repeated.</summary>
+    public const string InvalidToolDefinitionCategory = "InvalidToolDefinition";
+
     /// <summary>Fixed placeholder substituted for any message an upstream caller has flagged <see cref="LlmMessage.IsSensitive"/>, regardless of whether it matches any of IRedactionFilter's own patterns.</summary>
     private const string HardMaskedPlaceholder = "[REDACTED_SENSITIVE_FIELD]";
+
+    /// <summary>Redacts one tool call's arguments and keeps the result a JSON object so every adapter can still send it.</summary>
+    /// <param name="argumentsJson">The arguments JSON text the model produced.</param>
+    /// <returns>The redacted arguments: the filtered text when it is still a JSON object, otherwise an object wrapping the filtered text.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Run the same pattern filter used for message content over the text.
+    /// 2. If the result is still a JSON object, use it; a match that cut through the JSON is wrapped as
+    ///    {"redacted_arguments": "..."} so the outbound request stays well formed and the secret never leaves.
+    /// </remarks>
+    private string RedactToolArguments(string argumentsJson)
+    {
+        var redacted = _redactor.Redact(argumentsJson);
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(redacted);
+            if (document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object)
+            {
+                return redacted;
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // Falls through to the wrapped form below.
+        }
+
+        return System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string> { ["redacted_arguments"] = redacted });
+    }
 
     /// <inheritdoc/>
     /// <remarks>
     /// Steps (revised per a security review of this chunk - see the inline comments below for what
     /// changed and why; the fixed component-technical-specification.md §9 Steps text describes the
     /// core shape, this adds a pre-call budget check and route-binding the same text does not rule out):
+    /// 0. (Added 2026-11-12) Refuse, with no provider call and no cost, a request whose offered tools have an invalid
+    ///    or repeated name (category InvalidToolDefinition).
     /// 1. Run IRedactionFilter over the outbound prompt, masking any
     ///    field tagged sensitive by the calling context (e.g. data
     ///    pulled from a mainframe screen in this run).
@@ -95,6 +128,26 @@ public sealed class LlmGatewayService : ILlmGateway
     /// </remarks>
     public async Task<LlmResponse> CompleteAsync(LlmRequest request, CancellationToken ct)
     {
+        // Step 0 (amended 2026-11-12, tool calling): refuse an invalid tool definition before anything else happens, so no
+        // routing, budget row, key resolution or provider call is ever made for it. Every provider rejects a tool name
+        // outside the shared pattern, and a model must never be offered a name that was silently changed.
+        if (request.Tools is { Count: > 0 } offered)
+        {
+            var invalid = offered.FirstOrDefault(t => !LlmToolDefinition.IsValidName(t.Name))
+                ?? offered.GroupBy(t => t.Name, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.First()).FirstOrDefault();
+            if (invalid is not null)
+            {
+                _logger.LogWarning(
+                    "LLM call for run {RunId}, tenant {TenantId} refused before dispatch: an offered tool name is invalid or repeated (name length {Length}).",
+                    request.RunId, request.TenantId, invalid.Name.Length);
+                return new LlmResponse(ProviderId: "none", ModelId: "unknown", CompletionText: string.Empty,
+                    PromptTokens: 0, CompletionTokens: 0, Latency: TimeSpan.Zero, CostUsd: 0m,
+                    BudgetStatus: BudgetStatus.Ok, IsError: true,
+                    ErrorMessage: $"A tool name must match {LlmToolDefinition.NamePattern} and be unique; the request was not sent to any provider.",
+                    ErrorCategory: InvalidToolDefinitionCategory);
+            }
+        }
+
         // Step 1: redact before anything leaves this process. This happens unconditionally,
         // before routing/rate-limiting even run, so redaction is provably "before the network
         // call," not a step that could be skipped by an early return further down.
@@ -107,7 +160,9 @@ public sealed class LlmGatewayService : ILlmGateway
         var redactedContents = request.Messages
             .Select(m => m.IsSensitive ? HardMaskedPlaceholder : _redactor.Redact(m.Content))
             .ToArray();
-        var redactedRequest = request.WithRedactedMessages(redactedContents);
+        // Typed roles (amended 2026-11-12): the arguments of every assistant tool call are redacted too, and a
+        // tool message's content is just another message content, so a tool result passes through the same filter.
+        var redactedRequest = request.WithRedactedMessages(redactedContents, RedactToolArguments);
 
         // Step 2: pre-call budget check (SECURITY REVIEW FIX, blocking finding B5). Checked before
         // routing/rate-limiting/the provider call itself, so an already-exhausted tenant or run is

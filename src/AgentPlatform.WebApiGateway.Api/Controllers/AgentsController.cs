@@ -8,14 +8,20 @@
 //   agents.manage  - create, save draft, archive
 //   agents.publish - publish a version (the service also applies maker-checker); the request carries
 //                    the version's ETag as If-Match, so exactly the reviewed content is published
+// GET and PUT /api/v1/agents/settings (amended 2026-11-12, build-agent-tool-calling) read and change the
+// tenant-wide maximum for agent tool calls. Policy agents.manage AND the caller must be a tenant
+// administrator (the same rule as the tenant LLM settings: Project Owner also holds agents.manage, so the
+// permission alone is not enough); the tenant and the actor come from the validated token only.
 // The tenant, owner and author are never request fields. A missing record and another tenant's record
 // return the identical 404. Running an agent is build-agent-invoke, not here.
 
 using AgentPlatform.AgentCatalog.Application.Interfaces;
+using System.Security.Claims;
 using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.WebApiGateway.Api.Contracts;
+using AgentPlatform.WebApiGateway.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -31,18 +37,30 @@ public sealed class AgentsController : CatalogControllerBase
     private readonly IAgentCatalogWriter _writer;
     private readonly IProjectValidator _projects;
     private readonly ITenantContextAccessor _tenant;
+    private readonly ITenantAgentSettingsService _settings;
+    private readonly IProjectAccessResolver _access;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="reader">Catalog reads.</param>
     /// <param name="writer">Catalog writes.</param>
     /// <param name="projects">Tenant-scoped project existence, for the list filter.</param>
     /// <param name="tenant">The ambient tenant, populated from validated claims.</param>
-    public AgentsController(IAgentCatalogReader reader, IAgentCatalogWriter writer, IProjectValidator projects, ITenantContextAccessor tenant)
+    /// <param name="settings">The tenant's tool-call maximum.</param>
+    /// <param name="access">Answers whether the caller is a tenant administrator (the settings routes' extra rule).</param>
+    public AgentsController(
+        IAgentCatalogReader reader,
+        IAgentCatalogWriter writer,
+        IProjectValidator projects,
+        ITenantContextAccessor tenant,
+        ITenantAgentSettingsService settings,
+        IProjectAccessResolver access)
     {
         _reader = reader;
         _writer = writer;
         _projects = projects;
         _tenant = tenant;
+        _settings = settings;
+        _access = access;
     }
 
     /// <summary>Lists the tenant's non-archived agents, optionally those of one project plus tenant-wide ones.</summary>
@@ -112,7 +130,8 @@ public sealed class AgentsController : CatalogControllerBase
             agentId,
             new AgentDraft(
                 request.SystemInstructions ?? string.Empty, request.ModelAlias, request.MaxIterations, request.MaxContextTokens,
-                request.ToolVersionIds ?? Array.Empty<Guid>()),
+                request.ToolVersionIds ?? Array.Empty<Guid>(),
+                request.MaxToolCallsPerResponse, request.MaxToolCallsPerNode),
             cancellationToken).ConfigureAwait(false);
         return Ok(new { agentVersionId });
     });
@@ -130,6 +149,24 @@ public sealed class AgentsController : CatalogControllerBase
         return NoContent();
     });
 
+    /// <summary>Reads the tenant's tool-call maximum (the platform default when the tenant never set one).</summary>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>200 <see cref="AgentToolCallSettings"/>; 403 when the caller is not a tenant administrator.</returns>
+    [HttpGet("settings")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageAgent)]
+    public Task<IActionResult> GetSettings(CancellationToken cancellationToken) => AdminOnlyAsync(async () =>
+        Ok(await _settings.GetAsync(_tenant.Current.Value, cancellationToken).ConfigureAwait(false)));
+
+    /// <summary>Sets the tenant's tool-call maximum. Lowering it never edits an existing version; runs are held to the lower value.</summary>
+    /// <param name="request">The two maximums.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>200 with the stored settings; 400 when a value is out of range; 403 for a non-administrator.</returns>
+    [HttpPut("settings")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageAgent)]
+    public Task<IActionResult> PutSettings([FromBody] AgentSettingsHttpBody request, CancellationToken cancellationToken) => AdminOnlyAsync(async () =>
+        Ok(await _settings.SetAsync(
+            _tenant.Current.Value, request.MaxToolCallsPerResponse, request.MaxToolCallsPerNode, CallerUserId(), cancellationToken).ConfigureAwait(false)));
+
     /// <summary>Archives an agent (idempotent). Its published versions stay readable by id.</summary>
     /// <param name="agentId">The agent id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
@@ -140,4 +177,28 @@ public sealed class AgentsController : CatalogControllerBase
         await _writer.ArchiveAgentAsync(agentId, cancellationToken).ConfigureAwait(false);
         return NoContent();
     });
+
+    /// <summary>Runs an action only for a tenant administrator and maps the catalog's exceptions.</summary>
+    /// <param name="action">The action body.</param>
+    /// <returns>403 for a non-administrator; otherwise the action's result.</returns>
+    private async Task<IActionResult> AdminOnlyAsync(Func<Task<IActionResult>> action)
+    {
+        if (!await _access.IsTenantAdministratorAsync(_tenant.Current.Value, CallerUserId(), HttpContext.RequestAborted).ConfigureAwait(false))
+        {
+            return Problem(statusCode: StatusCodes.Status403Forbidden, title: "The tool-call maximum is a tenant-wide setting and needs a tenant administrator.");
+        }
+
+        return await RunAsync(action).ConfigureAwait(false);
+    }
+
+    /// <summary>The caller from the validated "sub" claim, never from the request body.</summary>
+    /// <returns>The caller's user id.</returns>
+    /// <exception cref="InvalidOperationException">The authenticated request has no valid sub claim.</exception>
+    private Guid CallerUserId()
+    {
+        var sub = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        return Guid.TryParse(sub, out var userId) && userId != Guid.Empty
+            ? userId
+            : throw new InvalidOperationException("Authenticated request has no valid 'sub' claim.");
+    }
 }

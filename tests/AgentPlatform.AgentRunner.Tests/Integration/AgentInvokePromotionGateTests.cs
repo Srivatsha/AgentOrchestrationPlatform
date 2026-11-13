@@ -72,6 +72,26 @@ public sealed class AgentInvokePromotionGateTests
         Assert.Contains("AGENT_ARCHIVED", await CodesFor(archivedAgent.ToString(), archivedVersion.ToString()));
     }
 
+    /// <summary>A pinned tool that was archived after the agent version was published blocks promotion (TOOL_ARCHIVED), the panel's check agrees, and nothing is declared (build-agent-tool-calling).</summary>
+    [Fact]
+    public async Task ArchivedPinnedTool_IsRefused_AndNothingDeclared()
+    {
+        var world = await CreateWorldAsync();
+        var (toolId, tool) = await CreateToolAsync(world, "retired_tool", Config, EmptySchema, scope: "invoke");
+        var (agentId, version) = await CreateAgentAsync(world, "agent", null, 5, 8000, new[] { tool });
+        await world.Author.Tools.ArchiveToolAsync(toolId, default);
+        await using var registry = new RegistryPromotionKit(world.TenantId);
+        var (workflowId, versionId) = await registry.SaveAgentWorkflowAsync(world.Author.UserId, agentId, version, "task");
+
+        var check = await registry.GetCheckAsync(workflowId, versionId);
+        var enforced = await PromoteExpectingRefusalAsync(registry, versionId, world.Approver.UserId);
+
+        Assert.Contains(check.Issues, i => i.Code == "TOOL_ARCHIVED" && i.NodeId == "agent1" && i.Message.Contains("retired_tool"));
+        Assert.Equal(check.Issues.Select(i => i.Code).OrderBy(c => c, StringComparer.Ordinal), enforced);
+        Assert.Contains("TOOL_ARCHIVED", enforced);
+        Assert.Empty(await registry.DeclaredScopesAsync(versionId));
+    }
+
     /// <summary>A tool credential scope that is not on registry.AllowedCredentialScopes blocks promotion, and nothing is declared.</summary>
     [Fact]
     public async Task ToolScopeNotAllowed_IsRefused_AndNothingDeclared()

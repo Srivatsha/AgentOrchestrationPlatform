@@ -21,6 +21,9 @@ namespace AgentPlatform.LlmGateway.Infrastructure.ExternalServices;
 using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 using AgentPlatform.LlmGateway.Application.Dtos;
@@ -78,12 +81,12 @@ public sealed class AnthropicMessagesLlmProviderClient : ILlmProviderClient
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. Map the normalized LlmRequest onto Anthropic's real request shape - "system" role
-    ///    messages are collected into the top-level "system" field (Anthropic's API takes system
-    ///    prompts separately from the messages array, unlike OpenAI's shape), all other roles map
-    ///    into the "messages" array unchanged.
+    /// 1. Map the normalized LlmRequest onto Anthropic's real request shape (see BuildRequestBody): "system" role
+    ///    messages go to the top-level "system" field, typed tool definitions to "tools[].input_schema", assistant
+    ///    tool calls to "tool_use" blocks, and consecutive "tool" messages to ONE user message of "tool_result" blocks.
     /// 2. POST to /v1/messages and time the call.
-    /// 3. Parse Anthropic's real response envelope (content[0].text, usage.input_tokens/output_tokens).
+    /// 3. Parse Anthropic's real response envelope (text blocks, tool_use blocks, usage.input_tokens/output_tokens);
+    ///    tool_use blocks become the normalized ToolCallsJson (malformed ones flagged, see ProviderToolCallSupport).
     /// 4. Compute cost from the rate card and return the normalized LlmResponse.
     /// </remarks>
     /// <exception cref="LlmProviderCallException">Thrown on any HTTP failure, non-success status, or unparseable response - normalizes Anthropic's own failure shape (including 429 rate-limit responses, flagged via IsRateLimitError) into the Gateway's uniform provider-failure type.</exception>
@@ -102,17 +105,7 @@ public sealed class AnthropicMessagesLlmProviderClient : ILlmProviderClient
             ? requestedModel
             : "claude-sonnet-5-5";
 
-        var systemPrompt = string.Join("\n", request.Messages.Where(m => m.Role == "system").Select(m => m.Content));
-        var conversationMessages = request.Messages
-            .Where(m => m.Role != "system")
-            .Select(m => new AnthropicMessage(m.Role, m.Content))
-            .ToArray();
-
-        var anthropicRequest = new AnthropicMessagesRequest(
-            Model: modelId,
-            MaxTokens: request.MaxOutputTokens ?? 4096,
-            System: string.IsNullOrEmpty(systemPrompt) ? null : systemPrompt,
-            Messages: conversationMessages);
+        var requestBody = BuildRequestBody(request, modelId);
 
         var stopwatch = Stopwatch.StartNew();
         HttpResponseMessage response;
@@ -123,7 +116,7 @@ public sealed class AnthropicMessagesLlmProviderClient : ILlmProviderClient
             // handler attaches the header from it.
             using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "v1/messages")
             {
-                Content = JsonContent.Create(anthropicRequest, mediaType: null, options: ProviderCredentialRequestOption.JsonOptions)
+                Content = new StringContent(requestBody.ToJsonString(), Encoding.UTF8, "application/json")
             };
             if (request.Credential is not null)
             {
@@ -168,6 +161,12 @@ public sealed class AnthropicMessagesLlmProviderClient : ILlmProviderClient
         var completionText = string.Concat((body.Content ?? Array.Empty<AnthropicContentBlock>())
             .Where(b => b.Type == "text")
             .Select(b => b.Text ?? string.Empty));
+        var toolCallsJson = ProviderToolCallSupport.Normalize((body.Content ?? Array.Empty<AnthropicContentBlock>())
+            .Where(b => b.Type == "tool_use")
+            .Select(b => new ProviderToolCallSupport.RawToolCall(
+                b.Id, b.Name,
+                b.Input is { ValueKind: not JsonValueKind.Undefined and not JsonValueKind.Null } input ? input.GetRawText() : null))
+            .ToList());
         var promptTokens = body.Usage?.InputTokens ?? 0;
         var completionTokens = body.Usage?.OutputTokens ?? 0;
 
@@ -176,20 +175,117 @@ public sealed class AnthropicMessagesLlmProviderClient : ILlmProviderClient
             : (DefaultInputRatePerMillionTokensUsd, DefaultOutputRatePerMillionTokensUsd);
         var costUsd = (promptTokens * inputRate + completionTokens * outputRate) / 1_000_000m;
 
-        return new LlmResponse(ProviderId, modelId, completionText, promptTokens, completionTokens, stopwatch.Elapsed, costUsd, BudgetStatus.Ok);
+        return new LlmResponse(ProviderId, modelId, completionText, promptTokens, completionTokens, stopwatch.Elapsed, costUsd, BudgetStatus.Ok, ToolCallsJson: toolCallsJson);
     }
 
-    /// <summary>One message in Anthropic's real "messages" array shape.</summary>
-    /// <param name="Role">"user" or "assistant" - Anthropic's own vocabulary.</param>
-    /// <param name="Content">The message text.</param>
-    private sealed record AnthropicMessage([property: JsonPropertyName("role")] string Role, [property: JsonPropertyName("content")] string Content);
+    /// <summary>Builds the Anthropic Messages request body from the normalized request.</summary>
+    /// <param name="request">The (already redacted) normalized request.</param>
+    /// <param name="modelId">The resolved model id.</param>
+    /// <returns>The JSON body.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. "system" messages are joined into the top-level "system" string; they are the only text that ever lands there.
+    /// 2. Typed tool definitions become tools[] of { name, description, input_schema }.
+    /// 3. A "user" message is { role, content: text }. An "assistant" message with tool calls is { role, content: [text?, tool_use...] }
+    ///    with each call's input an object (an earlier malformed call is replaced by {}).
+    /// 4. "tool" messages are held and written as ONE user message of tool_result blocks { tool_use_id, content, is_error? } when the next
+    ///    non-tool message (or the end) is reached, which is the shape Anthropic requires after parallel tool calls.
+    /// </remarks>
+    private static JsonObject BuildRequestBody(LlmRequest request, string modelId)
+    {
+        var systemPrompt = string.Join("\n", request.Messages.Where(m => m.Role == LlmMessageRoles.System).Select(m => m.Content));
+        var body = new JsonObject
+        {
+            ["model"] = modelId,
+            ["max_tokens"] = request.MaxOutputTokens ?? 4096
+        };
+        if (!string.IsNullOrEmpty(systemPrompt))
+        {
+            body["system"] = systemPrompt;
+        }
 
-    /// <summary>The real request body shape for POST /v1/messages.</summary>
-    private sealed record AnthropicMessagesRequest(
-        [property: JsonPropertyName("model")] string Model,
-        [property: JsonPropertyName("max_tokens")] int MaxTokens,
-        [property: JsonPropertyName("system")] string? System,
-        [property: JsonPropertyName("messages")] AnthropicMessage[] Messages);
+        if (request.Tools is { Count: > 0 } tools)
+        {
+            var toolArray = new JsonArray();
+            foreach (var tool in tools)
+            {
+                toolArray.Add(new JsonObject
+                {
+                    ["name"] = tool.Name,
+                    ["description"] = tool.Description,
+                    ["input_schema"] = ProviderToolCallSupport.ParseSchema(tool)
+                });
+            }
+
+            body["tools"] = toolArray;
+        }
+
+        var messages = new JsonArray();
+        var pendingResults = new JsonArray();
+
+        void FlushResults()
+        {
+            if (pendingResults.Count == 0)
+            {
+                return;
+            }
+
+            messages.Add(new JsonObject { ["role"] = "user", ["content"] = pendingResults });
+            pendingResults = new JsonArray();
+        }
+
+        foreach (var message in request.Messages)
+        {
+            switch (message.Role)
+            {
+                case LlmMessageRoles.System:
+                    break;
+                case LlmMessageRoles.Tool:
+                    var result = new JsonObject
+                    {
+                        ["type"] = "tool_result",
+                        ["tool_use_id"] = message.ToolCallId ?? string.Empty,
+                        ["content"] = message.Content
+                    };
+                    if (message.IsToolError)
+                    {
+                        result["is_error"] = true;
+                    }
+
+                    pendingResults.Add(result);
+                    break;
+                case LlmMessageRoles.Assistant when message.ToolCalls is { Count: > 0 } calls:
+                    FlushResults();
+                    var blocks = new JsonArray();
+                    if (!string.IsNullOrEmpty(message.Content))
+                    {
+                        blocks.Add(new JsonObject { ["type"] = "text", ["text"] = message.Content });
+                    }
+
+                    foreach (var call in calls)
+                    {
+                        blocks.Add(new JsonObject
+                        {
+                            ["type"] = "tool_use",
+                            ["id"] = call.Id,
+                            ["name"] = call.Name,
+                            ["input"] = ProviderToolCallSupport.ArgumentsForProvider(call.ArgumentsJson)
+                        });
+                    }
+
+                    messages.Add(new JsonObject { ["role"] = "assistant", ["content"] = blocks });
+                    break;
+                default:
+                    FlushResults();
+                    messages.Add(new JsonObject { ["role"] = message.Role, ["content"] = message.Content });
+                    break;
+            }
+        }
+
+        FlushResults();
+        body["messages"] = messages;
+        return body;
+    }
 
     /// <summary>The real response envelope shape for POST /v1/messages.</summary>
     private sealed record AnthropicMessagesResponse(
@@ -199,11 +295,14 @@ public sealed class AnthropicMessagesLlmProviderClient : ILlmProviderClient
     /// <summary>One block of Anthropic's real "content" array. Known real block types include
     /// "text" (this adapter's only interest), "thinking"/"redacted_thinking" (extended-thinking
     /// output, field "thinking" not "text" - deliberately NOT mapped here, so Text stays null and
-    /// such a block is correctly skipped), and "tool_use" (irrelevant until this adapter supports
-    /// tool calling). Only Type and Text are modeled; other block-specific fields are ignored.</summary>
+    /// such a block is correctly skipped), and "tool_use" (the model's tool call: id, name, input
+    /// object). Only the fields above are modeled; other block-specific fields are ignored.</summary>
     private sealed record AnthropicContentBlock(
         [property: JsonPropertyName("type")] string Type,
-        [property: JsonPropertyName("text")] string? Text);
+        [property: JsonPropertyName("text")] string? Text,
+        [property: JsonPropertyName("id")] string? Id = null,
+        [property: JsonPropertyName("name")] string? Name = null,
+        [property: JsonPropertyName("input")] JsonElement? Input = null);
 
     /// <summary>Anthropic's real token-usage shape.</summary>
     private sealed record AnthropicUsage(

@@ -36,6 +36,29 @@ public static class ToolRefusals
     }
 
     /// <summary>
+    /// Builds the JSON body for a tool call refused because the provider adapter flagged it malformed.
+    /// </summary>
+    /// <param name="requestedName">The tool the model asked for (may be empty); echoed back truncated, as text only.</param>
+    /// <param name="reason">The adapter's reason code, such as <c>arguments_not_json</c>.</param>
+    /// <returns>A compact JSON object <c>{"error":"tool_call_malformed",...}</c>.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Truncate the echoed name like <see cref="NotAllowedJson"/> does.
+    /// 2. Serialize the error code, a fixed message and the reason code (a short fixed vocabulary, never model text).
+    /// </remarks>
+    public static string MalformedJson(string requestedName, string reason)
+    {
+        var echoed = requestedName.Length > MaxEchoedNameLength ? requestedName[..MaxEchoedNameLength] : requestedName;
+        return JsonSerializer.Serialize(new
+        {
+            error = "tool_call_malformed",
+            message = "The tool call was malformed (it needs an id, a tool name and arguments that are a JSON object); it was not executed.",
+            tool = echoed,
+            reason = reason.Length > 40 ? reason[..40] : reason
+        });
+    }
+
+    /// <summary>
     /// Builds the JSON body for a tool call refused because a per-response or per-run cap was reached.
     /// </summary>
     /// <param name="requestedName">The tool the model asked for; echoed back truncated, as text only.</param>

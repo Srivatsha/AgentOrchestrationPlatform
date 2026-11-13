@@ -9,7 +9,7 @@
 // turns (data), never into the system instructions.
 //
 // FAILURE CATEGORIES
-//   pin cannot run (missing, draft, archived, other tenant, unpublished tool) ... Validation
+//   pin cannot run (missing, draft, archived, other tenant, unpublished or archived tool, tool name no provider accepts) ... Validation
 //   iteration ceiling (MaxIterations) reached ................................. ToolFailure
 //   context limit (MaxContextTokens) cannot be met ............................ Validation
 //   run token budget exceeded at the LLM Gateway .............................. Transient
@@ -92,7 +92,10 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     /// 1. Parse the node options (literal AgentId and AgentVersionId); a bad pin is a Validation failure.
     /// 2. Load exactly that version and its tool versions for the run's tenant; any problem is a Validation failure.
     /// 3. Build the tool schemas, the pinned tool binding and the token budget from the version's own limits.
-    /// 4. Run the Harness with the agent options (allow-list, MaxIterations, model alias); graph NodeId flows to the LLM request so cost is attributed to this node.
+    /// 3b. Work out the tool-call caps: the pinned version's own per-response and per-node caps, each lowered to the tenant's current
+    ///    maximum (read inside this activity). A run therefore keeps the caps of the version it pinned, never a newer version's, and a
+    ///    tenant that lowers its maximum tightens every run from then on without editing any version.
+    /// 4. Run the Harness with the agent options (allow-list, MaxIterations, model alias, the caps above); graph NodeId flows to the LLM request so cost is attributed to this node.
     /// 5. Map the outcome onto a categorized result, always including the recorded (capped, redacted) tool calls.
     /// </remarks>
     public async Task<NodeResult> ExecuteAsync(NodeContext context, CancellationToken cancellationToken)
@@ -135,7 +138,9 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
             TaskInput: taskInput,
             ToolSchemas: schemas,
             Budget: budget,
-            Agent: new HarnessAgentOptions(binding, version.ModelAlias, version.MaxIterations));
+            Agent: new HarnessAgentOptions(
+                binding, version.ModelAlias, version.MaxIterations,
+                agent.EffectiveToolCallLimits.MaxToolCallsPerResponse, agent.EffectiveToolCallLimits.MaxToolCallsPerNode));
 
         HarnessResult result;
         try

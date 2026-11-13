@@ -117,6 +117,12 @@ public static class AgentInvokeTestSupport
         return new World(tenantId, ActAs(tenantId, authorId, AuthorCodes), ActAs(tenantId, approverId, ApproverCodes));
     }
 
+    /// <summary>Builds the real tenant tool-call settings service over the test database.</summary>
+    /// <param name="limits">The catalog limits that carry the platform defaults.</param>
+    /// <returns>The service.</returns>
+    public static TenantAgentSettingsService SettingsService(AgentCatalogLimits? limits = null) =>
+        new(new SqlTenantAgentSettingsStore(SqlTestSupport.ConnectionString), limits ?? new AgentCatalogLimits(), NullLogger<TenantAgentSettingsService>.Instance);
+
     /// <summary>Builds the real catalog services for one user.</summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="userId">The acting user.</param>
@@ -131,7 +137,7 @@ public static class AgentInvokeTestSupport
         var guard = new CatalogCallerGuard(new FixedTenant(tenantId), new FixedCaller(userId), new FixedPermissions(codes), NullLogger<CatalogCallerGuard>.Instance);
         return new Actor(
             tenantId, userId,
-            new AgentCatalogWriter(agentStore, new AnyProject(), guard, validation, limits, NullLogger<AgentCatalogWriter>.Instance),
+            new AgentCatalogWriter(agentStore, new AnyProject(), guard, validation, limits, SettingsService(limits), NullLogger<AgentCatalogWriter>.Instance),
             new ToolCatalogWriter(toolStore, new AnyProject(), guard, validation, NullLogger<ToolCatalogWriter>.Instance),
             new AgentCatalogReader(agentStore),
             new ToolCatalogReader(toolStore));
@@ -181,11 +187,16 @@ public static class AgentInvokeTestSupport
     /// <param name="toolVersionIds">The pinned tool versions.</param>
     /// <param name="publish">False to leave it a Draft.</param>
     /// <returns>The agent id and agent version id.</returns>
+    /// <param name="caps">The version's tool-call caps, or null for the defaults (the tenant maximum must allow them).</param>
     public static async Task<(Guid AgentId, Guid AgentVersionId)> CreateAgentAsync(
-        World world, string instructions, string? modelAlias, int maxIterations, int maxContextTokens, IReadOnlyList<Guid> toolVersionIds, bool publish = true)
+        World world, string instructions, string? modelAlias, int maxIterations, int maxContextTokens, IReadOnlyList<Guid> toolVersionIds, bool publish = true,
+        AgentToolCallLimits? caps = null)
     {
         var agentId = await world.Author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "agent-" + Guid.NewGuid().ToString("N")[..8], "test agent"), default);
-        var versionId = await world.Author.Agents.SaveDraftVersionAsync(agentId, new AgentDraft(instructions, modelAlias, maxIterations, maxContextTokens, toolVersionIds), default);
+        var versionId = await world.Author.Agents.SaveDraftVersionAsync(
+            agentId,
+            new AgentDraft(instructions, modelAlias, maxIterations, maxContextTokens, toolVersionIds, caps?.MaxToolCallsPerResponse, caps?.MaxToolCallsPerNode),
+            default);
         if (publish)
         {
             await PublishAgentVersionAsync(world, versionId);
@@ -193,6 +204,14 @@ public static class AgentInvokeTestSupport
 
         return (agentId, versionId);
     }
+
+    /// <summary>Sets the tenant's tool-call maximum through the real settings service (the author's user id is recorded as the actor).</summary>
+    /// <param name="world">The world.</param>
+    /// <param name="perResponse">The new per-response maximum.</param>
+    /// <param name="perNode">The new per-node maximum.</param>
+    /// <returns>A task that completes when stored.</returns>
+    public static Task SetTenantMaximumAsync(World world, int perResponse, int perNode) =>
+        SettingsService().SetAsync(world.TenantId, perResponse, perNode, world.Author.UserId, default);
 
     /// <summary>Publishes an agent version as the approver.</summary>
     /// <param name="world">The world.</param>
@@ -210,9 +229,13 @@ public static class AgentInvokeTestSupport
     /// <param name="instructions">The new instructions.</param>
     /// <param name="toolVersionIds">The new pinned tools.</param>
     /// <returns>The new published version id.</returns>
-    public static async Task<Guid> PublishNextVersionAsync(World world, Guid agentId, string instructions, IReadOnlyList<Guid> toolVersionIds)
+    /// <param name="caps">The new version's tool-call caps, or null for the defaults.</param>
+    public static async Task<Guid> PublishNextVersionAsync(World world, Guid agentId, string instructions, IReadOnlyList<Guid> toolVersionIds, AgentToolCallLimits? caps = null)
     {
-        var versionId = await world.Author.Agents.SaveDraftVersionAsync(agentId, new AgentDraft(instructions, null, 5, 8000, toolVersionIds), default);
+        var versionId = await world.Author.Agents.SaveDraftVersionAsync(
+            agentId,
+            new AgentDraft(instructions, null, 5, 8000, toolVersionIds, caps?.MaxToolCallsPerResponse, caps?.MaxToolCallsPerNode),
+            default);
         await PublishAgentVersionAsync(world, versionId);
         return versionId;
     }

@@ -916,6 +916,14 @@ Differences from the §21 sketch (all additive; the migration is authoritative):
   (that column is already `UNIQUE`), `OperationConfigJson`/`InputSchemaJson` are `ISJSON` checked, and
   the limits are positive (`CHECK`).
 - `AgentVersions.AuthoredBy` means the **last user to save the draft's content** (maker-checker).
+- Migration `0038` (`build-agent-tool-calling`, 2026-11-12) adds `MaxToolCallsPerResponse` (default 8, 1 to 64)
+  and `MaxToolCallsPerNode` (default 32, 1 to 1000) to `AgentVersions`, with per response not above per node.
+  Existing Draft and Published rows take the defaults through the column default (DDL, so no trigger fires);
+  the Published-immutable trigger now also compares both caps on publish, so a published version's caps are the
+  publish-time snapshot. New table `agents.TenantAgentSettings` (one optional row per tenant: the tenant
+  maximums, `UpdatedAt`, `UpdatedByUserId`); no row means the platform defaults, applied in code. The executor
+  enforces min(version cap, current tenant maximum); lowering a maximum never edits a version. Grants: the
+  schema-wide `app_role` grant of `0033` covers the new table.
 - Migration `0034` (`build-agent-catalog-hardening`, 2026-11-08) adds `[RowVersion] ROWVERSION NOT NULL` to
   `AgentVersions` and `ToolVersions` (the publish `If-Match` token), and `CapturedToolName` and
   `CapturedToolDescription` to `ToolVersions` (the identity the model sees, copied from `agents.Tools` at
@@ -944,6 +952,8 @@ CREATE TABLE agents.AgentVersions (
     ModelAlias          NVARCHAR(100)    NULL, -- NULL = the tenant's default route
     MaxIterations       INT              NOT NULL CHECK (MaxIterations > 0),
     MaxContextTokens    INT              NOT NULL CHECK (MaxContextTokens > 0),
+    MaxToolCallsPerResponse INT          NOT NULL CONSTRAINT DF_AgentVersions_MaxToolCallsPerResponse DEFAULT 8  CONSTRAINT CK_AgentVersions_MaxToolCallsPerResponse CHECK (MaxToolCallsPerResponse BETWEEN 1 AND 64), -- 0038
+    MaxToolCallsPerNode     INT          NOT NULL CONSTRAINT DF_AgentVersions_MaxToolCallsPerNode     DEFAULT 32 CONSTRAINT CK_AgentVersions_MaxToolCallsPerNode     CHECK (MaxToolCallsPerNode BETWEEN 1 AND 1000), -- 0038
     AuthoredBy          UNIQUEIDENTIFIER NOT NULL REFERENCES tenancy.Users(UserId), -- the LAST user to save the content
     PublishedBy         UNIQUEIDENTIFIER NULL REFERENCES tenancy.Users(UserId),
     [RowVersion]        ROWVERSION       NOT NULL, -- 0034: publish concurrency token
@@ -952,7 +962,8 @@ CREATE TABLE agents.AgentVersions (
     CONSTRAINT UQ_AgentVersions_Number UNIQUE (AgentId, VersionNumber),
     CONSTRAINT CK_AgentVersions_PublishFields CHECK (
         (Status = 'Draft'     AND PublishedAt IS NULL     AND PublishedBy IS NULL)
-     OR (Status = 'Published' AND PublishedAt IS NOT NULL AND PublishedBy IS NOT NULL))
+     OR (Status = 'Published' AND PublishedAt IS NOT NULL AND PublishedBy IS NOT NULL)),
+    CONSTRAINT CK_AgentVersions_ToolCallCapsOrder CHECK (MaxToolCallsPerResponse <= MaxToolCallsPerNode) -- 0038
 );
 
 -- One draft per agent: concurrent saves cannot fork the draft.
@@ -1003,6 +1014,16 @@ CREATE TABLE agents.AgentVersionTools (
     ToolVersionId   UNIQUEIDENTIFIER NOT NULL REFERENCES agents.ToolVersions(ToolVersionId),
     CONSTRAINT PK_AgentVersionTools PRIMARY KEY (AgentVersionId, ToolVersionId)
 );
+
+-- 0038: one optional row per tenant; NO ROW means the platform defaults (8 and 32), applied in code.
+CREATE TABLE agents.TenantAgentSettings (
+    TenantId                UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_TenantAgentSettings PRIMARY KEY REFERENCES tenancy.Tenants(TenantId),
+    MaxToolCallsPerResponse INT              NOT NULL CHECK (MaxToolCallsPerResponse BETWEEN 1 AND 64),
+    MaxToolCallsPerNode     INT              NOT NULL CHECK (MaxToolCallsPerNode BETWEEN 1 AND 1000),
+    UpdatedAt               DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
+    UpdatedByUserId         UNIQUEIDENTIFIER NULL REFERENCES tenancy.Users(UserId),
+    CONSTRAINT CK_TenantAgentSettings_Order CHECK (MaxToolCallsPerResponse <= MaxToolCallsPerNode)
+);
 ```
 
 **Integrity triggers** (the database-level backstop for the service rules; one `app_role` cannot be
@@ -1010,7 +1031,7 @@ granted `UPDATE` per row, so immutability is a trigger, not a grant):
 
 | Trigger | Rule (error number) |
 |---|---|
-| `agents.TR_AgentVersions_PublishedImmutable` (`AFTER UPDATE`) | A `Published` row is never updated (50321). A `Draft` becomes `Published` only with its content unchanged (50322), every linked tool version `Published` (50323), and not by its author when any linked tool is `Write` or has a credential scope (50324). |
+| `agents.TR_AgentVersions_PublishedImmutable` (`AFTER UPDATE`) | A `Published` row is never updated (50321), so its tool-call caps are frozen too. A `Draft` becomes `Published` only with its content, caps included, unchanged (50322), every linked tool version `Published` (50323), and not by its author when any linked tool is `Write` or has a credential scope (50324). |
 | `agents.TR_AgentVersions_PublishedNotDeletable` | A `Published` agent version cannot be deleted (50325). |
 | `agents.TR_ToolVersions_PublishedImmutable` | A `Published` tool version is never updated (50331); publishing leaves content unchanged (50332). |
 | `agents.TR_ToolVersions_PublishedNotDeletable` | A `Published` tool version cannot be deleted (50333). |

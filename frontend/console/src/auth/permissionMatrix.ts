@@ -39,6 +39,8 @@ export const ACTION_PERMISSIONS = {
   'llm.manage': PERMISSIONS.llmSettingsManage,
   'llm.keys.manage': PERMISSIONS.llmSettingsManage,
   'usage.view': PERMISSIONS.usageView,
+  // Agents (read the agent catalog; added 2026-11-13, build-agent-tool-calling)
+  'agent.view': PERMISSIONS.agentsView,
   // Workflow Studio and release
   'workflow.author': PERMISSIONS.workflowsAuthor,
   'studio.chat': PERMISSIONS.workflowsAuthor,

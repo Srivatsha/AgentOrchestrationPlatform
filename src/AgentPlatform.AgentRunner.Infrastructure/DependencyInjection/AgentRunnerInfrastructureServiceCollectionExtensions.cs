@@ -146,8 +146,10 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         // The real provider clients, so a tenant's routing table (llm.Routes) can name them. They hold no key:
         // each call carries the key the Gateway resolved for the run's project (project key, then tenant default),
         // and a call with no usable key is refused with ProviderKeyMissing. Nothing is fetched at startup.
-        services.AddAnthropicProviderClient();
-        services.AddOpenAiProviderClient();
+        // Optional base-address overrides (a corporate proxy, or an in-process stub in tests): LlmGateway:Anthropic:BaseAddress and
+        // LlmGateway:OpenAi:BaseAddress. Operator configuration only, validated to https (loopback http allowed), never from a request.
+        services.AddAnthropicProviderClient(ProviderBaseAddress(configuration, "LlmGateway:Anthropic:BaseAddress"));
+        services.AddOpenAiProviderClient(ProviderBaseAddress(configuration, "LlmGateway:OpenAi:BaseAddress"));
         services.Configure<LlmRoutingOptions>(configuration.GetSection(LlmRoutingOptions.SectionName));
 
         services.AddAgentHarness();
@@ -188,6 +190,12 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Interfaces.IToolCatalogStore>(_ => new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlToolCatalogStore(connectionString));
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Interfaces.IAgentCatalogReader, AgentPlatform.AgentCatalog.Application.Services.AgentCatalogReader>();
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Interfaces.IToolCatalogReader, AgentPlatform.AgentCatalog.Application.Services.ToolCatalogReader>();
+        // The tenant's tool-call maximum (read per run inside the activity, never cached) and the platform defaults it falls back to.
+        var catalogLimits = new AgentPlatform.AgentCatalog.Application.Services.AgentCatalogLimits();
+        configuration.GetSection(AgentPlatform.AgentCatalog.Application.Services.AgentCatalogLimits.SectionName).Bind(catalogLimits);
+        services.AddSingleton(catalogLimits);
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Interfaces.ITenantAgentSettingsStore>(_ => new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlTenantAgentSettingsStore(connectionString));
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Interfaces.ITenantAgentSettingsService, AgentPlatform.AgentCatalog.Application.Services.TenantAgentSettingsService>();
         services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.PinnedAgentLoader>();
         services.AddSingleton<INodeExecutor, AgentInvokeNodeExecutor>();
         services.AddSingleton<INodeExecutor, DecisionNodeExecutor>();
@@ -196,6 +204,24 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<INodeExecutorRegistry, DefaultNodeExecutorRegistry>();
 
         return services;
+    }
+
+    /// <summary>Reads an optional provider base address from configuration.</summary>
+    /// <param name="configuration">The host configuration.</param>
+    /// <param name="key">The configuration key.</param>
+    /// <returns>The absolute address, or null when the key is not set.</returns>
+    /// <exception cref="InvalidOperationException">When the value is set but is not an absolute URL.</exception>
+    private static Uri? ProviderBaseAddress(IConfiguration configuration, string key)
+    {
+        var text = configuration[key];
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        return Uri.TryCreate(text, UriKind.Absolute, out var address)
+            ? address
+            : throw new InvalidOperationException($"{key} must be an absolute URL.");
     }
 
     /// <summary>

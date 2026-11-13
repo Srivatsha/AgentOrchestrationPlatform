@@ -4,6 +4,7 @@
 // defaults, and every spec interface is registered. No database is touched.
 
 using AgentPlatform.AgentCatalog.Application.Interfaces;
+using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.AgentCatalog.Infrastructure.DependencyInjection;
 using Microsoft.Extensions.Configuration;
@@ -70,5 +71,23 @@ public sealed class AgentCatalogRegistrationTests
 
         Assert.DoesNotContain(services, d => d.ServiceType == typeof(IPermissionChecker));
         Assert.DoesNotContain(services, d => d.ServiceType == typeof(IProjectValidator));
+    }
+
+    /// <summary>The tenant tool-call maximum service and store are registered, and the platform defaults bind from the AgentCatalog section (amended 2026-11-12).</summary>
+    [Fact]
+    public void RegistersTheTenantToolCallSettings_AndBindsThePlatformDefaults()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["AgentCatalog:DefaultMaxToolCallsPerResponse"] = "6",
+            ["AgentCatalog:DefaultMaxToolCallsPerNode"] = "20"
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddAgentCatalog("Server=unused", configuration);
+
+        Assert.Contains(services, d => d.ServiceType == typeof(ITenantAgentSettingsService));
+        Assert.Contains(services, d => d.ServiceType == typeof(ITenantAgentSettingsStore));
+        var limits = (AgentCatalogLimits)services.Single(d => d.ServiceType == typeof(AgentCatalogLimits)).ImplementationInstance!;
+        Assert.Equal(new AgentToolCallLimits(6, 20), limits.PlatformDefaults());
     }
 }

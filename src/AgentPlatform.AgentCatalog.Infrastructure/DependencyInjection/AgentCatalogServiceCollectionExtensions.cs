@@ -25,7 +25,8 @@ public static class AgentCatalogServiceCollectionExtensions
     /// Steps:
     /// 1. Bind AgentCatalogLimits from the "AgentCatalog" section (defaults apply to anything not configured).
     /// 2. Register the two SQL stores and the scoped caller accessor (also exposed as ICallerContextAccessor).
-    /// 3. Register the guard, the validator, the four readers and writers under their spec interfaces.
+    /// 3. Register the guard, the validator, the four readers and writers under their spec interfaces, and the tenant tool-call
+    ///    maximum store and service (amended 2026-11-12), which the agent writer reads on save and publish and the Runner reads per run.
     /// </remarks>
     public static IServiceCollection AddAgentCatalog(this IServiceCollection services, string connectionString, IConfiguration configuration)
     {
@@ -42,6 +43,8 @@ public static class AgentCatalogServiceCollectionExtensions
 
         services.AddScoped<IAgentCatalogStore>(_ => new SqlAgentCatalogStore(connectionString));
         services.AddScoped<IToolCatalogStore>(_ => new SqlToolCatalogStore(connectionString));
+        services.AddScoped<ITenantAgentSettingsStore>(_ => new SqlTenantAgentSettingsStore(connectionString));
+        services.AddScoped<ITenantAgentSettingsService, TenantAgentSettingsService>();
 
         services.AddScoped<CallerContextAccessor>();
         services.AddScoped<ICallerContextAccessor>(sp => sp.GetRequiredService<CallerContextAccessor>());

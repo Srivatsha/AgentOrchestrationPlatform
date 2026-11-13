@@ -23,6 +23,7 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
     private readonly CatalogCallerGuard _guard;
     private readonly CatalogValidation _validation;
     private readonly AgentCatalogLimits _limits;
+    private readonly ITenantAgentSettingsService _settings;
     private readonly ILogger<AgentCatalogWriter> _logger;
 
     /// <summary>Creates the writer.</summary>
@@ -30,7 +31,8 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
     /// <param name="projects">Tenant-scoped project existence.</param>
     /// <param name="guard">Resolves the caller and checks permissions.</param>
     /// <param name="validation">Content rules.</param>
-    /// <param name="limits">Configured bounds (for alias normalization).</param>
+    /// <param name="limits">Configured bounds (for alias normalization and the platform tool-call defaults).</param>
+    /// <param name="settings">The tenant's tool-call maximum, which a version's caps are validated against on save and on publish.</param>
     /// <param name="logger">Records publishes and refusals.</param>
     public AgentCatalogWriter(
         IAgentCatalogStore store,
@@ -38,6 +40,7 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
         CatalogCallerGuard guard,
         CatalogValidation validation,
         AgentCatalogLimits limits,
+        ITenantAgentSettingsService settings,
         ILogger<AgentCatalogWriter> logger)
     {
         _store = store;
@@ -45,6 +48,7 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
         _guard = guard;
         _validation = validation;
         _limits = limits;
+        _settings = settings;
         _logger = logger;
     }
 
@@ -73,20 +77,27 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
     /// <remarks>
     /// Steps:
     /// 1. Require agents.manage; take tenant and author from the caller.
-    /// 2. Validate the draft content (limits, alias, tool list shape) and normalize the alias spelling.
+    /// 2. Read the tenant's tool-call maximum; fill omitted caps with the platform default lowered to that maximum; validate the draft
+    ///    content (limits, alias, tool list shape, caps against the tenant maximum) and normalize the alias spelling.
     /// 3. The store, in one transaction under a per-agent lock, finds the agent in the tenant, refuses an
-    ///    archived one, checks every tool version belongs to the tenant (and the agent's project scope),
-    ///    then updates the existing draft or inserts the next version number, and sets AuthoredBy to the caller.
+    ///    archived one, checks every tool version belongs to the tenant (and the agent's project scope) and is neither
+    ///    a Draft nor archived, then updates the existing draft or inserts the next version number, and sets AuthoredBy to the caller.
     /// </remarks>
     public async Task<Guid> SaveDraftVersionAsync(Guid agentId, AgentDraft draft, CancellationToken cancellationToken)
     {
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.AgentsManage).ConfigureAwait(false);
-        _validation.ValidateAgentDraft(draft);
+        var tenantMaximum = (await _settings.GetAsync(tenantId, cancellationToken).ConfigureAwait(false)).ToLimits();
+        var defaults = _limits.PlatformDefaults().MinWith(tenantMaximum);
+        _validation.ValidateAgentDraft(draft, tenantMaximum);
         var normalized = draft with
         {
             ModelAlias = draft.ModelAlias is null ? null : CanonicalAlias(draft.ModelAlias),
             ToolVersionIds = (draft.ToolVersionIds ?? Array.Empty<Guid>()).ToArray(),
+            MaxToolCallsPerResponse = draft.MaxToolCallsPerResponse ?? defaults.MaxToolCallsPerResponse,
+            // A per-response value above the defaulted per-node cap raises it, so an omitted per-node cap never contradicts a supplied per-response one.
+            MaxToolCallsPerNode = draft.MaxToolCallsPerNode ?? Math.Max(defaults.MaxToolCallsPerNode, draft.MaxToolCallsPerResponse ?? 0),
         };
+        _validation.ValidateAgentDraft(normalized, tenantMaximum);
         return await _store.SaveDraftAsync(tenantId, agentId, userId, normalized, cancellationToken).ConfigureAwait(false);
     }
 
@@ -97,21 +108,36 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
     ///    required, malformed = validation error).
     /// 2. The store locks the draft in the caller's tenant (missing or foreign = not found; not a draft = conflict) and
     ///    compares the row version under that lock (a stale token = conflict, nothing changed).
-    /// 3. Inside that transaction: re-validate limits and alias, require every pinned tool version Published,
-    ///    refuse the author when any tool writes or needs a credential scope (maker-checker), and refuse the publisher
-    ///    when they authored any pinned tool version that writes or needs a credential scope.
+    /// 3. Inside that transaction: re-validate limits, alias and the tool-call caps against the tenant maximum read just before, require every
+    ///    pinned tool version Published, not archived and with a provider-safe name, refuse the author when any tool writes or
+    ///    needs a credential scope (maker-checker), and refuse the publisher when they authored any pinned tool version that
+    ///    writes or needs a credential scope.
     /// 4. The store sets Published, PublishedBy and PublishedAt; a SQL trigger repeats these rules.
     /// </remarks>
     public async Task PublishVersionAsync(Guid agentVersionId, string? expectedRowVersion, CancellationToken cancellationToken)
     {
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.AgentsPublish).ConfigureAwait(false);
         var expected = RowVersionToken.Parse(expectedRowVersion);
+        var tenantMaximum = (await _settings.GetAsync(tenantId, cancellationToken).ConfigureAwait(false)).ToLimits();
         try
         {
             await _store.PublishAsync(tenantId, agentVersionId, userId, expected, (version, tools) =>
             {
                 _validation.ValidateAgentDraft(new AgentDraft(
-                    version.SystemInstructions, version.ModelAlias, version.MaxIterations, version.MaxContextTokens, version.ToolVersionIds));
+                    version.SystemInstructions, version.ModelAlias, version.MaxIterations, version.MaxContextTokens, version.ToolVersionIds,
+                    version.MaxToolCallsPerResponse, version.MaxToolCallsPerNode), tenantMaximum);
+
+                if (tools.Any(t => t.IsArchived))
+                {
+                    throw new AgentCatalogValidationException(
+                        "A pinned tool has been archived. Save a new draft without it (or with a current tool) before publishing.");
+                }
+
+                if (tools.Any(t => !ToolNameRule.IsProviderSafe(t.ToolName)))
+                {
+                    throw new AgentCatalogValidationException(
+                        $"A pinned tool's name must match {ToolNameRule.Pattern} (letters, digits, underscore and hyphen, up to 64 characters) so every model provider accepts it.");
+                }
 
                 var unpublished = tools.Where(t => t.Status != DefinitionStatus.Published).ToList();
                 if (unpublished.Count > 0 || tools.Count != version.ToolVersionIds.Count)
