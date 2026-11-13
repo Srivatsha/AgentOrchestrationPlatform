@@ -15,6 +15,8 @@ export default {
         bg: 'var(--color-bg)',
         surface: 'var(--color-surface)',
         'surface-2': 'var(--color-surface-2)',
+        'table-head': 'var(--color-table-head)',
+        'table-head-ink': 'var(--color-table-head-ink)',
         'surface-raised': 'var(--color-surface-raised)',
         ink: 'var(--color-ink)',
         'ink-soft': 'var(--color-ink-soft)',

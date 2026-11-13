@@ -278,13 +278,13 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
         {overview.history.length === 0 ? (
           <p className="text-ink-muted">No promotions yet.</p>
         ) : (
-          <table className="w-full text-left" aria-label="Promotion history">
-            <thead className="text-ink-muted">
+          <table className="data-table" aria-label="Promotion history">
+            <thead>
               <tr>
-                <th className="pr-2 font-normal">When</th>
-                <th className="pr-2 font-normal">Who</th>
-                <th className="pr-2 font-normal">Action</th>
-                <th className="font-normal">Change</th>
+                <th>When</th>
+                <th>Who</th>
+                <th>Action</th>
+                <th>Change</th>
               </tr>
             </thead>
             <tbody className="text-ink-soft">

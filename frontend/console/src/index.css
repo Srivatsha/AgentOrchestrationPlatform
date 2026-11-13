@@ -42,8 +42,12 @@
     @apply w-full border-collapse text-sm;
   }
 
+  /* Header band (owner request 2026-11-12): its own fill and ink, with a stronger rule underneath, so the header
+     reads apart from the rows. Colours are the table-head tokens in design-tokens/tokens.css. */
   .data-table th {
-    @apply text-left font-medium text-ink-soft uppercase tracking-wide text-xs px-3 py-2 border-b border-line sticky top-0 bg-surface;
+    @apply text-left font-semibold uppercase tracking-wide text-xs px-3 py-2.5 border-b-2 border-border sticky top-0;
+    color: var(--color-table-head-ink);
+    background-color: var(--color-table-head);
   }
 
   .data-table td {
