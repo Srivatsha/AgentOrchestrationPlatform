@@ -43,6 +43,9 @@ public sealed class ApprovalInbox : IApprovalInbox
     /// <inheritdoc />
     public async Task<IReadOnlyList<ApprovalTaskView>> ListAsync(TenantId tenantId, ApprovalListState state, int limit, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null)
     {
+        // The Approvals service now applies the project-membership filter inside its own query (before the page is
+        // cut), so the ids returned here are already the caller's page of visible tasks. The enrichment's project
+        // filter below is defense in depth and drops nothing in normal operation, so a page is no longer cut short.
         var ids = await _approvals.ListVisibleTaskIdsAsync(state, limit, cancellationToken).ConfigureAwait(false);
         return ids.Count == 0 ? Array.Empty<ApprovalTaskView>() : await _reader.GetAsync(tenantId, ids, cancellationToken, accessibleProjectIds).ConfigureAwait(false);
     }

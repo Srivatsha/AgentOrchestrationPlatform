@@ -7,7 +7,7 @@
 // filter, before ever touching an ApprovalTasks row by RunId - exactly the pattern
 // WorkflowRegistryDbContext already proved for WorkflowVersions via WorkflowDefinitions.
 //
-// This is the ONE entity type in this component that implements IHasTenant, and therefore the
+// This is the primary entity type in this component that implements IHasTenant (WorkflowDefinitionRefRecord is the second, read-only), and therefore the
 // only one ApplyTenantFilters ever attaches a filter to (see ApprovalsHitlDbContext.cs). The SLA
 // monitor sweep (a system-level job with no ambient tenant) reads this same DbSet with an explicit,
 // marker-commented IgnoreQueryFilters() call - see EfApprovalTaskStore.GetOwningTenantIdAsync.
@@ -27,4 +27,7 @@ public sealed class RunHistoryRecord : IHasTenant
     /// makes this record subject to <c>ApplyTenantFilters</c>' global query filter, matching
     /// <c>WorkflowDefinitionRecord</c>'s identical shape in build-workflow-registry.</summary>
     public TenantId TenantId { get; set; }
+
+    /// <summary>The workflow version the run executes (used to resolve the run's project).</summary>
+    public Guid WorkflowVersionId { get; set; }
 }

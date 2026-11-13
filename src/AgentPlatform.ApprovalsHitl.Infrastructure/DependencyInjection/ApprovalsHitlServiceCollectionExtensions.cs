@@ -12,6 +12,7 @@ using DurableTask.SqlServer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 using AgentPlatform.MultiTenancy.Infrastructure.Persistence;
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;
@@ -55,6 +56,9 @@ public static class ApprovalsHitlServiceCollectionExtensions
         });
         services.AddSingleton<TimeProvider>(TimeProvider.System);
 
+        // Fail-closed default (only workflows with no project are visible); the Api host replaces this with the
+        // adapter over the shared IProjectAccessPolicy.
+        services.TryAddScoped<IApprovalProjectAccess, NoProjectAccess>();
         services.AddScoped<IApprovalTaskStore, EfApprovalTaskStore>();
         services.AddScoped<IApprovalTaskQuery, EfApprovalTaskQuery>();
         services.AddScoped<IApprovalNotificationLogStore, EfApprovalNotificationLogStore>();

@@ -6,7 +6,7 @@
 // one. Email is returned ONLY from these routes; the name-only Studio directory (directory/members) is unchanged.
 //
 // Assigning and revoking personas stays on PersonasController (by user id); the last-Admin guard there answers a
-// distinct 409 with code LAST_ADMIN.
+// distinct 409 with code LastAdmin.
 
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 

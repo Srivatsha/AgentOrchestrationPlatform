@@ -34,6 +34,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 using AgentPlatform.ApprovalsHitl.Application.Options;
+using AgentPlatform.ApprovalsHitl.Tests.Fakes;
 using AgentPlatform.ApprovalsHitl.Application.Services;
 using AgentPlatform.ApprovalsHitl.Domain.Entities;
 using AgentPlatform.ApprovalsHitl.Domain.Enums;
@@ -144,7 +145,7 @@ public sealed class ConcurrentResolveIntegrationTests : IAsyncLifetime
         var assigneeResolver = new EfAssigneeResolutionService(db);
         var authorizationService = new ApprovalAuthorizationService(assigneeResolver, Options.Create(new ApprovalsHitlOptions()));
         var dispatcher = new NoOpDispatcher();
-        var service = new ApprovalTaskService(store, dispatcher, authorizationService, sharedEventPublisher, TimeProvider.System, NullLogger<ApprovalTaskService>.Instance);
+        var service = new ApprovalTaskService(store, dispatcher, authorizationService, sharedEventPublisher, new FakeApprovalProjectAccess(), TimeProvider.System, NullLogger<ApprovalTaskService>.Instance);
 
         // Rendezvous point: both threads have now fully constructed their independent stacks and
         // are about to make the one call under test - this is what maximizes real overlap of the

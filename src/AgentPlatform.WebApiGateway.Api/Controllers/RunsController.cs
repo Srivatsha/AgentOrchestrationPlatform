@@ -38,10 +38,13 @@ public sealed class RunsController : ControllerBase
     private readonly IWorkflowRunRerunner _rerunner;
     /// <summary>Resource-based check that confines a trigger caller to its own workflow on run start.</summary>
     private readonly IAuthorizationService _authorization;
-    /// <summary>Tells a trigger caller (whose sub is a trigger id) from a user, so only a user is recorded as a run's starter.</summary>
+    /// <summary>Per-request project membership (build-admin-users): a run is reachable only through a project the caller is a member of, or as a tenant Admin.</summary>
     private readonly CallerProjectAccess _projectAccess;
+    /// <summary>Cheap run-to-project lookup used to gate single-run routes before any run data is read.</summary>
     private readonly IRunListStore _runStore;
+    /// <summary>Resolves the project of the workflow being started.</summary>
     private readonly IWorkflowProjectReader _workflowProjects;
+    /// <summary>Tells a trigger caller (whose sub is a trigger id) from a user, so only a user is recorded as a run's starter.</summary>
     private readonly ITriggerCallerVerifier? _triggerVerifier;
 
     /// <summary>Creates the controller over the application-layer run service and its request validator.</summary>

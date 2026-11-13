@@ -24,13 +24,16 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
     private readonly IAssigneeResolutionService _assigneeResolver;
 
     private readonly ApprovalsHitlOptions _options;
+    private readonly IApprovalProjectAccess _projectAccess;
 
     /// <summary>Creates the query service.</summary>
     /// <param name="db">The tenant-scoped EF Core context.</param>
     /// <param name="assigneeResolver">Used to check role-based assignee membership per candidate task.</param>
     /// <param name="options">Supplies the override role name.</param>
-    public EfApprovalTaskQuery(ApprovalsHitlDbContext db, IAssigneeResolutionService assigneeResolver, IOptions<ApprovalsHitlOptions> options)
+    /// <param name="projectAccess">Project-membership scope; tasks of projects the caller cannot reach are excluded in the query.</param>
+    public EfApprovalTaskQuery(ApprovalsHitlDbContext db, IAssigneeResolutionService assigneeResolver, IOptions<ApprovalsHitlOptions> options, IApprovalProjectAccess projectAccess)
     {
+        _projectAccess = projectAccess;
         _db = db;
         _assigneeResolver = assigneeResolver;
         _options = options.Value;
@@ -50,7 +53,8 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
-    /// 1. Read the task through the tenant-filtered RunHistory join, as <see cref="GetByIdAsync"/> does.
+    /// 1. Read the task through the tenant-filtered RunHistory join, as <see cref="GetByIdAsync"/> does, excluding a
+    ///    task whose workflow's project the caller cannot reach (reported exactly like a missing task).
     /// 2. Keep it only if the caller resolved it, holds the override role, or matches its rule - the rule
     ///    <see cref="GetClosedVisibleToAsync"/> applies. A task the caller may not see is reported exactly
     ///    like one that does not exist.
@@ -58,7 +62,8 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
     public async Task<ApprovalTaskDetail?> GetByIdVisibleToAsync(ApprovalTaskId taskId, UserId userId)
     {
         var tenantId = _db.TenantContextAccessor.Current.Value;
-        var record = await _db.ApprovalTasks
+        var scope = await _projectAccess.GetScopeAsync(tenantId, userId.Value, CancellationToken.None).ConfigureAwait(false);
+        var record = await InScope(_db.ApprovalTasks, scope)
             .Where(t => t.ApprovalTaskId == taskId.Value && _db.RunHistory.Any(rh => rh.RunId == t.RunId))
             .SingleOrDefaultAsync()
             .ConfigureAwait(false);
@@ -77,7 +82,7 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
-    /// 1. Read every Pending task visible to the ambient tenant (resolved through the
+    /// 1. Read every Pending task visible to the ambient tenant and inside the caller's project scope (resolved through the
     ///    tenant-filtered RunHistory join, exactly as every other tenant-scoped read here does).
     /// 2. For each, check whether the candidate user matches its AssigneeRule - either directly
     ///    (a "user:" rule) or via role membership in the ambient tenant (a "role:" rule).
@@ -88,7 +93,8 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
         var tenantId = _db.TenantContextAccessor.Current.Value;
         var pendingCode = ApprovalTaskStatus.Pending.ToCode();
 
-        var pendingRecords = await _db.ApprovalTasks
+        var scope = await _projectAccess.GetScopeAsync(tenantId, userId.Value, CancellationToken.None).ConfigureAwait(false);
+        var pendingRecords = await InScope(_db.ApprovalTasks, scope)
             .Where(t => t.Status == pendingCode && _db.RunHistory.Any(rh => rh.RunId == t.RunId))
             .OrderByDescending(t => t.CreatedAt)
             .ToListAsync()
@@ -125,7 +131,8 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
 
         // Over-read a bounded window, then filter by visibility in memory: the rule check is a
         // per-task role lookup, and the window keeps the cost bounded however many tasks exist.
-        var records = await _db.ApprovalTasks
+        var scope = await _projectAccess.GetScopeAsync(tenantId, userId.Value, CancellationToken.None).ConfigureAwait(false);
+        var records = await InScope(_db.ApprovalTasks, scope)
             .Where(t => t.Status != pendingCode && _db.RunHistory.Any(rh => rh.RunId == t.RunId))
             .OrderByDescending(t => t.ResolvedAt ?? t.CreatedAt)
             .Take(take * 4)
@@ -150,6 +157,28 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
         }
 
         return visible;
+    }
+
+    /// <summary>
+    /// Restricts a task query to the caller's project scope, inside the query (so a page or window is never
+    /// cut before the filter). A task is hidden only when its workflow HAS a project the caller cannot reach;
+    /// a task whose workflow has no project is unchanged, and an unrestricted scope (Admin) filters nothing.
+    /// </summary>
+    /// <param name="tasks">The task query to restrict.</param>
+    /// <param name="scope">The caller's project scope.</param>
+    /// <returns>The restricted query.</returns>
+    private IQueryable<ApprovalTaskRecord> InScope(IQueryable<ApprovalTaskRecord> tasks, ApprovalProjectScope scope)
+    {
+        if (scope.Unrestricted)
+        {
+            return tasks;
+        }
+
+        var allowed = scope.ProjectIds.ToList();
+        return tasks.Where(t => !_db.RunHistory.Any(rh => rh.RunId == t.RunId
+            && _db.WorkflowVersions.Any(v => v.WorkflowVersionId == rh.WorkflowVersionId
+                && _db.WorkflowDefinitions.Any(d => d.WorkflowId == v.WorkflowId
+                    && d.ProjectId != null && !allowed.Contains(d.ProjectId.Value)))));
     }
 
     /// <summary>Whether the user holds the configured override role (default Admin) in the tenant.</summary>

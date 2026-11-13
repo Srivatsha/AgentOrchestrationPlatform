@@ -223,6 +223,10 @@ public sealed class ProjectsController : ControllerBase
         {
             return Problem(statusCode: StatusCodes.Status400BadRequest, title: ex.Message);
         }
+        catch (ProjectMemberPersonaNotAllowedException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: ex.Message);
+        }
     }
 
     /// <summary>Revokes a user's membership on a project. Requires <c>projects.manage</c>.</summary>

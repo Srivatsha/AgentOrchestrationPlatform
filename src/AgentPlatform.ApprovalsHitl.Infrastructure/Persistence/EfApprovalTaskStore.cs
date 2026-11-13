@@ -201,6 +201,23 @@ public sealed class EfApprovalTaskStore : IApprovalTaskStore
         return tenantId.Value;
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Join the tenant-filtered RunHistory to its workflow version and the tenant-filtered definition.
+    /// 2. Return the definition's ProjectId (null when unassigned or unresolved).
+    /// </remarks>
+    public async Task<Guid?> GetProjectIdAsync(RunId runId)
+    {
+        return await (from rh in _db.RunHistory
+                      join v in _db.WorkflowVersions on rh.WorkflowVersionId equals v.WorkflowVersionId
+                      join d in _db.WorkflowDefinitions on v.WorkflowId equals d.WorkflowId
+                      where rh.RunId == runId.Value
+                      select d.ProjectId)
+            .FirstOrDefaultAsync()
+            .ConfigureAwait(false);
+    }
+
     /// <summary>Maps one EF-mapped <see cref="ApprovalTaskRecord"/> to its Domain <see cref="ApprovalTask"/>.</summary>
     /// <param name="record">The record read back from the database.</param>
     private static ApprovalTask ToDomain(ApprovalTaskRecord record) => new(

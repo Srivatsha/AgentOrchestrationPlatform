@@ -10,7 +10,7 @@
 //    task's RunId/tenant/AssigneeRule so authorization can be checked BEFORE ever attempting the
 //    conditional update. Both racing callers may read the same Pending snapshot here - that's
 //    fine, because neither this read nor the authorization check that follows mutates anything.
-// 2. Authorization check against the snapshot read in step 1.
+// 2. Project-membership check (hidden == missing), then the authorization check, against the snapshot read in step 1.
 // 3. TryResolveAsync - the ONE atomic, conditional UPDATE statement that actually decides who
 //    wins a genuine race. This is what step 1's read is explicitly NOT allowed to substitute for.
 // 4. Only on ApprovalResolutionOutcome.Resolved does this publish the workflow event - a caller
@@ -35,6 +35,7 @@ public sealed class ApprovalTaskService : IApprovalTaskService
     private readonly INotificationDispatcher _dispatcher;
     private readonly IApprovalAuthorizationService _authorizationService;
     private readonly IWorkflowEventPublisher _eventPublisher;
+    private readonly IApprovalProjectAccess _projectAccess;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<ApprovalTaskService> _logger;
 
@@ -43,6 +44,7 @@ public sealed class ApprovalTaskService : IApprovalTaskService
     /// <param name="dispatcher">Notification fan-out port.</param>
     /// <param name="authorizationService">Resolve-permission check port.</param>
     /// <param name="eventPublisher">Port signaling the paused orchestration.</param>
+    /// <param name="projectAccess">Project-membership scope port; a task in a project the resolver cannot reach is reported as not found.</param>
     /// <param name="timeProvider">Source of the current time, injectable for deterministic tests.</param>
     /// <param name="logger">Logger for diagnostics.</param>
     public ApprovalTaskService(
@@ -50,6 +52,7 @@ public sealed class ApprovalTaskService : IApprovalTaskService
         INotificationDispatcher dispatcher,
         IApprovalAuthorizationService authorizationService,
         IWorkflowEventPublisher eventPublisher,
+        IApprovalProjectAccess projectAccess,
         TimeProvider timeProvider,
         ILogger<ApprovalTaskService> logger)
     {
@@ -57,6 +60,7 @@ public sealed class ApprovalTaskService : IApprovalTaskService
         _dispatcher = dispatcher;
         _authorizationService = authorizationService;
         _eventPublisher = eventPublisher;
+        _projectAccess = projectAccess;
         _timeProvider = timeProvider;
         _logger = logger;
     }
@@ -124,6 +128,15 @@ public sealed class ApprovalTaskService : IApprovalTaskService
             ?? throw new ApprovalTaskNotFoundException(taskId);
 
         var tenantId = await _store.GetOwningTenantIdAsync(task.RunId).ConfigureAwait(false);
+
+        // Project membership (build-admin-users): a task in a project the resolver is not a member of (and is
+        // not Admin for) is reported exactly like a missing task, before any assignee/role check.
+        var projectId = await _store.GetProjectIdAsync(task.RunId).ConfigureAwait(false);
+        var scope = await _projectAccess.GetScopeAsync(tenantId, resolver.Value, CancellationToken.None).ConfigureAwait(false);
+        if (!scope.AllowsOrUnassigned(projectId))
+        {
+            throw new ApprovalTaskNotFoundException(taskId);
+        }
 
         var authorized = await _authorizationService.CanResolveAsync(task, tenantId, resolver, CancellationToken.None).ConfigureAwait(false);
         if (!authorized)

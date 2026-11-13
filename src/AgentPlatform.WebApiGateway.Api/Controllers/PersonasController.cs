@@ -79,7 +79,7 @@ public sealed class PersonasController : ControllerBase
                 Title = "The last Admin cannot be removed.",
                 Detail = ex.Message,
             };
-            problem.Extensions["code"] = "LAST_ADMIN";
+            problem.Extensions["code"] = "LastAdmin";
             return new ObjectResult(problem) { StatusCode = StatusCodes.Status409Conflict };
         }
     }

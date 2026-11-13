@@ -162,6 +162,21 @@ public sealed class ProjectMembershipServiceTests
         Assert.Empty(_permissionChecker.Checks);
     }
 
+    /// <summary>A persona outside the member allow-list (for example Admin) is refused with ProjectMemberPersonaNotAllowedException and nothing is stored.</summary>
+    [Fact]
+    public async Task AddMemberAsync_PersonaNotInAllowList_ThrowsProjectMemberPersonaNotAllowedException_AndNeverMutatesTheStore()
+    {
+        _permissionChecker.GrantAll = true;
+        _store.PersonaAssignable = false;
+        var sut = CreateSut();
+
+        var ex = await Assert.ThrowsAsync<ProjectMemberPersonaNotAllowedException>(
+            () => sut.AddMemberAsync(_projectId, _targetUserId, _personaRoleId));
+
+        Assert.Equal(_personaRoleId, ex.PersonaRoleId);
+        Assert.Empty(_store.Upserted);
+    }
+
     /// <summary>ListMembersAsync throws ProjectNotFoundException when the target project is not visible to the ambient tenant (nonexistent or belonging to a different tenant).</summary>
     [Fact]
     public async Task ListMembersAsync_ProjectNotVisibleToTenant_ThrowsProjectNotFoundException()

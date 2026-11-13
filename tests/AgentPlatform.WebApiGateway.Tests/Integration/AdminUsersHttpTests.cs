@@ -5,7 +5,7 @@
 // member, is 403; no token is 401); the tenant comes from the token so another tenant's users never appear;
 // email appears on these routes and on NO other route a non-Admin can reach (the Studio name-only directory);
 // search matches name and email and treats LIKE wildcards literally; the persona holders list names who holds
-// what; and the last-Admin guard answers a distinct 409 with the machine-readable code LAST_ADMIN.
+// what; and the last-Admin guard answers a distinct 409 with the machine-readable code LastAdmin.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -149,7 +149,7 @@ public sealed class AdminUsersHttpTests : IClassFixture<AuthAndHealthIntegration
         Assert.DoesNotContain(_other.Users["Admin"], adminPersona.GetProperty("holders").EnumerateArray().Select(h => h.GetProperty("userId").GetGuid()));
     }
 
-    /// <summary>Revoking the sole Admin is refused with a distinct 409 and the machine-readable code LAST_ADMIN; with a second Admin it succeeds.</summary>
+    /// <summary>Revoking the sole Admin is refused with a distinct 409 and the machine-readable code LastAdmin; with a second Admin it succeeds.</summary>
     [Fact]
     public async Task RevokingTheLastAdmin_Is409_WithCodeLastAdmin_AndSucceedsWithASecondAdmin()
     {
@@ -159,7 +159,7 @@ public sealed class AdminUsersHttpTests : IClassFixture<AuthAndHealthIntegration
         var refused = await admin.PostAsJsonAsync("/api/v1/personas/revoke", new { userId = _tenant.Users["Admin"], personaRoleId = adminRole });
         Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
         var problem = JsonDocument.Parse(await refused.Content.ReadAsStringAsync()).RootElement;
-        Assert.Equal("LAST_ADMIN", problem.GetProperty("code").GetString());
+        Assert.Equal("LastAdmin", problem.GetProperty("code").GetString());
         Assert.Equal(1, await PersonaTenant.ScalarAsync(
             "SELECT COUNT(*) FROM tenancy.TenantUserRoles WHERE TenantId = @T AND RoleId = @R", ("@T", _tenant.TenantId), ("@R", adminRole)));
 

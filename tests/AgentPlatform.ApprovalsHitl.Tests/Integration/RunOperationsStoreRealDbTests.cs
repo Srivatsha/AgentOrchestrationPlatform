@@ -13,6 +13,7 @@ using Microsoft.Extensions.Options;
 
 using AgentPlatform.ApprovalsHitl.Application.Models;
 using AgentPlatform.ApprovalsHitl.Application.Options;
+using AgentPlatform.ApprovalsHitl.Tests.Fakes;
 using AgentPlatform.ApprovalsHitl.Domain.Enums;
 using AgentPlatform.ApprovalsHitl.Domain.ValueObjects;
 using AgentPlatform.ApprovalsHitl.Infrastructure.Persistence;
@@ -85,7 +86,7 @@ public sealed class RunOperationsStoreRealDbTests : IClassFixture<RunOperationsS
         new(new RunId(runId), nodeId, rule, TimeSpan.FromHours(1));
 
     private static EfApprovalTaskQuery BuildQuery(ApprovalsHitlDbContext db) =>
-        new(db, new EfAssigneeResolutionService(db), Options.Create(new ApprovalsHitlOptions()));
+        new(db, new EfAssigneeResolutionService(db), Options.Create(new ApprovalsHitlOptions()), new FakeApprovalProjectAccess());
 
     private static async Task<int> CountRowsAsync(Guid runId, string nodeId)
     {

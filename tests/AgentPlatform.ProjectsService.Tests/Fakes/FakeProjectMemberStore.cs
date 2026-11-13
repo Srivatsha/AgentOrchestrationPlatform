@@ -25,6 +25,12 @@ public sealed class FakeProjectMemberStore : IProjectMemberStore
     /// <summary>The list <see cref="ListAsync"/> returns.</summary>
     public List<ProjectMember> MembersToReturn { get; set; } = new();
 
+    /// <summary>The value <see cref="IsAssignableMemberPersonaAsync"/> returns. Defaults to true.</summary>
+    public bool PersonaAssignable { get; set; } = true;
+
+    /// <inheritdoc />
+    public Task<bool> IsAssignableMemberPersonaAsync(Guid personaRoleId) => Task.FromResult(PersonaAssignable);
+
     /// <inheritdoc />
     public Task<bool> ProjectExistsInTenantAsync(Guid projectId) => Task.FromResult(ProjectExists);
 

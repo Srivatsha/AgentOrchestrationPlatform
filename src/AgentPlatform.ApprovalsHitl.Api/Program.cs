@@ -5,6 +5,9 @@
 // component's own services, and the endpoint group. No business logic belongs here.
 
 using AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection;
+using AgentPlatform.IdentityAccess.Infrastructure.DependencyInjection;
+using AgentPlatform.ProjectsService.Infrastructure.DependencyInjection;
+using AgentPlatform.ApprovalsHitl.Application.Interfaces;
 using AgentPlatform.ApprovalsHitl.Api.Auth;
 using AgentPlatform.ApprovalsHitl.Api.Endpoints;
 using AgentPlatform.ApprovalsHitl.Infrastructure.DependencyInjection;
@@ -22,6 +25,13 @@ var tenancyConnectionString = builder.Configuration.GetConnectionString("Tenancy
 
 builder.Services.AddMultiTenancy(tenancyConnectionString);
 builder.Services.AddApprovalsHitl(builder.Configuration);
+
+// build-admin-users: this API takes the same user tokens as the Gateway, so it enforces project membership
+// itself through the single shared IProjectAccessPolicy (replacing AddApprovalsHitl's fail-closed default).
+builder.Services.AddIdentityAccess(tenancyConnectionString);
+builder.Services.AddProjectAccessPolicy(tenancyConnectionString);
+builder.Services.AddScoped<AgentPlatform.ProjectsService.Application.Interfaces.IPermissionChecker, ProjectsPermissionCheckerAdapter>();
+builder.Services.AddScoped<IApprovalProjectAccess, ApprovalsProjectAccess>();
 
 // Two strictly separate token families (user tokens from the Gateway, service tokens from the
 // Runner) - see Auth/ApprovalsAuthentication.cs. Fails startup if either key is missing.

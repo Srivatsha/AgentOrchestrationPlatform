@@ -108,6 +108,12 @@ public sealed class FakeApprovalTaskStore : IApprovalTaskStore
     /// <inheritdoc />
     public Task<Guid> GetOwningTenantIdAsync(RunId runId) => Task.FromResult(TenantId);
 
+    /// <summary>The project every seeded run's workflow belongs to (null = no project), returned by <see cref="GetProjectIdAsync"/>.</summary>
+    public Guid? ProjectId { get; set; }
+
+    /// <inheritdoc />
+    public Task<Guid?> GetProjectIdAsync(RunId runId) => Task.FromResult(ProjectId);
+
     /// <summary>Test hook: marks a task as already escalated, so it is excluded from a future <see cref="GetBreachedUnescalatedPendingTasksAsync"/> call.</summary>
     /// <param name="taskId">The task to mark escalated.</param>
     public void MarkEscalated(ApprovalTaskId taskId)

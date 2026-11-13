@@ -16,7 +16,7 @@
 -- the pair can only exist for a genuine tenant member, so no cross-tenant row is possible.
 --
 -- RoleId of a NEW row: the user's highest tenant persona from tenancy.TenantUserRoles in the order
--- Admin > Author > Approver > Viewer. NEVER 'Project Owner': the LLM Gateway's SqlProjectAccessResolver
+-- Admin > Author > Approver > Viewer. NEVER 'Project Owner': the LLM Gateway's SqlProjectAccessPolicy
 -- treats a member row carrying the Project Owner persona as owning that project (LLM key admin and
 -- usage), and this backfill must not widen that. A user with no persona, or only Project Owner, gets
 -- Viewer. Role ids are resolved by name (they are NEWID() defaults and differ between databases).
