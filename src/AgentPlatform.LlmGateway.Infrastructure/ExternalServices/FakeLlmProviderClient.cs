@@ -95,7 +95,9 @@ public sealed class FakeLlmProviderClient : ILlmProviderClient
             var promptText = string.Join('\n', request.Messages.Select(m => m.Content));
             // A typed "tool" message (agent runs) counts as a tool result just like the older [tool-result] text marker.
             var hasToolMessage = request.Messages.Any(m => m.Role == LlmMessageRoles.Tool);
-            toolCallsJson = ScriptedToolCalls.Build(promptText, request.ToolSchemas, AllowScriptedToolCalls, hasToolMessage);
+            var priorToolResults = request.Messages.Count(m => m.Role == LlmMessageRoles.Tool)
+                + System.Text.RegularExpressions.Regex.Count(promptText, System.Text.RegularExpressions.Regex.Escape("[tool-result]"));
+            toolCallsJson = ScriptedToolCalls.Build(promptText, request.ToolSchemas, AllowScriptedToolCalls, hasToolMessage, priorToolResults);
             completionText = toolCallsJson is null
                 ? "[fake-final-answer after tool result]"
                 : string.Empty;

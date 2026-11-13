@@ -65,7 +65,10 @@ public sealed class AgentToolCallingGoldenPathTests
         MalformedArguments,
 
         /// <summary>Call the pinned tool three times in one response.</summary>
-        ThreeCallsInOneResponse
+        ThreeCallsInOneResponse,
+
+        /// <summary>Call the pinned tool twice in one response with the SAME id.</summary>
+        DuplicateIdInOneResponse
     }
 
     /// <summary>Everything one test needs.</summary>
@@ -204,6 +207,10 @@ public sealed class AgentToolCallingGoldenPathTests
              {"type":"tool_use","id":"toolu_g2","name":"lookup_items","input":{"q":"b"}},
              {"type":"tool_use","id":"toolu_g3","name":"lookup_items","input":{"q":"c"}}]
             """,
+        Scenario.DuplicateIdInOneResponse => """
+            [{"type":"tool_use","id":"toolu_dup","name":"lookup_items","input":{"q":"a"}},
+             {"type":"tool_use","id":"toolu_dup","name":"lookup_items","input":{"q":"b"}}]
+            """,
         _ => """[{"type":"tool_use","id":"toolu_g1","name":"lookup_items","input":{"q":"invoice 7"}}]"""
     };
 
@@ -229,6 +236,10 @@ public sealed class AgentToolCallingGoldenPathTests
              {"id":"call_g2","type":"function","function":{"name":"lookup_items","arguments":"{\"q\":\"b\"}"}},
              {"id":"call_g3","type":"function","function":{"name":"lookup_items","arguments":"{\"q\":\"c\"}"}}]
             """,
+        Scenario.DuplicateIdInOneResponse => """
+            [{"id":"call_dup","type":"function","function":{"name":"lookup_items","arguments":"{\"q\":\"a\"}"}},
+             {"id":"call_dup","type":"function","function":{"name":"lookup_items","arguments":"{\"q\":\"b\"}"}}]
+            """,
         _ => """[{"id":"call_g1","type":"function","function":{"name":"lookup_items","arguments":"{\"q\":\"invoice 7\"}"}}]"""
     };
 
@@ -245,10 +256,16 @@ public sealed class AgentToolCallingGoldenPathTests
     // ---------------------------------------------------------------- shared assertions and runs
 
     /// <summary>Publishes the lookup tool and an agent pinning it, then runs the node once.</summary>
-    private static async Task<NodeResult> RunAsync(Rig rig, AgentToolCallLimits? caps = null)
+    private static async Task<NodeResult> RunAsync(Rig rig, AgentToolCallLimits? caps = null, (int PerResponse, int PerNode)? tenantMaximum = null)
     {
         var (_, toolVersion) = await CreateToolAsync(rig.World, "lookup_items", GetConfig, QuerySchema, scope: "search");
         var (agentId, versionId) = await CreateAgentAsync(rig.World, Instructions, "standard", 5, 8000, new[] { toolVersion }, caps: caps);
+        if (tenantMaximum is { } maximum)
+        {
+            // Lowered after the version is published, as an administrator would: the version itself is not edited.
+            await SetTenantMaximumAsync(rig.World, maximum.PerResponse, maximum.PerNode);
+        }
+
         return await rig.Executor.ExecuteAsync(Context(rig.RunId, rig.World.TenantId, agentId, versionId, Task), CancellationToken.None);
     }
 
@@ -447,6 +464,57 @@ public sealed class AgentToolCallingGoldenPathTests
                 .SelectMany(m => m.GetProperty("content").EnumerateArray()).Count(b => b.GetProperty("type").GetString() == "tool_result")
             : body.EnumerateArray().Count(m => m.GetProperty("role").GetString() == "tool");
         Assert.Equal(3, answered);
+    }
+
+    /// <summary>
+    /// The tenant's per-response maximum lowers the version's per-response cap: version caps (4, 10), tenant maximum (2, 10), three calls in one
+    /// response gives 2 dispatched and 1 refused as tool_limit_exceeded. Fails if the executor ignored the tenant per-response maximum.
+    /// </summary>
+    [Theory]
+    [InlineData(Wire.Anthropic)]
+    [InlineData(Wire.OpenAi)]
+    public async Task TenantPerResponseMaximum_LowersTheVersionPerResponseCap(Wire wire)
+    {
+        await using var rig = await BuildAsync(wire, Scenario.ThreeCallsInOneResponse);
+
+        var result = await RunAsync(rig, new AgentToolCallLimits(4, 10), tenantMaximum: (2, 10));
+
+        Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
+        var output = OutputOf(result);
+        Assert.Equal(1, output.GetProperty("refusedToolCalls").GetInt32());
+        Assert.Contains("tool_limit_exceeded", output.GetProperty("toolCalls")[2].GetProperty("result").GetString());
+        Assert.Equal(2, rig.Registry.Connector.Invocations.Count);
+    }
+
+    /// <summary>
+    /// A provider that repeats a tool call id within one response does not fail the node: the first call runs, the repeat is refused as
+    /// a recorded duplicate_id outcome and never dispatched, and the next request carries two tool results with different ids.
+    /// </summary>
+    [Theory]
+    [InlineData(Wire.Anthropic)]
+    [InlineData(Wire.OpenAi)]
+    public async Task DuplicateToolCallId_IsRefusedAsDuplicate_NodeDoesNotFail_WireIdsStayUnique(Wire wire)
+    {
+        await using var rig = await BuildAsync(wire, Scenario.DuplicateIdInOneResponse);
+
+        var result = await RunAsync(rig);
+
+        Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
+        var calls = OutputOf(result).GetProperty("toolCalls");
+        Assert.Equal(2, calls.GetArrayLength());
+        Assert.Equal("succeeded", calls[0].GetProperty("outcome").GetString());
+        Assert.Equal("refused", calls[1].GetProperty("outcome").GetString());
+        Assert.Contains("duplicate_id", calls[1].GetProperty("result").GetString());
+        Assert.Single(rig.Registry.Connector.Invocations);
+
+        var messages = JsonDocument.Parse(rig.Stub.Requests[1].Body).RootElement.GetProperty("messages");
+        var resultIds = wire == Wire.Anthropic
+            ? messages.EnumerateArray().Where(m => m.GetProperty("content").ValueKind == JsonValueKind.Array)
+                .SelectMany(m => m.GetProperty("content").EnumerateArray()).Where(b => b.GetProperty("type").GetString() == "tool_result")
+                .Select(b => b.GetProperty("tool_use_id").GetString()).ToList()
+            : messages.EnumerateArray().Where(m => m.GetProperty("role").GetString() == "tool").Select(m => m.GetProperty("tool_call_id").GetString()).ToList();
+        Assert.Equal(2, resultIds.Count);
+        Assert.Equal(2, resultIds.Distinct().Count());
     }
 
     /// <summary>With no provider key stored, the call is refused before any HTTP request: the stub sees nothing and the node fails with a clear message.</summary>

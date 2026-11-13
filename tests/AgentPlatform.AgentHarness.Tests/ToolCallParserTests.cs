@@ -76,4 +76,17 @@ public class ToolCallParserTests
         var call = Assert.Single(result.ToolCalls);
         Assert.Equal("call-1", call.ToolCallId);
     }
+
+    /// <summary>Proves the id filled in for a call that has none never equals an id the model supplied in the same response.</summary>
+    [Fact]
+    public void Parse_FilledIdForAMissingId_NeverCollidesWithAModelSuppliedId()
+    {
+        var parser = new NormalizedJsonToolCallParser();
+        var payload = "[{\"name\":\"lookup\",\"argumentsJson\":\"{}\"},{\"id\":\"call-1\",\"name\":\"lookup\",\"argumentsJson\":\"{}\"}]";
+
+        var result = parser.Parse(new LlmResponse(null, payload, new TokenUsage(1, 1), false));
+
+        Assert.Equal(2, result.ToolCalls.Select(c => c.ToolCallId).Distinct().Count());
+        Assert.Equal("call-1", result.ToolCalls[1].ToolCallId);
+    }
 }

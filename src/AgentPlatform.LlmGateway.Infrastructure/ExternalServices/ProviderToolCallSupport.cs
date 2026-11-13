@@ -6,7 +6,7 @@
 //     [{ "id", "name", "argumentsJson", "malformed" }], and
 //   * sanitizing the arguments of an earlier assistant tool call before it is sent back to the provider.
 // A malformed tool call (missing id or name, arguments that are not JSON or not an object) is NOT an
-// error of the provider call: it is passed on with a "malformed" reason, and the Agent Harness records it
+// error of the provider call (this includes an id repeated within one response): it is passed on with a "malformed" reason, and the Agent Harness records it
 // as a refused tool outcome and never dispatches it.
 
 using System.Text.Json;
@@ -77,7 +77,8 @@ internal static class ProviderToolCallSupport
     /// Steps:
     /// 1. Missing or blank id and missing or blank name each mark the entry malformed.
     /// 2. Missing arguments mean an empty object; arguments that are not valid JSON, or valid JSON that is not an object, mark it malformed.
-    /// 3. The argument text is carried through verbatim so the record shows what the model actually sent.
+    /// 3. An id already used earlier in the same response marks the later entry malformed (duplicate_id).
+    /// 4. The argument text is carried through verbatim so the record shows what the model actually sent.
     /// </remarks>
     public static string? Normalize(IReadOnlyList<RawToolCall> calls)
     {
@@ -87,6 +88,7 @@ internal static class ProviderToolCallSupport
         }
 
         var array = new JsonArray();
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var call in calls)
         {
             string? malformed = null;
@@ -97,6 +99,13 @@ internal static class ProviderToolCallSupport
             else if (string.IsNullOrWhiteSpace(call.Name))
             {
                 malformed = "missing_name";
+            }
+
+            // A repeated id within one response is flagged here; the Agent Harness then gives the repeat a platform id so
+            // the conversation sent back to the provider keeps unique ids (see AgentHarnessService.EnsureUniqueToolCallIds).
+            if (!string.IsNullOrWhiteSpace(call.Id) && !seenIds.Add(call.Id))
+            {
+                malformed ??= "duplicate_id";
             }
 
             var arguments = string.IsNullOrWhiteSpace(call.ArgumentsText) ? "{}" : call.ArgumentsText;

@@ -1,4 +1,4 @@
-﻿﻿// File: LlmGatewayServiceCollectionExtensions.cs
+﻿// File: LlmGatewayServiceCollectionExtensions.cs
 // The composition-root equivalent for this component, exactly like
 // AgentPlatform.Observability.Infrastructure.DependencyInjection.ObservabilityServiceCollectionExtensions
 // and AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection.MultiTenancyServiceCollectionExtensions -

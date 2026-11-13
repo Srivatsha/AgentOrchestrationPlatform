@@ -818,7 +818,8 @@ flattened string:
   compacted away and removes a call whose result is missing.
 - **`harness.turn` is unchanged**: it still sends its assembled prompt as one `user` message and never carries typed messages.
 - **Malformed and unknown calls.** The provider adapter marks a tool call malformed (missing id or name, arguments that are not valid JSON or not
-  a JSON object). The Harness refuses such a call as a recorded `tool_call_malformed` outcome, and refuses a name that is not on the pinned
+  a JSON object, or an id repeated within the response or reusing an earlier id on the node: reason `duplicate_id`, where the Harness first gives the
+  repeat a collision-free platform id so the conversation keeps unique ids for the provider). The Harness refuses such a call as a recorded `tool_call_malformed` outcome, and refuses a name that is not on the pinned
   allow-list as `tool_not_allowed`; neither reaches `IToolInvoker` or the tool binding, and each is returned to the model as an error `tool` message.
   The model never selects a connector, an operation or a credential scope.
 - **Caps replace the fixed ceiling.** The old fixed 8 calls per response and 32 per node execution are now data: each agent version carries

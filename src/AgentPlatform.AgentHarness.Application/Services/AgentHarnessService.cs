@@ -146,6 +146,9 @@ public sealed class AgentHarnessService : IAgentHarness
         var agent = request.Agent;
         var ceiling = agent?.MaxIterations ?? _options.MaxToolCallIterations;
         var toolRecords = agent is null ? null : new List<HarnessToolCallRecord>();
+        // Every tool call id seen on this node so far (earlier turns, including ones a later compaction may drop).
+        var usedToolCallIds = new HashSet<string>(
+            context.Turns.SelectMany(t => t.ToolCalls).Select(c => c.ToolCallId), StringComparer.Ordinal);
         var dispatchedThisRun = 0;
         // Tools are only ever dispatched when the request offered some (an agent run, or harness.turn with
         // schemas). A provider response carrying tool calls for a request that offered none is never acted on.
@@ -228,16 +231,17 @@ public sealed class AgentHarnessService : IAgentHarness
                 return new HarnessResult(HarnessOutcome.FinalAnswer, finalText, context, iterations, toolRecords);
             }
 
+            var uniqueCalls = EnsureUniqueToolCallIds(parsed.ToolCalls, usedToolCallIds);
             var assistantTurn = AgentTurn.Create(
                 AgentTurnRole.Assistant,
                 response.AssistantText,
-                toolCalls: parsed.ToolCalls,
+                toolCalls: uniqueCalls,
                 knownTokenCount: response.Usage.CompletionTokens);
             context = context.WithAppendedTurn(assistantTurn);
 
-            var outcomes = new List<ToolCallOutcome>(parsed.ToolCalls.Count);
+            var outcomes = new List<ToolCallOutcome>(uniqueCalls.Count);
             var dispatchedThisResponse = 0;
-            foreach (var toolCall in parsed.ToolCalls)
+            foreach (var toolCall in uniqueCalls)
             {
                 ct.ThrowIfCancellationRequested();
 
@@ -355,5 +359,47 @@ public sealed class AgentHarnessService : IAgentHarness
 
         var taskTurn = AgentTurn.Create(AgentTurnRole.User, request.TaskInput, isPinned: true);
         return context.WithAppendedTurn(taskTurn);
+    }
+
+    /// <summary>
+    /// Makes every tool call id in a response unique on this node: a model-supplied id repeated within the response, or
+    /// reusing an id from an earlier turn, is replaced by a platform-assigned id and flagged <c>duplicate_id</c> so it is refused.
+    /// </summary>
+    /// <param name="calls">The calls the parser produced for this response.</param>
+    /// <param name="usedIds">Every id already used on this node; updated with the ids of this response.</param>
+    /// <returns>The calls in the same order, with colliding ids replaced.</returns>
+    /// <remarks>
+    /// Design: providers reject two tool results carrying the same id, so a collision cannot simply be passed on. The first
+    /// use of an id keeps it (and is handled normally). Every later use gets a fresh platform id
+    /// (<c>{id}~dup{n}</c>, bumped until unused) and the malformed reason <c>duplicate_id</c>. The history the provider next
+    /// sees therefore has unique ids on the assistant tool calls and on their tool results, the refused call is still answered
+    /// with an error result, and it is recorded and never dispatched. Ids are compared ordinally.
+    /// Steps:
+    /// 1. For each call, if its id is unused, keep it and mark it used.
+    /// 2. Otherwise find the first free <c>{id}~dup{n}</c>, mark it used, and keep the call with that id and reason duplicate_id
+    ///    (an earlier malformed reason is kept, since the call is refused either way).
+    /// </remarks>
+    private static IReadOnlyList<ParsedToolCall> EnsureUniqueToolCallIds(IReadOnlyList<ParsedToolCall> calls, HashSet<string> usedIds)
+    {
+        var result = new List<ParsedToolCall>(calls.Count);
+        foreach (var call in calls)
+        {
+            if (usedIds.Add(call.ToolCallId))
+            {
+                result.Add(call);
+                continue;
+            }
+
+            var n = 1;
+            string fresh;
+            do
+            {
+                fresh = $"{call.ToolCallId}~dup{n++}";
+            }
+            while (!usedIds.Add(fresh));
+            result.Add(call with { ToolCallId = fresh, MalformedReason = call.MalformedReason ?? "duplicate_id" });
+        }
+
+        return result;
     }
 }

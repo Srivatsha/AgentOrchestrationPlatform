@@ -38,6 +38,7 @@ internal static class ScriptedToolCalls
     /// <param name="toolSchemas">The tool schemas offered with the request (at least one).</param>
     /// <param name="allowDirective">Whether a <c>FAKE_TOOL_CALL:</c> directive in the prompt is honoured; false ignores it and uses the default first-offered-tool behaviour.</param>
     /// <param name="hasToolMessage">True when the request carries a typed <c>tool</c> role message (a tool result), which counts like the text marker.</param>
+    /// <param name="priorToolResults">How many tool results the prompt already carries; the call id is <c>fake-call-{n+1}</c> so a repeating script never reuses an id (the Harness refuses a reused id as duplicate_id).</param>
     /// <returns>A JSON array <c>[{ id, name, argumentsJson }]</c> for the Harness's normalized parser, or null for "answer in text".</returns>
     /// <remarks>
     /// Steps:
@@ -46,7 +47,7 @@ internal static class ScriptedToolCalls
     /// 3. With no directive, pick the first offered tool and synthesize arguments from its required properties.
     /// 4. Emit one call with a deterministic id.
     /// </remarks>
-    public static string? Build(string promptText, IReadOnlyList<string> toolSchemas, bool allowDirective, bool hasToolMessage = false)
+    public static string? Build(string promptText, IReadOnlyList<string> toolSchemas, bool allowDirective, bool hasToolMessage = false, int priorToolResults = 0)
     {
         var script = allowDirective ? TryReadDirective(promptText) : null;
         var hasToolResult = hasToolMessage || promptText.Contains(ToolResultMarker, StringComparison.Ordinal);
@@ -76,7 +77,7 @@ internal static class ScriptedToolCalls
 
         var call = new JsonArray(new JsonObject
         {
-            ["id"] = "fake-call-1",
+            ["id"] = $"fake-call-{priorToolResults + 1}",
             ["name"] = name,
             ["argumentsJson"] = argumentsJson
         });
