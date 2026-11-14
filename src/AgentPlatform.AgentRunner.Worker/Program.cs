@@ -6,6 +6,7 @@
 // half), wire NLog as the logging provider, and run the generic host. No business logic here.
 
 using AgentPlatform.AgentRunner.Infrastructure.DependencyInjection;
+using AgentPlatform.Observability.OpenTelemetry;
 using NLog.Extensions.Logging;
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -19,6 +20,9 @@ builder.Logging.AddNLog();
 // Service-token signing key: configured, or (Development only) generated once into the git-ignored dev key directory;
 // outside Development a missing key stops the host here, before any run needs a token.
 AgentPlatform.AgentRunner.Infrastructure.ExternalServices.ServiceKeyBootstrap.EnsureConfigured(builder.Configuration, builder.Environment.IsDevelopment());
+
+// Telemetry (build-opentelemetry): the ONE adapter call. OTLP export only when Observability:Exporter=Otlp and an endpoint is set.
+builder.Services.AddPlatformTelemetry(builder.Configuration);
 
 builder.Services.AddAgentRunnerInfrastructureCore(builder.Configuration);
 builder.Services.AddAgentRunnerWorkerHost();

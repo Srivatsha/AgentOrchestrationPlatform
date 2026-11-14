@@ -20,6 +20,7 @@ using AgentPlatform.ApprovalsHitl.Api.Endpoints;
 using AgentPlatform.ApprovalsHitl.Infrastructure.DependencyInjection;
 using AgentPlatform.IdentityAccess.Application.Models;
 using AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection;
+using AgentPlatform.Observability.OpenTelemetry;
 using AgentPlatform.PlatformApi.InProcess;
 using AgentPlatform.PlatformApi.Security.Authentication;
 using AgentPlatform.PlatformApi.Security.Authorization;
@@ -39,6 +40,9 @@ var builder = WebApplication.CreateBuilder(args);
 // solution-wide. NLog replaces the default provider entirely.
 builder.Logging.ClearProviders();
 builder.Host.UseNLog();
+
+// Telemetry (build-opentelemetry): the ONE adapter call. OTLP export only when Observability:Exporter=Otlp and an endpoint is set.
+builder.Services.AddPlatformTelemetry(builder.Configuration);
 
 // --- One database by default. The merged host reads ConnectionStrings:Gateway (required, validated by AddWebApiGatewayCore)
 // and lets the component-specific names default to it, so no component silently falls back to a hardcoded local instance.

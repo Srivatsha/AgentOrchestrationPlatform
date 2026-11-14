@@ -21,6 +21,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.Observability.OpenTelemetry\AgentPlatform.Observability.OpenTelemetry.csproj" />
     <ProjectReference Include="..\AgentPlatform.WebApiGateway.Api\AgentPlatform.WebApiGateway.Api.csproj" />
     <ProjectReference Include="..\AgentPlatform.WorkflowRegistry.Api\AgentPlatform.WorkflowRegistry.Api.csproj" />
     <ProjectReference Include="..\AgentPlatform.ApprovalsHitl.Api\AgentPlatform.ApprovalsHitl.Api.csproj" />

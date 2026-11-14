@@ -1,0 +1,159 @@
+// File: PlatformTelemetryServiceCollectionExtensions.cs
+// THE single registration call each host makes (owner decision, 2026-11-14: vendor neutral):
+//   builder.Services.AddPlatformTelemetry(builder.Configuration);
+// This is the only place OpenTelemetry SDK, instrumentation and exporter code is wired. It subscribes the
+// SDK to the platform's own ActivitySource, Meter and the BCL-only library sources by NAME, adds the
+// ASP.NET Core, HttpClient and SQL client instrumentation, and attaches an OTLP exporter only when
+// Observability:Exporter is "Otlp" AND an endpoint is configured. With anything else (unset, File, Null,
+// or Otlp without an endpoint) no exporter is registered and nothing fails, so a host always starts.
+// Replacing OpenTelemetry with another SDK means writing a sibling of this class and calling it from the
+// hosts; no component changes because components only use System.Diagnostics and the Observability seams.
+//
+// Secrets: the OTLP headers (for example an Arize api key) are read from configuration or the environment
+// (Observability__Otlp__Headers) and handed to the exporter. They are never logged, never put in a span or
+// a metric, and never committed; dev appsettings set no endpoint and no headers.
+
+using System.Data.Common;
+using AgentPlatform.Observability.Application.Telemetry;
+using AgentPlatform.Observability.Infrastructure.DependencyInjection;
+using AgentPlatform.Observability.Infrastructure.ExternalServices;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using OpenTelemetry.Exporter;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
+
+namespace AgentPlatform.Observability.OpenTelemetry;
+
+/// <summary>Registers the platform's OpenTelemetry wiring.</summary>
+public static class PlatformTelemetryServiceCollectionExtensions
+{
+    /// <summary>
+    /// Registers OpenTelemetry tracing and metrics for a host.
+    /// </summary>
+    /// <param name="services">The host's service collection.</param>
+    /// <param name="configuration">The host's configuration root; the "Observability" section is read.</param>
+    /// <returns><paramref name="services"/>, for chaining.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Bind ObservabilityOptions (Exporter, Otlp endpoint/protocol/headers/ratio) from configuration.
+    /// 2. Configure the resource (service name from Observability:Otlp:ServiceName, else the entry assembly).
+    /// 3. Tracing: subscribe to the platform source and the library source, add ASP.NET Core, HttpClient and
+    ///    SQL client instrumentation (DTF polling procedures and health checks filtered out, SQL text never
+    ///    captured), use the ratio sampler that keeps error spans, register the error-promoting processor,
+    ///    and add the OTLP exporter ONLY when selected and an endpoint exists.
+    /// 4. Metrics: subscribe to the platform meter plus ASP.NET Core and HttpClient runtime metrics, and add
+    ///    the OTLP exporter under the same condition.
+    /// </remarks>
+    public static IServiceCollection AddPlatformTelemetry(this IServiceCollection services, IConfiguration configuration)
+    {
+        var options = configuration.GetSection(ObservabilityOptions.SectionName).Get<ObservabilityOptions>() ?? new ObservabilityOptions();
+        var exportOtlp = ShouldExportOtlp(options, out var endpoint);
+        var ratio = options.Otlp.SamplingRatio ?? options.SampleRate;
+        var serviceName = !string.IsNullOrWhiteSpace(options.Otlp.ServiceName)
+            ? options.Otlp.ServiceName!
+            : System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name ?? "AgentPlatform";
+
+        var builder = services.AddOpenTelemetry()
+            .ConfigureResource(resource => resource.AddService(serviceName));
+
+        builder.WithTracing(tracing =>
+        {
+            tracing
+                .AddSource(TelemetryNames.ActivitySourceName, ObservabilityActivitySource.Name)
+                .AddAspNetCoreInstrumentation(o =>
+                {
+                    o.RecordException = true;
+                    o.Filter = context => !context.Request.Path.StartsWithSegments("/health");
+                })
+                .AddHttpClientInstrumentation(o => o.RecordException = true)
+                .AddSqlClientInstrumentation(o =>
+                {
+                    o.RecordException = true;
+                    o.Filter = IsNotDurableTaskPolling;
+                })
+                .SetSampler(new RatioKeepErrorsSampler(ratio))
+                .AddProcessor(new ErrorPromotingProcessor());
+
+            if (exportOtlp)
+            {
+                tracing.AddOtlpExporter(o => ConfigureExporter(o, options.Otlp, endpoint!, "/v1/traces"));
+            }
+        });
+
+        builder.WithMetrics(metrics =>
+        {
+            metrics
+                .AddMeter(TelemetryNames.MeterName)
+                .AddAspNetCoreInstrumentation()
+                .AddHttpClientInstrumentation();
+
+            if (exportOtlp)
+            {
+                metrics.AddOtlpExporter(o => ConfigureExporter(o, options.Otlp, endpoint!, "/v1/metrics"));
+            }
+        });
+
+        return services;
+    }
+
+    /// <summary>
+    /// Decides whether an OTLP exporter should be registered.
+    /// </summary>
+    /// <param name="options">The bound options.</param>
+    /// <param name="endpoint">The parsed endpoint when this returns true.</param>
+    /// <returns>True only when Exporter is "Otlp" (any case) and a valid absolute endpoint is configured.</returns>
+    internal static bool ShouldExportOtlp(ObservabilityOptions options, out Uri? endpoint)
+    {
+        endpoint = null;
+        if (!string.Equals(options.Exporter?.Trim(), "Otlp", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return Uri.TryCreate(options.Otlp.Endpoint?.Trim(), UriKind.Absolute, out endpoint);
+    }
+
+    /// <summary>
+    /// Copies the endpoint, protocol and headers onto an OTLP exporter options object.
+    /// </summary>
+    /// <param name="exporter">The SDK exporter options to fill.</param>
+    /// <param name="settings">The platform OTLP settings.</param>
+    /// <param name="endpoint">The configured base endpoint.</param>
+    /// <param name="signalPath">The signal path appended for http/protobuf ("/v1/traces" or "/v1/metrics").</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Choose the protocol: "http/protobuf" selects HttpProtobuf, anything else gRPC.
+    /// 2. For HTTP the SDK does not append the signal path to a code-set endpoint, so append it unless the
+    ///    configured endpoint already ends with it.
+    /// 3. Pass the headers string through untouched (it may hold an api key; it is never logged here).
+    /// </remarks>
+    private static void ConfigureExporter(OtlpExporterOptions exporter, ObservabilityOptions.OtlpSettings settings, Uri endpoint, string signalPath)
+    {
+        var http = string.Equals(settings.Protocol?.Trim(), "http/protobuf", StringComparison.OrdinalIgnoreCase);
+        exporter.Protocol = http ? OtlpExportProtocol.HttpProtobuf : OtlpExportProtocol.Grpc;
+        exporter.Endpoint = http && !endpoint.AbsolutePath.EndsWith(signalPath, StringComparison.Ordinal)
+            ? new Uri(endpoint.ToString().TrimEnd('/') + signalPath)
+            : endpoint;
+        if (!string.IsNullOrWhiteSpace(settings.Headers))
+        {
+            exporter.Headers = settings.Headers;
+        }
+    }
+
+    /// <summary>
+    /// SQL instrumentation filter: drops the Durable Task Framework's own polling stored procedures.
+    /// </summary>
+    /// <param name="command">The command object the SQL client reports (a DbCommand).</param>
+    /// <returns>False for a "dt." procedure (queue polling and lock traffic), true otherwise.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. The DTF SQL provider polls with stored procedures in the dt schema roughly every second; one
+    ///    span per poll would drown real traces and cost money, so they are dropped.
+    /// 2. Everything else (application queries) is kept.
+    /// </remarks>
+    internal static bool IsNotDurableTaskPolling(object command) =>
+        command is not DbCommand { CommandText: { } text }
+        || !text.TrimStart().StartsWith("dt.", StringComparison.OrdinalIgnoreCase);
+}

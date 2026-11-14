@@ -22,6 +22,7 @@
   <ItemGroup>
     <!-- Per the Project structure convention: this is the ONE project (besides Infrastructure
          itself) allowed to reference Infrastructure's namespace - the composition root. -->
+    <ProjectReference Include="..\AgentPlatform.Observability.OpenTelemetry\AgentPlatform.Observability.OpenTelemetry.csproj" />
     <ProjectReference Include="..\AgentPlatform.AgentRunner.Application\AgentPlatform.AgentRunner.Application.csproj" />
     <ProjectReference Include="..\AgentPlatform.AgentRunner.Infrastructure\AgentPlatform.AgentRunner.Infrastructure.csproj" />
   </ItemGroup>

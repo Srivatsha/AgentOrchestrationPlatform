@@ -18,6 +18,7 @@
 
 using AgentPlatform.CredentialBroker.Api.Endpoints;
 using AgentPlatform.CredentialBroker.Infrastructure.DependencyInjection;
+using AgentPlatform.Observability.OpenTelemetry;
 
 using NLog.Web;
 
@@ -28,6 +29,9 @@ var builder = WebApplication.CreateBuilder(args);
 // configured via nlog.config with Console + rolling File targets.
 builder.Logging.ClearProviders();
 builder.Host.UseNLog();
+
+// Telemetry (build-opentelemetry): the ONE adapter call. OTLP export only when Observability:Exporter=Otlp and an endpoint is set.
+builder.Services.AddPlatformTelemetry(builder.Configuration);
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
