@@ -322,8 +322,8 @@
     {
       "id": "build-library-console",
       "tier": "10",
-      "status": "Not started",
-      "assignedAgent": null
+      "status": "In Progress",
+      "assignedAgent": "Architect-Hub"
     },
     {
       "id": "build-operations-console",
@@ -378,6 +378,12 @@
       "tier": "10",
       "status": "Completed",
       "assignedAgent": "Peggy Carter"
+    },
+    {
+      "id": "build-opentelemetry",
+      "tier": "10",
+      "status": "In Progress",
+      "assignedAgent": "Architect-Otel"
     }
   ],
   "agents": [
@@ -534,10 +540,10 @@
       "startedAt": "2026-10-02T16:32:40.737Z"
     },
     {
-      "name": "Jarvis",
+      "name": "PO",
       "type": "manager",
       "chunk": "build-walking-skeleton",
-      "status": "Tier 0 closed - Approved",
+      "status": "Coordinating the build (formerly named Jarvis)",
       "presence": "Standing By",
       "startedAt": null
     },
@@ -1700,6 +1706,94 @@
       "status": "Completed",
       "startedAt": "2026-11-14T02:25:00.000Z",
       "completedAt": "2026-11-14T02:35:00.000Z"
+    },
+    {
+      "name": "Architect-Hub",
+      "type": "architect",
+      "chunk": "build-library-console",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-14T04:20:00.000Z"
+    },
+    {
+      "name": "Forge-Hub",
+      "type": "middleware-api-agent",
+      "chunk": "build-library-console",
+      "presence": "Offline",
+      "status": "Not started",
+      "startedAt": "2026-11-14T04:20:00.000Z"
+    },
+    {
+      "name": "Bishop-Hub",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-library-console",
+      "presence": "Offline",
+      "status": "Not started",
+      "startedAt": "2026-11-14T04:20:00.000Z"
+    },
+    {
+      "name": "Sentinel-Hub",
+      "type": "security-agent",
+      "chunk": "build-library-console",
+      "presence": "Offline",
+      "status": "Not started",
+      "startedAt": "2026-11-14T04:20:00.000Z"
+    },
+    {
+      "name": "Probe-Hub",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-library-console",
+      "presence": "Offline",
+      "status": "Not started",
+      "startedAt": "2026-11-14T04:20:00.000Z"
+    },
+    {
+      "name": "Architect-Otel",
+      "type": "architect",
+      "chunk": "build-opentelemetry",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-14T04:25:00.000Z"
+    },
+    {
+      "name": "Photon",
+      "type": "observability-monitoring-agent",
+      "chunk": "build-opentelemetry",
+      "presence": "Offline",
+      "status": "Not started",
+      "startedAt": "2026-11-14T04:25:00.000Z"
+    },
+    {
+      "name": "Lockheed",
+      "type": "middleware-api-agent",
+      "chunk": "build-opentelemetry",
+      "presence": "Offline",
+      "status": "Not started",
+      "startedAt": "2026-11-14T04:25:00.000Z"
+    },
+    {
+      "name": "Pixie",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-opentelemetry",
+      "presence": "Offline",
+      "status": "Not started",
+      "startedAt": "2026-11-14T04:25:00.000Z"
+    },
+    {
+      "name": "Sentinel-Otel",
+      "type": "security-agent",
+      "chunk": "build-opentelemetry",
+      "presence": "Offline",
+      "status": "Not started",
+      "startedAt": "2026-11-14T04:25:00.000Z"
+    },
+    {
+      "name": "Meggan",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-opentelemetry",
+      "presence": "Offline",
+      "status": "Not started",
+      "startedAt": "2026-11-14T04:25:00.000Z"
     }
   ]
 }

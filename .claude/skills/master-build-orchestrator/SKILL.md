@@ -95,7 +95,7 @@ correction to anything already built. No Tier 0–3 chunk's verdict is reopened 
 `.claude/agent-roster.json` is the live, machine-readable record of every named agent instance — separate from `.claude/build-status.md`, which is chunk-centric. The rule is simple: **whoever spawns an agent names it and registers it.** The Manager (or the PO) registers each Architect it spawns; the Architect registers each specialist it spawns, using the fixed role names below. Formerly a name was never the role itself (the role is the `type` field) — this is what lets a dashboard or a person tell two concurrent `middleware-api-agent` instances apart at a glance.
 
 **Naming scheme: five fixed role names (owner decision, 2026-11-14).** Agents are named by role, not given a new name per dispatch, so the roster stays readable:
-- **PO**: the coordinating session (plans chunks, briefs Architects, owns the ledger, asks the owner before merges).
+- **PO**: the coordinating session (plans chunks, decides what is ready and how many run in parallel, briefs Architects, owns the ledger, asks the owner before merges). The PO is also the Manager: the role formerly named Jarvis. If the `manager` agent is ever spawned to run a tier unattended, it is named PO too, and its roster entry keeps `type: "manager"`.
 - **Architect**: the reviewer that runs a chunk (pre-start, dispatch, post-completion verdict).
 - **Dev**: every builder, whatever its specialist type (`data-engineer-agent`, `middleware-api-agent`, `ui-ux-ax-agent`, `devops-agent`, `observability-monitoring-agent`, `team-member`). The specialist type goes in the roster entry's `type`, not in the name.
 - **QA**: `qa-test-engineer-agent`.
