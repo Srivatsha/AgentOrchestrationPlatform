@@ -158,7 +158,7 @@ public sealed class DefaultModelRoutingPolicy : IModelRoutingPolicy
                 try
                 {
                     // The tenant and project are the platform-derived ones on the request, never client values.
-                    key = await _keyResolver.ResolveAsync(request.TenantId, request.ProjectId, candidate.ProviderId, CancellationToken.None).ConfigureAwait(false);
+                    key = await _keyResolver.ResolveAsync(request.TenantId, request.ProjectId, candidate.ProviderId, requireProjectKeys, CancellationToken.None).ConfigureAwait(false);
                 }
                 catch (ProviderKeyMissingException missing)
                 {

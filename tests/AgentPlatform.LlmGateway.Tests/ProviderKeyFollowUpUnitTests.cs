@@ -95,6 +95,16 @@ public sealed class ProviderKeyFollowUpUnitTests
         Assert.False(VaultPathGuard.IsSafeToDelete("secret/data/a%2Eb" + good[(good.IndexOf("/tenants", StringComparison.Ordinal))..], tenant, project, "openai", allowed));
     }
 
+    /// <summary>NB-6: the rotation service has exactly one public constructor and it takes no delegate, so dependency injection can never supply the test seam.</summary>
+    [Fact]
+    public void NB6_RotationService_HasOnePublicConstructor_WithoutADelegateParameter()
+    {
+        var publicConstructors = typeof(AgentPlatform.LlmGateway.Infrastructure.Persistence.SqlProviderKeyRotationService).GetConstructors();
+
+        var only = Assert.Single(publicConstructors);
+        Assert.DoesNotContain(only.GetParameters(), p => typeof(Delegate).IsAssignableFrom(p.ParameterType));
+    }
+
     /// <summary>NB-4: a path under another mount is refused; a path under a listed previous prefix is accepted; the previous-prefix list is validated like the current one.</summary>
     [Fact]
     public void NB4_PathGuard_RequiresAConfiguredPrefix()

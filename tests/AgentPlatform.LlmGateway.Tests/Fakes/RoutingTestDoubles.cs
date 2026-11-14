@@ -29,7 +29,7 @@ public sealed class FixedRoutingTableProvider : ITenantRoutingTableProvider
 /// <summary>A key resolver for tests whose providers need no key: any call is a test failure.</summary>
 public sealed class ThrowingKeyResolver : IProviderKeyResolver
 {
-    public Task<AgentPlatform.LlmGateway.Application.Dtos.ResolvedProviderKey> ResolveAsync(Guid tenantId, Guid? projectId, string providerId, CancellationToken ct) =>
+    public Task<AgentPlatform.LlmGateway.Application.Dtos.ResolvedProviderKey> ResolveAsync(Guid tenantId, Guid? projectId, string providerId, bool requireProjectKeys, CancellationToken ct) =>
         throw new InvalidOperationException($"Key resolution was not expected for provider '{providerId}'.");
 }
 
@@ -78,7 +78,7 @@ public sealed class ScriptedKeyResolver : IProviderKeyResolver
     }
 
     /// <inheritdoc/>
-    public Task<AgentPlatform.LlmGateway.Application.Dtos.ResolvedProviderKey> ResolveAsync(Guid tenantId, Guid? projectId, string providerId, CancellationToken ct)
+    public Task<AgentPlatform.LlmGateway.Application.Dtos.ResolvedProviderKey> ResolveAsync(Guid tenantId, Guid? projectId, string providerId, bool requireProjectKeys, CancellationToken ct)
     {
         if (_failWith is not null)
         {

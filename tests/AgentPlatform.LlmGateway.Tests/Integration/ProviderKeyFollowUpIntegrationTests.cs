@@ -149,7 +149,7 @@ public sealed class ProviderKeyFollowUpIntegrationTests : IClassFixture<LlmKeysF
         new(new Dictionary<string, byte[]> { [oldId] = (byte[])oldKey.Clone(), [newId] = newKey ?? RandomNumberGenerator.GetBytes(32) }, newId);
 
     private ProviderKeyResolver Resolver(SqlProviderKeyStore store) =>
-        new(store, new SqlTenantLlmSettingsStore(new TestLlmSettingsFactory(), TimeProvider.System), new ProviderKeyCache(TimeProvider.System, TimeSpan.Zero), NullLogger<ProviderKeyResolver>.Instance);
+        new(store, new ProviderKeyCache(TimeProvider.System, TimeSpan.Zero), NullLogger<ProviderKeyResolver>.Instance);
 
     private static Task<string?> RowKekId(Guid tenant, Guid? project, string provider) =>
         project is null
@@ -275,7 +275,7 @@ public sealed class ProviderKeyFollowUpIntegrationTests : IClassFixture<LlmKeysF
         var defaultPath = vault.BuildPath(seeded.Tenant, null, "openai");
 
         await Assert.ThrowsAsync<ProviderKeySecretMissingException>(() =>
-            Resolver(store).ResolveAsync(seeded.Tenant, seeded.Projects[0], "openai", CancellationToken.None));
+            Resolver(store).ResolveAsync(seeded.Tenant, seeded.Projects[0], "openai", false, CancellationToken.None));
 
         Assert.DoesNotContain(defaultPath, vault.Read);
     }
@@ -452,7 +452,7 @@ public sealed class ProviderKeyFollowUpIntegrationTests : IClassFixture<LlmKeysF
         await lost.SaveAsync(new ProviderKeyScope(seeded.Tenant, seeded.Projects[0]), "openai", KeyOne, LlmKeysFixture.DevUserId, CancellationToken.None);
 
         var ex = await Assert.ThrowsAsync<ProviderKeyDecryptionException>(() =>
-            Resolver(host).ResolveAsync(seeded.Tenant, seeded.Projects[0], "openai", CancellationToken.None));
+            Resolver(host).ResolveAsync(seeded.Tenant, seeded.Projects[0], "openai", false, CancellationToken.None));
 
         Assert.DoesNotContain(KeyOne, ex.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(KeyDefault, ex.Message, StringComparison.Ordinal);
