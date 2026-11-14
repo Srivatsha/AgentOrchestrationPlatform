@@ -37,21 +37,25 @@ public sealed class DefaultModelRoutingPolicy : IModelRoutingPolicy
     private readonly ICircuitBreakerGate _circuitBreakerGate;
     private readonly ILlmProviderRegistry _providerRegistry;
     private readonly IProviderKeyResolver _keyResolver;
+    private readonly ITenantLlmSettingsStore _settings;
     private readonly ILogger<DefaultModelRoutingPolicy> _logger;
 
-    /// <summary>Creates the policy over its four collaborators.</summary>
+    /// <summary>Creates the policy over its collaborators.</summary>
     /// <param name="routingTableProvider">Supplies each tenant's ordered fallback chain.</param>
     /// <param name="circuitBreakerGate">Reports whether a given provider is currently circuit-broken.</param>
     /// <param name="providerRegistry">Resolves a provider id to its registered client instance.</param>
     /// <param name="keyResolver">Resolves the per-call provider API key for each candidate that needs one.</param>
+    /// <param name="settings">Reads the tenant's "require project keys" switch, once per call.</param>
     /// <param name="logger">Logs fallback decisions.</param>
     public DefaultModelRoutingPolicy(
         ITenantRoutingTableProvider routingTableProvider,
         ICircuitBreakerGate circuitBreakerGate,
         ILlmProviderRegistry providerRegistry,
         IProviderKeyResolver keyResolver,
+        ITenantLlmSettingsStore settings,
         ILogger<DefaultModelRoutingPolicy> logger)
     {
+        _settings = settings;
         _routingTableProvider = routingTableProvider;
         _circuitBreakerGate = circuitBreakerGate;
         _providerRegistry = providerRegistry;
@@ -72,9 +76,10 @@ public sealed class DefaultModelRoutingPolicy : IModelRoutingPolicy
     ///    (project key, then tenant default unless the tenant requires project keys). A missing key makes
     ///    that candidate unavailable and falls through to the next one, exactly like an open circuit; the
     ///    call is refused with ProviderKeyMissing only when no candidate is usable and at least one was
-    ///    skipped for its key. Exception: when the skip was caused by the tenant's "require project keys"
-    ///    setting, a later key-free candidate (the fake provider) is NOT used; the call is refused with
-    ///    ProviderKeyMissing. A later provider for which the project has its own key is still allowed.
+    ///    skipped for its key. The tenant's "require project keys" switch is read once before the loop: when on, a
+    ///    key-free candidate (the fake provider) is never eligible anywhere in the chain (it is skipped, never invoked, and
+    ///    the call ends ProviderKeyMissing); a keyed candidate for which the project has its own key is still allowed.
+    ///    If the switch cannot be read the call fails.
     /// 4. Return the resolved ILlmProviderClient plus the resolved model
     ///    identifier, the chosen chain entry (for prices) and the resolved key to use.
     /// </remarks>
@@ -106,6 +111,11 @@ public sealed class DefaultModelRoutingPolicy : IModelRoutingPolicy
             throw new NoAvailableLlmProviderException(Array.Empty<string>());
         }
 
+        // Read the tenant's "require project keys" switch ONCE per call, before any candidate is considered. A failure to read
+        // it fails the call (no guess); a call with no project id cannot hold a project key, so under the switch every
+        // keyed candidate is refused by the resolver and every key-free one by the check below.
+        var requireProjectKeys = await _settings.GetRequireProjectKeysAsync(request.TenantId, CancellationToken.None).ConfigureAwait(false);
+
         var attempted = new List<string>(fallbackChain.Count);
         ProviderKeyMissingException? firstMissingKey = null;
 
@@ -130,15 +140,16 @@ public sealed class DefaultModelRoutingPolicy : IModelRoutingPolicy
                 continue;
             }
 
-            // Under "require project keys", a candidate skipped for a missing key must not be replaced by a
-            // key-free provider (the fake): refuse with the ProviderKeyMissing category. Another provider
-            // for which the project has its own key remains allowed (handled below by resolving its key).
-            if (!client.RequiresApiKey && firstMissingKey is { ProjectKeyRequired: true })
+            // Under "require project keys" a key-free provider (the fake) is never eligible, wherever it sits in the
+            // chain: it is skipped here and the call ends with ProviderKeyMissing unless a later keyed candidate has
+            // the project's own key (resolved below). It is never invoked.
+            if (!client.RequiresApiKey && requireProjectKeys)
             {
                 _logger.LogWarning(
-                    "Refusing key-free provider {ProviderId} for tenant {TenantId}: a chain entry was skipped for a missing project key and the tenant requires project keys.",
+                    "Skipping key-free provider {ProviderId} for tenant {TenantId}: the tenant requires project keys.",
                     candidate.ProviderId, request.TenantId);
-                throw firstMissingKey;
+                firstMissingKey ??= new ProviderKeyMissingException(candidate.ProviderId, projectKeyRequired: true);
+                continue;
             }
 
             ResolvedProviderKey? key = null;

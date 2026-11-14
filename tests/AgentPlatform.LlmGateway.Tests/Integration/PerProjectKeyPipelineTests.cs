@@ -86,7 +86,7 @@ public sealed class PerProjectKeyPipelineTests : IClassFixture<LlmKeysFixture>
             guard = new FixedTenantTokenBudgetGuard(AgentPlatform.LlmGateway.Domain.Enums.BudgetStatus.Ok);
         }
 
-        var policy = new DefaultModelRoutingPolicy(routing, new PassthroughCircuitBreakerGate(), new FixedProviderRegistry(clients), graph.Resolver, NullLogger<DefaultModelRoutingPolicy>.Instance);
+        var policy = new DefaultModelRoutingPolicy(routing, new PassthroughCircuitBreakerGate(), new FixedProviderRegistry(clients), graph.Resolver, graph.Settings, NullLogger<DefaultModelRoutingPolicy>.Instance);
         return new LlmGatewayService(new IdentityRedactor(), policy, new FixedRateLimiter(true), new PassthroughCircuitBreakerGate(), guard,
             new RecordingTelemetryPublisher(), TimeSpan.FromSeconds(1), NullLogger<LlmGatewayService>.Instance);
     }

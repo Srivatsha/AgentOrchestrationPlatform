@@ -33,6 +33,93 @@ public sealed class ThrowingKeyResolver : IProviderKeyResolver
         throw new InvalidOperationException($"Key resolution was not expected for provider '{providerId}'.");
 }
 
+/// <summary>A tenant settings store returning a fixed "require project keys" value (or throwing, to model a failed read).</summary>
+public sealed class FixedSettingsStore : ITenantLlmSettingsStore
+{
+    private readonly bool _requireProjectKeys;
+    private readonly bool _throws;
+
+    /// <summary>Creates the fake.</summary>
+    /// <param name="requireProjectKeys">The switch value every tenant reads.</param>
+    /// <param name="throws">When true, a read throws instead.</param>
+    public FixedSettingsStore(bool requireProjectKeys, bool throws = false)
+    {
+        _requireProjectKeys = requireProjectKeys;
+        _throws = throws;
+    }
+
+    /// <summary>How many times the switch was read.</summary>
+    public int Reads { get; private set; }
+
+    /// <inheritdoc/>
+    public Task<bool> GetRequireProjectKeysAsync(Guid tenantId, CancellationToken ct)
+    {
+        Reads++;
+        return _throws ? throw new InvalidOperationException("settings unavailable") : Task.FromResult(_requireProjectKeys);
+    }
+
+    /// <inheritdoc/>
+    public Task SetRequireProjectKeysAsync(Guid tenantId, bool requireProjectKeys, Guid actorUserId, CancellationToken ct) => Task.CompletedTask;
+}
+
+/// <summary>A key resolver that serves a key for chosen providers and refuses the rest with ProviderKeyMissing.</summary>
+public sealed class ScriptedKeyResolver : IProviderKeyResolver
+{
+    private readonly HashSet<string> _withKey;
+    private readonly Exception? _failWith;
+
+    /// <summary>Creates the fake.</summary>
+    /// <param name="providersWithKey">Providers for which a key exists.</param>
+    /// <param name="failWith">When set, every resolution throws this instead.</param>
+    public ScriptedKeyResolver(IEnumerable<string> providersWithKey, Exception? failWith = null)
+    {
+        _withKey = providersWithKey.ToHashSet();
+        _failWith = failWith;
+    }
+
+    /// <inheritdoc/>
+    public Task<AgentPlatform.LlmGateway.Application.Dtos.ResolvedProviderKey> ResolveAsync(Guid tenantId, Guid? projectId, string providerId, CancellationToken ct)
+    {
+        if (_failWith is not null)
+        {
+            throw _failWith;
+        }
+
+        if (!_withKey.Contains(providerId))
+        {
+            throw new AgentPlatform.LlmGateway.Domain.Exceptions.ProviderKeyMissingException(providerId, projectKeyRequired: true);
+        }
+
+        return Task.FromResult(new AgentPlatform.LlmGateway.Application.Dtos.ResolvedProviderKey(
+            new AgentPlatform.LlmGateway.Application.Dtos.ProviderCredential(Guid.NewGuid(), "sk-test-scripted-0123456789ABCDEF"),
+            AgentPlatform.LlmGateway.Domain.Enums.ProviderKeyScopeKind.Project));
+    }
+}
+
+/// <summary>A provider client that needs an API key and records whether it was ever invoked.</summary>
+public sealed class KeyedStubProviderClient : ILlmProviderClient
+{
+    /// <summary>Creates the stub.</summary>
+    /// <param name="providerId">The provider id.</param>
+    public KeyedStubProviderClient(string providerId) => ProviderId = providerId;
+
+    /// <inheritdoc/>
+    public string ProviderId { get; }
+
+    /// <inheritdoc/>
+    public bool RequiresApiKey => true;
+
+    /// <summary>True once CompleteAsync was called.</summary>
+    public bool Invoked { get; private set; }
+
+    /// <inheritdoc/>
+    public Task<AgentPlatform.LlmGateway.Application.Dtos.LlmResponse> CompleteAsync(AgentPlatform.LlmGateway.Application.Dtos.LlmRequest request, CancellationToken ct)
+    {
+        Invoked = true;
+        throw new InvalidOperationException("The stub is never called by routing tests.");
+    }
+}
+
 /// <summary>A circuit breaker gate whose open/closed state per provider id is set directly by the test - IsOpen only, ExecuteAsync is unused by routing-policy tests.</summary>
 public sealed class ConfigurableCircuitBreakerGate : ICircuitBreakerGate
 {

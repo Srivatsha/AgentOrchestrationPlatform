@@ -69,19 +69,20 @@ public sealed class ProviderSettingsHardeningTests
 
     private static LlmRequest Request() => new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "classification", new[] { new LlmMessage("user", "hi") });
 
-    private static DefaultModelRoutingPolicy Policy(IProviderKeyResolver resolver, params ILlmProviderClient[] clients) =>
+    private static DefaultModelRoutingPolicy Policy(IProviderKeyResolver resolver, bool requireProjectKeys, params ILlmProviderClient[] clients) =>
         new(
             new FixedRoutingTableProvider(clients.Select(c => new RoutingTableEntry(c.ProviderId, "model-x")).ToArray()),
             new ConfigurableCircuitBreakerGate(),
             new FixedProviderRegistry(clients),
             resolver,
+            new FixedSettingsStore(requireProjectKeys),
             NullLogger<DefaultModelRoutingPolicy>.Instance);
 
     /// <summary>R5: RequireProjectKeys on, the keyed provider has no project key: the key-free fake is refused with ProviderKeyMissing.</summary>
     [Fact]
     public async Task Routing_RequireProjectKeysOn_MissingKey_DoesNotFallThroughToFakeProvider()
     {
-        var policy = Policy(new PerProviderResolver(projectKeyRequired: true, "anthropic"), new KeyedProviderStub("anthropic"), new FakeLlmProviderClient("fake-provider"));
+        var policy = Policy(new PerProviderResolver(projectKeyRequired: true, "anthropic"), true, new KeyedProviderStub("anthropic"), new FakeLlmProviderClient("fake-provider"));
 
         var ex = await Assert.ThrowsAsync<ProviderKeyMissingException>(() => policy.ResolveAsync(Request()));
 
@@ -94,7 +95,7 @@ public sealed class ProviderSettingsHardeningTests
     public async Task Routing_RequireProjectKeysOn_FallsThroughToAnotherProviderWithItsOwnKey()
     {
         var other = new KeyedProviderStub("openai");
-        var policy = Policy(new PerProviderResolver(projectKeyRequired: true, "anthropic"), new KeyedProviderStub("anthropic"), other, new FakeLlmProviderClient("fake-provider"));
+        var policy = Policy(new PerProviderResolver(projectKeyRequired: true, "anthropic"), true, new KeyedProviderStub("anthropic"), other, new FakeLlmProviderClient("fake-provider"));
 
         var route = await policy.ResolveAsync(Request());
 
@@ -107,7 +108,7 @@ public sealed class ProviderSettingsHardeningTests
     public async Task Routing_RequireProjectKeysOff_MissingKey_FallsThroughToFakeProvider()
     {
         var fake = new FakeLlmProviderClient("fake-provider");
-        var policy = Policy(new PerProviderResolver(projectKeyRequired: false, "anthropic"), new KeyedProviderStub("anthropic"), fake);
+        var policy = Policy(new PerProviderResolver(projectKeyRequired: false, "anthropic"), false, new KeyedProviderStub("anthropic"), fake);
 
         var route = await policy.ResolveAsync(Request());
 
