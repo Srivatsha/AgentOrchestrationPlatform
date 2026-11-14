@@ -52,7 +52,7 @@ public sealed class OpenTelemetryRunTraceTests : IAsyncLifetime
     private const string BaseAddress = "http://127.0.0.1:8611";
     private static readonly TimeSpan RunTimeout = TimeSpan.FromSeconds(90);
 
-    private readonly List<Activity> _spans = new();
+    private readonly SynchronizedSpanSink _spans = new();
     private readonly ExecutionLog _log = new();
     private InProcessDtfHost _host = null!;
     private WebApplication _app = null!;
@@ -127,10 +127,7 @@ public sealed class OpenTelemetryRunTraceTests : IAsyncLifetime
     private IReadOnlyList<Activity> Flush()
     {
         _app.Services.GetRequiredService<TracerProvider>().ForceFlush(5000);
-        lock (_spans)
-        {
-            return _spans.ToList();
-        }
+        return _spans.Snapshot();
     }
 
     /// <summary>The request, run-start, run, node and LLM spans of one run share one trace and nest correctly.</summary>

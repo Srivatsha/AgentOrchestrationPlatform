@@ -39,7 +39,7 @@ public sealed class RunLlmTelemetryTests : IAsyncLifetime
     private const string AnthropicReply = "{\"content\":[{\"type\":\"text\",\"text\":\"" + Reply + "\"}],\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}";
     private static readonly Guid DevUserId = Guid.Parse("22222222-2222-2222-2222-222222222222");
 
-    private readonly List<Activity> _spans = new();
+    private readonly SynchronizedSpanSink _spans = new();
     private readonly List<(string Name, IReadOnlyDictionary<string, object?> Tags)> _measurements = new();
     private ServiceProvider _provider = null!;
     private MeterListener _meters = null!;
@@ -157,11 +157,7 @@ public sealed class RunLlmTelemetryTests : IAsyncLifetime
         Assert.Null(response.ErrorMessage);
 
         _provider.GetRequiredService<TracerProvider>().ForceFlush(5000);
-        List<Activity> spans;
-        lock (_spans)
-        {
-            spans = _spans.Where(s => (string?)s.GetTagItem(TelemetryAttributeNames.PlatformRunId) == runId.ToString()).ToList();
-        }
+        var spans = _spans.Snapshot().Where(s => (string?)s.GetTagItem(TelemetryAttributeNames.PlatformRunId) == runId.ToString()).ToList();
 
         var chat = Assert.Single(spans, s => s.OperationName.StartsWith("chat ", StringComparison.Ordinal));
         Assert.Equal("chat", chat.GetTagItem(TelemetryAttributeNames.GenAiOperationName));
@@ -176,20 +172,17 @@ public sealed class RunLlmTelemetryTests : IAsyncLifetime
         Assert.NotNull(chat.GetTagItem(TelemetryAttributeNames.PlatformCostUsd));
 
         var everything = new StringBuilder();
-        lock (_spans)
+        foreach (var span in _spans.Snapshot())
         {
-            foreach (var span in _spans)
+            everything.AppendLine(span.DisplayName);
+            foreach (var tag in span.TagObjects.ToList())
             {
-                everything.AppendLine(span.DisplayName);
-                foreach (var tag in span.TagObjects)
-                {
-                    everything.AppendLine($"{tag.Key}={tag.Value}");
-                }
+                everything.AppendLine($"{tag.Key}={tag.Value}");
+            }
 
-                foreach (var item in span.Baggage)
-                {
-                    everything.AppendLine($"{item.Key}={item.Value}");
-                }
+            foreach (var item in span.Baggage.ToList())
+            {
+                everything.AppendLine($"{item.Key}={item.Value}");
             }
         }
 
