@@ -23,6 +23,9 @@ description: Tier 10 — OpenTelemetry traces and metrics from every service ove
 - `src/AgentPlatform.Observability.*` has its own telemetry model: an `ObservabilityActivitySource`, an `ActivityTraceEnricher`, and two keyed `ITelemetryExporter` groups ("general" and "llm") with sampling. Exporters are only `File` and `Null` (`ObservabilityServiceCollectionExtensions.CreateExporter`). No OpenTelemetry SDK or OTLP package is referenced.
 - The LLM Gateway publishes LLM call telemetry through `ILlmCallTelemetryPublisher`. Every service's appsettings sets `Observability:GeneralTraceExporter` and `LlmSpanExporter` (dev: `Null`).
 
+## Owner decision, 2026-11-14: vendor-neutral
+Switching to Arize or another SDK later must be easy. Component code uses only the platform seams (`ILlmSpanEmitter`, `ILlmCallTelemetryPublisher`, Observability interfaces) and BCL `System.Diagnostics` (`ActivitySource`, `Meter`). All SDK and exporter wiring sits in one adapter (for example `AgentPlatform.Observability.OpenTelemetry`) behind one registration call per host. The exporter is chosen by configuration (Otlp, File or Null; Arize via OTLP with OpenInference attributes). Attribute names are defined once. Tests: an alternative exporter can replace OpenTelemetry without component changes, and an architecture test checks that only the adapter and hosts reference `OpenTelemetry.*`.
+
 ## Folded-in follow-ups from build-llm-provider-settings (owner, 2026-11-12)
 - Orphaned Vault secrets: replacing a Vault-held key on a host without Vault (or after a prefix change) leaves the old secret behind; the delete path rewrites every `/data/` segment instead of only the first.
 - A test that the Vault client never logs headers.
