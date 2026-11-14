@@ -1,0 +1,128 @@
+/**
+ * File: ToolsTab.tsx
+ * Added 2026-11-13 (build-library-console). The Agent Hub's Tools tab: name, owning project, latest version,
+ * status and Where used. Tools carry NO owner on the server (there is no owner column), so unlike agents this
+ * table has no Owner column and none is invented. "Show archived" and the Archive/Unarchive buttons appear only
+ * for holders of `tools.archive` (Admin and Project Owner); asking the server for archived tools without it would
+ * be a 403, so the page never asks. New tool needs `tools.manage`.
+ */
+import { useState } from 'react';
+import { useClients } from '../../clients/ClientProvider';
+import { Button, EmptyState } from '../ui';
+import { IconPlus, IconStudio } from '../icons';
+import { CreateItemDialog } from './CreateItemDialog';
+import { HubLoadNotice, ProjectCell, StatusPill, hubStatusOf, latestVersionLabel } from './HubParts';
+import { ToolArchiveControls } from './ToolArchiveControls';
+import { UsageDialog } from './UsagePanels';
+import { useAgentHubAccess } from './useAgentHubAccess';
+import { useHubLoad } from './useHubLoad';
+
+/**
+ * The Tools tab.
+ * @param props The project filter from the URL and the open-editor callback.
+ * @returns The tools table with its states, the archived toggle, the create dialog and the usage dialog.
+ * @remarks
+ * Steps:
+ * 1. Load the tools; `includeArchived` is sent only when the toggle is on, and the toggle exists only with `tools.archive`.
+ * 2. Show loading, then a 403 note or an error with Retry, then an empty state, then the table.
+ * 3. New tool creates through the client and opens the editor on the new id.
+ * 4. Archive and Unarchive reload the list; Where used opens the usage dialog.
+ */
+export function ToolsTab({ projectId, onOpen }: { projectId: string | null; onOpen(toolId: string): void }) {
+  const { toolCatalogClient } = useClients();
+  const { canCreateTool, canArchiveTool } = useAgentHubAccess();
+  const [showArchived, setShowArchived] = useState(false);
+  const includeArchived = canArchiveTool && showArchived;
+  const { state, reload } = useHubLoad(() => toolCatalogClient.listTools({ projectId, includeArchived }), [toolCatalogClient, projectId, includeArchived]);
+  const [creating, setCreating] = useState(false);
+  const [usageFor, setUsageFor] = useState<{ id: string; name: string } | null>(null);
+
+  return (
+    <section aria-label="Tools" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-ink-soft">What an agent may call. Each tool uses a connector and, if needed, a credential scope by name.</p>
+        <div className="flex flex-wrap items-center gap-3">
+          {canArchiveTool && (
+            <label className="flex items-center gap-2 text-sm text-ink">
+              <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
+              Show archived
+            </label>
+          )}
+          {canCreateTool && (
+            <Button variant="primary" onClick={() => setCreating(true)}>
+              <IconPlus size={16} />
+              New tool
+            </Button>
+          )}
+        </div>
+      </div>
+      <HubLoadNotice loading={state.status === 'loading'} error={state.status === 'error' ? state.error : null} noun="tools" onRetry={reload} />
+      {state.status === 'ready' && state.data.length === 0 && (
+        <EmptyState
+          icon={<IconStudio size={28} />}
+          title="No tools yet"
+          description={canCreateTool ? 'Create a tool, choose its connector and input schema, then publish a version so an agent can use it.' : 'No tools have been created yet.'}
+        />
+      )}
+      {state.status === 'ready' && state.data.length > 0 && (
+        <div className="overflow-x-auto rounded-md border border-line bg-surface">
+          <table className="data-table">
+            <caption className="sr-only">Tools</caption>
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Project</th>
+                <th scope="col">Latest version</th>
+                <th scope="col">Status</th>
+                <th scope="col">Where used</th>
+                {canArchiveTool && <th scope="col">Actions</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {state.data.map((t) => (
+                <tr key={t.toolId} className={t.isArchived ? 'text-ink-muted' : undefined}>
+                  <td>
+                    <button type="button" className="text-left font-medium text-accent hover:underline focus-visible:underline" onClick={() => onOpen(t.toolId)}>
+                      {t.name}
+                    </button>
+                    {t.description && <div className="max-w-md truncate text-xs text-ink-muted">{t.description}</div>}
+                  </td>
+                  <td>
+                    <ProjectCell name={t.projectName} />
+                  </td>
+                  <td className="tabular-nums">{latestVersionLabel(t)}</td>
+                  <td>
+                    <StatusPill status={hubStatusOf(t)} />
+                  </td>
+                  <td>
+                    <Button size="sm" aria-label={`Where ${t.name} is used`} onClick={() => setUsageFor({ id: t.toolId, name: t.name })}>
+                      Where used
+                    </Button>
+                  </td>
+                  {canArchiveTool && (
+                    <td>
+                      <ToolArchiveControls tool={t} onChanged={reload} />
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {creating && (
+        <CreateItemDialog
+          kind="tool"
+          defaultProjectId={projectId}
+          onClose={() => setCreating(false)}
+          onCreate={async (v) => {
+            const created = await toolCatalogClient.createTool({ projectId: v.projectId, name: v.name, description: v.description });
+            setCreating(false);
+            onOpen(created.toolId);
+          }}
+        />
+      )}
+      {usageFor && <UsageDialog kind="tool" id={usageFor.id} name={usageFor.name} onClose={() => setUsageFor(null)} />}
+    </section>
+  );
+}

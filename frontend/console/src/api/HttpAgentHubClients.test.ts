@@ -1,0 +1,110 @@
+/**
+ * File: HttpAgentHubClients.test.ts
+ * Added 2026-11-13 (build-library-console). Proves the Agent Hub's real HTTP clients put the right request on
+ * the wire with `fetch` spied (no real network): the publish routes send the row version as a quoted `If-Match`,
+ * `includeArchived` is sent only when asked for, archive and unarchive hit their own routes, the draft body
+ * carries content only, and a 409 or 428 surfaces as an `ApiError` carrying the status and ProblemDetails detail.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from './errors';
+import { HttpAgentCatalogClient } from './HttpAgentCatalogClient';
+import { HttpConnectorCatalogClient } from './HttpConnectorCatalogClient';
+import { HttpToolCatalogClient } from './HttpToolCatalogClient';
+
+/** Replaces `fetch` with one that answers the given status and JSON body, and returns the spy. */
+function stubFetch(status: number, body: unknown = undefined) {
+  const spy = vi.fn().mockResolvedValue(new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
+  vi.stubGlobal('fetch', spy);
+  return spy;
+}
+
+/** The request init of the first call. */
+function init(spy: ReturnType<typeof vi.fn>): RequestInit & { headers: Record<string, string> } {
+  return spy.mock.calls[0][1];
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('HttpAgentCatalogClient (Agent Hub)', () => {
+  it('publishes with the row version as a quoted If-Match header', async () => {
+    const spy = stubFetch(204);
+    await new HttpAgentCatalogClient().publishAgentVersion('v-1', '00000000000000A2');
+    expect(spy.mock.calls[0][0]).toBe('/api/v1/agents/versions/v-1/publish');
+    expect(init(spy).method).toBe('POST');
+    expect(init(spy).headers['If-Match']).toBe('"00000000000000A2"');
+  });
+
+  it('saves a draft with a PUT whose body is content only (no owner, tenant or author)', async () => {
+    const spy = stubFetch(200, { agentVersionId: 'x' });
+    await new HttpAgentCatalogClient().saveAgentDraft('a-1', { systemInstructions: 'hi', modelAlias: null, maxIterations: 1, maxContextTokens: 2, toolVersionIds: [], maxToolCallsPerResponse: 3, maxToolCallsPerNode: 4 });
+    expect(spy.mock.calls[0][0]).toBe('/api/v1/agents/a-1/draft');
+    expect(init(spy).method).toBe('PUT');
+    expect(Object.keys(JSON.parse(init(spy).body as string)).sort()).toEqual(['maxContextTokens', 'maxIterations', 'maxToolCallsPerNode', 'maxToolCallsPerResponse', 'modelAlias', 'systemInstructions', 'toolVersionIds']);
+  });
+
+  it('creates, archives and reads usage on the right routes', async () => {
+    let spy = stubFetch(201, { agentId: 'a' });
+    await new HttpAgentCatalogClient().createAgent({ projectId: null, name: 'n', description: null });
+    expect(spy.mock.calls[0][0]).toBe('/api/v1/agents');
+    spy = stubFetch(204);
+    await new HttpAgentCatalogClient().archiveAgent('a-1');
+    expect(spy.mock.calls[0][0]).toBe('/api/v1/agents/a-1/archive');
+    spy = stubFetch(200, { agentId: 'a-1', workflows: [{ workflowId: 'w' }] });
+    expect(await new HttpAgentCatalogClient().getAgentUsage('a-1')).toEqual([{ workflowId: 'w' }]);
+    expect(spy.mock.calls[0][0]).toBe('/api/v1/agents/a-1/usage');
+  });
+
+  it('surfaces a stale-version 409 and a missing-token 428 as ApiErrors with their status and message', async () => {
+    stubFetch(409, { title: 'The version changed after it was reviewed; reload it' });
+    await expect(new HttpAgentCatalogClient().publishAgentVersion('v', 'r')).rejects.toMatchObject({ status: 409, message: expect.stringContaining('reload') });
+    stubFetch(428, { title: 'Publishing requires an If-Match header' });
+    await expect(new HttpAgentCatalogClient().publishAgentVersion('v', 'r')).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('keeps the ProblemDetails detail of a 400', async () => {
+    stubFetch(400, { title: 'The request is invalid.', detail: 'MaxIterations must be between 1 and 50.' });
+    await expect(new HttpAgentCatalogClient().saveAgentDraft('a', { systemInstructions: 'x', modelAlias: null, maxIterations: 0, maxContextTokens: 1, toolVersionIds: [], maxToolCallsPerResponse: null, maxToolCallsPerNode: null })).rejects.toMatchObject({ status: 400, detail: 'MaxIterations must be between 1 and 50.' });
+  });
+});
+
+describe('HttpToolCatalogClient', () => {
+  it('sends includeArchived only when asked, and the project filter when set', async () => {
+    let spy = stubFetch(200, []);
+    await new HttpToolCatalogClient().listTools();
+    expect(spy.mock.calls[0][0]).toBe('/api/v1/tools');
+    spy = stubFetch(200, []);
+    await new HttpToolCatalogClient().listTools({ projectId: 'p1', includeArchived: true });
+    expect(spy.mock.calls[0][0]).toBe('/api/v1/tools?projectId=p1&includeArchived=true');
+  });
+
+  it('publishes with a quoted If-Match, and archives and unarchives on their own routes', async () => {
+    let spy = stubFetch(204);
+    await new HttpToolCatalogClient().publishToolVersion('tv-1', 'B2');
+    expect(spy.mock.calls[0][0]).toBe('/api/v1/tools/versions/tv-1/publish');
+    expect(init(spy).headers['If-Match']).toBe('"B2"');
+    spy = stubFetch(204);
+    await new HttpToolCatalogClient().archiveTool('t-1');
+    expect(spy.mock.calls[0][0]).toBe('/api/v1/tools/t-1/archive');
+    spy = stubFetch(204);
+    await new HttpToolCatalogClient().unarchiveTool('t-1');
+    expect(spy.mock.calls[0][0]).toBe('/api/v1/tools/t-1/unarchive');
+  });
+
+  it('a 403 on archive is a forbidden ApiError', async () => {
+    stubFetch(403, { title: 'forbidden' });
+    await expect(new HttpToolCatalogClient().archiveTool('t')).rejects.toMatchObject({ kind: 'forbidden' });
+  });
+
+  it('reads tool usage and unwraps the agents array', async () => {
+    stubFetch(200, { toolId: 't', agents: [{ agentId: 'a' }] });
+    expect(await new HttpToolCatalogClient().getToolUsage('t')).toEqual([{ agentId: 'a' }]);
+  });
+});
+
+describe('HttpConnectorCatalogClient', () => {
+  it('unwraps the connectors array', async () => {
+    const spy = stubFetch(200, { connectors: [{ connectorType: 'HttpApi', displayName: 'HTTP', version: '1', capabilities: [] }] });
+    expect(await new HttpConnectorCatalogClient().listConnectors()).toHaveLength(1);
+    expect(spy.mock.calls[0][0]).toBe('/api/v1/connector-catalog');
+  });
+});

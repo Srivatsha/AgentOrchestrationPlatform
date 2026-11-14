@@ -17,6 +17,11 @@ import { HttpAssetClient } from '../api/HttpAssetClient';
 import { HttpPersonaClient } from '../api/HttpPersonaClient';
 import { HttpAgentCatalogClient } from '../api/HttpAgentCatalogClient';
 import type { IAgentCatalogClient } from '../api/IAgentCatalogClient';
+import type { IAgentAuthoringClient } from '../api/IAgentCatalogClient';
+import { HttpToolCatalogClient } from '../api/HttpToolCatalogClient';
+import type { IToolCatalogClient } from '../api/IToolCatalogClient';
+import { HttpConnectorCatalogClient } from '../api/HttpConnectorCatalogClient';
+import type { IConnectorCatalogClient } from '../api/IConnectorCatalogClient';
 import { HttpRunStepDetailsClient } from '../api/HttpRunStepDetailsClient';
 import type { IRunStepDetailsClient } from '../api/IRunStepDetailsClient';
 import { HttpRunsClient, type IRunTimelineReadClient, type IWorkflowRunControlClient } from '../studio/api/runsClient';
@@ -53,6 +58,12 @@ export interface Clients {
   adminUsersClient: IAdminUsersClient;
   /** Read-only agent catalog, for Studio's agent.invoke inspector and pin check. */
   agentCatalogClient: IAgentCatalogClient;
+  /** Agent Hub: agent authoring (full reads, save draft, publish, archive, where-used). The same HTTP client as the catalog read (build-library-console). */
+  agentAuthoringClient: IAgentAuthoringClient;
+  /** Agent Hub: the tool catalog (list, versions, drafts, publish, archive and unarchive, where-used). */
+  toolCatalogClient: IToolCatalogClient;
+  /** Agent Hub: the read-only connector catalog. */
+  connectorCatalogClient: IConnectorCatalogClient;
   /** Write operations on runs (start, cancel, run again). Only the views that act on runs read this one (ISP). */
   runControlClient: IWorkflowRunControlClient;
   /** A run's per-node timeline: Studio's shared timeline read. */
@@ -83,6 +94,7 @@ const ClientContext = createContext<Clients | null>(null);
 function defaultClients(): Clients {
   // One HttpRunsClient serves both run interfaces: Studio's client is the only runs client.
   const runsClient = new HttpRunsClient();
+  const agentClient = new HttpAgentCatalogClient();
   return {
     workflowRunReadClient: new HttpWorkflowRunReadClient(),
     approvalClient: new HttpApprovalClient(),
@@ -92,7 +104,10 @@ function defaultClients(): Clients {
     assetClient: new HttpAssetClient(),
     personaClient: new HttpPersonaClient(),
     adminUsersClient: new HttpAdminUsersClient(),
-    agentCatalogClient: new HttpAgentCatalogClient(),
+    agentCatalogClient: agentClient,
+    agentAuthoringClient: agentClient,
+    toolCatalogClient: new HttpToolCatalogClient(),
+    connectorCatalogClient: new HttpConnectorCatalogClient(),
     runControlClient: runsClient,
     runTimelineClient: runsClient,
     runStepDetailsClient: new HttpRunStepDetailsClient(),

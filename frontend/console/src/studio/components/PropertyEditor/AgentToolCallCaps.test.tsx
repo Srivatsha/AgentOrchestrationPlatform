@@ -2,11 +2,15 @@
 // Proves the read-only tool-call caps display: values for a pinned version, no inputs, older data
 // without the fields, the tenant maximum lowering the effective value for an administrator, and the
 // 403 path (a non-administrator) falling back to a plain sentence with no error alert.
+// Updated 2026-11-13 (build-library-console): the settings route is admin-only, so only a tenant administrator
+// (agents.manage and personas.manage) triggers the request; a non-administrator's client is never called.
 
 import { render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../../api/errors';
 import type { AgentCatalogVersion, AgentToolCallSettings, IAgentCatalogClient } from '../../../api/IAgentCatalogClient';
+import { AuthContextTestHarness } from '../../../auth/testHarness';
+import { PERMISSIONS } from '../../../auth/permissions';
 import { AgentPinPicker } from './AgentPinPicker';
 import { AgentToolCallCaps } from './AgentToolCallCaps';
 
@@ -32,9 +36,37 @@ function client(getToolCallSettings: IAgentCatalogClient['getToolCallSettings'])
   };
 }
 
+const ADMIN = [PERMISSIONS.agentsView, PERMISSIONS.agentsManage, PERMISSIONS.personasManage];
+const NON_ADMIN = [PERMISSIONS.agentsView, PERMISSIONS.agentsManage];
+
+/** Renders the caps display for a caller holding the given permission codes. */
+function renderCaps(v: AgentCatalogVersion, c: IAgentCatalogClient, codes: readonly string[]) {
+  return render(
+    <AuthContextTestHarness session={null} permissions={codes}>
+      <AgentToolCallCaps version={v} agentCatalog={c} />
+    </AuthContextTestHarness>,
+  );
+}
+
 describe('AgentToolCallCaps', () => {
+  it('does NOT call the settings route for a caller who is not a tenant administrator, and shows the version caps only', async () => {
+    const getToolCallSettings = vi.fn().mockResolvedValue(settings(6, 100));
+    renderCaps(version, client(getToolCallSettings), NON_ADMIN);
+    expect(screen.getByTestId('agent-cap-response')).toHaveTextContent('12');
+    await waitFor(() => expect(screen.getByTestId('agent-caps-note')).toHaveTextContent('A tenant administrator can see it'));
+    expect(getToolCallSettings).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('agent-cap-response-effective')).not.toBeInTheDocument();
+  });
+
+  it('does NOT call the settings route for a caller with no permissions at all', async () => {
+    const getToolCallSettings = vi.fn().mockResolvedValue(settings(6, 100));
+    renderCaps(version, client(getToolCallSettings), []);
+    await waitFor(() => expect(screen.getByTestId('agent-caps-note')).toHaveTextContent('A tenant administrator can see it'));
+    expect(getToolCallSettings).not.toHaveBeenCalled();
+  });
+
   it('shows both caps for the version and has no inputs', async () => {
-    const { container } = render(<AgentToolCallCaps version={version} agentCatalog={client(() => Promise.reject(new ApiError('no', 403, 'forbidden')))} />);
+    const { container } = renderCaps(version, client(() => Promise.reject(new ApiError('no', 403, 'forbidden'))), ADMIN);
     expect(screen.getByTestId('agent-cap-response')).toHaveTextContent('12');
     expect(screen.getByTestId('agent-cap-node')).toHaveTextContent('40');
     expect(container.querySelectorAll('input, select, textarea, button')).toHaveLength(0);
@@ -42,14 +74,14 @@ describe('AgentToolCallCaps', () => {
   });
 
   it('handles a 403 on the settings read without an error alert', async () => {
-    render(<AgentToolCallCaps version={version} agentCatalog={client(() => Promise.reject(new ApiError('no', 403, 'forbidden')))} />);
+    renderCaps(version, client(() => Promise.reject(new ApiError('no', 403, 'forbidden'))), ADMIN);
     await waitFor(() => expect(screen.getByTestId('agent-caps-note')).toHaveTextContent('A tenant administrator can see it'));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByTestId('agent-cap-response-effective')).not.toBeInTheDocument();
   });
 
   it('shows the lower tenant maximum as the allowed value', async () => {
-    render(<AgentToolCallCaps version={version} agentCatalog={client(() => Promise.resolve(settings(6, 100)))} />);
+    renderCaps(version, client(() => Promise.resolve(settings(6, 100))), ADMIN);
     expect(await screen.findByTestId('agent-cap-response-effective')).toHaveTextContent('6');
     expect(screen.queryByTestId('agent-cap-node-effective')).not.toBeInTheDocument();
     expect(screen.getByTestId('agent-caps-note')).toHaveTextContent('lower of');
@@ -57,7 +89,7 @@ describe('AgentToolCallCaps', () => {
 
   it('says so when an older version has no caps', () => {
     const old = { ...version, maxToolCallsPerResponse: undefined, maxToolCallsPerNode: undefined };
-    render(<AgentToolCallCaps version={old} agentCatalog={client(() => Promise.reject(new Error('x')))} />);
+    renderCaps(old, client(() => Promise.reject(new Error('x'))), ADMIN);
     expect(screen.getByTestId('agent-caps-missing')).toHaveTextContent('platform defaults');
     expect(screen.queryByTestId('agent-caps')).not.toBeInTheDocument();
   });

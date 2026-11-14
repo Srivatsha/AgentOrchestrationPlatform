@@ -3,7 +3,10 @@
  * Narrow, read-only contract for the Agent Catalog, as Workflow Studio's agent.invoke inspector needs
  * it: list the agents, then read one agent's versions so a Published version can be pinned. It mirrors the
  * Gateway's `GET /api/v1/agents` and `GET /api/v1/agents/{agentId}` (permission `agents.view`) and no more:
- * authoring and publishing belong to the Library, not here (interface segregation).
+ * authoring and publishing belong to the Agent Hub, not here (interface segregation).
+ * Updated 2026-11-13 (build-library-console): `IAgentAuthoringClient` extends it with the Agent Hub's reads of
+ * the full definition, the writes (create, save draft, publish, archive) and the where-used read. Studio keeps
+ * depending only on the narrow read interface; the Agent Hub depends on the extended one.
  */
 
 /** Lifecycle state of an agent version, as the Gateway serialises it. Only Published can be pinned. */
@@ -63,4 +66,97 @@ export interface IAgentCatalogClient {
    * get a 403 (`forbidden`); callers must treat any rejection as "maximum not shown", never as a failure.
    */
   getToolCallSettings(): Promise<AgentToolCallSettings>;
+}
+
+/** The Gateway's AgentSummary in full: what the Agent Hub list shows (a superset of the picker's summary). */
+export interface AgentSummary extends AgentCatalogSummary {
+  /** The agent's owner (the creator). */
+  ownerUserId: string;
+  /** The owner's display name, or null when it cannot be resolved. */
+  ownerDisplayName: string | null;
+  /** The owning project's name, or null for a tenant-wide agent. */
+  projectName: string | null;
+  createdAt: string;
+  latestVersionNumber: number | null;
+  /** The id of the version currently being drafted, or null when there is none. */
+  draftVersionId: string | null;
+  latestPublishedVersionId: string | null;
+  /** When the agent was archived, or null. */
+  archivedAt: string | null;
+  isArchived: boolean;
+}
+
+/** One version of an agent in full (the Gateway's AgentVersionDefinition). Holds no credential value. */
+export interface AgentVersionDefinition extends AgentCatalogVersion {
+  projectId: string | null;
+  systemInstructions: string;
+  /** The logical model alias, or null for the default route. */
+  modelAlias: string | null;
+  maxIterations: number;
+  maxContextTokens: number;
+  authoredBy: string;
+  publishedBy: string | null;
+  createdAt: string;
+  publishedAt: string | null;
+  /** The token a publish must send as `If-Match`: identifies exactly the content that was reviewed. */
+  rowVersion: string;
+  isArchived: boolean;
+  maxToolCallsPerResponse: number;
+  maxToolCallsPerNode: number;
+}
+
+/** One agent with all of its versions in full (the Gateway's AgentDetail). */
+export interface AgentDetail {
+  agent: AgentSummary;
+  versions: AgentVersionDefinition[];
+}
+
+/** The content of an agent's draft, as the save-draft route takes it. */
+export interface AgentDraftInput {
+  systemInstructions: string;
+  modelAlias: string | null;
+  maxIterations: number;
+  maxContextTokens: number;
+  toolVersionIds: string[];
+  maxToolCallsPerResponse: number | null;
+  maxToolCallsPerNode: number | null;
+}
+
+/** One workflow version that pins a version of an agent (a row of `GET /agents/{id}/usage`). */
+export interface AgentWorkflowUsage {
+  workflowId: string;
+  workflowName: string;
+  projectId: string | null;
+  workflowVersionId: string;
+  workflowVersionNumber: number;
+  workflowVersionStatus: string;
+  agentVersionId: string;
+  agentVersionNumber: number;
+}
+
+/** The Agent Hub's agent access: the Studio read interface plus full reads, writes and where-used. */
+export interface IAgentAuthoringClient extends IAgentCatalogClient {
+  /** Lists agents with owner, project name and status fields (the same route the picker reads). */
+  listAgentSummaries(projectId?: string | null): Promise<AgentSummary[]>;
+
+  /** Reads one agent with every version in full, drafts included (404 `not-found` when missing or foreign). */
+  getAgentDetail(agentId: string): Promise<AgentDetail>;
+
+  /** Creates an agent owned by the caller; the server takes owner and tenant from the session. Returns the new id. */
+  createAgent(input: { projectId: string | null; name: string; description: string | null }): Promise<{ agentId: string }>;
+
+  /** Saves the draft (edits the current draft, or starts the next version when there is none). Returns the draft's version id. */
+  saveAgentDraft(agentId: string, draft: AgentDraftInput): Promise<{ agentVersionId: string }>;
+
+  /**
+   * Publishes a draft version, sending `rowVersion` as `If-Match` so exactly the reviewed content is published.
+   * Rejects 428 (no token), 400 (malformed), 409 (changed since reviewed, or maker-checker refusal).
+   */
+  publishAgentVersion(agentVersionId: string, rowVersion: string): Promise<void>;
+
+  /** Archives an agent (idempotent). */
+  archiveAgent(agentId: string): Promise<void>;
+
+  /** Lists the workflow versions that pin any version of the agent; workflows in projects the caller cannot reach are omitted by the server. */
+  getAgentUsage(agentId: string): Promise<AgentWorkflowUsage[]>;
 }

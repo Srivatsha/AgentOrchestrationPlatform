@@ -17,6 +17,8 @@ export interface ApiFetchOptions {
    * and `POST /api/v1/approvals/{taskId}/resolve`. */
   idempotencyKey?: string;
   signal?: AbortSignal;
+  /** Extra request headers, such as the `If-Match` row-version token a catalog publish needs. Never used for credentials. */
+  headers?: Record<string, string>;
 }
 
 /**
@@ -43,6 +45,9 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
   }
   if (options.idempotencyKey) {
     headers['Idempotency-Key'] = options.idempotencyKey;
+  }
+  if (options.headers) {
+    Object.assign(headers, options.headers);
   }
 
   let init: RequestInit = { method: options.method ?? 'GET', headers, signal: options.signal };

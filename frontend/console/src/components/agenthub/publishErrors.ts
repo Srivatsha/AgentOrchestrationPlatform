@@ -1,0 +1,59 @@
+/**
+ * File: publishErrors.ts
+ * Added 2026-11-13 (build-library-console). Turns a failed catalog write (publish, save, archive) into the message
+ * and the follow-up the Agent Hub shows. The one that matters is the publish: the server refuses with 428 when the
+ * row-version token is missing, 400 when it is malformed, and 409 for two different reasons that need different
+ * advice, "the version changed since you looked" (reload) and the maker-checker rule (a different person must
+ * publish). They share a status, so the 409's own message decides which. No message here contains request content.
+ */
+import { ApiError } from '../../api/errors';
+
+/** What kind of failure it was, which decides the follow-up. */
+export type CatalogFailureKind = 'stale' | 'maker-checker' | 'precondition' | 'forbidden' | 'not-found' | 'conflict' | 'validation' | 'network' | 'unknown';
+
+/** A failed write, classified and worded for the page. */
+export interface CatalogFailure {
+  readonly kind: CatalogFailureKind;
+  /** The sentence shown in the alert. */
+  readonly message: string;
+  /** True when reloading the item from the server is the right next step. */
+  readonly reload: boolean;
+}
+
+/**
+ * Classifies and words a failed write.
+ * @param error Whatever the client rejected with.
+ * @param action A short verb phrase for the generic messages, for example `publish this version`.
+ * @returns The classified failure.
+ * @remarks
+ * Steps:
+ * 1. A non-ApiError is an unknown failure.
+ * 2. 428 means the publish carried no version token (reload and try again).
+ * 3. 409: a message naming a different person is the maker-checker refusal (shown as the server worded it; reloading will not help); one mentioning reload or a change is a stale version (reload); any other is a plain conflict, shown as worded.
+ * 4. 400 shows what the server said was invalid; 403, 404 and network failures get their own plain sentence.
+ */
+export function describeCatalogFailure(error: unknown, action: string): CatalogFailure {
+  if (!(error instanceof ApiError)) return { kind: 'unknown', message: `Could not ${action}.`, reload: false };
+  if (error.status === 428) {
+    return { kind: 'precondition', message: 'The page did not send the version it was showing, so nothing was changed. Reload and try again.', reload: true };
+  }
+  if (error.status === 409) {
+    if (/different person|another person|independent/i.test(error.message)) return { kind: 'maker-checker', message: error.message, reload: false };
+    if (/reload|changed|reviewed/i.test(error.message)) {
+      return {
+        kind: 'stale',
+        message: 'This version changed since you looked at it, so nothing was published. Reload to see the current content, review it, then publish again.',
+        reload: true,
+      };
+    }
+    return { kind: 'conflict', message: error.message, reload: false };
+  }
+  if (error.kind === 'validation') {
+    const detail = error.detail ? ` ${error.detail}` : '';
+    return { kind: 'validation', message: `The server did not accept this.${detail}`, reload: false };
+  }
+  if (error.kind === 'forbidden') return { kind: 'forbidden', message: `You do not have permission to ${action}.`, reload: false };
+  if (error.kind === 'not-found') return { kind: 'not-found', message: 'That item was not found. It may have been removed or you may not have access to it.', reload: false };
+  if (error.kind === 'network') return { kind: 'network', message: error.message, reload: false };
+  return { kind: 'unknown', message: `Could not ${action}: ${error.message}`, reload: false };
+}

@@ -9,6 +9,7 @@
 import gettingStarted from './content/getting-started.md?raw';
 import dashboard from './content/dashboard.md?raw';
 import workflowStudio from './content/workflow-studio.md?raw';
+import agentHub from './content/agent-hub.md?raw';
 import environments from './content/environments.md?raw';
 import runs from './content/runs.md?raw';
 import approvals from './content/approvals.md?raw';
@@ -41,6 +42,7 @@ const PAGE_DEFS: ReadonlyArray<{ slug: string; group: string; markdown: string }
   { slug: 'getting-started', group: 'Start here', markdown: gettingStarted },
   { slug: 'dashboard', group: 'Overview', markdown: dashboard },
   { slug: 'workflow-studio', group: 'Build', markdown: workflowStudio },
+  { slug: 'agent-hub', group: 'Build', markdown: agentHub },
   { slug: 'environments', group: 'Release', markdown: environments },
   { slug: 'runs', group: 'Execution', markdown: runs },
   { slug: 'approvals', group: 'Execution', markdown: approvals },
