@@ -54,6 +54,13 @@ describe('HttpAgentCatalogClient (Agent Hub)', () => {
     expect(spy.mock.calls[0][0]).toBe('/api/v1/agents/a-1/usage');
   });
 
+  it('carries the usage truncated flag only when the server reports true', async () => {
+    stubFetch(200, { agentId: 'a-1', workflows: [], truncated: true });
+    expect((await new HttpAgentCatalogClient().getAgentUsage('a-1')).truncated).toBe(true);
+    stubFetch(200, { agentId: 'a-1', workflows: [], truncated: false });
+    expect((await new HttpAgentCatalogClient().getAgentUsage('a-1')).truncated).toBeUndefined();
+  });
+
   it('surfaces a stale-version 409 and a missing-token 428 as ApiErrors with their status and message', async () => {
     stubFetch(409, { title: 'The version changed after it was reviewed; reload it' });
     await expect(new HttpAgentCatalogClient().publishAgentVersion('v', 'r')).rejects.toMatchObject({ status: 409, message: expect.stringContaining('reload') });

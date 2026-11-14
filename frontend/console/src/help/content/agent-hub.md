@@ -6,7 +6,7 @@ You need permission to view agents to open the page. What you can change depends
 
 The page has four tabs, kept in the address so you can link to one:
 - **Agents**: the agents in your tenant. You can create, edit, publish and archive them.
-- **Tools**: the tools agents can call. You can create, edit and publish them; Admins and Project Owners can also archive them.
+- **Tools**: the tools agents can call. You can create, edit and publish them; only Admins can archive them.
 - **Connectors**: the connectors the platform has registered. Read only.
 - **Node types**: the steps Workflow Studio can place on a canvas. Read only.
 
@@ -72,7 +72,7 @@ Publishing works as for agents. Because a tool that writes, or uses a credential
 
 ## Archive and restore a tool
 
-Admins and Project Owners see **Show archived**, **Archive** and **Unarchive** on the Tools tab. Archiving asks you to confirm. An archived tool leaves the list and cannot be added to an agent. An agent version that already has it is refused at publish, at promotion and at run time until the tool is unarchived. Nothing is deleted, and **Unarchive** restores it at once.
+Only Admins see **Show archived**, **Archive** and **Unarchive** on the Tools tab. Archiving asks you to confirm. An archived tool leaves the list and cannot be added to an agent. An agent version that already has it is refused at publish, at promotion and at run time until the tool is unarchived. Nothing is deleted, and **Unarchive** restores it at once.
 
 ## Use an agent in a workflow
 

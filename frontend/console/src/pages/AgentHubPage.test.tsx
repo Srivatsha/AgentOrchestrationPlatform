@@ -100,6 +100,22 @@ describe('Agents tab', () => {
     expect(within(dialog).getByText('v3 (Published)')).toBeInTheDocument();
   });
 
+  it('Where used shows "This list may be incomplete." only when the server says truncated', async () => {
+    const row = { workflowId: 'w1', workflowName: 'Order flow', projectId: null, workflowVersionId: 'wv1', workflowVersionNumber: 3, workflowVersionStatus: 'Published', agentVersionId: 'x', agentVersionNumber: 1 };
+    const truncatedRows = Object.assign([row], { truncated: true });
+    const falseRows = Object.assign([row], { truncated: false });
+    for (const [rows, expected] of [[truncatedRows, true], [falseRows, false], [[row], false]] as const) {
+      const client = fakeAgentClient({ getAgentUsage: vi.fn().mockResolvedValue(rows) });
+      const { unmount } = renderHub(<AgentHubPage />, { codes: VIEW, clients: { agentAuthoringClient: client } });
+      fireEvent.click(await screen.findByRole('button', { name: 'Where Triage agent is used' }));
+      const dialog = screen.getByRole('dialog');
+      await within(dialog).findByRole('link', { name: 'Order flow' });
+      if (expected) expect(within(dialog).getByText('This list may be incomplete.')).toBeInTheDocument();
+      else expect(within(dialog).queryByText('This list may be incomplete.')).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
   it('Where used says so plainly for a 404 and for a 403', async () => {
     for (const [status, kind, text] of [[404, 'not-found', /not found, or you cannot reach it/], [403, 'forbidden', /do not have permission to see where this is used/]] as const) {
       const client = fakeAgentClient({ getAgentUsage: vi.fn().mockRejectedValue(new ApiError('x', status, kind)) });

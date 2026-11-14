@@ -117,7 +117,7 @@ public static class AgentInvokeTestSupport
         return new World(tenantId, ActAs(tenantId, authorId, AuthorCodes), ActAs(tenantId, approverId, ApproverCodes));
     }
 
-    /// <summary>Archives a tool as an administrator would (tools.archive is held only by Admin and Project Owner, so the Author actor cannot).</summary>
+    /// <summary>Archives a tool as an administrator would (tools.archive is held only by Admin, so the Author actor cannot).</summary>
     /// <param name="world">The world whose tenant owns the tool.</param>
     /// <param name="toolId">The tool to archive.</param>
     public static Task ArchiveToolAsync(World world, Guid toolId) =>

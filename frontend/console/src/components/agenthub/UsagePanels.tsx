@@ -3,7 +3,7 @@
  * Added 2026-11-13 (build-library-console). "Where used" for an agent (the workflow versions that pin it) and for a
  * tool (the agent versions that pin it), as an inline panel and as a dialog the lists open. Both read the server's
  * usage routes through the injected clients. The server omits workflows in projects the caller cannot reach, so
- * a note says the list may be shorter than the truth; a 404 (missing or not reachable) and a 403 each get a plain
+ * a note says the list may be shorter than the truth (and a second line when the server reports `truncated`); a 404 (missing or not reachable) and a 403 each get a plain
  * message, never a crash.
  */
 import { Link } from 'react-router-dom';
@@ -74,6 +74,11 @@ export function AgentUsagePanel({ agentId }: { agentId: string }) {
         </tbody>
       </table>
       <p className="text-xs text-ink-muted">Workflows in projects you cannot reach are not listed.</p>
+      {state.data.truncated === true && (
+        <p className="text-xs text-ink-muted" data-testid="usage-truncated">
+          This list may be incomplete.
+        </p>
+      )}
     </div>
   );
 }

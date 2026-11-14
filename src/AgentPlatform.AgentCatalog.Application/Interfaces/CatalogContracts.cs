@@ -124,7 +124,7 @@ public interface IToolCatalogWriter
     /// </remarks>
     Task PublishVersionAsync(Guid toolVersionId, string? expectedRowVersion, CancellationToken cancellationToken);
 
-    /// <summary>Archives a tool (idempotent); requires tools.archive (Admin and Project Owner; it was tools.manage until 2026-11-13). Amended 2026-11-12 (build-agent-tool-calling).</summary>
+    /// <summary>Archives a tool (idempotent); requires tools.archive (Admin only; it was tools.manage until 2026-11-13). Amended 2026-11-12 (build-agent-tool-calling).</summary>
     /// <param name="toolId">The tool to archive; a missing or other-tenant tool is not found.</param>
     /// <param name="cancellationToken">Cancels the archive.</param>
     /// <remarks>
@@ -134,7 +134,7 @@ public interface IToolCatalogWriter
     /// </remarks>
     Task ArchiveToolAsync(Guid toolId, CancellationToken cancellationToken);
 
-    /// <summary>Restores an archived tool (idempotent); requires tools.archive (Admin and Project Owner). Added 2026-11-13 (build-library-console).</summary>
+    /// <summary>Restores an archived tool (idempotent); requires tools.archive (Admin only). Added 2026-11-13 (build-library-console).</summary>
     /// <param name="toolId">The tool to restore; a missing or other-tenant tool is not found.</param>
     /// <param name="cancellationToken">Cancels the unarchive.</param>
     /// <remarks>Clears ArchivedAt and nothing else, so agent versions pinning the tool run, promote and publish again.</remarks>

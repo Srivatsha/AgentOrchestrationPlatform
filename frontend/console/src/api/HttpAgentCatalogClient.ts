@@ -15,6 +15,7 @@ import type {
   AgentSummary,
   AgentToolCallSettings,
   AgentWorkflowUsage,
+  AgentWorkflowUsageList,
   IAgentAuthoringClient,
 } from './IAgentCatalogClient';
 
@@ -111,10 +112,16 @@ export class HttpAgentCatalogClient implements IAgentAuthoringClient {
   /**
    * Reads where an agent is used.
    * @param agentId The agent id.
-   * @returns The workflow versions pinning any of its versions.
+   * @returns The workflow versions pinning any of its versions; the array carries `truncated: true` when the server's cap was reached.
+   * @remarks
+   * Steps:
+   * 1. Fetch the usage body.
+   * 2. Return the workflows array, setting `truncated` on it only when the server reported true.
    */
-  async getAgentUsage(agentId: string): Promise<AgentWorkflowUsage[]> {
-    const body = await apiFetch<{ workflows: AgentWorkflowUsage[] }>(`/api/v1/agents/${encodeURIComponent(agentId)}/usage`);
-    return body.workflows;
+  async getAgentUsage(agentId: string): Promise<AgentWorkflowUsageList> {
+    const body = await apiFetch<{ workflows: AgentWorkflowUsage[]; truncated?: boolean }>(`/api/v1/agents/${encodeURIComponent(agentId)}/usage`);
+    const list: AgentWorkflowUsageList = body.workflows;
+    if (body.truncated === true) list.truncated = true;
+    return list;
   }
 }

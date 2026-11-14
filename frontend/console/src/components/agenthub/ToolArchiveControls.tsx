@@ -1,7 +1,7 @@
 /**
  * File: ToolArchiveControls.tsx
  * Added 2026-11-13 (build-library-console). The Archive and Unarchive buttons for one tool, used in the Tools
- * table and the tool editor. Rendered only for holders of `tools.archive` (Admin and Project Owner); everyone
+ * table and the tool editor. Rendered only for holders of `tools.archive` (Admin only); everyone
  * else sees no button (the server refuses them anyway). Archiving is confirmed in a danger dialog; unarchive
  * restores the tool at once because nothing is lost by it.
  */

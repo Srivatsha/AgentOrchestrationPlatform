@@ -107,7 +107,7 @@ export interface IToolCatalogClient {
   /** Publishes a draft with `rowVersion` as `If-Match`; 428/400/409 as for agents; maker-checker applies to Write or credentialed tools. */
   publishToolVersion(toolVersionId: string, rowVersion: string): Promise<void>;
 
-  /** Archives a tool. Needs `tools.archive` (Admin, Project Owner); reversible with `unarchiveTool`. */
+  /** Archives a tool. Needs `tools.archive` (Admin only); reversible with `unarchiveTool`. */
   archiveTool(toolId: string): Promise<void>;
 
   /** Restores an archived tool. Needs `tools.archive`. */

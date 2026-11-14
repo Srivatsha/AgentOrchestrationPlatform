@@ -2,7 +2,7 @@
 // HTTP entry point for reusable Tool definitions (spec section 21). No business logic here; see
 // AgentsController for the shared shape. Permissions: reads need agents.view (the Library shows tools
 // to everyone who sees agents); create and save draft need tools.manage; publish needs tools.publish
-// and an If-Match header with the version's ETag; archive and unarchive need tools.archive (Admin and Project Owner only, migration 0042);
+// and an If-Match header with the version's ETag; archive and unarchive need tools.archive (Admin only, migration 0042);
 // GET ?includeArchived=true needs tools.archive too (403 otherwise); GET {toolId}/usage needs agents.view; each is re-checked by the writer or guard. A tool version in a response holds a credential target type and scope NAME only: no secret
 // is ever stored, so none can be returned. A missing tool and another tenant's tool return the same 404.
 // List and read withhold the project NAME of a tool whose project the caller cannot reach (security review, build-library-console).
@@ -57,7 +57,7 @@ public sealed class ToolsController : CatalogControllerBase
     /// <summary>Lists the tenant's non-archived tools, optionally those of one project plus tenant-wide ones.</summary>
     /// <param name="projectId">Optional project filter; an unknown or foreign project is 404.</param>
     /// <param name="includeArchived">True to also list archived tools (each carries archivedAt and isArchived). Only a caller holding
-    /// tools.archive (Admin, Project Owner) may ask; anyone else gets 403 rather than a silently shorter list.</param>
+    /// tools.archive (Admin only) may ask; anyone else gets 403 rather than a silently shorter list.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
     /// <remarks>
     /// Steps:
@@ -191,7 +191,7 @@ public sealed class ToolsController : CatalogControllerBase
     /// pins one of its versions is refused at publish, at promotion and at run time. Nothing is deleted.</summary>
     /// <param name="toolId">The tool id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
-    /// <returns>204; 404 for a missing or other-tenant tool; 403 without tools.archive (only Admin and Project Owner hold it).</returns>
+    /// <returns>204; 404 for a missing or other-tenant tool; 403 without tools.archive (only Admin holds it).</returns>
     [HttpPost("{toolId:guid}/archive")]
     [Authorize(Policy = AuthorizationPolicyNames.CanArchiveTool)]
     public Task<IActionResult> Archive(Guid toolId, CancellationToken cancellationToken) => RunAsync(async () =>

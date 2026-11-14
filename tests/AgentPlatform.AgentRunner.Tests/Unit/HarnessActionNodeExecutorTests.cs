@@ -115,9 +115,9 @@ public sealed class HarnessActionNodeExecutorTests
         Assert.Equal(NodeErrorCategory.Transient, result.ErrorCategory);
     }
 
-    /// <summary>MaxIterationsExceeded is a graceful, categorized (ToolFailure) failure, never an uncaught exception.</summary>
+    /// <summary>MaxIterationsExceeded is a graceful, categorized (non-retryable Validation) failure, never an uncaught exception.</summary>
     [Fact]
-    public async Task ExecuteAsync_MaxIterationsExceeded_ReturnsToolFailure()
+    public async Task ExecuteAsync_MaxIterationsExceeded_ReturnsValidationFailure()
     {
         var fakeHarness = new FakeAgentHarness
         {
@@ -129,6 +129,7 @@ public sealed class HarnessActionNodeExecutorTests
         var result = await sut.ExecuteAsync(context, CancellationToken.None);
 
         Assert.Equal(NodeExecutionStatus.Failed, result.Status);
-        Assert.Equal(NodeErrorCategory.ToolFailure, result.ErrorCategory);
+        Assert.Equal(NodeErrorCategory.Validation, result.ErrorCategory);
+        Assert.Contains("iteration ceiling", result.ErrorMessage);
     }
 }

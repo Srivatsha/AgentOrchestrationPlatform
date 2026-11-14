@@ -3,7 +3,7 @@
  * Added 2026-11-13 (build-library-console). The Agent Hub's Tools tab: name, owning project, latest version,
  * status and Where used. Tools carry NO owner on the server (there is no owner column), so unlike agents this
  * table has no Owner column and none is invented. "Show archived" and the Archive/Unarchive buttons appear only
- * for holders of `tools.archive` (Admin and Project Owner); asking the server for archived tools without it would
+ * for holders of `tools.archive` (Admin only); asking the server for archived tools without it would
  * be a 403, so the page never asks. New tool needs `tools.manage`.
  */
 import { useState } from 'react';

@@ -19,7 +19,7 @@ export interface AgentHubAccess {
   readonly canCreateTool: boolean;
   readonly canEditTool: boolean;
   readonly canPublishTool: boolean;
-  /** May archive and unarchive tools and list archived ones (`tools.archive`: Admin and Project Owner). */
+  /** May archive and unarchive tools and list archived ones (`tools.archive`: Admin only). */
   readonly canArchiveTool: boolean;
   /** A tenant administrator: the only caller the tenant tool-call maximum is read for. */
   readonly isTenantAdmin: boolean;

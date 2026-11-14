@@ -158,5 +158,11 @@ export interface IAgentAuthoringClient extends IAgentCatalogClient {
   archiveAgent(agentId: string): Promise<void>;
 
   /** Lists the workflow versions that pin any version of the agent; workflows in projects the caller cannot reach are omitted by the server. */
-  getAgentUsage(agentId: string): Promise<AgentWorkflowUsage[]>;
+  getAgentUsage(agentId: string): Promise<AgentWorkflowUsageList>;
 }
+
+/**
+ * The where-used rows for an agent. It is still a plain array; the optional `truncated` flag is set (to true) only when
+ * the server says its row cap was reached, so the list may be incomplete. Absent or false means the list is complete.
+ */
+export type AgentWorkflowUsageList = AgentWorkflowUsage[] & { truncated?: boolean };

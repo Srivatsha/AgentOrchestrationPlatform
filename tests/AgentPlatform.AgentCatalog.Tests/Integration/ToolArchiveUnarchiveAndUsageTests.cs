@@ -1,7 +1,7 @@
 // File: ToolArchiveUnarchiveAndUsageTests.cs
 // Real-SQL proof of the build-library-console server rules (spec section 21), against the REAL stores and services
 // (architect.md 6a); only the ambient caller, tenant and permission-set seams are small fakes:
-//   * archive and unarchive need tools.archive (Admin, Project Owner), not tools.manage; Author, Approver and Viewer are refused;
+//   * archive and unarchive need tools.archive (Admin only, owner decision 2026-11-14), not tools.manage; Project Owner, Author, Approver and Viewer are refused;
 //   * unarchive is idempotent, a 404 for a missing or another tenant's tool, and clears ArchivedAt and nothing else, so an
 //     agent version pinning the tool can be saved and published again;
 //   * the opt-in list returns archived tools with their archivedAt, the default list never does;
@@ -18,7 +18,7 @@ namespace AgentPlatform.AgentCatalog.Tests.Integration;
 /// <summary>Tool archive and unarchive permission, restoration, archived listing and tool usage on real SQL.</summary>
 public sealed class ToolArchiveUnarchiveAndUsageTests
 {
-    private static readonly string[] OwnerCodes = { "agents.view", "agents.manage", "agents.publish", "tools.manage", "tools.publish", "tools.archive" };
+    private static readonly string[] OwnerCodes = { "agents.view", "agents.manage", "agents.publish", "tools.manage", "tools.publish" };
     private static readonly string[] ViewerCodes = { "agents.view" };
 
     /// <summary>A tenant with an Admin, a Project Owner, an Author, an Approver and a Viewer.</summary>
@@ -41,14 +41,14 @@ public sealed class ToolArchiveUnarchiveAndUsageTests
     private static Task<long> ArchivedSecondsAsync(Guid toolId) =>
         ScalarAsync("SELECT ISNULL(DATEDIFF(SECOND, '2000-01-01', ArchivedAt), -1) FROM agents.Tools WHERE ToolId = @T", ("@T", toolId));
 
-    /// <summary>Admin and Project Owner may archive and unarchive; Author, Approver and Viewer are refused for both and nothing changes.</summary>
+    /// <summary>Only Admin may archive and unarchive; Project Owner, Author, Approver and Viewer are refused for both and nothing changes.</summary>
     [Fact]
-    public async Task ArchiveAndUnarchive_AreAllowedForAdminAndOwner_AndRefusedForEveryoneElse()
+    public async Task ArchiveAndUnarchive_AreAllowedForAdminOnly_AndRefusedForEveryoneElse()
     {
         var (_, admin, owner, author, approver, viewer) = await NewTenantAsync();
         var toolId = await author.Tools.CreateToolAsync(new CreateToolRequest(null, UniqueToolName(), "d"), default);
 
-        foreach (var refused in new[] { author, approver, viewer })
+        foreach (var refused in new[] { owner, author, approver, viewer })
         {
             await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => refused.Tools.ArchiveToolAsync(toolId, default));
             await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => refused.Tools.UnarchiveToolAsync(toolId, default));
@@ -64,9 +64,13 @@ public sealed class ToolArchiveUnarchiveAndUsageTests
         }
 
         Assert.NotEqual(-1, await ArchivedSecondsAsync(toolId));
-        await owner.Tools.UnarchiveToolAsync(toolId, default);
+        await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => owner.Tools.UnarchiveToolAsync(toolId, default));
+        Assert.NotEqual(-1, await ArchivedSecondsAsync(toolId));
+        await admin.Tools.UnarchiveToolAsync(toolId, default);
         Assert.Equal(-1, await ArchivedSecondsAsync(toolId));
-        await owner.Tools.ArchiveToolAsync(toolId, default);
+        await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => owner.Tools.ArchiveToolAsync(toolId, default));
+        Assert.Equal(-1, await ArchivedSecondsAsync(toolId));
+        await admin.Tools.ArchiveToolAsync(toolId, default);
         await admin.Tools.UnarchiveToolAsync(toolId, default);
         Assert.Equal(-1, await ArchivedSecondsAsync(toolId));
     }

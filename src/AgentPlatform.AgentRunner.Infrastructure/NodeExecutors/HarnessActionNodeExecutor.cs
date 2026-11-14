@@ -67,7 +67,8 @@ public sealed class HarnessActionNodeExecutor : INodeExecutor
     ///    node's own Properties do not declare one (lets "Fix / Transform" operate on "Validate"'s output).
     /// 3. Call IAgentHarness.RunTurnAsync for real.
     /// 4. Map HarnessOutcome onto a categorized NodeResult - LlmBudgetExceeded and
-    ///    MaxIterationsExceeded are graceful, categorized failures, never an uncaught exception.
+    ///    MaxIterationsExceeded are graceful, categorized failures, never an uncaught exception
+    ///    (MaxIterationsExceeded is the non-retryable Validation category; LlmBudgetExceeded stays Transient).
     /// 5. On FinalAnswer, carry NodeVisitCount forward in the structured output payload.
     /// </remarks>
     public async Task<NodeResult> ExecuteAsync(NodeContext context, CancellationToken cancellationToken)
@@ -100,7 +101,8 @@ public sealed class HarnessActionNodeExecutor : INodeExecutor
             case HarnessOutcome.LlmBudgetExceeded:
                 return NodeResult.Failed(context.NodeId, NodeErrorCategory.Transient, "The run's LLM token budget was exceeded during this turn.");
             case HarnessOutcome.MaxIterationsExceeded:
-                return NodeResult.Failed(context.NodeId, NodeErrorCategory.ToolFailure, "The Harness's internal tool-call loop exceeded its iteration ceiling.");
+                // Validation is never retried: another attempt would exhaust the same ceiling and spend the model again.
+                return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation, "The Harness's internal tool-call loop exceeded its iteration ceiling; the node was not retried.");
             case HarnessOutcome.FinalAnswer:
             default:
                 var outputPayloadJson = JsonSerializer.Serialize(new

@@ -1,7 +1,7 @@
 // File: AgentHubServerHttpTests.cs
 // HTTP-level proof of the build-library-console server half, against the real Gateway host, real JWT validation,
 // the real permission handler, the real database personas and real SQL Server (no fake on the path):
-//   * POST /api/v1/tools/{id}/archive and /unarchive: Admin and Project Owner 204 (idempotent), Author, Approver and
+//   * POST /api/v1/tools/{id}/archive and /unarchive: Admin only 204 (idempotent), Project Owner, Author, Approver and
 //     Viewer 403 for both (and the tool is unchanged), another tenant's tool the same 404 as a missing one;
 //   * GET /api/v1/tools?includeArchived=true: a caller holding tools.archive sees archived tools with archivedAt and
 //     isArchived, anyone else gets 403 (and the default list never shows archived tools); a read by id shows isArchived;
@@ -10,7 +10,7 @@
 //     graph that merely mentions the id (not an agent.invoke pin) is not a hit, another tenant's agent is the same 404;
 //   * GET /api/v1/tools/{id}/usage: the agent versions that pin the tool, another tenant's tool is the same 404;
 //   * the agent version DTO carries the version's caps, and GET /api/v1/agents/settings stays administrator-only.
-// Security review additions (2026-11-14): the Project Owner persona's current tenant-wide archive reach (documented, escalated);
+// Security review additions (2026-11-14): the Project Owner persona is refused archive, unarchive and includeArchived (owner decision 2026-11-14);
 // includeArchived malformed = 400 and without tools.archive = 403; where-used omits soft-deleted workflows, finds non-canonical
 // pins, applies its cap after project filtering and reports truncation; agent and tool reads withhold unreachable project names.
 // The persona matrix for the routes is in AgentCatalogRoutePermissionTests.
@@ -96,9 +96,9 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     /// <summary>Whether an array of objects contains one whose property equals the id.</summary>
     private static bool HasId(JsonElement array, string property, Guid id) => array.EnumerateArray().Any(e => e.GetProperty(property).GetGuid() == id);
 
-    /// <summary>Admin and Project Owner archive and unarchive (idempotent, 204); Author, Approver and Viewer are 403 for both and the tool is unchanged; a foreign or missing tool is 404.</summary>
+    /// <summary>Only Admin archives and unarchives (idempotent, 204); Project Owner, Author, Approver and Viewer are 403 for both and the tool is unchanged; a foreign or missing tool is 404.</summary>
     [Fact]
-    public async Task ArchiveAndUnarchive_Admin_And_Owner_Allowed_Others403_ForeignIs404()
+    public async Task ArchiveAndUnarchive_AdminOnly_Others403_ForeignIs404()
     {
         var tenant = await PersonaTenant.CreateAsync();
         var stranger = await PersonaTenant.CreateAsync();
@@ -106,7 +106,7 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
         using var strangerAdmin = await stranger.ClientAsync(_factory, "Admin");
         var toolId = await CreateToolAsync(admin);
 
-        foreach (var persona in new[] { "Author", "Approver", "Viewer" })
+        foreach (var persona in new[] { "Project Owner", "Author", "Approver", "Viewer" })
         {
             using var client = await tenant.ClientAsync(_factory, persona);
             Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync($"/api/v1/tools/{toolId}/archive", null)).StatusCode);
@@ -116,7 +116,7 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
         Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE ToolId = @T AND ArchivedAt IS NOT NULL", ("@T", toolId)));
 
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/tools/{toolId}/archive", null)).StatusCode);
-        foreach (var persona in new[] { "Author", "Approver", "Viewer" })
+        foreach (var persona in new[] { "Project Owner", "Author", "Approver", "Viewer" })
         {
             using var client = await tenant.ClientAsync(_factory, persona);
             Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync($"/api/v1/tools/{toolId}/unarchive", null)).StatusCode);
@@ -128,15 +128,14 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
         Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsync($"/api/v1/tools/{Guid.NewGuid()}/unarchive", null)).StatusCode);
         Assert.Equal(1, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE ToolId = @T AND ArchivedAt IS NOT NULL", ("@T", toolId)));
 
-        using var owner = await tenant.ClientAsync(_factory, "Project Owner");
-        Assert.Equal(HttpStatusCode.NoContent, (await owner.PostAsync($"/api/v1/tools/{toolId}/unarchive", null)).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await owner.PostAsync($"/api/v1/tools/{toolId}/unarchive", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/tools/{toolId}/unarchive", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/tools/{toolId}/unarchive", null)).StatusCode);
         Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE ToolId = @T AND ArchivedAt IS NOT NULL", ("@T", toolId)));
-        Assert.Equal(HttpStatusCode.NoContent, (await owner.PostAsync($"/api/v1/tools/{toolId}/archive", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/tools/{toolId}/archive", null)).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/tools/{toolId}/unarchive", null)).StatusCode);
     }
 
-    /// <summary>The archived list is for tools.archive holders only; the default list hides archived tools; a read by id shows the archived state.</summary>
+    /// <summary>The archived list is for tools.archive holders only (Admin; Project Owner, Author, Approver and Viewer get 403); the default list hides archived tools; a read by id shows the archived state.</summary>
     [Fact]
     public async Task IncludeArchived_IsForArchivers_AndTheDefaultListHidesArchivedTools()
     {
@@ -158,9 +157,7 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
         Assert.NotEqual(JsonValueKind.Null, archivedRow.GetProperty("archivedAt").ValueKind);
         Assert.False(all.EnumerateArray().Single(t => t.GetProperty("toolId").GetGuid() == activeId).GetProperty("isArchived").GetBoolean());
 
-        using var owner = await tenant.ClientAsync(_factory, "Project Owner");
-        Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync("/api/v1/tools?includeArchived=true")).StatusCode);
-        foreach (var persona in new[] { "Author", "Approver", "Viewer" })
+        foreach (var persona in new[] { "Project Owner", "Author", "Approver", "Viewer" })
         {
             using var client = await tenant.ClientAsync(_factory, persona);
             Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/v1/tools?includeArchived=true")).StatusCode);
@@ -354,13 +351,12 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     // ------------------------------------------------------------------ security review additions (2026-11-14)
 
     /// <summary>
-    /// CURRENT BEHAVIOUR, documented on purpose (escalated to the owner, not changed): tools.archive is a persona-wide permission, so a
-    /// Project Owner who is a member of NO project archives and unarchives both a tenant-wide tool (ProjectId null) and a tool that belongs
-    /// to a project they are not in, exactly like a tenant Admin. The owner decision names "Admin and Project Owner" without saying whether
-    /// a Project Owner's reach is limited to their own projects; if the owner narrows it, this test must change with the rule.
+    /// Owner decision 2026-11-14: tools.archive is held by the Admin persona only. A Project Owner gets 403 on archive, unarchive and
+    /// GET ?includeArchived=true (for a tenant-wide tool and another project's tool alike, and the tool's state is unchanged), while a
+    /// tenant Admin succeeds on all three.
     /// </summary>
     [Fact]
-    public async Task CurrentBehaviour_ProjectOwnerPersona_ArchivesTenantWideAndOtherProjectTools_LikeAdmin()
+    public async Task ProjectOwnerPersona_IsRefusedArchiveUnarchiveAndIncludeArchived_AdminSucceeds()
     {
         var tenant = await PersonaTenant.CreateAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
@@ -373,13 +369,18 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
         Assert.Equal(0, await PersonaTenant.ScalarAsync(
             "SELECT COUNT(*) FROM projects.ProjectMembers WHERE ProjectId = @P AND UserId = @U", ("@P", otherProject), ("@U", tenant.Users["Project Owner"])));
 
-        foreach (var (client, toolId) in new[] { (owner, tenantWideTool), (owner, otherProjectTool), (admin, tenantWideTool), (admin, otherProjectTool) })
+        Assert.Equal(HttpStatusCode.Forbidden, (await owner.GetAsync("/api/v1/tools?includeArchived=true")).StatusCode);
+        foreach (var toolId in new[] { tenantWideTool, otherProjectTool })
         {
-            Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"/api/v1/tools/{toolId}/archive", null)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await owner.PostAsync($"/api/v1/tools/{toolId}/archive", null)).StatusCode);
+            Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE ToolId = @T AND ArchivedAt IS NOT NULL", ("@T", toolId)));
+            Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/tools/{toolId}/archive", null)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await owner.PostAsync($"/api/v1/tools/{toolId}/unarchive", null)).StatusCode);
             Assert.Equal(1, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE ToolId = @T AND ArchivedAt IS NOT NULL", ("@T", toolId)));
-            Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"/api/v1/tools/{toolId}/unarchive", null)).StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/tools/{toolId}/unarchive", null)).StatusCode);
             Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE ToolId = @T AND ArchivedAt IS NOT NULL", ("@T", toolId)));
         }
+        Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync("/api/v1/tools?includeArchived=true")).StatusCode);
     }
 
     /// <summary>includeArchived: a malformed boolean is 400 for everyone (model binding), and a caller without tools.archive asking for true is 403, never 404 or 500.</summary>

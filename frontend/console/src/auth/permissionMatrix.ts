@@ -44,7 +44,7 @@ export const ACTION_PERMISSIONS = {
   'usage.view': PERMISSIONS.usageView,
   // Agents (read the agent catalog; added 2026-11-13, build-agent-tool-calling)
   'agent.view': PERMISSIONS.agentsView,
-  // Agent Hub (build-library-console). Archiving or unarchiving a tool is deliberately narrower (tools.archive: Admin and Project Owner).
+  // Agent Hub (build-library-console). Archiving or unarchiving a tool is deliberately narrower (tools.archive: Admin only).
   'agent.create': PERMISSIONS.agentsManage,
   'agent.edit': PERMISSIONS.agentsManage,
   'agent.archive': PERMISSIONS.agentsManage,
