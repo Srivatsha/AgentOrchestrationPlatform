@@ -244,7 +244,7 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
             <div className="flex gap-1">
               <dt className="text-ink-soft">Project</dt>
               <dd>
-                <ProjectCell name={tool.projectName} />
+                <ProjectCell name={tool.projectName} projectId={tool.projectId} />
               </dd>
             </div>
             <div className="flex items-center gap-1">

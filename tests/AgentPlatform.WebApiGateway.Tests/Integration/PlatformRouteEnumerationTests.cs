@@ -166,4 +166,20 @@ public sealed class PlatformRouteEnumerationTests : IClassFixture<AuthAndHealthI
         Assert.Equal(code, route.Permission);
         Assert.Equal(PrincipalKind.User, route.Kind);
     }
+
+    /// <summary>The Agent Hub routes (build-library-console) declare the user principal kind and exactly the permission the owner decided:
+    /// archive and unarchive need tools.archive (not tools.manage), and the where-used reads need agents.view.</summary>
+    [Theory]
+    [InlineData("POST api/v1/tools/{}/archive", "tools.archive")]
+    [InlineData("POST api/v1/tools/{}/unarchive", "tools.archive")]
+    [InlineData("GET api/v1/tools/{}/usage", "agents.view")]
+    [InlineData("GET api/v1/agents/{}/usage", "agents.view")]
+    public void AgentHubRoute_DeclaresUserKindAndItsPermission(string key, string code)
+    {
+        var route = Assert.Single(PlatformRoutes.Describe(_factory.Services), r => r.Key == key);
+        Assert.Equal(code, route.Permission);
+        Assert.Equal(PrincipalKind.User, route.Kind);
+        Assert.False(route.Anonymous);
+        Assert.False(route.AuthenticatedOnly);
+    }
 }

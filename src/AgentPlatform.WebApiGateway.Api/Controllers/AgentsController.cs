@@ -15,7 +15,8 @@
 // administrator (the same rule as the tenant LLM settings: Project Owner also holds agents.manage, so the
 // permission alone is not enough); the tenant and the actor come from the validated token only.
 // GET /api/v1/agents/{agentId}/usage (build-library-console) is a read needing agents.view: the workflow versions that pin
-// the agent, with workflows in projects the caller cannot reach silently omitted.
+// the agent, with workflows in projects the caller cannot reach silently omitted, and a truncated flag when the reader's cap was reached.
+// List and read withhold the project NAME of an agent whose project the caller cannot reach (security review, build-library-console).
 // The tenant, owner and author are never request fields. A missing record and another tenant's record
 // return the identical 404. Running an agent is build-agent-invoke, not here.
 
@@ -90,7 +91,14 @@ public sealed class AgentsController : CatalogControllerBase
             return NotFoundProblem();
         }
 
-        return Ok(await _reader.ListAsync(_tenant.Current.Value, projectId, cancellationToken).ConfigureAwait(false));
+        var list = await _reader.ListAsync(_tenant.Current.Value, projectId, cancellationToken).ConfigureAwait(false);
+        var shown = new List<AgentSummary>(list.Count);
+        foreach (var agent in list)
+        {
+            shown.Add(await MaskProjectNameAsync(agent, cancellationToken).ConfigureAwait(false));
+        }
+
+        return Ok(shown);
     });
 
     /// <summary>Gets one agent with all of its versions.</summary>
@@ -101,8 +109,19 @@ public sealed class AgentsController : CatalogControllerBase
     public Task<IActionResult> Get(Guid agentId, CancellationToken cancellationToken) => RunAsync(async () =>
     {
         var detail = await _reader.GetAgentAsync(_tenant.Current.Value, agentId, cancellationToken).ConfigureAwait(false);
-        return detail is null ? NotFoundProblem() : Ok(detail);
+        return detail is null ? NotFoundProblem() : Ok(detail with { Agent = await MaskProjectNameAsync(detail.Agent, cancellationToken).ConfigureAwait(false) });
     });
+
+    /// <summary>Hides the project NAME of an agent whose project the caller cannot reach (security review, build-library-console).</summary>
+    /// <param name="agent">The agent summary.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>The summary unchanged when the caller may reach its project (or it has none); otherwise with ProjectName null.</returns>
+    /// <remarks>Agents are tenant-scoped until build-agent-sharing, so the row and its project id stay visible as before; only the
+    /// name, which the projects list itself never shows to a non-member, is withheld.</remarks>
+    private async Task<AgentSummary> MaskProjectNameAsync(AgentSummary agent, CancellationToken cancellationToken) =>
+        agent.ProjectName is null || await _projectAccess.CanAccessAsync(agent.ProjectId, cancellationToken).ConfigureAwait(false)
+            ? agent
+            : agent with { ProjectName = null };
 
     /// <summary>Lists the workflow versions that pin any version of the agent ("where used"). Read-only.</summary>
     /// <param name="agentId">The agent id.</param>
@@ -111,9 +130,10 @@ public sealed class AgentsController : CatalogControllerBase
     /// <remarks>
     /// Steps:
     /// 1. Read the agent in the caller's tenant (missing or foreign is the same 404); collect all its version ids.
-    /// 2. Ask the usage reader for the tenant's workflow versions whose agent.invoke nodes pin one of them.
-    /// 3. Drop every workflow in a project the caller cannot reach (member or tenant Admin only): omitted, never a different status, no count.
-    /// 4. Map to the response, adding each pinned agent version's number.
+    /// 2. Ask the usage reader for the tenant's workflow versions whose agent.invoke nodes pin one of them, restricted in the query to
+    ///    the projects the caller may reach (member or tenant Admin; no-project workflows always), so the reader's cap counts only visible rows.
+    /// 3. Check each row again (defence in depth): a workflow in a project the caller cannot reach is omitted, never a different status, no count.
+    /// 4. Map to the response, adding each pinned agent version's number and the reader's Truncated flag.
     /// </remarks>
     [HttpGet("{agentId:guid}/usage")]
     [Authorize(Policy = AuthorizationPolicyNames.CanViewAgent)]
@@ -126,9 +146,10 @@ public sealed class AgentsController : CatalogControllerBase
         }
 
         var numbers = detail.Versions.ToDictionary(v => v.AgentVersionId, v => v.VersionNumber);
-        var rows = await _usage.FindWorkflowVersionsPinningAsync(_tenant.Current.Value, numbers.Keys.ToArray(), cancellationToken).ConfigureAwait(false);
+        var filter = await _projectAccess.GetListFilterAsync(cancellationToken).ConfigureAwait(false);
+        var found = await _usage.FindWorkflowVersionsPinningAsync(_tenant.Current.Value, numbers.Keys.ToArray(), filter, cancellationToken).ConfigureAwait(false);
         var visible = new List<AgentWorkflowUsageHttpDto>();
-        foreach (var row in rows)
+        foreach (var row in found.Workflows)
         {
             if (!await _projectAccess.CanAccessAsync(row.ProjectId, cancellationToken).ConfigureAwait(false))
             {
@@ -140,7 +161,7 @@ public sealed class AgentsController : CatalogControllerBase
                 row.WorkflowVersionStatus, row.AgentVersionId, numbers[row.AgentVersionId]));
         }
 
-        return Ok(new AgentUsageHttpResponse(agentId, visible));
+        return Ok(new AgentUsageHttpResponse(agentId, visible, found.Truncated));
     });
 
     /// <summary>Gets one agent version (any status; a caller that runs it must require Published).</summary>

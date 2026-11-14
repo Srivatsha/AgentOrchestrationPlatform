@@ -10,6 +10,9 @@
 //     graph that merely mentions the id (not an agent.invoke pin) is not a hit, another tenant's agent is the same 404;
 //   * GET /api/v1/tools/{id}/usage: the agent versions that pin the tool, another tenant's tool is the same 404;
 //   * the agent version DTO carries the version's caps, and GET /api/v1/agents/settings stays administrator-only.
+// Security review additions (2026-11-14): the Project Owner persona's current tenant-wide archive reach (documented, escalated);
+// includeArchived malformed = 400 and without tools.archive = 403; where-used omits soft-deleted workflows, finds non-canonical
+// pins, applies its cap after project filtering and reports truncation; agent and tool reads withhold unreachable project names.
 // The persona matrix for the routes is in AgentCatalogRoutePermissionTests.
 
 using System.Net;
@@ -324,18 +327,183 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     }
 
     /// <summary>Inserts a workflow with one Draft version whose graph pins the agent version in an agent.invoke node (or, for a decoy, only names it in a description).</summary>
-    private static async Task<Guid> NewPinningWorkflowAsync(PersonaTenant tenant, Guid? projectId, Guid agentId, Guid agentVersionId, bool decoy = false)
+    /// <param name="tenant">The tenant.</param>
+    /// <param name="projectId">The workflow's project, or null.</param>
+    /// <param name="agentId">The agent id written into the node.</param>
+    /// <param name="agentVersionId">The pinned agent version.</param>
+    /// <param name="decoy">True to only mention the id outside an agent.invoke pin.</param>
+    /// <param name="pinText">The exact AgentVersionId text to store (default the lowercase hyphenated form); the registry stores what the client sent.</param>
+    /// <param name="deleted">True to insert the workflow already soft-deleted (DeletedAt set).</param>
+    private static async Task<Guid> NewPinningWorkflowAsync(
+        PersonaTenant tenant, Guid? projectId, Guid agentId, Guid agentVersionId, bool decoy = false, string? pinText = null, bool deleted = false)
     {
         var workflowId = Guid.NewGuid();
+        var pin = pinText ?? agentVersionId.ToString();
         var graph = decoy
             ? $"{{\"StartNodeId\":\"n1\",\"Nodes\":[{{\"NodeId\":\"n1\",\"NodeType\":\"notification.webhook\",\"DisplayName\":\"{agentVersionId}\",\"Properties\":{{\"Note\":\"{agentVersionId}\"}}}}],\"Edges\":[]}}"
-            : $"{{\"StartNodeId\":\"n1\",\"Nodes\":[{{\"NodeId\":\"n1\",\"NodeType\":\"agent.invoke\",\"DisplayName\":\"Ask\",\"Properties\":{{\"AgentId\":\"{agentId}\",\"AgentVersionId\":\"{agentVersionId}\"}}}}],\"Edges\":[]}}";
+            : $"{{\"StartNodeId\":\"n1\",\"Nodes\":[{{\"NodeId\":\"n1\",\"NodeType\":\"agent.invoke\",\"DisplayName\":\"Ask\",\"Properties\":{{\"AgentId\":\"{agentId}\",\"AgentVersionId\":\"{pin}\"}}}}],\"Edges\":[]}}";
         await ExecAsync(
-            @"INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, Description, CreatedBy, CreatedAt, ProjectId)
-              VALUES (@W, @T, @N, 'hub usage test', @U, SYSUTCDATETIME(), @P);
+            @"INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, Description, CreatedBy, CreatedAt, ProjectId, DeletedAt)
+              VALUES (@W, @T, @N, 'hub usage test', @U, SYSUTCDATETIME(), @P, CASE WHEN @D = 1 THEN SYSUTCDATETIME() ELSE NULL END);
               INSERT INTO registry.WorkflowVersions (WorkflowVersionId, WorkflowId, VersionNumber, GraphDocument, ContentHash, Status, AuthorId, CreatedAt)
               VALUES (NEWID(), @W, 1, @G, HASHBYTES('SHA2_256', @G), 'Draft', @U, SYSUTCDATETIME());",
-            ("@W", workflowId), ("@T", tenant.TenantId), ("@N", $"hub-{workflowId:N}"), ("@U", tenant.Users["Admin"]), ("@P", projectId), ("@G", graph));
+            ("@W", workflowId), ("@T", tenant.TenantId), ("@N", $"hub-{workflowId:N}"), ("@U", tenant.Users["Admin"]), ("@P", projectId), ("@G", graph), ("@D", deleted ? 1 : 0));
         return workflowId;
+    }
+
+    // ------------------------------------------------------------------ security review additions (2026-11-14)
+
+    /// <summary>
+    /// CURRENT BEHAVIOUR, documented on purpose (escalated to the owner, not changed): tools.archive is a persona-wide permission, so a
+    /// Project Owner who is a member of NO project archives and unarchives both a tenant-wide tool (ProjectId null) and a tool that belongs
+    /// to a project they are not in, exactly like a tenant Admin. The owner decision names "Admin and Project Owner" without saying whether
+    /// a Project Owner's reach is limited to their own projects; if the owner narrows it, this test must change with the rule.
+    /// </summary>
+    [Fact]
+    public async Task CurrentBehaviour_ProjectOwnerPersona_ArchivesTenantWideAndOtherProjectTools_LikeAdmin()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+        using var owner = await tenant.ClientAsync(_factory, "Project Owner");
+        var otherProject = await NewProjectAsync(tenant);
+        var tenantWideTool = await CreateToolAsync(admin);
+        var created = await admin.PostAsJsonAsync("/api/v1/tools", new { name = UniqueName(), description = "d", projectId = otherProject });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var otherProjectTool = (await JsonAsync(created)).GetProperty("toolId").GetGuid();
+        Assert.Equal(0, await PersonaTenant.ScalarAsync(
+            "SELECT COUNT(*) FROM projects.ProjectMembers WHERE ProjectId = @P AND UserId = @U", ("@P", otherProject), ("@U", tenant.Users["Project Owner"])));
+
+        foreach (var (client, toolId) in new[] { (owner, tenantWideTool), (owner, otherProjectTool), (admin, tenantWideTool), (admin, otherProjectTool) })
+        {
+            Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"/api/v1/tools/{toolId}/archive", null)).StatusCode);
+            Assert.Equal(1, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE ToolId = @T AND ArchivedAt IS NOT NULL", ("@T", toolId)));
+            Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"/api/v1/tools/{toolId}/unarchive", null)).StatusCode);
+            Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE ToolId = @T AND ArchivedAt IS NOT NULL", ("@T", toolId)));
+        }
+    }
+
+    /// <summary>includeArchived: a malformed boolean is 400 for everyone (model binding), and a caller without tools.archive asking for true is 403, never 404 or 500.</summary>
+    [Fact]
+    public async Task IncludeArchived_MalformedBooleanIs400_AndWithoutToolsArchiveIs403()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+        using var viewer = await tenant.ClientAsync(_factory, "Viewer");
+        using var author = await tenant.ClientAsync(_factory, "Author");
+
+        foreach (var client in new[] { admin, viewer })
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/v1/tools?includeArchived=maybe")).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/v1/tools?includeArchived=2")).StatusCode);
+        }
+
+        foreach (var client in new[] { viewer, author })
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/v1/tools?includeArchived=true")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/v1/tools?includeArchived=TRUE")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/tools?includeArchived=false")).StatusCode);
+        }
+    }
+
+    /// <summary>
+    /// Agent where-used: a soft-deleted workflow pinning the agent is omitted; a pin stored in a non-canonical GUID form (upper case,
+    /// braces, the 32-digit N form), which promotion and the Runner both accept, is still found; truncated is false for a small result.
+    /// </summary>
+    [Fact]
+    public async Task AgentUsage_OmitsSoftDeletedWorkflows_AndFindsNonCanonicalPins()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+        var (agentId, agentVersionId) = await AgentWithDraftAsync(admin);
+        var live = await NewPinningWorkflowAsync(tenant, null, agentId, agentVersionId);
+        var deleted = await NewPinningWorkflowAsync(tenant, null, agentId, agentVersionId, deleted: true);
+        var upper = await NewPinningWorkflowAsync(tenant, null, agentId, agentVersionId, pinText: agentVersionId.ToString("D").ToUpperInvariant());
+        var braces = await NewPinningWorkflowAsync(tenant, null, agentId, agentVersionId, pinText: agentVersionId.ToString("B"));
+        var nForm = await NewPinningWorkflowAsync(tenant, null, agentId, agentVersionId, pinText: agentVersionId.ToString("N"));
+
+        var usage = await JsonAsync(await admin.GetAsync($"/api/v1/agents/{agentId}/usage"));
+        var workflows = usage.GetProperty("workflows");
+
+        Assert.DoesNotContain(workflows.EnumerateArray(), w => w.GetProperty("workflowId").GetGuid() == deleted);
+        Assert.True(new[] { live, upper, braces, nForm }.All(w => HasId(workflows, "workflowId", w)));
+        Assert.Equal(4, workflows.GetArrayLength());
+        Assert.False(usage.GetProperty("truncated").GetBoolean());
+    }
+
+    /// <summary>
+    /// The usage cap counts only rows the caller may see: 600 pinning workflows in a project the Author is not in (named to sort FIRST)
+    /// cannot crowd out the one visible no-project workflow, so the Author sees it and truncated is false; the Admin, who sees all 601,
+    /// gets the 500-row cap and truncated true, so a capped list is never presented as complete.
+    /// </summary>
+    [Fact]
+    public async Task AgentUsage_CapAppliesAfterProjectFiltering_AndTruncationIsVisible()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+        using var author = await tenant.ClientAsync(_factory, "Author");
+        var (agentId, agentVersionId) = await AgentWithDraftAsync(admin);
+        var hiddenProject = await NewProjectAsync(tenant);
+        var graph = $"{{\"StartNodeId\":\"n1\",\"Nodes\":[{{\"NodeId\":\"n1\",\"NodeType\":\"agent.invoke\",\"DisplayName\":\"Ask\",\"Properties\":{{\"AgentId\":\"{agentId}\",\"AgentVersionId\":\"{agentVersionId}\"}}}}],\"Edges\":[]}}";
+        await ExecAsync(
+            @"DECLARE @Ids TABLE (WorkflowId UNIQUEIDENTIFIER, N INT);
+              INSERT INTO @Ids (WorkflowId, N)
+              SELECT TOP (600) NEWID(), ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) FROM sys.all_objects a CROSS JOIN sys.all_objects b;
+              INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, Description, CreatedBy, CreatedAt, ProjectId)
+              SELECT WorkflowId, @T, CONCAT('a-hidden-', FORMAT(N, '0000'), '-', CONVERT(NVARCHAR(36), WorkflowId)), 'hub cap test', @U, SYSUTCDATETIME(), @P FROM @Ids;
+              INSERT INTO registry.WorkflowVersions (WorkflowVersionId, WorkflowId, VersionNumber, GraphDocument, ContentHash, Status, AuthorId, CreatedAt)
+              SELECT NEWID(), WorkflowId, 1, @G, HASHBYTES('SHA2_256', @G), 'Draft', @U, SYSUTCDATETIME() FROM @Ids;",
+            ("@T", tenant.TenantId), ("@U", tenant.Users["Admin"]), ("@P", hiddenProject), ("@G", graph));
+        var visible = await NewPinningWorkflowAsync(tenant, null, agentId, agentVersionId);
+
+        var forAuthor = await JsonAsync(await author.GetAsync($"/api/v1/agents/{agentId}/usage"));
+        var forAdmin = await JsonAsync(await admin.GetAsync($"/api/v1/agents/{agentId}/usage"));
+
+        Assert.Equal(new[] { visible }, forAuthor.GetProperty("workflows").EnumerateArray().Select(w => w.GetProperty("workflowId").GetGuid()));
+        Assert.False(forAuthor.GetProperty("truncated").GetBoolean());
+        Assert.Equal(500, forAdmin.GetProperty("workflows").GetArrayLength());
+        Assert.True(forAdmin.GetProperty("truncated").GetBoolean());
+    }
+
+    /// <summary>
+    /// Agent and tool reads withhold the NAME of a project the caller cannot reach (the projects list never shows it to a non-member):
+    /// an Author who is not a member sees the project id but a null project name; a member and the Admin see the name.
+    /// </summary>
+    [Fact]
+    public async Task AgentAndToolReads_WithholdTheProjectName_FromNonMembers()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+        using var author = await tenant.ClientAsync(_factory, "Author");
+        using var approver = await tenant.ClientAsync(_factory, "Approver");
+        var projectId = await NewProjectAsync(tenant);
+        await ExecAsync(
+            "INSERT INTO projects.ProjectMembers (ProjectId, UserId, RoleId, AddedAt, TenantId) SELECT @P, @U, RoleId, SYSUTCDATETIME(), @T FROM tenancy.Roles WHERE Name = 'Approver';",
+            ("@P", projectId), ("@U", tenant.Users["Approver"]), ("@T", tenant.TenantId));
+        var agent = await admin.PostAsJsonAsync("/api/v1/agents", new { name = "agent " + UniqueName(), projectId });
+        var agentId = (await JsonAsync(agent)).GetProperty("agentId").GetGuid();
+        var tool = await admin.PostAsJsonAsync("/api/v1/tools", new { name = UniqueName(), description = "d", projectId });
+        var toolId = (await JsonAsync(tool)).GetProperty("toolId").GetGuid();
+
+        async Task<(JsonElement AgentRow, JsonElement AgentRead, JsonElement ToolRow, JsonElement ToolRead)> ReadAllAsync(HttpClient client) => (
+            (await JsonAsync(await client.GetAsync("/api/v1/agents"))).EnumerateArray().Single(a => a.GetProperty("agentId").GetGuid() == agentId),
+            (await JsonAsync(await client.GetAsync($"/api/v1/agents/{agentId}"))).GetProperty("agent"),
+            (await JsonAsync(await client.GetAsync("/api/v1/tools"))).EnumerateArray().Single(t => t.GetProperty("toolId").GetGuid() == toolId),
+            (await JsonAsync(await client.GetAsync($"/api/v1/tools/{toolId}"))).GetProperty("tool"));
+
+        var hidden = await ReadAllAsync(author);
+        foreach (var row in new[] { hidden.AgentRow, hidden.AgentRead, hidden.ToolRow, hidden.ToolRead })
+        {
+            Assert.Equal(projectId, row.GetProperty("projectId").GetGuid());
+            Assert.Equal(JsonValueKind.Null, row.GetProperty("projectName").ValueKind);
+        }
+
+        foreach (var client in new[] { approver, admin })
+        {
+            var seen = await ReadAllAsync(client);
+            foreach (var row in new[] { seen.AgentRow, seen.AgentRead, seen.ToolRow, seen.ToolRead })
+            {
+                Assert.Equal($"hubproj-{projectId:N}", row.GetProperty("projectName").GetString());
+            }
+        }
     }
 }

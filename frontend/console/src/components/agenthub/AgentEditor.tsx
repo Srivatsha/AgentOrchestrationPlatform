@@ -301,7 +301,7 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
             <div className="flex gap-1">
               <dt className="text-ink-soft">Project</dt>
               <dd>
-                <ProjectCell name={agent.projectName} />
+                <ProjectCell name={agent.projectName} projectId={agent.projectId} />
               </dd>
             </div>
             <div className="flex gap-1">

@@ -92,9 +92,14 @@ public interface IAgentUsageReader
     /// <summary>Workflow versions of the tenant whose agent.invoke nodes pin any of the given agent versions.</summary>
     /// <param name="tenantId">The caller's tenant (from the validated token).</param>
     /// <param name="agentVersionIds">The agent versions to look for.</param>
+    /// <param name="visibleProjectIds">The projects the caller may reach, or null for unrestricted (a tenant Admin). Workflows with no
+    /// project are always included. Applied in the query so the result cap counts only rows the caller may see; the caller should
+    /// still check each row (defence in depth).</param>
     /// <param name="cancellationToken">Cancels the read.</param>
-    /// <returns>One row per (workflow version, pinned agent version). NOT filtered by project access: the caller filters.</returns>
-    Task<IReadOnlyList<WorkflowPinUsage>> FindWorkflowVersionsPinningAsync(Guid tenantId, IReadOnlyCollection<Guid> agentVersionIds, CancellationToken cancellationToken);
+    /// <returns>One row per (workflow version, pinned agent version), capped AFTER the pin is confirmed and the project filter applied,
+    /// with Truncated set when more may exist.</returns>
+    Task<WorkflowPinUsageResult> FindWorkflowVersionsPinningAsync(
+        Guid tenantId, IReadOnlyCollection<Guid> agentVersionIds, IReadOnlyCollection<Guid>? visibleProjectIds, CancellationToken cancellationToken);
 }
 
 /// <summary>Write side of the tool catalog. Create and save draft require tools.manage; publish requires tools.publish.</summary>

@@ -79,9 +79,11 @@ export function HubLoadNotice({ loading, error, noun, onRetry }: { loading: bool
 
 /**
  * The owning-project cell.
- * @param props The project's name, or null/empty for a tenant-wide item.
- * @returns The name, or a muted "Tenant-wide".
+ * @param props The project's name and id. The server withholds the name of a project the caller cannot reach, so a project id
+ *   with no name is "A project you are not in", and no project id at all is tenant-wide.
+ * @returns The name, a muted "A project you are not in", or a muted "Tenant-wide".
  */
-export function ProjectCell({ name }: { name: string | null }) {
-  return name ? <span>{name}</span> : <span className="text-ink-muted">Tenant-wide</span>;
+export function ProjectCell({ name, projectId }: { name: string | null; projectId?: string | null }) {
+  if (name) return <span>{name}</span>;
+  return <span className="text-ink-muted">{projectId ? 'A project you are not in' : 'Tenant-wide'}</span>;
 }

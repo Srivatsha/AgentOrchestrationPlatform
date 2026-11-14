@@ -77,7 +77,7 @@ export function AgentsTab({ projectId, onOpen }: { projectId: string | null; onO
                     {a.description && <div className="max-w-md truncate text-xs text-ink-muted">{a.description}</div>}
                   </td>
                   <td>
-                    <ProjectCell name={a.projectName} />
+                    <ProjectCell name={a.projectName} projectId={a.projectId} />
                   </td>
                   <td>{a.ownerDisplayName ?? <span className="text-ink-muted">Unknown</span>}</td>
                   <td className="tabular-nums">{latestVersionLabel(a)}</td>

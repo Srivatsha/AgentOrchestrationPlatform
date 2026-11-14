@@ -88,7 +88,7 @@ export function ToolsTab({ projectId, onOpen }: { projectId: string | null; onOp
                     {t.description && <div className="max-w-md truncate text-xs text-ink-muted">{t.description}</div>}
                   </td>
                   <td>
-                    <ProjectCell name={t.projectName} />
+                    <ProjectCell name={t.projectName} projectId={t.projectId} />
                   </td>
                   <td className="tabular-nums">{latestVersionLabel(t)}</td>
                   <td>

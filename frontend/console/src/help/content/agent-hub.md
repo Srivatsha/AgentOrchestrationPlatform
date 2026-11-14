@@ -16,7 +16,7 @@ Use the project selector at the top right to show one project's agents and tools
 
 Each row of the Agents and Tools tables shows:
 - **Name** and, below it, the description. Select the name to open the item.
-- **Project**: the project that owns it, or **Tenant-wide** when it belongs to no project.
+- **Project**: the project that owns it, or **Tenant-wide** when it belongs to no project. If it belongs to a project you are not a member of, the project's name is hidden and the column says **A project you are not in**.
 - **Owner** (agents only): who created the agent. Tools do not record an owner, so that column is not shown for them.
 - **Latest version**: for example `v3`, or `v3 (v4 draft)` when a newer draft is being worked on, or `Draft v1` when nothing is published yet.
 - **Status**: **Draft** (nothing published yet), **Published**, or **Archived**.

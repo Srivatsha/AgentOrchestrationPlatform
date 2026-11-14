@@ -60,7 +60,8 @@ public sealed record SaveToolDraftHttpRequest(
 /// <summary>Response of GET /api/v1/agents/{agentId}/usage: the workflow versions that pin any version of the agent.</summary>
 /// <param name="AgentId">The agent.</param>
 /// <param name="Workflows">One entry per (workflow version, pinned agent version) the caller may see; workflows in projects the caller cannot reach are omitted, not flagged.</param>
-public sealed record AgentUsageHttpResponse(Guid AgentId, IReadOnlyList<AgentWorkflowUsageHttpDto> Workflows);
+/// <param name="Truncated">True when the server stopped at its result cap or scan bound, so more pins may exist: a short or empty list must not be read as "unused".</param>
+public sealed record AgentUsageHttpResponse(Guid AgentId, IReadOnlyList<AgentWorkflowUsageHttpDto> Workflows, bool Truncated = false);
 
 /// <summary>One workflow version that pins an agent version.</summary>
 /// <param name="WorkflowId">The workflow.</param>

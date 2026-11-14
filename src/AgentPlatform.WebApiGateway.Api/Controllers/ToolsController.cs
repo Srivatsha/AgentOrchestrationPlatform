@@ -5,6 +5,7 @@
 // and an If-Match header with the version's ETag; archive and unarchive need tools.archive (Admin and Project Owner only, migration 0042);
 // GET ?includeArchived=true needs tools.archive too (403 otherwise); GET {toolId}/usage needs agents.view; each is re-checked by the writer or guard. A tool version in a response holds a credential target type and scope NAME only: no secret
 // is ever stored, so none can be returned. A missing tool and another tenant's tool return the same 404.
+// List and read withhold the project NAME of a tool whose project the caller cannot reach (security review, build-library-console).
 
 using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.AgentCatalog.Application.Models;
@@ -32,6 +33,7 @@ public sealed class ToolsController : CatalogControllerBase
     private readonly IProjectValidator _projects;
     private readonly ITenantContextAccessor _tenant;
     private readonly AgentPlatform.AgentCatalog.Application.Services.CatalogCallerGuard _guard;
+    private readonly CallerProjectAccess _projectAccess;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="reader">Catalog reads.</param>
@@ -39,11 +41,13 @@ public sealed class ToolsController : CatalogControllerBase
     /// <param name="projects">Tenant-scoped project existence, for the list filter.</param>
     /// <param name="tenant">The ambient tenant, populated from validated claims.</param>
     /// <param name="guard">The catalog's permission guard, used to require tools.archive before archived tools are listed.</param>
+    /// <param name="projectAccess">The caller's project access, used to withhold the names of projects the caller cannot reach.</param>
     public ToolsController(
         IToolCatalogReader reader, IToolCatalogWriter writer, IProjectValidator projects, ITenantContextAccessor tenant,
-        AgentPlatform.AgentCatalog.Application.Services.CatalogCallerGuard guard)
+        AgentPlatform.AgentCatalog.Application.Services.CatalogCallerGuard guard, CallerProjectAccess projectAccess)
     {
         _guard = guard;
+        _projectAccess = projectAccess;
         _reader = reader;
         _writer = writer;
         _projects = projects;
@@ -75,8 +79,26 @@ public sealed class ToolsController : CatalogControllerBase
             return NotFoundProblem();
         }
 
-        return Ok(await _reader.ListAsync(_tenant.Current.Value, projectId, includeArchived, cancellationToken).ConfigureAwait(false));
+        var list = await _reader.ListAsync(_tenant.Current.Value, projectId, includeArchived, cancellationToken).ConfigureAwait(false);
+        var shown = new List<ToolSummary>(list.Count);
+        foreach (var tool in list)
+        {
+            shown.Add(await MaskProjectNameAsync(tool, cancellationToken).ConfigureAwait(false));
+        }
+
+        return Ok(shown);
     });
+
+    /// <summary>Hides the project NAME of a tool whose project the caller cannot reach (security review, build-library-console).</summary>
+    /// <param name="tool">The tool summary.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>The summary unchanged when the caller may reach its project (or it has none); otherwise with ProjectName null.</returns>
+    /// <remarks>Tools are tenant-scoped reads, so the row and its project id stay visible as before; only the name, which the
+    /// projects list itself never shows to a non-member, is withheld.</remarks>
+    private async Task<ToolSummary> MaskProjectNameAsync(ToolSummary tool, CancellationToken cancellationToken) =>
+        tool.ProjectName is null || await _projectAccess.CanAccessAsync(tool.ProjectId, cancellationToken).ConfigureAwait(false)
+            ? tool
+            : tool with { ProjectName = null };
 
     /// <summary>Lists the agent versions that pin any version of the tool ("where used"). Read-only.</summary>
     /// <param name="toolId">The tool id.</param>
@@ -110,7 +132,7 @@ public sealed class ToolsController : CatalogControllerBase
     public Task<IActionResult> Get(Guid toolId, CancellationToken cancellationToken) => RunAsync(async () =>
     {
         var detail = await _reader.GetToolAsync(_tenant.Current.Value, toolId, cancellationToken).ConfigureAwait(false);
-        return detail is null ? NotFoundProblem() : Ok(detail);
+        return detail is null ? NotFoundProblem() : Ok(detail with { Tool = await MaskProjectNameAsync(detail.Tool, cancellationToken).ConfigureAwait(false) });
     });
 
     /// <summary>Gets one tool version (any status) with its ETag, the token a publish must send as If-Match.</summary>

@@ -226,6 +226,12 @@ public sealed record WorkflowPinUsage(
     string WorkflowVersionStatus,
     Guid AgentVersionId);
 
+/// <summary>The answer of an agent "where used" read: the confirmed, visible pins and whether the list was cut short.</summary>
+/// <param name="Workflows">The confirmed pins in workflows the caller may see, at most the reader's result cap.</param>
+/// <param name="Truncated">True when more pins may exist than were returned (the result cap or the scan bound was reached), so an
+/// empty or short list must not be read as "unused".</param>
+public sealed record WorkflowPinUsageResult(IReadOnlyList<WorkflowPinUsage> Workflows, bool Truncated);
+
 /// <summary>One agent version that pins a version of a tool (the "where used" answer for a tool).</summary>
 /// <param name="AgentId">The agent.</param>
 /// <param name="AgentName">The agent's name.</param>
