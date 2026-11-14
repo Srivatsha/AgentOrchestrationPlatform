@@ -6,6 +6,7 @@ description: Tier 9 — follow-ups from project membership: a last-owner guard, 
 # Build: Membership Hardening
 
 ## Tier & dependencies
+- Security depth: **threat note** (small authorization fixes).
 - Tier: 9
 - Depends on: `build-admin-users` (merged `55284b5`)
 - Security-relevant: `security-agent` mandatory.

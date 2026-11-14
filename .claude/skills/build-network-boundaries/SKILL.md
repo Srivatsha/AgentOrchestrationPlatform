@@ -6,6 +6,7 @@ description: Tier 10 — egress control and network boundaries for the three tru
 # Build: Network Boundaries and Egress
 
 ## Tier & dependencies
+- Security depth: **full threat model** (network boundaries).
 - Tier: 10
 - **Order (owner, 2026-11-14): run last, after every other queued chunk.**
 - Depends on: `build-platform-api-consolidation` (merged `185f650`: three zones, ingress policies, `/internal/v1`), `build-agent-toolkit` (outbound URL allow-list), `build-devops-infrastructure`
