@@ -4,9 +4,13 @@
 // tenant-wide maximum can only lower them. The tenant maximum is read through the injected
 // IAgentCatalogClient and is for tenant administrators only: any failure (a 403 for everyone else)
 // quietly falls back to a plain sentence, never an error. There are no inputs here by design.
+// Updated 2026-11-13 (build-library-console): the settings route is tenant-administrator only, so the
+// request is made ONLY for a tenant administrator (useAgentHubAccess); everyone else sees the version's own
+// caps and the plain sentence, and no request (so no 403 noise) is sent.
 
 import { useEffect, useState } from 'react';
 import type { AgentCatalogVersion, AgentToolCallSettings, IAgentCatalogClient } from '../../../api/IAgentCatalogClient';
+import { useAgentHubAccess } from '../../../components/agenthub/useAgentHubAccess';
 
 /** Props for the caps display. */
 export interface AgentToolCallCapsProps {
@@ -21,14 +25,19 @@ type TenantMax = { readonly status: 'loading' } | { readonly status: 'known'; re
  * Renders the version's two caps and what the tenant maximum does to them.
  *
  * Steps:
- * 1. Read the tenant maximum once per mount; any rejection (403 for non-admins, or an outage) means "unavailable".
+ * 1. Only for a tenant administrator, read the tenant maximum once per mount; a non-administrator never sends the request, and any rejection (an outage) means "unavailable".
  * 2. If the version has no caps (older data), say so instead of showing blanks.
  * 3. Otherwise list both caps. When the tenant maximum is known and lower, also show the effective value.
  */
 export function AgentToolCallCaps({ version, agentCatalog }: AgentToolCallCapsProps) {
-  const [tenantMax, setTenantMax] = useState<TenantMax>({ status: 'loading' });
+  const { isTenantAdmin } = useAgentHubAccess();
+  const [tenantMax, setTenantMax] = useState<TenantMax>(isTenantAdmin ? { status: 'loading' } : { status: 'unavailable' });
 
   useEffect(() => {
+    if (!isTenantAdmin) {
+      setTenantMax({ status: 'unavailable' });
+      return undefined;
+    }
     let cancelled = false;
     setTenantMax({ status: 'loading' });
     agentCatalog
@@ -42,7 +51,7 @@ export function AgentToolCallCaps({ version, agentCatalog }: AgentToolCallCapsPr
     return () => {
       cancelled = true;
     };
-  }, [agentCatalog]);
+  }, [agentCatalog, isTenantAdmin]);
 
   const perResponse = version.maxToolCallsPerResponse;
   const perNode = version.maxToolCallsPerNode;

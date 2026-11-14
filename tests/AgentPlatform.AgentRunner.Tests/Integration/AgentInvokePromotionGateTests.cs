@@ -79,7 +79,7 @@ public sealed class AgentInvokePromotionGateTests
         var world = await CreateWorldAsync();
         var (toolId, tool) = await CreateToolAsync(world, "retired_tool", Config, EmptySchema, scope: "invoke");
         var (agentId, version) = await CreateAgentAsync(world, "agent", null, 5, 8000, new[] { tool });
-        await world.Author.Tools.ArchiveToolAsync(toolId, default);
+        await ArchiveToolAsync(world, toolId);
         await using var registry = new RegistryPromotionKit(world.TenantId);
         var (workflowId, versionId) = await registry.SaveAgentWorkflowAsync(world.Author.UserId, agentId, version, "task");
 

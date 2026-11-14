@@ -11,7 +11,9 @@
 // the model's tool calls as an assistant message and each tool result as a tool_result block / tool message (never in
 // system, never glued into a user string); the typed tool schema; one usage row per model turn carrying project, user and
 // key reference; an unknown tool name and a malformed tool call refused as recorded outcomes that never reach the connector
-// or session; and the per-response cap refusing the extra calls in one response while every call still gets an answer.
+// or session; and the per-response cap refusing the extra calls in one response while every call still gets an answer;
+// and (security review, build-library-console) a tenant maximum below the version cap applied end to end, with a refused call
+// using up one call of that lowered cap.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -71,7 +73,10 @@ public sealed class AgentToolCallingGoldenPathTests
         DuplicateIdInOneResponse,
 
         /// <summary>Anthropic only: the same tool_use id in turn one and again in turn two, then an answer.</summary>
-        DuplicateIdAcrossTurns
+        DuplicateIdAcrossTurns,
+
+        /// <summary>One response with a call to a tool that is not pinned, then two calls to the pinned tool.</summary>
+        UnknownThenTwoPinnedInOneResponse
     }
 
     /// <summary>Everything one test needs.</summary>
@@ -215,6 +220,11 @@ public sealed class AgentToolCallingGoldenPathTests
              {"type":"tool_use","id":"toolu_dup","name":"lookup_items","input":{"q":"b"}}]
             """,
         Scenario.DuplicateIdAcrossTurns => """[{"type":"tool_use","id":"toolu_same","name":"lookup_items","input":{"q":"a"}}]""",
+        Scenario.UnknownThenTwoPinnedInOneResponse => """
+            [{"type":"tool_use","id":"toolu_u1","name":"delete_everything","input":{}},
+             {"type":"tool_use","id":"toolu_u2","name":"lookup_items","input":{"q":"a"}},
+             {"type":"tool_use","id":"toolu_u3","name":"lookup_items","input":{"q":"b"}}]
+            """,
         _ => """[{"type":"tool_use","id":"toolu_g1","name":"lookup_items","input":{"q":"invoice 7"}}]"""
     };
 
@@ -245,6 +255,11 @@ public sealed class AgentToolCallingGoldenPathTests
         Scenario.DuplicateIdInOneResponse => """
             [{"id":"call_dup","type":"function","function":{"name":"lookup_items","arguments":"{\"q\":\"a\"}"}},
              {"id":"call_dup","type":"function","function":{"name":"lookup_items","arguments":"{\"q\":\"b\"}"}}]
+            """,
+        Scenario.UnknownThenTwoPinnedInOneResponse => """
+            [{"id":"call_u1","type":"function","function":{"name":"delete_everything","arguments":"{}"}},
+             {"id":"call_u2","type":"function","function":{"name":"lookup_items","arguments":"{\"q\":\"a\"}"}},
+             {"id":"call_u3","type":"function","function":{"name":"lookup_items","arguments":"{\"q\":\"b\"}"}}]
             """,
         _ => """[{"id":"call_g1","type":"function","function":{"name":"lookup_items","arguments":"{\"q\":\"invoice 7\"}"}}]"""
     };
@@ -490,6 +505,32 @@ public sealed class AgentToolCallingGoldenPathTests
         Assert.Equal(1, output.GetProperty("refusedToolCalls").GetInt32());
         Assert.Contains("tool_limit_exceeded", output.GetProperty("toolCalls")[2].GetProperty("result").GetString());
         Assert.Equal(2, rig.Registry.Connector.Invocations.Count);
+    }
+
+    /// <summary>
+    /// End to end through AgentInvokeNodeExecutor (security review, build-library-console): the tenant per-response maximum (2) is BELOW
+    /// the version's cap (4), and the over-cap response starts with a refused call (a tool that is not pinned). min(4, 2) = 2 and every
+    /// call counts, so the refused call uses one of the two: exactly ONE call is dispatched and the third is refused as tool_limit_exceeded.
+    /// Fails if the executor ignored the tenant maximum (two would be dispatched) or if refused calls did not count (two would be dispatched).
+    /// </summary>
+    [Theory]
+    [InlineData(Wire.Anthropic)]
+    [InlineData(Wire.OpenAi)]
+    public async Task TenantMaximumBelowVersionCap_AppliesEndToEnd_AndARefusedCallUsesTheCap(Wire wire)
+    {
+        await using var rig = await BuildAsync(wire, Scenario.UnknownThenTwoPinnedInOneResponse);
+
+        var result = await RunAsync(rig, new AgentToolCallLimits(4, 10), tenantMaximum: (2, 10));
+
+        Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
+        var calls = OutputOf(result).GetProperty("toolCalls");
+        Assert.Equal(3, calls.GetArrayLength());
+        Assert.Equal("refused", calls[0].GetProperty("outcome").GetString());
+        Assert.Contains("tool_not_allowed", calls[0].GetProperty("result").GetString());
+        Assert.Equal("succeeded", calls[1].GetProperty("outcome").GetString());
+        Assert.Equal("refused", calls[2].GetProperty("outcome").GetString());
+        Assert.Contains("tool_limit_exceeded", calls[2].GetProperty("result").GetString());
+        Assert.Single(rig.Registry.Connector.Invocations);
     }
 
     /// <summary>

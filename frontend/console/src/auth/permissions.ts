@@ -26,6 +26,11 @@ export const PERMISSIONS = {
   llmSettingsManage: 'llm.settings.manage',
   usageView: 'usage.view',
   agentsView: 'agents.view',
+  agentsManage: 'agents.manage',
+  agentsPublish: 'agents.publish',
+  toolsManage: 'tools.manage',
+  toolsPublish: 'tools.publish',
+  toolsArchive: 'tools.archive',
 } as const;
 
 /** The outcome of asking "does the user hold this code": still loading, yes, no, or the lookup failed. */

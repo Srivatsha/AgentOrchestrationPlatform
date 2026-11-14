@@ -87,6 +87,7 @@ public static class WorkflowRegistryServiceCollectionExtensions
         services.TryAddScoped<IAgentCatalogReader, AgentCatalogReader>();
         services.TryAddScoped<IToolCatalogReader, ToolCatalogReader>();
         services.AddScoped<IAgentPinResolver, AgentPinResolver>();
+        services.AddScoped<IAgentUsageReader, EfAgentUsageReader>();
 
         services.AddScoped<ITriggerDefinitionRepository, EfTriggerDefinitionRepository>();
         services.AddScoped<ITriggerFireLedger, IdempotentTriggerFireLedger>();

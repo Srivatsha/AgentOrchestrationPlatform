@@ -55,8 +55,14 @@ public interface IToolCatalogStore
     /// <summary>Returns the requested tool versions that exist in the tenant.</summary>
     Task<IReadOnlyList<ToolVersionDefinition>> GetVersionsAsync(Guid tenantId, IReadOnlyCollection<Guid> toolVersionIds, CancellationToken cancellationToken);
 
-    /// <summary>Lists non-archived tools.</summary>
-    Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken cancellationToken);
+    /// <summary>Lists non-archived tools, or every tool including archived ones when <paramref name="includeArchived"/> is true.</summary>
+    Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, bool includeArchived, CancellationToken cancellationToken);
+
+    /// <summary>Agent versions of the tenant that pin any version of the tool.</summary>
+    Task<IReadOnlyList<AgentToolPinUsage>> FindAgentVersionsPinningToolAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken);
+
+    /// <summary>Clears the tool's ArchivedAt (idempotent). Throws not-found for a missing or other-tenant tool.</summary>
+    Task UnarchiveAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken);
 
     /// <summary>Finds one tool with its versions, or null.</summary>
     Task<ToolDetail?> FindToolAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken);

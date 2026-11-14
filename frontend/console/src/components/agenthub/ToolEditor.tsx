@@ -1,0 +1,440 @@
+/**
+ * File: ToolEditor.tsx
+ * Added 2026-11-13 (build-library-console). The Agent Hub's tool detail and editor: the connector (chosen from the
+ * connector catalog), the operation settings and the input schema (both JSON, checked in the browser first), the
+ * side effect, and the credential POINTER (a target type and a scope NAME, never a value: this screen has no field
+ * that could hold a secret and shows none). It also lists the version history, compares two versions, saves a draft,
+ * publishes it (with the row-version `If-Match` flow and the maker-checker message) and offers Archive and
+ * Unarchive to holders of `tools.archive` only. Tools have no owner on the server, so none is shown here.
+ */
+import { useMemo, useState } from 'react';
+import { useClients } from '../../clients/ClientProvider';
+import type { ToolDetail, ToolDraftInput, ToolSideEffect, ToolVersionDefinition } from '../../api/IToolCatalogClient';
+import { Alert, Button, ReadOnlyNote } from '../ui';
+import { ConfirmDialog } from '../ConfirmDialog';
+import { HubLoadNotice, ProjectCell, StatusPill, hubStatusOf } from './HubParts';
+import { ToolArchiveControls } from './ToolArchiveControls';
+import { ToolUsagePanel } from './UsagePanels';
+import { DiffText, FieldChangeList, VersionCompare } from './VersionCompare';
+import { diffLines, toolFieldChanges } from './versionDiff';
+import { describeCatalogFailure, type CatalogFailure } from './publishErrors';
+import { useAgentHubAccess } from './useAgentHubAccess';
+import { useHubLoad } from './useHubLoad';
+
+/** The editable form of a tool's working copy. */
+interface ToolForm {
+  connectorType: string;
+  operationConfigJson: string;
+  inputSchemaJson: string;
+  sideEffect: ToolSideEffect;
+  credentialTargetType: string;
+  credentialScopeName: string;
+}
+
+/** Starting values for a tool with no version yet. */
+const DEFAULT_FORM: ToolForm = {
+  connectorType: '',
+  operationConfigJson: '{}',
+  inputSchemaJson: '{\n  "type": "object",\n  "properties": {}\n}',
+  sideEffect: 'ReadOnly',
+  credentialTargetType: '',
+  credentialScopeName: '',
+};
+
+/** Letters, digits and . _ : / - : the server's pointer shape for a target type and a scope name. */
+const POINTER = /^[A-Za-z0-9._:/-]+$/;
+
+/**
+ * Builds the form from a version.
+ * @param v The version to copy, or undefined for a brand-new tool.
+ * @returns The form values.
+ */
+function formFrom(v: ToolVersionDefinition | undefined): ToolForm {
+  if (!v) return DEFAULT_FORM;
+  return {
+    connectorType: v.connectorType,
+    operationConfigJson: v.operationConfigJson,
+    inputSchemaJson: v.inputSchemaJson,
+    sideEffect: v.sideEffect,
+    credentialTargetType: v.credentialTargetType ?? '',
+    credentialScopeName: v.credentialScopeName ?? '',
+  };
+}
+
+/**
+ * Checks that a text is a JSON object.
+ * @param text The text typed by the user.
+ * @returns True when it parses to a non-null, non-array object.
+ */
+export function isJsonObject(text: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Checks the form so the user hears about a problem before a round trip (the server re-checks everything).
+ * @param f The form.
+ * @returns Problems; empty when the form can be saved.
+ */
+function validateForm(f: ToolForm): string[] {
+  const problems: string[] = [];
+  if (f.connectorType.trim() === '') problems.push('Choose a connector.');
+  if (!isJsonObject(f.operationConfigJson)) problems.push('Operation settings must be valid JSON describing an object, for example {}.');
+  if (!isJsonObject(f.inputSchemaJson)) problems.push('Input schema must be valid JSON describing an object.');
+  const hasTarget = f.credentialTargetType.trim() !== '';
+  const hasScope = f.credentialScopeName.trim() !== '';
+  if (hasTarget !== hasScope) problems.push('Credential target type and credential scope name must both be filled in, or both left empty.');
+  if (hasTarget && hasScope && (!POINTER.test(f.credentialTargetType.trim()) || !POINTER.test(f.credentialScopeName.trim()))) {
+    problems.push('Credential names may use letters, digits and . _ : / - only.');
+  }
+  return problems;
+}
+
+/**
+ * Converts the form to the save-draft payload: names only, never a credential value.
+ * @param f A form that passed `validateForm`.
+ * @returns The draft input; empty credential names become null.
+ */
+function toDraft(f: ToolForm): ToolDraftInput {
+  return {
+    connectorType: f.connectorType.trim(),
+    operationConfigJson: f.operationConfigJson,
+    inputSchemaJson: f.inputSchemaJson,
+    sideEffect: f.sideEffect,
+    credentialTargetType: f.credentialTargetType.trim() === '' ? null : f.credentialTargetType.trim(),
+    credentialScopeName: f.credentialScopeName.trim() === '' ? null : f.credentialScopeName.trim(),
+  };
+}
+
+/**
+ * The tool editor page body.
+ * @param props The tool to edit and the back callback.
+ * @returns Loading, error or forbidden notices, or the editor.
+ * @remarks
+ * Steps:
+ * 1. Load the tool with every version (works for an archived tool).
+ * 2. Hold the success notice and the last failure here so they survive the reload that follows a save, publish or 409.
+ * 3. Render the form keyed by what the server holds, so a reload resets it to the truth.
+ */
+export function ToolEditor({ toolId, onBack }: { toolId: string; onBack(): void }) {
+  const { toolCatalogClient } = useClients();
+  const { state, reload } = useHubLoad(() => toolCatalogClient.getTool(toolId), [toolCatalogClient, toolId]);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [failure, setFailure] = useState<CatalogFailure | null>(null);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div>
+        <Button variant="ghost" size="sm" onClick={onBack}>
+          Back to tools
+        </Button>
+      </div>
+      <HubLoadNotice loading={state.status === 'loading'} error={state.status === 'error' ? state.error : null} noun="this tool" onRetry={reload} />
+      {notice && <Alert tone="success">{notice}</Alert>}
+      {failure && (
+        <Alert tone="danger" title="Not done">
+          <span>{failure.message}</span>
+          {failure.reload && (
+            <Button
+              size="sm"
+              className="ml-2"
+              onClick={() => {
+                setFailure(null);
+                reload();
+              }}
+            >
+              Reload
+            </Button>
+          )}
+        </Alert>
+      )}
+      {state.status === 'ready' && (
+        <ToolFormBody
+          key={`${state.data.versions.map((v) => `${v.toolVersionId}:${v.rowVersion}:${v.status}`).join('|')}:${state.data.tool.isArchived}`}
+          detail={state.data}
+          onChanged={(message) => {
+            setFailure(null);
+            setNotice(message);
+            reload();
+          }}
+          onFailure={(f) => {
+            setNotice(null);
+            setFailure(f);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * The editable part of the tool page for one loaded snapshot.
+ * @param props The loaded detail and the callbacks that report outcomes to the page.
+ * @returns Header, working-copy form, version history, comparison and where-used.
+ * @remarks
+ * Steps:
+ * 1. Choose the working copy: the draft if any, else the latest version.
+ * 2. Load the connector catalog for the connector choice; if it cannot be read, fall back to a text box so authoring is not blocked.
+ * 3. Save validates (JSON objects, credential pair), then PUTs the draft; Publish needs a saved draft and a confirmation.
+ * 4. A tool that writes or names a credential scope shows the maker-checker note: a different person must publish it.
+ */
+function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; onChanged(message: string): void; onFailure(f: CatalogFailure): void }) {
+  const { toolCatalogClient, connectorCatalogClient } = useClients();
+  const access = useAgentHubAccess();
+  const { tool } = detail;
+  const versions = useMemo(() => [...detail.versions].sort((a, b) => b.versionNumber - a.versionNumber), [detail.versions]);
+  const draft = versions.find((v) => v.status === 'Draft');
+  const working = draft ?? versions[0];
+  const initial = useMemo(() => formFrom(working), [working]);
+  const [form, setForm] = useState<ToolForm>(initial);
+  const [busy, setBusy] = useState(false);
+  const [confirmPublish, setConfirmPublish] = useState(false);
+  const [showProblems, setShowProblems] = useState(false);
+  const connectors = useHubLoad(() => connectorCatalogClient.listConnectors(), [connectorCatalogClient]);
+
+  const readOnly = !access.canEditTool || tool.isArchived;
+  const dirty = JSON.stringify(form) !== JSON.stringify(initial);
+  const problems = validateForm(form);
+  const needsChecker = form.sideEffect === 'Write' || form.credentialScopeName.trim() !== '';
+  const connectorOptions = connectors.state.status === 'ready' ? connectors.state.data : null;
+
+  /** Saves the draft; reports success or the failure to the page. */
+  async function save() {
+    setShowProblems(true);
+    if (problems.length > 0) return;
+    setBusy(true);
+    try {
+      await toolCatalogClient.saveToolDraft(tool.toolId, toDraft(form));
+      onChanged('Draft saved.');
+    } catch (e) {
+      onFailure(describeCatalogFailure(e, 'save this draft'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Publishes the draft with the row version this page loaded. */
+  async function publish() {
+    if (!draft) return;
+    setConfirmPublish(false);
+    setBusy(true);
+    try {
+      await toolCatalogClient.publishToolVersion(draft.toolVersionId, draft.rowVersion);
+      onChanged(`Version ${draft.versionNumber} is published. It can no longer be changed; edit and save to start version ${draft.versionNumber + 1}.`);
+    } catch (e) {
+      onFailure(describeCatalogFailure(e, 'publish this version'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const set = <K extends keyof ToolForm>(key: K, value: ToolForm[K]) => setForm((f) => ({ ...f, [key]: value }));
+
+  return (
+    <div className="flex flex-col gap-6">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="font-display text-xl font-semibold text-ink">{tool.name}</h2>
+          {tool.description && <p className="text-sm text-ink-soft">{tool.description}</p>}
+          <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-sm">
+            <div className="flex gap-1">
+              <dt className="text-ink-soft">Project</dt>
+              <dd>
+                <ProjectCell name={tool.projectName} projectId={tool.projectId} />
+              </dd>
+            </div>
+            <div className="flex items-center gap-1">
+              <dt className="text-ink-soft">Status</dt>
+              <dd>
+                <StatusPill status={hubStatusOf(tool)} />
+              </dd>
+            </div>
+          </dl>
+        </div>
+        <ToolArchiveControls tool={tool} onChanged={() => onChanged(tool.isArchived ? 'Tool restored.' : 'Tool archived.')} />
+      </header>
+
+      {tool.isArchived && <ReadOnlyNote>This tool is archived. It cannot be added to an agent, and an agent version that pins it is refused until it is unarchived.</ReadOnlyNote>}
+      {!tool.isArchived && !access.canEditTool && <ReadOnlyNote>You can view this tool, but changing it needs permission to manage tools.</ReadOnlyNote>}
+
+      <section aria-label="Working copy" className="flex flex-col gap-4">
+        <h3 className="font-display text-lg font-semibold text-ink">{draft ? `Draft version ${draft.versionNumber}` : working ? `Next draft (copy of version ${working.versionNumber})` : 'First draft'}</h3>
+        {!draft && working && !readOnly && <p className="text-sm text-ink-soft">Version {working.versionNumber} is {working.status}. Saving starts a new draft from these values.</p>}
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="field-label" htmlFor="tool-connector">
+              Connector
+            </label>
+            {connectors.state.status === 'loading' ? (
+              <select id="tool-connector" className="field-input" disabled value="">
+                <option value="">Loading connectors…</option>
+              </select>
+            ) : connectorOptions && connectorOptions.length > 0 ? (
+              <select id="tool-connector" className="field-input" value={form.connectorType} disabled={readOnly} onChange={(e) => set('connectorType', e.target.value)}>
+                <option value="">Choose a connector</option>
+                {form.connectorType !== '' && !connectorOptions.some((c) => c.connectorType === form.connectorType) && <option value={form.connectorType}>{`${form.connectorType} (not in the catalog)`}</option>}
+                {connectorOptions.map((c) => (
+                  <option key={c.connectorType} value={c.connectorType}>{`${c.displayName} (${c.connectorType})`}</option>
+                ))}
+              </select>
+            ) : (
+              <input id="tool-connector" className="field-input" value={form.connectorType} disabled={readOnly} onChange={(e) => set('connectorType', e.target.value)} />
+            )}
+            {connectors.state.status === 'error' && <p className="mt-1 text-xs text-ink-muted">The connector list could not be read, so the type is typed by hand.</p>}
+            {connectorOptions && connectorOptions.length === 0 && <p className="mt-1 text-xs text-ink-muted">No connectors are registered, so the type is typed by hand.</p>}
+          </div>
+          <div>
+            <label className="field-label" htmlFor="tool-side-effect">
+              Side effect
+            </label>
+            <select id="tool-side-effect" className="field-input" value={form.sideEffect} disabled={readOnly} onChange={(e) => set('sideEffect', e.target.value as ToolSideEffect)}>
+              <option value="ReadOnly">Read only</option>
+              <option value="Write">Write (changes something outside the platform)</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label className="field-label" htmlFor="tool-schema">
+            Input schema (JSON)
+          </label>
+          <textarea id="tool-schema" className="field-input font-mono" rows={8} value={form.inputSchemaJson} disabled={readOnly} onChange={(e) => set('inputSchemaJson', e.target.value)} />
+          {!isJsonObject(form.inputSchemaJson) && <p className="mt-1 text-xs text-danger">This is not valid JSON for an object.</p>}
+          <p className="mt-1 text-xs text-ink-muted">A JSON Schema describing the arguments the model may supply.</p>
+        </div>
+        <div>
+          <label className="field-label" htmlFor="tool-config">
+            Operation settings (JSON)
+          </label>
+          <textarea id="tool-config" className="field-input font-mono" rows={4} value={form.operationConfigJson} disabled={readOnly} onChange={(e) => set('operationConfigJson', e.target.value)} />
+          {!isJsonObject(form.operationConfigJson) && <p className="mt-1 text-xs text-danger">This is not valid JSON for an object.</p>}
+          <p className="mt-1 text-xs text-ink-muted">Connector-specific settings. Never put a secret here: the server refuses content that looks like one.</p>
+        </div>
+
+        <fieldset className="flex flex-col gap-2" disabled={readOnly}>
+          <legend className="field-label">Credential (by name only)</legend>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="field-label" htmlFor="tool-cred-target">
+                Credential target type
+              </label>
+              <input id="tool-cred-target" className="field-input" value={form.credentialTargetType} onChange={(e) => set('credentialTargetType', e.target.value)} />
+            </div>
+            <div>
+              <label className="field-label" htmlFor="tool-cred-scope">
+                Credential scope name
+              </label>
+              <input id="tool-cred-scope" className="field-input" value={form.credentialScopeName} onChange={(e) => set('credentialScopeName', e.target.value)} />
+            </div>
+          </div>
+          <p className="text-xs text-ink-muted">These name a credential the Credential Broker holds. The secret itself is never shown or entered here. Leave both empty if the tool needs no credential.</p>
+        </fieldset>
+
+        {needsChecker && (
+          <ReadOnlyNote>This tool writes or uses a credential scope, so the person who authored it cannot publish it: a different person must publish it.</ReadOnlyNote>
+        )}
+
+        {showProblems && problems.length > 0 && (
+          <Alert tone="warning" title="Fix these first">
+            <ul className="list-disc pl-5">
+              {problems.map((p) => (
+                <li key={p}>{p}</li>
+              ))}
+            </ul>
+          </Alert>
+        )}
+
+        {(!readOnly || (access.canPublishTool && !tool.isArchived)) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {!readOnly && (
+              <Button variant="primary" disabled={busy || !dirty} onClick={() => void save()}>
+                Save draft
+              </Button>
+            )}
+            {access.canPublishTool && (
+              <Button disabled={busy || !draft || dirty} onClick={() => setConfirmPublish(true)}>
+                {draft ? `Publish version ${draft.versionNumber}` : 'Publish'}
+              </Button>
+            )}
+            {access.canPublishTool && draft && dirty && <span className="text-xs text-ink-muted">Save your changes first: you publish exactly what was saved.</span>}
+            {access.canPublishTool && !draft && <span className="text-xs text-ink-muted">There is no draft to publish.{!readOnly ? ' Change something and save to start one.' : ''}</span>}
+          </div>
+        )}
+      </section>
+
+      <section aria-label="Version history" className="flex flex-col gap-3">
+        <h3 className="font-display text-lg font-semibold text-ink">Version history</h3>
+        {versions.length === 0 ? (
+          <p className="text-sm text-ink-soft">No versions yet. Save a draft to create version 1.</p>
+        ) : (
+          <div className="overflow-x-auto rounded-md border border-line bg-surface">
+            <table className="data-table">
+              <caption className="sr-only">Versions of this tool</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Version</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Connector</th>
+                  <th scope="col">Side effect</th>
+                  <th scope="col">Credential scope</th>
+                  <th scope="col">Created</th>
+                  <th scope="col">Published</th>
+                </tr>
+              </thead>
+              <tbody>
+                {versions.map((v) => (
+                  <tr key={v.toolVersionId}>
+                    <td className="tabular-nums">{`v${v.versionNumber}`}</td>
+                    <td>
+                      <StatusPill status={v.status === 'Published' ? 'Published' : 'Draft'} />
+                    </td>
+                    <td>{v.connectorType}</td>
+                    <td>{v.sideEffect === 'Write' ? 'Write' : 'Read only'}</td>
+                    <td>{v.credentialScopeName ? `${v.credentialTargetType ?? ''}/${v.credentialScopeName}` : <span className="text-ink-muted">None</span>}</td>
+                    <td>{new Date(v.createdAt).toLocaleString()}</td>
+                    <td>{v.publishedAt ? new Date(v.publishedAt).toLocaleString() : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section aria-label="Compare versions" className="flex flex-col gap-3">
+        <h3 className="font-display text-lg font-semibold text-ink">Compare versions</h3>
+        <VersionCompare versions={versions.map((v) => ({ id: v.toolVersionId, versionNumber: v.versionNumber, status: v.status }))}>
+          {(fromId, toId) => {
+            const from = versions.find((v) => v.toolVersionId === fromId);
+            const to = versions.find((v) => v.toolVersionId === toId);
+            if (!from || !to) return null;
+            return (
+              <div className="flex flex-col gap-3">
+                <h4 className="text-sm font-medium text-ink">Input schema</h4>
+                <DiffText label={`Input schema, version ${from.versionNumber} to version ${to.versionNumber}`} lines={diffLines(from.inputSchemaJson, to.inputSchemaJson)} />
+                <h4 className="text-sm font-medium text-ink">Other fields</h4>
+                <FieldChangeList changes={toolFieldChanges(from, to)} />
+              </div>
+            );
+          }}
+        </VersionCompare>
+      </section>
+
+      <section aria-label="Where used" className="flex flex-col gap-3">
+        <h3 className="font-display text-lg font-semibold text-ink">Where used</h3>
+        <ToolUsagePanel toolId={tool.toolId} />
+      </section>
+
+      {confirmPublish && draft && (
+        <ConfirmDialog title="Publish version" confirmLabel={`Publish version ${draft.versionNumber}`} busy={busy} onConfirm={() => void publish()} onCancel={() => setConfirmPublish(false)}>
+          Publish version {draft.versionNumber} of <strong className="text-ink">{tool.name}</strong>? A published version can never be changed, and its name and description are frozen with it.
+        </ConfirmDialog>
+      )}
+    </div>
+  );
+}

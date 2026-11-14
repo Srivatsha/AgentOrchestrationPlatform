@@ -324,3 +324,16 @@ export function IconModels(props: IconProps) {
     </svg>
   );
 }
+
+/** A hub: a centre node joined to three satellites; the Agent Hub (Build > Agent Hub). */
+export function IconAgentHub(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="12" cy="12" r="2.5" />
+      <circle cx="5" cy="6" r="1.75" />
+      <circle cx="19" cy="6" r="1.75" />
+      <circle cx="12" cy="20" r="1.75" />
+      <path d="M10.2 10.4 6.4 7.2M13.8 10.4l3.8-3.2M12 14.5v3.8" />
+    </svg>
+  );
+}

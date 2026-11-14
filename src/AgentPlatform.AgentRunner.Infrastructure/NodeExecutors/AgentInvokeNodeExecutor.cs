@@ -161,8 +161,10 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
         switch (result.Outcome)
         {
             case HarnessOutcome.MaxIterationsExceeded:
-                return NodeResult.Failed(context.NodeId, NodeErrorCategory.ToolFailure,
-                    $"The agent reached its iteration limit of {version.MaxIterations} without a final answer.", output);
+                // Validation is never retried (ExecuteWithPolicyAsync and NodeExecutionActivity): running the same loop
+                // again would exhaust the same iterations or tool-call caps and bill the model again.
+                return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation,
+                    $"The agent reached its iteration limit of {version.MaxIterations} without a final answer (its iterations or tool-call caps ran out); the node was not retried.", output);
             case HarnessOutcome.ContextLimitExceeded:
                 return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation,
                     $"The agent's prompt does not fit its context limit of {version.MaxContextTokens} tokens.", output);

@@ -11,6 +11,7 @@
  */
 import type { ReactNode } from 'react';
 import {
+  IconAgentHub,
   IconApprovals,
   IconAssets,
   IconDashboard,
@@ -58,7 +59,11 @@ export const NAV_GROUPS: readonly NavGroupDef[] = [
   {
     key: 'build',
     label: 'Build',
-    items: [{ to: '/workflow-studio', label: 'Workflow Studio', icon: (size) => <IconStudio size={size} />, permission: PERMISSIONS.workflowsView, scoped: true }],
+    items: [
+      { to: '/workflow-studio', label: 'Workflow Studio', icon: (size) => <IconStudio size={size} />, permission: PERMISSIONS.workflowsView, scoped: true },
+      // Agent Hub (build-library-console): agents, tools, connectors and node types. Shown to holders of agents.view.
+      { to: '/agent-hub', label: 'Agent Hub', icon: (size) => <IconAgentHub size={size} />, permission: PERMISSIONS.agentsView, scoped: true },
+    ],
   },
   {
     key: 'release',

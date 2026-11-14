@@ -19,6 +19,7 @@ import { AssetsPage } from './pages/AssetsPage';
 import { PersonasPage } from './pages/PersonasPage';
 import { UsersPage } from './pages/UsersPage';
 import { ModelsPage } from './pages/ModelsPage';
+import { AgentHubPage } from './pages/AgentHubPage';
 import { HelpPage } from './pages/HelpPage';
 import { EnvironmentsPage } from './release/pages/EnvironmentsPage';
 import { WorkflowReleasePage } from './release/pages/WorkflowReleasePage';
@@ -195,6 +196,17 @@ export const router = createBrowserRouter([
           <RouteGuard permission={PERMISSIONS.llmSettingsManage}>
             <ErrorBoundary title="Models">
               <ModelsPage />
+            </ErrorBoundary>
+          </RouteGuard>
+        ),
+      },
+      {
+        // Added 2026-11-13 (build-library-console): Build > Agent Hub (agents, tools, connectors, node types). Needs agents.view; each action inside gates on its own permission and the server re-checks.
+        path: 'agent-hub',
+        element: (
+          <RouteGuard permission={PERMISSIONS.agentsView}>
+            <ErrorBoundary title="Agent Hub">
+              <AgentHubPage />
             </ErrorBoundary>
           </RouteGuard>
         ),

@@ -22,7 +22,7 @@ What you can see and do depends on your **personas**. A persona is a named set o
 These are the personas a new tenant starts with. Your tenant may have changed them: the **Personas** page always shows the real list.
 
 - **Admin:** everything, including assigning and revoking personas, and seeing every project.
-- **Project Owner:** everything except assigning and revoking personas.
+- **Project Owner:** everything except assigning and revoking personas, and archiving or unarchiving tools (only an Admin can do that).
 - **Author:** view and start runs, cancel runs, build workflows in Workflow Studio, and manage queues and assets. An Author cannot promote a workflow or decide an approval.
 - **Approver:** view runs and workflows, decide approvals, and promote workflows.
 - **Viewer:** view runs and workflows, and nothing more.

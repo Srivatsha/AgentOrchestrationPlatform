@@ -25,6 +25,8 @@ export class ApiError extends Error {
   public readonly kind: ApiErrorKind;
   /** Machine-readable ProblemDetails `code` extension when the server sent one (e.g. `LastAdmin`), else null. */
   public readonly code: string | null;
+  /** The ProblemDetails `detail` text when the server sent one (for a 400 it lists what was invalid), else null. */
+  public detail: string | null = null;
 
   /**
    * Builds a typed API error from an HTTP response (or a network-level failure).
@@ -55,16 +57,20 @@ export class ApiError extends Error {
   static async fromResponse(response: Response): Promise<ApiError> {
     let title: string | null = null;
     let code: string | null = null;
+    let detail: string | null = null;
     try {
-      const body = (await response.clone().json()) as { title?: string; code?: string };
+      const body = (await response.clone().json()) as { title?: string; code?: string; detail?: string };
       title = body?.title ?? null;
+      detail = typeof body?.detail === 'string' ? body.detail : null;
       code = typeof body?.code === 'string' ? body.code : null;
     } catch {
       // Not a JSON/ProblemDetails body -- fall through to the generic message below.
     }
 
     const kind = ApiError.kindForStatus(response.status);
-    return new ApiError(title ?? response.statusText ?? `Request failed (${response.status})`, response.status, kind, code);
+    const error = new ApiError(title ?? response.statusText ?? `Request failed (${response.status})`, response.status, kind, code);
+    error.detail = detail;
+    return error;
   }
 
   /** Maps a raw HTTP status to the coarse `ApiErrorKind` the UI branches on. */

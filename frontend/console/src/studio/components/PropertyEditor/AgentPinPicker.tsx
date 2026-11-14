@@ -6,6 +6,8 @@
 // permission) and when the stored pin is missing from the catalog or not Published, so a pin that
 // will fail promotion is visible here rather than discovered later. For a pinned Published version it
 // also shows that version's tool-call caps, read-only (AgentToolCallCaps).
+// Updated 2026-11-13 (build-library-console): when the agent has a newer Published version than the pinned
+// one, a notice says so and offers an explicit "Switch" button; the pin itself never moves on its own.
 
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '../../../api/errors';
@@ -112,6 +114,10 @@ export function AgentPinPicker({ node, agentCatalog, onPropertyChange }: AgentPi
     else pinStatus = { tone: 'ok', text: `Pinned to ${pinned.agentName} v${pinned.versionNumber} (Published). This step always runs this exact version.` };
   }
 
+  // The newest Published version, when it is newer than the pinned one (the pin stays until the user switches).
+  const newestPublished = versions.filter((v) => v.status === 'Published').reduce<(typeof versions)[number] | undefined>((best, v) => (!best || v.versionNumber > best.versionNumber ? v : best), undefined);
+  const newerAvailable = pinned && newestPublished && newestPublished.versionNumber > pinned.versionNumber ? newestPublished : null;
+
   return (
     <div className="flex flex-col gap-2" data-testid="agent-pin-picker">
       <div className="flex flex-col gap-1">
@@ -195,6 +201,14 @@ export function AgentPinPicker({ node, agentCatalog, onPropertyChange }: AgentPi
         >
           {pinStatus.text}
         </p>
+      )}
+      {newerAvailable && pinned && (
+        <div data-testid="agent-newer-version" role="status" className="flex flex-col gap-1 rounded-sm bg-info-tint px-2 py-1 text-xs text-info">
+          <span>{`A newer version, v${newerAvailable.versionNumber}, is published. This step stays on v${pinned.versionNumber} until you choose to switch.`}</span>
+          <button type="button" className="self-start underline" onClick={() => onPropertyChange(AGENT_VERSION_ID_KEY, newerAvailable.agentVersionId)}>
+            {`Switch to v${newerAvailable.versionNumber}`}
+          </button>
+        </div>
       )}
       {pinned && pinned.status === 'Published' && <AgentToolCallCaps version={pinned} agentCatalog={agentCatalog} />}
       <p className="text-xs text-ink-muted">
