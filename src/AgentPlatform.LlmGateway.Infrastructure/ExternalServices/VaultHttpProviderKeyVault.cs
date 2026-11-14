@@ -123,12 +123,21 @@ public sealed class VaultHttpProviderKeyVault : IProviderKeyVault
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. KV v2 deletes every version through the metadata endpoint, so the data segment of the prefix becomes metadata.
+    /// 1. KV v2 deletes every version through the metadata endpoint, so the FIRST "/data/" segment (the mount's own) becomes
+    ///    "/metadata/"; later "/data/" segments belong to the secret's name (for example prefix kv/data/app/data/x) and stay.
+    ///    A path with no "/data/" segment is refused before any request is sent.
     /// 2. A missing secret (404) counts as deleted.
     /// </remarks>
     public async Task DeleteAsync(string path, CancellationToken ct)
     {
-        var metadataPath = path.Replace("/data/", "/metadata/", StringComparison.Ordinal);
+        const string dataSegment = "/data/";
+        var at = path.IndexOf(dataSegment, StringComparison.Ordinal);
+        if (at < 0)
+        {
+            throw new InvalidOperationException("The Vault path has no /data/ segment; refusing to build a metadata path from it.");
+        }
+
+        var metadataPath = string.Concat(path.AsSpan(0, at), "/metadata/", path.AsSpan(at + dataSegment.Length));
         using var response = await SendAsync(() => _httpClient.DeleteAsync($"v1/{metadataPath}", ct), "delete", ct).ConfigureAwait(false);
         if (response.StatusCode != HttpStatusCode.NotFound)
         {

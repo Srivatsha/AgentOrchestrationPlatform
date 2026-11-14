@@ -23,6 +23,11 @@ public sealed class ProviderKeyStorageNotConfiguredException : Exception
     {
     }
 
+    /// <summary>Creates the exception for replacing a Vault-stored key on a host without Vault.</summary>
+    /// <returns>The exception, with a value-free message.</returns>
+    public static ProviderKeyStorageNotConfiguredException ForVaultReplace() =>
+        new($"{Category}: this key is stored in Vault but Vault is not configured on this host, so it cannot be replaced here without orphaning the existing secret.");
+
     /// <summary>Creates the exception for deleting a Vault-stored key on a host without Vault.</summary>
     /// <returns>The exception, with a value-free message.</returns>
     public static ProviderKeyStorageNotConfiguredException ForVaultDelete() =>
