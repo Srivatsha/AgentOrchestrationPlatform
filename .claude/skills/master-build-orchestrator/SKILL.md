@@ -101,15 +101,17 @@ correction to anything already built. No Tier 0–3 chunk's verdict is reopened 
 | **PO** | (coordinating session; `manager` if spawned) | Plans chunks, decides what is ready and how many run in parallel, briefs Architects, owns the ledger, asks the owner before merges. Also the Manager role, formerly named Jarvis. |
 | **Backend Architect** | `architect` | Chunks whose main work is services, data, orchestration, security or infrastructure |
 | **Frontend Architect** | `architect` | Chunks whose main work is the Console, Studio or design system |
+| **Security Architect** | `security-agent` (Opus) or `architect` (Opus) | Leads security. Runs chunks whose main work is security (identity, credentials, keys, tenant isolation, service trust). On every security-relevant chunk run by another Architect, writes the threat model at pre-start and gives the final security sign-off, which the post-completion verdict needs. |
 | **Backend Dev** | `middleware-api-agent` | APIs, services, Harness, Runner, LLM Gateway |
 | **Data Dev** | `data-engineer-agent` | Schema, migrations, SQL, transactions |
 | **UI Dev** | `ui-ux-ax-agent` | Console and Studio screens, design system |
 | **DevOps Dev** | `devops-agent` | Containers, CI/CD, infrastructure as code, scripts |
 | **Observability Dev** | `observability-monitoring-agent` | Telemetry, metrics, logging |
-| **Security Engineer** | `security-agent` | Security review, and building the high-risk chunks |
+| **Security Engineer** | `security-agent` | Detailed code-level security review and security fixes, working to the Security Architect's threat model. On low-risk chunks (no auth, credential, key or tenancy change) the Security Engineer's review is enough. |
 | **QA Engineer** | `qa-test-engineer-agent` | Test review: replay, concurrency, isolation |
 | **Generalist Dev** | `team-member` | Only where the routing table says so |
 
+- **Security-relevant** means the chunk changes authentication, authorization, credentials, keys, secrets, tenant or project isolation, or service-to-service trust. Such a chunk needs the Security Architect's sign-off; the Security Engineer's review alone does not close it.
 - A chunk with both backend and Console work gets the Architect of its main area; the other area's Dev still builds its part.
 - When the same name is active on two chunks at once, add the chunk's short tag in brackets: `Backend Dev (otel)`, `Backend Dev (hub)`.
 - One roster entry per name per chunk; a re-dispatch, revision cycle or resume updates that entry instead of adding a new one.
