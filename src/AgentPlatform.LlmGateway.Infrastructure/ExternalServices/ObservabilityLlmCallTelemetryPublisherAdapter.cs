@@ -68,7 +68,9 @@ public sealed class ObservabilityLlmCallTelemetryPublisherAdapter : ILlmCallTele
             ErrorMessage: response.ErrorMessage,
             ProjectId: request.ProjectId,
             UserId: request.UserId,
-            ProviderKeyRef: response.ProviderKeyRef);
+            ProviderKeyRef: response.ProviderKeyRef,
+            RunId: request.RunId,
+            TenantId: request.TenantId);
 
         _spanEmitter.EmitLlmCallSpan(telemetry);
     }

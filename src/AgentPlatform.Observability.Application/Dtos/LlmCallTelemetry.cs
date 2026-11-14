@@ -29,6 +29,11 @@ namespace AgentPlatform.Observability.Application.Dtos;
 /// <param name="CompletionText">The raw (pre-redaction) completion content.</param>
 /// <param name="IsError">Whether the call failed - error spans are always kept regardless of sampling.</param>
 /// <param name="ErrorMessage">The failure detail, when <paramref name="IsError"/> is true.</param>
+/// <param name="ProjectId">The project the call is attributed to (attribution only), or null.</param>
+/// <param name="UserId">The user the call is attributed to, or null for a trigger-started run.</param>
+/// <param name="ProviderKeyRef">Opaque key reference kept for the ledger; the emitter NEVER puts it on a span or metric.</param>
+/// <param name="RunId">The run this call belongs to when the caller knows it; the emitter prefers it over ambient baggage.</param>
+/// <param name="TenantId">The tenant this call belongs to when the caller knows it; the emitter prefers it over ambient baggage.</param>
 public sealed record LlmCallTelemetry(
     NodeId NodeId,
     string ModelId,
@@ -43,7 +48,9 @@ public sealed record LlmCallTelemetry(
     string? ErrorMessage = null,
     Guid? ProjectId = null,
     Guid? UserId = null,
-    Guid? ProviderKeyRef = null)
+    Guid? ProviderKeyRef = null,
+    Guid? RunId = null,
+    Guid? TenantId = null)
 {
     /// <summary>
     /// One sentence: the total token count for this call.

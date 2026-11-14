@@ -14,6 +14,7 @@
 using System.Diagnostics;
 using AgentPlatform.Observability.Application.Interfaces;
 using AgentPlatform.Observability.Application.Models;
+using AgentPlatform.Observability.Application.Telemetry;
 using AgentPlatform.Observability.Domain.ValueObjects;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -75,7 +76,7 @@ public sealed class ActivityTraceEnricher : ITraceEnricher
     /// </remarks>
     public void EnrichCurrentTrace(RunId runId, TenantId tenantId, WorkflowVersionId versionId)
     {
-        var activity = Activity.Current ?? ObservabilityActivitySource.Source.StartActivity("run.start", ActivityKind.Server);
+        var activity = Activity.Current ?? ObservabilityActivitySource.Source.StartActivity(TelemetryNames.RunStartActivity, ActivityKind.Server);
 
         var runIdText = runId.ToString();
         var tenantIdText = tenantId.ToString();
@@ -83,12 +84,12 @@ public sealed class ActivityTraceEnricher : ITraceEnricher
 
         if (activity is not null)
         {
-            activity.SetBaggage("run.id", runIdText);
-            activity.SetBaggage("tenant.id", tenantIdText);
-            activity.SetBaggage("workflow.version.id", versionIdText);
-            activity.SetTag("run.id", runIdText);
-            activity.SetTag("tenant.id", tenantIdText);
-            activity.SetTag("workflow.version.id", versionIdText);
+            activity.SetBaggage(TelemetryAttributeNames.PlatformRunId, runIdText);
+            activity.SetBaggage(TelemetryAttributeNames.PlatformTenantId, tenantIdText);
+            activity.SetBaggage(TelemetryAttributeNames.PlatformWorkflowVersionId, versionIdText);
+            activity.SetTag(TelemetryAttributeNames.PlatformRunId, runIdText);
+            activity.SetTag(TelemetryAttributeNames.PlatformTenantId, tenantIdText);
+            activity.SetTag(TelemetryAttributeNames.PlatformWorkflowVersionId, versionIdText);
         }
         else
         {
@@ -108,16 +109,16 @@ public sealed class ActivityTraceEnricher : ITraceEnricher
         var record = new TelemetrySpanRecord(
             TraceId: activity?.TraceId.ToString() ?? runIdText,
             SpanId: activity?.SpanId.ToString() ?? Guid.NewGuid().ToString("N"),
-            SpanName: "run.start",
+            SpanName: TelemetryNames.RunStartActivity,
             SpanKind: "general",
             StartTimeUtc: DateTimeOffset.UtcNow,
             Duration: TimeSpan.Zero,
             IsError: false,
             Attributes: new Dictionary<string, string>
             {
-                ["run.id"] = runIdText,
-                ["tenant.id"] = tenantIdText,
-                ["workflow.version.id"] = versionIdText,
+                [TelemetryAttributeNames.PlatformRunId] = runIdText,
+                [TelemetryAttributeNames.PlatformTenantId] = tenantIdText,
+                [TelemetryAttributeNames.PlatformWorkflowVersionId] = versionIdText,
             });
 
         FireAndForgetDispatcher.Dispatch(_generalTraceExporters, record, _logger);
