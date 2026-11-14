@@ -93,4 +93,12 @@ public interface IApprovalTaskStore
     /// <param name="runId">The run.</param>
     /// <returns>The project id, or null.</returns>
     Task<Guid?> GetProjectIdAsync(RunId runId);
+
+    /// <summary>
+    /// Whether the run exists AND belongs to the ambient (acting) tenant. A service caller (the Agent Runner) acts for exactly one tenant;
+    /// this confirms the run in its request is that tenant's. Foreign and missing runs both return false, so they are indistinguishable.
+    /// </summary>
+    /// <param name="runId">The run.</param>
+    /// <returns>True when the run exists in the acting tenant.</returns>
+    Task<bool> RunBelongsToActingTenantAsync(RunId runId);
 }

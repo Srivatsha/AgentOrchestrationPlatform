@@ -14,6 +14,12 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+using AgentPlatform.ApprovalsHitl.Infrastructure.Background;
+using AgentPlatform.Coordination.Application;
+using AgentPlatform.Coordination.Infrastructure;
 using AgentPlatform.MultiTenancy.Infrastructure.Persistence;
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;
 using AgentPlatform.ApprovalsHitl.Application.Options;
@@ -107,6 +113,42 @@ public static class ApprovalsHitlServiceCollectionExtensions
         services.AddSingleton<IOrchestrationServiceClient>(sp => sp.GetRequiredService<SqlOrchestrationService>());
         services.AddSingleton(sp => new TaskHubClient(sp.GetRequiredService<IOrchestrationServiceClient>()));
         services.AddSingleton<IWorkflowEventPublisher, DurableTaskApprovalEventPublisher>();
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the SLA escalation sweep's hosted service (the former Approvals Worker), guarded by a SQL lease so only one
+    /// Platform API instance sweeps at a time. Does nothing when <c>BackgroundServices:Enabled</c> is false.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configuration">Connection string <c>ConnectionStrings:ApprovalsHitl</c> (the database the sweep uses, so the
+    /// lease lives there), <c>BackgroundServices:SlaMonitor:SweepInterval</c> and the lease timing keys.</param>
+    /// <returns>The same collection.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Return unchanged when background services are switched off for this instance.
+    /// 2. Require the approvals connection string (no hardcoded fallback).
+    /// 3. Register the hosted service as a singleton (readable leader status) and as an IHostedService.
+    /// </remarks>
+    public static IServiceCollection AddApprovalsHitlBackgroundServices(this IServiceCollection services, IConfiguration configuration)
+    {
+        if (!configuration.AreBackgroundServicesEnabled())
+        {
+            return services;
+        }
+
+        var connectionString = configuration.GetConnectionString("ApprovalsHitl")
+            ?? throw new InvalidOperationException("ConnectionStrings:ApprovalsHitl is required to run the SLA monitor (its lease lives in that database).");
+        var sweepInterval = configuration.GetValue<TimeSpan?>("BackgroundServices:SlaMonitor:SweepInterval");
+
+        services.AddCoordinationLeaseTiming(configuration);
+        services.AddSingleton(sp => new SlaMonitorHostedService(
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            sp.GetRequiredService<ILogger<SlaMonitorHostedService>>(),
+            new SqlDistributedLeaseFactory(connectionString),
+            sp.GetRequiredService<LeaseTimingOptions>(),
+            sweepInterval));
+        services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<SlaMonitorHostedService>());
         return services;
     }
 }

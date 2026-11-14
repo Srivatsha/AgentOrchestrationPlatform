@@ -9,7 +9,7 @@ output "web_tier_namespace" {
 }
 
 output "execution_plane_namespace" {
-  description = "Name of the execution-plane OCP namespace (Runner, Runtime, Credential Broker, Vault) for this environment."
+  description = "Name of the execution-plane OCP namespace (Agent Runner Worker, Credential Broker, Vault) for this environment."
   value       = kubernetes_namespace.execution_plane.metadata[0].name
 }
 

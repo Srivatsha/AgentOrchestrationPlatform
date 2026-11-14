@@ -14,12 +14,15 @@ using FluentValidation;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
+using AgentPlatform.IdentityAccess.Application.Models;
+using AgentPlatform.PlatformApi.Security.Authorization;
+
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 
 /// <summary>HTTP entry point for starting and reading workflow runs.</summary>
 [ApiController]
 [Route("api/v1/runs")]
-[Authorize]
+[AuthorizeCaller(PrincipalKind.User)]
 public sealed class RunsController : ControllerBase
 {
     /// <summary>Holds the actual orchestration-triggering logic; this controller never bypasses it.</summary>
@@ -36,17 +39,12 @@ public sealed class RunsController : ControllerBase
     private readonly IWorkflowRunCanceller _canceller;
     /// <summary>Added 2026-11-04 (section 22): starts a new run from an earlier one.</summary>
     private readonly IWorkflowRunRerunner _rerunner;
-    /// <summary>Resource-based check that confines a trigger caller to its own workflow on run start.</summary>
-    private readonly IAuthorizationService _authorization;
     /// <summary>Per-request project membership (build-admin-users): a run is reachable only through a project the caller is a member of, or as a tenant Admin.</summary>
     private readonly CallerProjectAccess _projectAccess;
     /// <summary>Cheap run-to-project lookup used to gate single-run routes before any run data is read.</summary>
     private readonly IRunListStore _runStore;
     /// <summary>Resolves the project of the workflow being started.</summary>
     private readonly IWorkflowProjectReader _workflowProjects;
-    /// <summary>Tells a trigger caller (whose sub is a trigger id) from a user, so only a user is recorded as a run's starter.</summary>
-    private readonly ITriggerCallerVerifier? _triggerVerifier;
-
     /// <summary>Creates the controller over the application-layer run service and its request validator.</summary>
     /// <param name="runService">Holds the actual orchestration-triggering logic; this controller never bypasses it.</param>
     /// <param name="startRunValidator">Rejects a malformed <see cref="StartRunHttpRequest"/> before it reaches <paramref name="runService"/> (OWASP A03/input validation).</param>
@@ -54,7 +52,6 @@ public sealed class RunsController : ControllerBase
     /// <param name="timelineService">Builds the per-node timeline served by <see cref="GetTimeline"/>.</param>
     /// <param name="canceller">Requests cooperative cancellation (section 22).</param>
     /// <param name="rerunner">Starts a run again from an earlier one (section 22).</param>
-    /// <param name="authorization">Evaluates <see cref="StartWorkflowRequirement"/> against the requested workflow.</param>
     /// <param name="projectAccess">Per-request project membership (build-admin-users): a run is reachable only through a project the caller is a member of, or as a tenant Admin.</param>
     /// <param name="runStore">Cheap run-to-project lookup used to gate single-run routes before any run data is read.</param>
     /// <param name="workflowProjects">Resolves the project of the workflow being started.</param>
@@ -66,17 +63,13 @@ public sealed class RunsController : ControllerBase
         IRunTimelineService timelineService,
         IWorkflowRunCanceller canceller,
         IWorkflowRunRerunner rerunner,
-        IAuthorizationService authorization,
         CallerProjectAccess projectAccess,
         IRunListStore runStore,
-        IWorkflowProjectReader workflowProjects,
-        ITriggerCallerVerifier? triggerVerifier = null)
+        IWorkflowProjectReader workflowProjects)
     {
         _projectAccess = projectAccess;
         _runStore = runStore;
         _workflowProjects = workflowProjects;
-        _triggerVerifier = triggerVerifier;
-        _authorization = authorization;
         _runService = runService;
         _startRunValidator = startRunValidator;
         _runReader = runReader;
@@ -93,17 +86,25 @@ public sealed class RunsController : ControllerBase
     /// <returns>202 Accepted with the new run's id, or a mapped error status.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Resolve the tenant server-side from AgentPlatform.MultiTenancy's ambient
+    /// 1. Validate the wire-level StartRunHttpRequest with StartRunHttpRequestValidator; on an invalid body
+    ///    copy the errors into ModelState and return ValidationProblem (400) without touching the service.
+    /// 2. Resolve the tenant server-side from AgentPlatform.MultiTenancy's ambient
     ///    ITenantContextAccessor.Current (populated by TenantResolutionMiddleware from the
-    ///    validated tenant_id claim) - NEVER from the request body, per OWASP A01 and this
-    ///    chunk's own Definition of Done.
-    /// 1b. Evaluate StartWorkflowRequirement for the requested workflow: a persona with runs.start
-    ///    passes; a trigger caller passes only for its own trigger's workflow; anything else is 403.
-    /// 2. Map the wire-level StartRunHttpRequest into Application's StartRunRequest and call
-    ///    IWorkflowRunService.StartRunAsync.
-    /// 3. Map WorkflowNotPromotedException to 404, RunQuotaExceededException to 429 - never a
+    ///    validated tenant_id claim) - NEVER from the request body, per OWASP A01 - and parse the
+    ///    workflow id from the already-validated body.
+    /// 3. Resolve the starter from the validated user principal (ResolveCallerUserId), never from a body field.
+    ///    The caller is a user principal holding runs.start (the CanStartRun policy); trigger-fired runs do NOT
+    ///    come through here, the trigger scheduler starts them in process as the trigger-scheduler service account.
+    /// 4. Fail closed: when there is no validated user id, return 403 (Forbid), because project membership
+    ///    cannot be checked without one.
+    /// 5. Look up the workflow's project (IWorkflowProjectReader.FindAsync). When the workflow exists but the caller
+    ///    is neither a project member nor a tenant Admin (CallerProjectAccess.CanAccessAsync), throw
+    ///    WorkflowNotPromotedException so a hidden workflow gets the same 404 as a missing one.
+    /// 6. Map the request into Application's StartRunRequest (workflow id, input payload, StartedByUserId) and
+    ///    call IWorkflowRunService.StartRunAsync.
+    /// 7. Map WorkflowNotPromotedException to 404 and RunQuotaExceededException to 429 - never a
     ///    generic 500 for an expected business outcome.
-    /// 4. Return 202 Accepted with a Location header pointing at the new run's status endpoint -
+    /// 8. On success return 202 Accepted with a Location header pointing at the new run's status endpoint -
     ///    dispatch is fire-and-forget from the caller's perspective.
     /// </remarks>
     [HttpPost]
@@ -125,35 +126,29 @@ public sealed class RunsController : ControllerBase
         var tenantId = ResolveTenantId();
         WorkflowId.TryParse(request.WorkflowId, out var workflowId);
 
-        var startCheck = await _authorization
-            .AuthorizeAsync(User, Guid.Parse(request.WorkflowId), new StartWorkflowRequirement())
-            .ConfigureAwait(false);
-        if (!startCheck.Succeeded)
-        {
-            return Forbid();
-        }
-
         try
         {
-            // Attribution: the starter is the validated sub claim, never a body field. A trigger caller presents
-            // the trigger id as its sub: that run records TriggerId and no user.
-            var (startedByUserId, triggerId) = await ResolveStarterAsync(tenantId, cancellationToken).ConfigureAwait(false);
+            // Attribution: the starter is the validated user principal, never a body field.
+            var startedByUserId = ResolveCallerUserId();
 
-            // Project membership: a person (not a trigger, whose identity was already checked against this
-            // workflow by StartWorkflowRequirement) must be a member of the workflow's project or a tenant Admin.
-            // A hidden workflow gets the exact response a missing one gets.
-            if (startedByUserId is not null)
+            // Fail closed: a start without a validated user cannot be checked for project membership, so it is refused.
+            // (Machine callers start runs through the in-process trigger path, never this endpoint.)
+            if (startedByUserId is null)
             {
-                var lookup = await _workflowProjects.FindAsync(tenantId.Value, workflowId.Value, cancellationToken).ConfigureAwait(false);
-                if (lookup.Exists && !await _projectAccess.CanAccessAsync(lookup.ProjectId, cancellationToken).ConfigureAwait(false))
-                {
-                    var served = HttpContext.RequestServices.GetRequiredService<AgentPlatform.WebApiGateway.Domain.ValueObjects.EnvironmentName>();
-                    throw new WorkflowNotPromotedException(workflowId.ToString(), served.ToString());
-                }
+                return Forbid();
+            }
+
+            // Project membership: the person must be a member of the workflow's project or a tenant Admin.
+            // A hidden workflow gets the exact response a missing one gets.
+            var lookup = await _workflowProjects.FindAsync(tenantId.Value, workflowId.Value, cancellationToken).ConfigureAwait(false);
+            if (lookup.Exists && !await _projectAccess.CanAccessAsync(lookup.ProjectId, cancellationToken).ConfigureAwait(false))
+            {
+                var served = HttpContext.RequestServices.GetRequiredService<AgentPlatform.WebApiGateway.Domain.ValueObjects.EnvironmentName>();
+                throw new WorkflowNotPromotedException(workflowId.ToString(), served.ToString());
             }
 
             var runId = await _runService
-                .StartRunAsync(new StartRunRequest(workflowId, request.InputPayloadJson, StartedByUserId: startedByUserId, TriggerId: triggerId), tenantId)
+                .StartRunAsync(new StartRunRequest(workflowId, request.InputPayloadJson, StartedByUserId: startedByUserId), tenantId)
                 .ConfigureAwait(false);
 
             return Accepted($"/api/v1/runs/{runId}", new StartRunHttpResponse(runId.ToString()));
@@ -510,34 +505,6 @@ public sealed class RunsController : ControllerBase
     {
         var sub = User.FindFirst("sub")?.Value ?? User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
         return Guid.TryParse(sub, out var userId) && userId != Guid.Empty ? userId : null;
-    }
-
-    /// <summary>Decides who a started run is attributed to.</summary>
-    /// <param name="tenantId">The caller's validated tenant.</param>
-    /// <param name="cancellationToken">Cancellation.</param>
-    /// <returns>A user id for a user caller, or a trigger id (and no user) when the subject is an enabled trigger of the tenant.</returns>
-    /// <remarks>
-    /// Steps:
-    /// 1. Read the sub claim; none means no attribution.
-    /// 2. If the subject is an enabled trigger of this tenant (a trigger caller presents its trigger id as sub), record
-    ///    TriggerId and leave the user null: the trigger's id is not a tenancy user, so it must never reach StartedByUserId.
-    /// 3. Otherwise the subject is a user: record it as the starter.
-    /// </remarks>
-    private async Task<(Guid? StartedByUserId, Guid? TriggerId)> ResolveStarterAsync(TenantId tenantId, CancellationToken cancellationToken)
-    {
-        var subject = ResolveCallerUserId();
-        if (subject is null)
-        {
-            return (null, null);
-        }
-
-        if (_triggerVerifier is not null
-            && await _triggerVerifier.IsEnabledTriggerAsync(tenantId.Value, subject.Value, null, cancellationToken).ConfigureAwait(false))
-        {
-            return (null, subject);
-        }
-
-        return (subject, null);
     }
 
     /// <summary>Resolves the calling tenant from the ambient, claims-populated Multi-Tenancy accessor.</summary>

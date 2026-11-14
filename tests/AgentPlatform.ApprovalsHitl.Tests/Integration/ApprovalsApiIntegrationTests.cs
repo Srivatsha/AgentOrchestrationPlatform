@@ -29,6 +29,8 @@ using DurableTask.SqlServer;
 
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -46,11 +48,11 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
 {
     // Fixed, publicly-visible, test-only keys (never real secrets). They differ, as the host requires.
     private const string UserKey = "dGVzdC11c2VyLWtleS1ub3QtYS1zZWNyZXQtMDAwMDAwMQ==";
-    private const string ServiceKey = "dGVzdC1zZXJ2aWNlLWtleS1ub3QtYS1zZWNyZXQtMDAwMDAw";
+    private const string OtherSymmetricKey = "dGVzdC1zZXJ2aWNlLWtleS1ub3QtYS1zZWNyZXQtMDAwMDAw";
     private const string UserIssuer = "https://webapi-gateway.local.agentplatform";
     private const string UserAudience = "agentplatform-console";
-    private const string ServiceIssuer = "agentplatform-agent-runner";
-    private const string ServiceAudience = "agentplatform-approvals-service";
+    private const string ServiceIssuer = ServiceTestTokens.Issuer;
+    private const string ServiceAudience = ServiceTestTokens.Audience;
     private const string DtfSchema = "dtapprapitests";
 
     private readonly ApprovalsFactory _factory;
@@ -89,7 +91,13 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
                 ["Jwt:SigningKeyBase64"] = UserKey,
                 ["ServiceAuth:Issuer"] = ServiceIssuer,
                 ["ServiceAuth:Audience"] = ServiceAudience,
-                ["ServiceAuth:SigningKeyBase64"] = ServiceKey,
+                // The host receives only the PUBLIC half of a test-time RSA key (never a private or symmetric service key).
+                ["ServiceAuth:PublicKeyPem"] = ServiceTestTokens.PublicPem,
+                ["ConnectionStrings:Gateway"] = TestSupport.ConnectionString,
+                ["ConnectionStrings:WorkflowRegistry"] = TestSupport.ConnectionString,
+                ["ConnectionStrings:AssetsDatabase"] = TestSupport.ConnectionString,
+                ["ConnectionStrings:AgentToolkitDatabase"] = TestSupport.ConnectionString,
+                ["ConnectionStrings:AgentRuntimeDatabase"] = TestSupport.ConnectionString,
                 ["DurableTask:TaskHubName"] = DtfSchema,
                 ["DurableTask:SchemaName"] = DtfSchema,
             };
@@ -97,6 +105,14 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
             {
                 Environment.SetEnvironmentVariable(key.Replace(":", "__"), value);
             }
+
+            // No real SMTP relay exists here, and every refused connection to port 25 costs seconds on Windows, which dominated this
+            // suite (a task creation notifies every assignee). The host gets an in-memory transport: zero delay, same code path above it.
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<AgentPlatform.ApprovalsHitl.Infrastructure.ExternalServices.ISmtpMailTransport>();
+                services.AddSingleton<AgentPlatform.ApprovalsHitl.Infrastructure.ExternalServices.ISmtpMailTransport, InstantMailTransport>();
+            });
         }
     }
 
@@ -139,8 +155,7 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
 
     private string UserToken(Guid userId, Guid? tenantId = null) => Mint(UserKey, UserIssuer, UserAudience, tenantId ?? _tenantId, userId.ToString());
 
-    private string ServiceToken(Guid? tenantId = null) =>
-        Mint(ServiceKey, ServiceIssuer, ServiceAudience, tenantId ?? _tenantId, "service:agent-runner", new Claim("token_use", "service"));
+    private string ServiceToken(Guid? tenantId = null) => ServiceTestTokens.Mint(tenantId ?? _tenantId);
 
     private HttpClient Client(string? token)
     {
@@ -163,7 +178,7 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
     /// <summary>Creates a Pending task for <paramref name="runId"/> through the real route, as the Runner would.</summary>
     private async Task<Guid> CreateTaskAsync(Guid runId, string nodeId = "Gate")
     {
-        using var response = await Client(ServiceToken()).PostAsJsonAsync("/api/v1/approval-tasks", new { runId, nodeId, assigneeRule = "role:Approver", slaWindowMinutes = 60 });
+        using var response = await Client(ServiceToken()).PostAsJsonAsync("/internal/v1/approval-tasks", new { runId, nodeId, assigneeRule = "role:Approver", slaWindowMinutes = 60 });
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<Created>())!.ApprovalTaskId;
     }
@@ -186,8 +201,8 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
 
     /// <summary>No token at all is 401 on every route.</summary>
     [Theory]
-    [InlineData("POST", "/api/v1/approval-tasks")]
-    [InlineData("POST", "/api/v1/approval-tasks/cancel-for-run")]
+    [InlineData("POST", "/internal/v1/approval-tasks")]
+    [InlineData("POST", "/internal/v1/approval-tasks/cancel-for-run")]
     [InlineData("POST", "/api/v1/approval-tasks/00000000-0000-0000-0000-000000000001/resolve")]
     [InlineData("GET", "/api/v1/approval-tasks/00000000-0000-0000-0000-000000000001")]
     [InlineData("GET", "/api/v1/approval-tasks/pending")]
@@ -241,8 +256,8 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
         var taskId = await CreateTaskAsync(runId);
         var user = Client(UserToken(_approverId));
 
-        using var create = await user.PostAsJsonAsync("/api/v1/approval-tasks", new { runId, nodeId = "Gate", assigneeRule = "role:Approver", slaWindowMinutes = 60 });
-        using var cancel = await user.PostAsJsonAsync("/api/v1/approval-tasks/cancel-for-run", new { runId });
+        using var create = await user.PostAsJsonAsync("/internal/v1/approval-tasks", new { runId, nodeId = "Gate", assigneeRule = "role:Approver", slaWindowMinutes = 60 });
+        using var cancel = await user.PostAsJsonAsync("/internal/v1/approval-tasks/cancel-for-run", new { runId });
 
         foreach (var response in new[] { create, cancel })
         {
@@ -252,15 +267,15 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
         Assert.Equal("Pending", (await ReadAsync(taskId)).Status);
     }
 
-    /// <summary>The keys and audiences are separate: a token signed with the user key but claiming the service audience, and the reverse, are both refused.</summary>
+    /// <summary>The key families are separate: a token signed with the user key but claiming the service audience, and a service-signed token presented as a user token, are both refused.</summary>
     [Fact]
     public async Task CrossSignedTokens_AreRefused()
     {
         var runId = await NewRunAsync();
-        var userKeyServiceAudience = Mint(UserKey, ServiceIssuer, ServiceAudience, _tenantId, "service:agent-runner", new Claim("token_use", "service"));
-        var serviceKeyUserAudience = Mint(ServiceKey, UserIssuer, UserAudience, _tenantId, _approverId.ToString());
+        var userKeyServiceAudience = Mint(UserKey, ServiceIssuer, ServiceAudience, _tenantId, "agent-runner", new Claim("token_use", "service"));
+        var serviceKeyUserAudience = ServiceTestTokens.MintClaiming(UserIssuer, UserAudience, _tenantId, _approverId.ToString());
 
-        using var forgedService = await Client(userKeyServiceAudience).PostAsJsonAsync("/api/v1/approval-tasks", new { runId, nodeId = "Gate", assigneeRule = "role:Approver", slaWindowMinutes = 60 });
+        using var forgedService = await Client(userKeyServiceAudience).PostAsJsonAsync("/internal/v1/approval-tasks", new { runId, nodeId = "Gate", assigneeRule = "role:Approver", slaWindowMinutes = 60 });
         using var forgedUser = await Client(serviceKeyUserAudience).GetAsync("/api/v1/approval-tasks/pending");
 
         Assert.Equal(HttpStatusCode.Unauthorized, forgedService.StatusCode);
@@ -274,7 +289,7 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
         var runId = await NewRunAsync();
         var token = Mint(UserKey, UserIssuer, UserAudience, _tenantId, _approverId.ToString(), new Claim("token_use", "service"));
 
-        using var response = await Client(token).PostAsJsonAsync("/api/v1/approval-tasks", new { runId, nodeId = "Gate", assigneeRule = "role:Approver", slaWindowMinutes = 60 });
+        using var response = await Client(token).PostAsJsonAsync("/internal/v1/approval-tasks", new { runId, nodeId = "Gate", assigneeRule = "role:Approver", slaWindowMinutes = 60 });
 
         Assert.True(response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden);
     }
@@ -420,7 +435,7 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
         {
         }
 
-        using var response = await Client(ServiceToken()).PostAsJsonAsync("/api/v1/approval-tasks/cancel-for-run", new { runId });
+        using var response = await Client(ServiceToken()).PostAsJsonAsync("/internal/v1/approval-tasks/cancel-for-run", new { runId });
         var body = await response.Content.ReadFromJsonAsync<CloseResult>();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -435,18 +450,40 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
 
     private sealed record CloseResult(int Closed);
 
-    /// <summary>A service token minted for another tenant cannot close this tenant's run's tasks.</summary>
+    /// <summary>A service token minted for another tenant cannot close this tenant's run's tasks (a 404, like a missing run).</summary>
     [Fact]
-    public async Task CancelForRun_FromAnotherTenantsServiceToken_ClosesNothing()
+    public async Task CancelForRun_FromAnotherTenantsServiceToken_Is404_ClosesNothing()
     {
         var runId = await NewRunAsync();
         var taskId = await CreateTaskAsync(runId);
 
-        using var response = await Client(ServiceToken(_otherTenantId)).PostAsJsonAsync("/api/v1/approval-tasks/cancel-for-run", new { runId });
-        var body = await response.Content.ReadFromJsonAsync<CloseResult>();
+        using var response = await Client(ServiceToken(_otherTenantId)).PostAsJsonAsync("/internal/v1/approval-tasks/cancel-for-run", new { runId });
 
-        Assert.Equal(0, body!.Closed);
+        // The acting tenant is confirmed against the run: another tenant's run is the same 404 as a run that does not exist.
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        using var missing = await Client(ServiceToken(_otherTenantId)).PostAsJsonAsync("/internal/v1/approval-tasks/cancel-for-run", new { runId = Guid.NewGuid() });
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
         Assert.Equal("Pending", (await ReadAsync(taskId)).Status);
+    }
+
+    /// <summary>A service token for another tenant cannot create a task on this tenant's run: the same 404 as a missing run, and nothing is created.</summary>
+    [Fact]
+    public async Task Create_ForAnotherTenantsRun_IsTheSame404AsAMissingRun_AndCreatesNothing()
+    {
+        var runId = await NewRunAsync();
+        var body = new { runId, nodeId = "ForeignGate", assigneeRule = "role:Approver", slaWindowMinutes = 60 };
+
+        using var foreign = await Client(ServiceToken(_otherTenantId)).PostAsJsonAsync("/internal/v1/approval-tasks", body);
+        using var missing = await Client(ServiceToken(_tenantId)).PostAsJsonAsync("/internal/v1/approval-tasks", new { runId = Guid.NewGuid(), nodeId = "ForeignGate", assigneeRule = "role:Approver", slaWindowMinutes = 60 });
+
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        await using var connection = new SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+        await using var count = connection.CreateCommand();
+        count.CommandText = "SELECT COUNT(*) FROM hitl.ApprovalTasks WHERE RunId = @R AND NodeId = 'ForeignGate'";
+        count.Parameters.AddWithValue("@R", runId);
+        Assert.Equal(0, (int)(await count.ExecuteScalarAsync())!);
     }
 
     // --- GET /api/v1/approval-tasks/{id} visibility (security N1) ----------------------------------

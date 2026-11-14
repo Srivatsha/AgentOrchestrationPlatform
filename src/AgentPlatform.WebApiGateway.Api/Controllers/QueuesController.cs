@@ -1,4 +1,5 @@
 // File: QueuesController.cs
+// Route authorization (build-platform-api-consolidation): every write declares the SAME permission code the service checks inside (defence in depth; the service check stays). Reads stay authenticated-only because no *.view code exists and the service scopes what each member sees.
 // Added 2026-10-29 (Tier 5). Translates HTTP <-> the real Work Queues Service (Tier 4) calls -
 // authorization (queues.manage) is enforced inside IWorkQueueManagementService/IQueueWriter
 // themselves. See ProjectsController.cs's header for why this returns Application DTOs directly.
@@ -11,12 +12,15 @@ using AgentPlatform.QueuesService.Domain.Exceptions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
+using AgentPlatform.IdentityAccess.Application.Models;
+using AgentPlatform.PlatformApi.Security.Authorization;
+
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 
 /// <summary>HTTP entry point for the Queues module: list/create queues, list/add items.</summary>
 [ApiController]
 [Route("api/v1/queues")]
-[Authorize]
+[AuthorizeCaller(PrincipalKind.User)]
 public sealed class QueuesController : ControllerBase
 {
     private readonly IWorkQueueManagementService _management;
@@ -65,6 +69,7 @@ public sealed class QueuesController : ControllerBase
     /// <summary>Creates a queue. Requires <c>queues.manage</c>. Returns 404 for a project id that is
     /// missing or belongs to another tenant (indistinguishable), and 409 for a duplicate queue name.</summary>
     [HttpPost]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageQueues)]
     public async Task<IActionResult> Create([FromBody] CreateQueueRequest request)
     {
         try
@@ -127,6 +132,7 @@ public sealed class QueuesController : ControllerBase
     /// <c>queues.manage</c> (403 before any lookup). 204 on success; 404 for an unknown, foreign or
     /// wrong-queue item (indistinguishable); 409 when the item is not Failed or Abandoned.</summary>
     [HttpPost("{queueId:guid}/items/{itemId:guid}/requeue")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageQueues)]
     public async Task<IActionResult> RequeueItem(Guid queueId, Guid itemId)
     {
         try
@@ -156,6 +162,7 @@ public sealed class QueuesController : ControllerBase
 
     /// <summary>Adds an item to a queue. Requires <c>queues.manage</c>; idempotent when Reference is supplied.</summary>
     [HttpPost("{queueId:guid}/items")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageQueues)]
     public async Task<IActionResult> AddItem(Guid queueId, [FromBody] AddQueueItemRequest request)
     {
         try

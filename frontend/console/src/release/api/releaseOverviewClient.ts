@@ -7,7 +7,7 @@
 // the pages built on it name no environment themselves.
 
 import { apiFetch } from '../../api/httpClient';
-import { WORKFLOW_REGISTRY_BASE_URL } from '../../studio/api/config';
+import { API_BASE_URL } from '../../studio/api/config';
 
 /** The newest draft of a workflow, as the overview reports it. */
 export interface LatestDraftDto {
@@ -79,6 +79,6 @@ export class HttpReleaseOverviewClient implements IReleaseOverviewClient {
     if (query.pageSize !== undefined) params.set('pageSize', String(query.pageSize));
     if (query.cursor) params.set('cursor', query.cursor);
     const qs = params.toString();
-    return apiFetch<ReleaseOverviewPageDto>(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/release-overview${qs ? `?${qs}` : ''}`);
+    return apiFetch<ReleaseOverviewPageDto>(`${API_BASE_URL}/api/v1/workflows/release-overview${qs ? `?${qs}` : ''}`);
   }
 }

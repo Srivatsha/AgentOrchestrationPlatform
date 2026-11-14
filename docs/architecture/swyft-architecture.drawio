@@ -34,7 +34,7 @@
                 <mxCell id="rUser" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=12;fontFamily=Courier New;" value="/api/v1/*   person routes" vertex="1">
                     <mxGeometry height="34" width="270" x="340" y="232" as="geometry"/>
                 </mxCell>
-                <mxCell id="rSvc" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=12;fontFamily=Courier New;" value="/internal/v1/*   service routes" vertex="1">
+                <mxCell id="rSvc" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#666666;fontSize=12;fontFamily=Courier New;" value="/internal/v1/*   service routes (never routed by the public ingress)" vertex="1">
                     <mxGeometry height="34" width="270" x="620" y="232" as="geometry"/>
                 </mxCell>
                 <mxCell id="gw" parent="1" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6C8EBF;fontSize=12;" value="&lt;b&gt;Web API Gateway&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;runs, approvals inbox, Studio chat, dashboard, projects, queues, assets, personas, usage&lt;/font&gt;" vertex="1">
@@ -88,7 +88,7 @@
                 <mxCell id="signer" parent="1" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#FFE6CC;strokeColor=#D79B00;fontSize=12;" value="&lt;b&gt;Service token signer&lt;/b&gt; (Runner-only private key)" vertex="1">
                     <mxGeometry height="40" width="340" x="1010" y="388" as="geometry"/>
                 </mxCell>
-                <mxCell id="arch-v8" parent="1" style="text;html=1;fontSize=12;align=left;verticalAlign=middle;strokeColor=none;fillColor=none;fontColor=#555555;" value="Service account: agent-runner (create approval task, cancel for run, raise run events)" vertex="1">
+                <mxCell id="arch-v8" parent="1" style="text;html=1;fontSize=12;align=left;verticalAlign=middle;strokeColor=none;fillColor=none;fontColor=#555555;" value="Service account: agent-runner (svc.approval-tasks.create, svc.approval-tasks.cancel-for-run). Holds the PRIVATE service key." vertex="1">
                     <mxGeometry height="40" width="350" x="1010" y="440" as="geometry"/>
                 </mxCell>
                 <mxCell id="arch-v9" parent="1" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;dashed=1;dashPattern=8 4;fillColor=#FBEAEA;strokeColor=#B85450;verticalAlign=top;align=left;spacingLeft=12;spacingTop=6;fontStyle=1;fontSize=13;fontColor=#7A1F1F;" value="Isolated zone" vertex="1">
@@ -341,7 +341,7 @@
                 <mxCell id="papi-v8" parent="1" style="shape=note;whiteSpace=wrap;html=1;size=14;fillColor=#FFFDE7;strokeColor=#D6B656;fontSize=11;align=left;spacingLeft=8;verticalAlign=top;spacingTop=6;" value="&lt;b&gt;Why the Approvals key concern is solved&lt;/b&gt;&lt;br&gt;Today the Approvals service-token key must never be in the Gateway. After the merge the Platform API holds only the Runner&#39;s public key: it can check a service token but cannot create one, so a compromised web host still cannot act as the Runner." vertex="1">
                     <mxGeometry height="150" width="260" x="1270" y="120" as="geometry"/>
                 </mxCell>
-                <mxCell id="papi-v9" parent="1" style="shape=note;whiteSpace=wrap;html=1;size=14;fillColor=#FFFDE7;strokeColor=#D6B656;fontSize=11;align=left;spacingLeft=8;verticalAlign=top;spacingTop=6;" value="&lt;b&gt;Service accounts (least privilege)&lt;/b&gt;&lt;br&gt;agent-runner: approvals.create, approvals.cancel-for-run, runs.raise-event&lt;br&gt;trigger-scheduler: runs.start (its own trigger&#39;s workflow only)" vertex="1">
+                <mxCell id="papi-v9" parent="1" style="shape=note;whiteSpace=wrap;html=1;size=14;fillColor=#FFFDE7;strokeColor=#D6B656;fontSize=11;align=left;spacingLeft=8;verticalAlign=top;spacingTop=6;" value="&lt;b&gt;Service accounts (least privilege)&lt;/b&gt;&lt;br&gt;agent-runner: svc.approval-tasks.create, svc.approval-tasks.cancel-for-run (seeded by migration 0040; svc.run-events.raise is added with the call)&lt;br&gt;trigger-scheduler: svc.runs.start-for-trigger (its own trigger&#39;s workflow only)" vertex="1">
                     <mxGeometry height="115" width="260" x="1270" y="290" as="geometry"/>
                 </mxCell>
                 <mxCell id="papi-e10" edge="1" parent="1" source="c1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#1F5FBF;strokeWidth=2;fontSize=11;labelBackgroundColor=#FFFFFF;fontColor=#1A52A6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="aU" value="user token">

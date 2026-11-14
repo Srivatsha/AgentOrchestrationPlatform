@@ -9,7 +9,7 @@
 import { apiFetch } from '../../api/httpClient';
 import { fromGraphDocumentJson, type GraphDocumentHttpResponseJson } from '../domain/serialization/graphDocumentMapper';
 import type { WorkflowGraph } from '../domain/types';
-import { WORKFLOW_REGISTRY_BASE_URL } from './config';
+import { API_BASE_URL } from './config';
 
 /** An environment code as the Registry reports it (from its configured environment list, e.g. Dev, Staging, Prod). Not a closed union: the server owns the list. */
 export type EnvironmentName = string;
@@ -99,13 +99,13 @@ function toDetail(json: VersionDetailJson): VersionDetail {
 export class HttpVersionsClient implements IVersionsClient {
   /** @inheritdoc */
   listVersions(workflowId: string): Promise<VersionSummary[]> {
-    return apiFetch<VersionSummary[]>(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/versions`);
+    return apiFetch<VersionSummary[]>(`${API_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/versions`);
   }
 
   /** @inheritdoc */
   async getVersion(workflowId: string, versionId: string): Promise<VersionDetail> {
     const json = await apiFetch<VersionDetailJson>(
-      `${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/versions/${encodeURIComponent(versionId)}`,
+      `${API_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/versions/${encodeURIComponent(versionId)}`,
     );
     return toDetail(json);
   }
@@ -113,7 +113,7 @@ export class HttpVersionsClient implements IVersionsClient {
   /** @inheritdoc */
   async getHead(workflowId: string): Promise<VersionDetail | null> {
     const json = await apiFetch<VersionDetailJson | undefined>(
-      `${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/versions/head`,
+      `${API_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/versions/head`,
     );
     return json ? toDetail(json) : null;
   }
@@ -121,7 +121,7 @@ export class HttpVersionsClient implements IVersionsClient {
   /** @inheritdoc */
   async restoreVersion(workflowId: string, versionId: string): Promise<VersionDetail> {
     const json = await apiFetch<VersionDetailJson>(
-      `${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/versions/${encodeURIComponent(versionId)}/restore`,
+      `${API_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/versions/${encodeURIComponent(versionId)}/restore`,
       { method: 'POST' },
     );
     return toDetail(json);
@@ -129,13 +129,13 @@ export class HttpVersionsClient implements IVersionsClient {
 
   /** @inheritdoc */
   getPromotionOverview(workflowId: string): Promise<PromotionOverview> {
-    return apiFetch<PromotionOverview>(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/promotions`);
+    return apiFetch<PromotionOverview>(`${API_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/promotions`);
   }
 
   /** @inheritdoc */
   getPromotionCheck(workflowId: string, versionId: string): Promise<PromotionCheck> {
     return apiFetch<PromotionCheck>(
-      `${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/versions/${encodeURIComponent(versionId)}/promotion-check`,
+      `${API_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/versions/${encodeURIComponent(versionId)}/promotion-check`,
     );
   }
 }

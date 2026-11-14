@@ -15,11 +15,9 @@ using Xunit;
 /// <summary>Lifetime clamp tests for <see cref="ServiceTokenIssuer"/>.</summary>
 public sealed class ServiceTokenLifetimeTests
 {
-    private const string Key = "c3ZjLWRldi1wbGFjZWhvbGRlci1rZXktbm90LWEtc2VjcmV0LTAwMDE=";
-
     private static TimeSpan LifetimeOf(TimeSpan configured)
     {
-        var issuer = new ServiceTokenIssuer(Options.Create(new ServiceAuthOptions { SigningKeyBase64 = Key, Lifetime = configured }), TimeProvider.System);
+        var issuer = new ServiceTokenIssuer(Options.Create(new ServiceAuthOptions { PrivateKeyPem = AgentPlatform.AgentRunner.Tests.TestSupport.ServiceTestKeys.GeneratedPrivatePem, Lifetime = configured }), TimeProvider.System);
         var token = new JwtSecurityTokenHandler().ReadJwtToken(issuer.Mint(Guid.NewGuid()));
         return token.ValidTo - token.ValidFrom;
     }

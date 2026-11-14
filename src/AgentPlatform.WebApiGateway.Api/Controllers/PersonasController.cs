@@ -1,4 +1,5 @@
 // File: PersonasController.cs
+// Route authorization (build-platform-api-consolidation): every write declares the SAME permission code the service checks inside (defence in depth; the service check stays). Reads stay authenticated-only because no *.view code exists and the service scopes what each member sees.
 // Added 2026-10-29 (Tier 5). Translates HTTP <-> the real Identity & Access Service (Tier 4)
 // calls - authorization (personas.manage) is enforced inside IPersonaAssignmentService itself.
 // The highest-blast-radius module in this build (component-technical-specification.md §1's
@@ -8,14 +9,18 @@ using AgentPlatform.IdentityAccess.Application.Interfaces;
 using AgentPlatform.IdentityAccess.Domain.Exceptions;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
+using AgentPlatform.WebApiGateway.Api.Auth;
 using Microsoft.AspNetCore.Mvc;
+
+using AgentPlatform.IdentityAccess.Application.Models;
+using AgentPlatform.PlatformApi.Security.Authorization;
 
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 
 /// <summary>HTTP entry point for the Personas module: list personas, assign/revoke persona grants.</summary>
 [ApiController]
 [Route("api/v1/personas")]
-[Authorize]
+[AuthorizeCaller(PrincipalKind.User)]
 public sealed class PersonasController : ControllerBase
 {
     private readonly IPersonaCatalog _catalog;
@@ -43,6 +48,7 @@ public sealed class PersonasController : ControllerBase
 
     /// <summary>Grants a persona to a user. Requires <c>personas.manage</c>.</summary>
     [HttpPost("assign")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManagePersonas)]
     public async Task<IActionResult> Assign([FromBody] PersonaAssignmentRequest request)
     {
         try
@@ -59,6 +65,7 @@ public sealed class PersonasController : ControllerBase
     /// <summary>Revokes a user's persona grant. Requires <c>personas.manage</c>; rejected if this
     /// would leave the tenant with zero Admins.</summary>
     [HttpPost("revoke")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManagePersonas)]
     public async Task<IActionResult> Revoke([FromBody] PersonaAssignmentRequest request)
     {
         try

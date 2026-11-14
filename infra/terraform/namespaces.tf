@@ -6,7 +6,7 @@
 # new components land in the execution plane - conflating the two would make
 # every policy tweak show up as a namespace diff too.
 #
-# Segment split, per the blueprint's placement decision: the Web API Gateway
+# Segment split, per the blueprint's placement decision: the Platform API
 # (public-facing ingress) and everything reachable only from the execution
 # plane (Credential Broker, Agent Runtime, Agent Runner/Executor) are never
 # co-located in the same namespace. The "segment" label is what

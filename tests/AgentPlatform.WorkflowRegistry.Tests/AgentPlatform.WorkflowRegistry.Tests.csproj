@@ -15,7 +15,7 @@
     <ProjectReference Include="..\..\src\AgentPlatform.WorkflowRegistry.Domain\AgentPlatform.WorkflowRegistry.Domain.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.WorkflowRegistry.Application\AgentPlatform.WorkflowRegistry.Application.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.WorkflowRegistry.Infrastructure\AgentPlatform.WorkflowRegistry.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.WorkflowRegistry.Api\AgentPlatform.WorkflowRegistry.Api.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.PlatformApi\AgentPlatform.PlatformApi.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Domain\AgentPlatform.MultiTenancy.Domain.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
@@ -35,6 +35,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+    <Compile Include="..\Shared\BackgroundServicesOffForTests.cs" Link="TestSupport\BackgroundServicesOffForTests.cs" />
   </ItemGroup>
 
 </Project>

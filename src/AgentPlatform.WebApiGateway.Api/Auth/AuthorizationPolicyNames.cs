@@ -1,65 +1,75 @@
 // File: AuthorizationPolicyNames.cs
-// Named AuthorizationPolicy constants (each backed by PermissionAuthorizationHandler), per component-technical-specification.md §3's Security
-// checklist: "Policy-based authorization per endpoint ([Authorize(Policy = "CanPromoteWorkflow")]),
-// no role checks inlined in controller bodies." New authorization rules are added here as a new
-// named policy registration (Program.cs), never as an inline role check in a controller action -
-// OCP, per §3's own SOLID text ("new authorization rules are added as named AuthorizationPolicy
-// registrations, not by editing existing controller action filters").
+// Named authorization policies of the Gateway controllers, per component-technical-specification.md section 3's
+// Security checklist (no role checks inlined in controller bodies). Since build-platform-api-consolidation every policy
+// name is a CALLER POLICY: it names the principal kind (these are all person routes, so "user") and the permission, for
+// example "user:runs.view". One handler (CallerAuthorizationHandler in AgentPlatform.PlatformApi.Security) serves all of
+// them, answering from database personas for a user principal and refusing a service principal outright.
+// The constant NAMES are kept so controllers read as before; the VALUES are the encoded declarations the
+// route-enumeration test reads back from the endpoint metadata.
 
 namespace AgentPlatform.WebApiGateway.Api.Auth;
 
-/// <summary>Named authorization policies this component registers and enforces per endpoint.</summary>
+using AgentPlatform.PlatformApi.Security.Authorization;
+
+/// <summary>Named authorization policies this component enforces per endpoint (all user routes).</summary>
 public static class AuthorizationPolicyNames
 {
-    /// <summary>Required to call <c>POST /api/v1/runs</c> - the <c>runs.start</c> permission.</summary>
-    public const string CanStartRun = "CanStartRun";
+    private const string User = "user:";
 
-    /// <summary>Required to call <c>GET /api/v1/runs/{'{'}runId{'}'}</c> - the <c>runs.view</c> permission.</summary>
-    public const string CanReadRun = "CanReadRun";
+    /// <summary>Starting a run: the <c>runs.start</c> permission (a person). Trigger-fired runs start in process, not here.</summary>
+    public const string CanStartRun = User + PermissionCodes.RunsStart;
 
-    /// <summary>Cancelling a run (section 22). the <c>runs.cancel</c> permission (seeded for Admin, Project Owner and Author).</summary>
-    public const string CanCancelRun = "CanCancelRun";
+    /// <summary>Reading runs: the <c>runs.view</c> permission.</summary>
+    public const string CanReadRun = User + PermissionCodes.RunsView;
 
-    /// <summary>Required to call <c>POST /api/v1/approvals/{'{'}taskId{'}'}/resolve</c> - the <c>approvals.resolve</c> permission.</summary>
-    public const string CanResolveApproval = "CanResolveApproval";
+    /// <summary>Cancelling a run (section 22): the <c>runs.cancel</c> permission.</summary>
+    public const string CanCancelRun = User + PermissionCodes.RunsCancel;
 
-    /// <summary>
-    /// Required to call <c>GET /api/v1/connector-catalog</c> - the <c>workflows.view</c> permission.
-    /// Kept as its own named policy, distinct from <see cref="CanReadRun"/>, because the catalog is a
-    /// different resource (Studio's node palette, not a run), so narrowing either never couples to the other.
-    /// </summary>
-    public const string CanReadConnectorCatalog = "CanReadConnectorCatalog";
+    /// <summary>Resolving or listing approvals: the <c>approvals.resolve</c> permission.</summary>
+    public const string CanResolveApproval = User + PermissionCodes.ApprovalsResolve;
 
-    /// <summary>Re-running a run: the <c>runs.start</c> permission, with NO trigger-caller fallback (a trigger may only start its own workflow).</summary>
-    public const string CanRerunRun = "CanRerunRun";
+    /// <summary>The connector catalog (Studio's node palette): the <c>workflows.view</c> permission, kept as its own named policy.</summary>
+    public const string CanReadConnectorCatalog = User + PermissionCodes.WorkflowsView;
 
-    /// <summary>Reading Workflow Studio data (layouts, chat sessions, comments, audit feed, member directory): <c>workflows.view</c>.</summary>
-    public const string CanViewWorkflow = "CanViewWorkflow";
+    /// <summary>Re-running a run: the <c>runs.start</c> permission.</summary>
+    public const string CanRerunRun = User + PermissionCodes.RunsStart;
 
-    /// <summary>Changing Workflow Studio data (chat turns, chat session writes, layouts): <c>workflows.author</c>.</summary>
-    public const string CanAuthorWorkflow = "CanAuthorWorkflow";
+    /// <summary>Reading Workflow Studio data: <c>workflows.view</c>.</summary>
+    public const string CanViewWorkflow = User + PermissionCodes.WorkflowsView;
+
+    /// <summary>Changing Workflow Studio data: <c>workflows.author</c>.</summary>
+    public const string CanAuthorWorkflow = User + PermissionCodes.WorkflowsAuthor;
 
     /// <summary>Reading agents, tools and versions (section 21): <c>agents.view</c>.</summary>
-    public const string CanViewAgent = "CanViewAgent";
+    public const string CanViewAgent = User + PermissionCodes.AgentsView;
 
-    /// <summary>Creating and editing agents, saving drafts, archiving (section 21): <c>agents.manage</c>.</summary>
-    public const string CanManageAgent = "CanManageAgent";
+    /// <summary>Creating and editing agents (section 21): <c>agents.manage</c>.</summary>
+    public const string CanManageAgent = User + PermissionCodes.AgentsManage;
 
-    /// <summary>Publishing an agent version (section 21): <c>agents.publish</c>. The service re-checks it and applies maker-checker.</summary>
-    public const string CanPublishAgent = "CanPublishAgent";
+    /// <summary>Publishing an agent version (section 21): <c>agents.publish</c>.</summary>
+    public const string CanPublishAgent = User + PermissionCodes.AgentsPublish;
 
-    /// <summary>Creating and editing tools and saving drafts (section 21): <c>tools.manage</c>.</summary>
-    public const string CanManageTool = "CanManageTool";
+    /// <summary>Creating and editing tools (section 21): <c>tools.manage</c>.</summary>
+    public const string CanManageTool = User + PermissionCodes.ToolsManage;
 
-    /// <summary>Publishing a tool version (section 21): <c>tools.publish</c>. The service re-checks it and applies maker-checker.</summary>
-    public const string CanPublishTool = "CanPublishTool";
+    /// <summary>Publishing a tool version (section 21): <c>tools.publish</c>.</summary>
+    public const string CanPublishTool = User + PermissionCodes.ToolsPublish;
 
-    /// <summary>llm.settings.manage: tenant routing, require-project-keys and provider keys (controllers add the administrator or project-owner rule).</summary>
-    public const string CanManageLlmSettings = "CanManageLlmSettings";
+    /// <summary>Tenant routing, require-project-keys and provider keys: <c>llm.settings.manage</c>.</summary>
+    public const string CanManageLlmSettings = User + PermissionCodes.LlmSettingsManage;
 
-    /// <summary>usage.view: the LLM usage report (the controller limits a Project Owner to their projects).</summary>
-    public const string CanViewUsage = "CanViewUsage";
+    /// <summary>The LLM usage report: <c>usage.view</c>.</summary>
+    public const string CanViewUsage = User + PermissionCodes.UsageView;
 
-    /// <summary>Policy for the Admin-only user directory: requires personas.manage.</summary>
-    public const string CanManagePersonas = "CanManagePersonas";
+    /// <summary>The Admin-only user directory: <c>personas.manage</c>.</summary>
+    public const string CanManagePersonas = User + PermissionCodes.PersonasManage;
+
+    /// <summary>Project and member writes: <c>projects.manage</c> (Admin and Project Owner).</summary>
+    public const string CanManageProjects = User + PermissionCodes.ProjectsManage;
+
+    /// <summary>Queue and queue-item writes: <c>queues.manage</c> (Admin, Project Owner, Author).</summary>
+    public const string CanManageQueues = User + PermissionCodes.QueuesManage;
+
+    /// <summary>Asset writes: <c>assets.manage</c> (Admin, Project Owner, Author).</summary>
+    public const string CanManageAssets = User + PermissionCodes.AssetsManage;
 }

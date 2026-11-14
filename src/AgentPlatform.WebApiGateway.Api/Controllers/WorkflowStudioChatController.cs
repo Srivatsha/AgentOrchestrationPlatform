@@ -27,12 +27,15 @@ using AgentPlatform.WebApiGateway.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
+using AgentPlatform.IdentityAccess.Application.Models;
+using AgentPlatform.PlatformApi.Security.Authorization;
+
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 
 /// <summary>HTTP entry point for Agent Studio's AI-assisted workflow chat.</summary>
 [ApiController]
 [Route("api/v1/workflow-studio")]
-[Authorize]
+[AuthorizeCaller(PrincipalKind.User)]
 public sealed class WorkflowStudioChatController : ControllerBase
 {
     /// <summary>

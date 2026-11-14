@@ -11,10 +11,10 @@ import { mockServer } from '../../api/mocks/server';
 import { HttpPromotionClient } from './promotionClient';
 import { HttpWorkflowPublishClient } from './publishClient';
 import { HttpVersionsClient } from './versionsClient';
-import { WORKFLOW_REGISTRY_BASE_URL } from './config';
+import { API_BASE_URL } from './config';
 import type { WorkflowGraph } from '../domain/types';
 
-const B = WORKFLOW_REGISTRY_BASE_URL;
+const B = API_BASE_URL;
 const graph: WorkflowGraph = {
   startNodeId: 'a',
   nodes: [{ nodeId: 'a', nodeType: 'terminal', displayName: 'A', properties: { k: 'v' } }],

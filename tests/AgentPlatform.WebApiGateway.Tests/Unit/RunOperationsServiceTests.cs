@@ -1,12 +1,9 @@
 // File: RunOperationsServiceTests.cs
 // Unit tests for the real WorkflowRunCanceller (cancel and run-again, component-technical-specification.md
-// section 22), the real ApprovalInbox, and the real HttpApprovalTaskService - each exercised against
-// hand-written fakes of the ports it composes (the fakes in Fakes.cs), never a mocking library. The
-// HTTP client is a real HttpClient over a scripted handler so the status mapping and token forwarding
-// are the real code's, not a fake's.
+// section 22) and the real ApprovalInbox - each exercised against
+// hand-written fakes of the ports it composes (the fakes in Fakes.cs), never a mocking library. (The
+// Gateway-to-Approvals hop is now in process; its adapter is covered by InProcessApprovalTaskServiceTests.)
 
-using System.Net;
-using System.Net.Http.Headers;
 using AgentPlatform.WebApiGateway.Application.Dtos;
 using AgentPlatform.WebApiGateway.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Application.Services;
@@ -14,7 +11,6 @@ using AgentPlatform.WebApiGateway.Domain.Entities;
 using AgentPlatform.WebApiGateway.Domain.Enums;
 using AgentPlatform.WebApiGateway.Domain.Exceptions;
 using AgentPlatform.WebApiGateway.Domain.ValueObjects;
-using AgentPlatform.WebApiGateway.Infrastructure.ExternalServices;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -269,102 +265,4 @@ public sealed class RunOperationsServiceTests
     private static ApprovalTaskView View(Guid id) =>
         new(id, Guid.NewGuid(), "Gate", "Manager approval", "Role", "Approver", "Pending", DateTime.UtcNow, DateTime.UtcNow.AddHours(1),
             Guid.NewGuid(), "Expenses", 1, null, null, null, null, null);
-
-    // --- HttpApprovalTaskService -----------------------------------------------------------------
-
-    private sealed class ScriptedHandler : HttpMessageHandler
-    {
-        public HttpStatusCode Status { get; set; } = HttpStatusCode.NoContent;
-        public string Body { get; set; } = string.Empty;
-        public Exception? Throw { get; set; }
-        public HttpRequestMessage? Last { get; private set; }
-        public string? LastBody { get; private set; }
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            Last = request;
-            LastBody = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
-            if (Throw is not null)
-            {
-                throw Throw;
-            }
-
-            return new HttpResponseMessage(Status) { Content = new StringContent(Body, System.Text.Encoding.UTF8, "application/json") };
-        }
-    }
-
-    private sealed class FixedToken : ICallerBearerToken
-    {
-        public string? Token { get; init; }
-    }
-
-    private static (HttpApprovalTaskService Service, ScriptedHandler Handler) Client(string? token = "caller-token")
-    {
-        var handler = new ScriptedHandler();
-        var service = new HttpApprovalTaskService(
-            new HttpClient(handler) { BaseAddress = new Uri("http://approvals.test") },
-            new FixedToken { Token = token },
-            NullLogger<HttpApprovalTaskService>.Instance);
-        return (service, handler);
-    }
-
-    /// <summary>Resolve forwards the caller's own token and sends no resolver id of any kind.</summary>
-    [Fact]
-    public async Task HttpApprovals_Resolve_ForwardsCallersToken_AndSendsNoResolverId()
-    {
-        var (service, handler) = Client();
-        var resolver = new UserId(Guid.NewGuid());
-
-        await service.ResolveAsync(new ApprovalTaskId(Guid.NewGuid()), ApprovalDecision.Approved, resolver, "ok");
-
-        Assert.Equal(new AuthenticationHeaderValue("Bearer", "caller-token"), handler.Last!.Headers.Authorization);
-        Assert.DoesNotContain(resolver.Value.ToString(), handler.LastBody!, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("resolver", handler.LastBody!, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("Approved", handler.LastBody!);
-    }
-
-    /// <summary>Each Approvals status maps to the exception the controller turns into the matching HTTP status.</summary>
-    [Theory]
-    [InlineData(HttpStatusCode.Conflict, typeof(TaskAlreadyResolvedException))]
-    [InlineData(HttpStatusCode.Forbidden, typeof(ApprovalNotPermittedException))]
-    [InlineData(HttpStatusCode.NotFound, typeof(ApprovalTaskNotFoundException))]
-    [InlineData(HttpStatusCode.Unauthorized, typeof(ApprovalsServiceUnavailableException))]
-    [InlineData(HttpStatusCode.InternalServerError, typeof(ApprovalsServiceUnavailableException))]
-    public async Task HttpApprovals_Resolve_MapsStatusCodes(HttpStatusCode status, Type expected)
-    {
-        var (service, handler) = Client();
-        handler.Status = status;
-
-        var ex = await Assert.ThrowsAnyAsync<Exception>(() => service.ResolveAsync(new ApprovalTaskId(Guid.NewGuid()), ApprovalDecision.Rejected, new UserId(Guid.NewGuid()), "no"));
-
-        Assert.IsType(expected, ex);
-    }
-
-    /// <summary>A transport failure is "service unavailable", not an unhandled exception.</summary>
-    [Fact]
-    public async Task HttpApprovals_TransportFailure_IsServiceUnavailable()
-    {
-        var (service, handler) = Client();
-        handler.Throw = new HttpRequestException("connection refused");
-
-        await Assert.ThrowsAsync<ApprovalsServiceUnavailableException>(() => service.ListVisibleTaskIdsAsync(ApprovalListState.Pending, 10));
-    }
-
-    /// <summary>List reads the ids from the Approvals response, using the pending or closed route with the caller's token.</summary>
-    [Fact]
-    public async Task HttpApprovals_List_ReadsIds_FromTheRightRoute()
-    {
-        var id = Guid.NewGuid();
-        var (service, handler) = Client();
-        handler.Status = HttpStatusCode.OK;
-        handler.Body = $"[{{\"approvalTaskId\":\"{id}\"}}]";
-
-        var pending = await service.ListVisibleTaskIdsAsync(ApprovalListState.Pending, 10);
-        Assert.Equal(new[] { id }, pending);
-        Assert.EndsWith("/api/v1/approval-tasks/pending", handler.Last!.RequestUri!.AbsolutePath);
-
-        await service.ListVisibleTaskIdsAsync(ApprovalListState.Closed, 500);
-        Assert.Contains("limit=200", handler.Last!.RequestUri!.Query);
-        Assert.Equal("caller-token", handler.Last.Headers.Authorization!.Parameter);
-    }
 }

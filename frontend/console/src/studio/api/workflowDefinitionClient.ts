@@ -11,7 +11,7 @@ import { apiFetch } from '../../api/httpClient';
 import { ApiError } from '../../api/errors';
 import { fromGraphDocumentJson, type GraphDocumentHttpResponseJson } from '../domain/serialization/graphDocumentMapper';
 import type { WorkflowGraph } from '../domain/types';
-import { WORKFLOW_REGISTRY_BASE_URL } from './config';
+import { API_BASE_URL } from './config';
 
 /** One workflow definition, matching `WorkflowSummaryHttpDto` on the Registry. */
 export interface WorkflowDefinitionSummary {
@@ -56,7 +56,7 @@ export interface IWorkflowDefinitionClient {
 export class HttpWorkflowDefinitionClient implements IWorkflowDefinitionClient {
   /** @inheritdoc */
   createWorkflow(name: string, description: string | null, projectId: string | null, createdBy: string): Promise<{ workflowId: string }> {
-    return apiFetch(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows`, {
+    return apiFetch(`${API_BASE_URL}/api/v1/workflows`, {
       method: 'POST',
       body: { name, description, projectId, createdBy },
     });
@@ -65,13 +65,13 @@ export class HttpWorkflowDefinitionClient implements IWorkflowDefinitionClient {
   /** @inheritdoc */
   listWorkflows(projectId?: string | null): Promise<WorkflowDefinitionSummary[]> {
     const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
-    return apiFetch<WorkflowDefinitionSummary[]>(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows${qs}`);
+    return apiFetch<WorkflowDefinitionSummary[]>(`${API_BASE_URL}/api/v1/workflows${qs}`);
   }
 
   /** @inheritdoc */
   async getWorkflow(workflowId: string): Promise<WorkflowDefinitionSummary | null> {
     try {
-      return await apiFetch<WorkflowDefinitionSummary>(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}`);
+      return await apiFetch<WorkflowDefinitionSummary>(`${API_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}`);
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) {
         return null;
@@ -83,14 +83,14 @@ export class HttpWorkflowDefinitionClient implements IWorkflowDefinitionClient {
   /** @inheritdoc */
   async getLatestDraft(workflowId: string): Promise<WorkflowGraph | null> {
     const response = await apiFetch<GraphDocumentHttpResponseJson | undefined>(
-      `${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/versions/draft`,
+      `${API_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/versions/draft`,
     );
     return response ? fromGraphDocumentJson(response) : null;
   }
 
   /** @inheritdoc */
   updateWorkflow(workflowId: string, name: string, description: string | null): Promise<void> {
-    return apiFetch(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}`, {
+    return apiFetch(`${API_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}`, {
       method: 'PUT',
       body: { name, description },
     });
@@ -98,7 +98,7 @@ export class HttpWorkflowDefinitionClient implements IWorkflowDefinitionClient {
 
   /** @inheritdoc */
   deleteWorkflow(workflowId: string): Promise<void> {
-    return apiFetch(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}`, {
+    return apiFetch(`${API_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}`, {
       method: 'DELETE',
     });
   }

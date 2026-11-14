@@ -5,7 +5,7 @@
 // stores it and the Registry cannot return it again (only a hash is persisted).
 
 import { apiFetch } from '../../api/httpClient';
-import { WORKFLOW_REGISTRY_BASE_URL } from './config';
+import { API_BASE_URL } from './config';
 
 /** One trigger, matching the Registry's `TriggerHttpResponse`. Carries no secret. */
 export interface TriggerDto {
@@ -34,7 +34,7 @@ export interface ITriggersClient {
   setEnabled(workflowId: string, triggerId: string, enabled: boolean): Promise<TriggerDto>;
 }
 
-const base = (workflowId: string) => `${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/triggers`;
+const base = (workflowId: string) => `${API_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/triggers`;
 
 /** The real HTTP implementation. */
 export class HttpTriggersClient implements ITriggersClient {

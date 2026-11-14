@@ -17,6 +17,9 @@
 # segment=web-tier (see namespaces.tf), no pod there can ever satisfy this
 # rule, however it's labeled.
 #
+# (Zones: the Platform API replaced the Gateway, Registry and Approvals hosts; see the web-zone
+# policies at the end of this file and docs/network-isolation-design.md.)
+#
 # Architecturally this also matches how the platform actually talks between
 # tiers: per build-web-api-gateway/SKILL.md's chat decision, the Web API
 # dispatches runs via the Durable Task Framework client directly against the
@@ -106,6 +109,83 @@ resource "kubernetes_network_policy_v1" "credential_broker_isolation" {
       ports {
         protocol = "TCP"
         port     = var.credential_broker_port
+      }
+    }
+  }
+}
+
+# ---------------------------------------------------------------------------------------------
+# Web zone (build-platform-api-consolidation): the Platform API is the only workload here and the
+# only thing public ingress reaches. Three trust zones: web (Platform API), execution (Agent Runner
+# Worker) and isolated (Credential Broker, the credential_broker_isolation rule above).
+#
+# What this adds: default-deny ingress for the web-tier namespace, then one allow rule for port 5000
+# (the Platform API's single port) from (a) the ingress controller's namespace and (b) execution-zone
+# pods, which is the Runner calling the internal routes under /internal/v1.
+# What it cannot do: a NetworkPolicy matches addresses and ports, not URL paths. Keeping /internal/v1
+# off the public internet is the allow-list Ingress in infra/k8s/base/webtier/ingress.yaml (it never
+# routes that prefix), proved by infra/network-policy-test/test-internal-route-isolation.sh. The host
+# also refuses user tokens on /internal/v1.
+# The web-tier namespace still has no allow rule toward the Broker, so nothing changed for it: the
+# Broker's ingress allow-list names execution-zone sources only.
+# ---------------------------------------------------------------------------------------------
+resource "kubernetes_network_policy_v1" "web_tier_default_deny" {
+  metadata {
+    name      = "default-deny-ingress"
+    namespace = kubernetes_namespace.web_tier.metadata[0].name
+  }
+  spec {
+    pod_selector {}
+    policy_types = ["Ingress"]
+  }
+}
+
+resource "kubernetes_network_policy_v1" "platform_api_ingress" {
+  metadata {
+    name      = "platform-api-ingress"
+    namespace = kubernetes_namespace.web_tier.metadata[0].name
+  }
+  spec {
+    pod_selector {
+      match_labels = {
+        app = "platform-api"
+      }
+    }
+    policy_types = ["Ingress"]
+
+    # (a) The ingress controller (OpenShift labels its router namespace with this key).
+    ingress {
+      from {
+        namespace_selector {
+          match_labels = {
+            "policy-group.network.openshift.io/ingress" = ""
+          }
+        }
+      }
+      ports {
+        protocol = "TCP"
+        port     = var.platform_api_port
+      }
+    }
+
+    # (b) The Agent Runner (execution zone) calling /internal/v1: same AND-ed namespace and pod
+    # selector shape as the execution-zone rules above.
+    ingress {
+      from {
+        namespace_selector {
+          match_labels = {
+            segment = "execution-plane"
+          }
+        }
+        pod_selector {
+          match_labels = {
+            "network-segment" = "execution-plane"
+          }
+        }
+      }
+      ports {
+        protocol = "TCP"
+        port     = var.platform_api_port
       }
     }
   }

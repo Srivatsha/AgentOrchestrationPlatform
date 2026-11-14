@@ -4,10 +4,10 @@
 // whether a cron expression is valid (it parses with Cronos and answers 400); the check here only
 // catches the obvious typo before a round trip.
 
-import { WORKFLOW_REGISTRY_BASE_URL } from '../../api/config';
+import { PUBLIC_API_URL } from '../../api/config';
 
 /** The URL a caller POSTs to in order to fire a webhook trigger. */
-export function webhookUrl(triggerId: string, baseUrl: string = WORKFLOW_REGISTRY_BASE_URL): string {
+export function webhookUrl(triggerId: string, baseUrl: string = PUBLIC_API_URL): string {
   return `${baseUrl.replace(/\/+$/, '')}/api/v1/triggers/${encodeURIComponent(triggerId)}/webhook`;
 }
 

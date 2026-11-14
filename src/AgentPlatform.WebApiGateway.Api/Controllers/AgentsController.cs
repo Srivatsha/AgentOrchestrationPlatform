@@ -27,12 +27,15 @@ using AgentPlatform.WebApiGateway.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
+using AgentPlatform.IdentityAccess.Application.Models;
+using AgentPlatform.PlatformApi.Security.Authorization;
+
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 
 /// <summary>Agents and their versions: list, read, create, draft, publish, archive.</summary>
 [ApiController]
 [Route("api/v1/agents")]
-[Authorize]
+[AuthorizeCaller(PrincipalKind.User)]
 public sealed class AgentsController : CatalogControllerBase
 {
     private readonly IAgentCatalogReader _reader;

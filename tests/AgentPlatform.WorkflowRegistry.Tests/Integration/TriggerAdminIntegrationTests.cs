@@ -1,25 +1,22 @@
 // File: TriggerAdminIntegrationTests.cs
 // Real-database proof of the trigger management service Studio uses, and of the full scheduled
 // path behind it: a Cron trigger created through ITriggerAdminService is picked up by the REAL
-// scheduler (real repository, real fire ledger, real CronTrigger) and starts a run through the REAL
-// HttpWorkflowRunTrigger - only the final HTTP hop to the Gateway is a recording stub, so the test
-// can assert exactly what would have been sent (bearer token tenant, workflow id) without a
-// Gateway process. A webhook trigger's secret is generated server-side, shown once, stored only as
+// scheduler (real repository, real fire ledger, real CronTrigger) and asks the run starter to start
+// the trigger's workflow exactly once. The starter itself is a recording double here: the in-process
+// starter (trigger-scheduler service account, permission check, tenant confinement, idempotency) is
+// proven against the real host and database in the Platform API tests (InProcessWorkflowRunTriggerTests). A webhook trigger's secret is generated server-side, shown once, stored only as
 // a hash, and authenticates through the real WebhookTrigger.
 
-using System.IdentityModel.Tokens.Jwt;
-using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using AgentPlatform.WorkflowRegistry.Application.Models;
 using AgentPlatform.WorkflowRegistry.Application.Services;
 using AgentPlatform.WorkflowRegistry.Domain.Exceptions;
 using AgentPlatform.WorkflowRegistry.Infrastructure.Persistence;
 using AgentPlatform.WorkflowRegistry.Infrastructure.Persistence.Records;
-using AgentPlatform.WorkflowRegistry.Infrastructure.RunTriggering;
 using AgentPlatform.WorkflowRegistry.Infrastructure.Triggers;
+using AgentPlatform.WorkflowRegistry.Tests.Services.TestDoubles;
 using Xunit;
 using TriggerId = AgentPlatform.WorkflowRegistry.Domain.ValueObjects.TriggerId;
 using WorkflowId = AgentPlatform.WorkflowRegistry.Domain.ValueObjects.WorkflowId;
@@ -29,8 +26,6 @@ namespace AgentPlatform.WorkflowRegistry.Tests.Integration;
 /// <summary>Real-database tests for <see cref="EfTriggerAdminService"/> and the scheduled-run path.</summary>
 public sealed class TriggerAdminIntegrationTests : IAsyncLifetime
 {
-    private const string SigningKey = "PNPKtIDIVW23TIK+jLljecZBt5OAZ5I6OrY/OYwk9Ro=";
-
     private Guid _workflowId;
 
     /// <summary>Inserts a fresh workflow owned by the dev tenant.</summary>
@@ -157,12 +152,12 @@ public sealed class TriggerAdminIntegrationTests : IAsyncLifetime
 
     /// <summary>
     /// The whole scheduled path against the real database: a cron trigger created through the
-    /// admin service fires on the scheduler's poll, starts a run via the real HttpWorkflowRunTrigger
-    /// with a bearer token carrying the workflow's TENANT, fires only once for the same occurrence
-    /// (restart-safe ledger), and a disabled trigger fires never.
+    /// admin service fires on the scheduler's poll, asks the run starter to start ITS workflow with
+    /// ITS trigger id, fires only once for the same occurrence (restart-safe ledger), and a disabled
+    /// trigger fires never.
     /// </summary>
     [Fact]
-    public async Task ScheduledTrigger_FiresOnce_WithTenantToken_AndDisabledNeverFires()
+    public async Task ScheduledTrigger_FiresOnce_ForItsOwnWorkflow_AndDisabledNeverFires()
     {
         await using var adminDb = TestSupport.BuildContext();
         var admin = Service(adminDb);
@@ -170,44 +165,19 @@ public sealed class TriggerAdminIntegrationTests : IAsyncLifetime
         var disabledWorkflowTrigger = await admin.CreateCronAsync(new WorkflowId(_workflowId), "* * * * *");
         await admin.SetEnabledAsync(new WorkflowId(_workflowId), new TriggerId(disabledWorkflowTrigger.Trigger.TriggerId), false);
 
-        var stub = new RecordingHandler();
+        var starter = new FakeWorkflowRunTrigger();
         // Two scheduler "processes" sharing only the database: the second models a restart.
         var firstCycleTime = new DateTimeOffset(DateTime.UtcNow.Date.AddHours(3).AddMinutes(7).AddSeconds(2), TimeSpan.Zero);
-        await RunPollCycleAsync(stub, firstCycleTime);
-        await RunPollCycleAsync(stub, firstCycleTime.AddSeconds(5));
+        await RunPollCycleAsync(starter, firstCycleTime);
+        await RunPollCycleAsync(starter, firstCycleTime.AddSeconds(5));
 
-        var mine = stub.Requests.Where(r => r.Body.Contains(_workflowId.ToString(), StringComparison.OrdinalIgnoreCase)).ToList();
-        var request = Assert.Single(mine);
-        Assert.Equal("Bearer", request.AuthScheme);
-        Assert.Contains("Idempotency-Key", request.Headers);
-
-        var jwt = new JwtSecurityTokenHandler().ReadJwtToken(request.AuthParameter);
-        Assert.Equal(TestSupport.DevTenantId.ToString(), jwt.Claims.Single(c => c.Type == "tenant_id").Value);
-        Assert.Equal(enabled.Trigger.TriggerId.ToString(), jwt.Claims.Single(c => c.Type == "sub").Value);
-        Assert.DoesNotContain(jwt.Claims, c => c.Type == "role");
-
-        using var body = JsonDocument.Parse(request.Body);
-        Assert.Equal(_workflowId.ToString(), body.RootElement.GetProperty("workflowId").GetString());
+        var mine = starter.Calls.Where(c => c.WorkflowId.Value == _workflowId).ToList();
+        var call = Assert.Single(mine);
+        Assert.Equal(enabled.Trigger.TriggerId, call.TriggerId.Value);
 
         await using var read = TestSupport.BuildContext();
         Assert.Equal(1, await read.TriggerFireLog.CountAsync(f => f.TriggerId == enabled.Trigger.TriggerId));
         Assert.Equal(0, await read.TriggerFireLog.CountAsync(f => f.TriggerId == disabledWorkflowTrigger.Trigger.TriggerId));
-    }
-
-    /// <summary>
-    /// A retried occurrence reuses its Gateway idempotency key, and a different occurrence doesn't. A fresh
-    /// key per attempt is what let a lost response start a second run.
-    /// </summary>
-    [Fact]
-    public void IdempotencyKey_IsStablePerOccurrence_AndWithinTheGatewayLimit()
-    {
-        var trigger = new TriggerId(_workflowId);
-
-        var key = HttpWorkflowRunTrigger.IdempotencyKeyFor(trigger, "delivery-1");
-
-        Assert.Equal(key, HttpWorkflowRunTrigger.IdempotencyKeyFor(trigger, "delivery-1"));
-        Assert.NotEqual(key, HttpWorkflowRunTrigger.IdempotencyKeyFor(trigger, "delivery-2"));
-        Assert.True(HttpWorkflowRunTrigger.IdempotencyKeyFor(trigger, new string('x', 5000)).Length <= 200);
     }
 
     /// <summary>The real ledger: a released occurrence can be recorded again, and on the same context too.</summary>
@@ -228,17 +198,11 @@ public sealed class TriggerAdminIntegrationTests : IAsyncLifetime
         Assert.True(await ledger.TryRecordFireAsync(triggerId, "occurrence"));
     }
 
-    /// <summary>Runs one real scheduler poll with the HTTP call to the Gateway captured.</summary>
-    private static async Task RunPollCycleAsync(RecordingHandler handler, DateTimeOffset now)
+    /// <summary>Runs one real scheduler poll with the run starter replaced by a recording double.</summary>
+    private static async Task RunPollCycleAsync(FakeWorkflowRunTrigger runTrigger, DateTimeOffset now)
     {
         await using var db = TestSupport.BuildContext();
         var clock = new FixedClock(now);
-        var runTrigger = new HttpWorkflowRunTrigger(
-            new HttpClient(handler),
-            Options.Create(new WorkflowRunTriggerOptions { RunStartEndpoint = "http://gateway.test/api/v1/runs" }),
-            new ServiceTokenIssuer(Options.Create(new ServiceTokenOptions { SigningKeyBase64 = SigningKey }), clock),
-            new SqlWorkflowTenantLookup(TestSupport.ConnectionString),
-            NullLogger<HttpWorkflowRunTrigger>.Instance);
         var scheduler = new TriggerSchedulerService(
             new AgentPlatform.WorkflowRegistry.Application.Interfaces.ITrigger[] { new CronTrigger(), new WebhookTrigger() },
             new EfTriggerDefinitionRepository(db),
@@ -258,25 +222,5 @@ public sealed class TriggerAdminIntegrationTests : IAsyncLifetime
         public FixedClock(DateTimeOffset now) => _now = now;
         /// <inheritdoc />
         public override DateTimeOffset GetUtcNow() => _now;
-    }
-
-    private sealed record Captured(string Body, string? AuthScheme, string? AuthParameter, IReadOnlyCollection<string> Headers);
-
-    private sealed class RecordingHandler : HttpMessageHandler
-    {
-        private readonly List<Captured> _requests = new();
-        public IReadOnlyList<Captured> Requests { get { lock (_requests) { return _requests.ToList(); } } }
-
-        /// <inheritdoc />
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            var body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
-            lock (_requests)
-            {
-                _requests.Add(new Captured(body, request.Headers.Authorization?.Scheme, request.Headers.Authorization?.Parameter, request.Headers.Select(h => h.Key).ToList()));
-            }
-
-            return new HttpResponseMessage(HttpStatusCode.Accepted);
-        }
     }
 }

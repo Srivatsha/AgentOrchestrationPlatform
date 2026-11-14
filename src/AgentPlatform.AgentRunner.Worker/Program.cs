@@ -16,6 +16,10 @@ var builder = Host.CreateApplicationBuilder(args);
 builder.Logging.ClearProviders();
 builder.Logging.AddNLog();
 
+// Service-token signing key: configured, or (Development only) generated once into the git-ignored dev key directory;
+// outside Development a missing key stops the host here, before any run needs a token.
+AgentPlatform.AgentRunner.Infrastructure.ExternalServices.ServiceKeyBootstrap.EnsureConfigured(builder.Configuration, builder.Environment.IsDevelopment());
+
 builder.Services.AddAgentRunnerInfrastructureCore(builder.Configuration);
 builder.Services.AddAgentRunnerWorkerHost();
 

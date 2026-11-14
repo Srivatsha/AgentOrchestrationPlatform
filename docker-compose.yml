@@ -34,6 +34,7 @@ services:
       - "1433:1433"
     volumes:
       - agentplatform-sqldata:/var/opt/mssql
+    networks: [data]
     healthcheck:
       test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"DevOnly_Passw0rd!\" -Q 'SELECT 1' || exit 1"]
       interval: 10s
@@ -54,11 +55,96 @@ services:
       VAULT_DEV_LISTEN_ADDRESS: "0.0.0.0:8200"
     ports:
       - "8200:8200"
+    networks: [data]
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8200/v1/sys/health?standbyok=true"]
       interval: 10s
       timeout: 5s
       retries: 10
 
+  # ---------------------------------------------------------------------------------------------
+  # Optional `apps` profile (build-platform-api-consolidation): the three deployables in containers,
+  # on networks that mirror the three trust zones. Start with:
+  #   scripts/gen-dev-service-keys.sh
+  #   PLATFORM_JWT_SIGNING_KEY_BASE64=<base64 key, 32+ bytes> docker compose --profile apps up -d --build
+  # Day-to-day dev still runs the hosts natively (scripts/dev-services-up.*); this profile exists to
+  # exercise the zone boundaries and the container images.
+  #
+  # Zones as networks:
+  #   web        platform-api only; the only service with a published port (5000, the Console's one API).
+  #   service    platform-api + agent-runner: the Runner's calls to /internal/v1. Compose cannot filter by
+  #              URL path; the path restriction is the ingress rule in infra/k8s/base/webtier/ingress.yaml.
+  #   broker     agent-runner + credential-broker ONLY. platform-api is deliberately not on it, so it has
+  #              no route to :8443 (checked by infra/network-policy-test/test-compose-isolation.sh).
+  #   data       sqlserver and the three hosts that talk to it.
+  # Dev only: every host uses the throwaway sa login; the per-service SQL login split (see
+  # docs/network-isolation-design.md) is a deployment concern and is not modelled here. An empty
+  # PLATFORM_JWT_SIGNING_KEY_BASE64 makes the Platform API refuse to start, by design.
+  # Keys: the Runner gets the PRIVATE key, the Platform API gets the PUBLIC key; nothing is committed.
+  # ---------------------------------------------------------------------------------------------
+  platform-api:
+    profiles: ["apps"]
+    build:
+      context: .
+      dockerfile: src/AgentPlatform.PlatformApi/Dockerfile
+    environment:
+      ASPNETCORE_URLS: "http://+:5000"
+      ConnectionStrings__Gateway: "Server=sqlserver;Database=AgentPlatformDev;User Id=sa;Password=DevOnly_Passw0rd!;TrustServerCertificate=True;"
+      Jwt__SigningKeyBase64: "${PLATFORM_JWT_SIGNING_KEY_BASE64:-}"
+      ServiceAuth__PublicKeyPath: "/run/secrets/service-public"
+      BackgroundServices__Enabled: "true"
+    ports:
+      - "5000:5000"
+    secrets:
+      - service-public
+    networks: [web, service, data]
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+
+  agent-runner:
+    profiles: ["apps"]
+    build:
+      context: .
+      dockerfile: src/AgentPlatform.AgentRunner.Worker/Dockerfile
+    environment:
+      ConnectionStrings__AgentRunner: "Server=sqlserver;Database=AgentPlatformDev;User Id=sa;Password=DevOnly_Passw0rd!;TrustServerCertificate=True;"
+      PlatformApi__BaseAddress: "http://platform-api:5000"
+      CredentialBrokerBaseAddress: "http://credential-broker:8443"
+      ServiceAuth__ClientId: "agent-runner"
+      ServiceAuth__PrivateKeyPath: "/run/secrets/service-private"
+    secrets:
+      - service-private
+    networks: [service, broker, data]
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+
+  credential-broker:
+    profiles: ["apps"]
+    build:
+      context: .
+      dockerfile: src/AgentPlatform.CredentialBroker.Api/Dockerfile
+    environment:
+      ASPNETCORE_URLS: "http://+:8443"
+      ConnectionStrings__CredentialBrokerDatabase: "Server=sqlserver;Database=AgentPlatformDev;User Id=sa;Password=DevOnly_Passw0rd!;TrustServerCertificate=True;"
+    # No `ports:` on purpose: nothing is published to the host.
+    networks: [broker, data]
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+
 volumes:
   agentplatform-sqldata:
+
+secrets:
+  service-private:
+    file: ./.dev-keys/service-private.pem
+  service-public:
+    file: ./.dev-keys/service-public.pem
+
+networks:
+  web: {}
+  service: {}
+  broker: {}
+  data: {}

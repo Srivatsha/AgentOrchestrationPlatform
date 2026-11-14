@@ -20,12 +20,15 @@ using FluentValidation;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
+using AgentPlatform.IdentityAccess.Application.Models;
+using AgentPlatform.PlatformApi.Security.Authorization;
+
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 
 /// <summary>Lists, reads and resolves approval tasks for the calling user.</summary>
 [ApiController]
 [Route("api/v1/approvals")]
-[Authorize]
+[AuthorizeCaller(PrincipalKind.User)]
 public sealed class ApprovalsController : ControllerBase
 {
     private readonly IApprovalTaskService _approvalTaskService;

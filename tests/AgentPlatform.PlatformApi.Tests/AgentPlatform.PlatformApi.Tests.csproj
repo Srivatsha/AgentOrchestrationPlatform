@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    build-platform-api-consolidation: tests of what is specific to the merged host - the SQL lease and the lease-guarded
+    background services (trigger scheduler, SLA escalations), and the in-process trigger run starter that runs as the
+    trigger-scheduler service account. Host-level tests live in ONE non-parallel xunit collection because they start real
+    hosts whose background services contend for the same named leases in the test database.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>AgentPlatform.PlatformApi.Tests</RootNamespace>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\AgentPlatform.PlatformApi\AgentPlatform.PlatformApi.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.Coordination.Application\AgentPlatform.Coordination.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.Coordination.Infrastructure\AgentPlatform.Coordination.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.WorkflowRegistry.Infrastructure\AgentPlatform.WorkflowRegistry.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.ApprovalsHitl.Infrastructure\AgentPlatform.ApprovalsHitl.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.10" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="7.6.2" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <!-- A06: same System.Text.Json pin as the other host-test projects (GHSA-8g4q-xg66-9fp4 via the JwtBearer graph). -->
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+  </ItemGroup>
+
+</Project>

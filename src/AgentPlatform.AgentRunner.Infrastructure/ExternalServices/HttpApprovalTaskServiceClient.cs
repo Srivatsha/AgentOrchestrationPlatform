@@ -1,6 +1,6 @@
 // File: HttpApprovalTaskServiceClient.cs
 // The real HTTP adapter over build-approvals-hitl's own, separately-deployed
-// AgentPlatform.ApprovalsHitl.Api (POST /api/v1/approval-tasks) - implementing that component's
+// AgentPlatform.ApprovalsHitl.Api (POST /internal/v1/approval-tasks) - implementing that component's
 // own Application-layer IApprovalTaskService port directly (rather than this chunk mirroring its
 // own copy of the interface, the way build-agent-harness mirrors ILlmClient/IToolInvoker) because
 // ApprovalsHitl.Application's own file header already earmarks this exact composition: "A real
@@ -70,7 +70,7 @@ public sealed class HttpApprovalTaskServiceClient : IApprovalTaskService
             request.AssigneeRule,
             (int)request.SlaWindow.TotalMinutes);
 
-        var response = await _httpClient.PostAsJsonAsync("/api/v1/approval-tasks", wireRequest).ConfigureAwait(false);
+        var response = await _httpClient.PostAsJsonAsync("/internal/v1/approval-tasks", wireRequest).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 
         var body = await response.Content.ReadFromJsonAsync<ApprovalTaskCreatedContractWire>().ConfigureAwait(false)
@@ -89,7 +89,7 @@ public sealed class HttpApprovalTaskServiceClient : IApprovalTaskService
     /// </remarks>
     public async Task<int> CancelForRunAsync(RunId runId)
     {
-        var response = await _httpClient.PostAsJsonAsync("/api/v1/approval-tasks/cancel-for-run", new CancelForRunWire(runId.Value)).ConfigureAwait(false);
+        var response = await _httpClient.PostAsJsonAsync("/internal/v1/approval-tasks/cancel-for-run", new CancelForRunWire(runId.Value)).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 
         var body = await response.Content.ReadFromJsonAsync<CancelForRunResultWire>().ConfigureAwait(false)

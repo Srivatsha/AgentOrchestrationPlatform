@@ -22,7 +22,7 @@ public sealed class WorkerProcessHandle : IAsyncDisposable
 
     private readonly string _taskHubName;
     private readonly string _credentialBrokerBaseAddress;
-    private readonly string _approvalsHitlBaseAddress;
+    private readonly string _platformApiBaseAddress;
     private readonly int _workItemLockTimeoutSeconds;
     private readonly List<string> _recentLogLines = new();
     private readonly object _logLock = new();
@@ -37,11 +37,11 @@ public sealed class WorkerProcessHandle : IAsyncDisposable
     }
 
     /// <summary>Creates a handle for a Worker process that will always be launched against the same test-dedicated task hub/Credential Broker/ApprovalsHitl endpoints.</summary>
-    public WorkerProcessHandle(string taskHubName, string credentialBrokerBaseAddress, string approvalsHitlBaseAddress, int workItemLockTimeoutSeconds)
+    public WorkerProcessHandle(string taskHubName, string credentialBrokerBaseAddress, string platformApiBaseAddress, int workItemLockTimeoutSeconds)
     {
         _taskHubName = taskHubName;
         _credentialBrokerBaseAddress = credentialBrokerBaseAddress;
-        _approvalsHitlBaseAddress = approvalsHitlBaseAddress;
+        _platformApiBaseAddress = platformApiBaseAddress;
         _workItemLockTimeoutSeconds = workItemLockTimeoutSeconds;
     }
 
@@ -108,7 +108,7 @@ public sealed class WorkerProcessHandle : IAsyncDisposable
             $"--DurableTask:SchemaName={SqlTestSupport.DtfSchemaFor(_taskHubName)}",
             $"--DurableTask:WorkItemLockTimeoutSeconds={_workItemLockTimeoutSeconds}",
             $"--CredentialBrokerBaseAddress={_credentialBrokerBaseAddress}",
-            $"--ApprovalsHitlBaseAddress={_approvalsHitlBaseAddress}",
+            $"--PlatformApi:BaseAddress={_platformApiBaseAddress}",
             // The real OutboundUrlAllowlistPolicy rejects loopback/private targets unconditionally
             // regardless of this allowlist (see Infrastructure/ToolkitActionNodeExecutorRealIntegrationTests.cs's
             // own header) - "api.github.com" is this test run's real, public "toolkit.http" target.
@@ -126,6 +126,9 @@ public sealed class WorkerProcessHandle : IAsyncDisposable
         // appsettings.Development.json names the shared development database for both connection strings; the environment
         // variables (read after the appsettings files) point the Worker at this run's test database, where the test's
         // own DTF schema lives.
+        // The per-run generated service signing key (nothing is committed): handed to the child by environment variable so
+        // it never appears on a command line, and so the Worker's Development key generation is not triggered.
+        startInfo.Environment["ServiceAuth__PrivateKeyPem"] = ServiceTestKeys.GeneratedPrivatePem;
         startInfo.Environment["ConnectionStrings__AgentRunner"] = TestDatabase.ConnectionString("Connect Timeout=60;");
         startInfo.Environment["ConnectionStrings__Tenancy"] = TestDatabase.ConnectionString("Connect Timeout=60;");
 

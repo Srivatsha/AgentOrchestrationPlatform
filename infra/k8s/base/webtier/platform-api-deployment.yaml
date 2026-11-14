@@ -1,0 +1,115 @@
+# platform-api-deployment.yaml: Deployment and Service for the Platform API (web zone).
+# build-platform-api-consolidation: one host (Gateway + Workflow Registry + Approvals + the trigger
+# scheduler and SLA escalations as background services) on ONE port, 5000. The retired Registry
+# (5130), Approvals (5299) and Worker hosts no longer exist and have no manifests.
+#
+# Lives in the web-tier namespace (infra/terraform/namespaces.tf). It reaches SQL Server only; it has
+# no path to the Credential Broker (infra/terraform/network-policy.tf).
+#
+# Secrets (never in this file, never in the image; created out of band from the secret store):
+#   Secret platform-api-config  keys: ConnectionStrings__Gateway, Jwt__SigningKeyBase64
+#                               (the SQL login here is the Platform API's own, see
+#                               docs/network-isolation-design.md "Database login separation")
+#   Secret service-public-key   key:  service-public.pem  = the Agent Runner's PUBLIC key only.
+# The Platform API refuses to start if ServiceAuth holds private or symmetric key material, so it
+# can validate service tokens but never mint one. No private key is ever mounted here.
+#
+# Two Services select the same pods on purpose:
+#   platform-api           referenced by the public Ingress (ingress.yaml), which routes an allow-list
+#                          of prefixes and never /internal/v1;
+#   platform-api-internal  the in-cluster address the Agent Runner uses (PlatformApi:BaseAddress).
+# Only one container port exists, so path separation is the Ingress allow-list plus the host's own
+# principal-kind check (a user token is refused on /internal/v1, a service token elsewhere).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agentplatform-platform-api
+  labels:
+    app: platform-api
+    network-segment: web-tier
+spec:
+  # More than one replica is safe: a SQL lease makes exactly one instance run the background services.
+  replicas: 2
+  selector:
+    matchLabels:
+      app: platform-api
+  template:
+    metadata:
+      labels:
+        app: platform-api
+        network-segment: web-tier
+    spec:
+      containers:
+        - name: platform-api
+          # Overwritten per deploy by `oc set image` in cd.yml.
+          image: ghcr.io/REPLACE_ME/agentplatform.platformapi:latest
+          ports:
+            - containerPort: 5000
+              name: http
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://+:5000"
+            - name: ServiceAuth__PublicKeyPath
+              value: /var/run/service-auth/service-public.pem
+            - name: BackgroundServices__Enabled
+              value: "true"
+            - name: ConnectionStrings__Gateway
+              valueFrom:
+                secretKeyRef:
+                  name: platform-api-config
+                  key: ConnectionStrings__Gateway
+            - name: Jwt__SigningKeyBase64
+              valueFrom:
+                secretKeyRef:
+                  name: platform-api-config
+                  key: Jwt__SigningKeyBase64
+          volumeMounts:
+            - name: service-public-key
+              mountPath: /var/run/service-auth
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+          resources:
+            requests:
+              cpu: 200m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+      volumes:
+        - name: service-public-key
+          secret:
+            secretName: service-public-key
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: platform-api
+  labels:
+    app: platform-api
+spec:
+  selector:
+    app: platform-api
+  ports:
+    - port: 80
+      targetPort: 5000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: platform-api-internal
+  labels:
+    app: platform-api
+spec:
+  selector:
+    app: platform-api
+  ports:
+    - port: 5000
+      targetPort: 5000

@@ -76,7 +76,7 @@ public sealed class ToolkitActionNodeExecutorRealIntegrationTests
         var configuration = AgentRunnerTestHostFactory.BuildConfiguration(
             taskHubName: $"agentrunner-it-{Guid.NewGuid():N}",
             credentialBrokerBaseAddress: _credentialBroker.BaseAddress,
-            approvalsHitlBaseAddress: "http://localhost:1");
+            platformApiBaseAddress: "http://localhost:1");
         var provider = AgentRunnerTestHostFactory.BuildServiceProvider(configuration);
 
         var executor = provider.GetServices<INodeExecutor>().OfType<ToolkitActionNodeExecutor>().Single();
@@ -106,7 +106,7 @@ public sealed class ToolkitActionNodeExecutorRealIntegrationTests
         var configuration = AgentRunnerTestHostFactory.BuildConfiguration(
             taskHubName: $"agentrunner-it-{Guid.NewGuid():N}",
             credentialBrokerBaseAddress: _credentialBroker.BaseAddress,
-            approvalsHitlBaseAddress: "http://localhost:1");
+            platformApiBaseAddress: "http://localhost:1");
         var provider = AgentRunnerTestHostFactory.BuildServiceProvider(configuration);
         var executor = provider.GetServices<INodeExecutor>().OfType<ToolkitActionNodeExecutor>().Single();
 

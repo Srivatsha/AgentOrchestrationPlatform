@@ -1,4 +1,5 @@
 // File: AssetsController.cs
+// Route authorization (build-platform-api-consolidation): every write declares the SAME permission code the service checks inside (defence in depth; the service check stays). Reads stay authenticated-only because no *.view code exists and the service scopes what each member sees.
 // Added 2026-10-29 (Tier 5). Translates HTTP <-> the real Assets Service (Tier 4) calls -
 // authorization (assets.manage) is enforced inside IAssetWriter itself. See ProjectsController.cs's
 // header for why this returns Application DTOs directly. Upsert dispatches to the one typed
@@ -17,12 +18,15 @@ using AgentPlatform.WebApiGateway.Api.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
+using AgentPlatform.IdentityAccess.Application.Models;
+using AgentPlatform.PlatformApi.Security.Authorization;
+
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 
 /// <summary>HTTP entry point for the Assets module: list, create/update, and delete typed config values.</summary>
 [ApiController]
 [Route("api/v1/assets")]
-[Authorize]
+[AuthorizeCaller(PrincipalKind.User)]
 public sealed class AssetsController : ControllerBase
 {
     private readonly IAssetManagementReader _reader;
@@ -64,6 +68,7 @@ public sealed class AssetsController : ControllerBase
     /// 3. Map Domain exceptions: authorization 403, unknown project 404, name taken 409, bad input 400.
     /// </remarks>
     [HttpPut]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageAssets)]
     public async Task<IActionResult> Upsert([FromBody] UpsertAssetRequest request)
     {
         var create = request.CreateOnly == true;
@@ -157,6 +162,7 @@ public sealed class AssetsController : ControllerBase
 
     /// <summary>Deletes an asset by name and optional project scope. Requires <c>assets.manage</c>.</summary>
     [HttpDelete("{name}")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageAssets)]
     public async Task<IActionResult> Delete(string name, [FromQuery] Guid? projectId)
     {
         try

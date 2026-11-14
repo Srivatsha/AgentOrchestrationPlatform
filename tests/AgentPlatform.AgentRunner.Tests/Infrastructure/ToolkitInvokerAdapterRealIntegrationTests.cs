@@ -48,7 +48,7 @@ public sealed class ToolkitInvokerAdapterRealIntegrationTests
         var configuration = AgentRunnerTestHostFactory.BuildConfiguration(
             taskHubName: $"agentrunner-it-{Guid.NewGuid():N}",
             credentialBrokerBaseAddress: _credentialBroker.BaseAddress,
-            approvalsHitlBaseAddress: "http://localhost:1");
+            platformApiBaseAddress: "http://localhost:1");
         var provider = AgentRunnerTestHostFactory.BuildServiceProvider(configuration);
         var sut = provider.GetRequiredService<IToolInvoker>();
 

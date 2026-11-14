@@ -253,7 +253,7 @@ public static class AgentInvokeTestSupport
         var baseConfiguration = AgentRunnerTestHostFactory.BuildConfiguration(
             taskHubName: $"agentinvoke-{Guid.NewGuid():N}",
             credentialBrokerBaseAddress: brokerBaseAddress,
-            approvalsHitlBaseAddress: "http://localhost:1");
+            platformApiBaseAddress: "http://localhost:1");
         return new ConfigurationBuilder()
             .AddConfiguration(baseConfiguration)
             .AddInMemoryCollection(new Dictionary<string, string?>

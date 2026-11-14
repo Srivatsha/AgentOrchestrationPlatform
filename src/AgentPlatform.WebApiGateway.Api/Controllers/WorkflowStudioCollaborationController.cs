@@ -16,6 +16,9 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
 
+using AgentPlatform.IdentityAccess.Application.Models;
+using AgentPlatform.PlatformApi.Security.Authorization;
+
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 
 /// <summary>POST body for a new comment.</summary>
@@ -35,7 +38,7 @@ public sealed record ResolveWorkflowCommentHttpRequest(bool Resolved);
 /// <summary>Comments, audit feed and member directory for Workflow Studio.</summary>
 [ApiController]
 [Route("api/v1/workflow-studio")]
-[Authorize]
+[AuthorizeCaller(PrincipalKind.User)]
 public sealed class WorkflowStudioCollaborationController : ControllerBase
 {
     private readonly IWorkflowCommentStore _comments;

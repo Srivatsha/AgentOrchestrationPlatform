@@ -10,7 +10,7 @@ import { MINIMAP_MIN_CANVAS_HEIGHT, TOOLS_MIN_CANVAS_HEIGHT, overlayVisibility }
 
 describe('webhook text', () => {
   it('builds the trigger endpoint URL without doubled slashes', () => {
-    expect(webhookUrl('abc', 'http://registry.test/')).toBe('http://registry.test/api/v1/triggers/abc/webhook');
+    expect(webhookUrl('abc', 'http://api.test/')).toBe('http://api.test/api/v1/triggers/abc/webhook');
   });
 
   it('puts a placeholder, not a real secret, in curl unless the one-time secret is supplied', () => {

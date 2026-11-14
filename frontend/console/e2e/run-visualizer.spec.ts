@@ -9,7 +9,7 @@
  *
  * Needs the real stack (Gateway, Registry, Approvals API, Runner worker, SQL Server) and the approval workflow
  * of `approvalStack.ts` (a single `approval.human` node "review" then a terminal "done"). Extra environment:
- * - `E2E_REGISTRY_URL`  the Registry's base URL, used to save and promote version 2 (default http://localhost:5130);
+ * - `E2E_REGISTRY_URL`  the Platform API's base URL, used to save and promote version 2 (default http://localhost:5000; the Registry routes are served by the one API);
  * - `E2E_SHOT_DIR`      a directory for screenshots (optional).
  * Otherwise the test is skipped (it is never faked).
  */
@@ -18,7 +18,7 @@ import { SKIP_REASON, STACK_READY, APPROVAL_WORKFLOW_NAME, pendingRowFor, signIn
 
 test.skip(!STACK_READY, SKIP_REASON);
 
-const REGISTRY = process.env.E2E_REGISTRY_URL ?? 'http://localhost:5130';
+const REGISTRY = process.env.E2E_REGISTRY_URL ?? 'http://localhost:5000';
 const SHOT_DIR = process.env.E2E_SHOT_DIR;
 
 /** Saves a screenshot of the page when a directory is configured. */

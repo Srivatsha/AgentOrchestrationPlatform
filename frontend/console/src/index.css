@@ -134,12 +134,23 @@
     Tabs: a bottom-bordered tab strip; the selected tab carries the accent underline and ink
     colour. the tab ARIA roles are set by the Tabs component, never by hand.
   */
+  /*
+    The strip scrolls sideways on narrow screens but never vertically, and shows no scrollbar. The
+    bottom line is an inset shadow, not a border, so the selected tab's 2px underline sits on it
+    without hanging outside the box (a 1px overhang made browsers show a vertical scrollbar).
+  */
   .tab-list {
-    @apply flex gap-1 overflow-x-auto border-b border-line;
+    @apply flex gap-1 overflow-x-auto overflow-y-hidden;
+    box-shadow: inset 0 -1px 0 var(--color-line);
+    scrollbar-width: none;
+  }
+
+  .tab-list::-webkit-scrollbar {
+    display: none;
   }
 
   .tab {
-    @apply -mb-px inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 py-2 text-sm font-medium text-ink-soft transition-colors hover:text-ink aria-selected:border-accent aria-selected:text-accent-text;
+    @apply inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 py-2 text-sm font-medium text-ink-soft transition-colors hover:text-ink aria-selected:border-accent aria-selected:text-accent-text;
   }
 
   /*

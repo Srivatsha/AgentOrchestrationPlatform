@@ -68,6 +68,7 @@ public sealed class ApprovalTaskService : IApprovalTaskService
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
+    /// 0a. The run must belong to the acting (service-token) tenant; a foreign or missing run throws ApprovalRunNotFoundException (the same 404).
     /// 0. If the same run and node already has a Pending task, return it (idempotent create).
     /// 1. Parse and validate the request's AssigneeRule text; construct a new Pending
     ///    ApprovalTask with its SlaDeadline computed from the injected clock.
@@ -81,6 +82,13 @@ public sealed class ApprovalTaskService : IApprovalTaskService
     public async Task<ApprovalTaskId> CreateAsync(CreateApprovalTaskRequest request)
     {
         var assigneeRule = AssigneeRule.Parse(request.AssigneeRule);
+
+        // Acting tenant (spec section 20): the caller acts for exactly one tenant; the run must be that tenant's. A foreign
+        // run and a missing run are the same answer, so a service token cannot write into another tenant.
+        if (!await _store.RunBelongsToActingTenantAsync(request.RunId).ConfigureAwait(false))
+        {
+            throw new ApprovalRunNotFoundException(request.RunId);
+        }
 
         // Idempotent: a second delivery of the same gate (same run, same node, still Pending) returns the
         // task already waiting instead of raising a duplicate. A node revisited after its earlier task was
@@ -116,6 +124,11 @@ public sealed class ApprovalTaskService : IApprovalTaskService
     /// <inheritdoc />
     public async Task<int> CancelForRunAsync(RunId runId)
     {
+        if (!await _store.RunBelongsToActingTenantAsync(runId).ConfigureAwait(false))
+        {
+            throw new ApprovalRunNotFoundException(runId);
+        }
+
         var closed = await _store.CancelPendingForRunAsync(runId, _timeProvider.GetUtcNow()).ConfigureAwait(false);
         _logger.LogInformation("Closed {ClosedCount} pending approval task(s) of cancelled run {RunId}.", closed, runId);
         return closed;

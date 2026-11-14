@@ -1,4 +1,5 @@
 // File: ProjectsController.cs
+// Route authorization (build-platform-api-consolidation): every write declares the SAME permission code the service checks inside (defence in depth; the service check stays). Reads stay authenticated-only because no *.view code exists and the service scopes what each member sees.
 // Added 2026-10-29 (Tier 5, build-console-orchestrator-modules). Translates HTTP <-> the real
 // Projects Service (Tier 4) calls only - every actual authorization check (projects.manage) is
 // enforced inside IProjectService/IProjectMembershipService themselves, not here; this controller
@@ -15,12 +16,15 @@ using AgentPlatform.WebApiGateway.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
+using AgentPlatform.IdentityAccess.Application.Models;
+using AgentPlatform.PlatformApi.Security.Authorization;
+
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 
 /// <summary>HTTP entry point for the Projects module: list/create/archive projects and manage membership.</summary>
 [ApiController]
 [Route("api/v1/projects")]
-[Authorize]
+[AuthorizeCaller(PrincipalKind.User)]
 public sealed class ProjectsController : ControllerBase
 {
     private readonly IProjectReader _reader;
@@ -81,6 +85,7 @@ public sealed class ProjectsController : ControllerBase
 
     /// <summary>Creates a project. Requires <c>projects.manage</c>, enforced by IProjectService itself.</summary>
     [HttpPost]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageProjects)]
     public async Task<IActionResult> Create([FromBody] CreateProjectRequest request)
     {
         try
@@ -103,6 +108,7 @@ public sealed class ProjectsController : ControllerBase
     /// Requires <c>projects.manage</c>, enforced by IProjectService itself.
     /// </summary>
     [HttpPut("{projectId:guid}")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageProjects)]
     public async Task<IActionResult> Update(Guid projectId, [FromBody] UpdateProjectRequest request)
     {
         try
@@ -126,6 +132,7 @@ public sealed class ProjectsController : ControllerBase
 
     /// <summary>Archives a project (soft, idempotent). Requires <c>projects.manage</c>.</summary>
     [HttpPost("{projectId:guid}/archive")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageProjects)]
     public async Task<IActionResult> Archive(Guid projectId)
     {
         try
@@ -154,6 +161,7 @@ public sealed class ProjectsController : ControllerBase
     /// <param name="projectId">The project to restore.</param>
     /// <returns>204, 403 (member but not owner/Admin, or no projects.manage), or 404 (missing, foreign tenant and not-a-member alike).</returns>
     [HttpPost("{projectId:guid}/restore")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageProjects)]
     public async Task<IActionResult> Restore(Guid projectId)
     {
         try
@@ -204,6 +212,7 @@ public sealed class ProjectsController : ControllerBase
 
     /// <summary>Grants a persona to a user on a project. Requires <c>projects.manage</c>.</summary>
     [HttpPost("{projectId:guid}/members")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageProjects)]
     public async Task<IActionResult> AddMember(Guid projectId, [FromBody] AddProjectMemberRequest request)
     {
         try
@@ -231,6 +240,7 @@ public sealed class ProjectsController : ControllerBase
 
     /// <summary>Revokes a user's membership on a project. Requires <c>projects.manage</c>.</summary>
     [HttpDelete("{projectId:guid}/members/{userId:guid}")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageProjects)]
     public async Task<IActionResult> RemoveMember(Guid projectId, Guid userId)
     {
         try

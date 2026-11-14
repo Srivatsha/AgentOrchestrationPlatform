@@ -1,11 +1,10 @@
 // File: TriggerCallerAuthorizationTests.cs
-// A trigger-fired run presents the trigger id as its token subject and holds no persona. The Gateway
-// admits that caller for run start ONLY (interim until build-identity-provider adds allow-listed
-// service clients), and only for the workflow its own enabled trigger belongs to. These tests run
-// against the real host, the real EfTriggerCallerVerifier and real registry rows: an enabled trigger
-// is admitted on its own workflow; it is refused on rerun, on another workflow of the same tenant and
-// on a soft-deleted workflow; a disabled trigger, one from another tenant and an unknown subject are
-// refused; and an enabled trigger gets nothing beyond run start (reading or cancelling runs is refused).
+// Trigger-fired runs no longer arrive over HTTP: the trigger scheduler starts them in process as the trigger-scheduler
+// service account (see InProcessWorkflowRunTriggerTests). That also retired the interim path that admitted a user-style
+// token whose subject was a trigger id. These tests run against the real host, the real EfTriggerCallerVerifier and real
+// registry rows and prove (1) the retired path is really gone: a token naming an enabled trigger as its subject, holding
+// no persona, is refused on run start, rerun, read and cancel; and (2) the verifier that now confines the in-process
+// starter answers correctly for own workflow, any workflow, wrong workflow, soft-deleted, disabled and other-tenant cases.
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -17,7 +16,7 @@ using Xunit;
 
 namespace AgentPlatform.WebApiGateway.Tests.Integration;
 
-/// <summary>Interim trigger-caller admission for run start - see this file's own header.</summary>
+/// <summary>The retired trigger-caller path stays retired, and the trigger verifier still answers correctly - see this file's own header.</summary>
 public sealed class TriggerCallerAuthorizationTests : IClassFixture<AuthAndHealthIntegrationTests.GatewayFactory>
 {
     private readonly AuthAndHealthIntegrationTests.GatewayFactory _factory;
@@ -70,55 +69,17 @@ public sealed class TriggerCallerAuthorizationTests : IClassFixture<AuthAndHealt
         return response.StatusCode;
     }
 
-    /// <summary>An enabled trigger is admitted for run start of its own workflow, and for nothing else.</summary>
+    /// <summary>A token whose subject is an enabled trigger of the tenant (no persona) gets nothing: the old fallback is gone.</summary>
     [Fact]
-    public async Task EnabledTrigger_IsAdmittedForRunStartOfItsOwnWorkflowOnly()
+    public async Task TokenNamingAnEnabledTriggerAsSubject_IsRefusedEverywhere_NoFallbackAnyMore()
     {
         var (tenantId, userId) = await TestSupport.CreateTestTenantAsync();
         var (trigger, workflow) = await CreateTriggerAsync(tenantId, userId, enabled: true);
 
-        var start = await SendAsync(trigger, tenantId, HttpMethod.Post, "/api/v1/runs", workflow);
-        Assert.NotEqual(HttpStatusCode.Forbidden, start);
-        Assert.NotEqual(HttpStatusCode.Unauthorized, start);
+        Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(trigger, tenantId, HttpMethod.Post, "/api/v1/runs", workflow));
+        Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(trigger, tenantId, HttpMethod.Post, $"/api/v1/runs/{Guid.NewGuid()}/rerun"));
         Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(trigger, tenantId, HttpMethod.Get, "/api/v1/runs"));
         Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(trigger, tenantId, HttpMethod.Post, $"/api/v1/runs/{Guid.NewGuid()}/cancel"));
-    }
-
-    /// <summary>The trigger fallback never applies to rerun.</summary>
-    [Fact]
-    public async Task EnabledTrigger_IsRefusedOnRerun()
-    {
-        var (tenantId, userId) = await TestSupport.CreateTestTenantAsync();
-        var (trigger, _) = await CreateTriggerAsync(tenantId, userId, enabled: true);
-
-        Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(trigger, tenantId, HttpMethod.Post, $"/api/v1/runs/{Guid.NewGuid()}/rerun"));
-    }
-
-    /// <summary>A trigger caller asking to start another workflow of its own tenant, or a soft-deleted one, is refused.</summary>
-    [Fact]
-    public async Task EnabledTrigger_IsRefusedOnAnotherWorkflow_AndOnASoftDeletedOne()
-    {
-        var (tenantId, userId) = await TestSupport.CreateTestTenantAsync();
-        var (trigger, _) = await CreateTriggerAsync(tenantId, userId, enabled: true);
-        var (_, otherWorkflow) = await CreateTriggerAsync(tenantId, userId, enabled: true);
-        var (deletedTrigger, deletedWorkflow) = await CreateTriggerAsync(tenantId, userId, enabled: true, deleted: true);
-
-        Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(trigger, tenantId, HttpMethod.Post, "/api/v1/runs", otherWorkflow));
-        Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(deletedTrigger, tenantId, HttpMethod.Post, "/api/v1/runs", deletedWorkflow));
-    }
-
-    /// <summary>A disabled trigger, a trigger of another tenant, and an unknown subject are all refused, even on their own workflow.</summary>
-    [Fact]
-    public async Task DisabledTrigger_OtherTenantsTrigger_AndUnknownSubject_AreRefused()
-    {
-        var (tenantId, userId) = await TestSupport.CreateTestTenantAsync();
-        var (otherTenantId, otherUserId) = await TestSupport.CreateTestTenantAsync();
-        var (disabled, disabledWorkflow) = await CreateTriggerAsync(tenantId, userId, enabled: false);
-        var (otherTenants, otherTenantsWorkflow) = await CreateTriggerAsync(otherTenantId, otherUserId, enabled: true);
-
-        Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(disabled, tenantId, HttpMethod.Post, "/api/v1/runs", disabledWorkflow));
-        Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(otherTenants, tenantId, HttpMethod.Post, "/api/v1/runs", otherTenantsWorkflow));
-        Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(Guid.NewGuid(), tenantId, HttpMethod.Post, "/api/v1/runs"));
     }
 
     /// <summary>The real verifier: own workflow, any workflow (null), wrong workflow, soft-deleted, disabled and other-tenant cases.</summary>

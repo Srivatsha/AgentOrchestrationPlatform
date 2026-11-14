@@ -52,6 +52,12 @@ public sealed class IdentityAccessDbContext : DbContext
     /// component is the sole writer of new rows going forward (<see cref="EfPersonaAssignmentStore"/>).</summary>
     public DbSet<TenantUserRoleRecord> TenantUserRoles => Set<TenantUserRoleRecord>();
 
+    /// <summary><c>tenancy.ServiceAccounts</c> (migration 0040): registered service callers.</summary>
+    public DbSet<ServiceAccountRecord> ServiceAccounts => Set<ServiceAccountRecord>();
+
+    /// <summary><c>tenancy.ServiceAccountPermissions</c> (migration 0040): the service permission sets.</summary>
+    public DbSet<ServiceAccountPermissionRecord> ServiceAccountPermissions => Set<ServiceAccountPermissionRecord>();
+
     /// <summary>Creates the context.</summary>
     /// <param name="options">EF Core context options, configured with <c>UseSqlServer</c> at the
     /// composition root.</param>
@@ -70,5 +76,7 @@ public sealed class IdentityAccessDbContext : DbContext
         modelBuilder.ApplyConfiguration(new PermissionRecordConfiguration());
         modelBuilder.ApplyConfiguration(new RolePermissionRecordConfiguration());
         modelBuilder.ApplyConfiguration(new TenantUserRoleRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new ServiceAccountRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new ServiceAccountPermissionRecordConfiguration());
     }
 }

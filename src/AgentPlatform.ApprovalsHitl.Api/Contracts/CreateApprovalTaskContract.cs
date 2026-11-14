@@ -5,7 +5,7 @@
 
 namespace AgentPlatform.ApprovalsHitl.Api.Contracts;
 
-/// <summary>Wire-level request body for <c>POST /api/v1/approval-tasks</c> (service token only).</summary>
+/// <summary>Wire-level request body for <c>POST /internal/v1/approval-tasks</c> (service token only).</summary>
 /// <param name="RunId">The run raising this approval gate.</param>
 /// <param name="NodeId">The graph node that raised it.</param>
 /// <param name="AssigneeRule">Who may resolve this task, as raw text (<c>"user:&lt;guid&gt;"</c> or <c>"role:&lt;name&gt;"</c>).</param>
@@ -25,7 +25,7 @@ public sealed record ResolveApprovalTaskContract(string Decision, string? Commen
 /// <param name="ApprovalTaskId">The new task's identity.</param>
 public sealed record ApprovalTaskCreatedContract(Guid ApprovalTaskId);
 
-/// <summary>Wire-level request body for <c>POST /api/v1/approval-tasks/cancel-for-run</c> (service token only).</summary>
+/// <summary>Wire-level request body for <c>POST /internal/v1/approval-tasks/cancel-for-run</c> (service token only).</summary>
 /// <param name="RunId">The cancelled run whose pending tasks are closed.</param>
 public sealed record CancelApprovalTasksForRunContract(Guid RunId);
 

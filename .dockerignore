@@ -15,3 +15,5 @@ docs/
 infra/
 scripts/
 *.md
+.dev-keys/
+*.pem

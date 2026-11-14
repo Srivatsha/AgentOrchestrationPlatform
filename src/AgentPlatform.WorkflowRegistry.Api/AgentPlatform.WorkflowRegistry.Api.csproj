@@ -1,46 +1,42 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    build-platform-api-consolidation: now a CLASS LIBRARY of the Platform API host (minimal-API endpoints, the project
+    access filter, contracts). No Program.cs; AgentPlatform.PlatformApi composes it. References Application projects
+    only: only the host's Program.cs imports Infrastructure.
+  -->
 
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <!-- See AgentPlatform.WorkflowRegistry.Infrastructure.csproj's header for why this is false. -->
-    <InvariantGlobalization>false</InvariantGlobalization>
+    <RootNamespace>AgentPlatform.WorkflowRegistry.Api</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
-    <!--
-      Program.cs is the composition root - the only file in this project (and in
-      AgentPlatform.WorkflowRegistry.Worker's Program.cs) allowed to reference Infrastructure's
-      namespace directly, per the Project structure convention.
-    -->
+    <!-- The implicit usings the Web SDK would add (this project is a class library on the shared framework, not a Web SDK host). -->
+    <Using Include="System.Net.Http.Json" />
+    <Using Include="Microsoft.AspNetCore.Builder" />
+    <Using Include="Microsoft.AspNetCore.Hosting" />
+    <Using Include="Microsoft.AspNetCore.Http" />
+    <Using Include="Microsoft.AspNetCore.Routing" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\AgentPlatform.WorkflowRegistry.Application\AgentPlatform.WorkflowRegistry.Application.csproj" />
-    <ProjectReference Include="..\AgentPlatform.WorkflowRegistry.Infrastructure\AgentPlatform.WorkflowRegistry.Infrastructure.csproj" />
-    <ProjectReference Include="..\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
-    <!-- Permission checks (build-permission-enforcement): the Registry asks the platform's single IPermissionChecker. -->
-    <ProjectReference Include="..\AgentPlatform.IdentityAccess.Infrastructure\AgentPlatform.IdentityAccess.Infrastructure.csproj" />
-    <!-- Project membership (build-admin-users): the Registry enforces the single shared IProjectAccessPolicy. -->
-    <ProjectReference Include="..\AgentPlatform.ProjectsService.Infrastructure\AgentPlatform.ProjectsService.Infrastructure.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <PackageReference Include="NLog.Web.AspNetCore" Version="6.2.1" />
-    <!--
-      Added 2026-10-30: this host never previously validated a bearer token at all (see Auth/
-      JwtValidationOptions.cs's own header) - every authenticated browser request has always
-      failed tenant resolution, a real pre-existing bug this fixes, not a new requirement.
-    -->
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.10" />
-    <!--
-      Same A06 dependency-audit pin as AgentPlatform.WebApiGateway.Api.csproj's own: this package's
-      Microsoft.IdentityModel.* graph transitively resolves a vulnerable System.Text.Json 6.0.9
-      (GHSA-8g4q-xg66-9fp4) without this override.
-    -->
-    <PackageReference Include="System.Text.Json" Version="8.0.5" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <None Include="nlog.config" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="..\AgentPlatform.PlatformApi.Security\AgentPlatform.PlatformApi.Security.csproj" />
+    <ProjectReference Include="..\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
+    <!-- The Registry asks the platform's permission contracts and enforces the shared project-access policy (Application contracts only). -->
+    <ProjectReference Include="..\AgentPlatform.IdentityAccess.Application\AgentPlatform.IdentityAccess.Application.csproj" />
+    <ProjectReference Include="..\AgentPlatform.ProjectsService.Application\AgentPlatform.ProjectsService.Application.csproj" />
   </ItemGroup>
 
 </Project>

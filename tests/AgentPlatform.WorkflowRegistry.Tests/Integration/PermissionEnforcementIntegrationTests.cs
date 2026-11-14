@@ -46,7 +46,7 @@ public sealed class PermissionEnforcementIntegrationTests : IClassFixture<Permis
             // The host reads its connection strings eagerly in Program, before test-supplied configuration is
             // applied, and its Development appsettings name the shared development database; environment
             // variables are added after that file, so this is what points the host at the test database.
-            TestDatabase.ExportToHostEnvironment("WorkflowRegistry", "Tenancy");
+            TestDatabase.ExportToHostEnvironment("Gateway", "WorkflowRegistry", "Tenancy", "ApprovalsHitl", "AssetsDatabase", "AgentToolkitDatabase", "AgentRuntimeDatabase");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:WorkflowRegistry"] = TestSupport.ConnectionString,
@@ -289,7 +289,11 @@ public sealed class PermissionEnforcementIntegrationTests : IClassFixture<Permis
     [Fact]
     public void EveryMappedRoute_HasAPermissionPolicy_ExceptTheWebhook_AndTheMatrixCoversThemAll()
     {
-        var endpoints = _factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().ToList();
+        // The merged Platform API host also maps the Gateway and Approvals routes; this matrix owns the Registry family only
+        // (api/v1/workflows and api/v1/triggers). The host-wide declaration guard is PlatformRouteEnumerationTests.
+        var endpoints = _factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .Where(e => e.RoutePattern.RawText!.StartsWith("/api/v1/workflows", StringComparison.Ordinal) || e.RoutePattern.RawText.StartsWith("/api/v1/triggers", StringComparison.Ordinal))
+            .ToList();
         var unprotected = endpoints.Where(e => !e.Metadata.GetOrderedMetadata<IAuthorizeData>().Any()).Select(e => e.RoutePattern.RawText).ToList();
         Assert.Equal(new[] { "/api/v1/triggers/{triggerId:guid}/webhook" }, unprotected);
 

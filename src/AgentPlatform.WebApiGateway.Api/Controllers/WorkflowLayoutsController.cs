@@ -13,12 +13,15 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
 
+using AgentPlatform.IdentityAccess.Application.Models;
+using AgentPlatform.PlatformApi.Security.Authorization;
+
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 
 /// <summary>Reads and writes the per-workflow canvas layout.</summary>
 [ApiController]
 [Route("api/v1/workflow-studio/layouts")]
-[Authorize]
+[AuthorizeCaller(PrincipalKind.User)]
 public sealed class WorkflowLayoutsController : ControllerBase
 {
     private readonly IWorkflowLayoutStore _store;

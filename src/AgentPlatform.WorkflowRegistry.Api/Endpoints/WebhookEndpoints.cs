@@ -29,7 +29,8 @@ public static class WebhookEndpoints
     /// <returns>The same <paramref name="app"/>, for chaining.</returns>
     public static IEndpointRouteBuilder MapWebhookEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/v1/triggers/{triggerId:guid}/webhook", FireWebhookAsync);
+        // Explicitly anonymous: the caller authenticates with the trigger's shared secret, not a bearer token.
+        app.MapPost("/api/v1/triggers/{triggerId:guid}/webhook", FireWebhookAsync).AllowAnonymous();
         return app;
     }
 

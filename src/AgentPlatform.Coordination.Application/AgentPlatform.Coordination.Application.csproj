@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    build-platform-api-consolidation: the small shared "Coordination" component. It holds the DistributedLease port (and
+    the generic lease-guarded runner) that lets exactly one instance of a multi-instance host run a singleton background
+    job. It is not part of Observability or Multi-Tenancy because it has nothing to do with either: it is a cross-cutting
+    runtime facility with no tables. References nothing but logging abstractions, per the Application layer rule.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+</Project>

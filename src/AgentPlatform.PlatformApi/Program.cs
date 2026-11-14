@@ -1,0 +1,193 @@
+// File: Program.cs
+// The Platform API's composition root (build-platform-api-consolidation) - the web-zone executable that hosts the Web API
+// Gateway, the Workflow Registry API and the Approvals API in ONE process on ONE port (default 5000). It is the only file in
+// the host family allowed to reference Infrastructure namespaces, per the Project structure convention; the three *.Api
+// projects are class libraries it composes (controllers via AddApplicationPart, minimal-API endpoints via their Map* methods).
+//
+// Authentication and authorization (spec sections 18 and 20): ONE setup. A user scheme (today's symmetric dev issuer) and a
+// service scheme (asymmetric tokens validated with a PUBLIC key only, so this host can validate but never mint a service
+// token) sit behind a selector; every authenticated request resolves to exactly one CallerPrincipal (User or Service);
+// one authorization handler serves every policy, each of which names the principal kind AND the permission; service routes
+// live only under /internal/v1. Anything that declares nothing is refused (deny-by-default fallback policy).
+//
+// Pipeline order: CORS, authentication, tenant resolution (the validated token's tenant claim: the user's tenant, or a
+// service call's single acting tenant), principal resolution, authorization. Anonymous by design: health, dev-auth,
+// Swagger, and the shared-secret webhook trigger. Background services (trigger scheduler, SLA escalations) are hosted here
+// under SQL leases. No business logic belongs here.
+
+using AgentPlatform.ApprovalsHitl.Api.Auth;
+using AgentPlatform.ApprovalsHitl.Api.Endpoints;
+using AgentPlatform.ApprovalsHitl.Infrastructure.DependencyInjection;
+using AgentPlatform.IdentityAccess.Application.Models;
+using AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection;
+using AgentPlatform.PlatformApi.InProcess;
+using AgentPlatform.PlatformApi.Security.Authentication;
+using AgentPlatform.PlatformApi.Security.Authorization;
+using AgentPlatform.PlatformApi.Security.Principals;
+using AgentPlatform.WebApiGateway.Api.Auth;
+using AgentPlatform.WebApiGateway.Api.Controllers;
+using AgentPlatform.WebApiGateway.Infrastructure.DependencyInjection;
+using AgentPlatform.WorkflowRegistry.Infrastructure.DependencyInjection;
+using AgentPlatform.WorkflowRegistry.Api.Endpoints;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.OpenApi.Models;
+using NLog.Web;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Logging convention: Console.WriteLine and the bare AddConsole() provider are forbidden
+// solution-wide. NLog replaces the default provider entirely.
+builder.Logging.ClearProviders();
+builder.Host.UseNLog();
+
+// --- One database by default. The merged host reads ConnectionStrings:Gateway (required, validated by AddWebApiGatewayCore)
+// and lets the component-specific names default to it, so no component silently falls back to a hardcoded local instance.
+var primaryConnection = builder.Configuration.GetConnectionString("Gateway");
+if (!string.IsNullOrWhiteSpace(primaryConnection))
+{
+    foreach (var name in new[] { "WorkflowRegistry", "Tenancy", "ApprovalsHitl" })
+    {
+        if (string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString(name)))
+        {
+            builder.Configuration[$"ConnectionStrings:{name}"] = primaryConnection;
+        }
+    }
+}
+
+// --- Authentication: user scheme + asymmetric service scheme behind a selector, startup guards included. The dev token
+// issuer (Auth/JwtOptions.cs explains why it is a placeholder for the real IdP) shares the Jwt section.
+builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
+builder.Services.AddSingleton<DevTokenIssuer>();
+builder.Services.AddPlatformAuthentication(builder.Configuration);
+builder.Services.AddCallerPrincipals();
+
+// --- Authorization: ONE policy provider and ONE handler for every policy of all three components. The provider builds a
+// policy from its "kind:permission" name; the handler enforces the kind and asks the principal-aware checker.
+builder.Services.AddSingleton<IAuthorizationPolicyProvider, CallerPolicyProvider>();
+builder.Services.AddScoped<IAuthorizationHandler, CallerAuthorizationHandler>();
+
+// --- CORS: the Console is a browser SPA on a different origin. Named, explicit origins only, never AllowAnyOrigin.
+// Cors:AdditionalOrigins extends the allowlist (absolute http(s) origins, never a wildcard) without a code change.
+const string BrowserClientsCorsPolicy = "BrowserClients";
+var additionalOrigins = (builder.Configuration.GetSection("Cors:AdditionalOrigins").Get<string[]>() ?? Array.Empty<string>())
+    .Where(o => Uri.TryCreate(o, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps) && o != "*")
+    .ToArray();
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy(BrowserClientsCorsPolicy, policy => policy
+        .WithOrigins(
+            new[]
+            {
+                "http://localhost:4173",
+                "http://localhost:5173", "http://localhost:5174", "http://localhost:5175", "http://localhost:5176",
+                "http://localhost:5177", "http://localhost:5178", "http://localhost:5179", "http://localhost:5180",
+            }.Concat(additionalOrigins).ToArray())
+        .AllowAnyHeader()
+        .AllowAnyMethod());
+});
+
+// --- Components. Approvals first (its durable event publisher replaces the in-memory default), then the Gateway core, which
+// registers Multi-Tenancy, the Workflow Registry, Identity Access, Projects (and with it the ONE IProjectAccessPolicy), the
+// DTF client and the rest. The Gateway's DTF client registrations come last on purpose: the task hub client with the
+// "no CLR type names" converter the Runner requires must be the one in use.
+builder.Services.AddApprovalsHitl(builder.Configuration);
+builder.Services.AddApprovalsHitlDurableTaskPublisher(builder.Configuration);
+builder.Services.AddWebApiGatewayCore(builder.Configuration);
+
+// Api-layer registrations of each component (Application contracts only).
+builder.Services.AddApprovalsApi();
+builder.Services.AddWebApiGatewayApi();
+
+// The Gateway-to-Approvals hop is in process: the Gateway's port implemented over the Approvals Application services.
+builder.Services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.IApprovalTaskService, InProcessApprovalTaskService>();
+
+// The Registry-to-Gateway hop is in process too: a fired trigger (the lease-guarded scheduler loop AND the shared-secret
+// webhook route) starts its run by calling the Gateway run-start service directly, as the trigger-scheduler SERVICE ACCOUNT
+// (real permission check in the database, trigger confined to its own workflow and tenant). No token is minted anywhere.
+builder.Services.AddScoped<AgentPlatform.WorkflowRegistry.Application.Interfaces.IWorkflowRunTrigger, InProcessWorkflowRunTrigger>();
+
+// Background services (BackgroundServices:Enabled, default true): the trigger scheduler (formerly the Registry Worker) and the
+// SLA escalation sweep (formerly the Approvals Worker). Each runs under its own SQL lease, so with several API instances
+// exactly one instance runs each at a time.
+builder.Services.AddWorkflowRegistryBackgroundServices(builder.Configuration);
+builder.Services.AddApprovalsHitlBackgroundServices(builder.Configuration);
+
+builder.Services.AddControllers().AddApplicationPart(typeof(RunsController).Assembly);
+
+// --- OpenAPI published from day one; SERVING it anonymously is gated to Development or an explicit opt-in (see below).
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.SwaggerDoc("v1", new OpenApiInfo { Title = "AgentPlatform Platform API", Version = "v1" });
+
+    var bearerScheme = new OpenApiSecurityScheme
+    {
+        Scheme = "bearer",
+        BearerFormat = "JWT",
+        In = ParameterLocation.Header,
+        Type = SecuritySchemeType.Http,
+        Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" }
+    };
+    options.AddSecurityDefinition("Bearer", bearerScheme);
+    options.AddSecurityRequirement(new OpenApiSecurityRequirement { [bearerScheme] = Array.Empty<string>() });
+    options.CustomSchemaIds(type => type.FullName);
+    options.ResolveConflictingActions(descriptions => descriptions.First());
+});
+
+var app = builder.Build();
+
+// Swagger documents the full API surface, including the dev-only token-mint route, so serving it is gated exactly like the
+// dev-token issuer: on by default in Development, off elsewhere unless explicitly opted into.
+if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger:Enabled"))
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
+
+// CORS must run before authentication so a preflight OPTIONS request (no Authorization header) is answered correctly.
+app.UseCors(BrowserClientsCorsPolicy);
+
+app.UseAuthentication();
+
+// Tenant resolution reads validated claims, so it runs after authentication and before authorization: a request that cannot
+// be attributed to a tenant is rejected (401) before any policy or handler runs. Skipped for dev-auth (issuing a token happens
+// before a caller has one), health checks, Swagger and the webhook trigger (a shared-secret caller with no token and no tenant claim).
+app.UseWhen(
+    context => !context.Request.Path.StartsWithSegments("/api/v1/dev-auth")
+        && !context.Request.Path.StartsWithSegments("/health")
+        && !context.Request.Path.StartsWithSegments("/swagger")
+        && !context.Request.Path.StartsWithSegments("/api/v1/triggers"),
+    branch =>
+    {
+        branch.UseTenantResolution();
+
+        // Exactly one principal per request: a user (tenant + subject) or a registered, active service account.
+        branch.UseCallerPrincipals();
+
+        // The Tier 4 services' host-populated caller context is for PEOPLE only; a service principal never populates it.
+        branch.UseWhen(
+            context => context.RequestServices.GetRequiredService<ICallerPrincipalAccessor>().Current?.Kind == PrincipalKind.User,
+            people => people.UseTier4CallerContextPopulation());
+    });
+
+app.UseAuthorization();
+
+app.MapControllers();
+app.MapWorkflowDefinitionEndpoints();
+app.MapPromotionEndpoints();
+app.MapTriggerAdminEndpoints();
+app.MapWebhookEndpoints();
+app.MapApprovalTaskEndpoints();
+
+// Explicitly anonymous: the health endpoint (real-dependency checks, no data).
+app.MapHealthChecks("/health").AllowAnonymous();
+
+app.Run();
+
+/// <summary>
+/// Exposes the generated <c>Program</c> class to <c>WebApplicationFactory&lt;Program&gt;</c> in the integration test
+/// projects - top-level statements otherwise generate an internal Program class invisible outside this assembly.
+/// </summary>
+public partial class Program
+{
+}

@@ -68,6 +68,6 @@ jobs:
           echo "secrets, then runs, once follow-up item 1 above exists:"
           echo "  oc apply -k infra/k8s/overlays/${{ inputs.environment }}/webtier"
           echo "  oc apply -k infra/k8s/overlays/${{ inputs.environment }}/execution"
-          echo "  oc set image deployment/agentplatform-skeleton-webapi webapi=ghcr.io/<owner>/agentplatform.skeleton.webapi:${{ inputs.image_tag }} -n <webtier-namespace>"
-          echo "  oc set image deployment/agentplatform-skeleton-runner runner=ghcr.io/<owner>/agentplatform.skeleton.runner:${{ inputs.image_tag }} -n <execution-namespace>"
+          echo "  oc set image deployment/agentplatform-platform-api platform-api=ghcr.io/<owner>/agentplatform.platformapi:${{ inputs.image_tag }} -n <webtier-namespace>"
+          echo "  oc set image deployment/agentplatform-agent-runner agent-runner=ghcr.io/<owner>/agentplatform.agentrunner.worker:${{ inputs.image_tag }} -n <execution-namespace>"
           exit 0

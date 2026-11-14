@@ -13,12 +13,15 @@ using AgentPlatform.WebApiGateway.Api.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
+using AgentPlatform.IdentityAccess.Application.Models;
+using AgentPlatform.PlatformApi.Security.Authorization;
+
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 
 /// <summary>Read-only HTTP entry point over the Agent Toolkit's connector catalog.</summary>
 [ApiController]
 [Route("api/v1/connector-catalog")]
-[Authorize]
+[AuthorizeCaller(PrincipalKind.User)]
 public sealed class ConnectorCatalogController : ControllerBase
 {
     /// <summary>The real, already-Approved Agent Toolkit catalog store this controller delegates to - never re-implemented here.</summary>

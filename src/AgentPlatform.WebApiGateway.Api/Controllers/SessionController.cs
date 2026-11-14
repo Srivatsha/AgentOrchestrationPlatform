@@ -15,12 +15,15 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
 
+using AgentPlatform.IdentityAccess.Application.Models;
+using AgentPlatform.PlatformApi.Security.Authorization;
+
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 
 /// <summary>HTTP entry point for resolving the current signed-in caller's own display names.</summary>
 [ApiController]
 [Route("api/v1/session")]
-[Authorize]
+[AuthorizeCaller(PrincipalKind.User)]
 public sealed class SessionController : ControllerBase
 {
     private readonly ISessionProfileReader _profileReader;

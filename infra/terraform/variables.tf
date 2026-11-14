@@ -62,3 +62,9 @@ variable "vault_image" {
   type        = string
   default     = "hashicorp/vault:1.17"
 }
+
+variable "platform_api_port" {
+  description = "TCP port the Platform API listens on in the web-tier namespace (one port for the whole host). Used by network-policy.tf to scope the web-zone allow rule."
+  type        = number
+  default     = 5000
+}

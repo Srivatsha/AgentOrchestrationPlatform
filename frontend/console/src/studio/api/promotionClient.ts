@@ -8,7 +8,7 @@
 
 import { apiFetch } from '../../api/httpClient';
 import { ApiError } from '../../api/errors';
-import { WORKFLOW_REGISTRY_BASE_URL } from './config';
+import { API_BASE_URL } from './config';
 import type { EnvironmentName } from './versionsClient';
 
 /** Outcome of a promote or rollback attempt. */
@@ -44,7 +44,7 @@ export class HttpPromotionClient implements IPromotionClient {
   /** @inheritdoc */
   async promote(versionId: string, environment: EnvironmentName): Promise<PromotionResult> {
     try {
-      await apiFetch(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/versions/${encodeURIComponent(versionId)}/promote`, {
+      await apiFetch(`${API_BASE_URL}/api/v1/workflows/versions/${encodeURIComponent(versionId)}/promote`, {
         method: 'POST',
         body: { environment },
       });
@@ -57,7 +57,7 @@ export class HttpPromotionClient implements IPromotionClient {
   /** @inheritdoc */
   async rollback(workflowId: string, environment: EnvironmentName): Promise<PromotionResult> {
     try {
-      await apiFetch(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/rollback`, {
+      await apiFetch(`${API_BASE_URL}/api/v1/workflows/${encodeURIComponent(workflowId)}/rollback`, {
         method: 'POST',
         body: { environment },
       });

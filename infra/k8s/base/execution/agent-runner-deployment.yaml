@@ -1,0 +1,67 @@
+# agent-runner-deployment.yaml: Deployment for the Agent Runner Worker (execution zone).
+# build-platform-api-consolidation. No inbound port: the worker pulls work from the Durable Task hub
+# in SQL Server and makes outbound calls to the Platform API (/internal/v1, through the in-cluster
+# Service platform-api-internal), the Credential Broker and the LLM Gateway.
+# `network-segment: execution-plane` is the pod label infra/terraform/network-policy.tf requires to
+# reach the Credential Broker.
+#
+# Secrets (out of band, never in git or the image):
+#   Secret agent-runner-config   key: ConnectionStrings__AgentRunner (the Runner's own SQL login)
+#   Secret service-private-key   key: service-private.pem = the Runner's PRIVATE service-token key.
+#                                Only this Deployment mounts it. The Platform API gets the public half.
+# REPLACE_ENV in the Platform API address is set per environment by the overlay (dev, staging, prod).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agentplatform-agent-runner
+  labels:
+    app: agent-runner
+    network-segment: execution-plane
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: agent-runner
+  template:
+    metadata:
+      labels:
+        app: agent-runner
+        network-segment: execution-plane
+    spec:
+      containers:
+        - name: agent-runner
+          # Overwritten per deploy by `oc set image` in cd.yml.
+          image: ghcr.io/REPLACE_ME/agentplatform.agentrunner.worker:latest
+          env:
+            - name: PlatformApi__BaseAddress
+              value: "http://platform-api-internal.agentplatform-REPLACE_ENV-webtier.svc.cluster.local:5000"
+            - name: CredentialBrokerBaseAddress
+              value: "http://credential-broker:8443"
+            - name: ServiceAuth__ClientId
+              value: agent-runner
+            - name: ServiceAuth__PrivateKeyPath
+              value: /var/run/service-auth/service-private.pem
+            - name: ConnectionStrings__AgentRunner
+              valueFrom:
+                secretKeyRef:
+                  name: agent-runner-config
+                  key: ConnectionStrings__AgentRunner
+          volumeMounts:
+            - name: service-private-key
+              mountPath: /var/run/service-auth
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+          resources:
+            requests:
+              cpu: 200m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+      volumes:
+        - name: service-private-key
+          secret:
+            secretName: service-private-key
+            defaultMode: 0400

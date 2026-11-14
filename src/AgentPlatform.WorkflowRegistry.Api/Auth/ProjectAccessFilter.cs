@@ -100,17 +100,3 @@ public static class ProjectAccessFilterExtensions
         where TBuilder : IEndpointConventionBuilder =>
         builder.AddEndpointFilter<TBuilder, ProjectAccessFilter>();
 }
-
-/// <summary>Adapter giving the Projects access policy the canonical database permission checker.</summary>
-public sealed class ProjectsPermissionCheckerAdapter : AgentPlatform.ProjectsService.Application.Interfaces.IPermissionChecker
-{
-    private readonly AgentPlatform.IdentityAccess.Application.Interfaces.IPermissionChecker _real;
-
-    /// <summary>Creates the adapter.</summary>
-    /// <param name="real">The IdentityAccess permission checker (database personas).</param>
-    public ProjectsPermissionCheckerAdapter(AgentPlatform.IdentityAccess.Application.Interfaces.IPermissionChecker real) => _real = real;
-
-    /// <inheritdoc/>
-    public Task<bool> HasPermissionAsync(Guid tenantId, Guid userId, string permissionCode) =>
-        _real.HasPermissionAsync(tenantId, userId, permissionCode);
-}

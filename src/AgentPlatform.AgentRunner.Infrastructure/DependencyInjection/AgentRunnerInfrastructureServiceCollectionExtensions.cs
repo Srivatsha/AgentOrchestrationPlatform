@@ -59,7 +59,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
     /// <c>.\SRI\AgentPlatformDev</c> database every table this component reads/joins lives in),
     /// <c>DurableTask</c> (bound to <see cref="AgentRunnerOptions"/>), <c>AgentToolkit</c>,
     /// <c>LlmRouting</c>, <c>Observability</c>, <c>SessionCapacity</c>,
-    /// <c>CredentialBrokerBaseAddress</c>, and <c>ApprovalsHitlBaseAddress</c>.
+    /// <c>CredentialBrokerBaseAddress</c>, and <c>PlatformApi:BaseAddress</c> (the Platform API, where the internal approval-task routes live).
     /// </param>
     /// <returns>The same <paramref name="services"/> instance, for chaining.</returns>
     /// <remarks>
@@ -157,10 +157,10 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<ILlmClient, LlmGatewayClientAdapter>();
         services.AddSingleton<IToolInvoker, ToolkitInvokerAdapter>();
 
-        var approvalsHitlBaseAddress = configuration["ApprovalsHitlBaseAddress"] ?? "http://localhost:5299";
-        // The Runner authenticates to the Approvals API with a short-lived service token for the
+        var platformApiBaseAddress = configuration["PlatformApi:BaseAddress"] ?? "http://localhost:5000";
+        // The Runner authenticates to the Platform API (internal routes) with a short-lived service token for the
         // run's tenant (ServiceTokenHandler), signed with a key separate from the Gateway's. Every
-        // call has a hard timeout and a circuit breaker so a degraded Approvals API cannot pile up
+        // call has a hard timeout and a circuit breaker so a degraded Platform API cannot pile up
         // blocked activities; there is deliberately NO automatic retry on the POSTs (task creation is
         // not idempotent - the executor documents its own replay behaviour).
         services.Configure<ServiceAuthOptions>(configuration.GetSection(ServiceAuthOptions.SectionName));
@@ -168,7 +168,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddTransient<ServiceTokenHandler>();
         services.AddHttpClient<IApprovalTaskService, HttpApprovalTaskServiceClient>(client =>
             {
-                client.BaseAddress = new Uri(approvalsHitlBaseAddress);
+                client.BaseAddress = new Uri(platformApiBaseAddress);
             })
             .AddHttpMessageHandler<ServiceTokenHandler>()
             .AddPolicyHandler(Polly.Policy.TimeoutAsync<HttpResponseMessage>(TimeSpan.FromSeconds(15)))

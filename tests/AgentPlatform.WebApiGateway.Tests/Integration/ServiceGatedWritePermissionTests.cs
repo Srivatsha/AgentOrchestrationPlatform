@@ -1,5 +1,5 @@
 // File: ServiceGatedWritePermissionTests.cs
-// HTTP-level proof for the Gateway writes whose permission is checked INSIDE the Tier 4 services
+// HTTP-level proof for the Gateway writes whose permission is checked INSIDE the Tier 4 services (and, since build-platform-api-consolidation, ALSO declared on the route)
 // (Projects, Queues, Assets, Personas) rather than by a controller policy. Real host, real JWT, real
 // services over the real tables: for each write, a Viewer and a member with no persona get 403 and
 // nothing is persisted, while an allowed persona (Admin or Project Owner, whichever the code is seeded

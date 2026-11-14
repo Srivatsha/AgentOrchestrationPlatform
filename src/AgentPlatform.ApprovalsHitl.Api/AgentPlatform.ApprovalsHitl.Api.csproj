@@ -1,36 +1,41 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    build-platform-api-consolidation: now a CLASS LIBRARY of the Platform API host (approval task endpoints, contracts,
+    the project-access adapter). No Program.cs; AgentPlatform.PlatformApi composes it. References Application projects
+    only: only the host's Program.cs imports Infrastructure.
+  -->
 
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <!-- See AgentPlatform.ApprovalsHitl.Infrastructure.csproj's header for why this is false. -->
-    <InvariantGlobalization>false</InvariantGlobalization>
+    <RootNamespace>AgentPlatform.ApprovalsHitl.Api</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
-    <!--
-      Program.cs is the composition root - the only file in this project (and in
-      AgentPlatform.ApprovalsHitl.Worker's Program.cs) allowed to reference Infrastructure's
-      namespace directly, per the Project structure convention.
-    -->
+    <!-- The implicit usings the Web SDK would add (this project is a class library on the shared framework, not a Web SDK host). -->
+    <Using Include="System.Net.Http.Json" />
+    <Using Include="Microsoft.AspNetCore.Builder" />
+    <Using Include="Microsoft.AspNetCore.Hosting" />
+    <Using Include="Microsoft.AspNetCore.Http" />
+    <Using Include="Microsoft.AspNetCore.Routing" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\AgentPlatform.ApprovalsHitl.Application\AgentPlatform.ApprovalsHitl.Application.csproj" />
-    <ProjectReference Include="..\AgentPlatform.ApprovalsHitl.Infrastructure\AgentPlatform.ApprovalsHitl.Infrastructure.csproj" />
-    <ProjectReference Include="..\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
-    <!-- Project membership (build-admin-users): the shared IProjectAccessPolicy and the database-persona permission checker it needs. -->
-    <ProjectReference Include="..\AgentPlatform.IdentityAccess.Infrastructure\AgentPlatform.IdentityAccess.Infrastructure.csproj" />
-    <ProjectReference Include="..\AgentPlatform.ProjectsService.Infrastructure\AgentPlatform.ProjectsService.Infrastructure.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <PackageReference Include="NLog.Web.AspNetCore" Version="6.2.1" />
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.10" />
-    <!-- A06: JwtBearer's Microsoft.IdentityModel graph resolves System.Text.Json 6.0.9 (GHSA-8g4q-xg66-9fp4); pinned above it, as in the Gateway. -->
-    <PackageReference Include="System.Text.Json" Version="8.0.5" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <None Include="nlog.config" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="..\AgentPlatform.PlatformApi.Security\AgentPlatform.PlatformApi.Security.csproj" />
+    <ProjectReference Include="..\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
+    <ProjectReference Include="..\AgentPlatform.IdentityAccess.Application\AgentPlatform.IdentityAccess.Application.csproj" />
+    <ProjectReference Include="..\AgentPlatform.ProjectsService.Application\AgentPlatform.ProjectsService.Application.csproj" />
   </ItemGroup>
 
 </Project>

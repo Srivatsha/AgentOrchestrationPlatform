@@ -1,6 +1,10 @@
 # dev-services-up.ps1: one-command restart of the application-level services
 # used to validate Workflow Studio / Console changes end to end on this dev
-# machine - the Web API Gateway, the Workflow Registry API, and the Console
+# machine. Since build-platform-api-consolidation there are exactly THREE .NET
+# processes plus the Console: the Platform API (the Web API Gateway, Workflow
+# Registry API and Approvals API in one host, on one port, with the trigger
+# scheduler and the SLA escalations running inside it as lease-guarded background
+# services), the Agent Runner Worker, and the Credential Broker; and the Console
 # (Studio) Vite dev server. Deliberately a sibling of scripts/dev-up.ps1, not
 # a change to it: dev-up.ps1's own job stops at infra (SQL Server/Vault) plus
 # schema migrations - its final "Next:" message already defers starting any
@@ -23,7 +27,7 @@
 #      Killing the window does NOT kill the `dotnet run`/`npm run dev`
 #      process running inside it (Windows doesn't cascade Stop-Process to
 #      children by default) - that's still step 3's job.
-#   3. Stop whatever process is currently bound to the Gateway/Registry ports,
+#   3. Stop whatever process is currently bound to the Platform API port,
 #      if any. This is not cleanup for its own sake: every one of these
 #      services is a long-running `dotnet run`, and a stale instance from
 #      before your latest edit is exactly what silently serves old behavior
@@ -34,7 +38,7 @@
 #      so a real compile error is caught here, as a clear failure, instead of
 #      surfacing later as a confusing MSB3026/MSB3027 file-lock error from a
 #      `dotnet run --no-build` racing a half-finished build.
-#   5. Start the Gateway, the Registry, and the Console dev server, each in
+#   5. Start the Platform API, the Runner, the Credential Broker and the Console dev server, each in
 #      its own visible PowerShell window (not a hidden background job) so
 #      their real logs - including the Console dev server's actual chosen
 #      port, which shifts if 5173 is already taken - stay on screen. Each
@@ -46,18 +50,18 @@
 # already-stopped process, and starting fresh after stopping are all no-ops/
 # the whole point.
 #
-# Added 2026-11-03 (Studio feature pass - "make workflows actually runnable"): three BACKGROUND
-# services join the three above, because without them a Studio "Run" or a schedule could never
-# complete anything:
-#   - Agent Runner Worker: the Durable Task worker that actually executes a dispatched run. Before
-#     this, the Gateway happily queued a run into DTF and nothing ever picked it up.
-#   - Workflow Registry Worker: the polling loop that fires enabled Cron (scheduled) triggers. Without
-#     it a schedule created in Studio would never fire.
-#   - Approvals API (http://localhost:5299, the address the Runner's ApprovalsHitlBaseAddress defaults
-#     to): an approval.human node calls it to create its task; without it such a run fails at that node.
-# These have no HTTP port to probe or free, so "stop the stale one" works on the recorded window's
-# whole process tree instead (Stop-ProcessTree) - never by process name, so another developer-started
-# dotnet process is never touched.
+# Added 2026-11-03 (Studio feature pass - "make workflows actually runnable"): the Agent Runner Worker joins
+# the API, because without it a Studio "Run" could never complete anything: it is the Durable Task worker that
+# actually executes a dispatched run. It has no HTTP port to probe or free, so "stop the stale one" works on the
+# recorded window's whole process tree instead (Stop-ProcessTree) - never by process name, so another
+# developer-started dotnet process is never touched.
+#
+# Changed (build-platform-api-consolidation): the separate Registry API, Registry Worker and Approvals API
+# are gone as separate processes. The Registry and Approvals routes are served by the Platform API on its one
+# port, scheduled triggers fire from its trigger-scheduler background service, and SLA escalations (which the old
+# Approvals Worker never ran in dev) now run too. The Runner reaches the approval-task routes at
+# PlatformApi:BaseAddress, which this script points at the Platform API port. No private or symmetric
+# service key is placed in the Platform API's environment here.
 #
 # Added 2026-11-05: the Credential Broker (http://localhost:8443, the Runner's CredentialBrokerBaseAddress
 # default). Every toolkit.http and notify.webhook node checks out a lease from it before it calls
@@ -73,11 +77,9 @@ param(
     # (or are about to let a subagent/IDE build) and just want a fast restart.
     [switch]$SkipBuild,
 
-    [int]$GatewayPort = 5000,
-    [int]$RegistryPort = 5130,
-    # Where the Runner's approval.human node expects the Approvals API (AgentRunner.Worker's
-    # ApprovalsHitlBaseAddress default) - keep in step with that setting if you change it.
-    [int]$ApprovalsPort = 5299,
+    # The ONE API port (the Platform API: Gateway, Registry and Approvals routes). The Runner is told this address
+    # (PlatformApi:BaseAddress) and the Console proxies /api to it (VITE_GATEWAY_URL), so overriding it here keeps all three in step.
+    [int]$ApiPort = 5000,
     # Where the Runner expects the Credential Broker (AgentRunner.Worker's CredentialBrokerBaseAddress
     # default) - keep in step with that setting if you change it.
     [int]$CredentialBrokerPort = 8443
@@ -86,6 +88,9 @@ param(
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $windowStateFile = Join-Path $PSScriptRoot ".dev-services-windows.json"
+# Development service-token key pair (git-ignored, never committed): generated by the Runner on first start.
+$keyDir = Join-Path $PSScriptRoot ".logs\service-keys"
+$publicKeyPath = Join-Path $keyDir "public.pem"
 
 function Write-Step {
     param([string]$Message)
@@ -102,7 +107,8 @@ function Close-TrackedWindows {
     $tracked = Get-Content $windowStateFile -Raw | ConvertFrom-Json
     # Only these three properties are window PIDs - ConsolePort (read separately, by the Console
     # port-cleanup step below) is not a process id and must not be passed to Stop-Process.
-    foreach ($label in @('Gateway', 'Registry', 'Console', 'Runner', 'RegistryWorker', 'Approvals', 'CredentialBroker')) {
+    # Legacy labels (Gateway, Registry, RegistryWorker, Approvals) stay so a state file written by an older version of this script is still cleaned up.
+    foreach ($label in @('PlatformApi', 'Gateway', 'Registry', 'Console', 'Runner', 'RegistryWorker', 'Approvals', 'CredentialBroker')) {
         $windowPid = $tracked.$label
         if (-not $windowPid) {
             continue
@@ -128,7 +134,7 @@ function Stop-ProcessTree {
     Stop-Process -Id $RootPid -Force -ErrorAction SilentlyContinue
 }
 
-# Opens one service's PowerShell window with a title naming the service, so six identical-looking
+# Opens one service's PowerShell window with a title naming the service, so identical-looking
 # terminals can be told apart. The title is set inside the window because Start-Process has no
 # title option for a console window.
 function Start-ServiceWindow {
@@ -224,19 +230,17 @@ Write-Step "Closing previously opened terminal windows"
 $previousState = if (Test-Path $windowStateFile) { Get-Content $windowStateFile -Raw | ConvertFrom-Json } else { $null }
 Close-TrackedWindows
 
-Write-Step "Stopping any stale Gateway/Registry/Console instances"
-Stop-ProcessOnPort -Port $GatewayPort -Label "Gateway"
-Stop-ProcessOnPort -Port $RegistryPort -Label "Registry"
+Write-Step "Stopping any stale Platform API/Console instances"
+Stop-ProcessOnPort -Port $ApiPort -Label "Platform API"
 # The Console dev server's port is dynamic (Vite picks the next free one from 5173 if taken), so
-# unlike Gateway/Registry there's no fixed port to target here on a first run - only once a previous
+# unlike the Platform API there's no fixed port to target here on a first run - only once a previous
 # run recorded which one it actually landed on (closing the window above never kills this process;
 # Windows doesn't cascade Stop-Process to children).
 if ($previousState -and $previousState.ConsolePort) {
     Stop-ProcessOnPort -Port $previousState.ConsolePort -Label "Console"
 }
-Stop-ProcessOnPort -Port $ApprovalsPort -Label "Approvals API"
 Stop-ProcessOnPort -Port $CredentialBrokerPort -Label "Credential Broker"
-# (The Runner and Registry workers have no port; Close-TrackedWindows above already ended their trees.)
+# (The Runner has no port; Close-TrackedWindows above already ended its tree.)
 
 if (-not $SkipBuild) {
     Write-Step "Building the solution"
@@ -256,64 +260,63 @@ if (-not $SkipBuild) {
     Write-Host "    Skipped (-SkipBuild)." -ForegroundColor Yellow
 }
 
-Write-Step "Starting the Web API Gateway (http://localhost:$GatewayPort)"
-$gatewayWindow = Start-ServiceWindow -Title "Gateway :$GatewayPort" -Command "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.WebApiGateway.Api/AgentPlatform.WebApiGateway.Api.csproj --urls http://localhost:$GatewayPort --no-build"
+Write-Step "Starting the Agent Runner Worker (executes dispatched runs; no HTTP port)"
+# The Runner generates its service-token key pair into $keyDir on first start (Development only, git-ignored) and the Platform API
+# reads only the public half from there. The Runner is started FIRST so the pair exists before the API needs it. ServedEnvironment defaults to Dev, matching the Gateway's Gateway:Environment - both must agree or
+# a run is queued for an environment the worker will not serve.
+$runnerWindow = Start-ServiceWindow -Title "Agent Runner Worker" -Command "cd '$repoRoot'; `$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj --no-build -- --PlatformApi:BaseAddress=http://localhost:$ApiPort --ServiceAuth:DevKeyDirectory='$keyDir'"
 
-Write-Step "Starting the Workflow Registry API (http://localhost:$RegistryPort)"
-$registryWindow = Start-ServiceWindow -Title "Registry :$RegistryPort" -Command "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.WorkflowRegistry.Api/AgentPlatform.WorkflowRegistry.Api.csproj --urls http://localhost:$RegistryPort --no-build"
+Write-Step "Waiting for the Runner to provide its service public key ($publicKeyPath)"
+# The Runner (Development only) writes private.pem and then public.pem on first start; the Platform API refuses to start
+# without the public key. Only the public half is handed to the Platform API (by path); no private or symmetric service
+# key is ever placed in its environment.
+$keyDeadline = (Get-Date).AddSeconds(180)
+while (-not (Test-Path $publicKeyPath) -and (Get-Date) -lt $keyDeadline) {
+    Start-Sleep -Seconds 1
+}
+if (-not (Test-Path $publicKeyPath)) {
+    throw "The Runner did not create $publicKeyPath within 180 seconds - check the Agent Runner Worker window for the real error."
+}
+Write-Host "    Public key present." -ForegroundColor Green
+
+Write-Step "Starting the Platform API (http://localhost:$ApiPort): Gateway + Registry + Approvals routes, trigger scheduler, SLA escalations"
+# The configuration-key override, not --urls: the Platform API's appsettings.json sets the Kestrel endpoint, and --urls
+# has no effect against that.
+$apiWindow = Start-ServiceWindow -Title "Platform API :$ApiPort" -Command "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; `$env:ServiceAuth__PublicKeyPath = '$publicKeyPath'; dotnet run --project src/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$ApiPort"
 
 Write-Step "Starting the Console (Studio UI) dev server"
 # Runs Vite directly rather than `npm run dev`: npm overwrites the window title with its own command
 # line while it runs, which would undo the name. "dev" in package.json is just `vite`, so nothing is lost.
-$consoleWindow = Start-ServiceWindow -Title "Console (Studio UI)" -Command "cd '$repoRoot\frontend\console'; node node_modules/vite/bin/vite.js"
-
-Write-Step "Starting the Approvals API (http://localhost:$ApprovalsPort)"
-$approvalsWindow = Start-ServiceWindow -Title "Approvals API :$ApprovalsPort" -Command "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.ApprovalsHitl.Api/AgentPlatform.ApprovalsHitl.Api.csproj --urls http://localhost:$ApprovalsPort --no-build"
+$consoleWindow = Start-ServiceWindow -Title "Console (Studio UI)" -Command "cd '$repoRoot\frontend\console'; `$env:VITE_GATEWAY_URL = 'http://localhost:$ApiPort'; node node_modules/vite/bin/vite.js"
 
 Write-Step "Starting the Credential Broker (http://localhost:$CredentialBrokerPort)"
 # The configuration-key override, not --urls: the Broker's appsettings.json sets the Kestrel endpoint,
 # and --urls has no effect against that.
 $credentialBrokerWindow = Start-ServiceWindow -Title "Credential Broker :$CredentialBrokerPort" -Command "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$CredentialBrokerPort"
 
-Write-Step "Starting the Agent Runner Worker (executes dispatched runs; no HTTP port)"
-# ServedEnvironment defaults to Dev, matching the Gateway's Gateway:Environment - both must agree or
-# a run is queued for an environment the worker will not serve.
-$runnerWindow = Start-ServiceWindow -Title "Agent Runner Worker" -Command "cd '$repoRoot'; `$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj --no-build"
-
-Write-Step "Starting the Workflow Registry Worker (fires scheduled triggers; no HTTP port)"
-$registryWorkerWindow = Start-ServiceWindow -Title "Registry Worker (schedules)" -Command "cd '$repoRoot'; `$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.WorkflowRegistry.Worker/AgentPlatform.WorkflowRegistry.Worker.csproj --no-build"
-
 Write-Step "Waiting for the HTTP services to come up"
-Wait-ForHttp -Url "http://localhost:$GatewayPort/health" -Label "Gateway" | Out-Null
-Wait-ForHttp -Url "http://localhost:$RegistryPort/health" -Label "Registry" | Out-Null
-# Any HTTP answer (even 404) proves the Approvals API is listening; it has no /health route.
-Wait-ForHttp -Url "http://localhost:$ApprovalsPort/" -Label "Approvals API" | Out-Null
+Wait-ForHttp -Url "http://localhost:$ApiPort/health" -Label "Platform API" | Out-Null
 # Same: any HTTP answer proves it is listening.
 Wait-ForHttp -Url "http://localhost:$CredentialBrokerPort/" -Label "Credential Broker" | Out-Null
-Write-Host "    Runner Worker and Registry Worker have no port to probe - check their own windows for 'Application started'." -ForegroundColor Yellow
+Write-Host "    The Runner Worker has no port to probe - check its own window for 'Application started'." -ForegroundColor Yellow
 $consolePort = Wait-ForConsole
 
 # Record this run's window PIDs (and the Console's actual port, which is only known now) so the
 # NEXT run can close these exact windows and free this exact port - see Close-TrackedWindows and
 # this file's own header, steps 2-3.
 @{
-    Gateway     = $gatewayWindow.Id
-    Registry    = $registryWindow.Id
-    Console     = $consoleWindow.Id
-    Runner         = $runnerWindow.Id
-    RegistryWorker = $registryWorkerWindow.Id
-    Approvals      = $approvalsWindow.Id
+    PlatformApi      = $apiWindow.Id
+    Console          = $consoleWindow.Id
+    Runner           = $runnerWindow.Id
     CredentialBroker = $credentialBrokerWindow.Id
-    ConsolePort = $consolePort
+    ConsolePort      = $consolePort
 } | ConvertTo-Json | Set-Content -Path $windowStateFile -Encoding utf8
 
 Write-Host ""
-Write-Host "Done. Seven windows are now running:" -ForegroundColor Green
-Write-Host "  Gateway  : http://localhost:$GatewayPort"
-Write-Host "  Registry : http://localhost:$RegistryPort"
-Write-Host "  Approvals: http://localhost:$ApprovalsPort"
+Write-Host "Done. Four windows are now running (three .NET processes plus the Console):" -ForegroundColor Green
+Write-Host "  Platform API     : http://localhost:$ApiPort  (Gateway, Registry and Approvals routes; trigger scheduler and SLA escalations run inside it)"
 Write-Host "  Credential Broker: http://localhost:$CredentialBrokerPort"
-Write-Host "  Runner Worker + Registry Worker: background windows (no port)"
+Write-Host "  Runner Worker    : background window (no port)"
 if ($consolePort) {
     Write-Host "  Console  : http://localhost:$consolePort"
 } else {

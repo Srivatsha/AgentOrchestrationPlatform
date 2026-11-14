@@ -52,6 +52,11 @@ public static class IdentityAccessServiceCollectionExtensions
         // SCOPED is load-bearing - see this method's own remarks and EfPermissionChecker.cs's header.
         services.AddScoped<IPermissionChecker, EfPermissionChecker>();
 
+        // build-platform-api-consolidation: principal kinds. One principal-aware checker (personas for users,
+        // the service permission set for services) and the registered-service-account lookup. Scoped: per-request caches.
+        services.AddScoped<IPrincipalPermissionChecker, PrincipalPermissionChecker>();
+        services.AddScoped<IServiceAccountReader, EfServiceAccountReader>();
+
         services.AddScoped<CallerContextAccessor>();
         services.AddScoped<ICallerContextAccessor>(sp => sp.GetRequiredService<CallerContextAccessor>());
 

@@ -10,7 +10,7 @@
 //
 // Adapted (2026-10-30) for the Console merge: saveDraft now calls through Console's own
 // `apiFetch` (frontend/console/src/api/httpClient.ts) against the Registry's absolute base URL
-// (WORKFLOW_REGISTRY_BASE_URL in ./config) instead of a standalone `fetch` with a manually-minted
+// (API_BASE_URL in ./config) instead of a standalone `fetch` with a manually-minted
 // bearer token. `apiFetch` already attaches the signed-in session's real token, and the
 // Registry's own CORS policy (AgentPlatform.WorkflowRegistry.Api/Program.cs's
 // BrowserClientsCorsPolicy) already allows Console's origin by name -- the same reason
@@ -22,7 +22,7 @@ import { apiFetch } from '../../api/httpClient';
 import { ApiError } from '../../api/errors';
 import { toSaveDraftHttpRequest } from '../domain/serialization/graphDocumentMapper';
 import type { WorkflowGraph } from '../domain/types';
-import { WORKFLOW_REGISTRY_BASE_URL } from './config';
+import { API_BASE_URL } from './config';
 
 /** The outcome of a publish attempt - a draft save, never a promotion (promotion is a separate, approval-gated action outside this chunk's scope). */
 export type PublishResult =
@@ -59,7 +59,7 @@ export class HttpWorkflowPublishClient implements IWorkflowPublishClient {
   async saveDraft(workflowId: string, graph: WorkflowGraph, authorId: string, baseVersionId?: string | null): Promise<PublishResult> {
     try {
       const body = await apiFetch<{ workflowVersionId: string }>(
-        `${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/${workflowId}/versions/draft`,
+        `${API_BASE_URL}/api/v1/workflows/${workflowId}/versions/draft`,
         // authorId is sent for older Registry builds only; the server takes the author from the
         // token's claims and ignores it. baseVersionId is the optimistic-concurrency token.
         { method: 'POST', body: { ...toSaveDraftHttpRequest(graph, authorId), ...(baseVersionId ? { baseVersionId } : {}) } },

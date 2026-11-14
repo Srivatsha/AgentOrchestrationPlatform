@@ -10,18 +10,18 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { mockServer } from '../../api/mocks/server';
 import { useWorkflowName } from './useWorkflowName';
-import { WORKFLOW_REGISTRY_BASE_URL } from '../api/config';
+import { API_BASE_URL } from '../api/config';
 
 describe('useWorkflowName', () => {
   it('resolves the name from the selected project\'s own workflow list, never calling the single-lookup endpoint', async () => {
     let singleLookupCalled = false;
     mockServer.use(
-      http.get(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows`, () =>
+      http.get(`${API_BASE_URL}/api/v1/workflows`, () =>
         HttpResponse.json([
           { workflowId: 'wf-1', name: 'Invoice Automation', description: null, projectId: 'proj-1', createdAtUtc: '2026-01-01T00:00:00Z' },
         ]),
       ),
-      http.get(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/:workflowId`, () => {
+      http.get(`${API_BASE_URL}/api/v1/workflows/:workflowId`, () => {
         singleLookupCalled = true;
         return HttpResponse.json({ workflowId: 'wf-1', name: 'Should Not Be Used', description: null, projectId: null, createdAtUtc: '2026-01-01T00:00:00Z' });
       }),
@@ -35,8 +35,8 @@ describe('useWorkflowName', () => {
 
   it('falls back to the single-workflow GET lookup when the open workflow is not in the selected project\'s own list (e.g. no project selected)', async () => {
     mockServer.use(
-      http.get(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows`, () => HttpResponse.json([])),
-      http.get(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/:workflowId`, () =>
+      http.get(`${API_BASE_URL}/api/v1/workflows`, () => HttpResponse.json([])),
+      http.get(`${API_BASE_URL}/api/v1/workflows/:workflowId`, () =>
         HttpResponse.json({ workflowId: 'wf-2', name: 'Resolved Via Fallback', description: null, projectId: null, createdAtUtc: '2026-01-01T00:00:00Z' }),
       ),
     );
@@ -48,8 +48,8 @@ describe('useWorkflowName', () => {
 
   it('returns null when the workflow cannot be resolved at all, leaving the caller to display the raw id', async () => {
     mockServer.use(
-      http.get(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows`, () => HttpResponse.json([])),
-      http.get(`${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/:workflowId`, () => new HttpResponse(null, { status: 404 })),
+      http.get(`${API_BASE_URL}/api/v1/workflows`, () => HttpResponse.json([])),
+      http.get(`${API_BASE_URL}/api/v1/workflows/:workflowId`, () => new HttpResponse(null, { status: 404 })),
     );
 
     const { result } = renderHook(() => useWorkflowName('ghost', null));

@@ -20,6 +20,7 @@ using AgentPlatform.AgentRunner.Domain.Enums;
 using AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 using AgentPlatform.AgentRunner.Infrastructure.NodeExecutors;
 using AgentPlatform.AgentRunner.Infrastructure.Orchestration;
+using AgentPlatform.AgentRunner.Tests.TestSupport;
 using AgentPlatform.ApprovalsHitl.Application.Models;
 using AgentPlatform.ApprovalsHitl.Domain.Enums;
 using AgentPlatform.ApprovalsHitl.Domain.ValueObjects;
@@ -32,58 +33,76 @@ using Xunit;
 /// <summary>Service token, Approvals client and run-end classification tests.</summary>
 public sealed class ServiceTokenAndApprovalsClientTests
 {
-    private const string Key = "c3ZjLWRldi1wbGFjZWhvbGRlci1rZXktbm90LWEtc2VjcmV0LTAwMDE=";
-
-    private static ServiceTokenIssuer Issuer(string key = Key, TimeProvider? time = null) =>
-        new(Options.Create(new ServiceAuthOptions { SigningKeyBase64 = key }), time ?? TimeProvider.System);
+    private static ServiceTokenIssuer Issuer(string? privatePem = null, TimeProvider? time = null) =>
+        new(Options.Create(new ServiceAuthOptions { PrivateKeyPem = privatePem ?? ServiceTestKeys.GeneratedPrivatePem }), time ?? TimeProvider.System);
 
     // ---------------------------------------------------------------- the token
 
-    /// <summary>A minted token is a service token scoped to exactly the requested tenant, signed with the service key, short-lived.</summary>
+    /// <summary>A minted token is an RS256 service token naming the registered client, scoped to exactly the requested tenant, short-lived, and validates with the PUBLIC key alone.</summary>
     [Fact]
-    public void Mint_ProducesATenantScopedShortLivedServiceToken()
+    public void Mint_ProducesATenantScopedShortLivedAsymmetricServiceToken()
     {
         var tenant = Guid.NewGuid();
-
         var raw = Issuer().Mint(tenant);
 
+        using var rsa = System.Security.Cryptography.RSA.Create();
+        rsa.ImportFromPem(ServiceTestKeys.GeneratedPublicPem);
         var parameters = new TokenValidationParameters
         {
             ValidIssuer = "agentplatform-agent-runner",
-            ValidAudience = "agentplatform-approvals-service",
-            IssuerSigningKey = new SymmetricSecurityKey(Convert.FromBase64String(Key)),
+            ValidAudience = "agentplatform-platform-api-internal",
+            IssuerSigningKey = new RsaSecurityKey(rsa),
+            ValidAlgorithms = new[] { SecurityAlgorithms.RsaSha256 },
             ValidateLifetime = true,
         };
         var principal = new JwtSecurityTokenHandler { MapInboundClaims = false }.ValidateToken(raw, parameters, out var validated);
         Assert.Equal(tenant.ToString(), principal.FindFirst("tenant_id")!.Value);
         Assert.Equal("service", principal.FindFirst("token_use")!.Value);
-        Assert.StartsWith("service:", principal.FindFirst("sub")!.Value, StringComparison.Ordinal);
+        Assert.Equal("agent-runner", principal.FindFirst("sub")!.Value);
+        Assert.Equal("agent-runner", principal.FindFirst("client_id")!.Value);
+        Assert.Equal("RS256", ((JwtSecurityToken)validated).Header.Alg);
         Assert.True(validated.ValidTo - validated.ValidFrom <= TimeSpan.FromMinutes(5));
     }
 
-    /// <summary>A token cannot be minted without a real tenant or without a configured key.</summary>
+    /// <summary>A token cannot be minted without a real tenant, without a key, or with a key that is not an RSA private key.</summary>
     [Fact]
-    public void Mint_RefusesAnEmptyTenantOrAMissingKey()
+    public void Mint_RefusesAnEmptyTenantOrAMissingOrInvalidKey()
     {
         Assert.Throws<ArgumentException>(() => Issuer().Mint(Guid.Empty));
-        Assert.Throws<InvalidOperationException>(() => Issuer(key: string.Empty).Mint(Guid.NewGuid()));
+        Assert.Throws<InvalidOperationException>(() => new ServiceTokenIssuer(Options.Create(new ServiceAuthOptions()), TimeProvider.System).Mint(Guid.NewGuid()));
+        Assert.Throws<InvalidOperationException>(() => Issuer(privatePem: "not a pem").Mint(Guid.NewGuid()));
+        Assert.Throws<InvalidOperationException>(() => Issuer(privatePem: ServiceTestKeys.GeneratedPublicPem).Mint(Guid.NewGuid()));
     }
 
-    /// <summary>The service key and audience are not the Gateway's user-token key and audience (a leaked service token cannot be a user token, and vice versa).</summary>
+    /// <summary>The service token family is separate from the Gateway user tokens (issuer, audience and key type), and the Platform API dev config holds only the PUBLIC half of the Runner dev key.</summary>
     [Fact]
-    public void ServiceKeyAndAudience_AreSeparateFromTheGatewayUserKey()
+    public void ServiceKeyAndAudience_AreSeparateFromTheUserTokens_AndThePlatformApiHoldsOnlyThePublicKey()
     {
-        var gateway = ReadJson("src/AgentPlatform.WebApiGateway.Api/appsettings.Development.json");
-        var worker = ReadJson("src/AgentPlatform.AgentRunner.Worker/appsettings.Development.json");
-        var approvals = ReadJson("src/AgentPlatform.ApprovalsHitl.Api/appsettings.Development.json");
+        var platform = ReadJson("src/AgentPlatform.PlatformApi/appsettings.Development.json");
+        var platformBase = ReadJson("src/AgentPlatform.PlatformApi/appsettings.json");
 
-        var userKey = gateway.GetProperty("Jwt").GetProperty("SigningKeyBase64").GetString();
-        var serviceKey = worker.GetProperty("ServiceAuth").GetProperty("SigningKeyBase64").GetString();
+        Assert.NotEqual(new ServiceAuthOptions().Audience, platformBase.GetProperty("Jwt").GetProperty("Audience").GetString());
+        Assert.NotEqual(new ServiceAuthOptions().Issuer, platformBase.GetProperty("Jwt").GetProperty("Issuer").GetString());
+        Assert.Equal(new ServiceAuthOptions().Audience, platformBase.GetProperty("ServiceAuth").GetProperty("Audience").GetString());
 
-        Assert.NotEqual(userKey, serviceKey);
-        Assert.Equal(serviceKey, approvals.GetProperty("ServiceAuth").GetProperty("SigningKeyBase64").GetString());
-        Assert.Equal(userKey, approvals.GetProperty("Jwt").GetProperty("SigningKeyBase64").GetString());
-        Assert.NotEqual(new ServiceAuthOptions().Audience, "agentplatform-console");
+        // No key material of any kind is committed: the Platform API dev settings hold neither a public nor a private key
+        // (the public key arrives through ServiceAuth:PublicKeyPath), and the Runner dev settings hold no private key.
+        var configured = platform.GetProperty("ServiceAuth");
+        Assert.False(configured.TryGetProperty("PublicKeyPem", out _));
+        Assert.False(configured.TryGetProperty("PrivateKeyPem", out _));
+        Assert.False(configured.TryGetProperty("SigningKeyBase64", out _));
+        Assert.DoesNotContain("PRIVATE KEY", File.ReadAllText(RepoPath("src/AgentPlatform.AgentRunner.Worker/appsettings.Development.json")).Replace("PrivateKeyPem or PrivateKeyPath", string.Empty), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string RepoPath(string repoRelativePath)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "AgentOrchestrationPlatform.sln")))
+        {
+            dir = dir.Parent;
+        }
+
+        return Path.Combine(dir!.FullName, repoRelativePath);
     }
 
     private static JsonElement ReadJson(string repoRelativePath)
@@ -159,7 +178,7 @@ public sealed class ServiceTokenAndApprovalsClientTests
         }
 
         Assert.Equal(created, id.Value);
-        Assert.Equal("/api/v1/approval-tasks", handler.Last!.RequestUri!.AbsolutePath);
+        Assert.Equal("/internal/v1/approval-tasks", handler.Last!.RequestUri!.AbsolutePath);
         Assert.Equal(HttpMethod.Post, handler.Last.Method);
         using var body = JsonDocument.Parse(handler.Body!);
         Assert.Equal(run, body.RootElement.GetProperty("runId").GetGuid());
@@ -177,7 +196,7 @@ public sealed class ServiceTokenAndApprovalsClientTests
         using (ServiceCallScope.ForTenant(Guid.NewGuid()))
         {
             closed = await client.CancelForRunAsync(new RunId(Guid.NewGuid()));
-            Assert.Equal("/api/v1/approval-tasks/cancel-for-run", handler.Last!.RequestUri!.AbsolutePath);
+            Assert.Equal("/internal/v1/approval-tasks/cancel-for-run", handler.Last!.RequestUri!.AbsolutePath);
 
             handler.Status = HttpStatusCode.Unauthorized;
             await Assert.ThrowsAsync<HttpRequestException>(() => client.CancelForRunAsync(new RunId(Guid.NewGuid())));

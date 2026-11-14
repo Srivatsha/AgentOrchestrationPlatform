@@ -31,11 +31,16 @@ using AgentPlatform.ApprovalsHitl.Api.Contracts;
 using AgentPlatform.ApprovalsHitl.Api.Endpoints;
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;
 using AgentPlatform.ApprovalsHitl.Infrastructure.DependencyInjection;
+using AgentPlatform.IdentityAccess.Infrastructure.DependencyInjection;
 using AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection;
+using AgentPlatform.PlatformApi.Security.Authentication;
+using AgentPlatform.PlatformApi.Security.Authorization;
+using AgentPlatform.PlatformApi.Security.Principals;
 
 using DurableTask.Core;
 using DurableTask.SqlServer;
 
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
@@ -62,7 +67,7 @@ public sealed class ApprovalsHitlTestHost : IAsyncDisposable
     /// <summary>How many <c>cancel-for-run</c> requests were actually executed and answered successfully.</summary>
     public int CancelForRunServed => Volatile.Read(ref _cancelForRunServed);
 
-    /// <summary>The base address this test run's Worker process (or direct HttpClient) should point <c>ApprovalsHitlBaseAddress</c> at.</summary>
+    /// <summary>The base address this test run's Worker process (or direct HttpClient) should point <c>PlatformApiBaseAddress</c> at.</summary>
     public string BaseAddress { get; }
 
     /// <summary>The single tenant every request against this host is unconditionally attributed to.</summary>
@@ -115,14 +120,19 @@ public sealed class ApprovalsHitlTestHost : IAsyncDisposable
                 ["Jwt:Audience"] = UserAudience,
                 ["Jwt:SigningKeyBase64"] = UserKeyBase64,
                 ["ServiceAuth:Issuer"] = "agentplatform-agent-runner",
-                ["ServiceAuth:Audience"] = "agentplatform-approvals-service",
-                ["ServiceAuth:SigningKeyBase64"] = ServiceKeyBase64,
+                ["ServiceAuth:Audience"] = "agentplatform-platform-api-internal",
+                // The PUBLIC half of the per-run generated key the real Worker process signs with (see ServiceTestKeys).
+                ["ServiceAuth:PublicKeyPem"] = ServiceTestKeys.GeneratedPublicPem,
             })
             .Build();
 
         builder.Services.AddMultiTenancy(SqlTestSupport.ConnectionString);
         builder.Services.AddApprovalsHitl(configuration);
-        builder.Services.AddApprovalsAuthentication(configuration);
+        builder.Services.AddIdentityAccess(SqlTestSupport.ConnectionString);
+        builder.Services.AddPlatformAuthentication(configuration);
+        builder.Services.AddCallerPrincipals();
+        builder.Services.AddSingleton<IAuthorizationPolicyProvider, CallerPolicyProvider>();
+        builder.Services.AddScoped<IAuthorizationHandler, CallerAuthorizationHandler>();
 
         // Real DTF client, pointed at the same SQL-backed task hub the replay test's Worker uses -
         // overrides AddApprovalsHitl's own InMemoryWorkflowEventPublisher default (see this file's header).
@@ -172,6 +182,7 @@ public sealed class ApprovalsHitlTestHost : IAsyncDisposable
 
         app.UseAuthentication();
         app.UseTenantResolution();
+        app.UseCallerPrincipals();
         app.UseAuthorization();
         app.MapApprovalTaskEndpoints();
 
@@ -202,10 +213,9 @@ public sealed class ApprovalsHitlTestHost : IAsyncDisposable
     private const string UserIssuer = "https://webapi-gateway.local.agentplatform";
     private const string UserAudience = "agentplatform-console";
 
-    // Fixed, publicly-visible, test-only keys (never real secrets); they differ, as the host requires. The service key is the same
-    // dev placeholder the Runner Worker process loads from its appsettings.Development.json, so the real Worker's service tokens validate here.
+    // Fixed, publicly-visible, test-only user key (never a real secret). The service side is asymmetric: this host holds only the PUBLIC
+    // half of the dev key pair the Runner Worker process loads from its appsettings.Development.json, so the real Worker's tokens validate here.
     private const string UserKeyBase64 = "dGVzdC11c2VyLWtleS1ub3QtYS1zZWNyZXQtMDAwMDAwMQ==";
-    private const string ServiceKeyBase64 = "c3ZjLWRldi1wbGFjZWhvbGRlci1rZXktbm90LWEtc2VjcmV0LTAwMDE=";
 
     /// <summary>Mints the same shape of user token the Gateway issues, signed with this host's user-token key.</summary>
     private string MintUserToken(Guid userId)

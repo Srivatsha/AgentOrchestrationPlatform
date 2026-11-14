@@ -224,7 +224,7 @@ export function TriggersPanel({ workflowId, client, onClose }: TriggersPanelProp
                 Add webhook
               </Button>
             </Toolbar>
-            <p className="mt-2 text-[11px] text-ink-muted">Schedules fire only while the Workflow Registry Worker is running. They are checked about every 15 seconds.</p>
+            <p className="mt-2 text-[11px] text-ink-muted">Schedules fire only while the Platform API is running. They are checked about every 15 seconds.</p>
           </div>
           )}
 

@@ -160,9 +160,9 @@ public sealed class ProjectMembershipEnforcementHttpTests : IClassFixture<AuthAn
         Assert.NotEqual(hidden.Status, admin.Status);
     }
 
-    /// <summary>A trigger caller (its token subject is the trigger id, no user) is checked against its own workflow only, not against membership: it can start a run of a project workflow it belongs to, and nothing else.</summary>
+    /// <summary>A token whose subject is a trigger id is just a user with no persona now that the trigger caller fallback is gone (triggers start runs in process as the trigger-scheduler service account; see PlatformApi.Tests): it can start nothing, its own workflow included.</summary>
     [Fact]
-    public async Task RunStart_TriggerCaller_ProjectWorkflow_AdmittedWithoutMembership_OtherWorkflowRefused()
+    public async Task RunStart_ATriggerIdAsTokenSubject_HasNoStartAuthority_ForAnyWorkflow()
     {
         var triggerB = Guid.NewGuid();
         await ExecAsync("INSERT INTO registry.Triggers (TriggerId, WorkflowId, TriggerType, ConfigJson, IsEnabled) VALUES (@Trg, @W, 'Cron', '{}', 1);", ("@Trg", triggerB), ("@W", _workflowB));
@@ -181,9 +181,7 @@ public sealed class ProjectMembershipEnforcementHttpTests : IClassFixture<AuthAn
             return response.StatusCode;
         }
 
-        var own = await StartAsync(_workflowB);
-        Assert.NotEqual(HttpStatusCode.Forbidden, own);
-        Assert.NotEqual(HttpStatusCode.Unauthorized, own);
+        Assert.Equal(HttpStatusCode.Forbidden, await StartAsync(_workflowB));
         Assert.Equal(HttpStatusCode.Forbidden, await StartAsync(_workflowA));
     }
 

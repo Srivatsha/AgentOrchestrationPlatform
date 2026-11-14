@@ -17,12 +17,15 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
 
+using AgentPlatform.IdentityAccess.Application.Models;
+using AgentPlatform.PlatformApi.Security.Authorization;
+
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 
 /// <summary>HTTP entry point for creating, listing, loading, and sharing persisted Workflow Studio chat sessions.</summary>
 [ApiController]
 [Route("api/v1/workflow-studio/sessions")]
-[Authorize]
+[AuthorizeCaller(PrincipalKind.User)]
 public sealed class WorkflowStudioChatSessionsController : ControllerBase
 {
     private readonly IChatSessionStore _store;

@@ -1,0 +1,33 @@
+# ingress.yaml: the ONLY public entry to the platform (web zone).
+# build-platform-api-consolidation: the internal service routes under /internal/v1 (the Agent
+# Runner's calls) must never be reachable from the public ingress. An Ingress cannot express "deny",
+# so the rule is an ALLOW-LIST: only the prefixes below are routed, and /internal/v1 is
+# deliberately absent. Do not add a catch-all "/" Prefix path here: it would route /internal/v1.
+# The Console's static files are served from their own host/route, not through this Ingress.
+# Verified by infra/network-policy-test/test-internal-route-isolation.sh (a public request to
+# /internal/v1 must not reach the API; the same call from an execution-zone pod must).
+# Defense in depth: the host also refuses user tokens on /internal/v1 and service tokens elsewhere.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: platform-api-public
+  labels:
+    app: platform-api
+spec:
+  rules:
+    - http:
+        paths:
+          - path: /api/v1
+            pathType: Prefix
+            backend:
+              service:
+                name: platform-api
+                port:
+                  number: 80
+          - path: /health
+            pathType: Exact
+            backend:
+              service:
+                name: platform-api
+                port:
+                  number: 80

@@ -13,12 +13,15 @@ using AgentPlatform.WebApiGateway.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
+using AgentPlatform.IdentityAccess.Application.Models;
+using AgentPlatform.PlatformApi.Security.Authorization;
+
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 
 /// <summary>HTTP entry point for the Console's Dashboard landing page.</summary>
 [ApiController]
 [Route("api/v1/dashboard")]
-[Authorize]
+[AuthorizeCaller(PrincipalKind.User)]
 public sealed class DashboardController : ControllerBase
 {
     private readonly IPlatformMetricsService _metrics;

@@ -114,6 +114,12 @@ public sealed class FakeApprovalTaskStore : IApprovalTaskStore
     /// <inheritdoc />
     public Task<Guid?> GetProjectIdAsync(RunId runId) => Task.FromResult(ProjectId);
 
+    /// <summary>Whether every run belongs to the acting tenant (default true); tests set false to model a foreign or missing run.</summary>
+    public bool RunsBelongToActingTenant { get; set; } = true;
+
+    /// <inheritdoc />
+    public Task<bool> RunBelongsToActingTenantAsync(RunId runId) => Task.FromResult(RunsBelongToActingTenant);
+
     /// <summary>Test hook: marks a task as already escalated, so it is excluded from a future <see cref="GetBreachedUnescalatedPendingTasksAsync"/> call.</summary>
     /// <param name="taskId">The task to mark escalated.</param>
     public void MarkEscalated(ApprovalTaskId taskId)

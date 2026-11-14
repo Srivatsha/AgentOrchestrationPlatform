@@ -43,4 +43,13 @@ public static class PermissionCodes
 
     /// <summary>Tenant administration of personas and users (held only by the Admin persona).</summary>
     public const string PersonasManage = "personas.manage";
+
+    /// <summary>Creating, editing, archiving and restoring projects and managing their members (the same code ProjectService checks inside).</summary>
+    public const string ProjectsManage = "projects.manage";
+
+    /// <summary>Creating queues, adding items and re-queueing (the same code the Queues service checks inside).</summary>
+    public const string QueuesManage = "queues.manage";
+
+    /// <summary>Creating, replacing and deleting assets (the same code AssetWriterService checks inside).</summary>
+    public const string AssetsManage = "assets.manage";
 }

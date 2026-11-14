@@ -8,14 +8,9 @@
 
 using Microsoft.Data.SqlClient;
 
-namespace AgentPlatform.WorkflowRegistry.Infrastructure.RunTriggering;
+using AgentPlatform.WorkflowRegistry.Application.Interfaces;
 
-/// <summary>Looks up a workflow's owning tenant without an ambient tenant context.</summary>
-public interface IWorkflowTenantLookup
-{
-    /// <summary>Returns the owning tenant id, or null if the workflow does not exist.</summary>
-    Task<Guid?> GetTenantIdAsync(Guid workflowId, CancellationToken cancellationToken = default);
-}
+namespace AgentPlatform.WorkflowRegistry.Infrastructure.RunTriggering;
 
 /// <summary>ADO.NET <see cref="IWorkflowTenantLookup"/>.</summary>
 public sealed class SqlWorkflowTenantLookup : IWorkflowTenantLookup

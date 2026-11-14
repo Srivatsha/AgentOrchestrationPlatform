@@ -18,6 +18,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\AgentPlatform.WorkflowRegistry.Application\AgentPlatform.WorkflowRegistry.Application.csproj" />
+    <!-- The lease that makes the trigger scheduler a singleton across Platform API instances. -->
+    <ProjectReference Include="..\AgentPlatform.Coordination.Infrastructure\AgentPlatform.Coordination.Infrastructure.csproj" />
     <!-- The Agent Catalog's read contracts (and the SQL stores behind them) back IAgentPinResolver: the Registry reads pinned
          agents and tools through those contracts, never through the Catalog's tables or DbContext. -->
     <ProjectReference Include="..\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj" />
@@ -43,7 +45,7 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.10" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
-    <PackageReference Include="Microsoft.Extensions.Http" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />
     <!-- Standard 5-field cron expression parsing for CronTrigger - a well-tested, single-purpose,
          dependency-free library rather than a hand-rolled cron grammar. -->

@@ -1,7 +1,7 @@
 // File: ProjectAccessAdapter.cs
 // Wires the Approvals API to the platform's single project-access policy. ApprovalsProjectAccess delegates
-// to IProjectAccessPolicy (no second copy of the membership SQL); ProjectsPermissionCheckerAdapter gives
-// that policy the canonical database-persona permission checker, as the Registry and Gateway do.
+// to IProjectAccessPolicy (no second copy of the membership SQL). The adapter giving that policy the persona
+// checker is registered once, by the Gateway Infrastructure (one registration in the merged host).
 
 namespace AgentPlatform.ApprovalsHitl.Api.Auth;
 
@@ -31,16 +31,3 @@ public sealed class ApprovalsProjectAccess : IApprovalProjectAccess
     }
 }
 
-/// <summary>Adapter giving the Projects access policy the canonical database permission checker.</summary>
-public sealed class ProjectsPermissionCheckerAdapter : AgentPlatform.ProjectsService.Application.Interfaces.IPermissionChecker
-{
-    private readonly AgentPlatform.IdentityAccess.Application.Interfaces.IPermissionChecker _real;
-
-    /// <summary>Creates the adapter.</summary>
-    /// <param name="real">The IdentityAccess permission checker (database personas).</param>
-    public ProjectsPermissionCheckerAdapter(AgentPlatform.IdentityAccess.Application.Interfaces.IPermissionChecker real) => _real = real;
-
-    /// <inheritdoc />
-    public Task<bool> HasPermissionAsync(Guid tenantId, Guid userId, string permissionCode) =>
-        _real.HasPermissionAsync(tenantId, userId, permissionCode);
-}

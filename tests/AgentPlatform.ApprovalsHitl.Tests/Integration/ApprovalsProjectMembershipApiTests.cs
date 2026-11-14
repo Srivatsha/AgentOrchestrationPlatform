@@ -23,12 +23,9 @@ using Xunit;
 public sealed class ApprovalsProjectMembershipApiTests : IClassFixture<ApprovalsApiIntegrationTests.ApprovalsFactory>, IAsyncLifetime
 {
     private const string UserKey = "dGVzdC11c2VyLWtleS1ub3QtYS1zZWNyZXQtMDAwMDAwMQ==";
-    private const string ServiceKey = "dGVzdC1zZXJ2aWNlLWtleS1ub3QtYS1zZWNyZXQtMDAwMDAw";
-    private const string UserIssuer = "https://webapi-gateway.local.agentplatform";
+        private const string UserIssuer = "https://webapi-gateway.local.agentplatform";
     private const string UserAudience = "agentplatform-console";
-    private const string ServiceIssuer = "agentplatform-agent-runner";
-    private const string ServiceAudience = "agentplatform-approvals-service";
-
+        
     private readonly ApprovalsApiIntegrationTests.ApprovalsFactory _factory;
 
     private Guid _tenantId;
@@ -124,8 +121,8 @@ public sealed class ApprovalsProjectMembershipApiTests : IClassFixture<Approvals
 
         var service = _factory.CreateClient();
         service.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
-            Mint(ServiceKey, ServiceIssuer, ServiceAudience, _tenantId, "service:agent-runner", new Claim("token_use", "service")));
-        using var response = await service.PostAsJsonAsync("/api/v1/approval-tasks", new { runId, nodeId = "Gate", assigneeRule = "role:Approver", slaWindowMinutes = 60 });
+            ServiceTestTokens.Mint(_tenantId));
+        using var response = await service.PostAsJsonAsync("/internal/v1/approval-tasks", new { runId, nodeId = "Gate", assigneeRule = "role:Approver", slaWindowMinutes = 60 });
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<Created>())!.ApprovalTaskId;
     }

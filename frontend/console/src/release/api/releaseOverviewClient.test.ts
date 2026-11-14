@@ -10,10 +10,10 @@ import { http, HttpResponse } from 'msw';
 import { mockServer } from '../../api/mocks/server';
 import { ApiError } from '../../api/errors';
 import { clearToken, setToken } from '../../auth/tokenStore';
-import { WORKFLOW_REGISTRY_BASE_URL } from '../../studio/api/config';
+import { API_BASE_URL } from '../../studio/api/config';
 import { HttpReleaseOverviewClient } from './releaseOverviewClient';
 
-const ROUTE = `${WORKFLOW_REGISTRY_BASE_URL}/api/v1/workflows/release-overview`;
+const ROUTE = `${API_BASE_URL}/api/v1/workflows/release-overview`;
 const page = { environments: ['Dev', 'Staging', 'Prod'], items: [], nextCursor: 'c2' };
 
 afterEach(() => clearToken());

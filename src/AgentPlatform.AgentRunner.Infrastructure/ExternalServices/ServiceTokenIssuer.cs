@@ -1,23 +1,27 @@
 // File: ServiceTokenIssuer.cs
-// Mints the short-lived, tenant-scoped SERVICE token the Agent Runner presents to the Approvals API
-// (component-technical-specification.md section 22; this was the "disclosed gap" in
-// HttpApprovalTaskServiceClient: the Runner had no way to authenticate, so every task creation was
-// rejected 401).
+// Mints the short-lived, tenant-scoped SERVICE token the Agent Runner presents to the Platform API's internal routes
+// (component-technical-specification.md sections 20 and 22; build-platform-api-consolidation).
+//
+// ASYMMETRIC: the token is signed RS256 with a PRIVATE key that only the Runner holds. The Platform API holds only the
+// matching PUBLIC key, so it can validate a service token but can never mint one (this keeps the old rule "the service
+// token key is never deployed to the Gateway" true after the Gateway, Registry and Approvals became one host).
 //
 // Security properties, each pinned by a test:
-//  - A separate key and audience from the Gateway's user tokens (ServiceAuth:* vs Jwt:*). Holding
-//    this key lets a caller mint a service token and nothing else: the Gateway and the Approvals API's
-//    user scheme validate a different key, so it cannot be used to mint a user token.
-//  - The audience marks it a service token; the Approvals API accepts it only on its service-only
-//    routes (task creation, cancel-for-run) and refuses it on resolve, so it cannot resolve a task.
-//  - Tenant-scoped: it carries exactly one tenant_id (the run's), never a wildcard.
-//  - Short-lived (default 2 minutes) and minted per request, so a leaked token is nearly worthless.
-// The token is never logged.
+//  - A separate issuer and audience (ServiceAuth:*) from the user tokens, and an asymmetric key where the user tokens use
+//    a symmetric one, so a service token can never validate as a user token or the reverse.
+//  - The claims name the registered service account (client_id and sub = ServiceAuth:ClientId, "agent-runner"); the
+//    Platform API maps that client id to a row in tenancy.ServiceAccounts, whose service permission set (not the token)
+//    decides what the Runner may do. Holding a valid token for an unregistered or inactive client is worthless.
+//  - Tenant-scoped: it carries exactly one acting tenant_id (the run's), never a wildcard; the API confirms every run it
+//    names belongs to that tenant.
+//  - Short-lived (default 2 minutes, capped at 5) and minted per request, so a leaked token is nearly worthless.
+// The token and the private key are never logged.
 
 namespace AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.Security.Cryptography;
 
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -28,33 +32,44 @@ public sealed class ServiceAuthOptions
     /// <summary>The configuration section name.</summary>
     public const string SectionName = "ServiceAuth";
 
-    /// <summary>Gets or sets the token issuer; must equal the Approvals API's ServiceAuth:Issuer.</summary>
+    /// <summary>Gets or sets the token issuer; must equal the Platform API's ServiceAuth:Issuer.</summary>
     public string Issuer { get; set; } = "agentplatform-agent-runner";
 
-    /// <summary>Gets or sets the token audience; must equal the Approvals API's ServiceAuth:Audience.</summary>
-    public string Audience { get; set; } = "agentplatform-approvals-service";
+    /// <summary>Gets or sets the token audience; must equal the Platform API's ServiceAuth:Audience.</summary>
+    public string Audience { get; set; } = "agentplatform-platform-api-internal";
 
-    /// <summary>Gets or sets the base64 HMAC key, shared only with the Approvals API's service scheme.</summary>
-    public string SigningKeyBase64 { get; set; } = string.Empty;
+    /// <summary>Gets or sets the registered service client id (a row of tenancy.ServiceAccounts).</summary>
+    public string ClientId { get; set; } = "agent-runner";
+
+    /// <summary>Gets or sets the RSA private key as PEM text (PKCS#8 or PKCS#1). Held by the Runner only. Wins over <see cref="PrivateKeyPath"/>.</summary>
+    public string PrivateKeyPem { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the path of a PEM file holding the RSA private key (for a mounted secret).</summary>
+    public string PrivateKeyPath { get; set; } = string.Empty;
 
     /// <summary>Gets or sets how long a minted token is valid. Must be positive; values above <see cref="ServiceTokenIssuer.MaxLifetime"/> (5 minutes) are clamped to it.</summary>
     public TimeSpan Lifetime { get; set; } = TimeSpan.FromMinutes(2);
 }
 
-/// <summary>Mints tenant-scoped service tokens.</summary>
+/// <summary>Mints tenant-scoped, RS256-signed service tokens.</summary>
 public sealed class ServiceTokenIssuer
 {
-    /// <summary>The claim marking a service token (matches the Approvals API's policy).</summary>
+    /// <summary>The claim marking a service token (matches the Platform API's service scheme).</summary>
     public const string TokenUseClaim = "token_use";
 
     /// <summary>The value of <see cref="TokenUseClaim"/>.</summary>
     public const string ServiceTokenUse = "service";
+
+    /// <summary>The service token's client id claim.</summary>
+    public const string ClientIdClaim = "client_id";
 
     /// <summary>The longest a service token may live, whatever <see cref="ServiceAuthOptions.Lifetime"/> says.</summary>
     public static readonly TimeSpan MaxLifetime = TimeSpan.FromMinutes(5);
 
     private readonly ServiceAuthOptions _options;
     private readonly TimeProvider _timeProvider;
+    private readonly object _keyLock = new();
+    private RsaSecurityKey? _key;
 
     /// <summary>Creates the issuer.</summary>
     /// <param name="options">Service-auth settings.</param>
@@ -68,7 +83,14 @@ public sealed class ServiceTokenIssuer
     /// <summary>Mints a service token for one tenant.</summary>
     /// <param name="tenantId">The run's tenant.</param>
     /// <returns>The compact JWT.</returns>
-    /// <exception cref="InvalidOperationException">No signing key is configured; the Runner refuses to sign with an implicit default.</exception>
+    /// <exception cref="ArgumentException">The tenant is empty.</exception>
+    /// <exception cref="InvalidOperationException">No usable private key or client id is configured; the Runner refuses to sign with an implicit default.</exception>
+    /// <remarks>
+    /// Steps:
+    /// 1. Refuse an empty tenant, a blank client id or a non-positive lifetime.
+    /// 2. Load (once) the RSA private key from PEM text or file; refuse a missing or too-small key.
+    /// 3. Cap the lifetime at five minutes and sign RS256 with sub and client_id = the registered client id, the tenant, token_use and a unique jti.
+    /// </remarks>
     public string Mint(Guid tenantId)
     {
         if (tenantId == Guid.Empty)
@@ -76,12 +98,12 @@ public sealed class ServiceTokenIssuer
             throw new ArgumentException("A service token must be scoped to a real tenant.", nameof(tenantId));
         }
 
-        if (string.IsNullOrWhiteSpace(_options.SigningKeyBase64))
+        if (string.IsNullOrWhiteSpace(_options.ClientId))
         {
-            throw new InvalidOperationException("ServiceAuth:SigningKeyBase64 is not configured; the Runner cannot call the Approvals API.");
+            throw new InvalidOperationException("ServiceAuth:ClientId is not configured; the Runner cannot identify itself to the Platform API.");
         }
 
-        var key = new SymmetricSecurityKey(Convert.FromBase64String(_options.SigningKeyBase64));
+        var key = LoadKey();
         if (_options.Lifetime <= TimeSpan.Zero)
         {
             throw new InvalidOperationException("ServiceAuth:Lifetime must be positive; a service token that is already expired is a misconfiguration, not a default.");
@@ -95,16 +117,67 @@ public sealed class ServiceTokenIssuer
             audience: _options.Audience,
             claims: new[]
             {
-                new Claim(JwtRegisteredClaimNames.Sub, "service:agent-runner"),
+                new Claim(JwtRegisteredClaimNames.Sub, _options.ClientId),
+                new Claim(ClientIdClaim, _options.ClientId),
                 new Claim("tenant_id", tenantId.ToString()),
                 new Claim(TokenUseClaim, ServiceTokenUse),
                 new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
             },
             notBefore: now,
             expires: now.Add(lifetime),
-            signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
+            signingCredentials: new SigningCredentials(key, SecurityAlgorithms.RsaSha256) { CryptoProviderFactory = new CryptoProviderFactory { CacheSignatureProviders = false } });
 
         return new JwtSecurityTokenHandler().WriteToken(token);
+    }
+
+    private RsaSecurityKey LoadKey()
+    {
+        if (_key is not null)
+        {
+            return _key;
+        }
+
+        lock (_keyLock)
+        {
+            if (_key is not null)
+            {
+                return _key;
+            }
+
+            var pem = _options.PrivateKeyPem;
+            if (string.IsNullOrWhiteSpace(pem) && !string.IsNullOrWhiteSpace(_options.PrivateKeyPath) && File.Exists(_options.PrivateKeyPath))
+            {
+                pem = File.ReadAllText(_options.PrivateKeyPath);
+            }
+
+            if (string.IsNullOrWhiteSpace(pem))
+            {
+                throw new InvalidOperationException("ServiceAuth:PrivateKeyPem (or ServiceAuth:PrivateKeyPath) is not configured; the Runner cannot call the Platform API.");
+            }
+
+            var rsa = RSA.Create();
+            try
+            {
+                rsa.ImportFromPem(pem);
+
+                // ImportFromPem also accepts a PUBLIC key; a signer needs the private half, so prove it is there.
+                _ = rsa.ExportParameters(includePrivateParameters: true);
+            }
+            catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+            {
+                rsa.Dispose();
+                throw new InvalidOperationException("ServiceAuth private key is not a valid RSA private key PEM.", ex);
+            }
+
+            if (rsa.KeySize < 2048)
+            {
+                rsa.Dispose();
+                throw new InvalidOperationException("The service RSA private key must be at least 2048 bits.");
+            }
+
+            _key = new RsaSecurityKey(rsa);
+            return _key;
+        }
     }
 }
 
@@ -139,7 +212,7 @@ public static class ServiceCallScope
     }
 }
 
-/// <summary>Adds the tenant-scoped service token to every outbound Approvals API request.</summary>
+/// <summary>Adds the tenant-scoped service token to every outbound Platform API request.</summary>
 public sealed class ServiceTokenHandler : DelegatingHandler
 {
     private readonly ServiceTokenIssuer _issuer;
@@ -156,7 +229,7 @@ public sealed class ServiceTokenHandler : DelegatingHandler
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var tenantId = ServiceCallScope.TenantId
-            ?? throw new InvalidOperationException("An Approvals API call was made outside a ServiceCallScope; no tenant to scope the service token to.");
+            ?? throw new InvalidOperationException("A Platform API call was made outside a ServiceCallScope; no tenant to scope the service token to.");
 
         request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _issuer.Mint(tenantId));
         return base.SendAsync(request, cancellationToken);

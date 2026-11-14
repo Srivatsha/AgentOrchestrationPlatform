@@ -1,0 +1,8 @@
+# kustomization.yaml: execution-zone base (Agent Runner Worker and Credential Broker).
+# Apply with `kubectl apply -k` against the execution-plane namespace. Network policy for this
+# namespace lives in infra/terraform/network-policy.tf.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - agent-runner-deployment.yaml
+  - credential-broker-deployment.yaml

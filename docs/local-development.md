@@ -73,7 +73,7 @@ who runs this with Docker Desktop actually running should see it complete
 without further changes; if it doesn't, that's a real gap in this chunk to
 report back, not an expected outcome.
 
-## Starting the application services (Gateway, Registry, Console UI, and the services that make runs work)
+## Starting the application services (Platform API, Runner, Credential Broker, Console UI)
 
 `dev-up` only brings up infra (SQL Server/Vault) plus schema migrations - it
 deliberately stops short of starting any application process. For day-to-day
@@ -92,25 +92,46 @@ validating against old code:
 ./scripts/dev-services-up.sh
 ```
 
-This builds the solution once, then starts seven things, each in its own
-window (PowerShell, titled `AgentPlatform - <service>`) or log file under
-`scripts/.logs/` (Bash):
+This builds the solution once, then starts three .NET processes plus the
+Console, each in its own window (PowerShell, titled `AgentPlatform - <service>`)
+or log file under `scripts/.logs/` (Bash):
 
 | Service | Where | Why it must run |
 | --- | --- | --- |
-| Web API Gateway | `http://localhost:5000` | Studio's API; starts and reads runs |
-| Workflow Registry API | `http://localhost:5130` | Workflows, versions, promotion, triggers |
-| Console (Studio UI) | Vite, `5173` or the next free port | The UI |
-| **Agent Runner Worker** | no port | Executes dispatched runs. Without it a run sits `Queued` forever |
-| **Workflow Registry Worker** | no port | Fires scheduled (cron) triggers every ~15 s. Without it a schedule never fires |
-| **Approvals API** | `http://localhost:5299` | Where an `approval.human` node creates its task (the Runner's `ApprovalsHitlBaseAddress` default) |
+| **Platform API** | `http://localhost:5000` | The one API the Console calls: Gateway, Workflow Registry and Approvals routes in one host. It also runs the trigger scheduler (cron triggers, about every 15 s) and the SLA escalations as lease-guarded background services |
+| **Agent Runner Worker** | no port | Executes dispatched runs. Without it a run sits `Queued` forever. It reaches the approval-task routes at `PlatformApi:BaseAddress` |
 | **Credential Broker** | `http://localhost:8443` | Issues the lease every `toolkit.http` and `notify.webhook` node needs. No Vault or Docker here: its default secret backend is in memory |
+| Console (Studio UI) | Vite, `5173` or the next free port | The UI; proxies `/api` to the Platform API |
 
-The workers have no HTTP port, so the script stops them by their recorded
+The Runner has no HTTP port, so the script stops it by its recorded
 window's process tree (PowerShell) or recorded PID (Bash) - never by process
-name - and the script reports that it cannot probe them; look for
-"Application started" in their own windows/logs. Pass `-SkipBuild`
+name - and the script reports that it cannot probe it; look for
+"Application started" in its own window/log. Pass `-SkipBuild`
 (PowerShell) / `SKIP_BUILD=true` (Bash) to restart without rebuilding.
+
+### The development service key (nothing is committed)
+
+The Runner signs its service tokens (RS256) with a private key that only it
+holds; the Platform API holds only the matching public key, so it can validate a
+service token but never mint one. **No key is committed to the repository, not
+even a development one.**
+
+- On its first start in `Development`, the Runner generates an RSA 2048 key pair
+  into `scripts/.logs/service-keys/` (`private.pem`, then `public.pem`). That
+  folder is git-ignored (`scripts/.logs/`). Later starts reuse the pair; delete
+  the folder to rotate it (restart both processes).
+- `dev-services-up` starts the Runner first, waits for `public.pem`, and starts
+  the Platform API with `ServiceAuth__PublicKeyPath` pointing at it. The private
+  key is never placed in the Platform API's environment, and the Platform API
+  refuses to start if its `ServiceAuth` settings carry private or symmetric key
+  material.
+- Starting the Platform API by hand in `Development`? Start the Runner once first
+  (so the pair exists), then set `ServiceAuth__PublicKeyPath` to the full path of
+  `scripts/.logs/service-keys/public.pem`.
+- Outside `Development` the Runner **never generates a key** and refuses to start
+  unless `ServiceAuth:PrivateKeyPem` or `ServiceAuth:PrivateKeyPath` (a mounted
+  secret file) is set; the Platform API needs `ServiceAuth:PublicKeyPem` or
+  `ServiceAuth:PublicKeyPath`. Tests generate a fresh pair per run.
 
 ### What a Studio run needs, and what still cannot run
 
@@ -121,11 +142,13 @@ name - and the script reports that it cannot probe them; look for
 - Anyone can promote to `Dev`. `Staging` and `Prod` must be approved by someone
   other than the version's author. This is data, not code: change
   `ref.EnvironmentCodes.RequiresSeparateApprover` to change it, no deployment needed.
-- Scheduled and webhook triggers start the same promoted `Dev` version. The
-  Registry Worker signs a short-lived token with the shared `Jwt` key
-  (`appsettings.Development.json` in the Gateway, Registry API and Registry
-  Worker must carry the same `Jwt:SigningKeyBase64`) and calls the Gateway's
-  `POST /api/v1/runs` with the workflow's owning tenant.
+- Scheduled and webhook triggers start the same promoted `Dev` version, inside
+  the Platform API process. The trigger scheduler (and the webhook route) act as
+  the `trigger-scheduler` service account, whose database permission set
+  (`svc.runs.start-for-trigger`) is checked before every start; it can start only
+  the trigger's own workflow in the trigger's own tenant. No token is minted and
+  no HTTP call is made. With several Platform API instances, a SQL lease makes
+  exactly one run the scheduler and the SLA sweep at a time.
 - Promoting a version declares the credential scopes its `toolkit.http` and
   `notify.webhook` nodes use; the Credential Broker refuses anything undeclared.
   A version promoted before this existed has no declarations, so promote it
@@ -136,12 +159,12 @@ name - and the script reports that it cannot probe them; look for
   hold decision, terminal, transform, wait, fork/join and for-each nodes, because
   sub-workflows have no run identity of their own yet.
 - Since `3dd613c` (2026-11-06), an `approval.human` node creates a real task
-  in the Approvals API with a service token, and a person resolves it through
+  through the Platform API's `/internal/v1` routes with a service token, and a person resolves it through
   the Gateway (`POST /api/v1/approvals/{taskId}/resolve`). A rejection ends the
   run `Cancelled`. The Console inbox page still shows dev-only text until
   `build-approval-inbox-ui` lands.
 - Creating an approval task takes 5–10 seconds when no mail server is
-  reachable, close to the Runner's 15-second timeout. A cold-started Approvals
+  reachable, close to the Runner's 15-second timeout. A cold-started Platform
   API can push it over and fail the run.
 - Runs can be cancelled (`POST /api/v1/runs/{runId}/cancel`) and run again
   (`POST /api/v1/runs/{runId}/rerun`). Both need migration `0030`.

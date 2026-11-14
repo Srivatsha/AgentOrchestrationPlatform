@@ -26,12 +26,12 @@ public static class AgentRunnerTestHostFactory
     /// </summary>
     /// <param name="taskHubName">A task-hub name dedicated to this test run/class, so concurrent test runs (and this project's own replay test, which hard-kills a real Worker process) never collide over the same DTF queue.</param>
     /// <param name="credentialBrokerBaseAddress">The real, dedicated Credential Broker Api instance this test run started.</param>
-    /// <param name="approvalsHitlBaseAddress">The real, dedicated ApprovalsHitl endpoint this test run started (see <see cref="ApprovalsHitlTestHost"/>).</param>
+    /// <param name="platformApiBaseAddress">The real, dedicated ApprovalsHitl endpoint this test run started (see <see cref="ApprovalsHitlTestHost"/>).</param>
     /// <param name="workItemLockTimeoutSeconds">Overrides the default 120s DTF work-item lock timeout - the replay test needs this short so a hard-killed Worker's abandoned lock is reclaimed quickly.</param>
     public static IConfiguration BuildConfiguration(
         string taskHubName,
         string credentialBrokerBaseAddress,
-        string approvalsHitlBaseAddress,
+        string platformApiBaseAddress,
         int workItemLockTimeoutSeconds = 120)
     {
         var settings = new Dictionary<string, string?>
@@ -60,8 +60,8 @@ public static class AgentRunnerTestHostFactory
             ["Observability:GeneralTraceExporter"] = "Null",
             ["Observability:LlmSpanExporter"] = "Null",
             ["CredentialBrokerBaseAddress"] = credentialBrokerBaseAddress,
-            ["ApprovalsHitlBaseAddress"] = approvalsHitlBaseAddress,
-            ["ServiceAuth:SigningKeyBase64"] = "c3ZjLWRldi1wbGFjZWhvbGRlci1rZXktbm90LWEtc2VjcmV0LTAwMDE=",
+            ["PlatformApi:BaseAddress"] = platformApiBaseAddress,
+            ["ServiceAuth:PrivateKeyPem"] = ServiceTestKeys.GeneratedPrivatePem,
         };
 
         return new ConfigurationBuilder().AddInMemoryCollection(settings).Build();

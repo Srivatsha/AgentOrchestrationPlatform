@@ -82,4 +82,23 @@ public sealed class TenantContextAccessor : ITenantContextAccessor
     /// request with a clean slate, the same way a real new incoming request would.
     /// </summary>
     internal static void ResetForTesting() => AmbientTenant.Value = null;
+
+    /// <summary>
+    /// Temporarily makes <paramref name="tenantId"/> the ambient tenant of the current logical call flow and returns the
+    /// previous value to restore. Only <see cref="TenantScopeRunner"/> calls this, from inside an async method, so the
+    /// ambient slot never leaks to the caller's flow. Used by in-process service callers (the trigger scheduler) that act
+    /// for a tenant derived server-side and so never pass through the HTTP tenant-resolution middleware.
+    /// </summary>
+    /// <param name="tenantId">The tenant to act for.</param>
+    /// <returns>The previously ambient tenant (null when none), to be passed to <see cref="Restore"/>.</returns>
+    internal static TenantId? Enter(TenantId tenantId)
+    {
+        var previous = AmbientTenant.Value;
+        AmbientTenant.Value = tenantId;
+        return previous;
+    }
+
+    /// <summary>Restores the ambient tenant captured by <see cref="Enter"/>.</summary>
+    /// <param name="previous">The value <see cref="Enter"/> returned.</param>
+    internal static void Restore(TenantId? previous) => AmbientTenant.Value = previous;
 }

@@ -24,15 +24,31 @@ public sealed class RunsControllerTests
     /// <param name="service">The fake <see cref="IWorkflowRunService"/> to inject.</param>
     /// <param name="accessor">The fake ambient tenant accessor the controller resolves via <c>HttpContext.RequestServices</c>.</param>
     /// <param name="reader">The fake <see cref="IWorkflowRunReader"/> to inject, used only by <see cref="RunsController.ListRuns"/> - defaults to a fresh empty fake for tests that don't exercise it.</param>
-    private static RunsController BuildController(FakeWorkflowRunService service, FakeTenantContextAccessor accessor, FakeWorkflowRunReader? reader = null, FakeRunOperations? operations = null, FakeAuthorizationService? authorization = null)
+    private static RunsController BuildController(FakeWorkflowRunService service, FakeTenantContextAccessor accessor, FakeWorkflowRunReader? reader = null, FakeRunOperations? operations = null, bool withUser = true)
     {
         operations ??= new FakeRunOperations();
         var http = new DeferredHttpContextAccessor();
-        var controller = new RunsController(service, new StartRunHttpRequestValidator(), reader ?? new FakeWorkflowRunReader(), new FakeRunTimelineService(), operations, operations, authorization ?? new FakeAuthorizationService(),
+        var controller = new RunsController(service, new StartRunHttpRequestValidator(), reader ?? new FakeWorkflowRunReader(), new FakeRunTimelineService(), operations, operations,
             ProjectAccessTestHelpers.AllowAll(accessor, http), new FakeRunListStore(), new FakeWorkflowProjectReader());
-        controller.ControllerContext = ControllerTestHelpers.BuildContext(accessor);
+        controller.ControllerContext = withUser
+            ? ControllerTestHelpers.BuildContext(accessor, new System.Security.Claims.Claim("sub", Guid.NewGuid().ToString()))
+            : ControllerTestHelpers.BuildContext(accessor);
         http.HttpContext = controller.ControllerContext.HttpContext;
         return controller;
+    }
+
+    /// <summary>A start with no validated user (no sub claim) is refused with 403 and never reaches the run service (fail closed on the membership check).</summary>
+    [Fact]
+    public async Task StartRun_WithoutAUser_Returns403_AndNeverStartsARun()
+    {
+        var service = new FakeWorkflowRunService { StartResult = RunId.New() };
+        var accessor = new FakeTenantContextAccessor { Current = new AgentPlatform.MultiTenancy.Domain.ValueObjects.TenantId(Guid.NewGuid()) };
+        var controller = BuildController(service, accessor, withUser: false);
+
+        var result = await controller.StartRun(new StartRunHttpRequest(Guid.NewGuid().ToString(), "{}"), CancellationToken.None);
+
+        Assert.IsType<ForbidResult>(result);
+        Assert.Null(service.LastStartCall);
     }
 
     /// <summary>Verifies a successful start returns 202 with the run id, and that the tenant passed to the service comes from claims, never the request body.</summary>
@@ -52,23 +68,6 @@ public sealed class RunsControllerTests
         // The tenant the service was actually called with must be the one resolved from claims
         // (the fake accessor), never anything derivable from the request body.
         Assert.Equal(accessor.Current.Value, service.LastStartCall!.Value.TenantId.Value);
-    }
-
-    /// <summary>A refused resource check (a trigger caller asking for another workflow) is 403 and the service is never called.</summary>
-    [Fact]
-    public async Task StartRun_WorkflowCheckRefused_Returns403_NeverCallsService()
-    {
-        var service = new FakeWorkflowRunService { StartResult = RunId.New() };
-        var accessor = new FakeTenantContextAccessor { Current = new AgentPlatform.MultiTenancy.Domain.ValueObjects.TenantId(Guid.NewGuid()) };
-        var authorization = new FakeAuthorizationService { Succeed = false };
-        var controller = BuildController(service, accessor, authorization: authorization);
-        var workflowId = Guid.NewGuid();
-
-        var result = await controller.StartRun(new StartRunHttpRequest(workflowId.ToString(), "{}"), CancellationToken.None);
-
-        Assert.IsType<ForbidResult>(result);
-        Assert.Null(service.LastStartCall);
-        Assert.Equal(workflowId, authorization.LastResource);
     }
 
     /// <summary>Verifies the real StartRunHttpRequestValidator rejects a malformed WorkflowId before the service is ever called.</summary>
@@ -190,20 +189,13 @@ public sealed class RunsControllerTests
         Assert.Null(page.NextCursor);
     }
 
-    private sealed class FakeTriggerVerifier : ITriggerCallerVerifier
-    {
-        public bool IsTrigger { get; init; }
-
-        public Task<bool> IsEnabledTriggerAsync(Guid tenantId, Guid subjectId, Guid? workflowId, CancellationToken ct) => Task.FromResult(IsTrigger);
-    }
-
-    private static RunsController BuildAttributionController(FakeWorkflowRunService service, bool isTrigger, Guid subject, FakeRunOperations? operations = null)
+    private static RunsController BuildAttributionController(FakeWorkflowRunService service, Guid subject, FakeRunOperations? operations = null)
     {
         operations ??= new FakeRunOperations();
         var accessor = new FakeTenantContextAccessor { Current = new AgentPlatform.MultiTenancy.Domain.ValueObjects.TenantId(Guid.NewGuid()) };
         var http = new DeferredHttpContextAccessor();
         var controller = new RunsController(service, new StartRunHttpRequestValidator(), new FakeWorkflowRunReader(), new FakeRunTimelineService(), operations, operations,
-            new FakeAuthorizationService(), ProjectAccessTestHelpers.AllowAll(accessor, http), new FakeRunListStore(), new FakeWorkflowProjectReader(), new FakeTriggerVerifier { IsTrigger = isTrigger });
+            ProjectAccessTestHelpers.AllowAll(accessor, http), new FakeRunListStore(), new FakeWorkflowProjectReader());
         controller.ControllerContext = ControllerTestHelpers.BuildContext(accessor, new System.Security.Claims.Claim("sub", subject.ToString()));
         http.HttpContext = controller.ControllerContext.HttpContext;
         return controller;
@@ -215,26 +207,12 @@ public sealed class RunsControllerTests
     {
         var user = Guid.NewGuid();
         var service = new FakeWorkflowRunService { StartResult = RunId.New() };
-        var controller = BuildAttributionController(service, isTrigger: false, user);
+        var controller = BuildAttributionController(service, user);
 
         await controller.StartRun(new StartRunHttpRequest(Guid.NewGuid().ToString(), "{}"), CancellationToken.None);
 
         Assert.Equal(user, service.LastStartCall!.Value.Request.StartedByUserId);
         Assert.Null(service.LastStartCall!.Value.Request.TriggerId);
-    }
-
-    /// <summary>A trigger caller (sub is a trigger id) records TriggerId and leaves the user null: a trigger id is not a user.</summary>
-    [Fact]
-    public async Task StartRun_TriggerCaller_RecordsTriggerAndNoUser()
-    {
-        var trigger = Guid.NewGuid();
-        var service = new FakeWorkflowRunService { StartResult = RunId.New() };
-        var controller = BuildAttributionController(service, isTrigger: true, trigger);
-
-        await controller.StartRun(new StartRunHttpRequest(Guid.NewGuid().ToString(), "{}"), CancellationToken.None);
-
-        Assert.Null(service.LastStartCall!.Value.Request.StartedByUserId);
-        Assert.Equal(trigger, service.LastStartCall!.Value.Request.TriggerId);
     }
 
     /// <summary>A re-run is attributed to the user who clicked re-run, from the sub claim.</summary>
@@ -243,7 +221,7 @@ public sealed class RunsControllerTests
     {
         var user = Guid.NewGuid();
         var operations = new FakeRunOperations();
-        var controller = BuildAttributionController(new FakeWorkflowRunService(), isTrigger: false, user, operations);
+        var controller = BuildAttributionController(new FakeWorkflowRunService(), user, operations);
 
         await controller.Rerun(RunId.New().ToString(), CancellationToken.None);
 

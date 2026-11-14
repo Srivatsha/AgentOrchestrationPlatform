@@ -218,6 +218,15 @@ public sealed class EfApprovalTaskStore : IApprovalTaskStore
             .ConfigureAwait(false);
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Query the tenant-filtered RunHistory set (the ambient tenant filter applies automatically).
+    /// 2. A foreign tenant's run and a missing run both come back false.
+    /// </remarks>
+    public async Task<bool> RunBelongsToActingTenantAsync(RunId runId) =>
+        await _db.RunHistory.AnyAsync(rh => rh.RunId == runId.Value).ConfigureAwait(false);
+
     /// <summary>Maps one EF-mapped <see cref="ApprovalTaskRecord"/> to its Domain <see cref="ApprovalTask"/>.</summary>
     /// <param name="record">The record read back from the database.</param>
     private static ApprovalTask ToDomain(ApprovalTaskRecord record) => new(

@@ -32,7 +32,7 @@ public sealed class RunOperationsControllerTests
         var tenant = new FakeTenantContextAccessor();
         var user = Guid.NewGuid();
         var http = new DeferredHttpContextAccessor();
-        var controller = new RunsController(new FakeWorkflowRunService(), new StartRunHttpRequestValidator(), reader, new FakeRunTimelineService(), ops, ops, new FakeAuthorizationService(),
+        var controller = new RunsController(new FakeWorkflowRunService(), new StartRunHttpRequestValidator(), reader, new FakeRunTimelineService(), ops, ops,
             ProjectAccessTestHelpers.AllowAll(tenant, http), new FakeRunListStore(), new FakeWorkflowProjectReader())
         {
             ControllerContext = ControllerTestHelpers.BuildContext(tenant, new Claim(JwtRegisteredClaimNames.Sub, user.ToString())),

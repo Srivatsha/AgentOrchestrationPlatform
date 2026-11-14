@@ -53,6 +53,7 @@ public static class MultiTenancyServiceCollectionExtensions
     {
         services.AddScoped<TenantContextAccessor>();
         services.AddScoped<ITenantContextAccessor>(sp => sp.GetRequiredService<TenantContextAccessor>());
+        services.AddSingleton<ITenantScopeRunner, TenantScopeRunner>();
 
         services.AddSingleton<ITenantResolutionStrategy, ClaimBasedTenantResolutionStrategy>();
 

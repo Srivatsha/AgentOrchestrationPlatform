@@ -15,12 +15,15 @@ using AgentPlatform.WebApiGateway.Api.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
+using AgentPlatform.IdentityAccess.Application.Models;
+using AgentPlatform.PlatformApi.Security.Authorization;
+
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 
 /// <summary>Tools and their versions: list, read, create, draft, publish.</summary>
 [ApiController]
 [Route("api/v1/tools")]
-[Authorize]
+[AuthorizeCaller(PrincipalKind.User)]
 public sealed class ToolsController : CatalogControllerBase
 {
     private readonly IToolCatalogReader _reader;

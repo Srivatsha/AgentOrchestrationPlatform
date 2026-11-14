@@ -9,11 +9,16 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.AgentCatalog.Infrastructure.Persistence;
 using AgentPlatform.MultiTenancy.Infrastructure.Persistence;
+using AgentPlatform.Coordination.Application;
+using AgentPlatform.Coordination.Infrastructure;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
+using AgentPlatform.WorkflowRegistry.Infrastructure.Background;
 using AgentPlatform.WorkflowRegistry.Application.Services;
 using AgentPlatform.WorkflowRegistry.Application.Validation;
 using AgentPlatform.WorkflowRegistry.Infrastructure.Events;
@@ -31,8 +36,7 @@ public static class WorkflowRegistryServiceCollectionExtensions
     /// EF Core context both the Api and Worker hosts share.
     /// </summary>
     /// <param name="services">The service collection to register against.</param>
-    /// <param name="configuration">Used to resolve the <c>registry.*</c> connection string and
-    /// <see cref="WorkflowRunTriggerOptions"/>.</param>
+    /// <param name="configuration">Used to resolve the <c>registry.*</c> connection string.</param>
     /// <returns>The same <paramref name="services"/> instance, for chaining.</returns>
     /// <remarks>
     /// Steps:
@@ -45,8 +49,8 @@ public static class WorkflowRegistryServiceCollectionExtensions
     ///    Application implementations.
     /// 4. Register both ITrigger implementations - this is the one place a new trigger kind's
     ///    registration is added; TriggerSchedulerService itself never changes.
-    /// 5. Register the named HttpClient HttpWorkflowRunTrigger uses, and bind
-    ///    WorkflowRunTriggerOptions from configuration.
+    /// 5. Register the workflow tenant lookup the host's in-process run starter uses. (The trigger scheduler's hosted
+    ///    service is registered separately by AddWorkflowRegistryBackgroundServices.)
     /// </remarks>
     public static IServiceCollection AddWorkflowRegistry(this IServiceCollection services, IConfiguration configuration)
     {
@@ -92,14 +96,47 @@ public static class WorkflowRegistryServiceCollectionExtensions
 
         services.AddScoped<ITriggerAdminService, EfTriggerAdminService>();
 
-        services.Configure<WorkflowRunTriggerOptions>(configuration.GetSection(WorkflowRunTriggerOptions.SectionName));
-        // Trigger-initiated runs authenticate to the Gateway with a short-lived token signed by the
-        // platform's one shared Jwt key (see ServiceTokenIssuer's header).
-        services.Configure<ServiceTokenOptions>(configuration.GetSection(ServiceTokenOptions.SectionName));
-        services.AddSingleton<ServiceTokenIssuer>();
+        // The tenant of a trigger-fired run is the tenant of the workflow that owns the trigger (see IWorkflowTenantLookup).
+        // The IWorkflowRunTrigger that starts the run is registered by the HOST: the Platform API starts runs in process
+        // (as the trigger-scheduler service account), so this component no longer ships an HTTP run starter.
         services.AddSingleton<IWorkflowTenantLookup>(_ => new SqlWorkflowTenantLookup(connectionString));
-        services.AddHttpClient<IWorkflowRunTrigger, HttpWorkflowRunTrigger>();
 
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the trigger scheduler's hosted service (the former Registry Worker), guarded by a SQL lease so only one
+    /// Platform API instance polls at a time. Does nothing when <c>BackgroundServices:Enabled</c> is false.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configuration">Connection string <c>ConnectionStrings:WorkflowRegistry</c> (the database the scheduler
+    /// uses, so the lease lives there), <c>BackgroundServices:TriggerScheduler:PollInterval</c> and the lease timing keys.</param>
+    /// <returns>The same collection.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Return unchanged when background services are switched off for this instance.
+    /// 2. Require the registry connection string (no hardcoded fallback: a lease on the wrong database would not exclude anyone).
+    /// 3. Register the hosted service as a singleton (so tests and diagnostics can read its leader status) and as an IHostedService.
+    /// </remarks>
+    public static IServiceCollection AddWorkflowRegistryBackgroundServices(this IServiceCollection services, IConfiguration configuration)
+    {
+        if (!configuration.AreBackgroundServicesEnabled())
+        {
+            return services;
+        }
+
+        var connectionString = configuration.GetConnectionString("WorkflowRegistry")
+            ?? throw new InvalidOperationException("ConnectionStrings:WorkflowRegistry is required to run the trigger scheduler (its lease lives in that database).");
+        var pollInterval = configuration.GetValue<TimeSpan?>("BackgroundServices:TriggerScheduler:PollInterval");
+
+        services.AddCoordinationLeaseTiming(configuration);
+        services.AddSingleton(sp => new TriggerSchedulerHostedService(
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            sp.GetRequiredService<ILogger<TriggerSchedulerHostedService>>(),
+            new SqlDistributedLeaseFactory(connectionString),
+            sp.GetRequiredService<LeaseTimingOptions>(),
+            pollInterval));
+        services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<TriggerSchedulerHostedService>());
         return services;
     }
 }

@@ -257,8 +257,7 @@ public static class WebApiGatewayServiceCollectionExtensions
         services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.ITenantMembershipReader>(
             _ => new EfTenantMembershipReader(connectionString));
 
-        // Interim trigger-caller check for run start (see ITriggerCallerVerifier.cs); removed when
-        // build-identity-provider adds allow-listed service clients.
+        // Confines the in-process trigger run starter to a trigger's own workflow and tenant (see ITriggerCallerVerifier.cs).
         services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.ITriggerCallerVerifier>(
             _ => new EfTriggerCallerVerifier(connectionString));
 
@@ -299,15 +298,15 @@ public static class WebApiGatewayServiceCollectionExtensions
     /// the run list store.
     /// </summary>
     /// <param name="services">The service collection.</param>
-    /// <param name="configuration">Supplies <c>Approvals:BaseAddress</c>.</param>
+    /// <param name="configuration">The host configuration (kept for signature stability; the Approvals client is now an in-process adapter registered by the Platform API host).</param>
     /// <param name="connectionString">The platform database connection string the list store reads.</param>
     /// <returns>The same collection.</returns>
     /// <remarks>
     /// Steps:
     /// 1. The run list store (joins run rows to workflow, project and trigger names; filters).
-    /// 2. The Approvals client: it forwards the CALLER's bearer token (ICallerBearerToken, supplied by the Api
-    ///    layer) to the Approvals API, under a hard timeout and a circuit breaker so a degraded Approvals API
-    ///    cannot pile up blocked requests here. No retry: ResolveAsync is a write.
+    /// 2. The Approvals port (IApprovalTaskService) is NOT registered here: the Platform API host registers an in-process
+    ///    adapter over the Approvals Application services (no HTTP hop, no base address); the caller comes from the
+    ///    validated principal, never from the request.
     /// 3. The inbox that enriches the tasks the Approvals service says the caller may see.
     /// 4. Cancel and run-again: one class implements both seams; the Gateway depends only on the interfaces.
     /// </remarks>
@@ -315,10 +314,6 @@ public static class WebApiGatewayServiceCollectionExtensions
     {
         services.AddScoped<IRunListStore>(_ => new SqlRunListStore(connectionString));
 
-        var approvalsBaseAddress = configuration["Approvals:BaseAddress"] ?? "http://localhost:5299";
-        services.AddHttpClient<IApprovalTaskService, HttpApprovalTaskService>(client => client.BaseAddress = new Uri(approvalsBaseAddress))
-            .AddPolicyHandler(Polly.Policy.TimeoutAsync<HttpResponseMessage>(TimeSpan.FromSeconds(10)))
-            .AddTransientHttpErrorPolicy(b => b.CircuitBreakerAsync(5, TimeSpan.FromSeconds(30)));
         services.AddScoped<IApprovalInbox, ApprovalInbox>();
 
         services.AddScoped<WorkflowRunCanceller>();
