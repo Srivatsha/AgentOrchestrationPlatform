@@ -32,6 +32,9 @@ public sealed class EdgeHost : IAsyncDisposable
     private readonly WebApplication _app;
     private readonly List<Activity> _spans;
 
+    /// <summary>The header the stand-in service check looks for.</summary>
+    public const string ServiceHeader = "x-test-service";
+
     /// <summary>The client talking to the in-memory server.</summary>
     public HttpClient Client { get; }
 
@@ -69,7 +72,8 @@ public sealed class EdgeHost : IAsyncDisposable
         builder.Services.AddPlatformTelemetry(builder.Configuration);
         builder.Services.AddOpenTelemetry().WithTracing(t => t.AddInMemoryExporter(spans));
         var app = builder.Build();
-        app.UsePublicTraceEdge();
+        // Stand-in for the Platform API's authenticated-service check: a request carrying this header counts as a service caller.
+        app.UsePublicTraceEdge(ctx => Task.FromResult(ctx.Request.Headers.ContainsKey(ServiceHeader)));
         foreach (var prefix in new[] { "/api/v1", "/internal/v1" })
         {
             app.MapGet(prefix + "/ctx", () =>
@@ -196,12 +200,31 @@ public sealed class TelemetryEdgeTests
         Assert.Equal(ChosenSpanId, link.Context.SpanId.ToString());
     }
 
-    /// <summary>T3 positive: /internal/v1 continues the supplied parent (the Runner calling the Platform API keeps one trace).</summary>
+    /// <summary>NB-1: an unauthenticated /internal/v1 caller cannot choose the trace id or force sampling; it is re-rooted with a link.</summary>
     [Fact]
-    public async Task InternalRoute_StillContinuesTheParent()
+    public async Task InternalRoute_AnonymousCaller_IsReRootedWithLink_AndCannotForceSampling()
     {
         await using var host = await EdgeHost.StartAsync(ratio: 0.0);
         var body = await host.GetContextAsync("/internal/v1/ctx", SampledParent);
+
+        var traceParent = body.GetProperty("traceParent").GetString()!;
+        Assert.NotEqual(ChosenTraceId, TraceIdOf(traceParent));
+        Assert.Equal("00", FlagsOf(traceParent));
+        Assert.Empty(host.Exported());
+
+        await using var all = await EdgeHost.StartAsync(ratio: 1.0);
+        await all.GetContextAsync("/internal/v1/ctx", SampledParent);
+        var root = Assert.Single(all.Exported(), s => s.Kind == ActivityKind.Server);
+        Assert.Equal(TelemetryNames.PublicRequestActivity, root.OperationName);
+        Assert.Equal(ChosenTraceId, Assert.Single(root.Links).Context.TraceId.ToString());
+    }
+
+    /// <summary>T3 positive: /internal/v1 continues the supplied parent for an authenticated service caller (the Runner calling the Platform API keeps one trace).</summary>
+    [Fact]
+    public async Task InternalRoute_ServiceCaller_ContinuesTheParent()
+    {
+        await using var host = await EdgeHost.StartAsync(ratio: 0.0);
+        var body = await host.GetContextAsync("/internal/v1/ctx", SampledParent, (EdgeHost.ServiceHeader, "1"));
 
         var traceParent = body.GetProperty("traceParent").GetString()!;
         Assert.Equal(ChosenTraceId, TraceIdOf(traceParent));
@@ -263,7 +286,7 @@ public sealed class TelemetryEdgeTests
     public async Task ServerSpans_DoNotCarryClientAddressOrUserAgent()
     {
         await using var host = await EdgeHost.StartAsync(ratio: 1.0);
-        await host.GetStatusAsync("/internal/v1/notfound", ("User-Agent", "sentinel-agent/9.9"));
+        await host.GetStatusAsync("/internal/v1/notfound", ("User-Agent", "sentinel-agent/9.9"), (EdgeHost.ServiceHeader, "1"));
         await host.GetStatusAsync("/api/v1/notfound", SampledParent, ("User-Agent", "sentinel-agent/9.9"));
 
         var spans = host.Exported().Where(s => s.Kind == ActivityKind.Server).ToList();

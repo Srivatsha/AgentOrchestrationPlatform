@@ -43,6 +43,9 @@ namespace AgentPlatform.Observability.OpenTelemetry;
 /// <summary>Registers the platform's OpenTelemetry wiring.</summary>
 public static class PlatformTelemetryServiceCollectionExtensions
 {
+    /// <summary>The named HttpClients the OTLP exporters resolve from IHttpClientFactory (grpc and http/protobuf alike).</summary>
+    internal static readonly string[] ExporterClientNames = { "OtlpTraceExporter", "OtlpMetricExporter", "OtlpLogExporter" };
+
     /// <summary>
     /// Registers OpenTelemetry tracing and metrics for a host.
     /// </summary>
@@ -60,8 +63,8 @@ public static class PlatformTelemetryServiceCollectionExtensions
     ///    captured, RecordException off), use the ratio sampler that keeps error spans, register the sanitizing
     ///    and error-promoting processors, and add the OTLP exporter ONLY when selected, an endpoint exists, and
     ///    the endpoint is not plain http to a remote host (unless explicitly allowed).
-    ///    Also registers the startup diagnostics service (value-free log lines) and a log filter that keeps the exporters'
-    ///    HttpClient loggers (which print request headers at Trace) at Warning or above.
+    ///    Also registers the startup diagnostics service (value-free log lines) and removes the logging handlers of the exporters'
+    ///    named HttpClients (which print request headers at Trace) and redacts logged header values on every other HttpClient.
     /// 4. Metrics: subscribe to the platform meter plus ASP.NET Core and HttpClient runtime metrics, and add
     ///    the OTLP exporter under the same condition unless Observability:Otlp:ExportMetrics is false (a
     ///    traces-only backend such as a local Phoenix).
@@ -76,15 +79,15 @@ public static class PlatformTelemetryServiceCollectionExtensions
         OtelSdk.SetDefaultTextMapPropagator(new OtelTraceContextPropagator());
         services.TryAddSingleton<IRedactionFilter, DefaultRedactionFilter>();
         services.AddSingleton<IHostedService>(sp => new TelemetryStartupDiagnostics(options, sp.GetRequiredService<ILogger<TelemetryStartupDiagnostics>>()));
-        // The exporters' own HttpClients log every request header (including the OTLP api key) at Trace through Microsoft.Extensions.Http,
-        // so their loggers are raised to Warning (T6). Found by the host boot sentinel tests.
-        services.AddLogging(logging =>
+        // The exporters' own HttpClients log every request header (including the OTLP api key) at Trace through Microsoft.Extensions.Http. A
+        // provider-neutral AddFilter does not hold under NLog (its provider-specific rules win), so the logging handlers are REMOVED from those
+        // named clients (T6, B-1). Every other HttpClient (Vault, LLM providers) gets its logged header values redacted by default (NB-7).
+        foreach (var exporterClient in ExporterClientNames)
         {
-            foreach (var exporterClient in new[] { "OtlpTraceExporter", "OtlpMetricExporter", "OtlpLogExporter" })
-            {
-                logging.AddFilter("System.Net.Http.HttpClient." + exporterClient, LogLevel.Warning);
-            }
-        });
+            services.AddHttpClient(exporterClient).RemoveAllLoggers();
+        }
+
+        services.ConfigureHttpClientDefaults(client => client.RedactLoggedHeaders(_ => true));
         var exportOtlp = ShouldExportOtlp(options, out var endpoint);
         var ratio = options.Otlp.SamplingRatio ?? options.SampleRate;
         var serviceName = !string.IsNullOrWhiteSpace(options.Otlp.ServiceName)
@@ -214,10 +217,8 @@ public static class PlatformTelemetryServiceCollectionExtensions
         exporter.Endpoint = http && !endpoint.AbsolutePath.EndsWith(signalPath, StringComparison.Ordinal)
             ? new Uri(endpoint.ToString().TrimEnd('/') + signalPath)
             : endpoint;
-        if (!string.IsNullOrWhiteSpace(settings.Headers) && ShouldAttachHeaders(endpoint))
-        {
-            exporter.Headers = settings.Headers;
-        }
+        // Always assigned: null also clears anything the SDK read from OTEL_EXPORTER_OTLP_HEADERS, so no key reaches an insecure endpoint (NB-3).
+        exporter.Headers = ShouldAttachHeaders(endpoint) && !string.IsNullOrWhiteSpace(settings.Headers) ? settings.Headers : null;
     }
 
     /// <summary>

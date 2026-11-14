@@ -6,7 +6,9 @@
 // request with a remote parent it silences the hosting span (which carries the caller's trace id and sampled flag),
 // starts a NEW ROOT request span on the platform source (so the platform's own sampler decides, and the trace id is
 // the platform's), and records the caller's context only as an ActivityLink for correlation. On /internal/v1 (the Runner
-// calling the Platform API) the parent is honoured so a run stays one trace. It also removes the inbound "baggage"
+// calling the Platform API) the parent is honoured ONLY when the caller proves to be a platform service: the host passes a
+// predicate (run after authentication of that one request) and without it, or when it says no, an anonymous or user caller
+// is treated like any public one (new root plus link), so nobody can force sampling or splice spans there either. It also removes the inbound "baggage"
 // and "tracestate" headers before anything can read them. Only System.Diagnostics and ASP.NET Core types are used.
 
 using System.Diagnostics;
@@ -27,10 +29,16 @@ public sealed class PublicTraceEdgeMiddleware
     public const string SuppressedKey = "platform.edge.suppressed";
 
     private readonly RequestDelegate _next;
+    private readonly Func<HttpContext, Task<bool>> _isTrustedService;
 
     /// <summary>Creates the middleware.</summary>
     /// <param name="next">The next delegate in the pipeline.</param>
-    public PublicTraceEdgeMiddleware(RequestDelegate next) => _next = next;
+    /// <param name="isTrustedService">Decides, for a request under /internal/v1 that carries a remote parent, whether the caller is an authenticated platform service. Null means never.</param>
+    public PublicTraceEdgeMiddleware(RequestDelegate next, Func<HttpContext, Task<bool>>? isTrustedService = null)
+    {
+        _next = next;
+        _isTrustedService = isTrustedService ?? (_ => Task.FromResult(false));
+    }
 
     /// <summary>
     /// Handles one request.
@@ -40,7 +48,8 @@ public sealed class PublicTraceEdgeMiddleware
     /// <remarks>
     /// Steps:
     /// 1. Remove the inbound baggage and tracestate headers (never read by the platform).
-    /// 2. Continue normally when there is no server span, no remote parent, or the path is under /internal/v1.
+    /// 2. Continue normally when there is no server span or no remote parent, or when the path is under /internal/v1 AND the
+    ///    host's predicate confirms an authenticated service caller (a throwing predicate counts as "no").
     /// 3. Otherwise remember the caller's context, silence the hosting span (clear its Recorded flag and mark it so
     ///    the error-promoting processor leaves it alone), and clear the ambient activity.
     /// 4. Start a new root request span with an ActivityLink to the caller's context, run the pipeline, then record
@@ -53,7 +62,7 @@ public sealed class PublicTraceEdgeMiddleware
 
         var hosting = Activity.Current;
         if (hosting is null || hosting.Kind != ActivityKind.Server || !hosting.HasRemoteParent || hosting.ParentSpanId == default
-            || context.Request.Path.StartsWithSegments(InternalPrefix, StringComparison.OrdinalIgnoreCase))
+            || (context.Request.Path.StartsWithSegments(InternalPrefix, StringComparison.OrdinalIgnoreCase) && await IsTrustedAsync(context).ConfigureAwait(false)))
         {
             await _next(context).ConfigureAwait(false);
             return;
@@ -87,6 +96,21 @@ public sealed class PublicTraceEdgeMiddleware
         {
             root?.Stop();
             Activity.Current = hosting;
+        }
+    }
+
+    /// <summary>Runs the host's trusted-service predicate, treating a failure as untrusted.</summary>
+    /// <param name="context">The request context.</param>
+    /// <returns>True only when the predicate returned true.</returns>
+    private async Task<bool> IsTrustedAsync(HttpContext context)
+    {
+        try
+        {
+            return await _isTrustedService(context).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 
@@ -126,6 +150,8 @@ public static class PublicTraceEdgeApplicationBuilderExtensions
     /// Adds the public trace edge. Call it first in the Platform API's pipeline, before CORS and authentication.
     /// </summary>
     /// <param name="app">The application builder.</param>
+    /// <param name="isTrustedService">Optional: true when the request (under /internal/v1) comes from an authenticated platform service, so its trace parent may be continued. Without it no caller is trusted.</param>
     /// <returns><paramref name="app"/>, for chaining.</returns>
-    public static IApplicationBuilder UsePublicTraceEdge(this IApplicationBuilder app) => app.UseMiddleware<PublicTraceEdgeMiddleware>();
+    public static IApplicationBuilder UsePublicTraceEdge(this IApplicationBuilder app, Func<HttpContext, Task<bool>>? isTrustedService = null) =>
+        app.UseMiddleware<PublicTraceEdgeMiddleware>(isTrustedService!);
 }

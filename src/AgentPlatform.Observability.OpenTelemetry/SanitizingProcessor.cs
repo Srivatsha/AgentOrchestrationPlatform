@@ -38,6 +38,7 @@ public sealed class SanitizingProcessor : OtelProcessor
     /// 1. Error span: for an instrumentation-library span DROP the status description (it is an exception message, free text the
     ///    platform does not control, for example a SQL error naming an object); for the platform's own spans redact it. The Error
     ///    status itself is always kept.
+    /// 1b. Drop any span event named "exception" (a backstop to RecordException=false: its message and stack are free text).
     /// 2. Remove the tags in the removal list (query string, SQL text, client address, user agent).
     /// 3. For a span whose source is an instrumentation library (not the platform's own source), redact every string tag
     ///    value except the stable semantic-convention keys that never hold free text.
@@ -51,6 +52,8 @@ public sealed class SanitizingProcessor : OtelProcessor
             {
                 data.SetStatus(ActivityStatusCode.Error, IsInstrumentationSource(data.Source.Name) ? null : _filter.Redact(data.StatusDescription));
             }
+
+            DropExceptionEvents(data);
 
             foreach (var key in RemovedTags)
             {
@@ -84,6 +87,36 @@ public sealed class SanitizingProcessor : OtelProcessor
         catch (Exception)
         {
             // Never fail a request because of telemetry.
+        }
+    }
+
+    /// <summary>Removes span events named "exception" from a finished span.</summary>
+    /// <param name="data">The finished span.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Return at once when the span has no such event.
+    /// 2. Otherwise keep every other event and replace the span's event list (Activity.Events is read-only, so the list is rebuilt through the
+    ///    typed enumerator: the exception events are the only ones removed).
+    /// </remarks>
+    private static void DropExceptionEvents(Activity data)
+    {
+        if (!data.Events.Any(e => e.Name == "exception"))
+        {
+            return;
+        }
+
+        var keep = data.Events.Where(e => e.Name != "exception").ToList();
+        var field = typeof(Activity).GetField("_events", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        if (field is null)
+        {
+            // The runtime layout changed: leave the events alone rather than duplicate them (RecordException=false is the primary control).
+            return;
+        }
+
+        field.SetValue(data, null);
+        foreach (var e in keep)
+        {
+            data.AddEvent(e);
         }
     }
 

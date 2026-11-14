@@ -82,7 +82,8 @@ public sealed class TelemetryBootTests
 
     /// <summary>
     /// T3 at the real host: a caller-supplied traceparent on a public route does not choose the trace id (a new root with a link starts
-    /// instead), while the internal route prefix still continues the supplied parent.
+    /// instead). On /internal/v1 an ANONYMOUS caller is re-rooted the same way (NB-1: it cannot force sampling or splice spans), while a
+    /// request with a valid service token continues the supplied parent.
     /// </summary>
     [Fact]
     public async Task PlatformApi_PublicRouteStartsNewRootWithLink_InternalRouteContinuesParent()
@@ -109,10 +110,15 @@ public sealed class TelemetryBootTests
             config.AddInMemoryCollection(new Dictionary<string, string?> { ["Observability:GeneralTraceExporter"] = "Null", ["Observability:LlmSpanExporter"] = "Null" })));
         using var client = host.CreateClient();
 
-        async Task SendAsync(string path)
+        async Task SendAsync(string path, string? bearer = null)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, path);
             request.Headers.TryAddWithoutValidation("traceparent", $"00-{traceId}-{spanId}-01");
+            if (bearer is not null)
+            {
+                request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + bearer);
+            }
+
             await client.SendAsync(request);
             await Task.Delay(300);
         }
@@ -133,7 +139,24 @@ public sealed class TelemetryBootTests
             stopped.Clear();
         }
 
+        // Anonymous internal call: re-rooted with a link, the chosen trace id is not adopted.
         await SendAsync("/internal/v1/telemetry-edge-probe");
+        lock (stopped)
+        {
+            snapshot = stopped.ToList();
+        }
+
+        var anonymousRoot = Assert.Single(snapshot, a => a.OperationName == "http.server.public");
+        Assert.NotEqual(traceId, anonymousRoot.TraceId.ToString());
+        Assert.Equal(traceId, Assert.Single(anonymousRoot.Links).Context.TraceId.ToString());
+
+        lock (stopped)
+        {
+            stopped.Clear();
+        }
+
+        // Valid service token: the parent is continued (one trace across the Runner and the Platform API).
+        await SendAsync("/internal/v1/telemetry-edge-probe", PlatformHostFactory.MintServiceToken());
         lock (stopped)
         {
             snapshot = stopped.ToList();

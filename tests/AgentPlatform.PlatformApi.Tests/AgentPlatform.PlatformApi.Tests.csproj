@@ -40,6 +40,7 @@
   <ItemGroup>
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
     <Compile Include="..\Shared\SentinelCapture.cs" Link="TestSupport\SentinelCapture.cs" />
+    <Compile Include="..\Shared\NLogMemoryCapture.cs" Link="TestSupport\NLogMemoryCapture.cs" />
   </ItemGroup>
 
 </Project>

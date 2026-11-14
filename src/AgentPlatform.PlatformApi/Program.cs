@@ -30,6 +30,7 @@ using AgentPlatform.WebApiGateway.Api.Controllers;
 using AgentPlatform.WebApiGateway.Infrastructure.DependencyInjection;
 using AgentPlatform.WorkflowRegistry.Infrastructure.DependencyInjection;
 using AgentPlatform.WorkflowRegistry.Api.Endpoints;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.OpenApi.Models;
 using NLog.Web;
@@ -151,7 +152,13 @@ if (AgentPlatform.PlatformApi.ProviderKeyMaintenanceCommand.IsRequested(args))
 // Trace edge (build-opentelemetry, security controls T1/T3): first in the pipeline. A public request's caller-supplied
 // traceparent never becomes the run's trace id or forces sampling (a new root with a link is started instead); only
 // /internal/v1 continues a parent. Inbound baggage and tracestate headers are dropped here.
-app.UsePublicTraceEdge();
+// /internal/v1 continues the parent only for a validated SERVICE token (decided here, per request, by authenticating it; an anonymous or
+// user caller is re-rooted like any public one).
+app.UsePublicTraceEdge(async context =>
+{
+    var result = await context.AuthenticateAsync(PlatformAuthSchemes.Service).ConfigureAwait(false);
+    return result.Succeeded && result.Principal?.FindFirst(PlatformClaims.PrincipalKind)?.Value == PlatformClaims.KindService;
+});
 
 // Swagger documents the full API surface, including the dev-only token-mint route, so serving it is gated exactly like the
 // dev-token issuer: on by default in Development, off elsewhere unless explicitly opted into.
