@@ -17,7 +17,9 @@ description: Tier 10 — OpenTelemetry traces and metrics from every service ove
 ## Owner decision, 2026-11-12
 "It should have OpenTelemetry as well", alongside per-project and per-user LLM usage.
 
-## Current state (on master `0881c2c`)
+## Current state (on master `d8c06e9`, after the Platform API consolidation)
+- **Three hosts:** `src/AgentPlatform.PlatformApi` (Gateway, Registry and Approvals routes, trigger scheduler and SLA escalations as lease-guarded background services, service routes under `/internal/v1`), `AgentPlatform.AgentRunner.Worker`, `AgentPlatform.CredentialBroker.Api`. The old Gateway, Registry and Approvals hosts are gone. Gateway-to-Registry and Gateway-to-Approvals hops are in-process calls now; the only cross-process hops are Runner → Platform API (`/internal/v1`, RS256 service token), Runner → Credential Broker, and Runner/Platform API → LLM providers. Propagate trace context over exactly those.
+- Callers are user or service principals; never put a token, key id, service-account secret or principal claim set in a span attribute (`client_id` of a service account is fine).
 - `src/AgentPlatform.Observability.*` has its own telemetry model: an `ObservabilityActivitySource`, an `ActivityTraceEnricher`, and two keyed `ITelemetryExporter` groups ("general" and "llm") with sampling. Exporters are only `File` and `Null` (`ObservabilityServiceCollectionExtensions.CreateExporter`). No OpenTelemetry SDK or OTLP package is referenced.
 - The LLM Gateway publishes LLM call telemetry through `ILlmCallTelemetryPublisher`. Every service's appsettings sets `Observability:GeneralTraceExporter` and `LlmSpanExporter` (dev: `Null`).
 
@@ -30,8 +32,8 @@ description: Tier 10 — OpenTelemetry traces and metrics from every service ove
 - The Console shows a clear message when a key delete is refused with 409.
 
 ## Deliverables
-- [ ] OpenTelemetry SDK in every service host (Gateway, Registry API and Worker, Runner Worker, Approvals, Credential Broker), with pinned package versions, configured from `Observability:Otlp` (endpoint, protocol, headers from a secret source, sampling). When no endpoint is set, nothing is exported and nothing fails. Keep `File` and `Null` as options.
-- [ ] Tracing: ASP.NET Core, HttpClient and SQL client instrumentation; W3C trace context propagated Gateway → Runner (through the run start and DTF activities, without breaking replay determinism) → LLM Gateway, Toolkit, Credential Broker and Approvals, so one run is one trace. Activity names for run, node and tool call.
+- [ ] OpenTelemetry SDK in all three hosts (Platform API, Agent Runner Worker, Credential Broker), with pinned package versions, configured from `Observability:Otlp` (endpoint, protocol, headers from a secret source, sampling). When no endpoint is set, nothing is exported and nothing fails. Keep `File` and `Null` as options.
+- [ ] Tracing: ASP.NET Core, HttpClient and SQL client instrumentation; W3C trace context propagated Gateway → Runner (through the run start and DTF activities, without breaking replay determinism) → LLM Gateway, Toolkit, Credential Broker and Approvals, so one run is one trace. Background services (trigger scheduler, SLA escalations) start their own root activities, and a trigger-started run links to the trigger fire. Activity names for run, node and tool call.
 - [ ] LLM spans keep the OpenInference shape (spec §9) and also carry the OpenTelemetry GenAI semantic conventions (`gen_ai.system`, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.operation.name`), plus platform attributes for tenant, project, user, run, node and cost. Prompt and response content are off by default and, when enabled, pass the same redaction as run payloads.
 - [ ] Metrics: token usage and cost by tenant, project, model and user; LLM latency; run counts and durations by outcome; approval wait time. Never high-cardinality labels such as run ids on metrics.
 - [ ] Logs: NLog keeps writing as today; add trace and span ids to log entries so logs line up with traces.
@@ -48,5 +50,7 @@ description: Tier 10 — OpenTelemetry traces and metrics from every service ove
 - Do not let telemetry calls make orchestration code non-deterministic.
 
 ## Isolation
+- Runs in parallel with `build-library-console` (Agent Hub). Don't edit the Agent Hub files (Console `agent-hub`/agents/tools pages, `ToolsController`, `AgentsController`, the harness tool-call cap counting). If you must touch one, stop and report.
+- Take the next free migration number when you finish (last on master: `0041`); Agent Hub may also add one.
 - Branch `feat/opentelemetry` from `master`, worktree `C:\wt\otel`, database `AgentPlatformOtel`, ports 86xx. Follow `CLAUDE.md`. Specialists in the foreground, one at a time.
 - Status docs not edited on the branch; ready-to-paste blocks in the report.
