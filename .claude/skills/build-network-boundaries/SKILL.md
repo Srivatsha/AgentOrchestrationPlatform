@@ -7,6 +7,7 @@ description: Tier 10 — egress control and network boundaries for the three tru
 
 ## Tier & dependencies
 - Tier: 10
+- **Order (owner, 2026-11-14): run last, after every other queued chunk.**
 - Depends on: `build-platform-api-consolidation` (merged `185f650`: three zones, ingress policies, `/internal/v1`), `build-agent-toolkit` (outbound URL allow-list), `build-devops-infrastructure`
 - Security-relevant (network boundaries and service trust): run by the **Security Architect** (Opus). Builders: **DevOps Dev** (policies, compose, cluster tests) and **Backend Dev** (app-level egress, internal listener). **Security Engineer** and **QA Engineer** review; re-review every blocking fix.
 
