@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-13T15:05:30.423Z",
+  "lastUpdated": "2026-11-14T14:50:43.354Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -322,8 +322,8 @@
     {
       "id": "build-library-console",
       "tier": "10",
-      "status": "In Progress",
-      "assignedAgent": "Architect-Hub"
+      "status": "Completed",
+      "assignedAgent": "Frontend Architect"
     },
     {
       "id": "build-operations-console",
@@ -383,7 +383,7 @@
       "id": "build-opentelemetry",
       "tier": "10",
       "status": "In Progress",
-      "assignedAgent": "Architect-Otel"
+      "assignedAgent": "Backend Architect"
     }
   ],
   "agents": [
@@ -1708,47 +1708,61 @@
       "completedAt": "2026-11-14T02:35:00.000Z"
     },
     {
-      "name": "Architect-Hub",
+      "name": "Frontend Architect",
       "type": "architect",
       "chunk": "build-library-console",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-14T04:20:00.000Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-14T14:45:30.389Z",
+      "completedAt": "2026-11-14T18:32:53.422Z"
     },
     {
-      "name": "Forge-Hub",
+      "name": "Backend Dev (hub)",
       "type": "middleware-api-agent",
       "chunk": "build-library-console",
       "presence": "Offline",
-      "status": "Not started",
-      "startedAt": "2026-11-14T04:20:00.000Z"
+      "status": "Completed",
+      "startedAt": "2026-11-14T14:45:30.391Z",
+      "completedAt": "2026-11-14T18:32:53.422Z"
     },
     {
-      "name": "Bishop-Hub",
+      "name": "UI Dev",
       "type": "ui-ux-ax-agent",
       "chunk": "build-library-console",
       "presence": "Offline",
-      "status": "Not started",
-      "startedAt": "2026-11-14T04:20:00.000Z"
+      "status": "Completed",
+      "startedAt": "2026-11-14T04:45:00.000Z",
+      "completedAt": "2026-11-14T18:32:53.422Z"
     },
     {
-      "name": "Sentinel-Hub",
+      "name": "Security Architect (hub)",
       "type": "security-agent",
       "chunk": "build-library-console",
       "presence": "Offline",
-      "status": "Not started",
-      "startedAt": "2026-11-14T04:20:00.000Z"
+      "status": "Completed",
+      "startedAt": "2026-11-14T05:37:23.668Z",
+      "completedAt": "2026-11-14T18:32:53.422Z"
     },
     {
-      "name": "Probe-Hub",
+      "name": "Security Engineer (hub)",
+      "type": "security-agent",
+      "chunk": "build-library-console",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-14T13:38:52.974Z",
+      "completedAt": "2026-11-14T18:32:53.422Z"
+    },
+    {
+      "name": "QA Engineer (hub)",
       "type": "qa-test-engineer-agent",
       "chunk": "build-library-console",
       "presence": "Offline",
-      "status": "Not started",
-      "startedAt": "2026-11-14T04:20:00.000Z"
+      "status": "Completed",
+      "startedAt": "2026-11-14T14:10:42.633Z",
+      "completedAt": "2026-11-14T18:32:53.422Z"
     },
     {
-      "name": "Architect-Otel",
+      "name": "Backend Architect",
       "type": "architect",
       "chunk": "build-opentelemetry",
       "presence": "Online",
@@ -1756,44 +1770,55 @@
       "startedAt": "2026-11-14T04:25:00.000Z"
     },
     {
-      "name": "Photon",
+      "name": "Observability Dev",
       "type": "observability-monitoring-agent",
       "chunk": "build-opentelemetry",
-      "presence": "Offline",
-      "status": "Not started",
-      "startedAt": "2026-11-14T04:25:00.000Z"
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-14T10:30:00.000Z",
+      "completedAt": "2026-11-14T05:30:00.000Z"
     },
     {
-      "name": "Lockheed",
+      "name": "Backend Dev (otel)",
       "type": "middleware-api-agent",
       "chunk": "build-opentelemetry",
       "presence": "Offline",
-      "status": "Not started",
-      "startedAt": "2026-11-14T04:25:00.000Z"
+      "status": "Completed",
+      "startedAt": "2026-11-14T09:00:00.000Z",
+      "completedAt": "2026-11-14T09:30:00.000Z"
     },
     {
-      "name": "Pixie",
+      "name": "UI Dev",
       "type": "ui-ux-ax-agent",
       "chunk": "build-opentelemetry",
       "presence": "Offline",
-      "status": "Not started",
-      "startedAt": "2026-11-14T04:25:00.000Z"
+      "status": "Completed",
+      "startedAt": "2026-11-14T09:35:00.000Z",
+      "completedAt": "2026-11-14T09:45:00.000Z"
     },
     {
-      "name": "Sentinel-Otel",
+      "name": "Security Engineer (otel)",
       "type": "security-agent",
       "chunk": "build-opentelemetry",
       "presence": "Offline",
-      "status": "Not started",
-      "startedAt": "2026-11-14T04:25:00.000Z"
+      "status": "Needs Revision",
+      "startedAt": "2026-11-14T09:50:00.000Z"
     },
     {
-      "name": "Meggan",
+      "name": "QA Engineer (otel)",
       "type": "qa-test-engineer-agent",
       "chunk": "build-opentelemetry",
       "presence": "Offline",
-      "status": "Not started",
-      "startedAt": "2026-11-14T04:25:00.000Z"
+      "status": "Needs Revision",
+      "startedAt": "2026-11-14T10:05:00.000Z"
+    },
+    {
+      "name": "Security Architect",
+      "type": "security-agent",
+      "chunk": "build-opentelemetry",
+      "presence": "Offline",
+      "status": "In Progress",
+      "startedAt": "2026-11-14T05:35:00.000Z"
     }
   ]
 }

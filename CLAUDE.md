@@ -53,7 +53,7 @@ cd frontend/console; npm run build; npx vitest run
 5. Never push and never merge to `master`; the owner approves merges.
 
 ## Rules that bite
-- **Migrations:** take the next free number at the time you finish, not when you start. The last one is `0041`.
+- **Migrations:** take the next free number at the time you finish, not when you start. The last one is `0042`.
 - **Documentation:** every file gets a header comment, and every method gets a doc comment, with a "Steps:" walkthrough when it has logic. Architects reject chunks that miss this.
 - **Logging:** use NLog only. No `Console.WriteLine` and no `AddConsole()`.
 - **Tenancy:** never trust a client-supplied tenant, user or resolver ID. Validate project IDs with `IProjectReader`.
@@ -61,6 +61,7 @@ cd frontend/console; npm run build; npx vitest run
 - **Callers:** every request is a user principal (personas) or a service principal (service account plus `svc.*` permission set in `tenancy.ServiceAccounts`/`ServicePermissions`/`ServiceAccountPermissions`). User routes refuse service principals; `/internal/v1` refuses users. Never give a service account a persona or a user a `svc.*` code.
 - **Service tokens:** RS256/ES256. The Runner holds the private key; the Platform API holds only the public key. Dev keys are generated into git-ignored folders; never commit key material.
 - **Lease tests:** any test that queries `sys.dm_exec_sessions`/`dm_tran_locks` or KILLs a session must filter on `DB_ID()`; the owner's Platform API holds a lease session on the same SQL instance.
+- **Tool archive:** `tools.archive` (Admin only) gates archive, unarchive and `?includeArchived=true`. Tool publish stays maker-checker (`tools.publish`).
 - **Orchestration code** must stay deterministic and replay-safe. Do I/O in activities. Version any change to orchestration steps.
 - **Commits:** no `Co-Authored-By` trailer and no mention of an AI model, assistant or tool in commit messages or PR descriptions. The owner's rule overrides any default attribution.
 - **Status docs:** when a chunk lands, update `docs/platform-status.md` and add an entry to `docs/implementation-log.md`. A chunk that changes user-visible behaviour also updates its page in `frontend/console/src/help/content/`.
