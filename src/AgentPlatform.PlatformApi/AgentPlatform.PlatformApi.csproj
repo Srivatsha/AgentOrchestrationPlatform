@@ -38,6 +38,7 @@
 
   <ItemGroup>
     <PackageReference Include="NLog.Web.AspNetCore" Version="6.2.1" />
+    <PackageReference Include="NLog.DiagnosticSource" Version="6.2.2" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="6.4.0" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.10" />
     <!-- A06: JwtBearer's Microsoft.IdentityModel graph resolves System.Text.Json 6.0.9 (GHSA-8g4q-xg66-9fp4); pinned above it. -->

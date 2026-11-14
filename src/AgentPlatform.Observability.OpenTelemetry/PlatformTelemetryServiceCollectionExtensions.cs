@@ -44,7 +44,8 @@ public static class PlatformTelemetryServiceCollectionExtensions
     ///    captured), use the ratio sampler that keeps error spans, register the error-promoting processor,
     ///    and add the OTLP exporter ONLY when selected and an endpoint exists.
     /// 4. Metrics: subscribe to the platform meter plus ASP.NET Core and HttpClient runtime metrics, and add
-    ///    the OTLP exporter under the same condition.
+    ///    the OTLP exporter under the same condition unless Observability:Otlp:ExportMetrics is false (a
+    ///    traces-only backend such as a local Phoenix).
     /// </remarks>
     public static IServiceCollection AddPlatformTelemetry(this IServiceCollection services, IConfiguration configuration)
     {
@@ -66,8 +67,15 @@ public static class PlatformTelemetryServiceCollectionExtensions
                 {
                     o.RecordException = true;
                     o.Filter = context => !context.Request.Path.StartsWithSegments("/health");
+                    // A query string can carry a token; the route and method are enough to read a trace.
+                    o.EnrichWithHttpRequest = (activity, request) => activity.SetTag("url.query", null);
                 })
-                .AddHttpClientInstrumentation(o => o.RecordException = true)
+                .AddHttpClientInstrumentation(o =>
+                {
+                    o.RecordException = true;
+                    // A tool or webhook URL can hold a secret in its path or query (the Toolkit says so), so only the origin is recorded.
+                    o.EnrichWithHttpRequestMessage = (activity, request) => OriginOnly(activity, request.RequestUri);
+                })
                 .AddSqlClientInstrumentation(o =>
                 {
                     o.RecordException = true;
@@ -89,7 +97,7 @@ public static class PlatformTelemetryServiceCollectionExtensions
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation();
 
-            if (exportOtlp)
+            if (exportOtlp && options.Otlp.ExportMetrics)
             {
                 metrics.AddOtlpExporter(o => ConfigureExporter(o, options.Otlp, endpoint!, "/v1/metrics"));
             }
@@ -141,6 +149,19 @@ public static class PlatformTelemetryServiceCollectionExtensions
             exporter.Headers = settings.Headers;
         }
     }
+
+    /// <summary>
+    /// Replaces the full URL recorded on an outgoing HTTP client span with its origin only.
+    /// </summary>
+    /// <param name="activity">The client span.</param>
+    /// <param name="uri">The request URI, if any.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. With an absolute URI, set url.full to scheme, host and port followed by a slash, dropping the path, query and user info.
+    /// 2. With none, remove the tag. The host name stays on server.address, so a trace still shows which service was called.
+    /// </remarks>
+    internal static void OriginOnly(System.Diagnostics.Activity activity, Uri? uri) =>
+        activity.SetTag("url.full", uri is { IsAbsoluteUri: true } ? uri.GetLeftPart(UriPartial.Authority).Split('@').Last() + "/" : null);
 
     /// <summary>
     /// SQL instrumentation filter: drops the Durable Task Framework's own polling stored procedures.

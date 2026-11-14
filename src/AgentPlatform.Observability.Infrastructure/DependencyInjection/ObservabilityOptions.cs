@@ -78,6 +78,12 @@ public sealed class ObservabilityOptions
         /// <summary>Head-sampling ratio in [0,1] for traces; unset uses <see cref="ObservabilityOptions.SampleRate"/>. Error spans are kept regardless.</summary>
         public double? SamplingRatio { get; set; }
 
+        /// <summary>
+        /// Whether metrics are sent to the endpoint as well as traces (default true). Set false for a backend that only accepts traces,
+        /// such as a local Arize Phoenix, so the metric exporter does not log a failure on every export.
+        /// </summary>
+        public bool ExportMetrics { get; set; } = true;
+
         /// <summary>The service.name resource attribute; unset lets the host choose.</summary>
         public string? ServiceName { get; set; }
     }

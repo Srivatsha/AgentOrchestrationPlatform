@@ -48,3 +48,11 @@ if (app.Environment.IsDevelopment())
 app.MapCredentialEndpoints();
 
 app.Run();
+
+/// <summary>
+/// Exposes the generated <c>Program</c> class to <c>WebApplicationFactory&lt;Program&gt;</c> so the host-boot tests can start this host
+/// in memory - top-level statements otherwise generate an internal Program class invisible outside this assembly.
+/// </summary>
+public partial class Program
+{
+}

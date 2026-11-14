@@ -315,6 +315,107 @@ Settings that apply (all optional, none committed): `LlmGateway:ProviderKeys:Key
 
 The dev tenant's model routing is seeded into the database (`llm.Routes`), so `classification` and `deep-reasoning` calls go to Anthropic and need a key for the project (or a tenant default) before an agent or Studio chat call can succeed. An Admin can point those routes at `fake-provider` (no key needed) from the Models page, or with `PUT /api/v1/llm/routes/ComplexityHint/{hint}`.
 
+## Viewing traces and metrics locally (OpenTelemetry)
+
+Every host (Platform API, Agent Runner Worker, Credential Broker) emits OpenTelemetry traces and metrics, but exports **nothing** until you
+switch an exporter on. With no setting a host starts normally, creates the spans in memory for log correlation, and sends them nowhere.
+The wiring is one call per host (`AddPlatformTelemetry`) into one adapter project, `AgentPlatform.Observability.OpenTelemetry`; the
+components themselves only use `System.Diagnostics` and the Observability interfaces, so the backend can be replaced without touching them.
+
+### Configuration keys
+
+All keys live under `Observability` and can be set in configuration or as environment variables (`Observability__Otlp__Endpoint`, and so on).
+Dev `appsettings` never set an endpoint or headers; keep it that way, and put credentials only in environment variables or a secret store.
+
+| Key | Meaning |
+| --- | --- |
+| `Observability:Exporter` | `Otlp`, `File` or `Null`. Unset keeps the older per-group keys (`GeneralTraceExporter`, `LlmSpanExporter`, each `File` or `Null`). `File` writes spans to `observability-logs/*.jsonl`. `Otlp` sends traces and metrics over OTLP (the file-style groups are then discarded so nothing is exported twice). |
+| `Observability:Otlp:Endpoint` | Collector or backend base URL. Empty means no OTLP exporter is registered and nothing fails. |
+| `Observability:Otlp:Protocol` | `grpc` (default) or `http/protobuf`. For `http/protobuf` the host appends `/v1/traces` and `/v1/metrics` to the endpoint. |
+| `Observability:Otlp:Headers` | `key=value,key2=value2` request headers (for example an API key). Secret: environment variable or secret store only. Never logged, never put on a span. |
+| `Observability:Otlp:SamplingRatio` | Fraction of new traces to sample, 0 to 1 (default: `Observability:SampleRate`, default 1). |
+| `Observability:Otlp:ExportMetrics` | `false` for a traces-only backend such as a local Phoenix (default `true`). |
+| `Observability:Otlp:ServiceName` | The `service.name` resource attribute (default: the host's assembly name). |
+| `Observability:CaptureContent` | `true` attaches prompt and response text to LLM spans, after the same redaction as run payloads. **Off by default**; with it off no span, record or metric carries prompt or response content. |
+
+### What is emitted
+
+- **Traces, one run is one trace.** The Platform API request span (ASP.NET Core), then `run.start` (the hand-off into the task hub), then `run`, then one `node`
+  per node execution, then `chat <model>` (the LLM call, emitted only by the LLM Gateway) and `tool.call` (at the Toolkit boundary, with the connector's HTTP
+  request as its child). HttpClient propagation also carries the context from the Runner to the Platform API (`/internal/v1`) and to the Credential Broker, and
+  SQL calls appear as spans (the Durable Task Framework's own polling procedures are filtered out). A trigger fire is its own root (`trigger.fire`); the run it
+  starts is a new trace whose `run.start` carries a link to the fire. An SLA sweep that escalated something is its own root trace (`approval.sla_sweep`).
+- **LLM spans** keep the OpenInference attributes (`openinference.span.kind`, `llm.model_name`, `llm.provider`, `llm.token_count.*`) and also carry the
+  OpenTelemetry GenAI attributes (`gen_ai.system`, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`,
+  `gen_ai.usage.output_tokens`, `gen_ai.operation.name`), plus `tenant.id`, `project.id`, `user.id`, `run.id`, `node.id` and `platform.cost.usd`.
+  All names are defined once in `TelemetryAttributeNames`.
+- **Metrics** (meter `AgentPlatform`): `agentplatform.llm.tokens` and `agentplatform.llm.cost` by tenant, project, user and model; `agentplatform.llm.duration`;
+  `agentplatform.run.count` and `agentplatform.run.duration` by outcome; `agentplatform.approval.wait` by decision. Metric labels are always bounded: never a
+  run, node or trigger id.
+- **Never recorded anywhere:** tokens, API keys and key ids, Vault paths, service-account secrets, claim sets, raw payloads, SQL text, and (by default) prompts and
+  responses. A service account's `client_id` is allowed.
+- **Logs.** NLog is unchanged. Each host's console and file lines now read `...|logger|trace=<TraceId>|span=<SpanId>|message`, so a log line can be matched to its
+  trace (the `${activity}` renderer comes from the `NLog.DiagnosticSource` package). Lines written outside any span show empty ids.
+
+### Sampling and errors
+
+Head sampling uses the ratio above, and a span that ends in **error is always exported**, whatever the ratio. That guarantee is per span. Keeping the healthy
+siblings of a failed span (the whole trace) needs tail sampling, which belongs in the collector (for example the OpenTelemetry Collector's `tail_sampling`
+processor with an error status policy), not in the host.
+
+### Looking at traces on your machine (needs Docker)
+
+Start one of the optional, off-by-default compose profiles. Both listen on `127.0.0.1` for OTLP gRPC (4317) and OTLP HTTP (4318); run only one at a time.
+
+```powershell
+docker compose --profile telemetry up -d otel-dashboard          # .NET Aspire dashboard (traces, metrics, logs) at http://localhost:18888
+# or
+docker compose --profile telemetry-jaeger up -d jaeger           # Jaeger (traces only) at http://localhost:16686
+```
+
+Then start the services with the exporter switched on (the start scripts pass the environment through):
+
+```powershell
+$env:Observability__Exporter = 'Otlp'
+$env:Observability__Otlp__Endpoint = 'http://localhost:4317'
+$env:Observability__Otlp__Protocol = 'grpc'
+.\scripts\dev-services-up.ps1
+```
+
+Start a run from the Console or the API, then open the dashboard: the run is one trace across the Platform API and the Runner, and the LLM and tool calls
+sit under their node. Stop with `docker compose --profile telemetry down`. Without Docker, set `Observability__Exporter=File` and read the JSON lines under
+`observability-logs/` in each host's folder.
+
+### Example: Arize Phoenix and Arize AX over OTLP with OpenInference
+
+The LLM spans already use OpenInference attribute names, so an Arize backend reads them as LLM spans with no code change. Only configuration differs.
+The values below are placeholders; put real keys in environment variables or a secret store, never in a committed file. Check Arize's current
+documentation for the exact header names of your account type.
+
+Phoenix, self-hosted on your machine (traces only, so metrics are switched off):
+
+```powershell
+docker run -d --name phoenix -p 6006:6006 arizephoenix/phoenix:latest
+$env:Observability__Exporter = 'Otlp'
+$env:Observability__Otlp__Endpoint = 'http://localhost:6006'
+$env:Observability__Otlp__Protocol = 'http/protobuf'      # the host appends /v1/traces
+$env:Observability__Otlp__ExportMetrics = 'false'
+```
+
+Arize AX (hosted):
+
+```powershell
+$env:Observability__Exporter = 'Otlp'
+$env:Observability__Otlp__Endpoint = 'https://otlp.arize.com'
+$env:Observability__Otlp__Protocol = 'grpc'
+$env:Observability__Otlp__ExportMetrics = 'false'
+$env:Observability__Otlp__Headers = 'space_id=<your-space-id>,api_key=<your-api-key>'   # placeholders; secret
+```
+
+To send general traces to one backend (Tempo, Jaeger) and LLM spans to Arize, run an OpenTelemetry Collector between the hosts and the backends and route by
+span attribute (`openinference.span.kind`); the hosts then only ever know the collector's endpoint. Prompt and response text stays off unless
+`Observability__CaptureContent=true`; check your data-residency decision before switching it on for a hosted backend.
+
 ## Talking to the local Vault dev server
 
 ```bash
