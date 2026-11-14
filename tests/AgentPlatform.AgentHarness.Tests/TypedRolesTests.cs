@@ -162,9 +162,9 @@ public class TypedRolesTests
         Assert.True(tool.IsToolError);
     }
 
-    /// <summary>A malformed call does not use up the per-response cap: later well-formed calls in the same response still run.</summary>
+    /// <summary>A malformed call USES the per-response cap (owner decision 2026-11-13): with a cap of 1, a malformed first call leaves the later well-formed call refused as over the cap.</summary>
     [Fact]
-    public async Task MalformedCall_DoesNotCountTowardTheCap()
+    public async Task MalformedCall_CountsTowardTheCap()
     {
         var payload = "[{\"id\":\"c1\",\"name\":\"lookup\",\"argumentsJson\":\"x\",\"malformed\":\"arguments_not_json\"},"
                     + "{\"id\":\"c2\",\"name\":\"lookup\",\"argumentsJson\":\"{}\"}]";
@@ -177,8 +177,7 @@ public class TypedRolesTests
 
         await Harness(llm).RunTurnAsync(Request(new HarnessAgentOptions(binding, null, 5, MaxToolCallsPerResponse: 1)), default);
 
-        Assert.Single(binding.Calls);
-        Assert.Equal("c2", binding.Calls[0].ToolCallId);
+        Assert.Empty(binding.Calls);
     }
 
     /// <summary>harness.turn (no Agent options) sends no typed messages: one flattened prompt, exactly as before.</summary>

@@ -74,6 +74,27 @@ public interface IToolCatalogReader
     /// <remarks>Addition beyond section 21. One tool with all of its versions; null when missing or
     /// another tenant's.</remarks>
     Task<ToolDetail?> GetToolAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken);
+
+    /// <remarks>Addition beyond section 21 (Agent Hub). With <paramref name="includeArchived"/> false this is exactly
+    /// <see cref="ListAsync(Guid, Guid?, CancellationToken)"/>; true also returns archived tools. The CALLER of this
+    /// method decides who may ask for archived tools (the controller requires tools.archive).</remarks>
+    Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, bool includeArchived, CancellationToken cancellationToken);
+
+    /// <remarks>Addition beyond section 21 (Agent Hub). The agent versions, in the tenant, that pin any version of the
+    /// tool; empty when the tool is missing or another tenant's. Callers decide whether the tool exists first.</remarks>
+    Task<IReadOnlyList<AgentToolPinUsage>> FindAgentVersionsPinningToolAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken);
+}
+
+/// <summary>Finds the workflow versions that pin given agent versions (the Agent Hub "where used" for an agent).
+/// Implemented next to the Workflow Registry's data; the catalog never reads registry tables itself.</summary>
+public interface IAgentUsageReader
+{
+    /// <summary>Workflow versions of the tenant whose agent.invoke nodes pin any of the given agent versions.</summary>
+    /// <param name="tenantId">The caller's tenant (from the validated token).</param>
+    /// <param name="agentVersionIds">The agent versions to look for.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>One row per (workflow version, pinned agent version). NOT filtered by project access: the caller filters.</returns>
+    Task<IReadOnlyList<WorkflowPinUsage>> FindWorkflowVersionsPinningAsync(Guid tenantId, IReadOnlyCollection<Guid> agentVersionIds, CancellationToken cancellationToken);
 }
 
 /// <summary>Write side of the tool catalog. Create and save draft require tools.manage; publish requires tools.publish.</summary>
@@ -98,7 +119,7 @@ public interface IToolCatalogWriter
     /// </remarks>
     Task PublishVersionAsync(Guid toolVersionId, string? expectedRowVersion, CancellationToken cancellationToken);
 
-    /// <summary>Archives a tool (idempotent); requires tools.manage. Amended 2026-11-12 (build-agent-tool-calling).</summary>
+    /// <summary>Archives a tool (idempotent); requires tools.archive (Admin and Project Owner; it was tools.manage until 2026-11-13). Amended 2026-11-12 (build-agent-tool-calling).</summary>
     /// <param name="toolId">The tool to archive; a missing or other-tenant tool is not found.</param>
     /// <param name="cancellationToken">Cancels the archive.</param>
     /// <remarks>
@@ -107,6 +128,12 @@ public interface IToolCatalogWriter
     /// with a clear reason); nothing is deleted.
     /// </remarks>
     Task ArchiveToolAsync(Guid toolId, CancellationToken cancellationToken);
+
+    /// <summary>Restores an archived tool (idempotent); requires tools.archive (Admin and Project Owner). Added 2026-11-13 (build-library-console).</summary>
+    /// <param name="toolId">The tool to restore; a missing or other-tenant tool is not found.</param>
+    /// <param name="cancellationToken">Cancels the unarchive.</param>
+    /// <remarks>Clears ArchivedAt and nothing else, so agent versions pinning the tool run, promote and publish again.</remarks>
+    Task UnarchiveToolAsync(Guid toolId, CancellationToken cancellationToken);
 }
 
 /// <summary>Reads and changes a tenant's tool-call maximum (amended 2026-11-12, build-agent-tool-calling).</summary>

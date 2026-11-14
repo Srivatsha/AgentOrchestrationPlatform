@@ -55,6 +55,9 @@ public static class AuthorizationPolicyNames
     /// <summary>Publishing a tool version (section 21): <c>tools.publish</c>.</summary>
     public const string CanPublishTool = User + PermissionCodes.ToolsPublish;
 
+    /// <summary>Archiving and unarchiving a tool (section 21, owner decision 2026-11-13): <c>tools.archive</c>.</summary>
+    public const string CanArchiveTool = User + PermissionCodes.ToolsArchive;
+
     /// <summary>Tenant routing, require-project-keys and provider keys: <c>llm.settings.manage</c>.</summary>
     public const string CanManageLlmSettings = User + PermissionCodes.LlmSettingsManage;
 

@@ -109,7 +109,7 @@ public sealed class PinnedAgentLoaderTests
     {
         await using var rig = await BuildRigAsync();
         var (agentId, versionId, toolId, _) = await PublishedAgentAsync(rig.World);
-        await rig.World.Author.Tools.ArchiveToolAsync(toolId, default);
+        await ArchiveToolAsync(rig.World, toolId);
         var before = rig.Llm.ReceivedRequests.Count;
 
         var loaded = await rig.Loader.LoadAsync(rig.World.TenantId, agentId, versionId, default);
@@ -239,6 +239,10 @@ public sealed class PinnedAgentLoaderTests
         public Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<ToolDetail?> GetToolAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, bool includeArchived, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<AgentToolPinUsage>> FindAgentVersionsPinningToolAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     private sealed class SettingsDouble : ITenantAgentSettingsService

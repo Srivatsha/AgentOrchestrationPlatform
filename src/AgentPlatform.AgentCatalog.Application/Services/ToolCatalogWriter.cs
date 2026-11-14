@@ -1,6 +1,6 @@
 // File: ToolCatalogWriter.cs
-// IToolCatalogWriter: the tool rules of spec section 21. Create and edit need tools.manage and publish
-// needs tools.publish, each re-checked here. A tool holds a connector type (which must be registered), connector-specific operation config,
+// IToolCatalogWriter: the tool rules of spec section 21. Create and edit need tools.manage, publish
+// needs tools.publish, and archive and unarchive need tools.archive (Admin and Project Owner), each re-checked here. A tool holds a connector type (which must be registered), connector-specific operation config,
 // an input schema, a side effect, and at most a credential TARGET TYPE and SCOPE NAME - never a secret;
 // the content rules refuse a secret-looking OperationConfigJson. Publishing a tool version needs
 // tools.publish (not tools.manage), and the author of a version that writes or has a credential scope
@@ -144,14 +144,28 @@ public sealed class ToolCatalogWriter : IToolCatalogWriter
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
-    /// 1. Require tools.manage; take the tenant and the actor from the caller (never a request field).
+    /// 1. Require tools.archive (Admin and Project Owner; tools.manage no longer archives); take the tenant and the actor from the caller (never a request field).
     /// 2. The store sets ArchivedAt only for a tool of this tenant (missing or foreign = not found) and leaves an already archived tool unchanged.
-    /// 3. Log the archive with tool, user and tenant.
+    /// 3. Log the archive with tool, user and tenant (the catalog's audit trail is the structured log; there is no catalog audit table).
     /// </remarks>
     public async Task ArchiveToolAsync(Guid toolId, CancellationToken cancellationToken)
     {
-        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ToolsManage).ConfigureAwait(false);
+        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ToolsArchive).ConfigureAwait(false);
         await _store.ArchiveAsync(tenantId, toolId, cancellationToken).ConfigureAwait(false);
         _logger.LogInformation("Agent catalog: tool {ToolId} archived by {UserId} in tenant {TenantId}.", toolId, userId, tenantId);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Require tools.archive; take the tenant and the actor from the caller.
+    /// 2. The store clears ArchivedAt only for a tool of this tenant (missing or foreign = not found); an active tool is left unchanged.
+    /// 3. Log the unarchive with tool, user and tenant.
+    /// </remarks>
+    public async Task UnarchiveToolAsync(Guid toolId, CancellationToken cancellationToken)
+    {
+        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ToolsArchive).ConfigureAwait(false);
+        await _store.UnarchiveAsync(tenantId, toolId, cancellationToken).ConfigureAwait(false);
+        _logger.LogInformation("Agent catalog: tool {ToolId} unarchived by {UserId} in tenant {TenantId}.", toolId, userId, tenantId);
     }
 }

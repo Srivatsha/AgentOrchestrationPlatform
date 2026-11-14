@@ -49,7 +49,14 @@ public sealed record AgentSummary(
     int? LatestVersionNumber,
     Guid? DraftVersionId,
     Guid? LatestPublishedVersionId,
-    int? LatestPublishedVersionNumber);
+    int? LatestPublishedVersionNumber,
+    string? ProjectName = null,
+    string? OwnerDisplayName = null,
+    DateTime? ArchivedAt = null)
+{
+    /// <summary>True when the agent has been archived (a list never returns one; a read by id does).</summary>
+    public bool IsArchived => ArchivedAt is not null;
+}
 
 /// <summary>One agent version with all of its content and pinned tool versions.</summary>
 /// <remarks>RowVersion is the publish concurrency token (16 hex characters): the ETag of the version.
@@ -165,7 +172,13 @@ public sealed record ToolSummary(
     int? LatestVersionNumber,
     Guid? DraftVersionId,
     Guid? LatestPublishedVersionId,
-    int? LatestPublishedVersionNumber);
+    int? LatestPublishedVersionNumber,
+    string? ProjectName = null,
+    DateTime? ArchivedAt = null)
+{
+    /// <summary>True when the tool has been archived. Only a caller holding tools.archive can list archived tools; a read by id returns them to anyone with agents.view.</summary>
+    public bool IsArchived => ArchivedAt is not null;
+}
 
 /// <summary>One tool version with all of its content.</summary>
 /// <remarks>ToolName and ToolDescription are what the model sees. For a Published version they are the values
@@ -195,3 +208,39 @@ public sealed record ToolVersionDefinition(
 
 /// <summary>One tool with every version. An addition beyond section 21.</summary>
 public sealed record ToolDetail(ToolSummary Tool, IReadOnlyList<ToolVersionDefinition> Versions);
+
+/// <summary>One workflow version that pins an agent version in an agent.invoke node (the "where used" answer for an agent).</summary>
+/// <param name="WorkflowId">The workflow definition.</param>
+/// <param name="WorkflowName">The workflow's name.</param>
+/// <param name="ProjectId">The workflow's project, or null when it has none.</param>
+/// <param name="WorkflowVersionId">The workflow version that holds the pin.</param>
+/// <param name="WorkflowVersionNumber">That version's number.</param>
+/// <param name="WorkflowVersionStatus">That version's status text (Draft, Approved and so on).</param>
+/// <param name="AgentVersionId">The pinned agent version.</param>
+public sealed record WorkflowPinUsage(
+    Guid WorkflowId,
+    string WorkflowName,
+    Guid? ProjectId,
+    Guid WorkflowVersionId,
+    int WorkflowVersionNumber,
+    string WorkflowVersionStatus,
+    Guid AgentVersionId);
+
+/// <summary>One agent version that pins a version of a tool (the "where used" answer for a tool).</summary>
+/// <param name="AgentId">The agent.</param>
+/// <param name="AgentName">The agent's name.</param>
+/// <param name="AgentProjectId">The agent's project, or null for tenant-wide.</param>
+/// <param name="AgentVersionId">The agent version that pins the tool.</param>
+/// <param name="AgentVersionNumber">That version's number.</param>
+/// <param name="AgentVersionStatus">Draft or Published.</param>
+/// <param name="ToolVersionId">The pinned tool version.</param>
+/// <param name="ToolVersionNumber">The pinned tool version's number.</param>
+public sealed record AgentToolPinUsage(
+    Guid AgentId,
+    string AgentName,
+    Guid? AgentProjectId,
+    Guid AgentVersionId,
+    int AgentVersionNumber,
+    string AgentVersionStatus,
+    Guid ToolVersionId,
+    int ToolVersionNumber);

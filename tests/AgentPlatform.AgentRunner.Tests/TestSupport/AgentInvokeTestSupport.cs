@@ -117,6 +117,12 @@ public static class AgentInvokeTestSupport
         return new World(tenantId, ActAs(tenantId, authorId, AuthorCodes), ActAs(tenantId, approverId, ApproverCodes));
     }
 
+    /// <summary>Archives a tool as an administrator would (tools.archive is held only by Admin and Project Owner, so the Author actor cannot).</summary>
+    /// <param name="world">The world whose tenant owns the tool.</param>
+    /// <param name="toolId">The tool to archive.</param>
+    public static Task ArchiveToolAsync(World world, Guid toolId) =>
+        ActAs(world.TenantId, world.Author.UserId, AuthorCodes.Append("tools.archive")).Tools.ArchiveToolAsync(toolId, default);
+
     /// <summary>Builds the real tenant tool-call settings service over the test database.</summary>
     /// <param name="limits">The catalog limits that carry the platform defaults.</param>
     /// <returns>The service.</returns>

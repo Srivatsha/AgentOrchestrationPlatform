@@ -74,13 +74,13 @@ public sealed class PersonaSeedDataIntegrationTests
         AssertPermissionSet(byName["Admin"].PermissionCodes,
             "runs.view", "runs.start", "runs.cancel", "approvals.resolve", "projects.manage", "queues.manage", "assets.manage", "personas.manage",
             "workflows.view", "workflows.author", "workflows.promote",
-            "agents.view", "agents.manage", "agents.publish", "tools.manage", "tools.publish",
+            "agents.view", "agents.manage", "agents.publish", "tools.manage", "tools.publish", "tools.archive",
             "llm.settings.manage", "usage.view");
 
         AssertPermissionSet(byName["Project Owner"].PermissionCodes,
             "runs.view", "runs.start", "runs.cancel", "approvals.resolve", "projects.manage", "queues.manage", "assets.manage",
             "workflows.view", "workflows.author", "workflows.promote",
-            "agents.view", "agents.manage", "agents.publish", "tools.manage", "tools.publish",
+            "agents.view", "agents.manage", "agents.publish", "tools.manage", "tools.publish", "tools.archive",
             "llm.settings.manage", "usage.view");
 
         AssertPermissionSet(byName["Author"].PermissionCodes,

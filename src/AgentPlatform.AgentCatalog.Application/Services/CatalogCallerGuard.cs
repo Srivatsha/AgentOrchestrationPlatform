@@ -29,6 +29,9 @@ public sealed class CatalogCallerGuard
     /// <summary>Permission code: publish a tool version.</summary>
     public const string ToolsPublish = "tools.publish";
 
+    /// <summary>Permission code: archive and unarchive a tool (Admin and Project Owner only; migration 0042).</summary>
+    public const string ToolsArchive = "tools.archive";
+
     private readonly ITenantContextAccessor _tenant;
     private readonly ICallerContextAccessor _caller;
     private readonly IPermissionChecker _permissions;

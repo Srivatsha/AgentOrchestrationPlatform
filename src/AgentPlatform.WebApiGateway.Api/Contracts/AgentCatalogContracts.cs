@@ -4,6 +4,8 @@
 // bodies are the Application models themselves (AgentSummary, AgentDetail, ToolDetail and so on),
 // none of which can hold a credential value.
 
+using AgentPlatform.AgentCatalog.Application.Models;
+
 namespace AgentPlatform.WebApiGateway.Api.Contracts;
 
 /// <summary>Body of POST /api/v1/agents.</summary>
@@ -54,3 +56,32 @@ public sealed record SaveToolDraftHttpRequest(
     string? SideEffect,
     string? CredentialTargetType,
     string? CredentialScopeName);
+
+/// <summary>Response of GET /api/v1/agents/{agentId}/usage: the workflow versions that pin any version of the agent.</summary>
+/// <param name="AgentId">The agent.</param>
+/// <param name="Workflows">One entry per (workflow version, pinned agent version) the caller may see; workflows in projects the caller cannot reach are omitted, not flagged.</param>
+public sealed record AgentUsageHttpResponse(Guid AgentId, IReadOnlyList<AgentWorkflowUsageHttpDto> Workflows);
+
+/// <summary>One workflow version that pins an agent version.</summary>
+/// <param name="WorkflowId">The workflow.</param>
+/// <param name="WorkflowName">The workflow's name.</param>
+/// <param name="ProjectId">The workflow's project, or null when it has none.</param>
+/// <param name="WorkflowVersionId">The workflow version holding the pin.</param>
+/// <param name="WorkflowVersionNumber">That version's number.</param>
+/// <param name="WorkflowVersionStatus">That version's status.</param>
+/// <param name="AgentVersionId">The pinned agent version.</param>
+/// <param name="AgentVersionNumber">The pinned agent version's number.</param>
+public sealed record AgentWorkflowUsageHttpDto(
+    Guid WorkflowId,
+    string WorkflowName,
+    Guid? ProjectId,
+    Guid WorkflowVersionId,
+    int WorkflowVersionNumber,
+    string WorkflowVersionStatus,
+    Guid AgentVersionId,
+    int AgentVersionNumber);
+
+/// <summary>Response of GET /api/v1/tools/{toolId}/usage: the agent versions that pin any version of the tool.</summary>
+/// <param name="ToolId">The tool.</param>
+/// <param name="Agents">One entry per (agent version, pinned tool version) in the caller's tenant.</param>
+public sealed record ToolUsageHttpResponse(Guid ToolId, IReadOnlyList<AgentToolPinUsage> Agents);

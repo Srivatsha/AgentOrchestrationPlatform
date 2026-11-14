@@ -14,6 +14,8 @@
 // tenant-wide maximum for agent tool calls. Policy agents.manage AND the caller must be a tenant
 // administrator (the same rule as the tenant LLM settings: Project Owner also holds agents.manage, so the
 // permission alone is not enough); the tenant and the actor come from the validated token only.
+// GET /api/v1/agents/{agentId}/usage (build-library-console) is a read needing agents.view: the workflow versions that pin
+// the agent, with workflows in projects the caller cannot reach silently omitted.
 // The tenant, owner and author are never request fields. A missing record and another tenant's record
 // return the identical 404. Running an agent is build-agent-invoke, not here.
 
@@ -44,6 +46,8 @@ public sealed class AgentsController : CatalogControllerBase
     private readonly ITenantContextAccessor _tenant;
     private readonly ITenantAgentSettingsService _settings;
     private readonly AgentPlatform.ProjectsService.Application.Interfaces.IProjectAccessPolicy _access;
+    private readonly IAgentUsageReader _usage;
+    private readonly CallerProjectAccess _projectAccess;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="reader">Catalog reads.</param>
@@ -52,14 +56,20 @@ public sealed class AgentsController : CatalogControllerBase
     /// <param name="tenant">The ambient tenant, populated from validated claims.</param>
     /// <param name="settings">The tenant's tool-call maximum.</param>
     /// <param name="access">Answers whether the caller is a tenant administrator (the settings routes' extra rule).</param>
+    /// <param name="usage">Finds the workflow versions that pin an agent version (the "where used" read).</param>
+    /// <param name="projectAccess">The caller's project access, used to omit workflows in projects the caller cannot reach.</param>
     public AgentsController(
         IAgentCatalogReader reader,
         IAgentCatalogWriter writer,
         IProjectValidator projects,
         ITenantContextAccessor tenant,
         ITenantAgentSettingsService settings,
-        AgentPlatform.ProjectsService.Application.Interfaces.IProjectAccessPolicy access)
+        AgentPlatform.ProjectsService.Application.Interfaces.IProjectAccessPolicy access,
+        IAgentUsageReader usage,
+        CallerProjectAccess projectAccess)
     {
+        _usage = usage;
+        _projectAccess = projectAccess;
         _reader = reader;
         _writer = writer;
         _projects = projects;
@@ -92,6 +102,45 @@ public sealed class AgentsController : CatalogControllerBase
     {
         var detail = await _reader.GetAgentAsync(_tenant.Current.Value, agentId, cancellationToken).ConfigureAwait(false);
         return detail is null ? NotFoundProblem() : Ok(detail);
+    });
+
+    /// <summary>Lists the workflow versions that pin any version of the agent ("where used"). Read-only.</summary>
+    /// <param name="agentId">The agent id.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>200 <see cref="AgentUsageHttpResponse"/>; 404 for a missing or other-tenant agent.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the agent in the caller's tenant (missing or foreign is the same 404); collect all its version ids.
+    /// 2. Ask the usage reader for the tenant's workflow versions whose agent.invoke nodes pin one of them.
+    /// 3. Drop every workflow in a project the caller cannot reach (member or tenant Admin only): omitted, never a different status, no count.
+    /// 4. Map to the response, adding each pinned agent version's number.
+    /// </remarks>
+    [HttpGet("{agentId:guid}/usage")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanViewAgent)]
+    public Task<IActionResult> GetUsage(Guid agentId, CancellationToken cancellationToken) => RunAsync(async () =>
+    {
+        var detail = await _reader.GetAgentAsync(_tenant.Current.Value, agentId, cancellationToken).ConfigureAwait(false);
+        if (detail is null)
+        {
+            return NotFoundProblem();
+        }
+
+        var numbers = detail.Versions.ToDictionary(v => v.AgentVersionId, v => v.VersionNumber);
+        var rows = await _usage.FindWorkflowVersionsPinningAsync(_tenant.Current.Value, numbers.Keys.ToArray(), cancellationToken).ConfigureAwait(false);
+        var visible = new List<AgentWorkflowUsageHttpDto>();
+        foreach (var row in rows)
+        {
+            if (!await _projectAccess.CanAccessAsync(row.ProjectId, cancellationToken).ConfigureAwait(false))
+            {
+                continue;
+            }
+
+            visible.Add(new AgentWorkflowUsageHttpDto(
+                row.WorkflowId, row.WorkflowName, row.ProjectId, row.WorkflowVersionId, row.WorkflowVersionNumber,
+                row.WorkflowVersionStatus, row.AgentVersionId, numbers[row.AgentVersionId]));
+        }
+
+        return Ok(new AgentUsageHttpResponse(agentId, visible));
     });
 
     /// <summary>Gets one agent version (any status; a caller that runs it must require Published).</summary>

@@ -35,7 +35,7 @@ internal static class CatalogTestSupport
     public static readonly string[] ApproverCodes = { "agents.view", "agents.publish", "tools.publish" };
 
     /// <summary>The permission codes of the Admin persona.</summary>
-    public static readonly string[] AdminCodes = { "agents.view", "agents.manage", "agents.publish", "tools.manage", "tools.publish" };
+    public static readonly string[] AdminCodes = { "agents.view", "agents.manage", "agents.publish", "tools.manage", "tools.publish", "tools.archive" };
 
     /// <summary>The row version a publish sends when the caller cannot see the version (a foreign or missing id): well formed, never current.</summary>
     public const string UnknownRowVersion = "0000000000000000";
