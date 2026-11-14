@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\AgentPlatform.ApprovalsHitl.Application\AgentPlatform.ApprovalsHitl.Application.csproj" />
+    <ProjectReference Include="..\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj" />
     <!-- The lease that makes the SLA escalation sweep a singleton across Platform API instances. -->
     <ProjectReference Include="..\AgentPlatform.Coordination.Infrastructure\AgentPlatform.Coordination.Infrastructure.csproj" />
     <!--

@@ -25,12 +25,14 @@
 
 namespace AgentPlatform.PlatformApi.InProcess;
 
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 
 using AgentPlatform.IdentityAccess.Application.Interfaces;
 using AgentPlatform.IdentityAccess.Application.Models;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
+using AgentPlatform.Observability.Application.Telemetry;
 using AgentPlatform.WebApiGateway.Application.Dtos;
 using AgentPlatform.WebApiGateway.Application.Interfaces;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
@@ -97,6 +99,37 @@ public sealed class InProcessWorkflowRunTrigger : IWorkflowRunTrigger
     ///    or release it and rethrow when the start failed.
     /// </remarks>
     public async Task StartRunAsync(WorkflowId workflowId, EnvironmentName environment, TriggerId triggerId, string fireKey, CancellationToken cancellationToken = default)
+    {
+        // Telemetry (build-opentelemetry), steps:
+        // 1. "trigger.fire" is the trigger fire's own activity: a root when the scheduler's background loop calls this
+        //    (no ambient activity), a child of the request span when the webhook route calls it.
+        // 2. The run itself gets a NEW root trace ("run.start") carrying an ActivityLink to the fire, so a trigger
+        //    that fires every minute does not glue all its runs into one endless trace; the link keeps them navigable.
+        // 3. The dispatcher captures this run.start span's context into the orchestration input.
+        using var fire = PlatformTelemetry.Source.StartActivity(TelemetryNames.TriggerFireActivity, ActivityKind.Internal);
+        fire?.SetTag(TelemetryAttributeNames.PlatformTriggerId, triggerId.Value.ToString());
+        var links = fire is null ? null : new[] { new ActivityLink(fire.Context) };
+        using var runStart = TraceContextCarrier.StartRoot(PlatformTelemetry.Source, TelemetryNames.RunStartActivity, ActivityKind.Producer, links);
+        runStart?.SetTag(TelemetryAttributeNames.PlatformTriggerId, triggerId.Value.ToString());
+        try
+        {
+            await StartRunCoreAsync(workflowId, environment, triggerId, fireKey, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            fire?.SetStatus(ActivityStatusCode.Error, "trigger fire failed");
+            runStart?.SetStatus(ActivityStatusCode.Error, "run start failed");
+            throw;
+        }
+    }
+
+    /// <summary>Starts the run for a trigger fire (the original body of StartRunAsync, unchanged).</summary>
+    /// <param name="workflowId">The workflow the trigger belongs to.</param>
+    /// <param name="environment">The environment the run targets.</param>
+    /// <param name="triggerId">The firing trigger.</param>
+    /// <param name="fireKey">The occurrence key used for idempotency.</param>
+    /// <param name="cancellationToken">Cancels the start.</param>
+    private async Task StartRunCoreAsync(WorkflowId workflowId, EnvironmentName environment, TriggerId triggerId, string fireKey, CancellationToken cancellationToken)
     {
         var tenantGuid = await _tenants.GetTenantIdAsync(workflowId.Value, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"Workflow {workflowId.Value} no longer exists; trigger {triggerId.Value} cannot start a run.");

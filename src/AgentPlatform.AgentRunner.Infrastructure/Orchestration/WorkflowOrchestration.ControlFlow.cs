@@ -169,6 +169,15 @@ public sealed partial class WorkflowOrchestration
         /// <summary>This orchestration instance's id; the root of the explicit ids given to its sub-workflow children.</summary>
         public string InstanceId { get; init; } = string.Empty;
 
+        /// <summary>The W3C traceparent copied from the run input; handed to activities only (never read as ambient state here).</summary>
+        public string? TraceParent { get; init; }
+
+        /// <summary>The W3C tracestate copied from the run input.</summary>
+        public string? TraceState { get; init; }
+
+        /// <summary>The orchestration clock's time when this episode of the run began (deterministic on replay); the run span's start.</summary>
+        public DateTime RunStartedUtc { get; init; }
+
         /// <summary>True when this run was started by a build that supports cancel propagation (see WorkflowRunInput.CancellationAware).</summary>
         public bool CancellationAware { get; init; }
 
@@ -360,7 +369,10 @@ public sealed partial class WorkflowOrchestration
         Properties: properties ?? node.Properties,
         NodeVisitCount: run.VisitCounts[node.NodeId],
         PreviousOutputPayloadJson: previousOutputPayloadJson,
-        ExternalEventPayloadJson: null);
+        ExternalEventPayloadJson: null,
+        TraceParent: run.TraceParent,
+        TraceState: run.TraceState,
+        RunStartedUtc: run.RunStartedUtc);
 
     // ------------------------------------------------------------------ data flow (bindings)
     //
@@ -966,7 +978,9 @@ public sealed partial class WorkflowOrchestration
             previousOutputPayloadJson ?? run.InputPayloadJson,
             Depth: run.Depth + 1,
             ParentRunId: run.RunId,
-            CancellationAware: run.CancellationAware);
+            CancellationAware: run.CancellationAware,
+            TraceParent: run.TraceParent,
+            TraceState: run.TraceState);
 
         WorkflowRunOutput childOutput;
         try

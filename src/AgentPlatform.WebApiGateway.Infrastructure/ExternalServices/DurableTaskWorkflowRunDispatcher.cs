@@ -12,7 +12,9 @@
 // queue in Pending status forever, with no worker able to claim it - this is expected, verified
 // directly (see this chunk's completion report), and is not a defect in this component.
 
+using System.Diagnostics;
 using System.Text.Json;
+using AgentPlatform.Observability.Application.Telemetry;
 using AgentPlatform.WebApiGateway.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Application.Services;
 using AgentPlatform.WebApiGateway.Domain.Enums;
@@ -47,7 +49,18 @@ public sealed class DurableTaskWorkflowRunDispatcher : IWorkflowRunDispatcher, I
     /// </remarks>
     public async Task DispatchAsync(RunId runId, WorkflowVersionId workflowVersionId, string inputPayloadJson, CancellationToken cancellationToken = default)
     {
-        var input = new WorkflowRunOrchestrationInput(workflowVersionId.Value, inputPayloadJson, CancellationAware: true, RunStatusAware: true);
+        // Telemetry (build-opentelemetry): a short producer span marks the hand-off, and its W3C context (or, with no
+        // listener, the ambient request span's) rides in the orchestration input so the Runner's spans join this
+        // trace: one run is one trace. This is the Platform API side; the Runner restores it inside activities.
+        // A trigger-started run already has its own run.start root (with a link to the fire); do not nest a second one.
+        using var startSpan = Activity.Current?.OperationName == TelemetryNames.RunStartActivity
+            ? null
+            : PlatformTelemetry.Source.StartActivity(TelemetryNames.RunStartActivity, ActivityKind.Producer);
+        startSpan?.SetTag(TelemetryAttributeNames.PlatformRunId, runId.ToString());
+        startSpan?.SetTag(TelemetryAttributeNames.PlatformWorkflowVersionId, workflowVersionId.Value.ToString());
+        TraceContextCarrier.Capture(out var traceParent, out var traceState);
+
+        var input = new WorkflowRunOrchestrationInput(workflowVersionId.Value, inputPayloadJson, CancellationAware: true, RunStatusAware: true, TraceParent: traceParent, TraceState: traceState);
 
         await _taskHubClient.CreateOrchestrationInstanceAsync(
             IWorkflowRunDispatcher.OrchestrationName,

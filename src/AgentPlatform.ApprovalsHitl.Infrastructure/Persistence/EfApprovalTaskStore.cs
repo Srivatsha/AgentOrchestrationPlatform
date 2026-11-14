@@ -28,6 +28,7 @@ using AgentPlatform.ApprovalsHitl.Domain.Entities;
 using AgentPlatform.ApprovalsHitl.Domain.Enums;
 using AgentPlatform.ApprovalsHitl.Domain.ValueObjects;
 using AgentPlatform.ApprovalsHitl.Infrastructure.Persistence.Records;
+using AgentPlatform.Observability.Application.Telemetry;
 
 /// <summary>EF Core-backed <see cref="IApprovalTaskStore"/>.</summary>
 public sealed class EfApprovalTaskStore : IApprovalTaskStore
@@ -109,6 +110,7 @@ public sealed class EfApprovalTaskStore : IApprovalTaskStore
 
         if (rowsAffected == 1)
         {
+            await RecordApprovalWaitAsync(taskId, decision, resolvedAt).ConfigureAwait(false);
             return ApprovalResolutionOutcome.Resolved;
         }
 
@@ -118,6 +120,38 @@ public sealed class EfApprovalTaskStore : IApprovalTaskStore
             .ConfigureAwait(false);
 
         return visibleToTenant ? ApprovalResolutionOutcome.AlreadyResolved : ApprovalResolutionOutcome.NotFound;
+    }
+
+    /// <summary>
+    /// Records the approval-wait metric (time from creation to decision) after a successful resolve.
+    /// </summary>
+    /// <param name="taskId">The task that was just resolved.</param>
+    /// <param name="decision">The decision; its code (a small fixed set) is the metric's outcome tag.</param>
+    /// <param name="resolvedAt">When it was resolved.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the task's creation time (a second, tiny query, because the atomic UPDATE returns no row).
+    /// 2. Record the wait with the decision as the only tag (no task, run or user id).
+    /// 3. A failure here is swallowed: a metric must never undo or fail a resolution that already committed.
+    /// </remarks>
+    private async Task RecordApprovalWaitAsync(ApprovalTaskId taskId, ApprovalDecision decision, DateTimeOffset resolvedAt)
+    {
+        try
+        {
+            var created = await _db.ApprovalTasks
+                .Where(t => t.ApprovalTaskId == taskId.Value)
+                .Select(t => (DateTime?)t.CreatedAt)
+                .FirstOrDefaultAsync()
+                .ConfigureAwait(false);
+            if (created is { } createdAt)
+            {
+                PlatformTelemetry.RecordApprovalWait(decision.ToCode(), resolvedAt.UtcDateTime - DateTime.SpecifyKind(createdAt, DateTimeKind.Utc));
+            }
+        }
+        catch (Exception)
+        {
+            // Telemetry only.
+        }
     }
 
     /// <inheritdoc />

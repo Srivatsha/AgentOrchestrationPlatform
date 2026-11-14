@@ -37,4 +37,11 @@ namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 /// RecordRunEndActivity command. False (the default, and what an in-flight run from before this build carries)
 /// issues no such command, so its recorded history still replays. See RecordRunEndActivity.
 /// </param>
-public sealed record WorkflowRunInput(Guid WorkflowVersionId, string InputPayloadJson, int Depth = 0, Guid? ParentRunId = null, bool CancellationAware = false, bool RunStatusAware = false);
+/// <param name="TraceParent">
+/// The W3C traceparent captured by the Platform API when it started the run (build-opentelemetry), so every span
+/// the Runner emits for this run joins the request's trace: one run is one trace. OPTIONAL and last: a run started
+/// before this build carries none (deserializes as null) and its spans simply start a new trace. Orchestrator
+/// code never reads Activity.Current; it only copies this string into activity inputs.
+/// </param>
+/// <param name="TraceState">The matching W3C tracestate, if any (null when absent).</param>
+public sealed record WorkflowRunInput(Guid WorkflowVersionId, string InputPayloadJson, int Depth = 0, Guid? ParentRunId = null, bool CancellationAware = false, bool RunStatusAware = false, string? TraceParent = null, string? TraceState = null);

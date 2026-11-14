@@ -24,4 +24,6 @@ namespace AgentPlatform.WebApiGateway.Infrastructure.ExternalServices;
 /// <param name="RunStatusAware">Always true for a run this build starts. It tells the Runner to record this run's final
 /// status itself, which appends one command to its history; a run started before the Runner could do that must not get
 /// the command or it would no longer replay. Absent in older inputs, where it deserializes as false.</param>
-public sealed record WorkflowRunOrchestrationInput(Guid WorkflowVersionId, string InputPayloadJson, bool CancellationAware = true, bool RunStatusAware = true);
+/// <param name="TraceParent">The W3C traceparent of the run-start span (build-opentelemetry), carried so the Runner's spans join the same trace. Absent in older inputs (null). The Runner's WorkflowRunInput has the same trailing properties, but its Depth/ParentRunId sit before them: DTF serializes by name, so order does not matter.</param>
+/// <param name="TraceState">The matching W3C tracestate, or null.</param>
+public sealed record WorkflowRunOrchestrationInput(Guid WorkflowVersionId, string InputPayloadJson, bool CancellationAware = true, bool RunStatusAware = true, string? TraceParent = null, string? TraceState = null);
