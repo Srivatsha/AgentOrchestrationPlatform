@@ -38,6 +38,8 @@
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.Http" Version="8.0.1" />
+    <!-- BackgroundService for the provider-key startup check (same version WebApiGateway.Infrastructure already uses). -->
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="8.0.0" />
     <!-- Real, in-box .NET rate limiting primitives (token-bucket with queued backoff) - see
          ExternalServices/TokenBucketRateLimiter.cs. -->
     <PackageReference Include="System.Threading.RateLimiting" Version="8.0.0" />

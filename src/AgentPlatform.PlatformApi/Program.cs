@@ -140,6 +140,14 @@ builder.Services.AddSwaggerGen(options =>
 
 var app = builder.Build();
 
+// Operator maintenance mode (provider-key encryption): a command-line switch, never an HTTP endpoint (the platform has no
+// platform-admin role). The host is built so it shares the configuration, but it does not start listening.
+if (AgentPlatform.PlatformApi.ProviderKeyMaintenanceCommand.IsRequested(args))
+{
+    Environment.ExitCode = await AgentPlatform.PlatformApi.ProviderKeyMaintenanceCommand.RunAsync(app.Services, args);
+    return;
+}
+
 // Trace edge (build-opentelemetry, security controls T1/T3): first in the pipeline. A public request's caller-supplied
 // traceparent never becomes the run's trace id or forces sampling (a new root with a link is started instead); only
 // /internal/v1 continues a parent. Inbound baggage and tracestate headers are dropped here.

@@ -290,7 +290,7 @@ Without Vault, keys are stored encrypted (AES-256-GCM) under a key-encryption ke
    # or: $env:LlmGateway__ProviderKeys__KeyEncryptionKey = "<base64 from step 1>"
    ```
 
-   `LlmGateway:ProviderKeys:KeyEncryptionKeyId` (default `kek-1`) names the KEK and is stored with each ciphertext. A wrong-length or non-base64 KEK stops the host at startup with a message that names the setting and never prints the value. Rotating the KEK means setting a new id and re-entering the keys (a row written under another id is refused, not guessed at).
+   `LlmGateway:ProviderKeys:KeyEncryptionKeyId` (default `kek-1`) names the KEK and is stored with each ciphertext. A wrong-length or non-base64 KEK stops the host at startup with a message that names the setting and never prints the value. A row written under a key id the host does not hold is refused with a decryption error, never guessed at and never replaced by another key; see "Rotating the key-encryption key" below.
 
 3. Set a key through the API or the Console as an Admin (or as a Project Owner for their own project), never through a file. For example, with an Admin bearer token in `$token`:
 
@@ -312,6 +312,31 @@ Without Vault, keys are stored encrypted (AES-256-GCM) under a key-encryption ke
    The key is held in memory only for that request. Do not paste a real key into a script, a test, `appsettings*.json` or a commit. Tests use obvious fakes such as `sk-test-...` and generate their own KEK in memory.
 
 Settings that apply (all optional, none committed): `LlmGateway:ProviderKeys:KeyEncryptionKey`, `LlmGateway:ProviderKeys:KeyEncryptionKeyId`, `LlmGateway:ProviderKeys:CacheSeconds` (resolved-key cache, at most 30), and for Vault `LlmGateway:Vault:Address`, `LlmGateway:Vault:SecretPathPrefix` (a KV v2 data path that contains `/data/`, for example `secret/data/llm-gateway`; any other value stops the host at startup) and `LlmGateway:Vault:Token` (Vault wins over the KEK when its address is set; the token comes from user-secrets or an environment variable, never appsettings). A key change made through one host reaches the other host within the cache lifetime (30 seconds at most); the host that handled the change applies it at once.
+
+### Rotating the key-encryption key (rolling, no re-entering of keys)
+
+Configure a key ring instead of the single key. Every host that reads provider keys (Platform API and the Runner worker) needs the same ring:
+
+```powershell
+# index 0 = the key rows are written under today, index 1 = the new key; the active id is the one used to ENCRYPT
+dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKeys:0:Id" "kek-1" --project src/AgentPlatform.PlatformApi
+dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKeys:0:Key" "<existing base64>" --project src/AgentPlatform.PlatformApi
+dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKeys:1:Id" "kek-2" --project src/AgentPlatform.PlatformApi
+dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKeys:1:Key" "<new base64 of 32 random bytes>" --project src/AgentPlatform.PlatformApi
+dotnet user-secrets set "LlmGateway:ProviderKeys:ActiveKeyEncryptionKeyId" "kek-2" --project src/AgentPlatform.PlatformApi
+```
+
+(The single `KeyEncryptionKey` / `KeyEncryptionKeyId` pair still works and is a one-key ring; do not set it together with `KeyEncryptionKeys`. Startup refuses a key that is not 32 bytes, duplicate ids, two ids with the same key material, an active id that is not in the ring, an id over 50 characters, and a ring of several keys with no active id; the messages never print a key.)
+
+1. **Add the new key as active, keep the old one**, and restart every host. New and replaced keys are now encrypted under `kek-2`; existing rows still decrypt under `kek-1`.
+2. **Count rows per key id** (operator command, no HTTP endpoint exists because the platform has no platform-admin role): `dotnet run --project src/AgentPlatform.PlatformApi -- --provider-key-kek-counts`. The output (NLog) lists each key id, its row count and whether this host holds the key. At every host start an Error line is also logged for any key id with rows that the host does not hold.
+3. **Rotate**: `dotnet run --project src/AgentPlatform.PlatformApi -- --rotate-provider-keys` (optional `--max-rows=N` to do it in slices). It re-encrypts row by row (tenant and project keys, not Vault rows) with a compare-and-swap, so a key replaced or deleted while it runs is left alone. It is safe to stop and rerun, and the platform keeps serving calls throughout. Exit code 0 means every row is on the active key; 1 means some remain or could not be decrypted (see the log); 2 means a configuration or database failure. The run and its counts are in the log with timestamps.
+4. **Confirm zero rows on the old id** by running the counts command again (or `SELECT KekId, COUNT(*) FROM llm.TenantProviderKeys GROUP BY KekId`, and the same on `llm.ProjectProviderKeys`).
+5. **Remove the old key** from the ring and restart the hosts. Do not remove it earlier: any row still under it would fail to decrypt, and calls that need it would fail (they do not fall back to another key).
+
+Rollback: set `ActiveKeyEncryptionKeyId` back to the old id while keeping both keys in the ring, restart, and rotate again; rows move back to the old key.
+
+A Vault-held key is replaced only on a host that has Vault configured; replacing it on a host without Vault is refused (`KeyStorageNotConfigured`, HTTP 409) so the secret is never orphaned.
 
 The dev tenant's model routing is seeded into the database (`llm.Routes`), so `classification` and `deep-reasoning` calls go to Anthropic and need a key for the project (or a tenant default) before an agent or Studio chat call can succeed. An Admin can point those routes at `fake-provider` (no key needed) from the Models page, or with `PUT /api/v1/llm/routes/ComplexityHint/{hint}`.
 
