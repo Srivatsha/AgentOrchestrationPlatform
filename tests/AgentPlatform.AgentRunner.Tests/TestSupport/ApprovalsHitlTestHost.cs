@@ -54,6 +54,10 @@ public sealed class ApprovalsHitlTestHost : IAsyncDisposable
     private WebApplication? _app;
     private int _cancelForRunHeld;
     private int _cancelForRunServed;
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _warnings = new();
+
+    /// <summary>Warning and error log lines this host emitted (for example a rejected token), kept so a failing test can show why a request was refused.</summary>
+    public IReadOnlyCollection<string> Warnings => _warnings.ToArray();
 
     /// <summary>
     /// When true, the FIRST <c>cancel-for-run</c> request is held open (never answered, never executed) until its caller
@@ -110,6 +114,7 @@ public sealed class ApprovalsHitlTestHost : IAsyncDisposable
         builder.WebHost.UseUrls(host.BaseAddress);
         builder.Logging.ClearProviders();
         builder.Logging.AddDebug();
+        builder.Logging.AddProvider(new WarningCaptureProvider(host._warnings));
 
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -237,6 +242,50 @@ public sealed class ApprovalsHitlTestHost : IAsyncDisposable
         {
             await _app.StopAsync().ConfigureAwait(false);
             await _app.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+}
+
+/// <summary>A logger provider that keeps Warning-and-above messages in a queue, so a failing test can report why the host refused a request.</summary>
+internal sealed class WarningCaptureProvider : ILoggerProvider
+{
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _sink;
+
+    /// <summary>Creates the provider over the queue it appends to.</summary>
+    /// <param name="sink">Receives one line per Warning-or-higher message.</param>
+    public WarningCaptureProvider(System.Collections.Concurrent.ConcurrentQueue<string> sink) => _sink = sink;
+
+    /// <summary>Creates a logger for a category.</summary>
+    /// <param name="categoryName">The logging category.</param>
+    /// <returns>A logger that appends to the queue.</returns>
+    public ILogger CreateLogger(string categoryName) => new Capture(categoryName, _sink);
+
+    /// <summary>Nothing to release.</summary>
+    public void Dispose()
+    {
+    }
+
+    private sealed class Capture : ILogger
+    {
+        private readonly string _category;
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _sink;
+
+        public Capture(string category, System.Collections.Concurrent.ConcurrentQueue<string> sink)
+        {
+            _category = category;
+            _sink = sink;
+        }
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel >= LogLevel.Warning)
+            {
+                _sink.Enqueue($"{logLevel} {_category}: {formatter(state, exception)} {exception}");
+            }
         }
     }
 }

@@ -399,7 +399,7 @@ public sealed class WorkflowReplayTests
     [Fact]
     [Trait("Category", "Replay")]
     public Task ApprovedPath_SurvivesHardKillAndRestart_ReachesCompletedTerminal() =>
-        RunReplayScenarioAsync(decisionCode: "Approved", expectedFinalNodeId: "Completed", expectedSucceeded: true, approvalsHitlPort: 18901);
+        RunReplayScenarioAsync(decisionCode: "Approved", expectedFinalNodeId: "Completed", expectedSucceeded: true, approvalsHitlPort: TestPorts.GetFree());
 
     /// <summary>
     /// The Rejected path: same graph, same node sequence, resolved Rejected instead - proving the
@@ -409,5 +409,5 @@ public sealed class WorkflowReplayTests
     [Fact]
     [Trait("Category", "Replay")]
     public Task RejectedPath_SurvivesHardKillAndRestart_ReachesRejectedTerminal() =>
-        RunReplayScenarioAsync(decisionCode: "Rejected", expectedFinalNodeId: "Rejected", expectedSucceeded: false, approvalsHitlPort: 18902);
+        RunReplayScenarioAsync(decisionCode: "Rejected", expectedFinalNodeId: "Rejected", expectedSucceeded: false, approvalsHitlPort: TestPorts.GetFree());
 }
