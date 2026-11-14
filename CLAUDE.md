@@ -7,6 +7,7 @@ A .NET 8 platform for building, promoting and running agentic workflows. It has 
 Every agent and session reads this file first. Keep it short and true; the details live in the documents linked below.
 
 ## Read next
+- `.claude/agent-working-rules.md`: **read before your first command.** Tool, shell and failure rules learned from 569 failed tool calls. In short: after a failure, diagnose and fix once, and stop after two; put multi-line scripts in a file, never inline; Bash is Git Bash and PowerShell is 5.1 (no `&&`); Read before Edit; no `/tmp` paths; no `sleep` polling.
 - `docs/platform-status.md`: what is implemented today, per component, with its endpoints, tables and known limits.
 - `docs/implementation-log.md`: a running log of what landed and when, newest first.
 - `docs/local-development.md`: how to start the database, services and Console, and apply migrations.
