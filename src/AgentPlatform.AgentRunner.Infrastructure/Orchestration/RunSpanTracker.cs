@@ -27,9 +27,26 @@ namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 /// <summary>Creates and completes the run and node spans from activity inputs.</summary>
 public sealed class RunSpanTracker
 {
-    private static readonly TimeSpan MaxOpenAge = TimeSpan.FromHours(12);
+    private static readonly TimeSpan DefaultMaxOpenAge = TimeSpan.FromHours(12);
 
     private readonly ConcurrentDictionary<string, Entry> _open = new();
+    private readonly Func<DateTime> _utcNow;
+    private readonly TimeSpan _maxOpenAge;
+
+    /// <summary>Creates a tracker using the system clock and the default 12 hour limit on how long a run span may stay open.</summary>
+    public RunSpanTracker()
+        : this(() => DateTime.UtcNow, DefaultMaxOpenAge)
+    {
+    }
+
+    /// <summary>Creates a tracker with its own clock and open-span age limit (the seam the unit tests use to age spans without waiting).</summary>
+    /// <param name="utcNow">Supplies the current UTC time.</param>
+    /// <param name="maxOpenAge">How long a run span may stay open before the next run start evicts it as abandoned.</param>
+    internal RunSpanTracker(Func<DateTime> utcNow, TimeSpan maxOpenAge)
+    {
+        _utcNow = utcNow;
+        _maxOpenAge = maxOpenAge;
+    }
 
     /// <summary>The process-wide instance used when a caller does not inject one (tests construct activities directly).</summary>
     public static RunSpanTracker Shared { get; } = new();
@@ -107,7 +124,7 @@ public sealed class RunSpanTracker
         var outcome = record.Status == RecordedRunStatus.Cancelled ? "cancelled"
             : record.Status == RecordedRunStatus.Failed || record.Output is { Succeeded: false, Cancelled: false } ? "failed"
             : "succeeded";
-        var started = record.RunStartedUtc ?? DateTime.UtcNow;
+        var started = record.RunStartedUtc ?? _utcNow();
 
         try
         {
@@ -115,7 +132,7 @@ public sealed class RunSpanTracker
             {
                 Activity.Current = null;
                 var span = TraceContextCarrier.StartChild(PlatformTelemetry.Source, TelemetryNames.RunActivity, ActivityKind.Consumer, record.TraceParent, record.TraceState, new DateTimeOffset(DateTime.SpecifyKind(started, DateTimeKind.Utc)));
-                entry = span is null ? null : new Entry(span, DateTime.UtcNow);
+                entry = span is null ? null : new Entry(span, _utcNow());
                 span?.SetTag(TelemetryAttributeNames.PlatformRunId, record.InstanceId);
             }
 
@@ -139,7 +156,7 @@ public sealed class RunSpanTracker
             Activity.Current = ambient;
         }
 
-        PlatformTelemetry.RecordRun(outcome, DateTime.UtcNow - started);
+        PlatformTelemetry.RecordRun(outcome, _utcNow() - started);
     }
 
     /// <summary>
@@ -150,7 +167,7 @@ public sealed class RunSpanTracker
     /// <returns>The run span, or null when nothing listens.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Drop open spans older than MaxOpenAge (runs that never reached their end bookkeeping).
+    /// 1. Drop open spans older than the maximum open age (runs that never reached their end bookkeeping).
     /// 2. Return the open span if there is one.
     /// 3. Otherwise start "run" as a child of the restored context (a new root with none), back-dated to the
     ///    run's start, tag it and remember it under the instance id.
@@ -173,13 +190,13 @@ public sealed class RunSpanTracker
 
         run.SetTag(TelemetryAttributeNames.PlatformRunId, node.RunId.ToString());
         run.SetTag(TelemetryAttributeNames.PlatformTenantId, node.TenantId.ToString());
-        return _open.GetOrAdd(instanceId, _ => new Entry(run, DateTime.UtcNow)).Run;
+        return _open.GetOrAdd(instanceId, _ => new Entry(run, _utcNow())).Run;
     }
 
     /// <summary>Stops and removes run spans that have been open longer than the maximum age.</summary>
     private void Evict()
     {
-        var cutoff = DateTime.UtcNow - MaxOpenAge;
+        var cutoff = _utcNow() - _maxOpenAge;
         foreach (var pair in _open)
         {
             if (pair.Value.OpenedUtc < cutoff && _open.TryRemove(pair.Key, out var removed))
