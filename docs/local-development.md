@@ -329,7 +329,7 @@ Dev `appsettings` never set an endpoint or headers; keep it that way, and put cr
 
 | Key | Meaning |
 | --- | --- |
-| `Observability:Exporter` | `Otlp`, `File` or `Null`. Unset keeps the older per-group keys (`GeneralTraceExporter`, `LlmSpanExporter`, each `File` or `Null`). `File` writes spans to `observability-logs/*.jsonl`. `Otlp` sends traces and metrics over OTLP (the file-style groups are then discarded so nothing is exported twice). |
+| `Observability:Exporter` | `Otlp`, `File` or `Null`. Unset keeps the older per-group keys (`GeneralTraceExporter`, `LlmSpanExporter`, each `File` or `Null`). `File` writes the library's own span records (every LLM call span, and the run-start enrichment record) as JSON lines to `observability-logs/*.jsonl`; run, node and tool call spans are only available through `Otlp`. `Otlp` sends traces and metrics over OTLP (the file-style groups are then discarded so nothing is exported twice). |
 | `Observability:Otlp:Endpoint` | Collector or backend base URL. Empty means no OTLP exporter is registered and nothing fails. |
 | `Observability:Otlp:Protocol` | `grpc` (default) or `http/protobuf`. For `http/protobuf` the host appends `/v1/traces` and `/v1/metrics` to the endpoint. |
 | `Observability:Otlp:Headers` | `key=value,key2=value2` request headers (for example an API key). Secret: environment variable or secret store only. Never logged, never put on a span. |
@@ -383,8 +383,8 @@ $env:Observability__Otlp__Protocol = 'grpc'
 ```
 
 Start a run from the Console or the API, then open the dashboard: the run is one trace across the Platform API and the Runner, and the LLM and tool calls
-sit under their node. Stop with `docker compose --profile telemetry down`. Without Docker, set `Observability__Exporter=File` and read the JSON lines under
-`observability-logs/` in each host's folder.
+sit under their node. Stop with `docker compose --profile telemetry down`. Without Docker, set `Observability__Exporter=File` and read the LLM span lines under
+`observability-logs/` in each host's folder (run, node and tool call spans need an OTLP backend).
 
 ### Example: Arize Phoenix and Arize AX over OTLP with OpenInference
 
