@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    build-opentelemetry: tests of the vendor-neutral telemetry design. They use the OpenTelemetry in-memory exporter (spans) and the
+    BCL MeterListener (metrics) instead of any real backend, and none of them needs SQL Server. The tests that need the real
+    Runner, the real task hub and the real LLM Gateway pipeline live in AgentPlatform.AgentRunner.Tests; the host boot tests live in
+    the Platform API, Credential Broker and Agent Runner test projects.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\AgentPlatform.Observability.Domain\AgentPlatform.Observability.Domain.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.Observability.Infrastructure\AgentPlatform.Observability.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.Observability.OpenTelemetry\AgentPlatform.Observability.OpenTelemetry.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.LlmGateway.Application\AgentPlatform.LlmGateway.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.LlmGateway.Domain\AgentPlatform.LlmGateway.Domain.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.LlmGateway.Infrastructure\AgentPlatform.LlmGateway.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <PackageReference Include="OpenTelemetry.Exporter.InMemory" Version="1.15.3" />
+    <PackageReference Include="Microsoft.Extensions.Configuration" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Logging" Version="8.0.1" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
+  </ItemGroup>
+
+</Project>
