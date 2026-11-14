@@ -31,6 +31,8 @@ public sealed class VaultRowGuardIntegrationTests : IClassFixture<LlmKeysFixture
 
         public List<string> TouchedPaths { get; } = new();
 
+        public IReadOnlyCollection<string> DeletablePathPrefixes => new[] { "secret/data/test" };
+
         public string BuildPath(Guid tenantId, Guid? projectId, string providerId) =>
             $"secret/data/test/tenants/{tenantId:D}/projects/{(projectId.HasValue ? projectId.Value.ToString("D") : "default")}/{providerId}";
 

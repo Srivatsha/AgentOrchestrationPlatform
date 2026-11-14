@@ -75,23 +75,44 @@ public sealed class ProviderKeyFollowUpUnitTests
         var tenant = Guid.NewGuid();
         var project = Guid.NewGuid();
         var good = $"secret/data/old-prefix/tenants/{tenant}/projects/{project}/openai";
+        var allowed = new[] { "secret/data/old-prefix", "secret/data/p" };
 
-        Assert.True(VaultPathGuard.IsSafeToDelete(good, tenant, project, "openai"));
-        Assert.True(VaultPathGuard.IsSafeToDelete($"secret/data/p/tenants/{tenant}/projects/default/openai", tenant, null, "openai"));
+        Assert.True(VaultPathGuard.IsSafeToDelete(good, tenant, project, "openai", allowed));
+        Assert.True(VaultPathGuard.IsSafeToDelete($"secret/data/p/tenants/{tenant}/projects/default/openai", tenant, null, "openai", allowed));
 
-        Assert.False(VaultPathGuard.IsSafeToDelete(good, Guid.NewGuid(), project, "openai"));
-        Assert.False(VaultPathGuard.IsSafeToDelete(good, tenant, Guid.NewGuid(), "openai"));
-        Assert.False(VaultPathGuard.IsSafeToDelete(good, tenant, project, "anthropic"));
-        Assert.False(VaultPathGuard.IsSafeToDelete(good, tenant, null, "openai"));
-        Assert.False(VaultPathGuard.IsSafeToDelete(null, tenant, project, "openai"));
-        Assert.False(VaultPathGuard.IsSafeToDelete("/" + good, tenant, project, "openai"));
-        Assert.False(VaultPathGuard.IsSafeToDelete(good.Replace("secret/data", "secret\\data", StringComparison.Ordinal), tenant, project, "openai"));
-        Assert.False(VaultPathGuard.IsSafeToDelete("secret/metadata/old/" + good[(good.IndexOf("/tenants", StringComparison.Ordinal) + 1)..], tenant, project, "openai"));
-        Assert.False(VaultPathGuard.IsSafeToDelete("secret/data/../other/" + good[(good.IndexOf("tenants", StringComparison.Ordinal))..], tenant, project, "openai"));
-        Assert.False(VaultPathGuard.IsSafeToDelete(good + "?x=1", tenant, project, "openai"));
-        Assert.False(VaultPathGuard.IsSafeToDelete("secret/data/a#b/tenants/" + good[(good.IndexOf("tenants/", StringComparison.Ordinal) + 8)..], tenant, project, "openai"));
-        Assert.False(VaultPathGuard.IsSafeToDelete("secret/data/a%2fb" + good[(good.IndexOf("/tenants", StringComparison.Ordinal))..], tenant, project, "openai"));
-        Assert.False(VaultPathGuard.IsSafeToDelete("secret/data/a%2Eb" + good[(good.IndexOf("/tenants", StringComparison.Ordinal))..], tenant, project, "openai"));
+        Assert.False(VaultPathGuard.IsSafeToDelete(good, Guid.NewGuid(), project, "openai", allowed));
+        Assert.False(VaultPathGuard.IsSafeToDelete(good, tenant, Guid.NewGuid(), "openai", allowed));
+        Assert.False(VaultPathGuard.IsSafeToDelete(good, tenant, project, "anthropic", allowed));
+        Assert.False(VaultPathGuard.IsSafeToDelete(good, tenant, null, "openai", allowed));
+        Assert.False(VaultPathGuard.IsSafeToDelete(null, tenant, project, "openai", allowed));
+        Assert.False(VaultPathGuard.IsSafeToDelete("/" + good, tenant, project, "openai", allowed));
+        Assert.False(VaultPathGuard.IsSafeToDelete(good.Replace("secret/data", "secret\\data", StringComparison.Ordinal), tenant, project, "openai", allowed));
+        Assert.False(VaultPathGuard.IsSafeToDelete("secret/metadata/old/" + good[(good.IndexOf("/tenants", StringComparison.Ordinal) + 1)..], tenant, project, "openai", allowed));
+        Assert.False(VaultPathGuard.IsSafeToDelete("secret/data/../other/" + good[(good.IndexOf("tenants", StringComparison.Ordinal))..], tenant, project, "openai", allowed));
+        Assert.False(VaultPathGuard.IsSafeToDelete(good + "?x=1", tenant, project, "openai", allowed));
+        Assert.False(VaultPathGuard.IsSafeToDelete("secret/data/a#b/tenants/" + good[(good.IndexOf("tenants/", StringComparison.Ordinal) + 8)..], tenant, project, "openai", allowed));
+        Assert.False(VaultPathGuard.IsSafeToDelete("secret/data/a%2fb" + good[(good.IndexOf("/tenants", StringComparison.Ordinal))..], tenant, project, "openai", allowed));
+        Assert.False(VaultPathGuard.IsSafeToDelete("secret/data/a%2Eb" + good[(good.IndexOf("/tenants", StringComparison.Ordinal))..], tenant, project, "openai", allowed));
+    }
+
+    /// <summary>NB-4: a path under another mount is refused; a path under a listed previous prefix is accepted; the previous-prefix list is validated like the current one.</summary>
+    [Fact]
+    public void NB4_PathGuard_RequiresAConfiguredPrefix()
+    {
+        var tenant = Guid.NewGuid();
+        var project = Guid.NewGuid();
+        var tail = $"tenants/{tenant}/projects/{project}/openai";
+        var current = new[] { "secret/data/llm-gateway" };
+
+        Assert.True(VaultPathGuard.IsSafeToDelete($"secret/data/llm-gateway/{tail}", tenant, project, "openai", current));
+        Assert.False(VaultPathGuard.IsSafeToDelete($"othermount/data/llm-gateway/{tail}", tenant, project, "openai", current));
+        Assert.False(VaultPathGuard.IsSafeToDelete($"secret/data/llm-gateway-evil/{tail}", tenant, project, "openai", current));
+        Assert.False(VaultPathGuard.IsSafeToDelete($"secret/data/llm-gateway/extra/{tail}", tenant, project, "openai", current));
+        Assert.True(VaultPathGuard.IsSafeToDelete($"secret/data/old/{tail}", tenant, project, "openai", current.Append("secret/data/old/")));
+
+        var vault = new VaultHttpProviderKeyVault(new HttpClient(), "secret/data/llm-gateway", NullLogger<VaultHttpProviderKeyVault>.Instance, new[] { "/secret/data/old/" });
+        Assert.Equal(new[] { "secret/data/llm-gateway", "secret/data/old" }, vault.DeletablePathPrefixes);
+        Assert.Throws<InvalidOperationException>(() => new VaultHttpProviderKeyVault(new HttpClient(), "secret/data/llm-gateway", NullLogger<VaultHttpProviderKeyVault>.Instance, new[] { "secret/nodata" }));
     }
 
     // ---------------------------------------------------------------- K1

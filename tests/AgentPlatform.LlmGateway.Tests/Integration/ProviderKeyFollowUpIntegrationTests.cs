@@ -82,6 +82,10 @@ public sealed class ProviderKeyFollowUpIntegrationTests : IClassFixture<LlmKeysF
 
         public Func<string, Task>? OnDelete { get; set; }
 
+        public List<string> PreviousPrefixes { get; } = new();
+
+        public IReadOnlyCollection<string> DeletablePathPrefixes => PreviousPrefixes.Append(Prefix).ToArray();
+
         public string BuildPath(Guid tenantId, Guid? projectId, string providerId) =>
             $"{Prefix}/tenants/{tenantId:D}/projects/{(projectId.HasValue ? projectId.Value.ToString("D") : "default")}/{Uri.EscapeDataString(providerId)}";
 
@@ -188,7 +192,7 @@ public sealed class ProviderKeyFollowUpIntegrationTests : IClassFixture<LlmKeysF
         await store.SaveAsync(scope, "openai", KeyOne, LlmKeysFixture.DevUserId, CancellationToken.None);
         var oldPath = vault.BuildPath(seeded.Tenant, seeded.Projects[0], "openai");
 
-        vault.Prefix = "secret/data/new";
+        vault.Prefix = "secret/data/new"; vault.PreviousPrefixes.Add("secret/data/old");
         var newPath = vault.BuildPath(seeded.Tenant, seeded.Projects[0], "openai");
         string? rowPathWhenOldDeleted = null;
         vault.OnDelete = async _ => rowPathWhenOldDeleted = await LlmKeysFixture.ScalarAsync<string>(
@@ -212,7 +216,7 @@ public sealed class ProviderKeyFollowUpIntegrationTests : IClassFixture<LlmKeysF
         var store = Store(null, vault, LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Trace)));
         var first = await store.SaveAsync(scope, "openai", KeyOne, LlmKeysFixture.DevUserId, CancellationToken.None);
 
-        vault.Prefix = "secret/data/new";
+        vault.Prefix = "secret/data/new"; vault.PreviousPrefixes.Add("secret/data/old");
         vault.FailDeletes = true;
         var second = await store.SaveAsync(scope, "openai", KeyTwo, LlmKeysFixture.DevUserId, CancellationToken.None);
 
@@ -227,6 +231,8 @@ public sealed class ProviderKeyFollowUpIntegrationTests : IClassFixture<LlmKeysF
     [Theory]
     [InlineData("wrong-tenant")]
     [InlineData("traversal")]
+    [InlineData("other-mount")]
+    [InlineData("unlisted-prefix")]
     public async Task V2_TamperedOldPath_IsNotDeleted(string tamper)
     {
         var seeded = await SeedAsync(1);
@@ -235,9 +241,15 @@ public sealed class ProviderKeyFollowUpIntegrationTests : IClassFixture<LlmKeysF
         var store = Store(null, vault);
         await store.SaveAsync(scope, "openai", KeyOne, LlmKeysFixture.DevUserId, CancellationToken.None);
 
-        var tampered = tamper == "wrong-tenant"
-            ? $"secret/data/old/tenants/{Guid.NewGuid():D}/projects/{seeded.Projects[0]:D}/openai"
-            : $"secret/data/old/../victim/tenants/{seeded.Tenant:D}/projects/{seeded.Projects[0]:D}/openai";
+        var own = $"tenants/{seeded.Tenant:D}/projects/{seeded.Projects[0]:D}/openai";
+        var tampered = tamper switch
+        {
+            "wrong-tenant" => $"secret/data/old/tenants/{Guid.NewGuid():D}/projects/{seeded.Projects[0]:D}/openai",
+            "other-mount" => $"othermount/data/old/{own}",
+            "unlisted-prefix" => $"secret/data/unlisted/{own}",
+            _ => $"secret/data/old/../victim/{own}",
+        };
+        vault.PreviousPrefixes.Add("secret/data/old");
         await LlmKeysFixture.ExecuteAsync("UPDATE llm.ProjectProviderKeys SET VaultPath = @p2 WHERE TenantId = @p0 AND ProjectId = @p1", seeded.Tenant, seeded.Projects[0], tampered);
 
         vault.Prefix = "secret/data/new";

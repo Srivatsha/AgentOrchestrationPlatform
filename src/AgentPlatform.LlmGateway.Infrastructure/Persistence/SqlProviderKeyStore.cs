@@ -252,7 +252,8 @@ public sealed class SqlProviderKeyStore : IProviderKeyStore, IProviderKeySecretR
     /// <remarks>
     /// Steps:
     /// 1. Nothing to do when there was no previous Vault path or it equals the new one (the write already replaced it in place).
-    /// 2. Refuse (log, do not delete) a previous path that fails the structural check against the row's own tenant, project and provider.
+    /// 2. Refuse (log Warning, do not delete) a previous path that fails the structural check against the row's own tenant, project and provider
+    ///    or is not under the configured current or previous Vault prefix (so a tampered row cannot target another mount).
     /// 3. Delete it; any failure is logged at Warning with the ProviderKeyId only and swallowed, because the replace is already committed.
     /// </remarks>
     private async Task DeleteReplacedVaultSecretAsync(ProviderKeyRecordBase row, string? previousVaultPath, CancellationToken ct)
@@ -263,7 +264,7 @@ public sealed class SqlProviderKeyStore : IProviderKeyStore, IProviderKeySecretR
         }
 
         var projectId = row is ProjectProviderKeyRecord projectRow ? projectRow.ProjectId : (Guid?)null;
-        if (!VaultPathGuard.IsSafeToDelete(previousVaultPath, row.TenantId, projectId, row.ProviderId))
+        if (!VaultPathGuard.IsSafeToDelete(previousVaultPath, row.TenantId, projectId, row.ProviderId, _vault.DeletablePathPrefixes))
         {
             _logger.LogWarning("The previous Vault path of a replaced provider key failed the structural check; not deleting it (ProviderKeyId {ProviderKeyId}).", row.ProviderKeyId);
             return;

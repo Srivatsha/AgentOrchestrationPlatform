@@ -261,6 +261,10 @@ public static class LlmGatewayServiceCollectionExtensions
 
         // Fail at startup, not at the first delete, when the prefix is not a KV v2 data path.
         VaultHttpProviderKeyVault.ValidatePathPrefix(vaultOptions.SecretPathPrefix);
+        foreach (var previous in vaultOptions.PreviousSecretPathPrefixes)
+        {
+            VaultHttpProviderKeyVault.ValidatePathPrefix(previous);
+        }
 
         var vaultToken = vaultOptions.Token;
         services.AddHttpClient<VaultHttpProviderKeyVault>(client =>
@@ -272,7 +276,8 @@ public static class LlmGatewayServiceCollectionExtensions
             new VaultHttpProviderKeyVault(
                 sp.GetRequiredService<System.Net.Http.IHttpClientFactory>().CreateClient(nameof(VaultHttpProviderKeyVault)),
                 vaultOptions.SecretPathPrefix,
-                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<VaultHttpProviderKeyVault>>()));
+                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<VaultHttpProviderKeyVault>>(),
+                vaultOptions.PreviousSecretPathPrefixes));
     }
 
     /// <summary>The routing-table cache lifetime in seconds (at most 30, per the design).</summary>

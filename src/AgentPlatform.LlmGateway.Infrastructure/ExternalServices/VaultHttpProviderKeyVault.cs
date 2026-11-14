@@ -30,6 +30,9 @@ public interface IProviderKeyVault
     /// <returns>The path under the configured prefix.</returns>
     string BuildPath(Guid tenantId, Guid? projectId, string providerId);
 
+    /// <summary>The KV v2 data prefixes a stored path may sit under to be deleted: the current prefix plus the configured previous ones.</summary>
+    IReadOnlyCollection<string> DeletablePathPrefixes { get; }
+
     /// <summary>Stores a key at a path.</summary>
     /// <param name="path">A path from <see cref="BuildPath"/>.</param>
     /// <param name="apiKey">The plaintext key.</param>
@@ -53,21 +56,28 @@ public sealed class VaultHttpProviderKeyVault : IProviderKeyVault
 {
     private readonly HttpClient _httpClient;
     private readonly string _secretPathPrefix;
+    private readonly IReadOnlyCollection<string> _deletablePrefixes;
     private readonly ILogger<VaultHttpProviderKeyVault> _logger;
 
     /// <summary>Creates the client.</summary>
     /// <param name="httpClient">A client with BaseAddress and X-Vault-Token set.</param>
     /// <param name="secretPathPrefix">The KV v2 data prefix, for example secret/data/llm-gateway.</param>
     /// <param name="logger">Logs failures without secret values.</param>
+    /// <param name="previousPathPrefixes">Earlier prefixes whose secrets may still be deleted after a prefix change (LlmGateway:Vault:PreviousSecretPathPrefixes).</param>
     /// <remarks>
     /// Steps:
     /// 1. Trim the prefix and validate it is a KV v2 data path (see <see cref="ValidatePathPrefix"/>); a wrong prefix would
     ///    make delete address the wrong endpoint and leave secrets behind.
-    /// 2. Keep the client, prefix and logger.
+    /// 2. Validate every previous prefix the same way and build the deletable set (current plus previous).
+    /// 3. Keep the client, prefix and logger.
     /// </remarks>
-    public VaultHttpProviderKeyVault(HttpClient httpClient, string secretPathPrefix, ILogger<VaultHttpProviderKeyVault> logger)
+    public VaultHttpProviderKeyVault(HttpClient httpClient, string secretPathPrefix, ILogger<VaultHttpProviderKeyVault> logger, IEnumerable<string>? previousPathPrefixes = null)
     {
         _secretPathPrefix = ValidatePathPrefix(secretPathPrefix);
+        _deletablePrefixes = new[] { _secretPathPrefix }
+            .Concat((previousPathPrefixes ?? Array.Empty<string>()).Select(ValidatePathPrefix))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
         _httpClient = httpClient;
         _logger = logger;
     }
@@ -93,6 +103,9 @@ public sealed class VaultHttpProviderKeyVault : IProviderKeyVault
 
         return trimmed;
     }
+
+    /// <inheritdoc/>
+    public IReadOnlyCollection<string> DeletablePathPrefixes => _deletablePrefixes;
 
     /// <inheritdoc/>
     public string BuildPath(Guid tenantId, Guid? projectId, string providerId) =>
