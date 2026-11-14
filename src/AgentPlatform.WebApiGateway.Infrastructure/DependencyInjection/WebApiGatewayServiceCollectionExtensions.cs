@@ -212,6 +212,8 @@ public static class WebApiGatewayServiceCollectionExtensions
         // Step 8 - see this method's own remarks for why the full AddAgentToolkit() is not used.
         services.AddDbContext<AgentToolkitDbContext>(options => options.UseSqlServer(connectionString));
         services.AddScoped<IConnectorCatalogStore, EfConnectorCatalogStore>();
+        services.AddScoped<IConnectorOperationCatalogService, AgentPlatform.AgentToolkit.Application.Services.ConnectorOperationCatalogService>();
+        services.AddSingleton<AgentPlatform.AgentRunner.Application.NodeTypes.INodeTypeCatalog, AgentPlatform.AgentRunner.Application.NodeTypes.StaticNodeTypeCatalog>();
 
         // Added 2026-10-29 (Tier 5, build-console-orchestrator-modules): the four Tier 4
         // orchestrator-console services, wired in as this Gateway's own composition root per each

@@ -41,6 +41,7 @@
       above.
     -->
     <ProjectReference Include="..\AgentPlatform.AgentToolkit.Infrastructure\AgentPlatform.AgentToolkit.Infrastructure.csproj" />
+    <ProjectReference Include="..\AgentPlatform.AgentRunner.Application\AgentPlatform.AgentRunner.Application.csproj" />
     <!--
       Added 2026-10-29 (Tier 5, build-console-orchestrator-modules): the four Tier 4 orchestrator-
       console services. Each ships its own local IPermissionChecker mirror interface rather than a

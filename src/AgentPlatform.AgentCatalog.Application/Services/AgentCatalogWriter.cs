@@ -133,6 +133,13 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
                         "A pinned tool has been archived. Save a new draft without it (or with a current tool) before publishing.");
                 }
 
+                if (tools.FirstOrDefault(t => ConnectorOperationRule.IsPlanned(t.OperationStatus)) is { } planned)
+                {
+                    throw new AgentCatalogValidationException(
+                        ConnectorOperationRule.NotAvailableCode,
+                        $"A pinned tool uses the planned operation '{planned.EffectiveOperationKey}' of connector '{planned.ConnectorType}', which has no runtime. Save a new draft without it before publishing.");
+                }
+
                 if (tools.Any(t => !ToolNameRule.IsProviderSafe(t.ToolName)))
                 {
                     throw new AgentCatalogValidationException(

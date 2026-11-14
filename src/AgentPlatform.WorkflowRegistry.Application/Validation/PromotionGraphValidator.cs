@@ -161,6 +161,11 @@ public static class PromotionGraphValidator
                 yield return new PromotionIssue("TOOL_VERSION_NOT_PUBLISHED", $"{Name(node)} uses tool '{tool.ToolName}', whose pinned version is not published.", node.NodeId);
             }
 
+            foreach (var tool in pin.Tools.Where(t => t.IsOperationPlanned))
+            {
+                yield return new PromotionIssue("OPERATION_NOT_AVAILABLE", $"{Name(node)} uses tool '{tool.ToolName}', whose connector operation '{tool.OperationKey}' is planned and has no runtime yet.", node.NodeId);
+            }
+
             foreach (var tool in pin.Tools.Where(t => t.IsArchived))
             {
                 yield return new PromotionIssue("TOOL_ARCHIVED", $"{Name(node)} uses tool '{tool.ToolName}', which has been archived. Pin an agent version that uses a current tool.", node.NodeId);

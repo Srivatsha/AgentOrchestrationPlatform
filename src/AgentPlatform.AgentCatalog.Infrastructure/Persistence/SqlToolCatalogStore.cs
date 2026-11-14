@@ -21,14 +21,18 @@ namespace AgentPlatform.AgentCatalog.Infrastructure.Persistence;
 /// <summary>Tool catalog persistence over SQL Server.</summary>
 public sealed class SqlToolCatalogStore : IToolCatalogStore
 {
+    // The effective operation is the stored key, else the connector's default (a constant from the Domain rule, not a value).
     private const string VersionSelect = @"
         SELECT tv.ToolVersionId, tv.ToolId, t.ProjectId,
                COALESCE(tv.CapturedToolName, t.Name), COALESCE(tv.CapturedToolDescription, t.Description), tv.VersionNumber, tv.Status,
                tv.ConnectorType, tv.OperationConfigJson, tv.InputSchemaJson, tv.SideEffect,
                tv.CredentialTargetType, tv.CredentialScopeName, tv.AuthoredBy, tv.PublishedBy, tv.CreatedAt, tv.PublishedAt,
-               tv.[RowVersion], CASE WHEN t.ArchivedAt IS NULL THEN 0 ELSE 1 END
+               tv.[RowVersion], CASE WHEN t.ArchivedAt IS NULL THEN 0 ELSE 1 END,
+               tv.ConnectorOperationKey, o.Status
         FROM agents.ToolVersions tv
-        INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId";
+        INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId
+        LEFT JOIN connectors.ConnectorOperations o ON o.ConnectorType = tv.ConnectorType
+            AND o.OperationKey = COALESCE(tv.ConnectorOperationKey, CASE WHEN tv.ConnectorType = N'" + ConnectorOperationRule.HttpApiConnectorType + "' THEN N'" + ConnectorOperationRule.HttpApiDefaultOperationKey + "' END)";
 
     private readonly string _connectionString;
 
@@ -170,6 +174,8 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
     /// 1. Lock the tool row (UPDLOCK, HOLDLOCK), filtered by tenant: none means not found.
     /// 2. Refuse an archived tool.
     /// 3. Require the connector type to exist in connectors.ConnectorRegistry.
+    /// 3b. Resolve the effective operation (the key, else the connector's default); a connector with no default needs a key, a key the
+    ///     connector does not have is a validation error, and a Planned operation is refused with OPERATION_NOT_AVAILABLE.
     /// 4. If a Draft exists, update it in place and set AuthoredBy to the caller; otherwise insert the next version number.
     /// </remarks>
     public Task<Guid> SaveDraftAsync(Guid tenantId, Guid toolId, Guid authorUserId, ToolDraft draft, CancellationToken cancellationToken) =>
@@ -203,6 +209,36 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                 }
             }
 
+            var effectiveKey = ConnectorOperationRule.EffectiveOperationKey(draft.ConnectorType, draft.ConnectorOperationKey);
+            if (effectiveKey is null)
+            {
+                throw new AgentCatalogValidationException(
+                    $"Connector '{draft.ConnectorType}' has no default operation, so ConnectorOperationKey is required. Choose one of its operations.");
+            }
+
+            {
+                string? operationStatus;
+                await using (var operationCommand = SqlCatalogSupport.Command(
+                    connection, transaction,
+                    "SELECT Status FROM connectors.ConnectorOperations WHERE ConnectorType = @C AND OperationKey = @K;",
+                    ("@C", draft.ConnectorType), ("@K", effectiveKey)))
+                {
+                    operationStatus = await operationCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+                }
+
+                if (operationStatus is null)
+                {
+                    throw new AgentCatalogValidationException($"ConnectorOperationKey '{effectiveKey}' is not an operation of connector '{draft.ConnectorType}'.");
+                }
+
+                if (ConnectorOperationRule.IsPlanned(operationStatus))
+                {
+                    throw new AgentCatalogValidationException(
+                        ConnectorOperationRule.NotAvailableCode,
+                        $"The operation '{effectiveKey}' of connector '{draft.ConnectorType}' is planned and cannot be used yet: it has no runtime.");
+                }
+            }
+
             Guid? draftId;
             await using (var findDraft = SqlCatalogSupport.Command(
                 connection, transaction,
@@ -218,11 +254,11 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                     connection, transaction,
                     @"UPDATE agents.ToolVersions
                       SET ConnectorType = @C, OperationConfigJson = @O, InputSchemaJson = @I, SideEffect = @S,
-                          CredentialTargetType = @CT, CredentialScopeName = @CS, AuthoredBy = @U
+                          CredentialTargetType = @CT, CredentialScopeName = @CS, AuthoredBy = @U, ConnectorOperationKey = @K
                       WHERE ToolVersionId = @V AND Status = 'Draft';",
                     ("@C", draft.ConnectorType), ("@O", draft.OperationConfigJson), ("@I", draft.InputSchemaJson),
                     ("@S", draft.SideEffect.ToString()), ("@CT", draft.CredentialTargetType), ("@CS", draft.CredentialScopeName),
-                    ("@U", authorUserId), ("@V", existing));
+                    ("@U", authorUserId), ("@V", existing), ("@K", draft.ConnectorOperationKey));
                 await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 return existing;
             }
@@ -232,12 +268,12 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                 connection, transaction,
                 @"INSERT INTO agents.ToolVersions
                     (ToolVersionId, ToolId, VersionNumber, Status, ConnectorType, OperationConfigJson, InputSchemaJson,
-                     SideEffect, CredentialTargetType, CredentialScopeName, AuthoredBy)
-                  SELECT @V, @ToolId, ISNULL(MAX(VersionNumber), 0) + 1, 'Draft', @C, @O, @I, @S, @CT, @CS, @U
+                     SideEffect, CredentialTargetType, CredentialScopeName, AuthoredBy, ConnectorOperationKey)
+                  SELECT @V, @ToolId, ISNULL(MAX(VersionNumber), 0) + 1, 'Draft', @C, @O, @I, @S, @CT, @CS, @U, @K
                   FROM agents.ToolVersions WHERE ToolId = @ToolId;",
                 ("@V", newId), ("@ToolId", toolId), ("@C", draft.ConnectorType), ("@O", draft.OperationConfigJson),
                 ("@I", draft.InputSchemaJson), ("@S", draft.SideEffect.ToString()), ("@CT", draft.CredentialTargetType),
-                ("@CS", draft.CredentialScopeName), ("@U", authorUserId));
+                ("@CS", draft.CredentialScopeName), ("@U", authorUserId), ("@K", draft.ConnectorOperationKey));
             await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             return newId;
         }, cancellationToken);
@@ -345,7 +381,9 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                 reader.GetGuid(13), reader.IsDBNull(14) ? null : reader.GetGuid(14),
                 reader.GetDateTime(15), reader.IsDBNull(16) ? null : reader.GetDateTime(16),
                 RowVersionToken.Format((byte[])reader.GetValue(17)),
-                reader.GetInt32(18) == 1));
+                reader.GetInt32(18) == 1,
+                reader.IsDBNull(19) ? null : reader.GetString(19),
+                reader.IsDBNull(20) ? null : reader.GetString(20)));
         }
 
         return list;

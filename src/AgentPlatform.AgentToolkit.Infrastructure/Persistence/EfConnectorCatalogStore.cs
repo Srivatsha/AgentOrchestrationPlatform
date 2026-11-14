@@ -7,6 +7,7 @@
 // throw a unique-constraint violation the moment this component's own real HttpApi connector
 // tries to register itself.
 
+using AgentPlatform.AgentToolkit.Application.Dtos;
 using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.AgentToolkit.Domain.Entities;
 using AgentPlatform.AgentToolkit.Domain.Enums;
@@ -122,6 +123,97 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
 
         return record is null ? null : ToDomain(record);
     }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the registry rows with their platform-feature (capability) rows.
+    /// 2. Read the Status of every operation (one grouped query, no per-connector round-trips).
+    /// 3. Combine into one summary per connector with total, available and planned counts, ordered by display name.
+    /// </remarks>
+    public async Task<IReadOnlyList<ConnectorCatalogSummary>> ListSummariesAsync(CancellationToken ct)
+    {
+        var connectors = await _dbContext.ConnectorRegistry
+            .Include(c => c.Capabilities)
+            .AsNoTracking()
+            .OrderBy(c => c.DisplayName)
+            .ToListAsync(ct)
+            .ConfigureAwait(false);
+
+        var counts = await _dbContext.ConnectorOperations
+            .AsNoTracking()
+            .GroupBy(o => new { o.ConnectorType, o.Status })
+            .Select(g => new { g.Key.ConnectorType, g.Key.Status, Count = g.Count() })
+            .ToListAsync(ct)
+            .ConfigureAwait(false);
+
+        return connectors.Select(c =>
+        {
+            var mine = counts.Where(x => x.ConnectorType == c.ConnectorType).ToList();
+            var available = mine.Where(x => x.Status == nameof(ConnectorOperationStatus.Available)).Sum(x => x.Count);
+            var planned = mine.Where(x => x.Status == nameof(ConnectorOperationStatus.Planned)).Sum(x => x.Count);
+            return new ConnectorCatalogSummary(
+                c.ConnectorType, c.DisplayName, c.Version,
+                c.Capabilities.Select(cap => cap.Capability).OrderBy(x => x, StringComparer.Ordinal).ToArray(),
+                available + planned, available, planned);
+        }).ToArray();
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. An unregistered connector type returns null (the endpoint answers 404).
+    /// 2. Apply the filters in SQL: exact category, exact status, and a LIKE search over key, name, category and description
+    ///    with the user text escaped so %, _ and [ match literally. Every value is a parameter; nothing is concatenated into SQL.
+    /// 3. Order by SortOrder then key and map the text columns to the Domain enums.
+    /// </remarks>
+    public async Task<IReadOnlyList<ConnectorOperation>?> GetOperationsAsync(string connectorType, ConnectorOperationFilter filter, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        var exists = await _dbContext.ConnectorRegistry.AsNoTracking().AnyAsync(c => c.ConnectorType == connectorType, ct).ConfigureAwait(false);
+        if (!exists)
+        {
+            return null;
+        }
+
+        var query = _dbContext.ConnectorOperations.AsNoTracking().Where(o => o.ConnectorType == connectorType);
+        if (filter.Category is { } category)
+        {
+            query = query.Where(o => o.Category == category);
+        }
+
+        if (filter.Status is { } status)
+        {
+            var statusText = status.ToString();
+            query = query.Where(o => o.Status == statusText);
+        }
+
+        if (filter.Search is { } search)
+        {
+            var pattern = "%" + EscapeLike(search) + "%";
+            query = query.Where(o =>
+                EF.Functions.Like(o.OperationKey, pattern, "\\") ||
+                EF.Functions.Like(o.DisplayName, pattern, "\\") ||
+                EF.Functions.Like(o.Category, pattern, "\\") ||
+                EF.Functions.Like(o.Description, pattern, "\\"));
+        }
+
+        var rows = await query.OrderBy(o => o.SortOrder).ThenBy(o => o.OperationKey).ToListAsync(ct).ConfigureAwait(false);
+        return rows.Select(o => new ConnectorOperation(
+            o.ConnectorType, o.OperationKey, o.DisplayName, o.Category, o.Description, o.InputSchema, o.OutputSchema,
+            Enum.Parse<ConnectorOperationSideEffect>(o.SideEffect), o.CredentialScopeHint,
+            Enum.Parse<ConnectorOperationRisk>(o.Risk), Enum.Parse<ConnectorOperationStatus>(o.Status),
+            o.MinConnectorVersion, o.SortOrder)).ToArray();
+    }
+
+    /// <summary>Escapes the LIKE wildcards in user text, using backslash as the escape character.</summary>
+    /// <param name="text">The raw search text.</param>
+    /// <returns>Text that LIKE matches literally.</returns>
+    private static string EscapeLike(string text) =>
+        text.Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("%", "\\%", StringComparison.Ordinal)
+            .Replace("_", "\\_", StringComparison.Ordinal)
+            .Replace("[", "\\[", StringComparison.Ordinal);
 
     /// <summary>Maps a persisted record (and its capability rows) back into a validated Domain entity.</summary>
     /// <param name="record">The EF Core-materialized registry row.</param>

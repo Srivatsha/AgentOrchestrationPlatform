@@ -13,13 +13,17 @@ namespace AgentPlatform.WorkflowRegistry.Application.Models;
 /// <param name="CredentialTargetType">The credential target type the tool asks for, or null when it needs no credential.</param>
 /// <param name="CredentialScopeName">The credential scope name the tool asks for, or null when it needs no credential.</param>
 /// <param name="IsArchived">Whether the owning tool has been archived (amended 2026-11-12); promotion refuses an agent version that pins one.</param>
+/// <param name="IsOperationPlanned">Whether the tool version's effective connector operation is Planned in the operations catalog (it has no runtime); promotion refuses it with OPERATION_NOT_AVAILABLE.</param>
+/// <param name="OperationKey">The effective connector operation key, for the message; null when unknown.</param>
 public sealed record ResolvedToolPin(
     Guid ToolVersionId,
     string ToolName,
     bool IsPublished,
     string? CredentialTargetType,
     string? CredentialScopeName,
-    bool IsArchived = false);
+    bool IsArchived = false,
+    bool IsOperationPlanned = false,
+    string? OperationKey = null);
 
 /// <summary>One pinned agent version, as resolved for a single tenant. A missing or other-tenant version is simply absent from the resolution.</summary>
 /// <param name="AgentVersionId">The pinned agent version.</param>

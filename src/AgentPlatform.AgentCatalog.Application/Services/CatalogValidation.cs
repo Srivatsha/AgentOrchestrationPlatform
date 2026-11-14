@@ -16,6 +16,7 @@ namespace AgentPlatform.AgentCatalog.Application.Services;
 public sealed class CatalogValidation
 {
     private static readonly Regex ToolNamePattern = new("^[A-Za-z][A-Za-z0-9_-]{0,63}$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+    private static readonly Regex OperationKeyPattern = new("^[a-z0-9_]+$", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     private static readonly Regex PointerPattern = new("^[A-Za-z0-9_.:/-]+$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
     private readonly AgentCatalogLimits _limits;
@@ -182,6 +183,12 @@ public sealed class CatalogValidation
         if (schemaIsObject)
         {
             CheckNoSecrets(draft.InputSchemaJson, "InputSchemaJson", errors);
+        }
+
+        if (!string.IsNullOrWhiteSpace(draft.ConnectorOperationKey)
+            && (draft.ConnectorOperationKey.Length > 100 || !OperationKeyPattern.IsMatch(draft.ConnectorOperationKey)))
+        {
+            errors.Add("ConnectorOperationKey must be at most 100 characters of lower-case letters, digits and underscores.");
         }
 
         var hasTarget = !string.IsNullOrWhiteSpace(draft.CredentialTargetType);

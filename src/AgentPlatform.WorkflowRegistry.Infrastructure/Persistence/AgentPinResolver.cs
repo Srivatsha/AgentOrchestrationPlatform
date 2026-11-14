@@ -7,6 +7,7 @@ using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.AgentCatalog.Domain.Enums;
+using AgentPlatform.AgentCatalog.Domain.Rules;
 using AgentPlatform.AgentCatalog.Infrastructure.Persistence;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
 using AgentPlatform.WorkflowRegistry.Application.Models;
@@ -69,7 +70,9 @@ public sealed class AgentPinResolver : IAgentPinResolver
                     t.Status == DefinitionStatus.Published,
                     t.CredentialTargetType,
                     t.CredentialScopeName,
-                    t.IsArchived))
+                    t.IsArchived,
+                    ConnectorOperationRule.IsPlanned(t.OperationStatus),
+                    t.EffectiveOperationKey))
                 .ToList();
 
             result[version.AgentVersionId] = new ResolvedAgentPin(

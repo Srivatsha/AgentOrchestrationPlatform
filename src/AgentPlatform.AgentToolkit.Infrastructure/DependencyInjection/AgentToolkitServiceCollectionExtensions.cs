@@ -71,6 +71,7 @@ public static class AgentToolkitServiceCollectionExtensions
         services.AddDbContext<AgentToolkitDbContext>(options => options.UseSqlServer(connectionString));
 
         services.AddScoped<IConnectorCatalogStore, EfConnectorCatalogStore>();
+        services.AddScoped<IConnectorOperationCatalogService, ConnectorOperationCatalogService>();
         services.AddScoped<IConnectorRegistrationService, ConnectorRegistrationService>();
         services.AddSingleton<IOutboundUrlAllowlistPolicy, Security.OutboundUrlAllowlistPolicy>();
         services.AddSingleton<IOutputSummarizer, DefaultOutputSummarizer>();

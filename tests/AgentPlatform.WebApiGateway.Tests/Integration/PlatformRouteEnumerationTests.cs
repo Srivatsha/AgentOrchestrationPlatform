@@ -174,6 +174,9 @@ public sealed class PlatformRouteEnumerationTests : IClassFixture<AuthAndHealthI
     [InlineData("POST api/v1/tools/{}/unarchive", "tools.archive")]
     [InlineData("GET api/v1/tools/{}/usage", "agents.view")]
     [InlineData("GET api/v1/agents/{}/usage", "agents.view")]
+    [InlineData("GET api/v1/connectors", "agents.view")]
+    [InlineData("GET api/v1/connectors/{}/operations", "agents.view")]
+    [InlineData("GET api/v1/node-types", "agents.view")]
     public void AgentHubRoute_DeclaresUserKindAndItsPermission(string key, string code)
     {
         var route = Assert.Single(PlatformRoutes.Describe(_factory.Services), r => r.Key == key);

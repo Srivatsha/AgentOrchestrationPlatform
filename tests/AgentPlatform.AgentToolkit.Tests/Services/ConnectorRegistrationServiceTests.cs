@@ -26,6 +26,10 @@ public sealed class ConnectorRegistrationServiceTests
         public Task<IReadOnlyCollection<ConnectorDefinition>> GetAllAsync(CancellationToken ct) => Task.FromResult<IReadOnlyCollection<ConnectorDefinition>>(Array.Empty<ConnectorDefinition>());
         /// <inheritdoc />
         public Task<ConnectorDefinition?> GetByTypeAsync(string connectorType, CancellationToken ct) => Task.FromResult<ConnectorDefinition?>(null);
+        /// <inheritdoc />
+        public Task<IReadOnlyList<AgentPlatform.AgentToolkit.Application.Dtos.ConnectorCatalogSummary>> ListSummariesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<AgentPlatform.AgentToolkit.Application.Dtos.ConnectorCatalogSummary>>(Array.Empty<AgentPlatform.AgentToolkit.Application.Dtos.ConnectorCatalogSummary>());
+        /// <inheritdoc />
+        public Task<IReadOnlyList<ConnectorOperation>?> GetOperationsAsync(string connectorType, AgentPlatform.AgentToolkit.Application.Dtos.ConnectorOperationFilter filter, CancellationToken ct) => Task.FromResult<IReadOnlyList<ConnectorOperation>?>(null);
     }
 
     /// <summary>A minimal, real <see cref="IConnectorRegistry"/> reporting a fixed set of known connector types, for testing the registration service's cross-check in isolation.</summary>
