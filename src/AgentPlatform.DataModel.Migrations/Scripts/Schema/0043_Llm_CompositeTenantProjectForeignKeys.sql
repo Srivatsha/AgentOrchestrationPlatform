@@ -16,8 +16,10 @@
 --
 -- Safety: this script NEVER repairs or deletes data. Before replacing the llm key foreign key it counts rows whose project's
 -- tenant differs from the row's tenant and THROWS (message carries the count only) if there are any; fix those rows by hand
--- and rerun. The CostLedger part is skipped with a printed notice when mismatching ledger rows exist (rerunning after they
--- are corrected adds it). Every step is guarded, so running the script again is a no-op. Grants are unchanged.
+-- and rerun. The CostLedger step does the same for mismatching ledger rows (a count and a THROW, never a skip: DbUp journals a
+-- script that completes, so a silent skip would leave the composite key missing for good). Because the script runs in one
+-- transaction, a THROW leaves every earlier step of it rolled back too. Every step is guarded, so running the script again is
+-- a no-op. Grants are unchanged.
 
 IF NOT EXISTS (SELECT 1 FROM sys.key_constraints WHERE name = 'UQ_Projects_Project_Tenant' AND parent_object_id = OBJECT_ID('projects.Projects'))
     ALTER TABLE projects.Projects ADD CONSTRAINT UQ_Projects_Project_Tenant UNIQUE (ProjectId, TenantId);
@@ -51,20 +53,20 @@ IF NOT EXISTS (
     WHERE fk.name = 'FK_CostLedger_Project' AND fk.parent_object_id = OBJECT_ID('observability.CostLedger')
       AND (SELECT COUNT(*) FROM sys.foreign_key_columns c WHERE c.constraint_object_id = fk.object_id) = 2)
 BEGIN
-    IF EXISTS (
-        SELECT 1 FROM observability.CostLedger l
+    DECLARE @ledgerMismatched INT = (
+        SELECT COUNT(*) FROM observability.CostLedger l
         JOIN projects.Projects p ON p.ProjectId = l.ProjectId
-        WHERE p.TenantId <> l.TenantId)
+        WHERE p.TenantId <> l.TenantId);
+    IF @ledgerMismatched > 0
     BEGIN
-        PRINT N'0043: observability.CostLedger has rows whose project belongs to a different tenant; the composite project foreign key was NOT added. Correct those rows and rerun.';
+        DECLARE @ledgerMessage NVARCHAR(300) = CONCAT(N'0043: ', @ledgerMismatched, N' observability.CostLedger row(s) name a project that belongs to a different tenant than the row. Correct them by hand, then rerun the migration. Nothing was changed.');
+        THROW 50044, @ledgerMessage, 1;
     END
-    ELSE
-    BEGIN
-        IF EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = 'FK_CostLedger_Project' AND parent_object_id = OBJECT_ID('observability.CostLedger'))
-            ALTER TABLE observability.CostLedger DROP CONSTRAINT FK_CostLedger_Project;
 
-        ALTER TABLE observability.CostLedger ADD CONSTRAINT FK_CostLedger_Project
-            FOREIGN KEY (ProjectId, TenantId) REFERENCES projects.Projects (ProjectId, TenantId);
-    END
+    IF EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = 'FK_CostLedger_Project' AND parent_object_id = OBJECT_ID('observability.CostLedger'))
+        ALTER TABLE observability.CostLedger DROP CONSTRAINT FK_CostLedger_Project;
+
+    ALTER TABLE observability.CostLedger ADD CONSTRAINT FK_CostLedger_Project
+        FOREIGN KEY (ProjectId, TenantId) REFERENCES projects.Projects (ProjectId, TenantId);
 END
 GO

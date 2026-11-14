@@ -128,6 +128,65 @@ public sealed class CompositeForeignKeyMigrationTests : IClassFixture<LlmKeysFix
         }
     }
 
+    /// <summary>NB-5: a mismatching CostLedger row makes the script THROW with the count and leaves the old single-column ledger key; once corrected it applies.</summary>
+    [Fact]
+    public void F2_MismatchingCostLedgerRow_MakesScriptThrowWithCount_AndKeepsOldKey()
+    {
+        var scratchName = "AgentPlatformMig" + Guid.NewGuid().ToString("N")[..12];
+        var scratch = $@"Server=.\SRI;Database={scratchName};Trusted_Connection=True;TrustServerCertificate=True;";
+        var master = @"Server=.\SRI;Database=master;Trusted_Connection=True;TrustServerCertificate=True;";
+        var assembly = Assembly.Load("AgentPlatform.DataModel.Migrations");
+        const string ledgerKeyColumns = @"SELECT COUNT(*) FROM sys.foreign_key_columns c JOIN sys.foreign_keys f ON f.object_id = c.constraint_object_id WHERE f.name = 'FK_CostLedger_Project'";
+        try
+        {
+            EnsureDatabase.For.SqlDatabase(scratch);
+            var before = Apply(scratch, assembly, name => IsSchemaScript(name) && !IsAtOrAfter(name));
+            Assert.True(before.Successful, before.Error?.ToString());
+
+            var tenantA = Guid.NewGuid();
+            var tenantB = Guid.NewGuid();
+            var project = Guid.NewGuid();
+            using (var connection = new SqlConnection(scratch))
+            {
+                connection.Open();
+                Exec(connection, "ALTER TABLE projects.Projects NOCHECK CONSTRAINT ALL; ALTER TABLE observability.CostLedger NOCHECK CONSTRAINT ALL;");
+                Exec(connection,
+                    @"INSERT INTO projects.Projects (ProjectId, TenantId, Name, Description, StatusId, CreatedBy, CreatedAt) VALUES (@P, @B, 'mismatch', 'x', 1, @U, SYSUTCDATETIME());",
+                    ("@P", project), ("@B", tenantB), ("@U", Guid.NewGuid()));
+                Exec(connection,
+                    @"INSERT INTO observability.CostLedger (TenantId, Provider, Model, PromptTokens, CompletionTokens, CostUsd, ProjectId) VALUES (@A, 'p', 'm', 1, 1, 0, @P);",
+                    ("@A", tenantA), ("@P", project));
+            }
+
+            var failed = Apply(scratch, assembly, IsSchemaScript);
+            Assert.False(failed.Successful);
+            Assert.Contains("1 observability.CostLedger row(s)", failed.Error?.ToString());
+
+            using (var connection = new SqlConnection(scratch))
+            {
+                connection.Open();
+                Assert.Equal(1, Scalar<int>(connection, "SELECT COUNT(*) FROM observability.CostLedger"));
+                Assert.Equal(1, Scalar<int>(connection, ledgerKeyColumns));
+                Exec(connection, "UPDATE observability.CostLedger SET TenantId = @B", ("@B", tenantB));
+            }
+
+            var after = Apply(scratch, assembly, IsSchemaScript);
+            Assert.True(after.Successful, after.Error?.ToString());
+            using (var connection = new SqlConnection(scratch))
+            {
+                connection.Open();
+                Assert.Equal(2, Scalar<int>(connection, ledgerKeyColumns));
+            }
+        }
+        finally
+        {
+            SqlConnection.ClearAllPools();
+            using var connection = new SqlConnection(master);
+            connection.Open();
+            Exec(connection, $"IF DB_ID('{scratchName}') IS NOT NULL BEGIN ALTER DATABASE [{scratchName}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{scratchName}]; END");
+        }
+    }
+
     private static void Insert(SqlConnection connection, Guid tenant, Guid project) =>
         Exec(connection, InsertKeySql, ("@T", tenant), ("@P", project), ("@Path", $"kv/f1/{Guid.NewGuid():N}"), ("@U", LlmKeysFixture.DevUserId));
 
