@@ -47,6 +47,8 @@ Keys are **write-only**. After you save a key you cannot view or copy it again, 
 
 If the page says **Key storage is not configured**, the server has neither a secrets vault nor a key-encryption key, so it cannot store keys safely and setting one is disabled. Ask whoever runs the platform to configure it.
 
+If you try to delete or replace a key and the page says **This key is kept in Vault, and Vault isn't set up on this server**, the key was stored in Vault but this server cannot reach Vault now. The key is left as it is. Ask an administrator to configure Vault on this server, then try again.
+
 ## Require project keys
 
 The **Require project keys** setting is off by default. When it is on, a project with no key of its own is refused and the tenant default key is not used for it. Turn it on when each project must be billed to its own account.

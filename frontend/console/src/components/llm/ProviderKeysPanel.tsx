@@ -28,6 +28,14 @@ export function keyShapeError(value: string): string | null {
   return null;
 }
 
+/** Fixed copy for a delete refused with 409 KeyStorageNotConfigured. Never built from server text (no detail, title or path). */
+export const VAULT_DELETE_REFUSED =
+  "This key is kept in Vault, and Vault isn't set up on this server, so it can't be deleted here. Ask an administrator to configure Vault on this server, then try again.";
+
+/** Fixed copy for a replace refused with 409 KeyStorageNotConfigured. Never built from server text (no detail, title or path). */
+export const VAULT_REPLACE_REFUSED =
+  "This key is kept in Vault, and Vault isn't set up on this server, so it can't be replaced here. Ask an administrator to configure Vault on this server, then try again.";
+
 /** Formats an ISO timestamp for a "last changed" cell. */
 function formatChanged(iso: string | null): string {
   if (!iso) return '';
@@ -141,6 +149,7 @@ function KeyRow({
  * 2. When `storageConfigured` is false, explain it, link the help page and disable the key fields.
  * 3. Set: PUT the key, then replace that row with the returned metadata. A storage refusal shows the not-configured note.
  * 4. Delete: confirm first (owner rule for destructive actions), then DELETE and mark the row not set.
+ * 5. A 409 KeyStorageNotConfigured on delete, or on replacing a key that is already set, shows fixed Vault copy only.
  */
 export function ProviderKeysPanel({ scope, canChange }: { scope: KeyScope; canChange: boolean }) {
   const { llmSettingsClient } = useClients();
@@ -185,8 +194,11 @@ export function ProviderKeysPanel({ scope, canChange }: { scope: KeyScope; canCh
       setStorageRefused(false);
       setNotice(`The ${providerId} key was saved. It cannot be viewed again.`);
     } catch (e) {
-      if (e instanceof KeyStorageNotConfiguredError) setStorageRefused(true);
-      else if (e instanceof ApiError && e.kind === 'forbidden') setActionError('You are not allowed to change this key.');
+      if (e instanceof KeyStorageNotConfiguredError) {
+        // Replacing a key that is already stored: the server has storage, just not the kind that holds this key.
+        if (list?.keys.some((k) => k.providerId === providerId && k.isSet)) setActionError(VAULT_REPLACE_REFUSED);
+        else setStorageRefused(true);
+      } else if (e instanceof ApiError && e.kind === 'forbidden') setActionError('You are not allowed to change this key.');
       else setActionError(`Could not save the ${providerId} key${e instanceof ApiError ? `: ${e.message}` : '.'}`);
     } finally {
       setBusy(false);
@@ -204,7 +216,9 @@ export function ProviderKeysPanel({ scope, canChange }: { scope: KeyScope; canCh
       applyMeta({ providerId, isSet: false, last4: null, updatedAt: null, updatedByUserId: null, storageKind: null });
       setNotice(`The ${providerId} key was deleted.`);
     } catch (e) {
-      if (e instanceof ApiError && e.kind === 'not-found') {
+      if (e instanceof KeyStorageNotConfiguredError) {
+        setActionError(VAULT_DELETE_REFUSED);
+      } else if (e instanceof ApiError && e.kind === 'not-found') {
         applyMeta({ providerId, isSet: false, last4: null, updatedAt: null, updatedByUserId: null, storageKind: null });
       } else {
         setActionError(`Could not delete the ${providerId} key${e instanceof ApiError ? `: ${e.message}` : '.'}`);
