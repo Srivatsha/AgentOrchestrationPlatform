@@ -1545,6 +1545,7 @@
       <button role="tab" class="sidebar-link" id="tab-btn-architecture" aria-selected="false" aria-controls="view-architecture"><span class="sidebar-icon" aria-hidden="true">⌂</span>Architecture</button>
       <button role="tab" class="sidebar-link" id="tab-btn-depgraph" aria-selected="false" aria-controls="view-depgraph"><span class="sidebar-icon" aria-hidden="true">⇄</span>Dependency Map</button>
       <button role="tab" class="sidebar-link" id="tab-btn-risks" aria-selected="false" aria-controls="view-risks"><span class="sidebar-icon" aria-hidden="true">⚠</span>Risks &amp; Blockers</button>
+      <button role="tab" class="sidebar-link" id="tab-btn-lessons" aria-selected="false" aria-controls="view-lessons"><span class="sidebar-icon" aria-hidden="true">✎</span>Lessons &amp; Errors</button>
     </div>
     <div class="sidebar-group">
       <div class="sidebar-group-label">Presentation</div>
@@ -1653,6 +1654,22 @@
     <ul class="item-list" id="risks-list" style="gap:10px;"></ul>
     <div class="derivation-note" id="risks-empty" hidden>No chunk currently has a revision cycle, a Blocked/Escalated verdict, or a flagged caveat — nothing to roll up.</div>
     <div class="derivation-note">A chunk appears here if any of: it needed 1+ revision cycles, its current status is Blocked/Escalated/Needs Revision, or its ledger notes contain caveat-flagged language (the same heuristic keyword match the Slack feed uses). Click a row to open that chunk's full drill-down.</div>
+  </section>
+
+  <section class="view" id="view-lessons" role="tabpanel" aria-labelledby="tab-btn-lessons">
+    <h2 class="section-title">Lessons &amp; errors <span class="count" id="lessons-count"></span></h2>
+    <p class="view-intro">Every failed tool call recorded in <code>.claude/session-activity.jsonl</code>, grouped by cause, plus how agents behaved after a failure. The rules agents now follow are in <a href="../../agent-working-rules.md" target="_blank" rel="noopener"><code>.claude/agent-working-rules.md</code></a> (adopted 14 Nov 2026); the before/after tiles show whether they are working.</p>
+    <div class="stat-row" id="lessons-stat-row"></div>
+    <h3 class="section-title" style="font-size:15px;margin-top:18px;">Failures by cause</h3>
+    <table class="chunks" id="lessons-cause-table"><thead><tr><th scope="col">Cause</th><th scope="col" style="text-align:right;">All time</th><th scope="col" style="text-align:right;">Since rules</th><th scope="col">Rule that prevents it</th></tr></thead><tbody></tbody></table>
+    <h3 class="section-title" style="font-size:15px;margin-top:18px;">After a failure</h3>
+    <div class="stat-row" id="lessons-retry-row"></div>
+    <h3 class="section-title" style="font-size:15px;margin-top:18px;">Failures by tool</h3>
+    <div class="stat-row" id="lessons-tool-row"></div>
+    <h3 class="section-title" style="font-size:15px;margin-top:18px;">Rules in force</h3>
+    <ol class="item-list" id="lessons-rules" style="gap:6px;list-style:decimal;padding-left:22px;"></ol>
+    <div class="derivation-note" id="lessons-empty" hidden>No activity log found (open this page over http:// so it can read <code>.claude/session-activity.jsonl</code>).</div>
+    <div class="derivation-note">Computed live from the whole activity log on each refresh (not the 5,000-line window the Slack feed uses). A failure is a tool call the log marks as an error; the cause is the first matching pattern in its output. "Retried with the same tool" means the very next call in that session used the same tool; "identical re-run" means it repeated the exact same input. "Since rules" counts entries from 2026-11-14 05:30 UTC.</div>
   </section>
 
   <section class="view" id="view-pitch" role="tabpanel" aria-labelledby="tab-btn-pitch">
@@ -6645,6 +6662,7 @@
     architecture: { tab: document.getElementById('tab-btn-architecture'), view: document.getElementById('view-architecture') },
     depgraph: { tab: document.getElementById('tab-btn-depgraph'), view: document.getElementById('view-depgraph') },
     risks: { tab: document.getElementById('tab-btn-risks'), view: document.getElementById('view-risks') },
+    lessons: { tab: document.getElementById('tab-btn-lessons'), view: document.getElementById('view-lessons') },
     pitch: { tab: document.getElementById('tab-btn-pitch'), view: document.getElementById('view-pitch') }
   };
 
@@ -6673,6 +6691,109 @@
     document.getElementById('last-checked-time').textContent = lastCheckedAt ? fmtTime(lastCheckedAt.toISOString()) : '—';
   }
 
+  // ---------------- Lessons & errors ----------------
+  // Failure analysis over the WHOLE activity log (not the Slack window), recomputed only when the log grows.
+  var ACTIVITY_RAW = '';
+  var LESSONS_CACHE = { len: -1, stats: null };
+  var RULES_ADOPTED_AT = '2026-11-14T05:30:00Z';
+  var LESSON_CAUSES = [
+    { name: 'Shell quoting, heredoc or wrong-shell syntax', rule: '2, 3', re: /unexpected EOF|syntax error|unterminated|Unexpected token|ParserError|Missing closing|not a valid statement separator|bad substitution|Bad control character/i },
+    { name: 'Edited without a current Read', rule: '4', re: /has not been read|modified since read|Read it first/i },
+    { name: 'Edit text not found or not unique', rule: '4', re: /String to replace not found|not unique|Found \d+ matches/i },
+    { name: 'Wrong or Unix-only path', rule: '3, 4', re: /No such file or directory|does not exist|cannot find the path|Could not find (a part of )?the path|ENOENT|EISDIR/i },
+    { name: 'File too large to read at once', rule: '4', re: /exceeds maximum allowed tokens/i },
+    { name: 'Tool or program not available', rule: '5', re: /No such tool available|command not found|is not recognized|Cannot find module|InputValidationError/i },
+    { name: 'Polling with sleep (blocked)', rule: '6', re: /Blocked: (standalone )?sleep|is required when `stop`/i },
+    { name: 'SQL Server connection or option', rule: '7', re: /Msg \d+, Level|Sqlcmd|Login timeout|QUOTED_IDENTIFIER/i },
+    { name: 'Locked build output', rule: '8', re: /MSB3027|MSB3026|being used by another process/i },
+    { name: 'Compile error', rule: '1', re: /error CS\d+|error TS\d+/ },
+    { name: 'Rejected by the user or a hook', rule: '1', re: /doesn.t want to proceed|rejected|denied|Request interrupted/i },
+    { name: 'Git usage or state', rule: '3', re: /fatal: |^usage: git/im },
+    { name: 'Timeout', rule: '6', re: /timed out|Timeout/ }
+  ];
+
+  /** Parses the raw log and returns totals, causes, tools and retry behaviour, split at RULES_ADOPTED_AT. */
+  function computeLessonStats(text) {
+    var tools = [];
+    text.split(/\r?\n/).forEach(function (line) {
+      if (!line) return;
+      var e; try { e = JSON.parse(line); } catch (err) { return; }
+      if (e && e.kind === 'tool') tools.push(e);
+    });
+    var st = { calls: tools.length, errors: 0, callsAfter: 0, errorsAfter: 0, causes: {}, causesAfter: {}, byTool: {}, retries: 0, retryFailed: 0, identical: 0, retriesAfter: 0, identicalAfter: 0, streaks: 0, longest: 0 };
+    tools.forEach(function (e) {
+      var after = (e.ts || '') >= RULES_ADOPTED_AT;
+      if (after) st.callsAfter++;
+      if (!e.isError) return;
+      st.errors++; if (after) st.errorsAfter++;
+      st.byTool[e.tool || '?'] = (st.byTool[e.tool || '?'] || 0) + 1;
+      var out = String(e.output || ''), cause = 'Other';
+      for (var i = 0; i < LESSON_CAUSES.length; i++) if (LESSON_CAUSES[i].re.test(out)) { cause = LESSON_CAUSES[i].name; break; }
+      st.causes[cause] = (st.causes[cause] || 0) + 1;
+      if (after) st.causesAfter[cause] = (st.causesAfter[cause] || 0) + 1;
+    });
+    var bySession = {};
+    tools.forEach(function (t) { (bySession[t.sessionId] = bySession[t.sessionId] || []).push(t); });
+    Object.keys(bySession).forEach(function (k) {
+      var list = bySession[k].sort(function (a, b) { return (a.ts || '') < (b.ts || '') ? -1 : 1; });
+      var run = 0;
+      for (var i = 0; i < list.length; i++) {
+        var a = list[i], b = list[i + 1];
+        if (a.isError) { run++; if (run > st.longest) st.longest = run; } else { if (run >= 3) st.streaks++; run = 0; }
+        if (!b || !a.isError || b.tool !== a.tool) continue;
+        var after = (a.ts || '') >= RULES_ADOPTED_AT;
+        st.retries++; if (after) st.retriesAfter++;
+        if (b.isError) st.retryFailed++;
+        if (String(a.input) === String(b.input)) { st.identical++; if (after) st.identicalAfter++; }
+      }
+      if (run >= 3) st.streaks++;
+    });
+    return st;
+  }
+
+  /** Renders the Lessons & errors tab from the cached stats. */
+  function renderLessons() {
+    var emptyEl = document.getElementById('lessons-empty');
+    if (!emptyEl) return;
+    if (!ACTIVITY_RAW) { emptyEl.hidden = false; return; }
+    emptyEl.hidden = true;
+    if (LESSONS_CACHE.len !== ACTIVITY_RAW.length) LESSONS_CACHE = { len: ACTIVITY_RAW.length, stats: computeLessonStats(ACTIVITY_RAW) };
+    var st = LESSONS_CACHE.stats;
+    var pct = function (n, d) { return d ? (100 * n / d).toFixed(1) + '%' : '—'; };
+    var tile = function (n, l) { return '<div class="stat-tile"><div class="n">' + esc(String(n)) + '</div><div class="l">' + esc(l) + '</div></div>'; };
+    document.getElementById('lessons-count').textContent = '(' + st.errors + ' failures)';
+    document.getElementById('lessons-stat-row').innerHTML = [
+      tile(st.calls.toLocaleString(), 'Tool calls'),
+      tile(st.errors, 'Failed (' + pct(st.errors, st.calls) + ')'),
+      tile(st.callsAfter.toLocaleString(), 'Calls since rules'),
+      tile(st.errorsAfter, 'Failed since rules (' + pct(st.errorsAfter, st.callsAfter) + ')')
+    ].join('');
+    var ruleOf = {}; LESSON_CAUSES.forEach(function (c) { ruleOf[c.name] = c.rule; });
+    var rows = Object.keys(st.causes).sort(function (a, b) { return st.causes[b] - st.causes[a]; });
+    document.querySelector('#lessons-cause-table tbody').innerHTML = rows.map(function (k) {
+      return '<tr><td>' + esc(k) + '</td><td style="text-align:right;">' + st.causes[k] + '</td><td style="text-align:right;">' + (st.causesAfter[k] || 0) + '</td><td>' + (ruleOf[k] ? 'Rule ' + esc(ruleOf[k]) : '—') + '</td></tr>';
+    }).join('');
+    document.getElementById('lessons-retry-row').innerHTML = [
+      tile(st.retries, 'Retried with the same tool'),
+      tile(st.retryFailed, 'Retry failed again'),
+      tile(st.identical, 'Identical re-run'),
+      tile(st.identicalAfter, 'Identical re-runs since rules'),
+      tile(st.streaks, 'Streaks of 3+ failures (longest ' + st.longest + ')')
+    ].join('');
+    var toolKeys = Object.keys(st.byTool).sort(function (a, b) { return st.byTool[b] - st.byTool[a]; }).slice(0, 8);
+    document.getElementById('lessons-tool-row').innerHTML = toolKeys.map(function (k) { return tile(st.byTool[k], k); }).join('');
+    document.getElementById('lessons-rules').innerHTML = [
+      'After a failure: read the error, fix the cause once. Never re-run the identical command or cycle through alternatives. Two failures on the same step: stop and report.',
+      'Multi-line scripts go in a file (Write, then run it), never as heredocs or inline node -e / python -. In JavaScript use replace(a, () => b).',
+      'Match the shell: Bash is Git Bash (MSYS_NO_PATHCONV=1 for git rev:path); PowerShell is 5.1 (no &&). No /tmp, ~ or $HOME paths for Windows programs. Vitest from an upper-case C:\\ path.',
+      'Read before Edit or Write, and again after anything else changes the file. Large files: Grep, then Read with offset and limit.',
+      'Use only what is installed and in your own tool list (no jq, gh, rev, terraform; Playwright only from frontend/console).',
+      'No sleep polling: run_in_background and wait for the notice. Specialists in the foreground, one at a time.',
+      'SQL Server: sqlcmd from PowerShell with -S .\\SRI -E -C, -I for filtered indexes, never -E with -U/-P; login timeouts mean memory pressure, not a retry.',
+      'Builds: build in your own worktree, short paths, never stop processes by name; check real contract names in code before calling an API.'
+    ].map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('');
+  }
+
   function renderAll() {
     renderStats();
     renderProgressMeters();
@@ -6684,6 +6805,7 @@
     renderArchitecture();
     renderDependencyGraph();
     renderRisks();
+    renderLessons();
     renderPitch();
   }
 
@@ -6907,6 +7029,7 @@
       }).catch(function () { return ''; });
     }).then(function (activityText) {
       LIVE_ACTIVITY = parseSessionActivityJsonl(activityText || '');
+      ACTIVITY_RAW = activityText || '';
       var attribution = resolveLiveSessionAttribution();
       LIVE_ACTIVITY.forEach(function (m) {
         var a = attribution[m.sessionId] || {};
