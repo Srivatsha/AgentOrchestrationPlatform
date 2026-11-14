@@ -4,6 +4,7 @@
 // call really exist in each case. The host reads Observability settings from configuration only; no committed dev appsettings sets an
 // endpoint, which this test also checks.
 
+using System.Diagnostics;
 using System.Net;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -42,6 +43,104 @@ public sealed class TelemetryBootTests
         Assert.NotNull(host.Services.GetRequiredService<MeterProvider>());
         using var client = host.CreateClient();
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health")).StatusCode);
+    }
+
+    /// <summary>
+    /// T6: the Platform API booted with an OTLP endpoint and a header value, then used, writes that value to no log line, span, metric or SDK
+    /// diagnostic event. (ILogger output at Trace is what NLog renders; the capture sees every message and its structured properties.)
+    /// </summary>
+    [Fact]
+    public async Task PlatformApi_OtlpHeaderValue_NeverAppearsInLogsSpansOrMetrics()
+    {
+        const string sentinel = "SENTINEL-OTLP-123";
+        using var capture = new SentinelCapture();
+        using var factory = new PlatformHostFactory(backgroundServices: false);
+        using var host = factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Observability:Exporter"] = "Otlp",
+                ["Observability:Otlp:Endpoint"] = "http://127.0.0.1:8698",
+                ["Observability:Otlp:Protocol"] = "http/protobuf",
+                ["Observability:Otlp:Headers"] = "api_key=" + sentinel,
+                ["Observability:GeneralTraceExporter"] = "Null",
+                ["Observability:LlmSpanExporter"] = "Null",
+            }));
+            builder.ConfigureServices(capture.Attach);
+        });
+
+        using var client = host.CreateClient();
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health")).StatusCode);
+        await client.GetAsync("/api/v1/telemetry-secret-probe");
+        host.Services.GetRequiredService<TracerProvider>().ForceFlush(3000);
+        host.Services.GetRequiredService<MeterProvider>().ForceFlush(3000);
+        await Task.Delay(300);
+
+        Assert.True(capture.LogCount() > 0, "the capture must have seen log output");
+        Assert.DoesNotContain(sentinel, capture.AllText());
+    }
+
+    /// <summary>
+    /// T3 at the real host: a caller-supplied traceparent on a public route does not choose the trace id (a new root with a link starts
+    /// instead), while the internal route prefix still continues the supplied parent.
+    /// </summary>
+    [Fact]
+    public async Task PlatformApi_PublicRouteStartsNewRootWithLink_InternalRouteContinuesParent()
+    {
+        const string traceId = "1af7651916cd43dd8448eb211c80319c";
+        const string spanId = "c7ad6b7169203331";
+        var stopped = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = _ => true,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = a =>
+            {
+                lock (stopped)
+                {
+                    stopped.Add(a);
+                }
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        using var factory = new PlatformHostFactory(backgroundServices: false);
+        using var host = factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?> { ["Observability:GeneralTraceExporter"] = "Null", ["Observability:LlmSpanExporter"] = "Null" })));
+        using var client = host.CreateClient();
+
+        async Task SendAsync(string path)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.TryAddWithoutValidation("traceparent", $"00-{traceId}-{spanId}-01");
+            await client.SendAsync(request);
+            await Task.Delay(300);
+        }
+
+        await SendAsync("/api/v1/telemetry-edge-probe");
+        List<Activity> snapshot;
+        lock (stopped)
+        {
+            snapshot = stopped.ToList();
+        }
+
+        var root = Assert.Single(snapshot, a => a.OperationName == "http.server.public");
+        Assert.NotEqual(traceId, root.TraceId.ToString());
+        Assert.Equal(traceId, Assert.Single(root.Links).Context.TraceId.ToString());
+
+        lock (stopped)
+        {
+            stopped.Clear();
+        }
+
+        await SendAsync("/internal/v1/telemetry-edge-probe");
+        lock (stopped)
+        {
+            snapshot = stopped.ToList();
+        }
+
+        Assert.DoesNotContain(snapshot, a => a.OperationName == "http.server.public");
+        Assert.Contains(snapshot, a => a.Kind == ActivityKind.Server && a.TraceId.ToString() == traceId);
     }
 
     /// <summary>No committed appsettings file of the three hosts sets an OTLP endpoint, headers or an Exporter value.</summary>

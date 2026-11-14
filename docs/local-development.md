@@ -363,6 +363,23 @@ Head sampling uses the ratio above, and a span that ends in **error is always ex
 siblings of a failed span (the whole trace) needs tail sampling, which belongs in the collector (for example the OpenTelemetry Collector's `tail_sampling`
 processor with an error status policy), not in the host.
 
+### Telemetry security rules
+
+- **Propagation is W3C `traceparent` only.** No `baggage` or `tracestate` is sent or read, and run, tenant, user and project ids never travel in baggage. A
+  `traceparent` is sent only to the hosts in `Observability:Propagation:TraceContextHosts` (the platform's own services), not to connector or provider hosts.
+  The orchestration input stores the traceparent only; an inbound `tracestate` is discarded.
+- **Public routes start a new trace.** A request from a user principal does not adopt the caller's trace id or sampled flag: it starts a new root and records a
+  link to the supplied context. Only `/internal/v1` and the Credential Broker continue an incoming parent.
+- **OTLP endpoint.** A plain `http://` endpoint to a non-loopback host registers no exporter and logs a value-free error (the host still starts), unless
+  `Observability:Otlp:AllowInsecureEndpoint` is `true`. Headers are never attached to a non-loopback `http://` endpoint, even with that flag.
+- **Shared collector.** Spans and metrics carry tenant ids, project ids and user GUIDs (and `client_id` of service accounts). A collector shared by several
+  tenants therefore holds all of them: isolating who can query it is the operator's responsibility. There is deliberately no tenant self-service OTLP target.
+  Trigger-fire links carry ids only, never payloads. Server spans do not carry `client.address` or `user_agent.original`.
+- **Content and secrets.** `Observability:CaptureContent` is host configuration only (no API or Console setting changes it) and logs one value-free startup
+  warning when on. Exception events are off, URLs keep only the origin, provider key shapes (`sk-`, `sk-ant-`, `sk-proj-`, `Bearer`) are redacted, and the
+  exporters' own HttpClient loggers stay at Warning so the OTLP headers never reach a log at Trace. The `model` metric label is bounded to catalog ids or `unknown`.
+- 4xx responses on server spans are not errors; only 5xx and exceptions are.
+
 ### Looking at traces on your machine (needs Docker)
 
 Start one of the optional, off-by-default compose profiles. Both listen on `127.0.0.1` for OTLP gRPC (4317) and OTLP HTTP (4318); run only one at a time.

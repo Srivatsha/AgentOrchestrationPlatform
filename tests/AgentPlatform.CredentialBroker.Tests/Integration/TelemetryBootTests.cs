@@ -3,6 +3,7 @@
 // or Otlp without an endpoint, and the SDK providers behind its one AddPlatformTelemetry call exist. The host runs in memory against the
 // test database named by AGENTPLATFORM_TEST_DATABASE; nothing is exported anywhere.
 
+using System.Diagnostics;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using OpenTelemetry.Metrics;
@@ -36,5 +37,65 @@ public sealed class TelemetryBootTests
         using var client = factory.CreateClient();
         var response = await client.GetAsync("/not-a-route");
         Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    /// <summary>T6: the Credential Broker booted with an OTLP endpoint and a header value, then used, writes that value to no log, span, metric or SDK event.</summary>
+    [Fact]
+    public async Task CredentialBroker_OtlpHeaderValue_NeverAppearsInLogsSpansOrMetrics()
+    {
+        const string sentinel = "SENTINEL-OTLP-123";
+        using var capture = new SentinelCapture();
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:CredentialBrokerDatabase", TestDatabase.ConnectionString());
+            builder.UseSetting("Observability:Exporter", "Otlp");
+            builder.UseSetting("Observability:Otlp:Endpoint", "http://127.0.0.1:8697");
+            builder.UseSetting("Observability:Otlp:Protocol", "http/protobuf");
+            builder.UseSetting("Observability:Otlp:Headers", "api_key=" + sentinel);
+            builder.ConfigureServices(capture.Attach);
+        });
+
+        using var client = factory.CreateClient();
+        await client.GetAsync("/not-a-route");
+        factory.Services.GetRequiredService<TracerProvider>().ForceFlush(3000);
+        factory.Services.GetRequiredService<MeterProvider>().ForceFlush(3000);
+        await Task.Delay(300);
+
+        Assert.True(capture.LogCount() > 0, "the capture must have seen log output");
+        Assert.DoesNotContain(sentinel, capture.AllText());
+    }
+
+    /// <summary>T3: the Credential Broker is the one other place that honours an incoming parent (the Runner calls it), so its server span joins the supplied trace.</summary>
+    [Fact]
+    public async Task CredentialBroker_ContinuesTheCallersTraceParent()
+    {
+        const string traceId = "2af7651916cd43dd8448eb211c80319c";
+        var stopped = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = _ => true,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = a =>
+            {
+                lock (stopped)
+                {
+                    stopped.Add(a);
+                }
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.UseSetting("ConnectionStrings:CredentialBrokerDatabase", TestDatabase.ConnectionString()));
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/not-a-route");
+        request.Headers.TryAddWithoutValidation("traceparent", $"00-{traceId}-d7ad6b7169203331-01");
+        await client.SendAsync(request);
+        await Task.Delay(300);
+
+        lock (stopped)
+        {
+            Assert.Contains(stopped, a => a.Kind == ActivityKind.Server && a.TraceId.ToString() == traceId);
+        }
     }
 }

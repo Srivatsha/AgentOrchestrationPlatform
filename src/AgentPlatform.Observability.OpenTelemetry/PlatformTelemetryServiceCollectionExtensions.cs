@@ -30,6 +30,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using OpenTelemetry.Exporter;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
@@ -59,7 +60,8 @@ public static class PlatformTelemetryServiceCollectionExtensions
     ///    captured, RecordException off), use the ratio sampler that keeps error spans, register the sanitizing
     ///    and error-promoting processors, and add the OTLP exporter ONLY when selected, an endpoint exists, and
     ///    the endpoint is not plain http to a remote host (unless explicitly allowed).
-    ///    Also registers the startup diagnostics service (value-free log lines).
+    ///    Also registers the startup diagnostics service (value-free log lines) and a log filter that keeps the exporters'
+    ///    HttpClient loggers (which print request headers at Trace) at Warning or above.
     /// 4. Metrics: subscribe to the platform meter plus ASP.NET Core and HttpClient runtime metrics, and add
     ///    the OTLP exporter under the same condition unless Observability:Otlp:ExportMetrics is false (a
     ///    traces-only backend such as a local Phoenix).
@@ -73,7 +75,16 @@ public static class PlatformTelemetryServiceCollectionExtensions
         services.Replace(ServiceDescriptor.Singleton<DistributedContextPropagator>(propagator));
         OtelSdk.SetDefaultTextMapPropagator(new OtelTraceContextPropagator());
         services.TryAddSingleton<IRedactionFilter, DefaultRedactionFilter>();
-        services.AddSingleton<IHostedService>(sp => new TelemetryStartupDiagnostics(options, sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<TelemetryStartupDiagnostics>>()));
+        services.AddSingleton<IHostedService>(sp => new TelemetryStartupDiagnostics(options, sp.GetRequiredService<ILogger<TelemetryStartupDiagnostics>>()));
+        // The exporters' own HttpClients log every request header (including the OTLP api key) at Trace through Microsoft.Extensions.Http,
+        // so their loggers are raised to Warning (T6). Found by the host boot sentinel tests.
+        services.AddLogging(logging =>
+        {
+            foreach (var exporterClient in new[] { "OtlpTraceExporter", "OtlpMetricExporter", "OtlpLogExporter" })
+            {
+                logging.AddFilter("System.Net.Http.HttpClient." + exporterClient, LogLevel.Warning);
+            }
+        });
         var exportOtlp = ShouldExportOtlp(options, out var endpoint);
         var ratio = options.Otlp.SamplingRatio ?? options.SampleRate;
         var serviceName = !string.IsNullOrWhiteSpace(options.Otlp.ServiceName)

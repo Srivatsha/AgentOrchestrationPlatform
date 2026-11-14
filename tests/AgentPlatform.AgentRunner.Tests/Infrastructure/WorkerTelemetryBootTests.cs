@@ -44,4 +44,39 @@ public sealed class WorkerTelemetryBootTests
         Assert.NotNull(host.Services.GetRequiredService<TracerProvider>());
         Assert.NotNull(host.Services.GetRequiredService<MeterProvider>());
     }
+
+    /// <summary>
+    /// T6: the Worker host composed with an OTLP endpoint and a header value, started (so the telemetry startup diagnostics run) and flushed,
+    /// writes that value to no log line, span, metric or SDK diagnostic event.
+    /// </summary>
+    [Fact]
+    public async Task WorkerHost_OtlpHeaderValue_NeverAppearsInLogsSpansOrMetrics()
+    {
+        const string sentinel = "SENTINEL-OTLP-123";
+        using var capture = new SentinelCapture();
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration.AddConfiguration(AgentRunnerTestHostFactory.BuildConfiguration($"workerboot-{Guid.NewGuid():N}", "http://localhost:1", "http://localhost:1"));
+        builder.Configuration["Observability:Exporter"] = "Otlp";
+        builder.Configuration["Observability:Otlp:Endpoint"] = "http://127.0.0.1:8696";
+        builder.Configuration["Observability:Otlp:Protocol"] = "http/protobuf";
+        builder.Configuration["Observability:Otlp:Headers"] = "api_key=" + sentinel;
+        builder.Configuration["Observability:CaptureContent"] = "true";
+        capture.Attach(builder.Services);
+        builder.Services.AddPlatformTelemetry(builder.Configuration);
+        builder.Services.AddAgentRunnerInfrastructureCore(builder.Configuration);
+        builder.Services.AddAgentRunnerWorkerHost();
+
+        using var host = builder.Build();
+        // Start only the telemetry diagnostics: the real task hub worker is not started (no task hub work is claimed).
+        foreach (var service in host.Services.GetServices<IHostedService>().Where(s => s.GetType().Name == "TelemetryStartupDiagnostics"))
+        {
+            await service.StartAsync(CancellationToken.None);
+        }
+
+        host.Services.GetRequiredService<TracerProvider>().ForceFlush(3000);
+        host.Services.GetRequiredService<MeterProvider>().ForceFlush(3000);
+
+        Assert.True(capture.LogCount() > 0, "the capture must have seen the startup warning");
+        Assert.DoesNotContain(sentinel, capture.AllText());
+    }
 }
