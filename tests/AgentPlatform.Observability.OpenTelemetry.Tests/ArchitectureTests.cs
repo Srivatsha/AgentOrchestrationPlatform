@@ -60,6 +60,84 @@ public sealed class ArchitectureTests
         Assert.True(offenders.Count == 0, "Projects outside the adapter and the three hosts must not reference OpenTelemetry packages: " + string.Join("; ", offenders));
     }
 
+    /// <summary>Lists every MSBuild props and targets file that applies to the source and test trees (the repository root's Directory.* files and any under src or tests).</summary>
+    /// <returns>The file paths, excluding build output folders.</returns>
+    private static IEnumerable<string> BuildImportFiles()
+    {
+        var root = RepositoryRoot();
+        var found = new List<string>();
+        found.AddRange(Directory.EnumerateFiles(root, "Directory.*.props", SearchOption.TopDirectoryOnly));
+        found.AddRange(Directory.EnumerateFiles(root, "Directory.*.targets", SearchOption.TopDirectoryOnly));
+        found.AddRange(Directory.EnumerateFiles(root, "Directory.Packages.props", SearchOption.TopDirectoryOnly));
+        foreach (var folder in new[] { "src", "tests" })
+        {
+            foreach (var pattern in new[] { "*.props", "*.targets" })
+            {
+                found.AddRange(Directory.EnumerateFiles(Path.Combine(root, folder), pattern, SearchOption.AllDirectories));
+            }
+        }
+
+        return found
+            .Where(p => !p.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") && !p.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// A shared props or targets file would add an OpenTelemetry package (or a global using) to every project it covers, which the per-project check
+    /// cannot see. No such file may carry a package reference or a Using item for OpenTelemetry; a central PackageVersion pin alone is allowed
+    /// because a version pin adds no reference.
+    /// </summary>
+    [Fact]
+    public void SharedBuildFiles_DoNotAddOpenTelemetryReferencesToEveryProject()
+    {
+        var offenders = new List<string>();
+        foreach (var file in BuildImportFiles())
+        {
+            var references = XDocument.Load(file).Descendants()
+                .Where(e => e.Name.LocalName is "PackageReference" or "GlobalPackageReference" or "Using")
+                .Select(e => e.Attribute("Include")?.Value ?? e.Attribute("Update")?.Value ?? string.Empty)
+                .Where(name => name.StartsWith("OpenTelemetry", StringComparison.OrdinalIgnoreCase));
+            offenders.AddRange(references.Select(r => $"{Path.GetRelativePath(RepositoryRoot(), file)} adds {r}"));
+        }
+
+        Assert.True(offenders.Count == 0, "Shared MSBuild files must not add OpenTelemetry references or usings: " + string.Join("; ", offenders));
+    }
+
+    /// <summary>Only the three hosts (in src) and test projects (under tests) may take a project reference on the adapter; no component, library or other adapter may.</summary>
+    [Fact]
+    public void OnlyTheThreeHostsAndTestProjects_ReferenceTheAdapterProject()
+    {
+        var root = RepositoryRoot();
+        var offenders = new List<string>();
+        foreach (var folder in new[] { "src", "tests" })
+        {
+            foreach (var project in ProjectFiles(folder))
+            {
+                var name = Path.GetFileNameWithoutExtension(project);
+                var referencesAdapter = XDocument.Load(project).Descendants()
+                    .Where(e => e.Name.LocalName == "ProjectReference")
+                    .Select(e => Path.GetFileNameWithoutExtension((e.Attribute("Include")?.Value ?? string.Empty).Replace('\\', '/')))
+                    .Contains(Adapter);
+                var allowed = folder == "tests" || Hosts.Contains(name);
+                if (referencesAdapter && !allowed)
+                {
+                    offenders.Add(Path.GetRelativePath(root, project));
+                }
+            }
+        }
+
+        // Shared files can add a ProjectReference to every project they cover too.
+        foreach (var file in BuildImportFiles())
+        {
+            if (XDocument.Load(file).Descendants().Any(e => e.Name.LocalName == "ProjectReference" && (e.Attribute("Include")?.Value ?? string.Empty).Contains(Adapter, StringComparison.Ordinal)))
+            {
+                offenders.Add(Path.GetRelativePath(root, file));
+            }
+        }
+
+        Assert.True(offenders.Count == 0, "Only the three hosts and test projects may reference the adapter project: " + string.Join("; ", offenders));
+    }
+
     /// <summary>The adapter really does carry the OpenTelemetry packages, pinned to exact versions (no floating ranges).</summary>
     [Fact]
     public void Adapter_PinsExactOpenTelemetryVersions()
@@ -76,12 +154,41 @@ public sealed class ArchitectureTests
         }
     }
 
-    /// <summary>No source file outside the adapter project, the hosts' Program.cs and generated files imports an OpenTelemetry namespace.</summary>
+    // Comments, string and character literals, which may legitimately MENTION OpenTelemetry names (for example the constants class), are blanked
+    // out before scanning. The alternation is tried left to right at each position, so a "//" inside a string is part of the string.
+    private static readonly Regex NonCode = new(
+        @"//[^\n]*|/\*.*?\*/|@""(?:[^""]|"""")*""|\$?""(?:\\.|[^""\\\n])*""|'(?:\\.|[^'\\\n])'",
+        RegexOptions.Singleline | RegexOptions.Compiled);
+
+    // A using directive of any shape (plain, global, static, alias) naming an OpenTelemetry namespace, or any fully qualified use of one of the
+    // SDK namespaces. The look-behind keeps AgentPlatform.Observability.OpenTelemetry.* (the adapter's own namespace) from matching.
+    private static readonly Regex OpenTelemetryUse = new(
+        @"^\s*(?:global\s+)?using\s+(?:static\s+)?(?:\w+\s*=\s*)?(?:global::)?OpenTelemetry\b"
+        + @"|(?<![\w.])(?:global::)?OpenTelemetry\.(?:Trace|Metrics|Logs|Resources|Exporter|Instrumentation|Context)\b",
+        RegexOptions.Multiline | RegexOptions.Compiled);
+
+    /// <summary>The detector recognises every import shape and ignores comments and strings (so the repository check below can be trusted).</summary>
+    [Theory]
+    [InlineData("using OpenTelemetry;", true)]
+    [InlineData("global using OpenTelemetry.Trace;", true)]
+    [InlineData("using static OpenTelemetry.Sdk;", true)]
+    [InlineData("using Otel = OpenTelemetry.Trace.TracerProvider;", true)]
+    [InlineData("var p = OpenTelemetry.Metrics.MeterProvider.Create();", true)]
+    [InlineData("var p = global::OpenTelemetry.Trace.Sdk.CreateTracerProviderBuilder();", true)]
+    [InlineData("using AgentPlatform.Observability.OpenTelemetry;", false)]
+    [InlineData("var x = AgentPlatform.Observability.OpenTelemetry.Foo.Bar;", false)]
+    [InlineData("// using OpenTelemetry.Trace;", false)]
+    [InlineData("/* OpenTelemetry.Trace.Foo */ var a = 1;", false)]
+    [InlineData("const string Name = \"OpenTelemetry.Trace.Foo\";", false)]
+    [InlineData("const string Name = @\"using OpenTelemetry;\";", false)]
+    public void ImportDetector_RecognisesEveryShape_AndIgnoresCommentsAndStrings(string source, bool expected) =>
+        Assert.Equal(expected, OpenTelemetryUse.IsMatch(NonCode.Replace(source, " ")));
+
+    /// <summary>No source file outside the adapter project imports or names an OpenTelemetry type, in any using form or fully qualified.</summary>
     [Fact]
     public void NoComponentSourceImportsOpenTelemetryNamespaces()
     {
         var offenders = new List<string>();
-        var import = new Regex(@"^\s*using\s+(static\s+)?(\w+\s*=\s*)?OpenTelemetry\b", RegexOptions.Multiline);
         foreach (var file in Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src"), "*.cs", SearchOption.AllDirectories))
         {
             if (file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") || file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
@@ -94,7 +201,7 @@ public sealed class ArchitectureTests
                 continue;
             }
 
-            if (import.IsMatch(File.ReadAllText(file)))
+            if (OpenTelemetryUse.IsMatch(NonCode.Replace(File.ReadAllText(file), " ")))
             {
                 offenders.Add(Path.GetRelativePath(RepositoryRoot(), file));
             }
