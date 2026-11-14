@@ -22,7 +22,8 @@ Every agent and session reads this file first. Keep it short and true; the detai
 - `src/AgentPlatform.DataModel.Migrations/Scripts/Schema/NNNN_*.sql`: DbUp migrations, applied in number order.
 - `tests/AgentPlatform.<Component>.Tests`: xUnit. Many integration tests need the real SQL Server.
 - `frontend/console`: React, Vite and Tailwind. Studio lives at `src/studio`, and tests run with vitest.
-- `scripts/dev-up.ps1` sets up the infrastructure and migrations. `scripts/dev-services-up.ps1` starts all seven services and the Console.
+- `scripts/dev-up.ps1` sets up the infrastructure and migrations. `scripts/dev-services-up.ps1` (and `.sh`) starts the three .NET hosts (Platform API, Agent Runner Worker, Credential Broker) and the Console.
+- `src/AgentPlatform.PlatformApi` is the one API host: it composes the Gateway, Workflow Registry and Approvals components (each keeps its own Domain/Application/Infrastructure), plus the trigger scheduler and SLA escalations as background services under SQL leases. Service routes live under `/internal/v1`.
 
 ## Build and test
 ```powershell
@@ -37,9 +38,7 @@ cd frontend/console; npm run build; npx vitest run
 ## Shared resources: do not touch from a build chunk
 - **Database:** `.\SRI` / `AgentPlatformDev` (Windows auth), used by the owner's running services.
 - **Ports:**
-  - Gateway 5000
-  - Registry 5130
-  - Approvals 5299
+  - Platform API 5000 (Gateway, Registry and Approvals routes; the Console calls only this)
   - Credential Broker 8443
   - Console 5173–5180
 - **`master`:** the owner's other session commits to it directly.
@@ -53,11 +52,14 @@ cd frontend/console; npm run build; npx vitest run
 5. Never push and never merge to `master`; the owner approves merges.
 
 ## Rules that bite
-- **Migrations:** take the next free number at the time you finish, not when you start. The last one is `0039`.
+- **Migrations:** take the next free number at the time you finish, not when you start. The last one is `0041`.
 - **Documentation:** every file gets a header comment, and every method gets a doc comment, with a "Steps:" walkthrough when it has logic. Architects reject chunks that miss this.
 - **Logging:** use NLog only. No `Console.WriteLine` and no `AddConsole()`.
 - **Tenancy:** never trust a client-supplied tenant, user or resolver ID. Validate project IDs with `IProjectReader`.
 - **Project access:** a caller reaches a project only as a member or tenant Admin. Use `IProjectAccessPolicy` (ProjectsService); never write a second membership check. Items in a project the caller cannot reach return the same 404 as missing ones.
+- **Callers:** every request is a user principal (personas) or a service principal (service account plus `svc.*` permission set in `tenancy.ServiceAccounts`/`ServicePermissions`/`ServiceAccountPermissions`). User routes refuse service principals; `/internal/v1` refuses users. Never give a service account a persona or a user a `svc.*` code.
+- **Service tokens:** RS256/ES256. The Runner holds the private key; the Platform API holds only the public key. Dev keys are generated into git-ignored folders; never commit key material.
+- **Lease tests:** any test that queries `sys.dm_exec_sessions`/`dm_tran_locks` or KILLs a session must filter on `DB_ID()`; the owner's Platform API holds a lease session on the same SQL instance.
 - **Orchestration code** must stay deterministic and replay-safe. Do I/O in activities. Version any change to orchestration steps.
 - **Commits:** no `Co-Authored-By` trailer and no mention of an AI model, assistant or tool in commit messages or PR descriptions. The owner's rule overrides any default attribution.
 - **Status docs:** when a chunk lands, update `docs/platform-status.md` and add an entry to `docs/implementation-log.md`. A chunk that changes user-visible behaviour also updates its page in `frontend/console/src/help/content/`.

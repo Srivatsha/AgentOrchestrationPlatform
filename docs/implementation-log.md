@@ -9,6 +9,17 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+
+## 2026-11-14: Platform API consolidation (three trust zones)
+`185f650` squash-merges `feat/platform-api` (head `4213966`; squashed because an early branch commit held a dev private key, removed before review and trusted by nothing). Chunk `build-platform-api-consolidation`.
+- **Three executables instead of seven:** Platform API on :5000 (Gateway, Registry and Approvals routes, trigger scheduler and SLA escalations under SQL leases), Agent Runner Worker, Credential Broker. The old WebApiGateway.Api, WorkflowRegistry.Api/Worker and ApprovalsHitl.Api/Worker hosts are removed. Memory: 243.7 MB working set for 3 processes, against 466.7 MB for 7.
+- **User and service principals:** service accounts and `svc.*` permission sets in the database (migration 0040); `app_role` denied writes on those tables (0041). RS256 Runner service tokens; the Platform API holds only the public key and refuses unsafe key configuration at startup. Service routes under `/internal/v1`. A run start with no validated user is refused (403).
+- **Deployment:** Dockerfiles, docker-compose, `infra/k8s` and a Terraform network policy for three zones; `docs/network-isolation-design.md` rewritten; diagram updated.
+- **Tests:** Gateway 832, PlatformApi 27, Registry 206, Approvals 79, Runner 361 (one known flaky test passes alone), Identity Access 43, Console 1,064; all other suites green.
+- **Apply:** `--seed` (0040, 0041), then restart with `scripts/dev-services-up.ps1` (the Runner generates the dev key pair on first start). The Platform API has its own user secrets (`agentplatform-platform-api`).
+- **Follow-ups:** five view permissions; per-host SQL logins before any non-dev deployment; a token lifetime cap on the Platform API side and in-process-only accounts unusable from tokens; an internal listener port and CORS exclusion for `/internal/v1`; dev switch-tenant to require a user principal; egress policy, k8s overlays and an isolation-script run; `.gitattributes` for `*.sh`; quieter EF conflict logging; persistent service-action audit; forwarded headers. Spec §18 and §20 need an amendment for three hosts and service permission sets.
+- **Also fixed:** `docs/platform-status.md` had its first ~150 lines duplicated into the tool-calling section by the `7b4754c` docs edit; removed.
+
 ## 2026-11-13: Agent tool calling and project membership
 `a1894c8` merges `feat/agent-tool-calling`; `55284b5` merges `feat/admin-users` through `integ/tools-admin`, whose fix `90bb212` moves the new tenant-settings check in `AgentsController` onto `IProjectAccessPolicy` (the two branches compiled alone but not together). Combined checks: solution build clean; Gateway 788, Agent Catalog 181, Workflow Registry 207, Projects 53, Agent Runner 356, Console 1,063.
 - **Tool calling** (`build-agent-tool-calling`, Architect-Tools on Opus, 2 revision cycles; built by Sif, Peggy Carter and Jessica Jones; security by Sentinel-Tools, QA by Captain Britain): real-model tool calls for Anthropic and OpenAI with per-project keys, separate message roles (spec §8, §9, §21 amended), refused malformed and unknown calls, per-version caps under a tenant maximum (migration 0038), tool archive, provider-safe tool names.
