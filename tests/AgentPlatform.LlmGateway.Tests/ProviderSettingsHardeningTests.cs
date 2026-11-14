@@ -185,6 +185,33 @@ public sealed class ProviderSettingsHardeningTests
         Assert.Equal(1, store.Reads);
     }
 
+    /// <summary>
+    /// N-1: a cached tenant-default key (put there while the switch was off, possibly by another process) is refused when the caller says the switch
+    /// is ON, and served when it says OFF.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Seed a TenantDefault entry for (tenant, project, provider) directly in the cache.
+    /// 2. Resolve with requireProjectKeys true: expect the project-key-required refusal.
+    /// 3. Resolve with false: expect the cached tenant default.
+    /// </remarks>
+    [Fact]
+    public async Task N1_Resolver_CachedTenantDefault_RefusedWhenSwitchOn_ServedWhenOff()
+    {
+        var cache = new ProviderKeyCache(TimeProvider.System, TimeSpan.FromSeconds(30));
+        var tenant = Guid.NewGuid();
+        var project = Guid.NewGuid();
+        var seeded = new ResolvedProviderKey(new ProviderCredential(Guid.NewGuid(), FakeKey), ProviderKeyScopeKind.TenantDefault);
+        Assert.True(cache.Set(tenant, project, "anthropic", seeded, cache.Generation));
+        var resolver = new ProviderKeyResolver(new TenantDefaultOnlyReader(), cache, NullLogger<ProviderKeyResolver>.Instance);
+
+        var ex = await Assert.ThrowsAsync<ProviderKeyMissingException>(() => resolver.ResolveAsync(tenant, project, "anthropic", true, CancellationToken.None));
+        var served = await resolver.ResolveAsync(tenant, project, "anthropic", false, CancellationToken.None);
+
+        Assert.True(ex.ProjectKeyRequired);
+        Assert.Same(seeded, served);
+    }
+
     /// <summary>R6: a resolve that read the old key before Invalidate returns it but does not cache it.</summary>
     [Fact]
     public async Task Resolver_InvalidateDuringRead_DoesNotRepopulateCache()

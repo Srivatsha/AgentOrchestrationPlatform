@@ -37,7 +37,9 @@ public sealed class ProviderKeyResolver : IProviderKeyResolver
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. Serve an unexpired cached key for (tenant, project, provider); otherwise remember the cache generation before reading anything.
+    /// 1. Serve an unexpired cached key for (tenant, project, provider), except that a cached tenant-default key is never served while the
+    ///    caller's "require project keys" switch is on (another process's cache can still hold it after the switch flipped; it falls through
+    ///    to the refusal path and is not re-cached). Otherwise remember the cache generation before reading anything.
     /// 2. With a project id, read that project's own key; if present, cache and return it.
     /// 3. Use the "require project keys" switch the caller passed in (the routing policy read it once for this call; this class never
     ///    reads the setting store, so a flip between two reads cannot hand out a tenant default key); when on, refuse (ProviderKeyMissing, project key required).
@@ -47,7 +49,7 @@ public sealed class ProviderKeyResolver : IProviderKeyResolver
     public async Task<ResolvedProviderKey> ResolveAsync(Guid tenantId, Guid? projectId, string providerId, bool requireProjectKeys, CancellationToken ct)
     {
         var cached = _cache.TryGet(tenantId, projectId, providerId);
-        if (cached is not null)
+        if (cached is not null && !(requireProjectKeys && cached.Scope != ProviderKeyScopeKind.Project))
         {
             return cached;
         }
