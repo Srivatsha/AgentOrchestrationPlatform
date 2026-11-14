@@ -112,6 +112,10 @@ correction to anything already built. No Tier 0–3 chunk's verdict is reopened 
 | **Generalist Dev** | `team-member` | Only where the routing table says so |
 
 - **Security-relevant** means the chunk changes authentication, authorization, credentials, keys, secrets, tenant or project isolation, service-to-service trust, or network boundaries (a new outbound destination, port, listener or host-to-host call). Such a chunk needs the Security Architect's sign-off; the Security Engineer's review alone does not close it.
+- **Security depth is proportionate (owner, 2026-11-14).** The Architect picks one level at pre-start and records it in the ledger:
+  - **None:** no security surface (UI only, docs, tests, refactors, reports). No Security Architect involvement; the Security Engineer reviews only if there is something to review.
+  - **Threat note:** a small, contained security change, such as one new permission rule or one new endpoint. Half a page covering the risks, the controls and the tests that prove them. The Security Architect gives a quick sign-off.
+  - **Full threat model:** identity, keys, credentials, secrets, tenant or project isolation, service trust or network boundaries. Trust boundaries, data flows and failure modes, with full sign-off.
 - A chunk with both backend and Console work gets the Architect of its main area; the other area's Dev still builds its part.
 - When the same name is active on two chunks at once, add the chunk's short tag in brackets: `Backend Dev (otel)`, `Backend Dev (hub)`.
 - One roster entry per name per chunk; a re-dispatch, revision cycle or resume updates that entry instead of adding a new one.
