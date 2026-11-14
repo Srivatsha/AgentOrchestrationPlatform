@@ -4,6 +4,11 @@ The **Models** page (Configure > Models) is where your tenant decides which AI m
 
 You need the permission to manage LLM settings to open the page. Changing the routing table, the project-keys setting and the tenant default keys also needs the Admin persona. Without it you see the table but no buttons, and a note says why. See [Personas](/help/personas).
 
+The page has three tabs:
+- **General**: the **Require project keys** setting and the tenant default provider keys.
+- **Routes**: the routing table, with **New route**, **Edit** and **Delete**.
+- **Usage**: tokens and cost across every project. It shows only if you have the permission to view usage.
+
 ## The routing table
 
 The page lists every route. A route is either an **Alias** (a name an agent or workflow uses) or a **Complexity hint** (a rough size of the task that Studio chat chooses by itself). Each route shows its **fallback chain**, in order:

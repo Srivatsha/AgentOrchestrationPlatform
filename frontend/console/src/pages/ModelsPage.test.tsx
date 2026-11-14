@@ -4,6 +4,7 @@
  * routing table with each fallback chain; switching the model behind an alias is one edit and one save whose PUT
  * body is the full chain; create and delete (with confirmation) work; tenant controls are hidden or disabled
  * without the Admin persona; a server 403 shows a read-only state.
+ * Updated 2026-11-13: the page has General, Routes and Usage tabs (`?tab=`); each test opens the tab it needs.
  */
 import { describe, expect, it } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -17,12 +18,12 @@ import { FakeLlmSettingsClient, FakeUsageClient } from '../test/fakeLlmClients';
 
 const ADMIN = ['llm.settings.manage', 'personas.manage', 'usage.view'];
 
-/** Renders the page for a user holding `codes`. */
-function renderPage(llm: FakeLlmSettingsClient, codes: string[] = ADMIN, usage = new FakeUsageClient()) {
+/** Renders the page for a user holding `codes`, opened on `tab` (Routes unless given; empty for no ?tab=). */
+function renderPage(llm: FakeLlmSettingsClient, codes: string[] = ADMIN, usage = new FakeUsageClient(), tab = 'routes') {
   render(
     <AuthContextTestHarness session={null} permissions={codes}>
       <ClientProvider clients={{ llmSettingsClient: llm, usageClient: usage }}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[tab ? `/?tab=${tab}` : '/']}>
           <ModelsPage />
         </MemoryRouter>
       </ClientProvider>
@@ -32,6 +33,17 @@ function renderPage(llm: FakeLlmSettingsClient, codes: string[] = ADMIN, usage =
 }
 
 describe('ModelsPage', () => {
+  it('opens on General with the key settings, and switches tabs', async () => {
+    renderPage(new FakeLlmSettingsClient(), ADMIN, new FakeUsageClient(), '');
+    expect(await screen.findByRole('tab', { name: 'General', selected: true })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Require project keys' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Tenant default keys' })).toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Fallback chain for standard' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Routes' }));
+    expect(await screen.findByRole('table', { name: 'Fallback chain for standard' })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Require project keys' })).not.toBeInTheDocument();
+  });
+
   it('renders each route with its fallback chain in order', async () => {
     renderPage(new FakeLlmSettingsClient());
     const table = await screen.findByRole('table', { name: 'Fallback chain for standard' });
@@ -107,7 +119,7 @@ describe('ModelsPage', () => {
 
   it('toggles Require project keys with a PUT', async () => {
     const llm = new FakeLlmSettingsClient();
-    renderPage(llm);
+    renderPage(llm, ADMIN, new FakeUsageClient(), 'general');
     await userEvent.click(await screen.findByRole('checkbox', { name: 'Require project keys' }));
     await waitFor(() => expect(llm.callsOf('putSettings')).toHaveLength(1));
     expect(llm.callsOf('putSettings')[0].args).toEqual([true]);
@@ -119,6 +131,7 @@ describe('ModelsPage', () => {
     expect(screen.queryByRole('button', { name: /new route/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit route standard' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Delete route standard' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'General' }));
     expect(await screen.findByRole('checkbox', { name: 'Require project keys' })).toBeDisabled();
     expect(screen.getAllByRole('note')[0]).toHaveTextContent('needs the Admin persona');
     expect(screen.queryByLabelText('anthropic API key')).not.toBeInTheDocument();
@@ -127,6 +140,7 @@ describe('ModelsPage', () => {
   it('does not show the usage report without usage.view', async () => {
     const usage = renderPage(new FakeLlmSettingsClient(), ['llm.settings.manage', 'personas.manage']);
     await screen.findByRole('table', { name: 'Fallback chain for standard' });
+    expect(screen.queryByRole('tab', { name: 'Usage' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: /usage/i })).not.toBeInTheDocument();
     expect(usage.queries).toHaveLength(0);
   });
@@ -140,7 +154,7 @@ describe('ModelsPage', () => {
   });
 
   it('asks the usage report for project and model across the tenant', async () => {
-    const usage = renderPage(new FakeLlmSettingsClient());
+    const usage = renderPage(new FakeLlmSettingsClient(), ADMIN, new FakeUsageClient(), 'usage');
     await waitFor(() => expect(usage.queries.length).toBeGreaterThan(0));
     expect(usage.queries[0].groupBy).toEqual(['project', 'model']);
     expect(usage.queries[0].projectId).toBeUndefined();
