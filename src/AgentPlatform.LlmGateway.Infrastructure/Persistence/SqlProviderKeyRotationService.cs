@@ -39,12 +39,30 @@ public sealed class SqlProviderKeyRotationService : IProviderKeyRotationService
     /// <param name="factory">Creates short-lived contexts over the llm schema.</param>
     /// <param name="logger">Logs counts and key-encryption key ids only.</param>
     /// <param name="cipher">The key ring cipher, or null when no key-encryption key is configured (rotation then refuses).</param>
-    /// <param name="beforeWrite">Test seam called with the row's key id after the new ciphertext is computed and before the compare-and-swap; null in production.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. This is the only public constructor, so dependency injection always picks it; it carries no test seam, so nothing a
+    ///    container could resolve (a registered delegate type) can inject a hook into the compare-and-swap path.
+    /// 2. It forwards to the internal constructor with no hook.
+    /// </remarks>
     public SqlProviderKeyRotationService(
         IDbContextFactory<LlmSettingsDbContext> factory,
         ILogger<SqlProviderKeyRotationService> logger,
-        AesGcmProviderKeyCipher? cipher = null,
-        Func<Guid, CancellationToken, Task>? beforeWrite = null)
+        AesGcmProviderKeyCipher? cipher = null)
+        : this(factory, logger, cipher, beforeWrite: null)
+    {
+    }
+
+    /// <summary>Creates the service with a test seam (visible to the test project only, never resolved by dependency injection).</summary>
+    /// <param name="factory">Creates short-lived contexts over the llm schema.</param>
+    /// <param name="logger">Logs counts and key-encryption key ids only.</param>
+    /// <param name="cipher">The key ring cipher, or null.</param>
+    /// <param name="beforeWrite">Called with the row's key id after the new ciphertext is computed and before the compare-and-swap; null in production.</param>
+    internal SqlProviderKeyRotationService(
+        IDbContextFactory<LlmSettingsDbContext> factory,
+        ILogger<SqlProviderKeyRotationService> logger,
+        AesGcmProviderKeyCipher? cipher,
+        Func<Guid, CancellationToken, Task>? beforeWrite)
     {
         _factory = factory;
         _logger = logger;
