@@ -50,8 +50,8 @@ public sealed class RunSpanTracker
     ///    has a ":w" suffix) looks up its root's open run span.
     /// 3. Start the node span as a child of the run span, or - if no run span is open - as a child of the
     ///    context restored from the input, or a new root when neither exists.
-    /// 4. Tag the node (run, tenant, node, type, visit, attempt) and put run and tenant into its baggage, so
-    ///    the LLM emitter's fallback and any downstream propagation can see them.
+    /// 4. Tag the node (run, tenant, node, type, visit, attempt) as span attributes ONLY. Platform ids are
+    ///    never put in Activity baggage: baggage is propagated on every outbound HTTP call (security control T1).
     /// </remarks>
     public NodeSpanScope StartNode(string instanceId, NodeContext node)
     {
@@ -76,8 +76,6 @@ public sealed class RunSpanTracker
                 span.SetTag(TelemetryAttributeNames.PlatformNodeType, node.NodeType);
                 span.SetTag("node.visit", node.NodeVisitCount);
                 span.SetTag("node.attempt", node.Attempt);
-                span.SetBaggage(TelemetryAttributeNames.PlatformRunId, node.RunId.ToString());
-                span.SetBaggage(TelemetryAttributeNames.PlatformTenantId, node.TenantId.ToString());
             }
 
             return new NodeSpanScope(span, ambient);
@@ -175,8 +173,6 @@ public sealed class RunSpanTracker
 
         run.SetTag(TelemetryAttributeNames.PlatformRunId, node.RunId.ToString());
         run.SetTag(TelemetryAttributeNames.PlatformTenantId, node.TenantId.ToString());
-        run.SetBaggage(TelemetryAttributeNames.PlatformRunId, node.RunId.ToString());
-        run.SetBaggage(TelemetryAttributeNames.PlatformTenantId, node.TenantId.ToString());
         return _open.GetOrAdd(instanceId, _ => new Entry(run, DateTime.UtcNow)).Run;
     }
 

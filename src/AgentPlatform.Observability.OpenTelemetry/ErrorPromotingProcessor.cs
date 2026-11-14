@@ -18,11 +18,17 @@ public sealed class ErrorPromotingProcessor : OtelTrace
     /// <param name="data">The finished span.</param>
     /// <remarks>
     /// Steps:
-    /// 1. If the span is already sampled, do nothing.
+    /// 1. If the span is already sampled, or was silenced by the public trace edge (its parent came from an untrusted
+    ///    caller), do nothing.
     /// 2. If it ended with Error status, set the Recorded trace flag so downstream exporter processors keep it.
     /// </remarks>
     public override void OnEnd(Activity data)
     {
+        if (data.GetCustomProperty(PublicTraceEdgeMiddleware.SuppressedKey) is not null)
+        {
+            return;
+        }
+
         if (!data.Recorded && data.Status == ActivityStatusCode.Error)
         {
             data.ActivityTraceFlags |= ActivityTraceFlags.Recorded;

@@ -140,6 +140,11 @@ builder.Services.AddSwaggerGen(options =>
 
 var app = builder.Build();
 
+// Trace edge (build-opentelemetry, security controls T1/T3): first in the pipeline. A public request's caller-supplied
+// traceparent never becomes the run's trace id or forces sampling (a new root with a link is started instead); only
+// /internal/v1 continues a parent. Inbound baggage and tracestate headers are dropped here.
+app.UsePublicTraceEdge();
+
 // Swagger documents the full API surface, including the dev-only token-mint route, so serving it is gated exactly like the
 // dev-token issuer: on by default in Development, off elsewhere unless explicitly opted into.
 if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger:Enabled"))

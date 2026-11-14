@@ -94,11 +94,11 @@ public static class PlatformTelemetry
     }
 
     /// <summary>Records one finished run's count and duration, tagged by outcome only.</summary>
-    /// <param name="outcome">Bounded outcome name (for example completed, failed, cancelled).</param>
+    /// <param name="outcome">Outcome name; mapped through the closed set in TelemetryLabelGuard (anything else becomes "other").</param>
     /// <param name="duration">How long the run took.</param>
     public static void RecordRun(string outcome, TimeSpan duration)
     {
-        var tags = new TagList { { TelemetryAttributeNames.PlatformOutcome, outcome } };
+        var tags = new TagList { { TelemetryAttributeNames.PlatformOutcome, TelemetryLabelGuard.Outcome(outcome) } };
         RunCount.Add(1, tags);
         RunDuration.Record(Math.Max(0, duration.TotalSeconds), tags);
     }
@@ -108,7 +108,7 @@ public static class PlatformTelemetry
     /// <param name="wait">The wait from creation to decision.</param>
     public static void RecordApprovalWait(string outcome, TimeSpan wait)
     {
-        var tags = new TagList { { TelemetryAttributeNames.PlatformOutcome, outcome } };
+        var tags = new TagList { { TelemetryAttributeNames.PlatformOutcome, TelemetryLabelGuard.Outcome(outcome) } };
         ApprovalWait.Record(Math.Max(0, wait.TotalSeconds), tags);
     }
 }

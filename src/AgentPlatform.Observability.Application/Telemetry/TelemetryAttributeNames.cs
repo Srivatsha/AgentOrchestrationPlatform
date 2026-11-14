@@ -128,9 +128,27 @@ public static class TelemetryAttributeNames
     /// <summary>Metric tag: the provider identifier.</summary>
     public const string MetricProvider = "provider";
 
+    /// <summary>HTTP server span attribute: the request method (stable OpenTelemetry semantic convention).</summary>
+    public const string HttpRequestMethod = "http.request.method";
+
+    /// <summary>HTTP server span attribute: the matched route template, never the raw path.</summary>
+    public const string HttpRoute = "http.route";
+
+    /// <summary>HTTP server span attribute: the response status code.</summary>
+    public const string HttpResponseStatusCode = "http.response.status_code";
+
+    /// <summary>Span attribute: the exception type name of a failure (a type name, never message text).</summary>
+    public const string ErrorType = "error.type";
+
+    /// <summary>Server span attribute dropped by the sanitizer (T12): the calling client's address.</summary>
+    public const string ClientAddress = "client.address";
+
+    /// <summary>Server span attribute dropped by the sanitizer (T12): the calling client's user agent.</summary>
+    public const string UserAgentOriginal = "user_agent.original";
+
     /// <summary>The set of attribute keys that must never be used as a metric tag (unbounded cardinality).</summary>
     public static readonly IReadOnlySet<string> NeverMetricTags = new HashSet<string>(StringComparer.Ordinal)
     {
-        PlatformRunId, PlatformNodeId, PlatformTriggerId, PlatformWorkflowVersionId,
+        PlatformRunId, PlatformNodeId, PlatformTriggerId, PlatformWorkflowVersionId, ErrorMessage, ErrorType,
     };
 }

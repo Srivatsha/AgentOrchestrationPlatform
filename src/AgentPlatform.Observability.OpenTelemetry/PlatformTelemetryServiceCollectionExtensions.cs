@@ -9,20 +9,33 @@
 // Replacing OpenTelemetry with another SDK means writing a sibling of this class and calling it from the
 // hosts; no component changes because components only use System.Diagnostics and the Observability seams.
 //
+// Propagation (security controls T1/T4): only W3C traceparent is ever sent or read. The adapter replaces the .NET
+// propagator (which also sends tracestate and baggage) and the SDK's default propagator with traceparent-only ones.
+// RecordException is OFF for every instrumentation, so no exception message or stack becomes a span event (T8), and a
+// processor redacts what remains (status text, URLs). A plain-http non-loopback OTLP endpoint registers no exporter
+// unless Observability:Otlp:AllowInsecureEndpoint is true, and headers are never sent to one (T5).
+//
 // Secrets: the OTLP headers (for example an Arize api key) are read from configuration or the environment
 // (Observability__Otlp__Headers) and handed to the exporter. They are never logged, never put in a span or
 // a metric, and never committed; dev appsettings set no endpoint and no headers.
 
 using System.Data.Common;
+using System.Diagnostics;
+using AgentPlatform.Observability.Application.Interfaces;
+using AgentPlatform.Observability.Application.Services;
 using AgentPlatform.Observability.Application.Telemetry;
 using AgentPlatform.Observability.Infrastructure.DependencyInjection;
 using AgentPlatform.Observability.Infrastructure.ExternalServices;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using OpenTelemetry.Exporter;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
+using OtelSdk = OpenTelemetry.Sdk;
+using OtelTraceContextPropagator = OpenTelemetry.Context.Propagation.TraceContextPropagator;
 
 namespace AgentPlatform.Observability.OpenTelemetry;
 
@@ -37,12 +50,16 @@ public static class PlatformTelemetryServiceCollectionExtensions
     /// <returns><paramref name="services"/>, for chaining.</returns>
     /// <remarks>
     /// Steps:
+    /// 0. Install the traceparent-only propagators (the .NET one, also registered in DI so ASP.NET Core hosting uses it,
+    ///    and the SDK default) so no baggage or tracestate is sent or read (T1, T4).
     /// 1. Bind ObservabilityOptions (Exporter, Otlp endpoint/protocol/headers/ratio) from configuration.
     /// 2. Configure the resource (service name from Observability:Otlp:ServiceName, else the entry assembly).
     /// 3. Tracing: subscribe to the platform source and the library source, add ASP.NET Core, HttpClient and
     ///    SQL client instrumentation (DTF polling procedures and health checks filtered out, SQL text never
-    ///    captured), use the ratio sampler that keeps error spans, register the error-promoting processor,
-    ///    and add the OTLP exporter ONLY when selected and an endpoint exists.
+    ///    captured, RecordException off), use the ratio sampler that keeps error spans, register the sanitizing
+    ///    and error-promoting processors, and add the OTLP exporter ONLY when selected, an endpoint exists, and
+    ///    the endpoint is not plain http to a remote host (unless explicitly allowed).
+    ///    Also registers the startup diagnostics service (value-free log lines).
     /// 4. Metrics: subscribe to the platform meter plus ASP.NET Core and HttpClient runtime metrics, and add
     ///    the OTLP exporter under the same condition unless Observability:Otlp:ExportMetrics is false (a
     ///    traces-only backend such as a local Phoenix).
@@ -50,6 +67,13 @@ public static class PlatformTelemetryServiceCollectionExtensions
     public static IServiceCollection AddPlatformTelemetry(this IServiceCollection services, IConfiguration configuration)
     {
         var options = configuration.GetSection(ObservabilityOptions.SectionName).Get<ObservabilityOptions>() ?? new ObservabilityOptions();
+        var propagator = new Application.Telemetry.PlatformContextPropagator(
+            (options.Propagation.TraceContextHosts ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        DistributedContextPropagator.Current = propagator;
+        services.Replace(ServiceDescriptor.Singleton<DistributedContextPropagator>(propagator));
+        OtelSdk.SetDefaultTextMapPropagator(new OtelTraceContextPropagator());
+        services.TryAddSingleton<IRedactionFilter, DefaultRedactionFilter>();
+        services.AddSingleton<IHostedService>(sp => new TelemetryStartupDiagnostics(options, sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<TelemetryStartupDiagnostics>>()));
         var exportOtlp = ShouldExportOtlp(options, out var endpoint);
         var ratio = options.Otlp.SamplingRatio ?? options.SampleRate;
         var serviceName = !string.IsNullOrWhiteSpace(options.Otlp.ServiceName)
@@ -65,23 +89,24 @@ public static class PlatformTelemetryServiceCollectionExtensions
                 .AddSource(TelemetryNames.ActivitySourceName, ObservabilityActivitySource.Name)
                 .AddAspNetCoreInstrumentation(o =>
                 {
-                    o.RecordException = true;
+                    o.RecordException = false;
                     o.Filter = context => !context.Request.Path.StartsWithSegments("/health");
                     // A query string can carry a token; the route and method are enough to read a trace.
                     o.EnrichWithHttpRequest = (activity, request) => activity.SetTag("url.query", null);
                 })
                 .AddHttpClientInstrumentation(o =>
                 {
-                    o.RecordException = true;
+                    o.RecordException = false;
                     // A tool or webhook URL can hold a secret in its path or query (the Toolkit says so), so only the origin is recorded.
                     o.EnrichWithHttpRequestMessage = (activity, request) => OriginOnly(activity, request.RequestUri);
                 })
                 .AddSqlClientInstrumentation(o =>
                 {
-                    o.RecordException = true;
+                    o.RecordException = false;
                     o.Filter = IsNotDurableTaskPolling;
                 })
                 .SetSampler(new RatioKeepErrorsSampler(ratio))
+                .AddProcessor(sp => new SanitizingProcessor(sp.GetRequiredService<IRedactionFilter>()))
                 .AddProcessor(new ErrorPromotingProcessor());
 
             if (exportOtlp)
@@ -111,7 +136,7 @@ public static class PlatformTelemetryServiceCollectionExtensions
     /// </summary>
     /// <param name="options">The bound options.</param>
     /// <param name="endpoint">The parsed endpoint when this returns true.</param>
-    /// <returns>True only when Exporter is "Otlp" (any case) and a valid absolute endpoint is configured.</returns>
+    /// <returns>True only when Exporter is "Otlp" (any case), a valid absolute endpoint is configured, and the endpoint is not plain http to a non-loopback host (unless Otlp:AllowInsecureEndpoint is true).</returns>
     internal static bool ShouldExportOtlp(ObservabilityOptions options, out Uri? endpoint)
     {
         endpoint = null;
@@ -120,8 +145,41 @@ public static class PlatformTelemetryServiceCollectionExtensions
             return false;
         }
 
-        return Uri.TryCreate(options.Otlp.Endpoint?.Trim(), UriKind.Absolute, out endpoint);
+        if (!Uri.TryCreate(options.Otlp.Endpoint?.Trim(), UriKind.Absolute, out endpoint))
+        {
+            return false;
+        }
+
+        if (IsInsecureRemoteEndpoint(options, out _) && !options.Otlp.AllowInsecureEndpoint)
+        {
+            endpoint = null;
+            return false;
+        }
+
+        return true;
     }
+
+    /// <summary>
+    /// Tells whether the configured OTLP endpoint is plain http to a host that is not loopback.
+    /// </summary>
+    /// <param name="options">The bound options.</param>
+    /// <param name="endpoint">The parsed endpoint when one exists.</param>
+    /// <returns>True when Exporter is "Otlp" and the endpoint is http on a non-loopback host.</returns>
+    internal static bool IsInsecureRemoteEndpoint(ObservabilityOptions options, out Uri? endpoint)
+    {
+        endpoint = null;
+        return string.Equals(options.Exporter?.Trim(), "Otlp", StringComparison.OrdinalIgnoreCase)
+            && Uri.TryCreate(options.Otlp.Endpoint?.Trim(), UriKind.Absolute, out endpoint)
+            && endpoint.Scheme == Uri.UriSchemeHttp
+            && !endpoint.IsLoopback;
+    }
+
+    /// <summary>
+    /// Decides whether OTLP headers (an api key) may be attached to the exporter for this endpoint.
+    /// </summary>
+    /// <param name="endpoint">The endpoint the exporter will use.</param>
+    /// <returns>False for plain http to a non-loopback host, even when the insecure opt-in is on; true otherwise.</returns>
+    internal static bool ShouldAttachHeaders(Uri endpoint) => endpoint.Scheme != Uri.UriSchemeHttp || endpoint.IsLoopback;
 
     /// <summary>
     /// Copies the endpoint, protocol and headers onto an OTLP exporter options object.
@@ -135,16 +193,17 @@ public static class PlatformTelemetryServiceCollectionExtensions
     /// 1. Choose the protocol: "http/protobuf" selects HttpProtobuf, anything else gRPC.
     /// 2. For HTTP the SDK does not append the signal path to a code-set endpoint, so append it unless the
     ///    configured endpoint already ends with it.
-    /// 3. Pass the headers string through untouched (it may hold an api key; it is never logged here).
+    /// 3. Pass the headers string through untouched (it may hold an api key; it is never logged here) - but only when the endpoint is
+    ///    https or loopback; never to a non-loopback plain-http endpoint (T5).
     /// </remarks>
-    private static void ConfigureExporter(OtlpExporterOptions exporter, ObservabilityOptions.OtlpSettings settings, Uri endpoint, string signalPath)
+    internal static void ConfigureExporter(OtlpExporterOptions exporter, ObservabilityOptions.OtlpSettings settings, Uri endpoint, string signalPath)
     {
         var http = string.Equals(settings.Protocol?.Trim(), "http/protobuf", StringComparison.OrdinalIgnoreCase);
         exporter.Protocol = http ? OtlpExportProtocol.HttpProtobuf : OtlpExportProtocol.Grpc;
         exporter.Endpoint = http && !endpoint.AbsolutePath.EndsWith(signalPath, StringComparison.Ordinal)
             ? new Uri(endpoint.ToString().TrimEnd('/') + signalPath)
             : endpoint;
-        if (!string.IsNullOrWhiteSpace(settings.Headers))
+        if (!string.IsNullOrWhiteSpace(settings.Headers) && ShouldAttachHeaders(endpoint))
         {
             exporter.Headers = settings.Headers;
         }

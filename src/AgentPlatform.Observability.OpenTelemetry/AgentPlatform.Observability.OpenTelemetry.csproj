@@ -18,6 +18,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="AgentPlatform.Observability.OpenTelemetry.Tests" />
   </ItemGroup>
 

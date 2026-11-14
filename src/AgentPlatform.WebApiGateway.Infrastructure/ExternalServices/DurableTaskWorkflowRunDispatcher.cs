@@ -58,9 +58,10 @@ public sealed class DurableTaskWorkflowRunDispatcher : IWorkflowRunDispatcher, I
             : PlatformTelemetry.Source.StartActivity(TelemetryNames.RunStartActivity, ActivityKind.Producer);
         startSpan?.SetTag(TelemetryAttributeNames.PlatformRunId, runId.ToString());
         startSpan?.SetTag(TelemetryAttributeNames.PlatformWorkflowVersionId, workflowVersionId.Value.ToString());
-        TraceContextCarrier.Capture(out var traceParent, out var traceState);
+        // Only the traceparent is stored: an inbound tracestate is caller-controlled free text and is never kept in the durable input (T4).
+        TraceContextCarrier.Capture(out var traceParent, out _);
 
-        var input = new WorkflowRunOrchestrationInput(workflowVersionId.Value, inputPayloadJson, CancellationAware: true, RunStatusAware: true, TraceParent: traceParent, TraceState: traceState);
+        var input = new WorkflowRunOrchestrationInput(workflowVersionId.Value, inputPayloadJson, CancellationAware: true, RunStatusAware: true, TraceParent: traceParent, TraceState: null);
 
         await _taskHubClient.CreateOrchestrationInstanceAsync(
             IWorkflowRunDispatcher.OrchestrationName,

@@ -134,6 +134,74 @@ public sealed class ArchitectureTests
         }
     }
 
+    private static IEnumerable<string> SourceFilesOutsideObservability() =>
+        Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src"), "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+            .Where(f => !Path.GetRelativePath(Path.Combine(RepositoryRoot(), "src"), f).StartsWith("AgentPlatform.Observability.", StringComparison.Ordinal));
+
+    private static string CodeOnly(string file) =>
+        string.Join('\n', File.ReadAllLines(file).Where(l => !l.TrimStart().StartsWith("//", StringComparison.Ordinal)));
+
+    /// <summary>
+    /// T2: no code outside the Observability projects reads Activity baggage, the trace-state string, or a parent span, so no tenant, user,
+    /// project or permission decision can be made from ambient trace data a caller could have supplied.
+    /// </summary>
+    [Fact]
+    public void NoCodeOutsideObservability_ReadsBaggageTraceStateOrParentSpans()
+    {
+        var forbidden = new Regex(
+            @"\bBaggage\b|GetBaggageItem|AddBaggage|SetBaggage|\.Baggage\b|TraceStateString|Activity\.Current\??\.Parent\b|\.ParentSpanId\b|\.ParentId\b|Activity\.Current\??\.GetTagItem|\.HasRemoteParent\b");
+        var offenders = new List<string>();
+        foreach (var file in SourceFilesOutsideObservability())
+        {
+            // The only legitimate reader of these APIs outside the Observability projects would be a bug; hosts' Program.cs files included.
+            if (forbidden.IsMatch(CodeOnly(file)))
+            {
+                offenders.Add(Path.GetRelativePath(RepositoryRoot(), file));
+            }
+        }
+
+        Assert.True(offenders.Count == 0, "These files read baggage, TraceStateString or a parent span: " + string.Join("; ", offenders));
+    }
+
+    /// <summary>
+    /// T9: CaptureContent is host configuration only. Nothing outside the Observability projects mentions it, the Console never sets it, and no
+    /// committed appsettings file turns it on.
+    /// </summary>
+    [Fact]
+    public void CaptureContent_IsHostConfigurationOnly()
+    {
+        var offenders = SourceFilesOutsideObservability().Where(f => File.ReadAllText(f).Contains("CaptureContent", StringComparison.Ordinal))
+            .Select(f => Path.GetRelativePath(RepositoryRoot(), f)).ToList();
+        Assert.True(offenders.Count == 0, "CaptureContent must not be referenced outside the Observability projects: " + string.Join("; ", offenders));
+
+        var consoleSource = Path.Combine(RepositoryRoot(), "frontend", "console", "src");
+        if (Directory.Exists(consoleSource))
+        {
+            var ui = Directory.EnumerateFiles(consoleSource, "*.*", SearchOption.AllDirectories)
+                .Where(f => f.EndsWith(".ts", StringComparison.Ordinal) || f.EndsWith(".tsx", StringComparison.Ordinal))
+                .Where(f => File.ReadAllText(f).Contains("CaptureContent", StringComparison.OrdinalIgnoreCase))
+                .Select(f => Path.GetRelativePath(RepositoryRoot(), f)).ToList();
+            Assert.True(ui.Count == 0, "The Console must not offer CaptureContent: " + string.Join("; ", ui));
+        }
+
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src"), "appsettings*.json", SearchOption.AllDirectories)
+                     .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}")))
+        {
+            Assert.DoesNotMatch(@"""CaptureContent""\s*:\s*true", File.ReadAllText(file));
+        }
+    }
+
+    /// <summary>T8: the adapter never records exception events (RecordException stays off) and always installs the sanitizing processor.</summary>
+    [Fact]
+    public void Adapter_DoesNotRecordExceptions_AndInstallsTheSanitizer()
+    {
+        var code = CodeOnly(Path.Combine(RepositoryRoot(), "src", Adapter, "PlatformTelemetryServiceCollectionExtensions.cs"));
+        Assert.DoesNotContain("RecordException = true", code);
+        Assert.Equal(3, Regex.Matches(code, @"RecordException = false").Count);
+        Assert.Contains("SanitizingProcessor", code);
+    }
+
     /// <summary>No component source writes a span or metric attribute name as a string literal that the constants class already defines.</summary>
     [Fact]
     public void GenAiAttributeNames_AreDefinedOnlyInTheConstantsClass()

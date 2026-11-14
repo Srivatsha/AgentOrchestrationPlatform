@@ -26,6 +26,9 @@ public static class TelemetryNames
     /// <summary>Activity name: the Platform API starting (dispatching) a run.</summary>
     public const string RunStartActivity = "run.start";
 
+    /// <summary>Activity name: the Platform API's request span for a public (user-facing) route, a new trace root linked to the caller's supplied context.</summary>
+    public const string PublicRequestActivity = "http.server.public";
+
     /// <summary>Activity name: one firing of a trigger by the scheduler (a root activity).</summary>
     public const string TriggerFireActivity = "trigger.fire";
 
