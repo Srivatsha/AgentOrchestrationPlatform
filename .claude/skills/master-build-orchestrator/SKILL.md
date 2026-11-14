@@ -92,12 +92,16 @@ correction to anything already built. No Tier 0–3 chunk's verdict is reopened 
 
 ## Naming & the agent roster
 
-`.claude/agent-roster.json` is the live, machine-readable record of every named agent instance — separate from `.claude/build-status.md`, which is chunk-centric. The rule is simple: **whoever spawns an agent names it and registers it.** The Manager assigns a name to each Architect instance it spawns; the Architect assigns a name to each specialist instance it spawns. A name is never the role itself (the role is the `type` field) — this is what lets a dashboard or a person tell two concurrent `middleware-api-agent` instances apart at a glance.
+`.claude/agent-roster.json` is the live, machine-readable record of every named agent instance — separate from `.claude/build-status.md`, which is chunk-centric. The rule is simple: **whoever spawns an agent names it and registers it.** The Manager (or the PO) registers each Architect it spawns; the Architect registers each specialist it spawns, using the fixed role names below. Formerly a name was never the role itself (the role is the `type` field) — this is what lets a dashboard or a person tell two concurrent `middleware-api-agent` instances apart at a glance.
 
-**Naming scheme: Marvel superhero names.**
-- The **Manager** is always named **Jarvis** — fixed, not drawn from a pool, since there is exactly one Manager orchestrating a given build run.
-- Every **Architect** and **specialist/Team Member** instance draws a distinct Marvel hero name from this pool (extend it if exhausted, but never reuse a name that's currently active in the roster): Vision, Doctor Strange, Nick Fury, Professor X, Spider-Man, Ms. Marvel, Miles Morales, Shuri, Falcon, War Machine, Winter Soldier, Quicksilver, Captain America, Black Panther, Daredevil, Iron Fist, Ant-Man, Wasp, Beast, Mister Fantastic, Iron Man, Ironheart, Hawkeye, Black Widow, Star-Lord, Groot, Rocket, Scarlet Witch, Captain Marvel, Thor.
-- Check `.claude/agent-roster.json`'s active `agents[]` list before assigning — two agents working at the same time never share a name, even across different types.
+**Naming scheme: five fixed role names (owner decision, 2026-11-14).** Agents are named by role, not given a new name per dispatch, so the roster stays readable:
+- **PO**: the coordinating session (plans chunks, briefs Architects, owns the ledger, asks the owner before merges).
+- **Architect**: the reviewer that runs a chunk (pre-start, dispatch, post-completion verdict).
+- **Dev**: every builder, whatever its specialist type (`data-engineer-agent`, `middleware-api-agent`, `ui-ux-ax-agent`, `devops-agent`, `observability-monitoring-agent`, `team-member`). The specialist type goes in the roster entry's `type`, not in the name.
+- **QA**: `qa-test-engineer-agent`.
+- **Security**: `security-agent`, whether reviewing or building.
+- When two chunks run at once, add the chunk's short tag in brackets: `Architect (otel)`, `Dev (hub)`. One roster entry per role per chunk; a re-dispatch, revision cycle or resume updates that entry (`dispatches` count, `status`, `presence`) instead of adding a new one.
+- Entries from before 2026-11-14 keep their old hero names as history.
 
 On spawning: add a `chunks[].assignedAgent` pointer and an `agents[]` entry (`name`, `type`, `chunk`, `presence: "Online"`, `status: "In Progress"`, `startedAt`). On that agent reporting back: set `presence: "Offline"` (it is no longer actively working, whatever the outcome) and update `status` (`Completed`, `Needs Revision`, `Blocked`, `Escalated`) and the corresponding `chunks[].status`, and bump `lastUpdated`. **Agents are never deleted from `agents[]`** — a named hero stays on the roster, `Offline`, once done; this is what lets the dashboard show a full team roster with presence, not just whoever's active right now. If the same name is later reassigned to a new task, flip it back to `Online` and update its `chunk`/`status`/`startedAt` in place rather than creating a duplicate entry.
 
