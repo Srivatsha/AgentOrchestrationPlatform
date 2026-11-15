@@ -47,6 +47,7 @@ public sealed class RunLlmTelemetryTests : IAsyncLifetime
     /// <summary>Replaces the network to the provider.</summary>
     private sealed class StubNetwork : HttpMessageHandler
     {
+        /// <summary>Answers every provider request with the canned Anthropic reply, never touching the network.</summary>
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(AnthropicReply, Encoding.UTF8, "application/json") });
     }
@@ -86,6 +87,14 @@ public sealed class RunLlmTelemetryTests : IAsyncLifetime
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// Records one metric measurement (name and a copy of its tags) for later assertions.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Copy the tags, because the span of memory behind them is only valid during the callback.
+    /// 2. Add the pair to the list under a lock (measurements arrive on any thread).
+    /// </remarks>
     private void Capture(string name, ReadOnlySpan<KeyValuePair<string, object?>> tags)
     {
         var copy = tags.ToArray().ToDictionary(t => t.Key, t => t.Value);
@@ -103,6 +112,15 @@ public sealed class RunLlmTelemetryTests : IAsyncLifetime
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// Runs one non-query SQL statement with the given parameters against the test database.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Open a connection.
+    /// 2. Add each parameter, mapping null to DBNull.
+    /// 3. Execute the statement.
+    /// </remarks>
     private static async Task ExecuteAsync(string sql, params (string Name, object? Value)[] parameters)
     {
         await using var connection = new SqlConnection(SqlTestSupport.ConnectionString);
@@ -117,6 +135,15 @@ public sealed class RunLlmTelemetryTests : IAsyncLifetime
         await command.ExecuteNonQueryAsync();
     }
 
+    /// <summary>
+    /// Seeds the tenant, quotas, project, workflow, version and run rows an LLM call needs, with fresh ids.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Generate the ids.
+    /// 2. Insert the rows in dependency order in one statement batch.
+    /// 3. Return the tenant, project and run ids.
+    /// </remarks>
     private static async Task<(Guid TenantId, Guid ProjectId, Guid RunId)> SeedAsync()
     {
         var tenantId = Guid.NewGuid();

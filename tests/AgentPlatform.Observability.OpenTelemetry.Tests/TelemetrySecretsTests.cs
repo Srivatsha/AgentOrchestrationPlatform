@@ -57,21 +57,26 @@ public sealed class CapturingLoggerProvider : ILoggerProvider
         private readonly CapturingLoggerProvider _owner;
         private readonly string _category;
 
+        /// <summary>Creates a logger for one category that writes into its owning provider.</summary>
         public Capture(CapturingLoggerProvider owner, string category)
         {
             _owner = owner;
             _category = category;
         }
 
+        /// <inheritdoc/>
         public void SetScopeProvider(IExternalScopeProvider scopeProvider)
         {
         }
 
+        /// <inheritdoc/>
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;
 
+        /// <inheritdoc/>
         public bool IsEnabled(LogLevel logLevel) => true;
 
+        /// <inheritdoc/>
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
             var line = $"{logLevel}|{_category}|{formatter(state, exception)}|{exception}";
@@ -135,6 +140,7 @@ public sealed class TelemetrySecretsTests
     private static readonly Guid Run = Guid.NewGuid();
     private static readonly Guid Node = Guid.NewGuid();
 
+    /// <summary>Builds options with the exporter, endpoint, insecure-endpoint allowance and headers given.</summary>
     private static ObservabilityOptions Options(string? exporter, string? endpoint, bool allowInsecure = false, string? headers = null) => new()
     {
         Exporter = exporter,
@@ -425,6 +431,7 @@ public sealed class TelemetrySecretsTests
         }
     }
 
+    /// <summary>Starts every hosted service (as the host would) so the exporters are running.</summary>
     private static async Task StartHostedServicesAsync(IServiceProvider provider)
     {
         foreach (var service in provider.GetServices<IHostedService>())
@@ -433,6 +440,7 @@ public sealed class TelemetrySecretsTests
         }
     }
 
+    /// <summary>Publishes one LLM call for the given model (an error with the given message when asked) through the Gateway adapter.</summary>
     private static void Publish(TelemetryHarness harness, string model, bool isError = false, string? errorMessage = null)
     {
         var publisher = new ObservabilityLlmCallTelemetryPublisherAdapter(harness.Provider.GetRequiredService<ILlmSpanEmitter>());
@@ -441,6 +449,15 @@ public sealed class TelemetrySecretsTests
         publisher.Publish(request, response);
     }
 
+    /// <summary>
+    /// Flattens everything observable (span names, status, tags, baggage, events, links, exporter records, metric tags) into strings to scan for a secret.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Add each exported span's names, status, tags, baggage, events and links.
+    /// 2. Add every record the recording exporter received.
+    /// 3. Add every metric sample tag.
+    /// </remarks>
     private static List<string> Everything(TelemetryHarness harness, RecordingExporter recorder)
     {
         var everything = new List<string>();

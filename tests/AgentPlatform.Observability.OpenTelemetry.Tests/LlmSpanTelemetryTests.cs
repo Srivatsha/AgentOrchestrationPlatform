@@ -58,6 +58,7 @@ public sealed class LlmSpanTelemetryTests
     private static readonly Guid Node = Guid.NewGuid();
     private static readonly Guid KeyRef = Guid.NewGuid();
 
+    /// <summary>Builds a harness whose LLM span exporter is the given recorder, with content capture and sampling ratio set by the caller.</summary>
     private static TelemetryHarness Harness(RecordingExporter exporter, bool captureContent = false, double ratio = 1.0) =>
         TelemetryHarness.Create(
             new Dictionary<string, string?>
@@ -69,6 +70,15 @@ public sealed class LlmSpanTelemetryTests
             },
             services => services.AddKeyedSingleton<ITelemetryExporter>("llm", exporter));
 
+    /// <summary>
+    /// Publishes one LLM call (a secret prompt and completion) through the Gateway adapter and the real emitter.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Build the adapter over the harness emitter.
+    /// 2. Build the request with project and user, and a response with tokens and cost (an error when asked).
+    /// 3. Publish.
+    /// </remarks>
     private static void PublishCall(TelemetryHarness harness, bool isError = false)
     {
         var publisher = new ObservabilityLlmCallTelemetryPublisherAdapter(harness.Provider.GetRequiredService<ILlmSpanEmitter>());

@@ -38,9 +38,18 @@ public sealed class RunSpanTrackerTests : IDisposable
     /// <summary>Removes the listener.</summary>
     public void Dispose() => _listener.Dispose();
 
+    /// <summary>Builds a node context for a run carrying the given traceparent and optional run start time.</summary>
     private static NodeContext Node(Guid runId, string traceParent, DateTime? started = null, string nodeId = "n1") =>
         new(runId, Guid.NewGuid(), nodeId, "test.echo", new Dictionary<string, string>(), 1, null, null, TraceParent: traceParent, RunStartedUtc: started);
 
+    /// <summary>
+    /// Makes a random sampled W3C traceparent and returns its trace and span ids so tests can assert parentage.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Create random trace and span ids.
+    /// 2. Format them as version 00 with the sampled flag.
+    /// </remarks>
     private static string NewTraceParent(out ActivityTraceId traceId, out ActivitySpanId spanId)
     {
         traceId = ActivityTraceId.CreateRandom();
@@ -48,6 +57,7 @@ public sealed class RunSpanTrackerTests : IDisposable
         return $"00-{traceId}-{spanId}-01";
     }
 
+    /// <summary>Returns the stopped spans of one operation that belong to the given run.</summary>
     private List<Activity> SpansOf(Guid runId, string operation) =>
         _stopped.Where(a => a.OperationName == operation && (string?)a.GetTagItem(TelemetryAttributeNames.PlatformRunId) == runId.ToString()).ToList();
 

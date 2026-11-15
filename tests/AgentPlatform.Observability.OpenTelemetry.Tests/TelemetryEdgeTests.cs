@@ -38,6 +38,7 @@ public sealed class EdgeHost : IAsyncDisposable
     /// <summary>The client talking to the in-memory server.</summary>
     public HttpClient Client { get; }
 
+    /// <summary>Wraps the started app and its span list, and builds the in-memory client.</summary>
     private EdgeHost(WebApplication app, List<Activity> spans)
     {
         _app = app;
@@ -160,8 +161,10 @@ public sealed class TelemetryEdgeTests
     private const string ChosenSpanId = "b7ad6b7169203331";
     private static readonly (string, string) SampledParent = ("traceparent", $"00-{ChosenTraceId}-{ChosenSpanId}-01");
 
+    /// <summary>Returns the trace id field of a traceparent.</summary>
     private static string TraceIdOf(string traceParent) => traceParent.Split('-')[1];
 
+    /// <summary>Returns the trace flags field of a traceparent.</summary>
     private static string FlagsOf(string traceParent) => traceParent.Split('-')[3];
 
     /// <summary>T3: a public request cannot choose the run's trace id or force sampling; its context is only a link.</summary>
@@ -363,6 +366,7 @@ public sealed class LoopbackListener : IDisposable
     /// <summary>The base URL of the listener, ending with a slash.</summary>
     public string Url { get; }
 
+    /// <summary>Wraps the started listener and its URL.</summary>
     private LoopbackListener(HttpListener listener, string url)
     {
         _listener = listener;

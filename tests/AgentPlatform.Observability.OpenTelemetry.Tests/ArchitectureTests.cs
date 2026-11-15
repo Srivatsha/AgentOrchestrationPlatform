@@ -20,6 +20,15 @@ public sealed class ArchitectureTests
 
     private const string Adapter = "AgentPlatform.Observability.OpenTelemetry";
 
+    /// <summary>
+    /// Finds the repository root by walking up from the test output to the folder holding the solution file.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Start at the test base directory.
+    /// 2. Walk to the parent until a folder contains the solution.
+    /// 3. Return it, or throw when none is found.
+    /// </remarks>
     private static string RepositoryRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
@@ -31,10 +40,12 @@ public sealed class ArchitectureTests
         return directory?.FullName ?? throw new InvalidOperationException("Could not find the repository root from " + AppContext.BaseDirectory);
     }
 
+    /// <summary>Lists the project files under a repository folder, excluding build output.</summary>
     private static IEnumerable<string> ProjectFiles(string folder) =>
         Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), folder), "*.csproj", SearchOption.AllDirectories)
             .Where(p => !p.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") && !p.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"));
 
+    /// <summary>Lists the OpenTelemetry package names a project file references or versions.</summary>
     private static IEnumerable<string> OpenTelemetryPackages(string csproj) =>
         XDocument.Load(csproj).Descendants()
             .Where(e => e.Name.LocalName is "PackageReference" or "PackageVersion")
@@ -241,11 +252,13 @@ public sealed class ArchitectureTests
         }
     }
 
+    /// <summary>Lists source files under src that are not in an Observability project, excluding build output.</summary>
     private static IEnumerable<string> SourceFilesOutsideObservability() =>
         Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src"), "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
             .Where(f => !Path.GetRelativePath(Path.Combine(RepositoryRoot(), "src"), f).StartsWith("AgentPlatform.Observability.", StringComparison.Ordinal));
 
+    /// <summary>Returns a file's lines without comment-only lines, so a rule scans code and not prose.</summary>
     private static string CodeOnly(string file) =>
         string.Join('\n', File.ReadAllLines(file).Where(l => !l.TrimStart().StartsWith("//", StringComparison.Ordinal)));
 

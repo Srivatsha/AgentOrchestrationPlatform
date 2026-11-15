@@ -15,6 +15,7 @@ public sealed class SanitizingProcessorFailureTests
 
     private sealed class MaskingFilter : IRedactionFilter
     {
+        /// <summary>Masks the test secret.</summary>
         public string Redact(string content) => content.Replace(Secret, "[REDACTED]");
     }
 

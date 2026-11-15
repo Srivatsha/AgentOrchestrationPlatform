@@ -61,6 +61,7 @@ public sealed class ProviderSettingsHardeningTests
             _missing = missing.ToHashSet();
         }
 
+        /// <summary>Throws ProviderKeyMissing for the providers listed as missing; returns a project-scoped key for the rest.</summary>
         public Task<ResolvedProviderKey> ResolveAsync(Guid tenantId, Guid? projectId, string providerId, bool requireProjectKeys, CancellationToken ct) =>
             _missing.Contains(providerId)
                 ? throw new ProviderKeyMissingException(providerId, _projectKeyRequired)
@@ -69,6 +70,7 @@ public sealed class ProviderSettingsHardeningTests
 
     private static LlmRequest Request() => new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "classification", new[] { new LlmMessage("user", "hi") });
 
+    /// <summary>Builds the routing policy over the given clients and resolver with the switch fixed to the given value.</summary>
     private static DefaultModelRoutingPolicy Policy(IProviderKeyResolver resolver, bool requireProjectKeys, params ILlmProviderClient[] clients) =>
         new(
             new FixedRoutingTableProvider(clients.Select(c => new RoutingTableEntry(c.ProviderId, "model-x")).ToArray()),
@@ -137,6 +139,7 @@ public sealed class ProviderSettingsHardeningTests
     /// <summary>A reader that holds only a tenant default key (no project key anywhere).</summary>
     private sealed class TenantDefaultOnlyReader : IProviderKeySecretReader
     {
+        /// <summary>Returns a credential for the tenant default scope only; a project scope has none.</summary>
         public Task<ProviderCredential?> ReadAsync(ProviderKeyScope scope, string providerId, CancellationToken ct) =>
             Task.FromResult<ProviderCredential?>(scope.ProjectId is null ? new ProviderCredential(Guid.NewGuid(), FakeKey) : null);
     }
@@ -146,8 +149,10 @@ public sealed class ProviderSettingsHardeningTests
     {
         public int Reads { get; private set; }
 
+        /// <summary>Returns true on the first read and false on every read after it.</summary>
         public Task<bool> GetRequireProjectKeysAsync(Guid tenantId, CancellationToken ct) => Task.FromResult(++Reads == 1);
 
+        /// <summary>Ignores writes: this store only models reads that flip.</summary>
         public Task SetRequireProjectKeysAsync(Guid tenantId, bool requireProjectKeys, Guid actorUserId, CancellationToken ct) => Task.CompletedTask;
     }
 

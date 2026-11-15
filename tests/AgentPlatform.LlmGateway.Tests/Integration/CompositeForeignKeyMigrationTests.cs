@@ -24,6 +24,7 @@ public sealed class CompositeForeignKeyMigrationTests : IClassFixture<LlmKeysFix
 
     private readonly LlmKeysFixture _fx;
 
+    /// <summary>Receives the shared database fixture.</summary>
     public CompositeForeignKeyMigrationTests(LlmKeysFixture fixture) => _fx = fixture;
 
     private const string InsertKeySql = @"
@@ -187,9 +188,18 @@ public sealed class CompositeForeignKeyMigrationTests : IClassFixture<LlmKeysFix
         }
     }
 
+    /// <summary>Inserts a project key row for the given tenant and project, with a unique vault path.</summary>
     private static void Insert(SqlConnection connection, Guid tenant, Guid project) =>
         Exec(connection, InsertKeySql, ("@T", tenant), ("@P", project), ("@Path", $"kv/f1/{Guid.NewGuid():N}"), ("@U", LlmKeysFixture.DevUserId));
 
+    /// <summary>
+    /// Returns each project-scoped foreign key as "name:column count", so a test can see whether the key is single or composite.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Query the foreign key catalog for the two keys of interest.
+    /// 2. Return name and column count per key, ordered by name.
+    /// </remarks>
     private static List<string> ForeignKeySnapshot(SqlConnection connection)
     {
         using var command = connection.CreateCommand();
@@ -217,14 +227,24 @@ public sealed class CompositeForeignKeyMigrationTests : IClassFixture<LlmKeysFix
             .Where(b => !string.IsNullOrWhiteSpace(b));
     }
 
+    /// <summary>True when the embedded resource is a schema migration script.</summary>
     private static bool IsSchemaScript(string resourceName) => resourceName.Contains(ScriptMarker, StringComparison.Ordinal);
 
+    /// <summary>
+    /// True when the script file name sorts at or after the target migration prefix.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Cut the file name from the resource name.
+    /// 2. Compare it ordinally with the prefix.
+    /// </remarks>
     private static bool IsAtOrAfter(string resourceName)
     {
         var file = resourceName[(resourceName.IndexOf(ScriptMarker, StringComparison.Ordinal) + ScriptMarker.Length)..];
         return string.CompareOrdinal(file, ScriptPrefix) >= 0;
     }
 
+    /// <summary>Applies the filtered embedded migration scripts to a database, one transaction per script, journaled like the real migrator.</summary>
     private static DbUp.Engine.DatabaseUpgradeResult Apply(string connectionString, Assembly assembly, Func<string, bool> filter) =>
         DeployChanges.To.SqlDatabase(connectionString)
             .WithScriptsEmbeddedInAssembly(assembly, filter)
@@ -234,6 +254,7 @@ public sealed class CompositeForeignKeyMigrationTests : IClassFixture<LlmKeysFix
             .Build()
             .PerformUpgrade();
 
+    /// <summary>Runs one non-query SQL statement with the given parameters.</summary>
     private static void Exec(SqlConnection connection, string sql, params (string Name, object Value)[] parameters)
     {
         using var command = connection.CreateCommand();
@@ -246,6 +267,7 @@ public sealed class CompositeForeignKeyMigrationTests : IClassFixture<LlmKeysFix
         command.ExecuteNonQuery();
     }
 
+    /// <summary>Runs a scalar SQL query with the given parameters and returns the first value as T.</summary>
     private static T Scalar<T>(SqlConnection connection, string sql, params (string Name, object Value)[] parameters)
     {
         using var command = connection.CreateCommand();

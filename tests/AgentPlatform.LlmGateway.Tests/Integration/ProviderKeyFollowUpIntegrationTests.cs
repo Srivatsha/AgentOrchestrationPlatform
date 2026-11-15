@@ -41,12 +41,16 @@ public sealed class LevelCapturingLoggerProvider : ILoggerProvider
     {
         private readonly LevelCapturingLoggerProvider _owner;
 
+        /// <summary>Creates a logger that writes into its owning provider.</summary>
         public Capture(LevelCapturingLoggerProvider owner) => _owner = owner;
 
+        /// <inheritdoc/>
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
+        /// <inheritdoc/>
         public bool IsEnabled(LogLevel logLevel) => true;
 
+        /// <inheritdoc/>
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
             lock (_owner._lines)
@@ -65,6 +69,7 @@ public sealed class ProviderKeyFollowUpIntegrationTests : IClassFixture<LlmKeysF
 
     private readonly LlmKeysFixture _fx;
 
+    /// <summary>Receives the shared database fixture.</summary>
     public ProviderKeyFollowUpIntegrationTests(LlmKeysFixture fixture) => _fx = fixture;
 
     /// <summary>An in-memory Vault with a changeable prefix that records writes and deletes and can fail deletes.</summary>
@@ -86,21 +91,25 @@ public sealed class ProviderKeyFollowUpIntegrationTests : IClassFixture<LlmKeysF
 
         public IReadOnlyCollection<string> DeletablePathPrefixes => PreviousPrefixes.Append(Prefix).ToArray();
 
+        /// <inheritdoc/>
         public string BuildPath(Guid tenantId, Guid? projectId, string providerId) =>
             $"{Prefix}/tenants/{tenantId:D}/projects/{(projectId.HasValue ? projectId.Value.ToString("D") : "default")}/{Uri.EscapeDataString(providerId)}";
 
+        /// <inheritdoc/>
         public Task WriteAsync(string path, string apiKey, CancellationToken ct)
         {
             Secrets[path] = apiKey;
             return Task.CompletedTask;
         }
 
+        /// <inheritdoc/>
         public Task<string?> ReadAsync(string path, CancellationToken ct)
         {
             Read.Add(path);
             return Task.FromResult(Secrets.TryGetValue(path, out var v) ? v : null);
         }
 
+        /// <inheritdoc/>
         public async Task DeleteAsync(string path, CancellationToken ct)
         {
             if (OnDelete is not null)
@@ -120,6 +129,15 @@ public sealed class ProviderKeyFollowUpIntegrationTests : IClassFixture<LlmKeysF
 
     private sealed record Seeded(Guid Tenant, Guid[] Projects);
 
+    /// <summary>
+    /// Seeds a tenant with the requested number of projects and returns their ids.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Insert the tenant.
+    /// 2. Insert each project under it.
+    /// 3. Return the ids.
+    /// </remarks>
     private static async Task<Seeded> SeedAsync(int projects)
     {
         var tenant = Guid.NewGuid();
@@ -140,17 +158,22 @@ public sealed class ProviderKeyFollowUpIntegrationTests : IClassFixture<LlmKeysF
         return new Seeded(tenant, ids.ToArray());
     }
 
+    /// <summary>Builds a key store over the test database with the given cipher and vault.</summary>
     private SqlProviderKeyStore Store(AesGcmProviderKeyCipher? cipher, IProviderKeyVault? vault, ILoggerFactory? logs = null) =>
         new(new TestLlmSettingsFactory(), TimeProvider.System, (logs ?? NullLoggerFactory.Instance).CreateLogger<SqlProviderKeyStore>(), cipher, vault);
 
+    /// <summary>Builds a cipher with a random key under the given key id.</summary>
     private static AesGcmProviderKeyCipher Cipher(string id) => new(RandomNumberGenerator.GetBytes(32), id);
 
+    /// <summary>Builds a two-key ring (old and new) whose current key is the new one, to model a key-encryption-key rotation.</summary>
     private static AesGcmProviderKeyCipher Ring(string oldId, byte[] oldKey, string newId, byte[]? newKey = null) =>
         new(new Dictionary<string, byte[]> { [oldId] = (byte[])oldKey.Clone(), [newId] = newKey ?? RandomNumberGenerator.GetBytes(32) }, newId);
 
+    /// <summary>Builds a resolver over the store with a zero-lifetime cache, so every call reads through.</summary>
     private ProviderKeyResolver Resolver(SqlProviderKeyStore store) =>
         new(store, new ProviderKeyCache(TimeProvider.System, TimeSpan.Zero), NullLogger<ProviderKeyResolver>.Instance);
 
+    /// <summary>Reads the key-encryption-key id stored on the tenant default row or the project row.</summary>
     private static Task<string?> RowKekId(Guid tenant, Guid? project, string provider) =>
         project is null
             ? LlmKeysFixture.ScalarAsync<string>("SELECT KekId FROM llm.TenantProviderKeys WHERE TenantId = @p0 AND ProviderId = @p1", tenant, provider)

@@ -65,8 +65,18 @@ public sealed class OpenTelemetryRunTraceTests : IAsyncLifetime
         private readonly ObservabilityLlmCallTelemetryPublisherAdapter _publisher = new(
             new OpenInferenceLlmSpanEmitter(new DefaultRedactionFilter(), new[] { new NullTelemetryExporter() }, NullLogger<OpenInferenceLlmSpanEmitter>.Instance));
 
+        /// <summary>Claims only the test.llm node type.</summary>
         public bool CanHandle(string nodeType) => nodeType == "test.llm";
 
+        /// <summary>
+        /// Publishes one LLM call through the real Gateway adapter and emitter, then reports success.
+        /// </summary>
+        /// <remarks>
+        /// Steps:
+        /// 1. Build a request for the running run and tenant, and a canned response with token counts and cost.
+        /// 2. Publish both through the publisher, which emits the LLM span as a child of the node span.
+        /// 3. Return a Succeeded result.
+        /// </remarks>
         public Task<NodeResult> ExecuteAsync(NodeContext context, CancellationToken cancellationToken)
         {
             _publisher.Publish(
@@ -118,6 +128,15 @@ public sealed class OpenTelemetryRunTraceTests : IAsyncLifetime
         await _host.DisposeAsync();
     }
 
+    /// <summary>
+    /// Seeds a three-node workflow (echo, LLM, terminal) and a run history row for it.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Seed the workflow version with the nodes and edges.
+    /// 2. Seed the run history row for a new run id.
+    /// 3. Return the run and version ids.
+    /// </remarks>
     private async Task<(Guid RunId, Guid VersionId)> SeedRunAsync()
     {
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
@@ -129,6 +148,14 @@ public sealed class OpenTelemetryRunTraceTests : IAsyncLifetime
         return (runId, version);
     }
 
+    /// <summary>
+    /// Flushes the tracer provider and returns every span exported so far.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Force a flush so batched spans reach the in-memory exporter.
+    /// 2. Return a snapshot of the sink.
+    /// </remarks>
     private IReadOnlyList<Activity> Flush()
     {
         _app.Services.GetRequiredService<TracerProvider>().ForceFlush(5000);
@@ -248,6 +275,14 @@ public sealed class OpenTelemetryRunTraceTests : IAsyncLifetime
         Assert.Equal(3, spans.Count(s => s.OperationName == TelemetryNames.NodeActivity && s.TraceId == run.TraceId));
     }
 
+    /// <summary>
+    /// Returns the platform outcome tag from a tag list, or null when absent.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Walk the tags.
+    /// 2. Return the string value of the outcome tag, else null.
+    /// </remarks>
     private static string? TagValue(ReadOnlySpan<KeyValuePair<string, object?>> tags)
     {
         foreach (var tag in tags)

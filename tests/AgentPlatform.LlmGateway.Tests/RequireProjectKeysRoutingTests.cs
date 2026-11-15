@@ -21,9 +21,11 @@ namespace AgentPlatform.LlmGateway.Tests;
 
 public sealed class RequireProjectKeysRoutingTests
 {
+    /// <summary>Builds a classification request, optionally scoped to a project.</summary>
     private static LlmRequest Request(Guid? projectId = null) =>
         new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "classification", new[] { new LlmMessage("user", "hi") }, ProjectId: projectId);
 
+    /// <summary>Builds the routing policy over the chain, clients, resolver and settings given.</summary>
     private static DefaultModelRoutingPolicy Policy(
         RoutingTableEntry[] chain, ILlmProviderClient[] clients, IProviderKeyResolver resolver, FixedSettingsStore settings, ConfigurableCircuitBreakerGate? gate = null) =>
         new(new FixedRoutingTableProvider(chain), gate ?? new ConfigurableCircuitBreakerGate(), new FixedProviderRegistry(clients), resolver, settings, NullLogger<DefaultModelRoutingPolicy>.Instance);

@@ -33,6 +33,15 @@ public sealed class TraceContextReplayTests
         EventType.EventRaised, EventType.SubOrchestrationInstanceCompleted, EventType.SubOrchestrationInstanceFailed,
     };
 
+    /// <summary>
+    /// Loads a golden history fixture, optionally stamping trace context into the start input to model a run begun after tracing shipped.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the JSON fixture and deserialize each event into its DurableTask history type (an ExecutionFailed record is read as a completed event).
+    /// 2. When asked, add a traceparent and tracestate to the ExecutionStarted input.
+    /// 3. Return the events.
+    /// </remarks>
     private static IList<HistoryEvent> Load(string fixture, bool withTraceContext)
     {
         var path = Path.Combine(AppContext.BaseDirectory, "ReplayTests", "GoldenHistories", fixture);
@@ -58,6 +67,14 @@ public sealed class TraceContextReplayTests
         return events;
     }
 
+    /// <summary>
+    /// Runs the real workflow orchestration over a recorded past plus new events, as the DurableTask executor would on a replay.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Build the runtime state from the past events and add the new ones.
+    /// 2. Run the orchestration through the executor and return its actions.
+    /// </remarks>
     private static OrchestratorExecutionResult Execute(IEnumerable<HistoryEvent> past, IEnumerable<HistoryEvent> newEvents)
     {
         var state = new OrchestrationRuntimeState(past.ToList());
@@ -70,6 +87,15 @@ public sealed class TraceContextReplayTests
         return new TaskOrchestrationExecutor(state, orchestration, BehaviorOnContinueAsNew.Carryover, null, ErrorPropagationMode.SerializeExceptions).Execute();
     }
 
+    /// <summary>
+    /// Replays a fixture from every decision-boundary and asserts it completes with the same final node as recorded.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Load the fixture and find each later OrchestratorStarted boundary.
+    /// 2. For each boundary replay the past alone and assert it does not fail (the nondeterminism check).
+    /// 3. Replay the remaining input events and assert Completed with the recorded FinalNodeId.
+    /// </remarks>
     private static void ReplayAtEveryBoundary(string fixture, bool withTraceContext)
     {
         var events = Load(fixture, withTraceContext);

@@ -270,16 +270,20 @@ internal sealed class WarningCaptureProvider : ILoggerProvider
         private readonly string _category;
         private readonly System.Collections.Concurrent.ConcurrentQueue<string> _sink;
 
+        /// <summary>Creates a logger that queues warnings and errors of one category.</summary>
         public Capture(string category, System.Collections.Concurrent.ConcurrentQueue<string> sink)
         {
             _category = category;
             _sink = sink;
         }
 
+        /// <inheritdoc/>
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
+        /// <inheritdoc/>
         public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
 
+        /// <inheritdoc/>
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
             if (logLevel >= LogLevel.Warning)

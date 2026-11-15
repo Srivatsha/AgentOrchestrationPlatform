@@ -111,6 +111,7 @@ internal sealed class SentinelCapture : EventListener, ILoggerProvider
         base.Dispose();
     }
 
+    /// <summary>Stores one metric measurement as "meter/name=value|tags" under a lock.</summary>
     private void Record(Instrument instrument, double value, ReadOnlySpan<KeyValuePair<string, object?>> tags)
     {
         var text = $"{instrument.Meter.Name}/{instrument.Name}={value}|" + string.Join(',', tags.ToArray().Select(t => $"{t.Key}={t.Value}"));
@@ -125,17 +126,21 @@ internal sealed class SentinelCapture : EventListener, ILoggerProvider
         private readonly SentinelCapture _owner;
         private readonly string _category;
 
+        /// <summary>Creates a logger for one category that writes into its owning capture.</summary>
         public Capture(SentinelCapture owner, string category)
         {
             _owner = owner;
             _category = category;
         }
 
+        /// <inheritdoc/>
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;
 
+        /// <inheritdoc/>
         public bool IsEnabled(LogLevel logLevel) => true;
 
+        /// <inheritdoc/>
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
             var line = $"{logLevel}|{_category}|{formatter(state, exception)}|{exception}";

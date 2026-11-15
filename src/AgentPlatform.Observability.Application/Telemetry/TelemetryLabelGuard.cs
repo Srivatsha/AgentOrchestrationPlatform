@@ -75,6 +75,16 @@ public sealed partial class TelemetryLabelGuard
     /// <returns>The outcome when it is in the closed set, otherwise "other". Exception text can never become a label.</returns>
     public static string Outcome(string? outcome) => outcome is not null && Outcomes.Contains(outcome) ? outcome : "other";
 
+    /// <summary>
+    /// Admits an id as a metric label value under a fixed cap, so a label can never carry a secret or grow without bound.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Reject null, non id-shaped values, and any value the redaction filter would change (it looks like a secret): return Unknown.
+    /// 2. Return a value already admitted.
+    /// 3. Return Unknown once the known set reached the cap (it can overshoot by the number of racing threads at most).
+    /// 4. Otherwise remember the value and return it.
+    /// </remarks>
     private static string Admit(string? value, ConcurrentDictionary<string, byte> known, int cap)
     {
         // A value the redaction filter would change looks like a secret (an api key, a card number): never a label.

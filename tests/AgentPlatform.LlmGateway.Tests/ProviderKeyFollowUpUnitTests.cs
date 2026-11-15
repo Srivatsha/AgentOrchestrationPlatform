@@ -32,6 +32,7 @@ namespace AgentPlatform.LlmGateway.Tests;
 
 public sealed class ProviderKeyFollowUpUnitTests
 {
+    /// <summary>Returns a random 32-byte key-encryption key as base64.</summary>
     private static string NewKekBase64() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
     // ---------------------------------------------------------------- V3

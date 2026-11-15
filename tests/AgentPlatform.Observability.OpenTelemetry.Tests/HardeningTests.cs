@@ -27,6 +27,7 @@ public sealed class HardeningTests
 
     private sealed class OkHandler : HttpMessageHandler
     {
+        /// <summary>Answers every request with 200.</summary>
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
     }
@@ -92,12 +93,23 @@ public sealed class HardeningTests
     {
         private readonly List<string> _sink;
 
+        /// <summary>Creates a handler that records requests into the given list.</summary>
         public SpyHandler(List<string> sink) => _sink = sink;
 
+        /// <summary>Records the request and answers 200 (asynchronous path).</summary>
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(Record(request));
 
+        /// <summary>Records the request and answers 200 (synchronous path).</summary>
         protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken) => Record(request);
 
+        /// <summary>
+        /// Records the request path and whether it carried the api-key header (never the value), then answers 200.
+        /// </summary>
+        /// <remarks>
+        /// Steps:
+        /// 1. Under the lock add "path|key" or "path|nokey".
+        /// 2. Return an empty 200.
+        /// </remarks>
         private HttpResponseMessage Record(HttpRequestMessage request)
         {
             lock (_sink)

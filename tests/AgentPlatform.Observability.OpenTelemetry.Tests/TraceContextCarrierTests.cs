@@ -11,6 +11,7 @@ namespace AgentPlatform.Observability.OpenTelemetry.Tests;
 /// <summary>Trace context carrier behaviour.</summary>
 public sealed class TraceContextCarrierTests
 {
+    /// <summary>Registers a listener that samples every platform activity so activities are real, and returns it for disposal.</summary>
     private static ActivityListener Listen()
     {
         var listener = new ActivityListener

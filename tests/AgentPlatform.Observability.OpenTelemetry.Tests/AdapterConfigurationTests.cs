@@ -19,6 +19,7 @@ namespace AgentPlatform.Observability.OpenTelemetry.Tests;
 /// <summary>Configuration behaviour of the adapter and of the record exporter selection.</summary>
 public sealed class AdapterConfigurationTests
 {
+    /// <summary>Builds options with the given exporter name and OTLP endpoint.</summary>
     private static ObservabilityOptions Options(string? exporter, string? endpoint) => new()
     {
         Exporter = exporter,

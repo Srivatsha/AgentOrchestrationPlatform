@@ -21,6 +21,15 @@ public sealed class OtlpWireTests
 
     private sealed record Received(string Path, string? ApiKey, string? ContentType, int Length);
 
+    /// <summary>
+    /// Runs an action while a loopback listener records each OTLP request it receives (path, api-key, content type, length).
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Start the listener.
+    /// 2. Run a background loop that records each request and answers 200.
+    /// 3. Run the action, then stop the loop and return what was received.
+    /// </remarks>
     private static async Task<List<Received>> CaptureAsync(Func<Task> act)
     {
         var received = new List<Received>();
@@ -65,6 +74,7 @@ public sealed class OtlpWireTests
         }
     }
 
+    /// <summary>Builds configuration for an OTLP http/protobuf exporter with a secret api-key header, with or without metrics.</summary>
     private static Dictionary<string, string?> Settings(bool exportMetrics) => new()
     {
         ["Observability:Exporter"] = "Otlp",

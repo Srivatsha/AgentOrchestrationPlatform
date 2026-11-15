@@ -61,6 +61,15 @@ public sealed class CancelRestartReplayTests
         return (runId, tenantId, workflowVersionId);
     }
 
+    /// <summary>
+    /// Polls until the run has an approval task row, and returns it; fails with the Approvals and Worker diagnostics when none appears in time.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Compute the deadline.
+    /// 2. Every 500 ms read the task row for the run and return it once present.
+    /// 3. On timeout throw with the captured Approvals warnings and Worker log lines to explain why.
+    /// </remarks>
     private static async Task<(Guid TaskId, string Status)> WaitForPendingTaskAsync(Guid runId, TimeSpan timeout, WorkerProcessHandle? worker = null, ApprovalsHitlTestHost? approvals = null)
     {
         var deadline = DateTime.UtcNow + timeout;

@@ -226,6 +226,14 @@ public sealed class RunSpanTracker
         /// <summary>The node span, or null when nothing is listening.</summary>
         public Activity? Activity { get; }
 
+        /// <summary>
+        /// Creates the scope around a started node span; only the tracker constructs it.
+        /// </summary>
+        /// <remarks>
+        /// Steps:
+        /// 1. Keep the node span (null when no listener is attached).
+        /// 2. Remember the ambient Activity that was current before the span started, so Dispose can restore it.
+        /// </remarks>
         internal NodeSpanScope(Activity? activity, Activity? ambient)
         {
             Activity = activity;

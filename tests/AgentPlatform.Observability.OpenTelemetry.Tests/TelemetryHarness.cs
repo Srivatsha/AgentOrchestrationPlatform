@@ -44,6 +44,7 @@ public sealed class TelemetryHarness : IDisposable
         }
     }
 
+    /// <summary>Wraps the built provider and span list, and starts listening to the platform meter.</summary>
     private TelemetryHarness(ServiceProvider provider, List<Activity> spans)
     {
         Provider = provider;
@@ -98,6 +99,7 @@ public sealed class TelemetryHarness : IDisposable
         }
     }
 
+    /// <summary>Stores one metric measurement with a copy of its tags under a lock.</summary>
     private void Record(Instrument instrument, double value, ReadOnlySpan<KeyValuePair<string, object?>> tags)
     {
         var copy = new Dictionary<string, object?>();
