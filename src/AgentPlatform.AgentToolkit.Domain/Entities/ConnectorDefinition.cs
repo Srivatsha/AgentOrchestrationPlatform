@@ -27,8 +27,17 @@ public sealed class ConnectorDefinition
     /// <summary>Semantic version string for this connector implementation (e.g. "1.0.0").</summary>
     public string Version { get; }
 
-    /// <summary>The set of optional capabilities this connector implementation actually supports, with no duplicates.</summary>
+    /// <summary>The set of optional capabilities this connector implementation actually supports, with no duplicates (shown as "platform features").</summary>
     public IReadOnlyCollection<ConnectorCapabilityKind> Capabilities { get; }
+
+    /// <summary>The code family that runs this connector's operations (for example "HttpApi"); stored in connectors.ConnectorRegistry.EngineType.</summary>
+    public string EngineType { get; }
+
+    /// <summary>
+    /// The operations this definition declares, each with its input and output schema. Populated for a definition built from a manifest;
+    /// empty for a definition read back through <c>IConnectorCatalogStore.GetAllAsync</c> (read operations through GetOperationsAsync).
+    /// </summary>
+    public IReadOnlyList<ConnectorOperation> Operations { get; }
 
     /// <summary>
     /// Constructs a validated connector definition. Throws immediately on any invalid input
@@ -38,6 +47,8 @@ public sealed class ConnectorDefinition
     /// <param name="displayName">Must be non-empty and at most 200 characters (matches DisplayName's NVARCHAR(200) width).</param>
     /// <param name="version">Must be non-empty and at most 50 characters (matches Version's NVARCHAR(50) width).</param>
     /// <param name="capabilities">The distinct capabilities this connector supports; may be empty (e.g. a plain API connector with no screenshot/recording/file-upload ability).</param>
+    /// <param name="engineType">The engine family (at most 50 characters). When null the connector type is used, which is what every connector did before engines were named.</param>
+    /// <param name="operations">The operations the definition declares, or null for none. Keys must be unique, match <c>^[a-z0-9_]+$</c> and belong to this connector type.</param>
     /// <exception cref="ArgumentException">Thrown when any string argument is null/whitespace or exceeds its column-width limit.</exception>
     /// <remarks>
     /// Steps:
@@ -48,16 +59,52 @@ public sealed class ConnectorDefinition
     /// 2. De-duplicate the incoming capability list (a HashSet-backed copy) since
     ///    connectors.ConnectorCapabilities' primary key is (ConnectorId, Capability) — a
     ///    duplicate here would otherwise surface only as a DB-level PK violation.
+    /// 2b. Validate the operations: each belongs to this connector type, its key matches the catalog's key format, and no key repeats.
     /// 3. Store everything as immutable, read-only state — a ConnectorDefinition never changes
     ///    after construction; a "new version" is a new ConnectorDefinition instance.
     /// </remarks>
-    public ConnectorDefinition(string connectorType, string displayName, string version, IEnumerable<ConnectorCapabilityKind> capabilities)
+    public ConnectorDefinition(
+        string connectorType,
+        string displayName,
+        string version,
+        IEnumerable<ConnectorCapabilityKind> capabilities,
+        string? engineType = null,
+        IEnumerable<ConnectorOperation>? operations = null)
     {
         ConnectorType = ValidateBounded(connectorType, nameof(connectorType), 100);
         DisplayName = ValidateBounded(displayName, nameof(displayName), 200);
         Version = ValidateBounded(version, nameof(version), 50);
         Capabilities = capabilities.Distinct().ToArray();
+        EngineType = ValidateBounded(engineType ?? ConnectorType, nameof(engineType), 50);
+
+        var list = (operations ?? Array.Empty<ConnectorOperation>()).ToList();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var operation in list)
+        {
+            if (!string.Equals(operation.ConnectorType, ConnectorType, StringComparison.Ordinal))
+            {
+                throw new ArgumentException($"Operation '{operation.OperationKey}' belongs to connector '{operation.ConnectorType}', not '{ConnectorType}'.", nameof(operations));
+            }
+
+            if (!IsValidOperationKey(operation.OperationKey))
+            {
+                throw new ArgumentException($"Operation key '{operation.OperationKey}' must match ^[a-z0-9_]+$ and be at most 100 characters.", nameof(operations));
+            }
+
+            if (!seen.Add(operation.OperationKey))
+            {
+                throw new ArgumentException($"Operation key '{operation.OperationKey}' is declared twice.", nameof(operations));
+            }
+        }
+
+        Operations = list;
     }
+
+    /// <summary>Gets whether an operation key has the catalog's key format: 1 to 100 characters, lower-case letters, digits and underscores only.</summary>
+    /// <param name="key">The candidate key.</param>
+    /// <returns>True when the key is acceptable.</returns>
+    public static bool IsValidOperationKey(string? key) =>
+        !string.IsNullOrEmpty(key) && key.Length <= 100 && key.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_');
 
     /// <summary>
     /// Convenience check used by callers deciding whether to expose an <c>ISupportsScreenshot</c>

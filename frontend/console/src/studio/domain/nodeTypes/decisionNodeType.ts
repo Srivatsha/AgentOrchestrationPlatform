@@ -27,6 +27,7 @@ const schema: JsonSchema = {
     type: 'enum',
     title: 'Operator',
     required: true,
+    default: 'Equals',
     role: 'config',
     enumValues: ['Equals', 'NotEquals', 'GreaterThan', 'GreaterThanOrEqual', 'LessThan', 'LessThanOrEqual'],
   },

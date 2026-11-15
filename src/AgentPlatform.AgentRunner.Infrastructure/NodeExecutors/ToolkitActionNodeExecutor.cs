@@ -24,6 +24,8 @@ namespace AgentPlatform.AgentRunner.Infrastructure.NodeExecutors;
 
 using System.Text.Json;
 
+using AgentPlatform.AgentCatalog.Application.Interfaces;
+using AgentPlatform.AgentCatalog.Domain.Rules;
 using AgentPlatform.AgentRunner.Application.Interfaces;
 using AgentPlatform.AgentRunner.Application.Models;
 using AgentPlatform.AgentRunner.Domain.Enums;
@@ -46,16 +48,23 @@ public sealed class ToolkitActionNodeExecutor : INodeExecutor
 
     private readonly ISessionProvider _sessionProvider;
     private readonly IConnectorRegistry _connectorRegistry;
+    private readonly IConnectorAvailabilityReader _availability;
     private readonly ILogger<ToolkitActionNodeExecutor> _logger;
 
     /// <summary>Creates the executor over the real session provider and connector registry it composes.</summary>
     /// <param name="sessionProvider">Resolves the "HttpApi"-targeted <see cref="ISessionProvider"/> - this chunk's own <see cref="HttpApiSessionProvider"/>.</param>
     /// <param name="connectorRegistry">The real Agent Toolkit connector registry.</param>
+    /// <param name="availability">Reads connector and operation availability from the operations catalog; consulted before any session is opened.</param>
     /// <param name="logger">Structured logger for this node's real HTTP calls.</param>
-    public ToolkitActionNodeExecutor(ISessionProvider sessionProvider, IConnectorRegistry connectorRegistry, ILogger<ToolkitActionNodeExecutor> logger)
+    public ToolkitActionNodeExecutor(
+        ISessionProvider sessionProvider,
+        IConnectorRegistry connectorRegistry,
+        IConnectorAvailabilityReader availability,
+        ILogger<ToolkitActionNodeExecutor> logger)
     {
         _sessionProvider = sessionProvider;
         _connectorRegistry = connectorRegistry;
+        _availability = availability;
         _logger = logger;
     }
 
@@ -66,6 +75,9 @@ public sealed class ToolkitActionNodeExecutor : INodeExecutor
     /// <remarks>
     /// Steps:
     /// 1. Parse this node's Properties into ToolkitActionNodeOptions.
+    /// 1b. Read the connector and operation availability from the operations catalog (platform built-ins, fail closed) BEFORE any
+    ///    session, credential or connector: Planned or unknown refuses with CONNECTOR_NOT_AVAILABLE / OPERATION_NOT_AVAILABLE
+    ///    (Validation, fixed message); an unreadable catalog is a Transient failure. Only HttpApi request has a runtime here.
     /// 2. Open a real session via ISessionProvider, scoped to this run/node/target/credential
     ///    scope - the real Credential Broker checkout happens here, audited under this run's id.
     /// 3. Resolve a fresh connector instance and connect it via the ToolkitSessionHandleAdapter
@@ -84,6 +96,37 @@ public sealed class ToolkitActionNodeExecutor : INodeExecutor
         catch (InvalidOperationException ex)
         {
             return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation, ex.Message);
+        }
+
+        ConnectorAvailability availability;
+        try
+        {
+            availability = await _availability.GetAsync(options.ConnectorType, options.ConnectorOperationKey, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Fail closed: an unreadable catalog is a transient error the retry policy may react to, never an execution.
+            _logger.LogWarning(ex, "Node {NodeId}: the connector operations catalog could not be read; nothing was executed.", context.NodeId);
+            return NodeResult.Failed(context.NodeId, NodeErrorCategory.Transient, "The connector catalog could not be read, so the node was not run. Try again shortly.");
+        }
+
+        if (availability.RefusalCode is { } refusal)
+        {
+            _logger.LogWarning(
+                "Node {NodeId}: toolkit node refused with {Code} (connector {ConnectorType}, operation {OperationKey}); nothing was executed.",
+                context.NodeId, refusal, options.ConnectorType, availability.EffectiveOperationKey);
+            return NodeResult.Failed(
+                context.NodeId,
+                NodeErrorCategory.Validation,
+                refusal == ConnectorOperationRule.ConnectorNotAvailableCode
+                    ? $"{refusal}: this node's connector has no available operation on this platform, so it cannot run."
+                    : $"{refusal}: this node's connector operation is not available (planned, or not found in the catalog), so it cannot run.");
+        }
+
+        if (!ConnectorOperationRule.HasRuntime(options.ConnectorType, availability.EffectiveOperationKey))
+        {
+            // Available in the catalog but this executor only knows how to run HttpApi request (arguments are Method/Url/Body).
+            return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation, $"{ConnectorOperationRule.NotAvailableCode}: this node's connector operation has no runtime in this executor.");
         }
 
         IRuntimeSessionHandle runtimeSession;

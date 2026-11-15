@@ -1,0 +1,829 @@
+[
+  {
+    "key": "toolkit.http",
+    "displayName": "Toolkit Action",
+    "category": "action",
+    "group": "Actions",
+    "description": "Calls one operation of one connector from the Agent Toolkit: choose the connector, then its operation, and the fields come from that operation. Today the only operation with a runtime is HttpApi request, so the node sends one HTTP request, using a credential scope the Credential Broker checks out for the call. The target URL is checked against the outbound allow-list before anything is sent. A connector or operation that is planned (no runtime yet) is refused.",
+    "executionModel": "Activity",
+    "properties": [
+      {
+        "name": "Url",
+        "type": "string",
+        "required": true,
+        "bindable": true,
+        "role": "input",
+        "description": "Property of the HttpApi request operation: required there, not used by other operations (so Studio asks for it only when the operation is HttpApi request). Absolute target URL. Checked against the outbound allow-list by the connector. May contain bindings.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "Method",
+        "type": "enum",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "Property of the HttpApi request operation. The HTTP method.",
+        "defaultValue": "GET",
+        "allowedValues": [
+          "GET",
+          "POST",
+          "PUT",
+          "PATCH",
+          "DELETE"
+        ],
+        "editableInStudio": true
+      },
+      {
+        "name": "Body",
+        "type": "string",
+        "required": false,
+        "bindable": true,
+        "role": "input",
+        "description": "Property of the HttpApi request operation. Request body text, sent as given. May contain bindings.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "ConnectorType",
+        "type": "string",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "Which Toolkit connector handles the call, chosen from the connector catalog (HttpApi, BrowserAutomation, and so on). A connector with no available operation is refused with CONNECTOR_NOT_AVAILABLE.",
+        "defaultValue": "HttpApi",
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "ConnectorOperationKey",
+        "type": "string",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "Which operation of the connector to run, chosen from its catalog entry. Empty means the connector's default, which only HttpApi has (request). A planned or unknown operation is refused with OPERATION_NOT_AVAILABLE.",
+        "defaultValue": "request",
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "ScopeName",
+        "type": "string",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "The credential scope the Credential Broker checks out for this call. A scope name only, never a secret, and never bindable.",
+        "defaultValue": "invoke",
+        "allowedValues": null,
+        "editableInStudio": true
+      }
+    ],
+    "outputs": [
+      {
+        "name": "statusCode",
+        "type": "number",
+        "description": "The HTTP status code of the response."
+      },
+      {
+        "name": "body",
+        "type": "string",
+        "description": "The response body text."
+      }
+    ],
+    "behaviour": {
+      "retrySupported": true,
+      "retry": "Optional MaxAttempts (1-10), BackoffSeconds (0-3600, doubles on each retry, default 5 when MaxAttempts is above 1) and TimeoutSeconds (0-86400, 0 means none) on the node. A failed attempt is retried after a durable-timer backoff; a Validation failure (a configuration error) is never retried. Without the keys the node runs once.",
+      "failure": "A missing Url (for HttpApi request) or a bad configuration fails with category Validation. A connector with no available operation is refused with the code CONNECTOR_NOT_AVAILABLE and a planned or unknown operation with OPERATION_NOT_AVAILABLE, both with category Validation, before any credential is checked out or anything is sent; an unreadable connector catalog is Transient. A refused or failed credential checkout fails with CredentialFailure. A connector timeout or transient error is Transient (retryable); a target rejection is ToolFailure. A failed node follows its OnFailure edge when it has one; otherwise the run ends Failed."
+    },
+    "limits": [
+      {
+        "name": "Outbound targets",
+        "value": "Allow-list only",
+        "description": "A URL outside the outbound allow-list, or one that resolves to a private address, is refused before any request is sent."
+      },
+      {
+        "name": "Attempts",
+        "value": "1 to 10",
+        "description": "The ceiling for MaxAttempts."
+      }
+    ],
+    "example": {
+      "title": "Read an order from an internal API",
+      "properties": {
+        "ConnectorType": "HttpApi",
+        "Method": "GET",
+        "Url": "https://orders.example.com/v1/orders/{{input.orderId}}",
+        "ScopeName": "orders-read",
+        "MaxAttempts": "3"
+      }
+    }
+  },
+  {
+    "key": "harness.turn",
+    "displayName": "Harness + LLM Turn",
+    "category": "action",
+    "group": "Actions",
+    "description": "Runs one reasoning turn of the Agent Harness through the LLM Gateway: the model is given the system instructions and the task text and answers once. Use it for classification, extraction or rewriting steps that need no tools.",
+    "executionModel": "Activity",
+    "properties": [
+      {
+        "name": "SystemInstructions",
+        "type": "string",
+        "required": true,
+        "bindable": false,
+        "role": "config",
+        "description": "The prompt that frames the turn. Authored once at design time, so it is configuration and is not bindable.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "TaskInput",
+        "type": "string",
+        "required": false,
+        "bindable": true,
+        "role": "input",
+        "description": "What the model is asked to work on. When empty, the previous node's output is used. May contain bindings.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "ComplexityHint",
+        "type": "string",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "A hint the LLM Gateway uses to choose a model tier.",
+        "defaultValue": "classification",
+        "allowedValues": null,
+        "editableInStudio": false
+      },
+      {
+        "name": "MaxContextTokens",
+        "type": "number",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "Token budget for the prompt and reply.",
+        "defaultValue": "8000",
+        "allowedValues": null,
+        "editableInStudio": false
+      },
+      {
+        "name": "ReservedForCompletionTokens",
+        "type": "number",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "Part of the budget held back for the model's reply.",
+        "defaultValue": "1000",
+        "allowedValues": null,
+        "editableInStudio": false
+      }
+    ],
+    "outputs": [
+      {
+        "name": "turnText",
+        "type": "string",
+        "description": "The model's reply text."
+      }
+    ],
+    "behaviour": {
+      "retrySupported": true,
+      "retry": "Optional MaxAttempts (1-10), BackoffSeconds (0-3600, doubles on each retry, default 5 when MaxAttempts is above 1) and TimeoutSeconds (0-86400, 0 means none) on the node. A failed attempt is retried after a durable-timer backoff; a Validation failure (a configuration error) is never retried. Without the keys the node runs once.",
+      "failure": "Exceeding the run's LLM token budget is Transient (retryable). Exceeding the Harness's internal iteration ceiling is Validation and is never retried. Any other model failure is Unknown. A failed node follows its OnFailure edge when it has one; otherwise the run ends Failed."
+    },
+    "limits": [
+      {
+        "name": "Token budget",
+        "value": "MaxContextTokens (default 8000)",
+        "description": "The prompt plus the reserved reply tokens must fit in it."
+      },
+      {
+        "name": "Run LLM budget",
+        "value": "Per run",
+        "description": "The run's overall LLM token budget also applies and fails the turn when exceeded."
+      }
+    ],
+    "example": {
+      "title": "Classify an inbound message",
+      "properties": {
+        "SystemInstructions": "Classify the message as invoice, complaint or other. Reply with one word.",
+        "TaskInput": "{{input.message}}",
+        "ComplexityHint": "classification"
+      }
+    }
+  },
+  {
+    "key": "agent.invoke",
+    "displayName": "Agent",
+    "category": "action",
+    "group": "Actions",
+    "description": "Runs one pinned, Published version of a reusable agent from the Agent Catalog. The agent may call the tools it pins, up to its own iteration and tool-call caps, and answers with a final text. There is no 'latest': a newer agent version never changes this step.",
+    "executionModel": "Activity",
+    "properties": [
+      {
+        "name": "AgentId",
+        "type": "string",
+        "required": true,
+        "bindable": false,
+        "role": "config",
+        "description": "The agent to run (a GUID). Pinned configuration, never bindable.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "AgentVersionId",
+        "type": "string",
+        "required": true,
+        "bindable": false,
+        "role": "config",
+        "description": "The exact Published agent version to run (a GUID). Pinned configuration, never bindable.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "TaskInput",
+        "type": "string",
+        "required": false,
+        "bindable": true,
+        "role": "input",
+        "description": "What the agent is asked to work on. When empty, the previous node's output is used. May contain bindings.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      }
+    ],
+    "outputs": [
+      {
+        "name": "turnText",
+        "type": "string",
+        "description": "The agent's final answer text."
+      }
+    ],
+    "behaviour": {
+      "retrySupported": true,
+      "retry": "Optional MaxAttempts (1-10), BackoffSeconds (0-3600, doubles on each retry, default 5 when MaxAttempts is above 1) and TimeoutSeconds (0-86400, 0 means none) on the node. A failed attempt is retried after a durable-timer backoff; a Validation failure (a configuration error) is never retried. Without the keys the node runs once. An agent run that used up its iteration ceiling is reported as a ToolFailure and is not retried.",
+      "failure": "A version that is missing, not Published, archived or pinning an archived tool fails with Validation. A model failure is Unknown. Exceeding the run's token budget is Transient. A tool whose connector operation is Planned is refused at run time with the code OPERATION_NOT_AVAILABLE and executes nothing. A failed node follows its OnFailure edge when it has one; otherwise the run ends Failed."
+    },
+    "limits": [
+      {
+        "name": "Tool calls",
+        "value": "Per the agent version and the tenant maximum",
+        "description": "The lower of the agent version's caps and the tenant's tool-call maximum applies."
+      },
+      {
+        "name": "Iterations",
+        "value": "The agent version's MaxIterations",
+        "description": "A bound on model-and-tool rounds in one run."
+      }
+    ],
+    "example": {
+      "title": "Run a pinned support agent on a ticket",
+      "properties": {
+        "AgentId": "00000000-0000-0000-0000-000000000000",
+        "AgentVersionId": "00000000-0000-0000-0000-000000000000",
+        "TaskInput": "{{nodes.fetch.output.body}}"
+      }
+    }
+  },
+  {
+    "key": "notify.webhook",
+    "displayName": "Notify (Webhook)",
+    "category": "action",
+    "group": "Actions",
+    "description": "Posts a message to a webhook (a chat channel or an incident tool). It reuses the toolkit.http executor with a fixed POST, so the same outbound allow-list applies.",
+    "executionModel": "Activity",
+    "properties": [
+      {
+        "name": "WebhookUrl",
+        "type": "string",
+        "required": true,
+        "bindable": false,
+        "role": "input",
+        "description": "Absolute URL of the receiver. Fixed (not bindable) so a notification target cannot be redirected by data. Checked against the outbound allow-list.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "Message",
+        "type": "string",
+        "required": true,
+        "bindable": true,
+        "role": "input",
+        "description": "The text sent as the 'text' field. May contain bindings.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "Title",
+        "type": "string",
+        "required": false,
+        "bindable": true,
+        "role": "input",
+        "description": "An optional title sent with the message. May contain bindings.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      }
+    ],
+    "outputs": [
+      {
+        "name": "statusCode",
+        "type": "number",
+        "description": "The HTTP status code of the receiver's response."
+      },
+      {
+        "name": "body",
+        "type": "string",
+        "description": "The receiver's response body text."
+      }
+    ],
+    "behaviour": {
+      "retrySupported": true,
+      "retry": "Optional MaxAttempts (1-10), BackoffSeconds (0-3600, doubles on each retry, default 5 when MaxAttempts is above 1) and TimeoutSeconds (0-86400, 0 means none) on the node. A failed attempt is retried after a durable-timer backoff; a Validation failure (a configuration error) is never retried. Without the keys the node runs once.",
+      "failure": "A missing WebhookUrl or Message fails with Validation. Delivery failures are categorised as for toolkit.http. A failed node follows its OnFailure edge when it has one; otherwise the run ends Failed."
+    },
+    "limits": [
+      {
+        "name": "Outbound targets",
+        "value": "Allow-list only",
+        "description": "A URL outside the outbound allow-list is refused before any request is sent."
+      }
+    ],
+    "example": {
+      "title": "Tell a channel a run finished",
+      "properties": {
+        "WebhookUrl": "https://hooks.example.com/services/ops-channel",
+        "Title": "Order processed",
+        "Message": "Order {{input.orderId}} finished with status {{nodes.submit.output.statusCode}}."
+      }
+    }
+  },
+  {
+    "key": "decision",
+    "displayName": "Decision",
+    "category": "decision",
+    "group": "Logic",
+    "description": "Compares one field of the previous node's output with an expected value and routes the run along the outgoing edge whose condition matches the result.",
+    "executionModel": "Activity",
+    "properties": [
+      {
+        "name": "Field",
+        "type": "string",
+        "required": true,
+        "bindable": true,
+        "role": "input",
+        "description": "The field of the previous node's output to test (for example score). A binding picks a value from any earlier node.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "Operator",
+        "type": "enum",
+        "required": true,
+        "bindable": false,
+        "role": "config",
+        "description": "The comparison.",
+        "defaultValue": "Equals",
+        "allowedValues": [
+          "Equals",
+          "NotEquals",
+          "GreaterThan",
+          "GreaterThanOrEqual",
+          "LessThan",
+          "LessThanOrEqual"
+        ],
+        "editableInStudio": true
+      },
+      {
+        "name": "ExpectedValue",
+        "type": "string",
+        "required": true,
+        "bindable": false,
+        "role": "config",
+        "description": "The value to compare with.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "MaxIterations",
+        "type": "number",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "When the decision guards a loop, a cap on how many times the loop may re-enter; read by the graph validation that refuses a loop with no way out, not by the executor.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      }
+    ],
+    "outputs": [],
+    "behaviour": {
+      "retrySupported": false,
+      "retry": "Not retried: a decision is a pure comparison and takes no retry policy.",
+      "failure": "A missing Field, ExpectedValue or an unrecognised Operator fails with Validation. A decision with no outgoing edge is a dead end and is refused by validation. A failed node follows its OnFailure edge when it has one; otherwise the run ends Failed."
+    },
+    "limits": [
+      {
+        "name": "Loop guard",
+        "value": "MaxIterations or a non-Always escape edge",
+        "description": "A loop through a decision needs a way out, or promotion is refused."
+      }
+    ],
+    "example": {
+      "title": "Is the score high enough",
+      "properties": {
+        "Field": "score",
+        "Operator": "GreaterThanOrEqual",
+        "ExpectedValue": "80"
+      }
+    }
+  },
+  {
+    "key": "approval.human",
+    "displayName": "Human Approval",
+    "category": "human",
+    "group": "Human",
+    "description": "Creates an approval task and pauses the run until a person resolves it. An approval that is rejected ends the run Cancelled. The deadline is shown to the approver and on the run timeline.",
+    "executionModel": "Activity",
+    "properties": [
+      {
+        "name": "AssigneeRule",
+        "type": "string",
+        "required": true,
+        "bindable": false,
+        "role": "config",
+        "description": "Who the task is routed to, in kind:identifier form such as role:Approver. The Approvals service owns the vocabulary.",
+        "defaultValue": "role:Approver",
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "SlaWindowMinutes",
+        "type": "number",
+        "required": true,
+        "bindable": false,
+        "role": "config",
+        "description": "The deadline, in minutes, shown to the approver.",
+        "defaultValue": "1440",
+        "allowedValues": null,
+        "editableInStudio": true
+      }
+    ],
+    "outputs": [
+      {
+        "name": "decision",
+        "type": "string",
+        "description": "The decision the approver made."
+      }
+    ],
+    "behaviour": {
+      "retrySupported": false,
+      "retry": "Not retried: the node suspends and resumes when the approval is resolved.",
+      "failure": "A failure to create the task is Transient. A rejected approval ends the run Cancelled. A failed node follows its OnFailure edge when it has one; otherwise the run ends Failed."
+    },
+    "limits": [
+      {
+        "name": "Pause",
+        "value": "Until resolved",
+        "description": "The run holds no worker while waiting; the SLA window is a displayed deadline."
+      }
+    ],
+    "example": {
+      "title": "Ask an approver before paying",
+      "properties": {
+        "AssigneeRule": "role:Approver",
+        "SlaWindowMinutes": "480"
+      }
+    }
+  },
+  {
+    "key": "wait.timer",
+    "displayName": "Wait / Timer",
+    "category": "action",
+    "group": "Flow control",
+    "description": "Pauses the run for a fixed time with a durable timer. The run holds no worker while it waits and survives a restart.",
+    "executionModel": "Orchestration",
+    "properties": [
+      {
+        "name": "Duration",
+        "type": "number",
+        "required": true,
+        "bindable": false,
+        "role": "config",
+        "description": "How long to wait. Positive.",
+        "defaultValue": "5",
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "Unit",
+        "type": "enum",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "The unit of Duration.",
+        "defaultValue": "seconds",
+        "allowedValues": [
+          "seconds",
+          "minutes",
+          "hours",
+          "days"
+        ],
+        "editableInStudio": true
+      }
+    ],
+    "outputs": [],
+    "behaviour": {
+      "retrySupported": false,
+      "retry": "Not retried.",
+      "failure": "A missing, non-positive or over-long Duration, or an unknown Unit, fails with Validation. A failed node follows its OnFailure edge when it has one; otherwise the run ends Failed."
+    },
+    "limits": [
+      {
+        "name": "Longest wait",
+        "value": "7 days",
+        "description": "A longer duration is refused."
+      }
+    ],
+    "example": {
+      "title": "Wait ten minutes before polling again",
+      "properties": {
+        "Duration": "10",
+        "Unit": "minutes"
+      }
+    }
+  },
+  {
+    "key": "parallel.fork",
+    "displayName": "Parallel Fork",
+    "category": "control",
+    "group": "Flow control",
+    "description": "Starts every outgoing branch at the same time. Pair it with a Parallel Join that waits for the branches to finish. An OnFailure edge from a fork is the fork's failure route, not a branch.",
+    "executionModel": "Orchestration",
+    "properties": [],
+    "outputs": [],
+    "behaviour": {
+      "retrySupported": false,
+      "retry": "Not retried as a node; each branch's own nodes follow their own policies.",
+      "failure": "A fork needs between 2 and 20 branches. A failure inside a branch fails the fork and follows its OnFailure edge when it has one."
+    },
+    "limits": [
+      {
+        "name": "Branches",
+        "value": "2 to 20",
+        "description": "The number of non-OnFailure outgoing edges."
+      }
+    ],
+    "example": {
+      "title": "Fetch two systems at once",
+      "properties": {}
+    }
+  },
+  {
+    "key": "parallel.join",
+    "displayName": "Parallel Join",
+    "category": "control",
+    "group": "Flow control",
+    "description": "The barrier at which a fork's branches converge. The run continues once every branch has finished.",
+    "executionModel": "Orchestration",
+    "properties": [],
+    "outputs": [
+      {
+        "name": "branches",
+        "type": "array",
+        "description": "One entry per branch, each with the nodeId it ended on and its output."
+      }
+    ],
+    "behaviour": {
+      "retrySupported": false,
+      "retry": "Not retried.",
+      "failure": "If any branch failed, the fork's failure handling applies before the join is reached."
+    },
+    "limits": [],
+    "example": {
+      "title": "Join the two fetches",
+      "properties": {}
+    }
+  },
+  {
+    "key": "loop.foreach",
+    "displayName": "For Each",
+    "category": "control",
+    "group": "Flow control",
+    "description": "Runs the body of the loop once for each item of a collection, in order. The collection comes from the previous node's output or from the run's input.",
+    "executionModel": "Orchestration",
+    "properties": [
+      {
+        "name": "Source",
+        "type": "enum",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "Where the collection comes from: the previous node's output, or the run's input payload.",
+        "defaultValue": "previous",
+        "allowedValues": [
+          "previous",
+          "input"
+        ],
+        "editableInStudio": true
+      },
+      {
+        "name": "Path",
+        "type": "string",
+        "required": false,
+        "bindable": false,
+        "role": "input",
+        "description": "Dotted path to the array inside the source JSON, for example orders or result.items[0].lines. Empty means the source itself is the array.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "MaxItems",
+        "type": "number",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "A safety cap on the number of items. A larger collection fails the node instead of being cut short.",
+        "defaultValue": "50",
+        "allowedValues": null,
+        "editableInStudio": true
+      }
+    ],
+    "outputs": [
+      {
+        "name": "count",
+        "type": "number",
+        "description": "How many iterations ran."
+      },
+      {
+        "name": "items",
+        "type": "array",
+        "description": "The final output of each iteration."
+      }
+    ],
+    "behaviour": {
+      "retrySupported": false,
+      "retry": "Not retried as a node; nodes in the body follow their own policies.",
+      "failure": "A bad Source or MaxItems, a collection that cannot be read, or one above MaxItems fails with Validation. A failed node follows its OnFailure edge when it has one; otherwise the run ends Failed."
+    },
+    "limits": [
+      {
+        "name": "Items",
+        "value": "Default 50, ceiling 500",
+        "description": "MaxItems bounds the work; total work is also bounded by the run's graph iteration ceiling."
+      }
+    ],
+    "example": {
+      "title": "Process each order line",
+      "properties": {
+        "Source": "previous",
+        "Path": "orders",
+        "MaxItems": "100"
+      }
+    }
+  },
+  {
+    "key": "workflow.call",
+    "displayName": "Call Workflow",
+    "category": "control",
+    "group": "Flow control",
+    "description": "Runs another workflow's currently promoted version as a sub-workflow and continues with its result. A workflow cannot call itself.",
+    "executionModel": "Orchestration",
+    "properties": [
+      {
+        "name": "TargetWorkflowId",
+        "type": "string",
+        "required": true,
+        "bindable": false,
+        "role": "config",
+        "description": "The workflow to call (a GUID). Its currently promoted version runs.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      }
+    ],
+    "outputs": [
+      {
+        "name": "result",
+        "type": "string",
+        "description": "The called workflow's final output."
+      }
+    ],
+    "behaviour": {
+      "retrySupported": false,
+      "retry": "Not retried as a node.",
+      "failure": "A missing or invalid TargetWorkflowId, a target with no promoted version, or exceeding the nesting depth fails the node. A failed node follows its OnFailure edge when it has one; otherwise the run ends Failed."
+    },
+    "limits": [
+      {
+        "name": "Nesting depth",
+        "value": "5",
+        "description": "Sub-workflows may be nested at most five deep."
+      }
+    ],
+    "example": {
+      "title": "Call the shared enrichment workflow",
+      "properties": {
+        "TargetWorkflowId": "00000000-0000-0000-0000-000000000000"
+      }
+    }
+  },
+  {
+    "key": "transform.set",
+    "displayName": "Transform Data",
+    "category": "action",
+    "group": "Flow control",
+    "description": "Sets or reshapes values from binding expressions, without calling anything. It runs inline in the orchestrator because it is a pure computation over the run's state.",
+    "executionModel": "Orchestration",
+    "properties": [
+      {
+        "name": "Fields",
+        "type": "string",
+        "required": true,
+        "bindable": true,
+        "role": "input",
+        "description": "One 'name = value' per line. A value that is a single binding keeps its type; otherwise it is text.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "Mode",
+        "type": "enum",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "'replace' outputs only the listed fields; 'merge' keeps the previous node's output object and sets these fields on top.",
+        "defaultValue": "replace",
+        "allowedValues": [
+          "replace",
+          "merge"
+        ],
+        "editableInStudio": true
+      }
+    ],
+    "outputs": [],
+    "behaviour": {
+      "retrySupported": false,
+      "retry": "Not retried: it is a pure computation.",
+      "failure": "A binding that does not resolve fails the node with a Validation error rather than running with a blank. The output fields are the names listed in Fields. A failed node follows its OnFailure edge when it has one; otherwise the run ends Failed."
+    },
+    "limits": [],
+    "example": {
+      "title": "Shape a request body",
+      "properties": {
+        "Fields": "amount = {{input.amount}}\ncurrency = USD",
+        "Mode": "replace"
+      }
+    }
+  },
+  {
+    "key": "terminal",
+    "displayName": "Terminal",
+    "category": "control",
+    "group": "Flow control",
+    "description": "Ends the run. The Outcome says whether the path counts as a success or a failure outcome (for example a rejection branch). A terminal has no outgoing edge, and it passes the previous node's output on as the run's final output.",
+    "executionModel": "Activity",
+    "properties": [
+      {
+        "name": "Outcome",
+        "type": "enum",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "How the run ends.",
+        "defaultValue": "Succeeded",
+        "allowedValues": [
+          "Succeeded",
+          "Failed"
+        ],
+        "editableInStudio": true
+      }
+    ],
+    "outputs": [],
+    "behaviour": {
+      "retrySupported": false,
+      "retry": "Not retried.",
+      "failure": "Reaching a terminal with Outcome Failed is a normal business outcome (for example a rejection), not an error: no error category is recorded."
+    },
+    "limits": [],
+    "example": {
+      "title": "End a rejected path",
+      "properties": {
+        "Outcome": "Failed"
+      }
+    }
+  }
+]

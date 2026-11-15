@@ -109,6 +109,8 @@ public static class AgentInvokeTestSupport
     /// <returns>The world.</returns>
     public static async Task<World> CreateWorldAsync()
     {
+        // HttpApi registers itself at Runner start in real life; arrange its row and 'request' operation for the catalog readers.
+        await ConnectorCatalogTestSeed.EnsureHttpApiRequestOperationAsync(SqlTestSupport.ConnectionString);
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
         var tenantId = await SqlTestSupport.SeedTenantAsync(connection, $"agent-invoke-{Guid.NewGuid():N}");
         await SqlTestSupport.SeedTenantQuotaAsync(connection, tenantId);
@@ -166,6 +168,32 @@ public static class AgentInvokeTestSupport
         var versionId = await world.Author.Tools.SaveDraftVersionAsync(
             toolId,
             new ToolDraft("HttpApi", operationConfigJson, inputSchemaJson, ToolSideEffect.ReadOnly, scope is null ? null : "HttpApi", scope),
+            default);
+        if (publish)
+        {
+            var rowVersion = (await world.Approver.ToolReader.GetVersionsAsync(world.TenantId, new[] { versionId }, default)).Single().RowVersion;
+            await world.Approver.Tools.PublishToolVersionAsync(versionId, rowVersion);
+        }
+
+        return (toolId, versionId);
+    }
+
+    /// <summary>
+    /// Creates a tool on any connector type and operation key (the author saves a draft with no credential scope), optionally publishing it as the approver.
+    /// Used with a <see cref="ThrowawayConnector"/>, whose operations are real catalog rows with no shipped runtime.
+    /// </summary>
+    /// <param name="world">The world.</param>
+    /// <param name="connectorType">The connector type.</param>
+    /// <param name="operationKey">The operation key the tool names.</param>
+    /// <param name="name">The tool name the model sees.</param>
+    /// <param name="publish">False to leave the version a Draft.</param>
+    /// <returns>The tool id and tool version id.</returns>
+    public static async Task<(Guid ToolId, Guid ToolVersionId)> CreateConnectorToolAsync(World world, string connectorType, string operationKey, string name, bool publish = true)
+    {
+        var toolId = await world.Author.Tools.CreateToolAsync(new CreateToolRequest(null, name, "A test tool for " + name), default);
+        var versionId = await world.Author.Tools.SaveDraftVersionAsync(
+            toolId,
+            new ToolDraft(connectorType, "{\"url\":\"https://example.test/api\"}", "{\"type\":\"object\",\"properties\":{}}", ToolSideEffect.ReadOnly, null, null) { ConnectorOperationKey = operationKey },
             default);
         if (publish)
         {

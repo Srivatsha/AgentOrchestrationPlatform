@@ -4,6 +4,9 @@
 // node type registry itself guarantees: a new node type's property form appears automatically the
 // moment its own INodeTypeDefinition is registered, with zero changes to this file).
 // Updated 2026-11-08 (build-console-design-system): Delete node is the inline danger Button.
+// Updated 2026-11-15 (build-connector-operations-catalog): a definition with `connector` / `connectorOperation` picker
+// properties (toolkit.http) gets the connector -> operation -> fields section above its other fields, and a property the
+// definition says does not apply to the node as configured (isPropertyApplicable) is hidden, never cleared.
 
 import { Button } from '../../../components/ui';
 import { useRef, type ChangeEvent } from 'react';
@@ -16,6 +19,7 @@ import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
 import type { GraphNode, ValidationIssue, WorkflowGraph } from '../../domain/types';
 import { AgentPinPicker } from './AgentPinPicker';
 import { BindingPicker } from './BindingPicker';
+import { ConnectorOperationPicker } from './ConnectorOperationPicker';
 
 /** Props for the property editor. */
 export interface NodePropertyEditorProps {
@@ -224,7 +228,8 @@ export function NodePropertyEditor({ node, definition, isStart, onPropertyChange
   const bindingIssues = bindingIssuesFor(node, dataFlow, definition);
   const schema = definition?.getPropertySchema() ?? {};
   const outputSchema = definition?.getOutputSchema?.(node);
-  const entries = Object.entries(schema);
+  const entries = Object.entries(schema).filter(([key, field]) => field.picker !== 'connector' && field.picker !== 'connectorOperation' && (definition?.isPropertyApplicable?.(node, key) ?? true));
+  const hasConnectorPicker = Object.values(schema).some((field) => field.picker === 'connector');
   const inputFields = entries.filter(([, field]) => field.role === 'input');
   const configFields = entries.filter(([, field]) => field.role === 'config');
   const outputEntries = outputSchema ? Object.entries(outputSchema) : [];
@@ -243,6 +248,8 @@ export function NodePropertyEditor({ node, definition, isStart, onPropertyChange
           className="border border-border rounded-sm px-2 py-1 text-sm bg-surface text-ink"
         />
       </div>
+
+      {hasConnectorPicker && <ConnectorOperationPicker node={node} onPropertyChange={onPropertyChange} />}
 
       {inputFields.length > 0 && (
         <div className="flex flex-col gap-3" data-testid="node-property-input-section">

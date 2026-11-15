@@ -21,6 +21,15 @@ public sealed class ConnectorRegistryRecord
     /// <summary>Maps to ConnectorRegistry.Version.</summary>
     public string Version { get; set; } = string.Empty;
 
+    /// <summary>Maps to ConnectorRegistry.EngineType (NOT NULL): the code family that runs the connector's operations.</summary>
+    public string EngineType { get; set; } = string.Empty;
+
+    /// <summary>Maps to ConnectorRegistry.Source (NOT NULL): Builtin, Migration or Definition.</summary>
+    public string Source { get; set; } = "Builtin";
+
+    /// <summary>Maps to ConnectorRegistry.TenantId (NULL = platform built-in).</summary>
+    public Guid? TenantId { get; set; }
+
     /// <summary>Navigation collection to this connector's declared capability rows.</summary>
     public List<ConnectorCapabilityRecord> Capabilities { get; set; } = new();
 }

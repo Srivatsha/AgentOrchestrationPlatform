@@ -1,0 +1,48 @@
+{
+  "manifestVersion": 1,
+  "connectorType": "HttpApi",
+  "displayName": "Generic HTTP/REST API",
+  "version": "1.0.0",
+  "engineType": "HttpApi",
+  "platformFeatures": [],
+  "operations": [
+    {
+      "key": "request",
+      "displayName": "HTTP request",
+      "category": "Requests",
+      "description": "Sends one HTTP request to a fixed, allow-listed URL. The method, URL and argument mapping are pinned in the tool's operation configuration; the agent only fills the input arguments, which become the query string (GET, HEAD, DELETE by default) or the JSON request body (every other method by default). No header ever comes from model output; authorization is applied by the credential session.",
+      "sideEffect": "Write",
+      "risk": "Normal",
+      "credentialScopeHint": "The credential scope of the target API, when it needs authorization (for example github-read).",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 10,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": true,
+        "description": "Tool input: any argument object, mapped to the query string or the request body according to the pinned configuration.",
+        "x-operationConfigSchema": {
+          "type": "object",
+          "required": [ "method", "url" ],
+          "additionalProperties": false,
+          "properties": {
+            "method": { "type": "string", "enum": [ "GET", "HEAD", "DELETE", "POST", "PUT", "PATCH" ] },
+            "url": { "type": "string", "format": "uri", "description": "Absolute http or https URL." },
+            "argumentMapping": { "type": "string", "enum": [ "query", "body" ], "description": "Defaults to query for GET, HEAD and DELETE and body otherwise." }
+          }
+        }
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "statusCode": { "type": "integer", "description": "HTTP status code of the response." },
+          "body": { "type": "string", "description": "Response body, summarised and truncated to the connector output limit." }
+        },
+        "required": [ "statusCode", "body" ]
+      }
+    }
+  ]
+}

@@ -20,4 +20,13 @@ public interface IAgentPinResolver
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The pins found, keyed by agent version id. A version that does not exist, or belongs to another tenant, is simply absent.</returns>
     Task<IReadOnlyDictionary<Guid, ResolvedAgentPin>> ResolveAsync(Guid tenantId, IReadOnlyCollection<Guid> agentVersionIds, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Resolves, read-only, the connector and operation availability each toolkit.http node of a graph names, from the operations
+    /// catalog (platform built-in connectors only, fail closed).
+    /// </summary>
+    /// <param name="graph">The graph about to be promoted.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>One entry per toolkit.http node, keyed by node id; empty when the graph has none. An unreadable catalog throws (callers fail closed).</returns>
+    Task<IReadOnlyDictionary<string, ToolkitNodeAvailability>> ResolveToolkitNodesAsync(Domain.Entities.WorkflowGraphDocument graph, CancellationToken cancellationToken);
 }

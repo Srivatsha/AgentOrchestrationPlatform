@@ -94,6 +94,39 @@ public class AgentPinPromotionRulesTests
         Assert.Contains(issues, i => i.Code == "SCOPE_NOT_ALLOWED");
     }
 
+    /// <summary>A pinned tool whose connector operation is Planned (no runtime) blocks promotion with OPERATION_NOT_AVAILABLE, naming the tool and the operation; an Available one does not.</summary>
+    [Fact]
+    public void PlannedOperationTool_IsBlocking_WithOperationNotAvailable()
+    {
+        var agent = Guid.NewGuid();
+        var version = Guid.NewGuid();
+        var planned = new ResolvedToolPin(Guid.NewGuid(), "click_tool", true, null, null, IsOperationPlanned: true, OperationKey: "click");
+        var available = new ResolvedToolPin(Guid.NewGuid(), "http_tool", true, null, null, IsOperationPlanned: false, OperationKey: "request");
+
+        var blocked = PromotionGraphValidator.Validate(Graph(agent, version.ToString()), Allowed, Pins(agent, version, planned, available));
+        var clean = PromotionGraphValidator.Validate(Graph(agent, version.ToString()), Allowed, Pins(agent, version, available));
+
+        var issue = Assert.Single(blocked, i => i.Code == "OPERATION_NOT_AVAILABLE");
+        Assert.Contains("click_tool", issue.Message);
+        Assert.Contains("click", issue.Message);
+        Assert.DoesNotContain(clean, i => i.Code == "OPERATION_NOT_AVAILABLE");
+    }
+
+    /// <summary>A pinned tool whose connector has no Available operation blocks promotion with CONNECTOR_NOT_AVAILABLE (not the operation code).</summary>
+    [Fact]
+    public void ConnectorWithNoAvailableOperation_IsBlocking_WithConnectorNotAvailable()
+    {
+        var agent = Guid.NewGuid();
+        var version = Guid.NewGuid();
+        var tool = new ResolvedToolPin(Guid.NewGuid(), "shot_tool", true, null, null, IsOperationPlanned: true, OperationKey: "click", OperationRefusalCode: "CONNECTOR_NOT_AVAILABLE");
+
+        var issues = PromotionGraphValidator.Validate(Graph(agent, version.ToString()), Allowed, Pins(agent, version, tool));
+
+        var issue = Assert.Single(issues, i => i.Code == "CONNECTOR_NOT_AVAILABLE");
+        Assert.Contains("shot_tool", issue.Message);
+        Assert.DoesNotContain(issues, i => i.Code == "OPERATION_NOT_AVAILABLE");
+    }
+
     /// <summary>With no pins resolved (null), an agent.invoke node is refused as an unknown pin rather than waved through.</summary>
     [Fact]
     public void NoResolution_IsRefused_NotWavedThrough()

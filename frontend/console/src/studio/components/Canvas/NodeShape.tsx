@@ -56,7 +56,8 @@ import type { GraphNode } from '../../domain/types';
 import { RUN_OVERLAY_LABEL, type RunNodeOverlay } from '../../domain/runs/runOverlay';
 import { RUN_BADGE } from './runBadgeStyle';
 import { NODE_HEIGHT, NODE_WIDTH, type LayoutDirection, type NodePosition } from './layout';
-import { categoryToShapeKind, computeOutPortOffset } from './nodeBoundary';
+import { isTerminalDefinition } from '../../domain/nodeTypes/terminalNodeType';
+import { shapeKindOf, computeOutPortOffset } from './nodeBoundary';
 import { clientToSvgPoint } from './svgCoordinates';
 
 /** How far beyond the connection port the "+" add-next affordance sits, in SVG units (horizontal flow). */
@@ -127,7 +128,7 @@ export interface NodeShapeProps {
  *    approval step was too close to the brand red and to danger).
  * 2. "decision" gets the warning tint - a gateway is a caution/branch point, the same role amber
  *    plays in every other diagramming tool's own gateway convention.
- * 3. "control" (terminal) reads its own Outcome config property: 'Failed' -> danger, anything else
+ * 3. The terminal type (by type id; the 'control' category is wider) reads its own Outcome config property: 'Failed' -> danger, anything else
  *    (the 'Succeeded' default, or no Outcome set at all) -> success - this is the EXACT mapping
  *    tokens.css's own header already documents ("Failed/Rejected -> danger ... Completed/Approved
  *    -> success"), so a Rejected terminal reads as a failure at a glance, not as a generic node.
@@ -139,7 +140,7 @@ export interface NodeShapeProps {
  *    including for "human", which previously kept its accent stroke even with a real validation
  *    error and so never visibly showed one.
  */
-function pickNodeColors(category: string, properties: Readonly<Record<string, string>>, hasBlockingIssue: boolean): { fillClass: string; strokeClass: string } {
+function pickNodeColors(category: string, isTerminal: boolean, properties: Readonly<Record<string, string>>, hasBlockingIssue: boolean): { fillClass: string; strokeClass: string } {
   let fillClass: string;
   let baseStrokeClass: string;
 
@@ -149,7 +150,7 @@ function pickNodeColors(category: string, properties: Readonly<Record<string, st
   } else if (category === 'decision') {
     fillClass = 'fill-warning-tint';
     baseStrokeClass = 'stroke-warning';
-  } else if (category === 'control') {
+  } else if (isTerminal) {
     const isFailedOutcome = properties.Outcome === 'Failed';
     fillClass = isFailedOutcome ? 'fill-danger-tint' : 'fill-success-tint';
     baseStrokeClass = isFailedOutcome ? 'stroke-danger' : 'stroke-success';
@@ -199,10 +200,10 @@ export function NodeShape({
   const category = definition?.category ?? 'action';
   const isDecision = category === 'decision';
   const isHuman = category === 'human';
-  const isTerminal = category === 'control';
+  const isTerminal = isTerminalDefinition(definition);
   const isTaskCard = !isDecision && !isTerminal;
 
-  const { fillClass, strokeClass } = pickNodeColors(category, node.properties, hasBlockingIssue);
+  const { fillClass, strokeClass } = pickNodeColors(category, isTerminal, node.properties, hasBlockingIssue);
   const strokeWidth = isTerminal ? 2 : 1;
 
   const label = node.displayName ?? node.nodeId;
@@ -211,7 +212,7 @@ export function NodeShape({
   const dragStateRef = useRef<DragState | null>(null);
   const suppressNextClickRef = useRef(false);
 
-  const shapeKind = categoryToShapeKind(definition?.category);
+  const shapeKind = shapeKindOf(definition);
   const port = computeOutPortOffset(shapeKind, direction);
   // Horizontal: "+" continues past the port along the flow. Vertical: the port is on the bottom
   // edge, so "+" keeps its original right-edge spot (where AddNextNodeMenu's popover opens).

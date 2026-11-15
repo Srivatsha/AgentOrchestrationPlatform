@@ -8,6 +8,7 @@
 // would let Studio's node palette offer a node type that fails the instant a workflow tries to
 // use it). Depends on Domain and its own Interfaces only, per the Project structure convention.
 
+using AgentPlatform.AgentToolkit.Application.Dtos;
 using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.AgentToolkit.Domain.Entities;
 using Microsoft.Extensions.Logging;
@@ -42,6 +43,7 @@ public sealed class ConnectorRegistrationService : IConnectorRegistrationService
     /// </summary>
     /// <param name="definition">The validated connector definition to register.</param>
     /// <param name="ct">Cancellation for the underlying database round-trip.</param>
+    /// <returns>What the store did.</returns>
     /// <exception cref="InvalidOperationException">Thrown when no runtime registration exists for <paramref name="definition"/>'s ConnectorType.</exception>
     /// <remarks>
     /// Steps:
@@ -54,7 +56,7 @@ public sealed class ConnectorRegistrationService : IConnectorRegistrationService
     ///    never any request/response content (this chunk's connectors never log raw payloads at
     ///    a production-enabled verbosity, and a registration event carries no payload anyway).
     /// </remarks>
-    public async Task RegisterAsync(ConnectorDefinition definition, CancellationToken ct)
+    public async Task<ConnectorRegistrationResult> RegisterAsync(ConnectorDefinition definition, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(definition);
 
@@ -65,10 +67,12 @@ public sealed class ConnectorRegistrationService : IConnectorRegistrationService
                 $"Cannot register catalog entry for connector type '{definition.ConnectorType}': no runtime registration exists for it in {nameof(IConnectorRegistry)}.");
         }
 
-        await _catalogStore.UpsertAsync(definition, ct).ConfigureAwait(false);
+        var result = await _catalogStore.UpsertAsync(definition, ct).ConfigureAwait(false);
 
         _logger.LogInformation(
-            "Registered connector catalog entry {ConnectorType} v{Version} ({CapabilityCount} capabilities).",
-            definition.ConnectorType, definition.Version, definition.Capabilities.Count);
+            "Registered connector catalog entry {ConnectorType} v{Version} engine {EngineType}: {Outcome} ({CapabilityCount} platform features, {OperationCount} operations declared, {Inserted} inserted, {Updated} updated, {Bumps} schema version bumps, {NotDeclared} existing operations not declared).",
+            definition.ConnectorType, definition.Version, definition.EngineType, result.Outcome, definition.Capabilities.Count,
+            definition.Operations.Count, result.OperationsInserted, result.OperationsUpdated, result.SchemaVersionBumps, result.OperationsNotDeclared);
+        return result;
     }
 }

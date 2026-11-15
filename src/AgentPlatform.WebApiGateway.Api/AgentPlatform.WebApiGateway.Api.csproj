@@ -43,6 +43,8 @@
     <ProjectReference Include="..\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj" />
     <ProjectReference Include="..\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj" />
     <ProjectReference Include="..\AgentPlatform.LlmGateway.Application\AgentPlatform.LlmGateway.Application.csproj" />
+    <!-- build-connector-operations-catalog: the node type descriptors (GET /api/v1/node-types) live in the Runner's Application layer, never its Infrastructure. -->
+    <ProjectReference Include="..\AgentPlatform.AgentRunner.Application\AgentPlatform.AgentRunner.Application.csproj" />
   </ItemGroup>
 
   <ItemGroup>

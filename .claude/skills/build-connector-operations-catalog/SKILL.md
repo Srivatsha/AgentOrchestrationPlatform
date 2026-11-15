@@ -39,7 +39,7 @@ UiPath's modern UI Automation index (docs.uipath.com, `ui-automation-modern-acti
 2. **Seed** (schema migration for the catalog rows, not DevSeed, so every environment has them):
    - HttpApi operations actually supported (request with method, path, query, headers and body per `HttpApiToolMapper`): **Available**.
    - The full browser set above: **Planned**.
-   - A starter set for Mainframe3270 (connect, send keys, read field, wait for screen text) and Slack (post message, upload file): **Planned**.
+   - A starter set for Slack (post message, upload file): **Planned**. **No Mainframe3270** (owner, 2026-11-15: skipped, no mainframe to validate against); remove its DevSeed row.
 3. **Catalog API** (Backend Dev):
    - `GET /api/v1/connectors` with counts;
    - `GET /api/v1/connectors/{type}/operations` with category, status and search;

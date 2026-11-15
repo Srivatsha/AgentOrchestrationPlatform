@@ -407,6 +407,14 @@ processor with an error status policy), not in the host.
 
 ### Looking at traces on your machine (needs Docker)
 
+**Quickest way (Aspire dashboard):** one command starts the dashboard and points all three hosts at it. Docker Desktop must be running:
+
+```powershell
+.\scripts\dev-services-up.ps1 -Telemetry      # then open http://localhost:18888
+```
+
+Without `-Telemetry` the hosts export nothing, as before. To use Jaeger or Arize instead, set up manually:
+
 Start one of the optional, off-by-default compose profiles. Both listen on `127.0.0.1` for OTLP gRPC (4317) and OTLP HTTP (4318); run only one at a time.
 
 ```powershell

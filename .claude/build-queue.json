@@ -1,0 +1,158 @@
+{
+  "_about": "The order chunks run in, kept current by the PO whenever the owner changes the order. The agent dashboard's Build Queue tab reads this file live and takes each chunk's status from .claude/build-status.md. Steps run top to bottom; chunks in one step can run together (at most two at a time, never two that share files).",
+  "updated": "2026-11-15",
+  "steps": [
+    {
+      "step": 1,
+      "label": "In progress",
+      "chunks": [
+        "build-connector-operations-catalog",
+        "build-membership-hardening"
+      ],
+      "note": "Connector catalog merged (5bc8b596). Membership hardening: approved, owner testing on side ports next."
+    },
+    {
+      "step": 2,
+      "label": "Console layout",
+      "chunks": [
+        "build-console-nav-consolidation"
+      ],
+      "note": "Queues into Runs, Assets into Projects with a Shared entry, Studio right dock (no floating windows). After membership hardening merges."
+    },
+    {
+      "step": 3,
+      "label": "Names",
+      "chunks": [
+        "build-workflow-names-per-project"
+      ],
+      "note": "Workflow names unique inside a project. After membership hardening merges."
+    },
+    {
+      "step": 4,
+      "label": "Connector framework",
+      "chunks": [
+        "build-connector-framework"
+      ],
+      "note": "ADR 0001: connectors as data, tenant connections, OpenAPI import, artifact store, 1,000-record cap."
+    },
+    {
+      "step": 5,
+      "label": "Data and MCP engines",
+      "chunks": [
+        "build-data-engine-relational",
+        "build-data-engine-documents-files",
+        "build-mcp-connector"
+      ],
+      "note": "Can run in parallel, two at a time. SQL Server, PostgreSQL, Oracle; MongoDB, CSV, Excel, S3, Azure Blob; MCP."
+    },
+    {
+      "step": 6,
+      "label": "Browser engine",
+      "chunks": [
+        "build-browser-engine"
+      ],
+      "note": "Playwright for .NET."
+    },
+    {
+      "step": 7,
+      "label": "Agent contracts",
+      "chunks": [
+        "build-agent-contracts"
+      ],
+      "note": "ADR 0002: typed input and output, envelope, submit_result, transform node."
+    },
+    {
+      "step": 8,
+      "label": "Starter agents",
+      "chunks": [
+        "build-starter-agents"
+      ],
+      "note": "Six templates, each with only its minimum tools, generated from the tenant's connections (\"Generate tools\" from a connection, plus a template wizard); no pre-created tools for every combination."
+    },
+    {
+      "step": 9,
+      "label": "Agent scope",
+      "chunks": [
+        "build-agent-sharing"
+      ],
+      "note": "Tenant or project scope, Promote to Tenant, Scope filter in Agent Hub."
+    },
+    {
+      "step": 10,
+      "label": "Capability catalog",
+      "chunks": [
+        "build-capability-catalog-and-assistant"
+      ],
+      "note": "One catalog for Studio and Agent Hub, one platform assistant."
+    },
+    {
+      "step": 11,
+      "label": "Prompt library",
+      "chunks": [
+        "build-prompt-library"
+      ],
+      "note": ""
+    },
+    {
+      "step": 12,
+      "label": "Administration (Tier 9)",
+      "chunks": [
+        "build-tenant-settings",
+        "build-promotion-review",
+        "build-approval-routing",
+        "build-audit-viewer"
+      ],
+      "note": "Approval routing also fixes SLA escalations not notifying Admins."
+    },
+    {
+      "step": 13,
+      "label": "Operate and report (Tier 11)",
+      "chunks": [
+        "build-operations-console",
+        "build-reporting",
+        "build-workflow-insights",
+        "build-queue-consumer",
+        "build-notifications"
+      ],
+      "note": ""
+    },
+    {
+      "step": 14,
+      "label": "Natural-language queries",
+      "chunks": [
+        "build-nl-data-query"
+      ],
+      "note": "Owner: last stage of the connector work."
+    },
+    {
+      "step": 15,
+      "label": "Network boundaries (last)",
+      "chunks": [
+        "build-network-boundaries"
+      ],
+      "note": "Owner: last, enterprises bring their own network policies."
+    }
+  ],
+  "notScheduled": [
+    {
+      "chunk": "build-identity-provider",
+      "note": "Was blocked on Docker; Docker Desktop is now installed. Not yet placed in the order."
+    },
+    {
+      "chunk": "build-console-sign-in",
+      "note": "Follows build-identity-provider."
+    },
+    {
+      "chunk": "build-console-soft-style",
+      "note": "Staged: owner go-ahead needed."
+    }
+  ],
+  "ownerDiscussions": [
+    "Knowledge store (document search, run artifacts)",
+    "Deployment target",
+    "Tenant and environment migration of definitions",
+    "Human-in-the-loop forms (approval forms, inputs, outputs, routing)",
+    "A2A interop (when the system matures)",
+    "Mainframe engine (skipped: no mainframe to validate against)"
+  ]
+}

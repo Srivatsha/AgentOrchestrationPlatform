@@ -48,14 +48,19 @@ public static class Program
     /// string instead of the environment variable/default).
     /// </param>
     /// <returns>
-    /// Process exit code: 0 if every requested script set applied cleanly,
-    /// 1 if any script set failed.
+    /// Process exit code: 0 if every requested script set applied cleanly
+    /// (or help was printed), 1 if any script set failed, 2 for an unknown
+    /// argument.
     /// </returns>
     /// <remarks>
     /// Steps:
     /// 1. Wire NLog as the logging provider per the solution-wide Logging
     ///    convention (never <c>Console.WriteLine</c> or the bare
     ///    <c>AddConsole()</c> provider).
+    /// 1a. If help was asked for, log the usage and stop before touching any
+    ///    database; if any argument is not recognized, log it with the usage
+    ///    and stop (exit 2). Added 2026-11-15: an agent ran <c>--help</c>,
+    ///    which used to be ignored, and migrated the default database.
     /// 2. Resolve the connection string via <see cref="ResolveConnectionString"/>.
     /// 3. Ensure the target database exists (a no-op for the shared
     ///    <c>AgentPlatformDev</c> dev database, which already exists).
@@ -77,6 +82,19 @@ public static class Program
         });
         var logger = loggerFactory.CreateLogger("AgentPlatform.DataModel.Migrations");
         var upgradeLog = new UpgradeLogAdapter(logger);
+
+        if (args.Any(a => a is "--help" or "-h" or "-?" or "/?"))
+        {
+            logger.LogInformation("{Usage}", UsageText);
+            return 0;
+        }
+
+        var unknown = FindUnknownArguments(args);
+        if (unknown.Count > 0)
+        {
+            logger.LogError("Unknown argument(s): {Arguments}. Nothing was migrated. {Usage}", string.Join(" ", unknown), UsageText);
+            return 2;
+        }
 
         var connectionString = ResolveConnectionString(args);
         var assembly = Assembly.GetExecutingAssembly();
@@ -114,6 +132,43 @@ public static class Program
             logger: logger);
 
         return seedSucceeded ? 0 : 1;
+    }
+
+    /// <summary>Usage text logged for <c>--help</c> and alongside an unknown-argument error.</summary>
+    private const string UsageText =
+        "Usage: dotnet run --project src/AgentPlatform.DataModel.Migrations -- [--connection-string <value>] [--seed]. " +
+        "Without --connection-string the AGENTPLATFORM_DATAMODEL_CONNECTIONSTRING variable is used, else the local AgentPlatformDev database. " +
+        "Build agents must always pass --connection-string for their own database.";
+
+    /// <summary>Returns every argument the tool does not recognize (anything but <c>--seed</c> and <c>--connection-string &lt;value&gt;</c>).</summary>
+    /// <param name="args">The process's command-line arguments.</param>
+    /// <returns>The unrecognized arguments, in order; empty when all are known.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Walk the arguments; accept <c>--seed</c>.
+    /// 2. Accept <c>--connection-string</c> together with the value that follows it, skipping that value.
+    /// 3. Collect anything else, including a <c>--connection-string</c> with no value.
+    /// </remarks>
+    private static List<string> FindUnknownArguments(string[] args)
+    {
+        var unknown = new List<string>();
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "--seed")
+            {
+                continue;
+            }
+
+            if (args[i] == "--connection-string" && i + 1 < args.Length)
+            {
+                i++;
+                continue;
+            }
+
+            unknown.Add(args[i]);
+        }
+
+        return unknown;
     }
 
     /// <summary>

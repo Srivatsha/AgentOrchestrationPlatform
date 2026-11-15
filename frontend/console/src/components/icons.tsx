@@ -185,6 +185,16 @@ export function IconArchive(props: IconProps) {
   );
 }
 
+/** Circled "i": more information about an item. */
+export function IconInfo(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5M12 8h.01" />
+    </svg>
+  );
+}
+
 /** Cross: close or dismiss. */
 export function IconX(props: IconProps) {
   return (

@@ -75,9 +75,8 @@ internal static class CatalogTestSupport
     {
         var tenantId = Guid.NewGuid();
         await ExecAsync("INSERT INTO tenancy.Tenants (TenantId, Name, DataResidencyRegion) VALUES (@T, @N, 'US');", ("@T", tenantId), ("@N", $"AgentCatalogTests {tenantId:N}"));
-        await ExecAsync(
-            "IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorRegistry WHERE ConnectorType = @C) INSERT INTO connectors.ConnectorRegistry (ConnectorType, DisplayName, Version) VALUES (@C, 'Test HTTP', '1.0.0');",
-            ("@C", Connector));
+        // The HttpApi connector registers itself at Runner start in real life; arrange its row and 'request' operation here.
+        await ConnectorCatalogTestSeed.EnsureHttpApiRequestOperationAsync(ConnectionString);
         return tenantId;
     }
 

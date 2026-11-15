@@ -22,7 +22,7 @@ const outputSchema: JsonSchema = {
 /** The "parallel.join" node type definition. */
 export const parallelJoinNodeType: INodeTypeDefinition = {
   typeId: PARALLEL_JOIN_TYPE_ID,
-  category: 'action',
+  category: 'control',
   paletteGroup: 'Flow control',
   glyph: 'join',
   displayName: 'Parallel Join',

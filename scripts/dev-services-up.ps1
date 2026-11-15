@@ -77,6 +77,11 @@ param(
     # (or are about to let a subagent/IDE build) and just want a fast restart.
     [switch]$SkipBuild,
 
+    # Also start the local .NET Aspire telemetry dashboard (docker compose profile "telemetry", UI on 18888) and point the
+    # three .NET hosts at it over OTLP (localhost:4317, gRPC). Needs Docker Desktop running. Without this switch the hosts
+    # export no telemetry, exactly as before. Added 2026-11-15 (owner request).
+    [switch]$Telemetry,
+
     # The ONE API port (the Platform API: Gateway, Registry and Approvals routes). The Runner is told this address
     # (PlatformApi:BaseAddress) and the Console proxies /api to it (VITE_GATEWAY_URL), so overriding it here keeps all three in step.
     [int]$ApiPort = 5000,
@@ -260,11 +265,33 @@ if (-not $SkipBuild) {
     Write-Host "    Skipped (-SkipBuild)." -ForegroundColor Yellow
 }
 
+# Optional local telemetry (-Telemetry): start the Aspire dashboard and hand each .NET host the OTLP settings through its
+# own window's environment, so nothing leaks into this shell and a plain re-run (without the switch) exports nothing.
+$telemetryEnv = ""
+if ($Telemetry) {
+    Write-Step "Starting the telemetry dashboard (.NET Aspire, http://localhost:18888)"
+    & docker info *> $null
+    if ($LASTEXITCODE -ne 0) {
+        throw "-Telemetry needs Docker Desktop running (docker info failed). Start Docker Desktop, or run without -Telemetry."
+    }
+    Push-Location $repoRoot
+    try {
+        docker compose --profile telemetry up -d otel-dashboard
+        if ($LASTEXITCODE -ne 0) {
+            throw "docker compose could not start the telemetry dashboard - see the output above."
+        }
+    } finally {
+        Pop-Location
+    }
+    $telemetryEnv = "`$env:Observability__Exporter = 'Otlp'; `$env:Observability__Otlp__Endpoint = 'http://localhost:4317'; `$env:Observability__Otlp__Protocol = 'grpc'; "
+    Write-Host "    Dashboard started; the hosts will export traces and metrics to it." -ForegroundColor Green
+}
+
 Write-Step "Starting the Agent Runner Worker (executes dispatched runs; no HTTP port)"
 # The Runner generates its service-token key pair into $keyDir on first start (Development only, git-ignored) and the Platform API
 # reads only the public half from there. The Runner is started FIRST so the pair exists before the API needs it. ServedEnvironment defaults to Dev, matching the Gateway's Gateway:Environment - both must agree or
 # a run is queued for an environment the worker will not serve.
-$runnerWindow = Start-ServiceWindow -Title "Agent Runner Worker" -Command "cd '$repoRoot'; `$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj --no-build -- --PlatformApi:BaseAddress=http://localhost:$ApiPort --ServiceAuth:DevKeyDirectory='$keyDir'"
+$runnerWindow = Start-ServiceWindow -Title "Agent Runner Worker" -Command "cd '$repoRoot'; $telemetryEnv`$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj --no-build -- --PlatformApi:BaseAddress=http://localhost:$ApiPort --ServiceAuth:DevKeyDirectory='$keyDir'"
 
 Write-Step "Waiting for the Runner to provide its service public key ($publicKeyPath)"
 # The Runner (Development only) writes private.pem and then public.pem on first start; the Platform API refuses to start
@@ -282,7 +309,7 @@ Write-Host "    Public key present." -ForegroundColor Green
 Write-Step "Starting the Platform API (http://localhost:$ApiPort): Gateway + Registry + Approvals routes, trigger scheduler, SLA escalations"
 # The configuration-key override, not --urls: the Platform API's appsettings.json sets the Kestrel endpoint, and --urls
 # has no effect against that.
-$apiWindow = Start-ServiceWindow -Title "Platform API :$ApiPort" -Command "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; `$env:ServiceAuth__PublicKeyPath = '$publicKeyPath'; dotnet run --project src/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$ApiPort"
+$apiWindow = Start-ServiceWindow -Title "Platform API :$ApiPort" -Command "cd '$repoRoot'; $telemetryEnv`$env:ASPNETCORE_ENVIRONMENT = 'Development'; `$env:ServiceAuth__PublicKeyPath = '$publicKeyPath'; dotnet run --project src/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$ApiPort"
 
 Write-Step "Starting the Console (Studio UI) dev server"
 # Runs Vite directly rather than `npm run dev`: npm overwrites the window title with its own command
@@ -292,7 +319,7 @@ $consoleWindow = Start-ServiceWindow -Title "Console (Studio UI)" -Command "cd '
 Write-Step "Starting the Credential Broker (http://localhost:$CredentialBrokerPort)"
 # The configuration-key override, not --urls: the Broker's appsettings.json sets the Kestrel endpoint,
 # and --urls has no effect against that.
-$credentialBrokerWindow = Start-ServiceWindow -Title "Credential Broker :$CredentialBrokerPort" -Command "cd '$repoRoot'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$CredentialBrokerPort"
+$credentialBrokerWindow = Start-ServiceWindow -Title "Credential Broker :$CredentialBrokerPort" -Command "cd '$repoRoot'; $telemetryEnv`$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$CredentialBrokerPort"
 
 Write-Step "Waiting for the HTTP services to come up"
 Wait-ForHttp -Url "http://localhost:$ApiPort/health" -Label "Platform API" | Out-Null
@@ -317,6 +344,9 @@ Write-Host "Done. Four windows are now running (three .NET processes plus the Co
 Write-Host "  Platform API     : http://localhost:$ApiPort  (Gateway, Registry and Approvals routes; trigger scheduler and SLA escalations run inside it)"
 Write-Host "  Credential Broker: http://localhost:$CredentialBrokerPort"
 Write-Host "  Runner Worker    : background window (no port)"
+if ($Telemetry) {
+    Write-Host "  Telemetry        : http://localhost:18888  (Aspire dashboard; stop it with: docker compose --profile telemetry down)"
+}
 if ($consolePort) {
     Write-Host "  Console  : http://localhost:$consolePort"
 } else {

@@ -19,6 +19,7 @@ import { parallelJoinNodeType } from './parallelJoinNodeType';
 import { subWorkflowNodeType } from './subWorkflowNodeType';
 import { terminalNodeType } from './terminalNodeType';
 import { transformSetNodeType } from './transformSetNodeType';
+import type { OperationAvailability } from './operationFields';
 import { buildToolkitHttpNodeType } from './toolkitHttpNodeType';
 import { waitTimerNodeType } from './waitTimerNodeType';
 
@@ -36,12 +37,13 @@ export type NodeTypeRegistry = ReadonlyMap<string, INodeTypeDefinition>;
  *    approval.human, and the flow-control types (wait.timer, parallel.fork, parallel.join,
  *    loop.foreach, workflow.call, terminal). Every one has a matching executor/handler in the
  *    Agent Runner - a type is only registered here once it really runs there.
- * 3. Index all of them by typeId into a Map, so a lookup by a GraphNode's own nodeType string is
+ * 3. The optional operations availability (from the operations catalog) lets toolkit.http refuse a Planned connector or operation; absent means not known, so nothing is refused on that ground.
+ * 4. Index all of them by typeId into a Map, so a lookup by a GraphNode's own nodeType string is
  *    O(1) everywhere else in this codebase.
  */
-export function buildNodeTypeRegistry(catalogConnectorTypes: readonly string[]): NodeTypeRegistry {
+export function buildNodeTypeRegistry(catalogConnectorTypes: readonly string[], availability?: OperationAvailability): NodeTypeRegistry {
   const definitions: INodeTypeDefinition[] = [
-    buildToolkitHttpNodeType(catalogConnectorTypes),
+    buildToolkitHttpNodeType(catalogConnectorTypes, availability),
     harnessTurnNodeType,
     agentInvokeNodeType,
     notifyWebhookNodeType,

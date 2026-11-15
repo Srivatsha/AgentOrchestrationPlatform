@@ -43,7 +43,8 @@ public static class PromotionGraphValidator
         ["parallel.fork"] = Array.Empty<string>(),
         ["parallel.join"] = Array.Empty<string>(),
         [TerminalNodeType] = Array.Empty<string>(),
-        ["toolkit.http"] = new[] { "Url" },
+        // Url is required only for the HttpApi request operation; see CheckToolkitNodes.
+        ["toolkit.http"] = Array.Empty<string>(),
         ["transform.set"] = new[] { "Fields" },
         ["wait.timer"] = new[] { "Duration" },
         ["workflow.call"] = new[] { "TargetWorkflowId" },
@@ -63,7 +64,8 @@ public static class PromotionGraphValidator
     public static IReadOnlyList<PromotionIssue> Validate(
         WorkflowGraphDocument graph,
         IReadOnlyCollection<(string TargetType, string ScopeName)> allowedScopes,
-        IReadOnlyDictionary<Guid, ResolvedAgentPin>? agentPins = null)
+        IReadOnlyDictionary<Guid, ResolvedAgentPin>? agentPins = null,
+        IReadOnlyDictionary<string, ToolkitNodeAvailability>? toolkitNodes = null)
     {
         var issues = new List<PromotionIssue>();
 
@@ -88,6 +90,7 @@ public static class PromotionGraphValidator
 
         issues.AddRange(CheckCycles(graph));
         issues.AddRange(CheckAgentPins(graph, agentPins));
+        issues.AddRange(CheckToolkitNodes(graph, toolkitNodes));
 
         foreach (var (targetType, scopeName) in CredentialScopeDeriver.Derive(graph, agentPins))
         {
@@ -98,6 +101,54 @@ public static class PromotionGraphValidator
         }
 
         return issues;
+    }
+
+    /// <summary>
+    /// Checks every toolkit.http node's connector and operation against the operations catalog, and requires Url only for HttpApi request.
+    /// </summary>
+    /// <param name="graph">The graph about to be promoted.</param>
+    /// <param name="toolkitNodes">What the catalog says per toolkit.http node id (from the resolver); null when the caller did not resolve it, in which case only the Url rule applies, as before.</param>
+    /// <returns>One issue per problem.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. When the catalog facts are present and refuse the node, report CONNECTOR_NOT_AVAILABLE or OPERATION_NOT_AVAILABLE (the same codes as agent tool pins).
+    /// 2. Require Url when the node is the HttpApi request operation. Without catalog facts, a node with no ConnectorType (or HttpApi) and no key or key request is treated
+    ///    as that operation, which is exactly the rule before this check existed. A refused node is not also reported for a missing Url.
+    /// </remarks>
+    private static IEnumerable<PromotionIssue> CheckToolkitNodes(WorkflowGraphDocument graph, IReadOnlyDictionary<string, ToolkitNodeAvailability>? toolkitNodes)
+    {
+        foreach (var node in graph.Nodes.Where(n => n.NodeType == "toolkit.http"))
+        {
+            ToolkitNodeAvailability? facts = null;
+            toolkitNodes?.TryGetValue(node.NodeId, out facts);
+
+            if (facts?.RefusalCode is { } code)
+            {
+                yield return code == "CONNECTOR_NOT_AVAILABLE"
+                    ? new PromotionIssue(code, $"{Name(node)} uses connector '{facts.ConnectorType}', which has no available operation: no runtime has registered it on this platform.", node.NodeId)
+                    : new PromotionIssue("OPERATION_NOT_AVAILABLE", $"{Name(node)} uses operation '{facts.EffectiveOperationKey ?? "(none chosen)"}' of connector '{facts.ConnectorType}', which is planned or unknown and has no runtime yet.", node.NodeId);
+                continue;
+            }
+
+            if (facts is not null && !facts.IsHttpApiRequest)
+            {
+                // Available in the catalog, but only HttpApi request has a runtime (ConnectorOperationRule.HasRuntime, applied by the
+                // resolver, exact and ordinal). Spelling variants such as "httpapi" or " request " land here: the case-insensitive SQL
+                // lookup calls them Available, the run would refuse them, so promotion refuses them too.
+                yield return new PromotionIssue("OPERATION_NOT_AVAILABLE", $"{Name(node)} uses operation '{facts.EffectiveOperationKey ?? "(none chosen)"}' of connector '{facts.ConnectorType}', which has no runtime on this platform: only the HttpApi 'request' operation can run.", node.NodeId);
+                continue;
+            }
+
+            node.Properties.TryGetValue("ConnectorType", out var connectorType);
+            node.Properties.TryGetValue("ConnectorOperationKey", out var operationKey);
+            // Without catalog facts (callers that did not resolve them) the same exact rule applies to the raw properties.
+            var isRequest = facts?.IsHttpApiRequest
+                ?? ((string.IsNullOrWhiteSpace(connectorType) || connectorType == "HttpApi") && (string.IsNullOrWhiteSpace(operationKey) || operationKey == "request"));
+            if (isRequest && (!node.Properties.TryGetValue("Url", out var url) || string.IsNullOrWhiteSpace(url)))
+            {
+                yield return new PromotionIssue("MISSING_REQUIRED_PROPERTY", $"{Name(node)} is missing 'Url'.", node.NodeId);
+            }
+        }
     }
 
     /// <summary>
@@ -159,6 +210,19 @@ public static class PromotionGraphValidator
             foreach (var tool in pin.Tools.Where(t => !t.IsPublished))
             {
                 yield return new PromotionIssue("TOOL_VERSION_NOT_PUBLISHED", $"{Name(node)} uses tool '{tool.ToolName}', whose pinned version is not published.", node.NodeId);
+            }
+
+            foreach (var tool in pin.Tools.Where(t => t.IsOperationPlanned || t.OperationRefusalCode is not null))
+            {
+                // CONNECTOR_NOT_AVAILABLE: the connector has no Available operation at all. OPERATION_NOT_AVAILABLE: the operation is planned (the legacy flag counts as this).
+                if (tool.OperationRefusalCode == "CONNECTOR_NOT_AVAILABLE")
+                {
+                    yield return new PromotionIssue("CONNECTOR_NOT_AVAILABLE", $"{Name(node)} uses tool '{tool.ToolName}', whose connector has no available operation: no runtime has registered it on this platform.", node.NodeId);
+                }
+                else
+                {
+                    yield return new PromotionIssue("OPERATION_NOT_AVAILABLE", $"{Name(node)} uses tool '{tool.ToolName}', whose connector operation '{tool.OperationKey}' is planned and has no runtime yet.", node.NodeId);
+                }
             }
 
             foreach (var tool in pin.Tools.Where(t => t.IsArchived))

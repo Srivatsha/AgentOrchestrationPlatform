@@ -5,7 +5,8 @@
 //   404  AgentCatalogNotFoundException: a missing record and another tenant's record are the SAME
 //        exception with the SAME body, so a cross-tenant probe learns nothing.
 //   403  AgentCatalogAuthorizationException (the service re-checked a permission).
-//   400  AgentCatalogValidationException (the message lists the problems; never a submitted secret).
+//   400  AgentCatalogValidationException (the message lists the problems; never a submitted secret). When the exception
+//        carries a machine-readable Code (OPERATION_NOT_AVAILABLE), the problem body adds it as the "code" member.
 //   409  AgentCatalogConflictException (including a stale If-Match on publish) and
 //        AgentCatalogMakerCheckerException (the status the Registry also uses for its maker-checker refusal).
 //   428  AgentCatalogPreconditionRequiredException (publish without an If-Match header).
@@ -74,7 +75,14 @@ public abstract class CatalogControllerBase : ControllerBase
         }
         catch (AgentCatalogValidationException ex)
         {
-            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "The request is invalid.", detail: ex.Message);
+            var problem = ProblemDetailsFactory.CreateProblemDetails(
+                HttpContext, statusCode: StatusCodes.Status400BadRequest, title: "The request is invalid.", detail: ex.Message);
+            if (ex.Code is not null)
+            {
+                problem.Extensions["code"] = ex.Code;
+            }
+
+            return new ObjectResult(problem) { StatusCode = StatusCodes.Status400BadRequest };
         }
         catch (AgentCatalogPreconditionRequiredException ex)
         {

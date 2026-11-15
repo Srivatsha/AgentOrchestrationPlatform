@@ -41,6 +41,14 @@ public sealed class AgentCatalogValidationException : Exception
     /// <summary>Creates the exception for a single problem.</summary>
     /// <param name="error">The problem.</param>
     public AgentCatalogValidationException(string error) : this(new[] { error }) { }
+
+    /// <summary>Creates the exception for a single problem that carries a machine-readable code.</summary>
+    /// <param name="code">The code, for example OPERATION_NOT_AVAILABLE.</param>
+    /// <param name="error">The problem.</param>
+    public AgentCatalogValidationException(string code, string error) : this(new[] { error }) => Code = code;
+
+    /// <summary>A machine-readable error code (for example OPERATION_NOT_AVAILABLE), or null for an ordinary validation problem.</summary>
+    public string? Code { get; }
 }
 
 /// <summary>The request is valid but clashes with the current state (duplicate name, already published, archived).</summary>

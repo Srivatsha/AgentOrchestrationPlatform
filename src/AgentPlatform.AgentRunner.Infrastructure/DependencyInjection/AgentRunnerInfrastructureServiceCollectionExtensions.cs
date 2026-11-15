@@ -89,6 +89,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
             ?? @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;";
 
         services.Configure<AgentRunnerOptions>(configuration.GetSection(AgentRunnerOptions.SectionName));
+        services.Configure<ConnectorCatalogRegistrationOptions>(configuration.GetSection(ConnectorCatalogRegistrationOptions.SectionName));
 
         services.AddSingleton(sp =>
         {
@@ -133,7 +134,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<HttpApiSessionProvider>();
         services.AddSingleton<ISessionProvider>(sp => sp.GetRequiredService<HttpApiSessionProvider>());
 
-        services.AddAgentToolkit(configuration);
+        services.AddAgentToolkit(configuration, connectionString);
 
         services.AddObservability(configuration);
         var tenancyConnectionString = configuration.GetConnectionString("Tenancy") ?? connectionString;
@@ -151,6 +152,11 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddAnthropicProviderClient(ProviderBaseAddress(configuration, "LlmGateway:Anthropic:BaseAddress"));
         services.AddOpenAiProviderClient(ProviderBaseAddress(configuration, "LlmGateway:OpenAi:BaseAddress"));
         services.Configure<LlmRoutingOptions>(configuration.GetSection(LlmRoutingOptions.SectionName));
+
+        // Read-only connector/operation availability from the operations catalog: the toolkit.http node and the harness tool path
+        // consult it before opening any session (platform built-ins only, fail closed).
+        services.AddSingleton<AgentPlatform.AgentCatalog.Application.Interfaces.IConnectorAvailabilityReader>(_ =>
+            new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlConnectorAvailabilityReader(connectionString));
 
         services.AddAgentHarness();
         services.AddSingleton<IRunAttributionReader>(sp => new SqlRunAttributionReader(connectionString, sp.GetRequiredService<TimeProvider>()));
@@ -281,6 +287,11 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
             return worker;
         });
 
+        // The Runner's runtime connectors register themselves in the connector catalog at start. Registered BEFORE the DTF worker's
+        // hosted service so a healthy start has the catalog current before any run is dequeued (hosted services start in order).
+        // A failure is logged and never crash-loops the Runner (see ConnectorCatalogRegistrationHostedService).
+        services.AddSingleton<ConnectorCatalogRegistrationHostedService>();
+        services.AddHostedService(sp => sp.GetRequiredService<ConnectorCatalogRegistrationHostedService>());
         services.AddHostedService<AgentRunnerWorkerHostedService>();
 
         return services;

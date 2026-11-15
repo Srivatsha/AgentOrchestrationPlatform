@@ -98,7 +98,7 @@ correction to anything already built. No Tier 0–3 chunk's verdict is reopened 
 
 | Name | Agent type | Used for |
 |---|---|---|
-| **PO** | (coordinating session; `manager` if spawned) | Plans chunks, decides what is ready and how many run in parallel, briefs Architects, owns the ledger, asks the owner before merges. Also the Manager role, formerly named Jarvis. |
+| **PO** | (coordinating session; `manager` if spawned) | Plans chunks, decides what is ready and how many run in parallel, briefs Architects, owns the ledger and the run order in `.claude/build-queue.json` (updated whenever the owner changes the order or a chunk is added; the dashboard Build Queue tab reads it), and the owner test guide in `.claude/test-guide.json` (add or update an entry at every merge and when a branch goes to the owner for testing: where, who to sign in as, steps, what they should see; the dashboard What to Test tab reads it), asks the owner before merges. Also the Manager role, formerly named Jarvis. |
 | **Backend Architect** | `architect` | Chunks whose main work is services, data, orchestration, security or infrastructure |
 | **Frontend Architect** | `architect` | Chunks whose main work is the Console, Studio or design system |
 | **Security Architect** | `security-agent` (Opus) or `architect` (Opus) | Leads security. Runs chunks whose main work is security (identity, credentials, keys, tenant isolation, service trust). Owns network boundaries: trust zones, ingress and egress rules, and every host-to-host or outbound flow. On every security-relevant chunk run by another Architect, writes the threat model at pre-start and gives the final security sign-off, which the post-completion verdict needs. |

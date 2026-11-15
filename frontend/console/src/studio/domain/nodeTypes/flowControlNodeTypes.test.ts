@@ -28,10 +28,9 @@ const codes = (g: WorkflowGraph, severity?: 'blocking' | 'warning', ctx?: { curr
 const WORKFLOW_ID = '11111111-2222-3333-4444-555555555555';
 
 describe('registry', () => {
-  it('registers every flow-control and notification type, all on the canvas "action" category except terminal', () => {
-    for (const id of ['wait.timer', 'parallel.fork', 'parallel.join', 'loop.foreach', 'workflow.call', 'notify.webhook']) {
-      expect(registry.get(id)?.category).toBe('action');
-    }
+  it('registers every flow-control and notification type, on the server categories (wait.timer and notify.webhook action; fork, join, for-each, call-workflow and terminal control)', () => {
+    for (const id of ['wait.timer', 'notify.webhook']) expect(registry.get(id)?.category).toBe('action');
+    for (const id of ['parallel.fork', 'parallel.join', 'loop.foreach', 'workflow.call']) expect(registry.get(id)?.category).toBe('control');
     expect(registry.get('terminal')?.category).toBe('control');
   });
 

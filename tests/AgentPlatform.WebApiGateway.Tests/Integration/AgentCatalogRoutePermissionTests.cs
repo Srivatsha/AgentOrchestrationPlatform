@@ -7,6 +7,7 @@
 // create, save-draft and archive of an agent need agents.manage (Admin, Project Owner, Author); publish
 // needs agents.publish (Admin, Project Owner, Approver); tool create and draft need tools.manage
 // (Admin, Project Owner, Author); tool publish needs tools.publish (Admin, Project Owner, Approver).
+// Amended 2026-11-14 (build-connector-operations-catalog): GET /api/v1/connectors, GET /api/v1/connectors/{type}/operations and GET /api/v1/node-types need agents.view.
 // Amended 2026-11-12 (build-agent-tool-calling): GET and PUT /api/v1/agents/settings (the tenant tool-call maximum) need agents.manage AND
 // a tenant administrator, so only Admin is admitted; POST /api/v1/tools/{id}/archive and /unarchive need tools.archive (Admin only; build-library-console, migration 0042); GET {id}/usage on tools and agents need agents.view.
 // A publish without If-Match reaches the controller and is answered 428. For every route: no token is 401, a refused persona is
@@ -85,12 +86,16 @@ public sealed class AgentCatalogRoutePermissionTests : IClassFixture<AuthAndHeal
         yield return new object[] { "POST", "/api/v1/tools/{TOOL}/unarchive", Archivers, NotArchivers };
         yield return new object[] { "GET", "/api/v1/tools/{TOOL}/usage", Everyone, NoneOnly };
         yield return new object[] { "GET", "/api/v1/agents/{AGENT}/usage", Everyone, NoneOnly };
+        // build-connector-operations-catalog: the operations catalog and the node type reference are agents.view reads.
+        yield return new object[] { "GET", "/api/v1/connectors", Everyone, NoneOnly };
+        yield return new object[] { "GET", "/api/v1/connectors/{CONNECTOR}/operations", Everyone, NoneOnly };
+        yield return new object[] { "GET", "/api/v1/node-types", Everyone, NoneOnly };
     }
 
     /// <summary>Sends one request with a body suited to the route and returns the status.</summary>
     private async Task<HttpStatusCode> SendAsync(HttpClient client, string method, string path)
     {
-        var url = path.Replace("{AGENT}", _agentId.ToString()).Replace("{TOOL}", _toolId.ToString());
+        var url = path.Replace("{AGENT}", _agentId.ToString()).Replace("{TOOL}", _toolId.ToString()).Replace("{CONNECTOR}", "HttpApi");
         while (url.Contains("{RANDOM}", StringComparison.Ordinal))
         {
             var index = url.IndexOf("{RANDOM}", StringComparison.Ordinal);

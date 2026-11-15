@@ -5,9 +5,13 @@
  * table has no Owner column and none is invented. "Show archived" and the Archive/Unarchive buttons appear only
  * for holders of `tools.archive` (Admin only); asking the server for archived tools without it would
  * be a 403, so the page never asks. New tool needs `tools.manage`.
+ * Updated 2026-11-15 (owner): a subtle "Changes data" badge beside the name of a tool whose latest version has the Write
+ * side effect (from the list when it carries it, else from one detail read per tool).
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useClients } from '../../clients/ClientProvider';
+import type { ToolSideEffect } from '../../api/IToolCatalogClient';
+import { ChangesDataBadge } from './OperationBadges';
 import { Button, EmptyState } from '../ui';
 import { IconPlus, IconStudio } from '../icons';
 import { CreateItemDialog } from './CreateItemDialog';
@@ -36,6 +40,27 @@ export function ToolsTab({ projectId, onOpen }: { projectId: string | null; onOp
   const { state, reload } = useHubLoad(() => toolCatalogClient.listTools({ projectId, includeArchived }), [toolCatalogClient, projectId, includeArchived]);
   const [creating, setCreating] = useState(false);
   const [usageFor, setUsageFor] = useState<{ id: string; name: string } | null>(null);
+  const [sideEffects, setSideEffects] = useState<Record<string, ToolSideEffect>>({});
+  const listed = state.status === 'ready' ? state.data : null;
+
+  // The list does not yet carry the side effect, so read each listed tool's latest version once; a failed read just shows no badge.
+  useEffect(() => {
+    if (!listed) return;
+    let cancelled = false;
+    for (const t of listed) {
+      if (t.latestSideEffect !== undefined || t.latestVersionNumber === null) continue;
+      toolCatalogClient
+        .getTool(t.toolId)
+        .then((d) => {
+          const latest = [...d.versions].sort((a, b) => b.versionNumber - a.versionNumber)[0];
+          if (!cancelled && latest) setSideEffects((m) => ({ ...m, [t.toolId]: latest.sideEffect }));
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [listed, toolCatalogClient]);
 
   return (
     <section aria-label="Tools" className="flex flex-col gap-3">
@@ -82,9 +107,12 @@ export function ToolsTab({ projectId, onOpen }: { projectId: string | null; onOp
               {state.data.map((t) => (
                 <tr key={t.toolId} className={t.isArchived ? 'text-ink-muted' : undefined}>
                   <td>
-                    <button type="button" className="text-left font-medium text-accent hover:underline focus-visible:underline" onClick={() => onOpen(t.toolId)}>
-                      {t.name}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button type="button" className="text-left font-medium text-accent hover:underline focus-visible:underline" onClick={() => onOpen(t.toolId)}>
+                        {t.name}
+                      </button>
+                      <ChangesDataBadge sideEffect={t.latestSideEffect ?? sideEffects[t.toolId] ?? 'ReadOnly'} />
+                    </div>
                     {t.description && <div className="max-w-md truncate text-xs text-ink-muted">{t.description}</div>}
                   </td>
                   <td>
