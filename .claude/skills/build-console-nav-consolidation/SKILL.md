@@ -46,7 +46,7 @@ description: Tier 10 — removes the duplicate Queues and Assets left-nav items 
    - on narrow screens the dock becomes a slide-over drawer;
    - keyboard: the tabs follow the shared `Tabs` pattern; the collapse and split buttons are reachable and labelled.
 
-   Use the shared components and tokens; no change to what the panels contain. Component tests for tabs, split, resize limits, collapse, auto-switching, persistence and the narrow layout.
+   **No floating or undockable windows** (owner): the dock is fixed to the right side. Use the shared components and tokens; no change to what the panels contain. Component tests for tabs, split, resize limits, collapse, auto-switching, persistence and the narrow layout.
 
 ## Definition of done
 - Component tests: nav items, Runs tabs with scope kept, Shared entry, redirects (with scope), deep links, permission gating unchanged.
