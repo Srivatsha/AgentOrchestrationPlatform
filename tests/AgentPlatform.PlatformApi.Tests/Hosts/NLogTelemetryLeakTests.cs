@@ -78,7 +78,7 @@ public sealed class NLogTelemetryLeakTests
         }
         else
         {
-            Assert.DoesNotContain(lines, l => (l.StartsWith("TRACE|", StringComparison.Ordinal) || l.StartsWith("DEBUG|", StringComparison.Ordinal)) && l.Contains("System.Net.Http.HttpClient", StringComparison.Ordinal)); // Information lines (URL only) are allowed
+            Assert.DoesNotContain(lines, l => (l.StartsWith("TRACE|", StringComparison.Ordinal) || l.StartsWith("DEBUG|", StringComparison.Ordinal) || l.StartsWith("INFO|", StringComparison.Ordinal)) && l.Contains("System.Net.Http.HttpClient", StringComparison.Ordinal)); // Information lines carry full outbound URLs: nothing below Warning
         }
     }
 }
