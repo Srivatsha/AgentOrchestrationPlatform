@@ -4,9 +4,8 @@
 //   - "A test confirms the four existing RoleIds are unchanged (same ids as before this migration)
 //     and that exactly one new row (Project Owner) was inserted - not four renames plus one insert."
 //   - "Every persona's exact permission set is asserted explicitly in a test."
-//   - "A test confirms build-approvals-hitl's existing 'Admin'-keyed OverrideRoleName/
-//     EscalationRoleName defaults still resolve correctly against tenancy.Roles after this chunk's
-//     migration runs."
+//   - (build-membership-hardening) Approvals no longer matches a role by name: its one Admin check is the
+//     personas.manage permission, so a test confirms that permission is held by the Admin persona alone.
 // Role ids are looked up BY NAME (build-agent-catalog-hardening): the seed gives each database its own
 // role GUIDs, so a hard-coded id only ever matched one database. The tests therefore pass on any
 // database the migrations tool has seeded, whatever AGENTPLATFORM_TEST_DATABASE names.
@@ -15,7 +14,6 @@ namespace AgentPlatform.IdentityAccess.Tests.Integration;
 
 using Microsoft.Data.SqlClient;
 
-using AgentPlatform.ApprovalsHitl.Application.Options;
 using AgentPlatform.IdentityAccess.Infrastructure.Persistence;
 
 using Xunit;
@@ -96,23 +94,27 @@ public sealed class PersonaSeedDataIntegrationTests
             "runs.view", "workflows.view", "agents.view");
     }
 
-    /// <summary>The Approvals service's default role names still resolve, by name, to the Admin role.</summary>
+    /// <summary>The single Admin check Approvals uses (personas.manage) is held by the Admin persona and by no other.</summary>
     [Fact]
-    public async Task ApprovalsHitlOptions_DefaultRoleNames_StillResolve_AgainstTheUnchangedAdminRoleId()
+    public async Task PersonasManage_IsHeldByTheAdminPersonaAlone()
     {
-        // Genuine cross-check against the real ApprovalsHitlOptions type (not a hardcoded "Admin"
-        // string asserted against itself) - proves this chunk's migration never orphans
-        // build-approvals-hitl's own literal-"Admin"-keyed defaults.
-        var defaults = new ApprovalsHitlOptions();
-        Assert.Equal("Admin", defaults.OverrideRoleName);
-        Assert.Equal("Admin", defaults.EscalationRoleName);
-
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = @"SELECT r.Name FROM tenancy.Roles r
+            JOIN tenancy.RolePermissions rp ON rp.RoleId = r.RoleId
+            JOIN tenancy.Permissions p ON p.PermissionId = rp.PermissionId
+            WHERE p.Code = 'personas.manage';";
+        var holders = new List<string>();
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                holders.Add(reader.GetString(0));
+            }
+        }
 
-        var resolvedRoleId = await TestSupport.GetRoleIdAsync(connection, defaults.OverrideRoleName);
-        Assert.Equal(await TestSupport.GetRoleIdAsync(connection, "Admin"), resolvedRoleId);
-        Assert.Equal(resolvedRoleId, await TestSupport.GetRoleIdAsync(connection, defaults.EscalationRoleName));
+        Assert.Equal(new[] { "Admin" }, holders);
     }
 
     /// <summary>Asserts a persona's permission codes equal the expected codes, ignoring order.</summary>

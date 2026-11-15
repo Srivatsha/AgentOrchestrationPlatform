@@ -39,7 +39,7 @@ public sealed class SlaMonitorRealDbIntegrationFixture : IAsyncLifetime
     /// <summary>A real run under <see cref="TenantId"/>.</summary>
     public Guid RunId { get; private set; }
 
-    /// <summary>A real user holding the "Admin" role (the default <see cref="ApprovalsHitlOptions.EscalationRoleName"/>) in <see cref="TenantId"/>.</summary>
+    /// <summary>A real user holding the Admin persona (personas.manage, the escalation recipient) in <see cref="TenantId"/>.</summary>
     public Guid ManagerUserId { get; private set; }
 
     /// <inheritdoc />

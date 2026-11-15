@@ -35,7 +35,9 @@ The **Members** tab lists each member's name and persona. If you are an Admin or
 
 To remove someone, select **Remove** on their row and confirm. They can no longer see the project. Their account and other projects are not affected.
 
-If you are not allowed, the server refuses and the tab shows an error: only an Admin or an owner of the project can change its members. The Console never shows a change as done unless the server accepted it.
+If you are not allowed, the server refuses and the tab shows an error: only an Admin or an owner of the project can change its members. A project must always keep at least one Project Owner, so removing or changing the last owner is refused with a message asking you to make someone else an owner first.
+
+If a project or workflow name you choose is refused with **That name is not available**, pick a different name. For privacy the message never says where the name is already used. The Console never shows a change as done unless the server accepted it.
 
 When you create a project, you become its Project Owner.
 
