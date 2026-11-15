@@ -4,7 +4,7 @@
      external systems and data sources. Status: Proposed, awaiting owner review. When accepted, spec §21 (agents and
      tools) and the connector section are amended, and the chunks listed under "Delivery plan" are written. -->
 
-- **Status:** Proposed (2026-11-14), for owner review
+- **Status:** Proposed (2026-11-14), for owner review. Owner answers so far are in section 6.
 - **Decision owner:** product owner
 - **Replaces:** the Tier 12 placeholder `build-connector-expansion` ("one target type per chunk")
 - **Related:** `build-connector-operations-catalog` (in progress; becomes the foundation), `build-network-boundaries` (egress proxy), `build-knowledge-store` (document search, Tier 12), spec §9 (LLM Gateway), §21 (agents and tools)
@@ -83,10 +83,11 @@ A **tool** stays what it is today: one operation of a connector definition, with
 - published versions are immutable;
 - tools pin a definition version.
 
-**Scope:**
-- **Platform connectors:** curated by platform admins, visible to every tenant.
-- **Tenant custom connectors:** created by a tenant's admins, visible only in that tenant (optionally only in one project).
-- New permissions: `connectors.manage` and `connectors.publish`.
+**Scope (owner decision, 2026-11-14):**
+- Connector definitions are created **at tenant level only** and are available to every project in that tenant. There are no project-scoped connectors.
+- Engines may ship built-in starter definitions (for example generic HTTP), which a tenant copies into its own catalog and publishes.
+- Connections are also tenant level; projects use them through tools.
+- New permissions: `connectors.manage` and `connectors.publish` (tenant Admin by default).
 
 **Ways to create a definition:**
 1. **Import:** an OpenAPI 3 or Postman collection becomes HTTP operations. Review, trim, publish.
@@ -188,7 +189,8 @@ Those two go through the same engine via a short-lived job in the execution zone
    - manifest schema and validator;
    - definitions with versions and maker-checker publish;
    - connections with credential scopes;
-   - platform and tenant scope with `connectors.manage` and `connectors.publish`;
+   - tenant-level scope (all projects) with `connectors.manage` and `connectors.publish`;
+   - read-only operations only in the first release;
    - OpenAPI and Postman import for the HTTP engine;
    - manifest import and export;
    - Agent Hub builder.
@@ -217,7 +219,7 @@ Those two go through the same engine via a short-lived job in the execution zone
    - GraphQL;
    - Snowflake.
 
-Chunks 3 to 5 can run in parallel after chunk 2. `build-network-boundaries` (queued last today) should move before any tenant-defined endpoint reaches production, because tenant connectors make egress control essential.
+Chunks 3 to 5 can run in parallel after chunk 2. `build-network-boundaries` stays last (owner decision): enterprise deployments come with their own default network policies, and the platform's app-level controls apply in the meantime (outbound host allow-list, private-address blocking, Credential Broker).
 
 ## 5. Open questions for the owner
 
@@ -228,3 +230,11 @@ Chunks 3 to 5 can run in parallel after chunk 2. `build-network-boundaries` (que
 5. **On-premises data:** needed early (gateway chunk), or cloud-reachable sources only at first?
 6. **Network order:** move `build-network-boundaries` ahead of the connector framework, given tenant-defined endpoints?
 7. **Large results:** store in a run artifact store (needs the knowledge store's object storage decision), or cap results and return summaries only for now?
+
+## 6. Owner decisions (2026-11-14)
+
+1. **Scope:** connectors are added at tenant level, for all projects to consume, and that is the only level allowed.
+2. **Read-only:** data sources are read-only in the first release, with no insert, update or delete operations.
+3. **On-premises gateway:** explanation requested; still open.
+4. **Network order:** `build-network-boundaries` stays last, because enterprise deployments bring their own default network policies.
+5. Still open: natural-language queries, first database vendors, large results.
