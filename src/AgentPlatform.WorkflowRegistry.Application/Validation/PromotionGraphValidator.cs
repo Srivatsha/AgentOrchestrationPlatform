@@ -43,7 +43,8 @@ public static class PromotionGraphValidator
         ["parallel.fork"] = Array.Empty<string>(),
         ["parallel.join"] = Array.Empty<string>(),
         [TerminalNodeType] = Array.Empty<string>(),
-        ["toolkit.http"] = new[] { "Url" },
+        // Url is required only for the HttpApi request operation; see CheckToolkitNodes.
+        ["toolkit.http"] = Array.Empty<string>(),
         ["transform.set"] = new[] { "Fields" },
         ["wait.timer"] = new[] { "Duration" },
         ["workflow.call"] = new[] { "TargetWorkflowId" },
@@ -63,7 +64,8 @@ public static class PromotionGraphValidator
     public static IReadOnlyList<PromotionIssue> Validate(
         WorkflowGraphDocument graph,
         IReadOnlyCollection<(string TargetType, string ScopeName)> allowedScopes,
-        IReadOnlyDictionary<Guid, ResolvedAgentPin>? agentPins = null)
+        IReadOnlyDictionary<Guid, ResolvedAgentPin>? agentPins = null,
+        IReadOnlyDictionary<string, ToolkitNodeAvailability>? toolkitNodes = null)
     {
         var issues = new List<PromotionIssue>();
 
@@ -88,6 +90,7 @@ public static class PromotionGraphValidator
 
         issues.AddRange(CheckCycles(graph));
         issues.AddRange(CheckAgentPins(graph, agentPins));
+        issues.AddRange(CheckToolkitNodes(graph, toolkitNodes));
 
         foreach (var (targetType, scopeName) in CredentialScopeDeriver.Derive(graph, agentPins))
         {
@@ -98,6 +101,44 @@ public static class PromotionGraphValidator
         }
 
         return issues;
+    }
+
+    /// <summary>
+    /// Checks every toolkit.http node's connector and operation against the operations catalog, and requires Url only for HttpApi request.
+    /// </summary>
+    /// <param name="graph">The graph about to be promoted.</param>
+    /// <param name="toolkitNodes">What the catalog says per toolkit.http node id (from the resolver); null when the caller did not resolve it, in which case only the Url rule applies, as before.</param>
+    /// <returns>One issue per problem.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. When the catalog facts are present and refuse the node, report CONNECTOR_NOT_AVAILABLE or OPERATION_NOT_AVAILABLE (the same codes as agent tool pins).
+    /// 2. Require Url when the node is the HttpApi request operation. Without catalog facts, a node with no ConnectorType (or HttpApi) and no key or key request is treated
+    ///    as that operation, which is exactly the rule before this check existed. A refused node is not also reported for a missing Url.
+    /// </remarks>
+    private static IEnumerable<PromotionIssue> CheckToolkitNodes(WorkflowGraphDocument graph, IReadOnlyDictionary<string, ToolkitNodeAvailability>? toolkitNodes)
+    {
+        foreach (var node in graph.Nodes.Where(n => n.NodeType == "toolkit.http"))
+        {
+            ToolkitNodeAvailability? facts = null;
+            toolkitNodes?.TryGetValue(node.NodeId, out facts);
+
+            if (facts?.RefusalCode is { } code)
+            {
+                yield return code == "CONNECTOR_NOT_AVAILABLE"
+                    ? new PromotionIssue(code, $"{Name(node)} uses connector '{facts.ConnectorType}', which has no available operation: no runtime has registered it on this platform.", node.NodeId)
+                    : new PromotionIssue("OPERATION_NOT_AVAILABLE", $"{Name(node)} uses operation '{facts.EffectiveOperationKey ?? "(none chosen)"}' of connector '{facts.ConnectorType}', which is planned or unknown and has no runtime yet.", node.NodeId);
+                continue;
+            }
+
+            node.Properties.TryGetValue("ConnectorType", out var connectorType);
+            node.Properties.TryGetValue("ConnectorOperationKey", out var operationKey);
+            var isRequest = facts?.IsHttpApiRequest
+                ?? ((string.IsNullOrWhiteSpace(connectorType) || connectorType == "HttpApi") && (string.IsNullOrWhiteSpace(operationKey) || operationKey.Trim() == "request"));
+            if (isRequest && (!node.Properties.TryGetValue("Url", out var url) || string.IsNullOrWhiteSpace(url)))
+            {
+                yield return new PromotionIssue("MISSING_REQUIRED_PROPERTY", $"{Name(node)} is missing 'Url'.", node.NodeId);
+            }
+        }
     }
 
     /// <summary>

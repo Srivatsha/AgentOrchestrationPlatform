@@ -27,6 +27,19 @@ public sealed record ResolvedToolPin(
     string? OperationKey = null,
     string? OperationRefusalCode = null);
 
+/// <summary>What the operations catalog says about the connector operation one toolkit.http node names (build-connector-operations-catalog).</summary>
+/// <param name="NodeId">The graph node.</param>
+/// <param name="ConnectorType">The node's connector type (default HttpApi).</param>
+/// <param name="EffectiveOperationKey">The operation the node effectively uses (HttpApi with no key means request); null when the connector has no default and none was named.</param>
+/// <param name="RefusalCode">CONNECTOR_NOT_AVAILABLE or OPERATION_NOT_AVAILABLE when the node cannot run; null when it can.</param>
+/// <param name="IsHttpApiRequest">Whether the node is the HttpApi request operation, the only one that requires a Url.</param>
+public sealed record ToolkitNodeAvailability(
+    string NodeId,
+    string ConnectorType,
+    string? EffectiveOperationKey,
+    string? RefusalCode,
+    bool IsHttpApiRequest);
+
 /// <summary>One pinned agent version, as resolved for a single tenant. A missing or other-tenant version is simply absent from the resolution.</summary>
 /// <param name="AgentVersionId">The pinned agent version.</param>
 /// <param name="AgentId">The agent that version belongs to.</param>

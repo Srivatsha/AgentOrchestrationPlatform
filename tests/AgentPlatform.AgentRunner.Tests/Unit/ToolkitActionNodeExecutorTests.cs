@@ -132,7 +132,7 @@ public sealed class ToolkitActionNodeExecutorTests
     {
         var sessionProvider = new FakeSessionProvider();
         var registry = new FakeConnectorRegistry();
-        var sut = new ToolkitActionNodeExecutor(sessionProvider, registry, NullLogger<ToolkitActionNodeExecutor>.Instance);
+        var sut = new ToolkitActionNodeExecutor(sessionProvider, registry, new AgentPlatform.AgentRunner.Tests.TestSupport.AlwaysAvailableConnectorReader(), NullLogger<ToolkitActionNodeExecutor>.Instance);
 
         var result = await sut.ExecuteAsync(BuildContext(), CancellationToken.None);
 
@@ -164,7 +164,7 @@ public sealed class ToolkitActionNodeExecutorTests
     public async Task ExecuteAsync_LogsOnlyTheHost_NeverTheResolvedUrl()
     {
         var logger = new CapturingLogger<ToolkitActionNodeExecutor>();
-        var sut = new ToolkitActionNodeExecutor(new FakeSessionProvider(), new FakeConnectorRegistry(), logger);
+        var sut = new ToolkitActionNodeExecutor(new FakeSessionProvider(), new FakeConnectorRegistry(), new AgentPlatform.AgentRunner.Tests.TestSupport.AlwaysAvailableConnectorReader(), logger);
         var context = BuildContext() with
         {
             Properties = new Dictionary<string, string> { ["Url"] = "https://api.example.test/v1/SECRETPATH?key=SECRETKEY", ["Method"] = "GET" }
@@ -184,7 +184,7 @@ public sealed class ToolkitActionNodeExecutorTests
     {
         var sessionProvider = new FakeSessionProvider { ThrowOnOpen = true };
         var registry = new FakeConnectorRegistry();
-        var sut = new ToolkitActionNodeExecutor(sessionProvider, registry, NullLogger<ToolkitActionNodeExecutor>.Instance);
+        var sut = new ToolkitActionNodeExecutor(sessionProvider, registry, new AgentPlatform.AgentRunner.Tests.TestSupport.AlwaysAvailableConnectorReader(), NullLogger<ToolkitActionNodeExecutor>.Instance);
 
         var result = await sut.ExecuteAsync(BuildContext(), CancellationToken.None);
 
@@ -200,7 +200,7 @@ public sealed class ToolkitActionNodeExecutorTests
         var sessionProvider = new FakeSessionProvider();
         var registry = new FakeConnectorRegistry();
         registry.Connector.ThrowOnInvoke = true;
-        var sut = new ToolkitActionNodeExecutor(sessionProvider, registry, NullLogger<ToolkitActionNodeExecutor>.Instance);
+        var sut = new ToolkitActionNodeExecutor(sessionProvider, registry, new AgentPlatform.AgentRunner.Tests.TestSupport.AlwaysAvailableConnectorReader(), NullLogger<ToolkitActionNodeExecutor>.Instance);
 
         var result = await sut.ExecuteAsync(BuildContext(), CancellationToken.None);
 
@@ -217,7 +217,7 @@ public sealed class ToolkitActionNodeExecutorTests
         var sessionProvider = new FakeSessionProvider();
         var registry = new FakeConnectorRegistry();
         registry.Connector.ResultToReturn = ToolInvocationResult.Failure(ConnectorErrorCategory.TargetRejected, "400 Bad Request");
-        var sut = new ToolkitActionNodeExecutor(sessionProvider, registry, NullLogger<ToolkitActionNodeExecutor>.Instance);
+        var sut = new ToolkitActionNodeExecutor(sessionProvider, registry, new AgentPlatform.AgentRunner.Tests.TestSupport.AlwaysAvailableConnectorReader(), NullLogger<ToolkitActionNodeExecutor>.Instance);
 
         var result = await sut.ExecuteAsync(BuildContext(), CancellationToken.None);
 

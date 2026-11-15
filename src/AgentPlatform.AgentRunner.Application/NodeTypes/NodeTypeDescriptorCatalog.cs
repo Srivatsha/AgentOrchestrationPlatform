@@ -46,14 +46,15 @@ public static class NodeTypeDescriptorCatalog
     {
         new NodeTypeDescriptor(
             "toolkit.http", "Toolkit Action", "action", "Actions",
-            "Calls one connector from the Agent Toolkit. Today the only connector with a runtime is HttpApi, so the node sends one HTTP request, using a credential scope the Credential Broker checks out for the call. The target URL is checked against the outbound allow-list before anything is sent.",
+            "Calls one operation of one connector from the Agent Toolkit: choose the connector, then its operation, and the fields come from that operation. Today the only operation with a runtime is HttpApi request, so the node sends one HTTP request, using a credential scope the Credential Broker checks out for the call. The target URL is checked against the outbound allow-list before anything is sent. A connector or operation that is planned (no runtime yet) is refused.",
             "Activity",
             new[]
             {
-                new NodePropertyDescriptor("Url", "string", true, true, "input", "Absolute target URL. Checked against the outbound allow-list by the connector. May contain bindings."),
-                new NodePropertyDescriptor("Method", "enum", false, false, "config", "The HTTP method.", "GET", new[] { "GET", "POST", "PUT", "PATCH", "DELETE" }),
-                new NodePropertyDescriptor("Body", "string", false, true, "input", "Request body text, sent as given. May contain bindings."),
-                new NodePropertyDescriptor("ConnectorType", "enum", false, false, "config", "Which Toolkit connector handles the call. Only a connector with a runtime can run.", "HttpApi", new[] { "HttpApi" }),
+                new NodePropertyDescriptor("Url", "string", true, true, "input", "Property of the HttpApi request operation: required there, not used by other operations (so Studio asks for it only when the operation is HttpApi request). Absolute target URL. Checked against the outbound allow-list by the connector. May contain bindings."),
+                new NodePropertyDescriptor("Method", "enum", false, false, "config", "Property of the HttpApi request operation. The HTTP method.", "GET", new[] { "GET", "POST", "PUT", "PATCH", "DELETE" }),
+                new NodePropertyDescriptor("Body", "string", false, true, "input", "Property of the HttpApi request operation. Request body text, sent as given. May contain bindings."),
+                new NodePropertyDescriptor("ConnectorType", "string", false, false, "config", "Which Toolkit connector handles the call, chosen from the connector catalog (HttpApi, BrowserAutomation, and so on). A connector with no available operation is refused with CONNECTOR_NOT_AVAILABLE.", "HttpApi"),
+                new NodePropertyDescriptor("ConnectorOperationKey", "string", false, false, "config", "Which operation of the connector to run, chosen from its catalog entry. Empty means the connector's default, which only HttpApi has (request). A planned or unknown operation is refused with OPERATION_NOT_AVAILABLE.", "request"),
                 new NodePropertyDescriptor("ScopeName", "string", false, false, "config", "The credential scope the Credential Broker checks out for this call. A scope name only, never a secret, and never bindable.", "invoke"),
             },
             new[]
@@ -62,7 +63,7 @@ public static class NodeTypeDescriptorCatalog
                 new NodeOutputDescriptor("body", "string", "The response body text."),
             },
             new NodeBehaviourDescriptor(true, RetryKeysNote,
-                "A missing Url or a bad configuration fails with category Validation. A refused or failed credential checkout fails with CredentialFailure. A connector timeout or transient error is Transient (retryable); a target rejection is ToolFailure. " + FailureRouteNote),
+                "A missing Url (for HttpApi request) or a bad configuration fails with category Validation. A connector with no available operation is refused with the code CONNECTOR_NOT_AVAILABLE and a planned or unknown operation with OPERATION_NOT_AVAILABLE, both with category Validation, before any credential is checked out or anything is sent; an unreadable connector catalog is Transient. A refused or failed credential checkout fails with CredentialFailure. A connector timeout or transient error is Transient (retryable); a target rejection is ToolFailure. " + FailureRouteNote),
             new[]
             {
                 new NodeLimitDescriptor("Outbound targets", "Allow-list only", "A URL outside the outbound allow-list, or one that resolves to a private address, is refused before any request is sent."),

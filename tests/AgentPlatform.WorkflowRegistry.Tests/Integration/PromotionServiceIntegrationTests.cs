@@ -504,12 +504,22 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
     {
         await using var context = TestSupport.BuildContext();
         var store = new EfWorkflowDefinitionStore(context, new DefaultGraphStructuralValidator(), TimeProvider.System);
+        // A connector the operations catalog calls Available is needed: promotion now refuses a toolkit node on a connector with no
+        // available operation (the seeded Mainframe row is Planned). A uniquely named test connector is added for this test only.
+        var customConnector = "ScopeDemo" + Guid.NewGuid().ToString("N")[..8];
+        await using var seedContext = TestSupport.BuildContext();
+        await seedContext.Database.ExecuteSqlRawAsync(
+            @"INSERT INTO connectors.ConnectorRegistry (ConnectorId, ConnectorType, DisplayName, Version, EngineType, Source)
+              VALUES (NEWID(), {0}, N'Scope demo', N'1.0.0', N'Test', N'Builtin');
+              INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, Status, Source)
+              VALUES ({0}, N'fetch', N'Fetch', N'Test', N'Available.', N'{{""type"":""object""}}', N'{{""type"":""object""}}', N'Read', N'Available', N'Builtin');",
+            customConnector);
         var graph = new WorkflowGraphDocument(
             "http",
             new[]
             {
                 new GraphNode("http", "toolkit.http", null, new Dictionary<string, string> { ["Url"] = "https://a.test" }),
-                new GraphNode("custom", "toolkit.http", null, new Dictionary<string, string> { ["Url"] = "https://b.test", ["ConnectorType"] = "Mainframe", ["ScopeName"] = "read" }),
+                new GraphNode("custom", "toolkit.http", null, new Dictionary<string, string> { ["ConnectorType"] = customConnector, ["ConnectorOperationKey"] = "fetch", ["ScopeName"] = "read" }),
                 new GraphNode("notify", "notify.webhook", null, new Dictionary<string, string> { ["WebhookUrl"] = "https://c.test", ["Message"] = "m" }),
                 new GraphNode("end", "terminal", null, new Dictionary<string, string>()),
             },
@@ -521,17 +531,15 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
             });
         var versionId = await store.SaveDraftAsync(new WorkflowId(_workflowId), graph, new UserId(TestSupport.DevUserId));
 
-        // Mainframe/read isn't seeded, so allow it for this test only.
-        const string allowRow = "INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES ('Mainframe', 'read');";
-        const string removeRow = "DELETE FROM registry.AllowedCredentialScopes WHERE TargetType = 'Mainframe' AND ScopeName = 'read';";
-        await context.Database.ExecuteSqlRawAsync(allowRow);
+        // The custom connector's scope isn't seeded, so allow it for this test only.
+        await context.Database.ExecuteSqlRawAsync("INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES ({0}, 'read');", customConnector);
         try
         {
             await BuildService(context).PromoteAsync(versionId, EnvironmentName.Dev, new UserId(_secondUserId));
         }
         finally
         {
-            await context.Database.ExecuteSqlRawAsync(removeRow);
+            await context.Database.ExecuteSqlRawAsync("DELETE FROM registry.AllowedCredentialScopes WHERE TargetType = {0} AND ScopeName = 'read';", customConnector);
         }
 
         await using var check = TestSupport.BuildContext();
@@ -539,7 +547,10 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
             .Where(d => d.WorkflowVersionId == versionId.Value)
             .Select(d => d.TargetType + "/" + d.ScopeName)
             .ToListAsync();
-        Assert.Equal(new[] { "HttpApi/invoke", "Mainframe/read" }, declared.OrderBy(d => d, StringComparer.Ordinal));
+        Assert.Equal(new[] { "HttpApi/invoke", customConnector + "/read" }.OrderBy(d => d, StringComparer.Ordinal), declared.OrderBy(d => d, StringComparer.Ordinal));
+
+        await seedContext.Database.ExecuteSqlRawAsync(
+            "DELETE FROM connectors.ConnectorOperations WHERE ConnectorType = {0}; DELETE FROM connectors.ConnectorRegistry WHERE ConnectorType = {0};", customConnector);
     }
 
     /// <summary>Fixed-tenant <see cref="ITenantContextAccessor"/> double for these tests.</summary>

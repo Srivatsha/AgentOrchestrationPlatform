@@ -153,6 +153,11 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddOpenAiProviderClient(ProviderBaseAddress(configuration, "LlmGateway:OpenAi:BaseAddress"));
         services.Configure<LlmRoutingOptions>(configuration.GetSection(LlmRoutingOptions.SectionName));
 
+        // Read-only connector/operation availability from the operations catalog: the toolkit.http node and the harness tool path
+        // consult it before opening any session (platform built-ins only, fail closed).
+        services.AddSingleton<AgentPlatform.AgentCatalog.Application.Interfaces.IConnectorAvailabilityReader>(_ =>
+            new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlConnectorAvailabilityReader(connectionString));
+
         services.AddAgentHarness();
         services.AddSingleton<IRunAttributionReader>(sp => new SqlRunAttributionReader(connectionString, sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<ILlmClient, LlmGatewayClientAdapter>();

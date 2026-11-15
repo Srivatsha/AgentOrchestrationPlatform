@@ -4,7 +4,7 @@
     "displayName": "Toolkit Action",
     "category": "action",
     "group": "Actions",
-    "description": "Calls one connector from the Agent Toolkit. Today the only connector with a runtime is HttpApi, so the node sends one HTTP request, using a credential scope the Credential Broker checks out for the call. The target URL is checked against the outbound allow-list before anything is sent.",
+    "description": "Calls one operation of one connector from the Agent Toolkit: choose the connector, then its operation, and the fields come from that operation. Today the only operation with a runtime is HttpApi request, so the node sends one HTTP request, using a credential scope the Credential Broker checks out for the call. The target URL is checked against the outbound allow-list before anything is sent. A connector or operation that is planned (no runtime yet) is refused.",
     "executionModel": "Activity",
     "properties": [
       {
@@ -13,7 +13,7 @@
         "required": true,
         "bindable": true,
         "role": "input",
-        "description": "Absolute target URL. Checked against the outbound allow-list by the connector. May contain bindings.",
+        "description": "Property of the HttpApi request operation: required there, not used by other operations (so Studio asks for it only when the operation is HttpApi request). Absolute target URL. Checked against the outbound allow-list by the connector. May contain bindings.",
         "defaultValue": null,
         "allowedValues": null,
         "editableInStudio": true
@@ -24,7 +24,7 @@
         "required": false,
         "bindable": false,
         "role": "config",
-        "description": "The HTTP method.",
+        "description": "Property of the HttpApi request operation. The HTTP method.",
         "defaultValue": "GET",
         "allowedValues": [
           "GET",
@@ -41,22 +41,31 @@
         "required": false,
         "bindable": true,
         "role": "input",
-        "description": "Request body text, sent as given. May contain bindings.",
+        "description": "Property of the HttpApi request operation. Request body text, sent as given. May contain bindings.",
         "defaultValue": null,
         "allowedValues": null,
         "editableInStudio": true
       },
       {
         "name": "ConnectorType",
-        "type": "enum",
+        "type": "string",
         "required": false,
         "bindable": false,
         "role": "config",
-        "description": "Which Toolkit connector handles the call. Only a connector with a runtime can run.",
+        "description": "Which Toolkit connector handles the call, chosen from the connector catalog (HttpApi, BrowserAutomation, and so on). A connector with no available operation is refused with CONNECTOR_NOT_AVAILABLE.",
         "defaultValue": "HttpApi",
-        "allowedValues": [
-          "HttpApi"
-        ],
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "ConnectorOperationKey",
+        "type": "string",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "Which operation of the connector to run, chosen from its catalog entry. Empty means the connector's default, which only HttpApi has (request). A planned or unknown operation is refused with OPERATION_NOT_AVAILABLE.",
+        "defaultValue": "request",
+        "allowedValues": null,
         "editableInStudio": true
       },
       {
@@ -86,7 +95,7 @@
     "behaviour": {
       "retrySupported": true,
       "retry": "Optional MaxAttempts (1-10), BackoffSeconds (0-3600, doubles on each retry, default 5 when MaxAttempts is above 1) and TimeoutSeconds (0-86400, 0 means none) on the node. A failed attempt is retried after a durable-timer backoff; a Validation failure (a configuration error) is never retried. Without the keys the node runs once.",
-      "failure": "A missing Url or a bad configuration fails with category Validation. A refused or failed credential checkout fails with CredentialFailure. A connector timeout or transient error is Transient (retryable); a target rejection is ToolFailure. A failed node follows its OnFailure edge when it has one; otherwise the run ends Failed."
+      "failure": "A missing Url (for HttpApi request) or a bad configuration fails with category Validation. A connector with no available operation is refused with the code CONNECTOR_NOT_AVAILABLE and a planned or unknown operation with OPERATION_NOT_AVAILABLE, both with category Validation, before any credential is checked out or anything is sent; an unreadable connector catalog is Transient. A refused or failed credential checkout fails with CredentialFailure. A connector timeout or transient error is Transient (retryable); a target rejection is ToolFailure. A failed node follows its OnFailure edge when it has one; otherwise the run ends Failed."
     },
     "limits": [
       {

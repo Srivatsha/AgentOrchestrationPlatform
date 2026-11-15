@@ -78,7 +78,7 @@ public sealed class NotificationWebhookNodeExecutorTests
     private static (NotificationWebhookNodeExecutor Sut, Registry Registry) Build()
     {
         var registry = new Registry();
-        var toolkit = new ToolkitActionNodeExecutor(new Sessions(), registry, NullLogger<ToolkitActionNodeExecutor>.Instance);
+        var toolkit = new ToolkitActionNodeExecutor(new Sessions(), registry, new AgentPlatform.AgentRunner.Tests.TestSupport.AlwaysAvailableConnectorReader(), NullLogger<ToolkitActionNodeExecutor>.Instance);
         return (new NotificationWebhookNodeExecutor(toolkit), registry);
     }
 

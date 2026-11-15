@@ -99,7 +99,7 @@ public sealed class NodeTypeDescriptorTests
     {
         var expected = new Dictionary<string, string[]>
         {
-            ["toolkit.http"] = new[] { "Url", "Method", "Body", "ConnectorType", "ScopeName" },
+            ["toolkit.http"] = new[] { "Url", "Method", "Body", "ConnectorType", "ConnectorOperationKey", "ScopeName" },
             ["harness.turn"] = new[] { "SystemInstructions", "TaskInput", "ComplexityHint", "MaxContextTokens", "ReservedForCompletionTokens" },
             ["agent.invoke"] = new[] { "AgentId", "AgentVersionId", "TaskInput" },
             ["notify.webhook"] = new[] { "WebhookUrl", "Message", "Title" },
