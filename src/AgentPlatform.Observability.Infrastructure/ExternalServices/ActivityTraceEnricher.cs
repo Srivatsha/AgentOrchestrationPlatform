@@ -1,10 +1,10 @@
 // File: ActivityTraceEnricher.cs
 // Concrete ITraceEnricher, implemented on top of System.Diagnostics.Activity - the BCL
-// type that natively models the OTel data model (TraceId/SpanId/Baggage/Tags) and is
+// type that natively models the OTel data model (TraceId/SpanId/Tags) and is
 // what any real OpenTelemetry .NET SDK listens to. This class is also where the
 // "parallel concern, not a replacement" instruction from this chunk's brief is made
 // real: it pushes the same RunId/TenantId/WorkflowVersionId into the ambient
-// Activity's baggage (for trace/span correlation) AND into the current ILogger scope
+// Activity's tags (span attributes; never baggage, see T1) AND into the current ILogger scope
 // (for NLog log-line correlation, via Microsoft.Extensions.Logging's provider-agnostic
 // ILogger.BeginScope - NLog.Extensions.Logging maps a dictionary-shaped scope into its
 // own ScopeContext automatically, which a consuming host's nlog.config can render with
@@ -14,6 +14,7 @@
 using System.Diagnostics;
 using AgentPlatform.Observability.Application.Interfaces;
 using AgentPlatform.Observability.Application.Models;
+using AgentPlatform.Observability.Application.Telemetry;
 using AgentPlatform.Observability.Domain.ValueObjects;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -21,8 +22,8 @@ using Microsoft.Extensions.Logging;
 namespace AgentPlatform.Observability.Infrastructure.ExternalServices;
 
 /// <summary>
-/// <see cref="ITraceEnricher"/> implementation backed by <see cref="Activity"/> baggage
-/// (for trace propagation) and <see cref="ILogger"/> scopes (for log-line correlation).
+/// <see cref="ITraceEnricher"/> implementation backed by <see cref="Activity"/> tags
+/// (span attributes) and <see cref="ILogger"/> scopes (for log-line correlation).
 /// </summary>
 public sealed class ActivityTraceEnricher : ITraceEnricher
 {
@@ -57,25 +58,25 @@ public sealed class ActivityTraceEnricher : ITraceEnricher
     /// Steps:
     /// 1. Use the ambient Activity if one already exists (e.g. started by ASP.NET
     ///    Core's own instrumentation for the inbound request); otherwise start a
-    ///    new root Activity from this library's own ActivitySource, so baggage has
+    ///    new root Activity from this library's own ActivitySource, so the tags have
     ///    somewhere to live even when no host instrumentation is present (as in a
     ///    plain console harness or this library's own tests).
-    /// 2. Set RunId/TenantId/WorkflowVersionId as both Activity Baggage (propagates
-    ///    to every child span, including across a process boundary via W3C baggage
-    ///    propagation headers) and Activity Tags (visible on this span itself).
+    /// 2. Set RunId/TenantId/WorkflowVersionId as Activity TAGS (span attributes) only. They are deliberately NOT put in
+    ///    Activity baggage: baggage is injected as a W3C "baggage" header on every outbound HTTP call, which would
+    ///    hand platform ids to model providers and tenant tool hosts (security control T1).
     /// 3. Push the same three values into the current ILogger scope via BeginScope,
     ///    so every log line emitted for the rest of this logical call chain carries
     ///    them as structured properties - this is the log-line side of the
     ///    correlation guarantee, independent of the trace pipeline above. The
     ///    returned IDisposable is deliberately not disposed: its lifetime is meant
     ///    to match the run, and this interface has no "end of run" hook to dispose
-    ///    it from - the same one-shot, never-detached semantics Activity Baggage has.
+    ///    it from - a one-shot, never-detached scope.
     /// 4. Build a normalized "run.start" TelemetrySpanRecord and fan it out,
     ///    fire-and-forget, to every registered general-trace exporter.
     /// </remarks>
     public void EnrichCurrentTrace(RunId runId, TenantId tenantId, WorkflowVersionId versionId)
     {
-        var activity = Activity.Current ?? ObservabilityActivitySource.Source.StartActivity("run.start", ActivityKind.Server);
+        var activity = Activity.Current ?? ObservabilityActivitySource.Source.StartActivity(TelemetryNames.RunStartActivity, ActivityKind.Server);
 
         var runIdText = runId.ToString();
         var tenantIdText = tenantId.ToString();
@@ -83,17 +84,14 @@ public sealed class ActivityTraceEnricher : ITraceEnricher
 
         if (activity is not null)
         {
-            activity.SetBaggage("run.id", runIdText);
-            activity.SetBaggage("tenant.id", tenantIdText);
-            activity.SetBaggage("workflow.version.id", versionIdText);
-            activity.SetTag("run.id", runIdText);
-            activity.SetTag("tenant.id", tenantIdText);
-            activity.SetTag("workflow.version.id", versionIdText);
+            activity.SetTag(TelemetryAttributeNames.PlatformRunId, runIdText);
+            activity.SetTag(TelemetryAttributeNames.PlatformTenantId, tenantIdText);
+            activity.SetTag(TelemetryAttributeNames.PlatformWorkflowVersionId, versionIdText);
         }
         else
         {
             _logger.LogWarning(
-                "EnrichCurrentTrace could not obtain or start an Activity for run {RunId}; trace baggage was not attached, only log-scope correlation will be available.",
+                "EnrichCurrentTrace could not obtain or start an Activity for run {RunId}; no span tags were attached, only log-scope correlation will be available.",
                 runIdText);
         }
 
@@ -108,16 +106,16 @@ public sealed class ActivityTraceEnricher : ITraceEnricher
         var record = new TelemetrySpanRecord(
             TraceId: activity?.TraceId.ToString() ?? runIdText,
             SpanId: activity?.SpanId.ToString() ?? Guid.NewGuid().ToString("N"),
-            SpanName: "run.start",
+            SpanName: TelemetryNames.RunStartActivity,
             SpanKind: "general",
             StartTimeUtc: DateTimeOffset.UtcNow,
             Duration: TimeSpan.Zero,
             IsError: false,
             Attributes: new Dictionary<string, string>
             {
-                ["run.id"] = runIdText,
-                ["tenant.id"] = tenantIdText,
-                ["workflow.version.id"] = versionIdText,
+                [TelemetryAttributeNames.PlatformRunId] = runIdText,
+                [TelemetryAttributeNames.PlatformTenantId] = tenantIdText,
+                [TelemetryAttributeNames.PlatformWorkflowVersionId] = versionIdText,
             });
 
         FireAndForgetDispatcher.Dispatch(_generalTraceExporters, record, _logger);

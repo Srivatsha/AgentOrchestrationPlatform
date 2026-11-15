@@ -23,6 +23,7 @@
     <ProjectReference Include="..\..\src\AgentPlatform.AgentRunner.Application\AgentPlatform.AgentRunner.Application.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.AgentRunner.Infrastructure\AgentPlatform.AgentRunner.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\AgentPlatform.AgentRunner.Worker\AgentPlatform.AgentRunner.Worker.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.Observability.OpenTelemetry\AgentPlatform.Observability.OpenTelemetry.csproj" />
 
     <!--
       Real, already-Approved dependency chunks this test project composes directly - never a
@@ -81,6 +82,7 @@
     <PackageReference Include="Microsoft.DurableTask.SqlServer" Version="1.8.1" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
     <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="OpenTelemetry.Exporter.InMemory" Version="1.15.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
     <!-- A06 dependency audit: pin past the vulnerable transitive System.Text.Json 6.0.9 (GHSA-8g4q-xg66-9fp4, High), matching every other Tier 2 project's own csproj in this solution. -->
     <PackageReference Include="System.Text.Json" Version="8.0.5" />
@@ -89,6 +91,8 @@
   <ItemGroup>
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
     <Compile Include="..\Shared\ConnectorCatalogTestSeed.cs" Link="TestSupport\ConnectorCatalogTestSeed.cs" />
+    <Compile Include="..\Shared\SentinelCapture.cs" Link="TestSupport\SentinelCapture.cs" />
+    <Compile Include="..\Shared\NLogMemoryCapture.cs" Link="TestSupport\NLogMemoryCapture.cs" />
   </ItemGroup>
 
 </Project>

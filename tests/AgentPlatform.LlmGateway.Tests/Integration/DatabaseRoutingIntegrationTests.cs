@@ -48,7 +48,7 @@ public sealed class DatabaseRoutingIntegrationTests : IClassFixture<LlmKeysFixtu
         await graph.RoutingAdmin.CreateAsync(tenant, "ComplexityHint", "default", new[] { Entry("fake-provider", "hint-model") }, LlmKeysFixture.DevUserId, CancellationToken.None);
 
         var fake = new FakeLlmProviderClient("fake-provider");
-        var policy = new DefaultModelRoutingPolicy(graph.Routing, new PassthroughCircuitBreakerGate(), new FixedProviderRegistry(fake), new ThrowingKeyResolver(), NullLogger<DefaultModelRoutingPolicy>.Instance);
+        var policy = new DefaultModelRoutingPolicy(graph.Routing, new PassthroughCircuitBreakerGate(), new FixedProviderRegistry(fake), new ThrowingKeyResolver(), new FixedSettingsStore(false), NullLogger<DefaultModelRoutingPolicy>.Instance);
         LlmRequest AliasRequest() => new(null, tenant, Guid.NewGuid(), "classification", new[] { new LlmMessage("user", "x") }, ModelAlias: "standard");
 
         var before = await policy.ResolveAsync(AliasRequest());
@@ -82,7 +82,7 @@ public sealed class DatabaseRoutingIntegrationTests : IClassFixture<LlmKeysFixtu
         Assert.Null(await graph.Routing.GetAliasChainAsync(tenant, "unknown-alias"));
 
         var fake = new FakeLlmProviderClient("fake-provider");
-        var policy = new DefaultModelRoutingPolicy(graph.Routing, new PassthroughCircuitBreakerGate(), new FixedProviderRegistry(fake), new ThrowingKeyResolver(), NullLogger<DefaultModelRoutingPolicy>.Instance);
+        var policy = new DefaultModelRoutingPolicy(graph.Routing, new PassthroughCircuitBreakerGate(), new FixedProviderRegistry(fake), new ThrowingKeyResolver(), new FixedSettingsStore(false), NullLogger<DefaultModelRoutingPolicy>.Instance);
         await Assert.ThrowsAsync<NoAvailableLlmProviderException>(() =>
             policy.ResolveAsync(new LlmRequest(null, tenant, Guid.NewGuid(), "x", new[] { new LlmMessage("user", "x") }, ModelAlias: "unknown-alias")));
     }

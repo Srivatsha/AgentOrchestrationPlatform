@@ -246,6 +246,8 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
     public static IServiceCollection AddAgentRunnerWorkerHost(this IServiceCollection services)
     {
         services.AddSingleton<LoadGraphActivity>();
+        // One run-span tracker per process (build-opentelemetry): node and end-of-run activities share it so a run's spans line up.
+        services.AddSingleton(RunSpanTracker.Shared);
         services.AddSingleton<NodeExecutionActivity>();
         services.AddSingleton<ResolveSubWorkflowActivity>();
         services.AddSingleton<ResolveAssetsActivity>();

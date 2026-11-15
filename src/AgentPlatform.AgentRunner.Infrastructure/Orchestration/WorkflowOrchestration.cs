@@ -230,12 +230,13 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
         var instanceId = context.OrchestrationInstance.InstanceId;
         var cancelSignal = RegisterCancelSignal(instanceId);
         var recordsEnd = input.RunStatusAware && input.Depth == 0;
+        var startedUtc = context.CurrentUtcDateTime;
         try
         {
             var output = await RunCoreAsync(context, input, instanceId, cancelSignal).ConfigureAwait(true);
             if (recordsEnd)
             {
-                await RecordEndAsync(context, instanceId, FinalStatusOf(output), output).ConfigureAwait(true);
+                await RecordEndAsync(context, instanceId, FinalStatusOf(output), output, input.TraceParent, input.TraceState, startedUtc).ConfigureAwait(true);
             }
 
             return output;
@@ -244,7 +245,7 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
         {
             // A fault: the engine will mark this instance Failed, so record the same for the run's row.
             // Not for a framework or non-determinism error, where scheduling another command is not safe.
-            await RecordEndAsync(context, instanceId, RecordedRunStatus.Failed, output: null).ConfigureAwait(true);
+            await RecordEndAsync(context, instanceId, RecordedRunStatus.Failed, output: null, input.TraceParent, input.TraceState, startedUtc).ConfigureAwait(true);
             throw;
         }
         finally
@@ -264,8 +265,8 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
         output.Cancelled ? RecordedRunStatus.Cancelled : RecordedRunStatus.Completed;
 
     /// <summary>Schedules the activity that writes the run's final status.</summary>
-    private static Task<bool> RecordEndAsync(OrchestrationContext context, string instanceId, RecordedRunStatus status, WorkflowRunOutput? output) =>
-        context.ScheduleTask<bool>(typeof(RecordRunEndActivity), new RunEndRecord(instanceId, status, output));
+    private static Task<bool> RecordEndAsync(OrchestrationContext context, string instanceId, RecordedRunStatus status, WorkflowRunOutput? output, string? traceParent, string? traceState, DateTime startedUtc) =>
+        context.ScheduleTask<bool>(typeof(RecordRunEndActivity), new RunEndRecord(instanceId, status, output, traceParent, traceState, startedUtc));
 
     /// <summary>The body of <see cref="RunTask"/>; split out only so the cancel signal can be registered and released around it.</summary>
     private async Task<WorkflowRunOutput> RunCoreAsync(OrchestrationContext context, WorkflowRunInput input, string instanceId, Task cancelSignal)
@@ -300,6 +301,9 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
             CancelSignal = cancelSignal,
             InstanceId = instanceId,
             CancellationAware = input.CancellationAware,
+            TraceParent = input.TraceParent,
+            TraceState = input.TraceState,
+            RunStartedUtc = context.CurrentUtcDateTime,
         };
 
         if (referencedAssets.Count > 0)

@@ -53,7 +53,7 @@ cd frontend/console; npm run build; npx vitest run
 5. Never push and never merge to `master`; the owner approves merges.
 
 ## Rules that bite
-- **Migrations:** take the next free number at the time you finish, not when you start. The last one is `0042`.
+- **Migrations:** take the next free number at the time you finish, not when you start. The last one is `0043`.
 - **Documentation:** every file gets a header comment, and every method gets a doc comment, with a "Steps:" walkthrough when it has logic. Architects reject chunks that miss this.
 - **Logging:** use NLog only. No `Console.WriteLine` and no `AddConsole()`.
 - **Tenancy:** never trust a client-supplied tenant, user or resolver ID. Validate project IDs with `IProjectReader`.
@@ -62,6 +62,7 @@ cd frontend/console; npm run build; npx vitest run
 - **Service tokens:** RS256/ES256. The Runner holds the private key; the Platform API holds only the public key. Dev keys are generated into git-ignored folders; never commit key material.
 - **Lease tests:** any test that queries `sys.dm_exec_sessions`/`dm_tran_locks` or KILLs a session must filter on `DB_ID()`; the owner's Platform API holds a lease session on the same SQL instance.
 - **Tool archive:** `tools.archive` (Admin only) gates archive, unarchive and `?includeArchived=true`. Tool publish stays maker-checker (`tools.publish`).
+- **Telemetry:** only `AgentPlatform.Observability.OpenTelemetry` and the hosts reference `OpenTelemetry.*` (architecture test). Component code uses `ILlmSpanEmitter`, `ILlmCallTelemetryPublisher` and System.Diagnostics, with names from `TelemetryAttributeNames` and `TelemetryNames`. Never put secrets, key ids, prompts or run ids in span attributes or metric labels.
 - **Orchestration code** must stay deterministic and replay-safe. Do I/O in activities. Version any change to orchestration steps.
 - **Commits:** no `Co-Authored-By` trailer and no mention of an AI model, assistant or tool in commit messages or PR descriptions. The owner's rule overrides any default attribution.
 - **Status docs:** when a chunk lands, update `docs/platform-status.md` and add an entry to `docs/implementation-log.md`. A chunk that changes user-visible behaviour also updates its page in `frontend/console/src/help/content/`.
@@ -76,6 +77,6 @@ cd frontend/console; npm run build; npx vitest run
   - Overview: Dashboard
   - Build: Workflow Studio, then Agent Hub later
   - Release: Environments
-  - Execution: Runs, Approvals, Queues
-  - Configure: Projects, Assets, Personas
+  - Execution: Runs (with a Queues tab), Approvals
+  - Configure: Projects (with project and shared assets), Users, Personas, Models
 - **Product names:** the workflow builder is "Workflow Studio". Agents, tools, connectors and node types live in **Agent Hub** (owner, 2026-11-12; formerly planned as "Library"; not "Marketplace", which would imply third-party listings). The chunk keeps its id `build-library-console`.

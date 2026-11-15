@@ -63,4 +63,7 @@ public sealed record NodeContext(
     string? PreviousOutputPayloadJson,
     string? ExternalEventPayloadJson,
     int Attempt = 1,
-    int MaxAttempts = 1);
+    int MaxAttempts = 1,
+    string? TraceParent = null,
+    string? TraceState = null,
+    DateTime? RunStartedUtc = null);

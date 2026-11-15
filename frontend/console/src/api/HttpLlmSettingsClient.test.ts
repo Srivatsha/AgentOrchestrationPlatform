@@ -72,6 +72,20 @@ describe('HttpLlmSettingsClient', () => {
     expect(String((err as Error).message)).not.toContain(FAKE_KEY);
   });
 
+  it('turns a 409 KeyStorageNotConfigured on a key DELETE into the fixed error, but leaves other 409s alone', async () => {
+    mockServer.use(
+      http.delete('/api/v1/llm/provider-keys/:providerId', ({ params }) =>
+        params.providerId === 'openai'
+          ? HttpResponse.json({ title: 'Other conflict', category: 'Something' }, { status: 409 })
+          : HttpResponse.json({ title: 'x', detail: 'kv/data/secret', category: 'KeyStorageNotConfigured' }, { status: 409 }),
+      ),
+    );
+    const err = await client.deleteTenantKey('anthropic').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(KeyStorageNotConfiguredError);
+    expect((err as Error).message).not.toContain('kv/data');
+    expect(await client.deleteTenantKey('openai').catch((e: unknown) => e)).not.toBeInstanceOf(KeyStorageNotConfiguredError);
+  });
+
   it('reads settings and writes requireProjectKeys', async () => {
     let body: unknown;
     mockServer.use(

@@ -61,7 +61,16 @@ public sealed class CancelRestartReplayTests
         return (runId, tenantId, workflowVersionId);
     }
 
-    private static async Task<(Guid TaskId, string Status)> WaitForPendingTaskAsync(Guid runId, TimeSpan timeout)
+    /// <summary>
+    /// Polls until the run has an approval task row, and returns it; fails with the Approvals and Worker diagnostics when none appears in time.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Compute the deadline.
+    /// 2. Every 500 ms read the task row for the run and return it once present.
+    /// 3. On timeout throw with the captured Approvals warnings and Worker log lines to explain why.
+    /// </remarks>
+    private static async Task<(Guid TaskId, string Status)> WaitForPendingTaskAsync(Guid runId, TimeSpan timeout, WorkerProcessHandle? worker = null, ApprovalsHitlTestHost? approvals = null)
     {
         var deadline = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < deadline)
@@ -75,7 +84,7 @@ public sealed class CancelRestartReplayTests
             await Task.Delay(500).ConfigureAwait(false);
         }
 
-        throw new InvalidOperationException($"No hitl.ApprovalTasks row appeared for run {runId} within {timeout}.");
+        throw new InvalidOperationException($"No hitl.ApprovalTasks row appeared for run {runId} within {timeout}. Approvals warnings: {(approvals is null ? "n/a" : string.Join(" | ", approvals.Warnings))}. Worker log: {(worker is null ? "n/a" : string.Join(" | ", worker.RecentLogLines))}");
     }
 
     private static async Task<(Guid TaskId, string Status)?> ReadTaskAsync(Guid runId)
@@ -133,7 +142,7 @@ public sealed class CancelRestartReplayTests
         var (runId, tenantId, workflowVersionId) = await SeedAsync();
         var taskHubName = $"agentrunner-cancela-{Guid.NewGuid():N}";
 
-        await using var approvals = await ApprovalsHitlTestHost.StartAsync(18903, tenantId, taskHubName);
+        await using var approvals = await ApprovalsHitlTestHost.StartAsync(TestPorts.GetFree(), tenantId, taskHubName);
         var dtf = new DtfTestClient(taskHubName);
         await using var worker = new WorkerProcessHandle(taskHubName, _credentialBroker.BaseAddress, approvals.BaseAddress, workItemLockTimeoutSeconds: 10);
 
@@ -142,9 +151,10 @@ public sealed class CancelRestartReplayTests
         await dtf.DispatchAsync(runId, workflowVersionId, "{}", cancellationAware: true);
 
         // Paused on the approval: the real task row exists and the orchestration is waiting for the event.
-        var (taskId, statusBefore) = await WaitForPendingTaskAsync(runId, TimeSpan.FromSeconds(90));
+        var (taskId, statusBefore) = await WaitForPendingTaskAsync(runId, TimeSpan.FromSeconds(90), worker, approvals);
         Assert.Equal("Pending", statusBefore);
         await WaitForLogAsync(worker, "Node HumanApproval finished with status", TimeSpan.FromSeconds(30));
+        await dtf.WaitUntilParkedAsync(runId, TimeSpan.FromSeconds(60)); // the completion is durably committed, so no redelivery after the kill
 
         worker.HardKill();
         await dtf.RaiseCancelAsync(runId); // nobody is alive to receive it
@@ -175,7 +185,7 @@ public sealed class CancelRestartReplayTests
         var (runId, tenantId, workflowVersionId) = await SeedAsync();
         var taskHubName = $"agentrunner-cancelb-{Guid.NewGuid():N}";
 
-        await using var approvals = await ApprovalsHitlTestHost.StartAsync(18904, tenantId, taskHubName);
+        await using var approvals = await ApprovalsHitlTestHost.StartAsync(TestPorts.GetFree(), tenantId, taskHubName);
         approvals.HoldFirstCancelForRun = true;
         var dtf = new DtfTestClient(taskHubName);
         await using var worker = new WorkerProcessHandle(taskHubName, _credentialBroker.BaseAddress, approvals.BaseAddress, workItemLockTimeoutSeconds: 10);
@@ -184,9 +194,10 @@ public sealed class CancelRestartReplayTests
         await worker.WaitUntilReadyAsync(TimeSpan.FromSeconds(30));
         await dtf.DispatchAsync(runId, workflowVersionId, "{}", cancellationAware: true);
 
-        var (taskId, statusBefore) = await WaitForPendingTaskAsync(runId, TimeSpan.FromSeconds(90));
+        var (taskId, statusBefore) = await WaitForPendingTaskAsync(runId, TimeSpan.FromSeconds(90), worker, approvals);
         Assert.Equal("Pending", statusBefore);
         await WaitForLogAsync(worker, "Node HumanApproval finished with status", TimeSpan.FromSeconds(30));
+        await dtf.WaitUntilParkedAsync(runId, TimeSpan.FromSeconds(60));
 
         await dtf.RaiseCancelAsync(runId);
 

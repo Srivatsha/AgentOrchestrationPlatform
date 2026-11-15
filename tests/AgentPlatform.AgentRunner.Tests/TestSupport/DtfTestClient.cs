@@ -104,6 +104,41 @@ public sealed class DtfTestClient
         throw new InvalidOperationException($"Run {runId} was never observed by DTF within {timeout}.");
     }
 
+    /// <summary>
+    /// Waits until the run is durably parked: every activity DTF has scheduled in the run's history has a committed
+    /// TaskCompleted/TaskFailed, at least one was scheduled, and the picture is unchanged on two consecutive polls.
+    /// A Worker log line such as "Node X finished" is written BEFORE DTF commits the completion, so killing a Worker
+    /// on the log line alone can make DTF redeliver the activity (at-least-once semantics) and run the node twice.
+    /// Steps: poll the SQL-backed history JSON; count scheduled vs completed/failed; require equality twice in a row;
+    /// throw with the last counts on timeout.
+    /// </summary>
+    public async Task WaitUntilParkedAsync(Guid runId, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        int scheduled = 0, closed = 0, stableHits = 0, lastTotal = -1;
+        while (DateTime.UtcNow < deadline)
+        {
+            var state = await GetStateAsync(runId).ConfigureAwait(false);
+            var json = state is null ? null : await _taskHubClient.GetOrchestrationHistoryAsync(state.OrchestrationInstance).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(json))
+            {
+                var events = Newtonsoft.Json.Linq.JArray.Parse(json);
+                scheduled = events.Count(e => e.Value<int>("EventType") == (int)DurableTask.Core.History.EventType.TaskScheduled);
+                closed = events.Count(e => e.Value<int>("EventType") is (int)DurableTask.Core.History.EventType.TaskCompleted or (int)DurableTask.Core.History.EventType.TaskFailed);
+                stableHits = scheduled > 0 && scheduled == closed && events.Count == lastTotal ? stableHits + 1 : 0;
+                lastTotal = events.Count;
+                if (stableHits >= 2)
+                {
+                    return;
+                }
+            }
+
+            await Task.Delay(300).ConfigureAwait(false);
+        }
+
+        throw new InvalidOperationException($"Run {runId} never parked within {timeout}: {scheduled} activities scheduled, {closed} completed/failed in DTF history.");
+    }
+
     /// <summary>True for any of DTF's terminal orchestration statuses.</summary>
     private static bool IsTerminal(OrchestrationStatus status) =>
         status is OrchestrationStatus.Completed or OrchestrationStatus.Failed or OrchestrationStatus.Terminated;

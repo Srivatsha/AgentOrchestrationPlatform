@@ -163,6 +163,44 @@ public sealed class InProcessWorkflowRunTriggerTests : IClassFixture<InProcessWo
         Assert.Null(run.StartedByUserId);
     }
 
+    /// <summary>
+    /// build-opentelemetry: a trigger fire is its own root activity, and the run it starts is a NEW trace whose run-start span carries
+    /// an ActivityLink to the fire (so a trigger firing every minute does not glue its runs into one endless trace).
+    /// </summary>
+    [Fact]
+    public async Task TriggerStartedRun_HasItsOwnTrace_LinkedToTheTriggerFire()
+    {
+        var (tenantId, userId) = await _seed.CreateTenantAsync();
+        var (workflowId, _) = await _seed.CreateWorkflowAsync(tenantId, userId);
+        var triggerId = await CreateCronTriggerAsync(tenantId, workflowId);
+        var stopped = new List<System.Diagnostics.Activity>();
+        using var listener = new System.Diagnostics.ActivityListener
+        {
+            ShouldListenTo = source => source.Name == AgentPlatform.Observability.Application.Telemetry.TelemetryNames.ActivitySourceName,
+            Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) => System.Diagnostics.ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity => { lock (stopped) { stopped.Add(activity); } },
+        };
+        System.Diagnostics.ActivitySource.AddActivityListener(listener);
+
+        await StartAsync(workflowId, triggerId, "otel-fire-1");
+
+        System.Diagnostics.Activity fire;
+        System.Diagnostics.Activity runStart;
+        lock (stopped)
+        {
+            fire = Assert.Single(stopped, a => a.OperationName == AgentPlatform.Observability.Application.Telemetry.TelemetryNames.TriggerFireActivity
+                && (string?)a.GetTagItem(AgentPlatform.Observability.Application.Telemetry.TelemetryAttributeNames.PlatformTriggerId) == triggerId.ToString());
+            runStart = Assert.Single(stopped, a => a.OperationName == AgentPlatform.Observability.Application.Telemetry.TelemetryNames.RunStartActivity);
+        }
+
+        Assert.Equal(default, fire.ParentSpanId);
+        Assert.Equal(default, runStart.ParentSpanId);
+        Assert.NotEqual(fire.TraceId, runStart.TraceId);
+        var link = Assert.Single(runStart.Links);
+        Assert.Equal(fire.TraceId, link.Context.TraceId);
+        Assert.Equal(fire.SpanId, link.Context.SpanId);
+    }
+
     /// <summary>Remove the permission from the account and a due trigger starts no run (and the refusal names the account); restore it and the same occurrence starts.</summary>
     [Fact]
     public async Task WhenTheServicePermissionIsRevoked_TheTriggerStartsNoRun_UntilItIsRestored()

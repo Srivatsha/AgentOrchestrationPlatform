@@ -149,7 +149,7 @@ public sealed class LlmKeysFixture : IAsyncLifetime
             Cache = cache,
             Settings = settings,
             SettingsService = new TenantLlmSettingsService(settings, cache, loggerFactory.CreateLogger<TenantLlmSettingsService>()),
-            Resolver = new ProviderKeyResolver(store, settings, cache, loggerFactory.CreateLogger<ProviderKeyResolver>()),
+            Resolver = new ProviderKeyResolver(store, cache, loggerFactory.CreateLogger<ProviderKeyResolver>()),
             Admin = new ProviderKeyAdminService(store, cache, loggerFactory.CreateLogger<ProviderKeyAdminService>()),
             RoutingAdmin = new RoutingAdminService(new SqlRoutingRouteStore(factory, TimeProvider.System), routing, loggerFactory.CreateLogger<RoutingAdminService>()),
             Routing = routing

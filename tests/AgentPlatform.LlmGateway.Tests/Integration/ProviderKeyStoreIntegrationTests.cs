@@ -109,9 +109,9 @@ public sealed class ProviderKeyStoreIntegrationTests : IClassFixture<LlmKeysFixt
         await graph.Admin.SetAsync(TenantScope(_fx.TenantA), "anthropic", LlmKeysFixture.FakeTenantKey, LlmKeysFixture.DevUserId, CancellationToken.None);
         await graph.Admin.SetAsync(new ProviderKeyScope(_fx.TenantA, _fx.ProjectA1), "anthropic", LlmKeysFixture.FakeKeyA1, LlmKeysFixture.DevUserId, CancellationToken.None);
 
-        var project = await graph.Resolver.ResolveAsync(_fx.TenantA, _fx.ProjectA1, "anthropic", CancellationToken.None);
-        var fallback = await graph.Resolver.ResolveAsync(_fx.TenantA, _fx.ProjectA2, "anthropic", CancellationToken.None);
-        var noProject = await graph.Resolver.ResolveAsync(_fx.TenantA, null, "anthropic", CancellationToken.None);
+        var project = await graph.Resolver.ResolveAsync(_fx.TenantA, _fx.ProjectA1, "anthropic", false, CancellationToken.None);
+        var fallback = await graph.Resolver.ResolveAsync(_fx.TenantA, _fx.ProjectA2, "anthropic", false, CancellationToken.None);
+        var noProject = await graph.Resolver.ResolveAsync(_fx.TenantA, null, "anthropic", false, CancellationToken.None);
 
         Assert.Equal(LlmKeysFixture.FakeKeyA1, project.Credential.Reveal());
         Assert.Equal(ProviderKeyScopeKind.Project, project.Scope);
@@ -132,7 +132,7 @@ public sealed class ProviderKeyStoreIntegrationTests : IClassFixture<LlmKeysFixt
         await graph.Admin.SetAsync(TenantScope(tenant), "anthropic", LlmKeysFixture.FakeTenantKey, LlmKeysFixture.DevUserId, CancellationToken.None);
         await graph.SettingsService.SetRequireProjectKeysAsync(tenant, true, LlmKeysFixture.DevUserId, CancellationToken.None);
 
-        var ex = await Assert.ThrowsAsync<ProviderKeyMissingException>(() => graph.Resolver.ResolveAsync(tenant, project, "anthropic", CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<ProviderKeyMissingException>(() => graph.Resolver.ResolveAsync(tenant, project, "anthropic", true, CancellationToken.None));
 
         Assert.True(ex.ProjectKeyRequired);
         Assert.Equal("anthropic", ex.ProviderId);
@@ -142,7 +142,7 @@ public sealed class ProviderKeyStoreIntegrationTests : IClassFixture<LlmKeysFixt
 
         // A project that holds its own key still works, and turning the switch off restores the default.
         await graph.Admin.SetAsync(new ProviderKeyScope(tenant, project), "anthropic", LlmKeysFixture.FakeKeyA2, LlmKeysFixture.DevUserId, CancellationToken.None);
-        Assert.Equal(LlmKeysFixture.FakeKeyA2, (await graph.Resolver.ResolveAsync(tenant, project, "anthropic", CancellationToken.None)).Credential.Reveal());
+        Assert.Equal(LlmKeysFixture.FakeKeyA2, (await graph.Resolver.ResolveAsync(tenant, project, "anthropic", false, CancellationToken.None)).Credential.Reveal());
     }
 
     /// <summary>With no project key and no tenant default, resolution is refused with the clear category.</summary>
@@ -153,7 +153,7 @@ public sealed class ProviderKeyStoreIntegrationTests : IClassFixture<LlmKeysFixt
         var tenant = await NewTenantAsync();
         var project = await NewProjectAsync(tenant);
 
-        var ex = await Assert.ThrowsAsync<ProviderKeyMissingException>(() => graph.Resolver.ResolveAsync(tenant, project, "openai", CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<ProviderKeyMissingException>(() => graph.Resolver.ResolveAsync(tenant, project, "openai", false, CancellationToken.None));
 
         Assert.False(ex.ProjectKeyRequired);
         Assert.Contains("openai", ex.Message);
@@ -170,8 +170,8 @@ public sealed class ProviderKeyStoreIntegrationTests : IClassFixture<LlmKeysFixt
         await graph.Admin.SetAsync(new ProviderKeyScope(_fx.TenantB, _fx.ProjectB1), "anthropic", LlmKeysFixture.FakeKeyB, LlmKeysFixture.DevUserId, CancellationToken.None);
 
         // Tenant C has no keys of its own: neither its project nor a mismatched pair resolves tenant B's.
-        await Assert.ThrowsAsync<ProviderKeyMissingException>(() => graph.Resolver.ResolveAsync(tenantC, projectC, "anthropic", CancellationToken.None));
-        await Assert.ThrowsAsync<ProviderKeyMissingException>(() => graph.Resolver.ResolveAsync(tenantC, _fx.ProjectB1, "anthropic", CancellationToken.None));
+        await Assert.ThrowsAsync<ProviderKeyMissingException>(() => graph.Resolver.ResolveAsync(tenantC, projectC, "anthropic", false, CancellationToken.None));
+        await Assert.ThrowsAsync<ProviderKeyMissingException>(() => graph.Resolver.ResolveAsync(tenantC, _fx.ProjectB1, "anthropic", false, CancellationToken.None));
 
         // Writing into a project that belongs to another tenant is refused outright and stores nothing.
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -190,8 +190,8 @@ public sealed class ProviderKeyStoreIntegrationTests : IClassFixture<LlmKeysFixt
         var projectTwo = await NewProjectAsync(tenant);
         await graph.Admin.SetAsync(new ProviderKeyScope(tenant, projectOne), "openai", LlmKeysFixture.FakeKeyA1, LlmKeysFixture.DevUserId, CancellationToken.None);
 
-        Assert.Equal(LlmKeysFixture.FakeKeyA1, (await graph.Resolver.ResolveAsync(tenant, projectOne, "openai", CancellationToken.None)).Credential.Reveal());
-        await Assert.ThrowsAsync<ProviderKeyMissingException>(() => graph.Resolver.ResolveAsync(tenant, projectTwo, "openai", CancellationToken.None));
+        Assert.Equal(LlmKeysFixture.FakeKeyA1, (await graph.Resolver.ResolveAsync(tenant, projectOne, "openai", false, CancellationToken.None)).Credential.Reveal());
+        await Assert.ThrowsAsync<ProviderKeyMissingException>(() => graph.Resolver.ResolveAsync(tenant, projectTwo, "openai", false, CancellationToken.None));
     }
 
     /// <summary>A ciphertext copied into another project's row, or a row moved to another tenant, fails to decrypt.</summary>
@@ -212,12 +212,12 @@ public sealed class ProviderKeyStoreIntegrationTests : IClassFixture<LlmKeysFixt
               WHERE two.ProjectId = @p1 AND two.ProviderId = 'openai'", projectOne, projectTwo);
 
         graph.Cache.Invalidate(tenant, null);
-        await Assert.ThrowsAsync<ProviderKeyDecryptionException>(() => graph.Resolver.ResolveAsync(tenant, projectTwo, "openai", CancellationToken.None));
+        await Assert.ThrowsAsync<ProviderKeyDecryptionException>(() => graph.Resolver.ResolveAsync(tenant, projectTwo, "openai", false, CancellationToken.None));
 
         // Moving a row to a different provider also breaks authentication.
         await LlmKeysFixture.ExecuteAsync("UPDATE llm.ProjectProviderKeys SET ProviderId = 'anthropic' WHERE ProjectId = @p0 AND ProviderId = 'openai'", projectOne);
         graph.Cache.Invalidate(tenant, null);
-        await Assert.ThrowsAsync<ProviderKeyDecryptionException>(() => graph.Resolver.ResolveAsync(tenant, projectOne, "anthropic", CancellationToken.None));
+        await Assert.ThrowsAsync<ProviderKeyDecryptionException>(() => graph.Resolver.ResolveAsync(tenant, projectOne, "anthropic", false, CancellationToken.None));
     }
 
     /// <summary>With neither Vault nor a key-encryption key, setting a key is refused and nothing is stored (no plaintext fallback).</summary>
@@ -263,7 +263,7 @@ public sealed class ProviderKeyStoreIntegrationTests : IClassFixture<LlmKeysFixt
         var scope = TenantScope(tenant);
         var first = await graph.Admin.SetAsync(scope, "anthropic", LlmKeysFixture.FakeKeyA1, LlmKeysFixture.DevUserId, CancellationToken.None);
         var nonce1 = await LlmKeysFixture.ScalarAsync<byte[]>("SELECT Nonce FROM llm.TenantProviderKeys WHERE TenantId = @p0", tenant);
-        Assert.Equal(LlmKeysFixture.FakeKeyA1, (await graph.Resolver.ResolveAsync(tenant, null, "anthropic", CancellationToken.None)).Credential.Reveal());
+        Assert.Equal(LlmKeysFixture.FakeKeyA1, (await graph.Resolver.ResolveAsync(tenant, null, "anthropic", false, CancellationToken.None)).Credential.Reveal());
 
         var second = await graph.Admin.SetAsync(scope, "anthropic", LlmKeysFixture.FakeKeyA2, LlmKeysFixture.DevUserId, CancellationToken.None);
         var nonce2 = await LlmKeysFixture.ScalarAsync<byte[]>("SELECT Nonce FROM llm.TenantProviderKeys WHERE TenantId = @p0", tenant);
@@ -271,7 +271,7 @@ public sealed class ProviderKeyStoreIntegrationTests : IClassFixture<LlmKeysFixt
         Assert.Equal(first.ProviderKeyId, second.ProviderKeyId);
         Assert.Equal(12, nonce1!.Length);
         Assert.NotEqual(nonce1, nonce2);
-        Assert.Equal(LlmKeysFixture.FakeKeyA2, (await graph.Resolver.ResolveAsync(tenant, null, "anthropic", CancellationToken.None)).Credential.Reveal());
+        Assert.Equal(LlmKeysFixture.FakeKeyA2, (await graph.Resolver.ResolveAsync(tenant, null, "anthropic", false, CancellationToken.None)).Credential.Reveal());
     }
 
     /// <summary>Deleting a key removes it, clears the cache, and a second delete reports nothing to delete.</summary>
@@ -282,12 +282,12 @@ public sealed class ProviderKeyStoreIntegrationTests : IClassFixture<LlmKeysFixt
         var tenant = await NewTenantAsync();
         var scope = TenantScope(tenant);
         await graph.Admin.SetAsync(scope, "openai", LlmKeysFixture.FakeKeyA1, LlmKeysFixture.DevUserId, CancellationToken.None);
-        await graph.Resolver.ResolveAsync(tenant, null, "openai", CancellationToken.None);
+        await graph.Resolver.ResolveAsync(tenant, null, "openai", false, CancellationToken.None);
 
         Assert.True(await graph.Admin.DeleteAsync(scope, "openai", LlmKeysFixture.DevUserId, CancellationToken.None));
         Assert.False(await graph.Admin.DeleteAsync(scope, "openai", LlmKeysFixture.DevUserId, CancellationToken.None));
 
-        await Assert.ThrowsAsync<ProviderKeyMissingException>(() => graph.Resolver.ResolveAsync(tenant, null, "openai", CancellationToken.None));
+        await Assert.ThrowsAsync<ProviderKeyMissingException>(() => graph.Resolver.ResolveAsync(tenant, null, "openai", false, CancellationToken.None));
         Assert.False((await graph.Admin.GetMetadataAsync(scope, "openai", CancellationToken.None)).IsSet);
     }
 

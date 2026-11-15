@@ -63,6 +63,41 @@ services:
       retries: 10
 
   # ---------------------------------------------------------------------------------------------
+  # Optional `telemetry` profile (build-opentelemetry): a local OTLP backend so a developer can SEE traces and metrics.
+  # OFF by default - nothing here starts with a plain `docker compose up`, and the hosts export nothing unless
+  # Observability:Exporter=Otlp and an endpoint are set (docs/local-development.md, "Viewing traces and metrics locally").
+  # Pick ONE of the two (they share the OTLP host ports):
+  #   docker compose --profile telemetry up -d otel-dashboard     .NET Aspire dashboard: traces + metrics + logs, UI on 18888
+  #   docker compose --profile telemetry-jaeger up -d jaeger      Jaeger: traces only, UI on 16686
+  # Both accept OTLP gRPC on 4317 and OTLP HTTP on 4318 (the Aspire dashboard's HTTP port is mapped to 4318 below).
+  # Dev only: anonymous access, bound to localhost, no persistence. Never an endpoint for real data.
+  # ---------------------------------------------------------------------------------------------
+  otel-dashboard:
+    profiles: ["telemetry"]
+    image: mcr.microsoft.com/dotnet/aspire-dashboard:8.2
+    container_name: agentplatform-otel-dashboard-dev
+    environment:
+      DOTNET_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "true"
+      ASPNETCORE_URLS: "http://0.0.0.0:18888"
+      DOTNET_DASHBOARD_OTLP_ENDPOINT_URL: "http://0.0.0.0:18889"
+      DOTNET_DASHBOARD_OTLP_HTTP_ENDPOINT_URL: "http://0.0.0.0:18890"
+    ports:
+      - "127.0.0.1:18888:18888"
+      - "127.0.0.1:4317:18889"
+      - "127.0.0.1:4318:18890"
+
+  jaeger:
+    profiles: ["telemetry-jaeger"]
+    image: jaegertracing/all-in-one:1.62.0
+    container_name: agentplatform-jaeger-dev
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "127.0.0.1:16686:16686"
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+
+  # ---------------------------------------------------------------------------------------------
   # Optional `apps` profile (build-platform-api-consolidation): the three deployables in containers,
   # on networks that mirror the three trust zones. Start with:
   #   scripts/gen-dev-service-keys.sh

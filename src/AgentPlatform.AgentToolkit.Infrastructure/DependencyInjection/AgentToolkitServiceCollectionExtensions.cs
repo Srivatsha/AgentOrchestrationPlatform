@@ -101,11 +101,12 @@ public static class AgentToolkitServiceCollectionExtensions
             .AddPolicyHandler((sp, _) => BuildRetryPolicy(sp.GetRequiredService<IOptions<AgentToolkitOptions>>().Value))
             .AddPolicyHandler((sp, _) => BuildCircuitBreakerPolicy(sp.GetRequiredService<IOptions<AgentToolkitOptions>>().Value));
 
-        services.AddSingleton<IConnectorRegistry>(sp => new InMemoryConnectorRegistry(
+        // Every connector handed out is wrapped so each call is a "tool.call" span (build-opentelemetry).
+        services.AddSingleton<IConnectorRegistry>(sp => new TracingConnectorRegistry(new InMemoryConnectorRegistry(
             new Dictionary<string, Func<IToolConnector>>(StringComparer.Ordinal)
             {
                 [HttpApiConnector.TypeKey] = () => sp.GetRequiredService<HttpApiConnector>()
-            }));
+            })));
 
         services.AddSingleton<ISimulatedConnectorRegistry>(sp => new InMemorySimulatedConnectorRegistry(
             new Dictionary<string, Func<IToolConnector>>(StringComparer.Ordinal)

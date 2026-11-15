@@ -24,6 +24,9 @@ public sealed class VaultProviderKeyOptions
     /// <summary>The KV v2 mount and path prefix under which provider keys are stored (e.g. "secret/data/llm-gateway"); it must contain the /data/ segment of a KV v2 mount, or startup fails.</summary>
     public string SecretPathPrefix { get; init; } = "secret/data/llm-gateway";
 
+    /// <summary>Earlier prefixes (each a KV v2 data path) whose old secrets the Gateway may delete after the prefix is changed; a stored path under any other prefix is never deleted. Validated like <see cref="SecretPathPrefix"/>.</summary>
+    public List<string> PreviousSecretPathPrefixes { get; init; } = new();
+
     /// <summary>
     /// The Vault token. NEVER commit it: supply it through user-secrets or an environment variable
     /// (LlmGateway__Vault__Token). Required whenever <see cref="Address"/> is set.

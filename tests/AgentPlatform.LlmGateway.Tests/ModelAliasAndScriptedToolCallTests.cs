@@ -37,7 +37,7 @@ public sealed class ModelAliasAndScriptedToolCallTests
             new ConfigurationTenantRoutingTableProvider(Options.Create(options)),
             new ConfigurableCircuitBreakerGate(),
             new FixedProviderRegistry(client),
-            new ThrowingKeyResolver(), NullLogger<DefaultModelRoutingPolicy>.Instance);
+            new ThrowingKeyResolver(), new FixedSettingsStore(false), NullLogger<DefaultModelRoutingPolicy>.Instance);
     }
 
     /// <summary>Builds a gateway request for a tenant with an optional alias, tools and message text.</summary>

@@ -11,9 +11,9 @@ namespace AgentPlatform.Observability.Application.Interfaces;
 public interface ITraceEnricher
 {
     /// <summary>
-    /// Attaches the run's correlation identifiers to the ambient trace so every span
-    /// created for the remainder of this run - in this process and, via W3C baggage
-    /// propagation headers, in any downstream service call - carries them automatically.
+    /// Attaches the run's correlation identifiers to the ambient span (as attributes) and to the log scope, so the
+    /// span and every log line written for the remainder of this call chain carry them. They are NOT propagated as
+    /// W3C baggage: baggage travels on every outbound HTTP call, so platform ids never go there (security control T1).
     /// </summary>
     /// <param name="runId">The run this trace belongs to.</param>
     /// <param name="tenantId">The tenant that owns this run.</param>
@@ -21,8 +21,7 @@ public interface ITraceEnricher
     /// <remarks>
     /// Steps:
     /// 1. Attach RunId, TenantId, and WorkflowVersionId to the current
-    ///    Activity as OTel baggage, so every downstream span - across
-    ///    process and service boundaries - inherits them automatically.
+    ///    Activity as tags (span attributes), never as baggage.
     /// 2. This is called once, at the entry point of a run (Web API
     ///    dispatch, or orchestration start), not per span.
     /// </remarks>

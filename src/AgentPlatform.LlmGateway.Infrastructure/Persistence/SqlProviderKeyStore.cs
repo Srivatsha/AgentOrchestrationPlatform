@@ -68,9 +68,12 @@ public sealed class SqlProviderKeyStore : IProviderKeyStore, IProviderKeySecretR
     /// Steps:
     /// 1. Refuse when neither Vault nor a key-encryption key is configured.
     /// 2. For a project slot, confirm the project belongs to the tenant (defence in depth; the controller already validated it).
-    /// 3. Find the slot's row, or create one with a new ProviderKeyId.
+    /// 3. Find the slot's row, or create one with a new ProviderKeyId. An existing Vault row on a host without Vault is
+    ///    refused (KeyStorageNotConfigured) before anything changes: replacing it would orphan the Vault secret.
     /// 4. Store the secret: Vault (path on the row) or AES-GCM ciphertext with fresh nonce and associated data.
     /// 5. Save; if a concurrent writer created the same slot first (unique violation), reload and update once.
+    /// 6. Only AFTER the row is committed, delete the previous Vault secret when it sat at a different path (the prefix changed),
+    ///    after a structural check of that path; a failure there is logged and the replace still succeeds (never delete before commit).
     /// </remarks>
     public async Task<ProviderKeyMetadata> SaveAsync(ProviderKeyScope scope, string providerId, string apiKey, Guid actorUserId, CancellationToken ct)
     {
@@ -112,6 +115,17 @@ public sealed class SqlProviderKeyStore : IProviderKeyStore, IProviderKeySecretR
                 }
             }
 
+            string? previousVaultPath = null;
+            if (db.Entry(row).State != EntityState.Added && row.StorageKind == VaultKind)
+            {
+                if (_vault is null)
+                {
+                    throw ProviderKeyStorageNotConfiguredException.ForVaultReplace();
+                }
+
+                previousVaultPath = row.VaultPath;
+            }
+
             await ApplySecretAsync(row, scope, providerId, apiKey, ct).ConfigureAwait(false);
             row.Last4 = ProviderKeyValidator.Last4(apiKey);
             row.UpdatedAt = _time.GetUtcNow().UtcDateTime;
@@ -120,7 +134,9 @@ public sealed class SqlProviderKeyStore : IProviderKeyStore, IProviderKeySecretR
             try
             {
                 await db.SaveChangesAsync(ct).ConfigureAwait(false);
-                return ToMetadata(row);
+                var metadata = ToMetadata(row);
+                await DeleteReplacedVaultSecretAsync(row, previousVaultPath, ct).ConfigureAwait(false);
+                return metadata;
             }
             catch (DbUpdateException ex) when (attempt == 1 && ex.InnerException is SqlException { Number: 2627 or 2601 })
             {
@@ -206,6 +222,13 @@ public sealed class SqlProviderKeyStore : IProviderKeyStore, IProviderKeySecretR
             }
 
             apiKey = await _vault.ReadAsync(ExpectedVaultPath(row), ct).ConfigureAwait(false);
+            if (apiKey is null)
+            {
+                // The slot exists but its secret is gone: an error, never "no key", or the resolver would fall back to the
+                // tenant default key (a silent downgrade of the key's scope).
+                _logger.LogError("A provider key row exists but Vault has no secret for it; refusing the call (ProviderKeyId {ProviderKeyId}).", row.ProviderKeyId);
+                throw new ProviderKeySecretMissingException();
+            }
         }
         else
         {
@@ -220,6 +243,41 @@ public sealed class SqlProviderKeyStore : IProviderKeyStore, IProviderKeySecretR
         }
 
         return apiKey is null ? null : new ProviderCredential(row.ProviderKeyId, apiKey);
+    }
+
+    /// <summary>Deletes the Vault secret a replace left behind at the row's previous path, after the new row is committed.</summary>
+    /// <param name="row">The committed row (its current VaultPath is the new location).</param>
+    /// <param name="previousVaultPath">The path the row held before the replace, or null when it was not a Vault row.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Nothing to do when there was no previous Vault path or it equals the new one (the write already replaced it in place).
+    /// 2. Refuse (log Warning, do not delete) a previous path that fails the structural check against the row's own tenant, project and provider
+    ///    or is not under the configured current or previous Vault prefix (so a tampered row cannot target another mount).
+    /// 3. Delete it; any failure is logged at Warning with the ProviderKeyId only and swallowed, because the replace is already committed.
+    /// </remarks>
+    private async Task DeleteReplacedVaultSecretAsync(ProviderKeyRecordBase row, string? previousVaultPath, CancellationToken ct)
+    {
+        if (previousVaultPath is null || _vault is null || string.Equals(previousVaultPath, row.VaultPath, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var projectId = row is ProjectProviderKeyRecord projectRow ? projectRow.ProjectId : (Guid?)null;
+        if (!VaultPathGuard.IsSafeToDelete(previousVaultPath, row.TenantId, projectId, row.ProviderId, _vault.DeletablePathPrefixes))
+        {
+            _logger.LogWarning("The previous Vault path of a replaced provider key failed the structural check; not deleting it (ProviderKeyId {ProviderKeyId}).", row.ProviderKeyId);
+            return;
+        }
+
+        try
+        {
+            await _vault.DeleteAsync(previousVaultPath, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "The old Vault secret of a replaced provider key could not be deleted and is orphaned at its previous path {VaultPath} (ProviderKeyId {ProviderKeyId}).", previousVaultPath, row.ProviderKeyId);
+        }
     }
 
     /// <summary>Rebuilds the Vault path a row must have and refuses a stored path that differs.</summary>

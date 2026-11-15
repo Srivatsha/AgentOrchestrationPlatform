@@ -43,6 +43,16 @@ public sealed partial class DefaultRedactionFilter : IRedactionFilter
     [GeneratedRegex(@"eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")]
     private static partial Regex JwtPattern();
 
+    /// <summary>One sentence: the compiled pattern matching well-known provider API key shapes (sk-..., sk-ant-..., sk-proj-..., Google AIza..., GitHub gh*_, Slack xox*-, AWS AKIA...), whatever text surrounds them.</summary>
+    /// <returns>A cached, source-generated <see cref="Regex"/> instance.</returns>
+    [GeneratedRegex(@"\b(?:sk-[A-Za-z0-9_\-]{12,}|AIza[0-9A-Za-z_\-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9\-]{10,}|AKIA[0-9A-Z]{16})")]
+    private static partial Regex ProviderKeyPattern();
+
+    /// <summary>One sentence: the compiled pattern matching a secret-named URL query parameter (token, key, sig, secret, password ...) of any length, so "?token=SECRET" is caught even when the value is short.</summary>
+    /// <returns>A cached, source-generated <see cref="Regex"/> instance.</returns>
+    [GeneratedRegex(@"(?i:([?&](?:access_token|token|api[_-]?key|apikey|key|sig|signature|secret|password|code)=))[^&\s""'<>]+")]
+    private static partial Regex QuerySecretPattern();
+
     /// <summary>One sentence: the compiled pattern matching 13-16 digit, credit-card-shaped digit runs.</summary>
     /// <returns>A cached, source-generated <see cref="Regex"/> instance.</returns>
     [GeneratedRegex(@"\b(?:\d[ -]?){13,16}\b")]
@@ -65,6 +75,8 @@ public sealed partial class DefaultRedactionFilter : IRedactionFilter
     /// 3b. Replace "Bearer &lt;token&gt;" (token after whitespace, 8 or more token characters) with
     ///    "Bearer [REDACTED_SECRET]". Step 3 only matches a ':' or '=' separator, so without this an
     ///    Authorization header value such as "Bearer eyJ..." passed through unredacted.
+    /// 2c. Replace provider API key shapes (sk-..., sk-ant-..., sk-proj-..., AIza..., ghp_..., xox*-..., AKIA...) and the
+    ///    values of secret-named URL query parameters (?token=..., &amp;key=...) with "[REDACTED_SECRET]" (security control T8).
     /// 2b. Replace JWTs (eyJ...eyJ...sig) with "[REDACTED_SECRET]" before the other secret patterns run.
     /// 3c. Replace "Basic &lt;base64&gt;" with "Basic [REDACTED_SECRET]" (token of 8 or more characters containing a
     ///    digit, '+' or '/', or ending in '='). Step 3 also tolerates a closing quote before the separator, so
@@ -81,6 +93,8 @@ public sealed partial class DefaultRedactionFilter : IRedactionFilter
 
         var redacted = EmailPattern().Replace(content, "[REDACTED_EMAIL]");
         redacted = JwtPattern().Replace(redacted, "[REDACTED_SECRET]");
+        redacted = ProviderKeyPattern().Replace(redacted, "[REDACTED_SECRET]");
+        redacted = QuerySecretPattern().Replace(redacted, "$1[REDACTED_SECRET]");
         redacted = SecretAssignmentPattern().Replace(redacted, "$1: [REDACTED_SECRET]");
         redacted = BearerTokenPattern().Replace(redacted, "$1 [REDACTED_SECRET]");
         redacted = BasicTokenPattern().Replace(redacted, "$1 [REDACTED_SECRET]");

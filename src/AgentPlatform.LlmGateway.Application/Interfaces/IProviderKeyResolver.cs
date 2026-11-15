@@ -14,8 +14,9 @@ public interface IProviderKeyResolver
     /// <param name="tenantId">The tenant, taken from the validated request context.</param>
     /// <param name="projectId">The project the platform derived for this call, or null when the call has none.</param>
     /// <param name="providerId">The provider about to be called.</param>
+    /// <param name="requireProjectKeys">The tenant's "require project keys" switch exactly as the routing policy already read it for this call; the resolver never reads it again, so one call cannot see two different values.</param>
     /// <param name="ct">Cancellation.</param>
     /// <returns>The credential and the scope that supplied it.</returns>
     /// <exception cref="AgentPlatform.LlmGateway.Domain.Exceptions.ProviderKeyMissingException">No usable key exists.</exception>
-    Task<ResolvedProviderKey> ResolveAsync(Guid tenantId, Guid? projectId, string providerId, CancellationToken ct);
+    Task<ResolvedProviderKey> ResolveAsync(Guid tenantId, Guid? projectId, string providerId, bool requireProjectKeys, CancellationToken ct);
 }

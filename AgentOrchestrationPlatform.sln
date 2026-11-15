@@ -171,6 +171,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Coordination.
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.PlatformApi.Tests", "tests\AgentPlatform.PlatformApi.Tests\AgentPlatform.PlatformApi.Tests.csproj", "{10897726-D3BC-41AC-B808-D00E4BD8AE7B}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Observability.OpenTelemetry", "src\AgentPlatform.Observability.OpenTelemetry\AgentPlatform.Observability.OpenTelemetry.csproj", "{D5AC84C8-478A-452A-8E09-3946438E7675}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Observability.OpenTelemetry.Tests", "tests\AgentPlatform.Observability.OpenTelemetry.Tests\AgentPlatform.Observability.OpenTelemetry.Tests.csproj", "{1C890EA4-AAD5-4D66-B2B0-C39A453E9D47}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -508,6 +512,14 @@ Global
 		{10897726-D3BC-41AC-B808-D00E4BD8AE7B}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{10897726-D3BC-41AC-B808-D00E4BD8AE7B}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{10897726-D3BC-41AC-B808-D00E4BD8AE7B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D5AC84C8-478A-452A-8E09-3946438E7675}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D5AC84C8-478A-452A-8E09-3946438E7675}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D5AC84C8-478A-452A-8E09-3946438E7675}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D5AC84C8-478A-452A-8E09-3946438E7675}.Release|Any CPU.Build.0 = Release|Any CPU
+		{1C890EA4-AAD5-4D66-B2B0-C39A453E9D47}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{1C890EA4-AAD5-4D66-B2B0-C39A453E9D47}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{1C890EA4-AAD5-4D66-B2B0-C39A453E9D47}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{1C890EA4-AAD5-4D66-B2B0-C39A453E9D47}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{7B4A240D-463E-4BAC-8E86-47D3B5635813} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
@@ -592,5 +604,7 @@ Global
 		{4F2A2875-17E8-4091-B75C-715F5790CA9F} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
 		{3C084B16-647B-4D99-9BEE-65DB4C90C65A} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
 		{10897726-D3BC-41AC-B808-D00E4BD8AE7B} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
+		{D5AC84C8-478A-452A-8E09-3946438E7675} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{1C890EA4-AAD5-4D66-B2B0-C39A453E9D47} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
 	EndGlobalSection
 EndGlobal

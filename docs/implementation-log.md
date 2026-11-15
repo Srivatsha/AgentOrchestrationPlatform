@@ -10,6 +10,15 @@ A running record of what landed on `master`, newest first. It covers what was ac
 ---
 
 
+## 2026-11-15: OpenTelemetry and provider-key hardening
+`348a2117` merges `feat/opentelemetry` (chunk `build-opentelemetry`; Backend Architect, built by Observability Dev, Backend Dev (otel) and UI Dev, reviewed by Security Architect with a full threat model, Security Engineer (otel) and QA Engineer (otel); 3 revision cycles, after which the owner capped revisions at 2).
+- **OpenTelemetry in all three hosts** behind one replaceable adapter (owner: vendor-neutral, Arize-ready); OTLP, File or Null by configuration; nothing exported without an endpoint. One run is one trace; GenAI and OpenInference LLM spans with tenant, project, user and cost; bounded metrics; trace ids in NLog lines. Prompts, secrets, SQL text and URL queries are never exported by default.
+- **Provider keys:** rolling key-encryption-key rotation with a CLI; Vault orphan and delete-path fixes; a missing or undecryptable key fails closed (it used to fall back to the tenant default); composite tenant and project foreign keys (migration 0043); "require project keys" also blocks a key-free provider placed first; fixed Console copy for a refused key change.
+- **Also:** the intermittent Agent Runner hard-kill replay test is fixed (a test disposed a key in the shared signature cache; another killed the worker before the activity committed); the Aspire dev dashboard compose service uses `0.0.0.0` addresses.
+- **Tests:** Agent Runner 390, Gateway 856, LLM Gateway 218, Platform API 42, Credential Broker 31, Observability.OpenTelemetry 110 (new), Console 1,162.
+- **Apply:** `--seed` (0043), then restart. No OTLP endpoint is set by default.
+- **Follow-ups:** export logs over OTLP (owner: not now); traceparent host allow-list in deployed configuration; trace edge on the Credential Broker; rate limit for promoted error spans; spec §9 and §13 trace-context rules; rotation audit actor once a platform-admin role exists.
+
 ## 2026-11-14: Agent Hub
 `87b0971` merges `feat/agent-hub` (chunk `build-library-console`; Frontend Architect, built by UI Dev and Backend Dev (hub), reviewed by Security Architect, Security Engineer (hub) and QA Engineer (hub)).
 - **Agent Hub** in the Console (Build > Agent Hub): Agents, Tools, Connectors and Node types tabs; agent and tool editors with versions, diff and publish; where used for agents and tools; Studio newer-version notice; help page.
