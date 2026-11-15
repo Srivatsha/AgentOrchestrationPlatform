@@ -2577,9 +2577,24 @@ CREATE TABLE agents.TenantAgentSettings (
 
 ### Console: Agent Hub
 Renamed from "Library" by the owner on 2026-11-12. A top-level **Agent Hub** section with Agents, Tools, Connectors, and Node types tabs, all through
-narrow injected client interfaces (`IAgentCatalogClient`, `IToolCatalogClient`). Connectors and Node
-types are read-only and come from the existing catalog and registry. Every item shows its owner,
-version, status, and where it is used. Tabs ship only for capabilities that really run.
+narrow injected client interfaces (`IAgentCatalogClient`, `IToolCatalogClient`, `IConnectorOperationsClient`, `INodeTypeReferenceClient`). Agents and Tools show their owner,
+version, status, and where they are used. Connectors and Node types are no longer read-only views of the registry (amended 2026-11-14,
+`build-connector-operations-catalog`): the Connectors tab lists each connector with its engine type, source and Available/Planned operation counts, and
+its detail groups operations by category with schemas, side effect, risk and credential scope hint; the Node types tab, which Workflow Studio's palette
+also opens, shows the server's descriptors (properties, outputs, behaviour, limits, an example). Both are still read only: nothing in the Console writes the
+catalog. Tabs ship only for capabilities that really run; a Planned operation is shown as described only.
+
+### Connector operations (amended 2026-11-14)
+- **Operations catalog:** `connectors.ConnectorOperations` holds one row per operation (key, category, input and output JSON Schema, side effect, risk,
+  credential scope hint, status `Available` or `Planned`, schema version), and `connectors.ConnectorRegistry` rows carry an `EngineType` and a`n  `Source` (`Builtin`, `Migration` or `Definition`). It is versioned data; an engine (code) runs it.
+- **Registration:** runtime connectors register themselves when the Agent Runner starts, from embedded manifests (`Manifests/*.connector.json` in
+  `AgentPlatform.AgentToolkit.Infrastructure`, registered by `ConnectorCatalogRegistrationHostedService`). Planned connectors are seeded by a schema migration.
+  No API writes the catalog.
+- **Node types:** `GET /api/v1/node-types` serves the descriptor catalog kept beside the Runner's executors; Studio's registry is tested against a committed copy.
+- **Tools name an operation:** a tool version carries an optional `connectorOperationKey`; an empty key means the connector's default (`request` for HttpApi, none otherwise).
+- **Refusal:** a tool on a connector with no Available operation is refused with `CONNECTOR_NOT_AVAILABLE`, and one that names a Planned operation of a partly
+  available connector with `OPERATION_NOT_AVAILABLE`, at draft save, publish, promotion and run.
+- **Direction:** `docs/architecture/decisions/0001-connector-framework.md` (engines in code, connectors as data); only the HTTP engine exists today.
 
 ### Checklist
 

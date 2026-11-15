@@ -108,7 +108,7 @@ export function toolFieldChanges(from: ToolVersionDefinition, to: ToolVersionDef
     if (a !== b) changes.push({ label, from: a ?? '(none)', to: b ?? '(none)' });
   };
   push('Connector', from.connectorType, to.connectorType);
-  push('Side effect', from.sideEffect, to.sideEffect);
+  push('Changes data', from.sideEffect === 'Write' ? 'Yes' : 'No', to.sideEffect === 'Write' ? 'Yes' : 'No');
   push('Operation settings', from.operationConfigJson, to.operationConfigJson);
   push('Credential target type', from.credentialTargetType, to.credentialTargetType);
   push('Credential scope name', from.credentialScopeName, to.credentialScopeName);

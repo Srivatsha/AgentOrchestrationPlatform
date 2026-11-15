@@ -49,13 +49,15 @@ public sealed record CreateToolHttpRequest(Guid? ProjectId, string? Name, string
 /// <param name="SideEffect">"ReadOnly" or "Write".</param>
 /// <param name="CredentialTargetType">Credential target type, or null with a null scope.</param>
 /// <param name="CredentialScopeName">Credential scope name, or null with a null target type.</param>
+/// <param name="ConnectorOperationKey">The connector operation the tool performs, or null for the connector's default ("request" for HttpApi). A Planned operation is refused with code OPERATION_NOT_AVAILABLE.</param>
 public sealed record SaveToolDraftHttpRequest(
     string? ConnectorType,
     string? OperationConfigJson,
     string? InputSchemaJson,
     string? SideEffect,
     string? CredentialTargetType,
-    string? CredentialScopeName);
+    string? CredentialScopeName,
+    string? ConnectorOperationKey = null);
 
 /// <summary>Response of GET /api/v1/agents/{agentId}/usage: the workflow versions that pin any version of the agent.</summary>
 /// <param name="AgentId">The agent.</param>

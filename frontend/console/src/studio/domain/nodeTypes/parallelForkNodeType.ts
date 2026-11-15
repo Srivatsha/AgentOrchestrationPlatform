@@ -27,7 +27,7 @@ const schema: JsonSchema = {};
 /** The "parallel.fork" node type definition. */
 export const parallelForkNodeType: INodeTypeDefinition = {
   typeId: PARALLEL_FORK_TYPE_ID,
-  category: 'action',
+  category: 'control',
   paletteGroup: 'Flow control',
   glyph: 'fork',
   displayName: 'Parallel Fork',

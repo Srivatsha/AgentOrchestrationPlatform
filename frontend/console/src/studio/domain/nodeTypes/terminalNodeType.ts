@@ -1,8 +1,9 @@
 // File: terminalNodeType.ts
 // The "terminal" node type - a run's end state (matching WorkflowReplayTests' "Completed"/
 // "Rejected" nodes, with an optional Outcome="Failed" property). Atlas §02 draws both terminals
-// with a heavier stroke than any other node shape - NodeShape.tsx's own "category === 'control'"
-// branch is what reproduces that, this file just declares the category.
+// with a heavier stroke than any other node shape - NodeShape.tsx's terminal branch (isTerminalDefinition)
+// is what reproduces that. The server's 'control' category also covers fork, join, for-each and call-workflow,
+// so 'is this a terminal' is decided by the type id, never by the category.
 
 import type { GraphNode, ValidationIssue, WorkflowGraph } from '../types';
 import type { INodeTypeDefinition, JsonSchema } from './INodeTypeDefinition';
@@ -15,6 +16,17 @@ const schema: JsonSchema = {
   // produces as output - a terminal ends the run, it doesn't hand anything to a downstream node).
   Outcome: { type: 'enum', title: 'Outcome', default: 'Succeeded', role: 'config', enumValues: ['Succeeded', 'Failed'] },
 };
+
+/**
+ * True when a definition is the terminal (run end state) type: the canvas draws it as a circle and the validator and
+ * simulator treat it as the run's end. The 'control' category is shared with fork, join, for-each and call-workflow
+ * (it mirrors the server descriptors), so the type id is the test.
+ * @param definition The node type definition, or undefined for an unknown type.
+ * @returns True for the terminal type only.
+ */
+export function isTerminalDefinition(definition: Pick<INodeTypeDefinition, 'typeId'> | undefined): boolean {
+  return definition?.typeId === TERMINAL_TYPE_ID;
+}
 
 /** The "terminal" node type definition. */
 export const terminalNodeType: INodeTypeDefinition = {

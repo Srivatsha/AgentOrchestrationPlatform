@@ -25,6 +25,7 @@ import { FOR_EACH_TYPE_ID, FOR_EACH_DEFAULT_MAX_ITEMS, forEachMaxItems } from '.
 import { PARALLEL_FORK_TYPE_ID } from '../nodeTypes/parallelForkNodeType';
 import { PARALLEL_JOIN_TYPE_ID } from '../nodeTypes/parallelJoinNodeType';
 import type { NodeTypeRegistry } from '../nodeTypes/registry';
+import { isTerminalDefinition } from '../nodeTypes/terminalNodeType';
 import { SUB_WORKFLOW_TYPE_ID } from '../nodeTypes/subWorkflowNodeType';
 import { WAIT_TIMER_TYPE_ID } from '../nodeTypes/waitTimerNodeType';
 import { simulateBindings } from '../dataMapping/mockBindings';
@@ -192,7 +193,7 @@ export class GraphSimulator implements IGraphSimulator {
       this.record(state, node, matched, summary, branch);
 
       const isStartActingAsEntryPoint = node.nodeId === state.graph.startNodeId && outgoing.length > 0;
-      if (definition?.category === 'control' && !isStartActingAsEntryPoint) {
+      if (isTerminalDefinition(definition) && !isStartActingAsEntryPoint) {
         return { kind: 'terminal' };
       }
 

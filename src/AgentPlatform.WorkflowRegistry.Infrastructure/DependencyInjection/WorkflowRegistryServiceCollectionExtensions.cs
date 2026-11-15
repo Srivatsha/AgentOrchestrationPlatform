@@ -86,6 +86,7 @@ public static class WorkflowRegistryServiceCollectionExtensions
         services.TryAddScoped<IToolCatalogStore>(_ => new SqlToolCatalogStore(connectionString));
         services.TryAddScoped<IAgentCatalogReader, AgentCatalogReader>();
         services.TryAddScoped<IToolCatalogReader, ToolCatalogReader>();
+        services.TryAddSingleton<IConnectorAvailabilityReader>(_ => new SqlConnectorAvailabilityReader(connectionString));
         services.AddScoped<IAgentPinResolver, AgentPinResolver>();
         services.AddScoped<IAgentUsageReader, EfAgentUsageReader>();
 

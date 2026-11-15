@@ -25,6 +25,9 @@ public sealed class AgentToolkitDbContext : DbContext
     /// <summary>The connectors.ConnectorCapabilities table.</summary>
     public DbSet<ConnectorCapabilityRecord> ConnectorCapabilities => Set<ConnectorCapabilityRecord>();
 
+    /// <summary>The connectors.ConnectorOperations table (read-only here).</summary>
+    public DbSet<ConnectorOperationRecord> ConnectorOperations => Set<ConnectorOperationRecord>();
+
     /// <summary>Applies this component's entity configurations.</summary>
     /// <param name="modelBuilder">The EF Core model builder.</param>
     /// <remarks>
@@ -38,5 +41,6 @@ public sealed class AgentToolkitDbContext : DbContext
     {
         modelBuilder.ApplyConfiguration(new ConnectorRegistryRecordConfiguration());
         modelBuilder.ApplyConfiguration(new ConnectorCapabilityRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new ConnectorOperationRecordConfiguration());
     }
 }

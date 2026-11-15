@@ -386,7 +386,8 @@ public sealed class ToolCallingCatalogTests
             Guid.NewGuid(), null, DateTime.UtcNow, null, new[] { Guid.NewGuid() }, "0000000000000001");
         ToolVersionDefinition Tool(string name, bool archived = false) => new(
             Guid.NewGuid(), Guid.NewGuid(), null, name, "d", 1, AgentPlatform.AgentCatalog.Domain.Enums.DefinitionStatus.Published, "HttpApi", "{}", "{}",
-            AgentPlatform.AgentCatalog.Domain.Enums.ToolSideEffect.ReadOnly, null, null, Guid.NewGuid(), Guid.NewGuid(), DateTime.UtcNow, DateTime.UtcNow, "0000000000000001", archived);
+            AgentPlatform.AgentCatalog.Domain.Enums.ToolSideEffect.ReadOnly, null, null, Guid.NewGuid(), Guid.NewGuid(), DateTime.UtcNow, DateTime.UtcNow, "0000000000000001", archived,
+            OperationStatus: "Available", ConnectorHasAvailableOperation: true);
 
         var bad = Assert.Throws<AgentCatalogValidationException>(() => store.Validate!(version, new[] { Tool("bad name!") }));
         Assert.Contains(ToolNameRule.Pattern, bad.Message);

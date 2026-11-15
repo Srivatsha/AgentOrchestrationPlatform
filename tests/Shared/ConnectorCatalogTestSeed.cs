@@ -1,0 +1,52 @@
+// File: ConnectorCatalogTestSeed.cs
+// Shared test helper (linked into each test project that needs it, like TestDatabase.cs). Since migration 0044 was
+// reworked, the HttpApi connector and its 'request' operation are no longer seeded by any migration: the Agent Runner
+// registers them itself at start (Source = 'Builtin'). A test database made with `--seed` therefore holds only the
+// dev-seed HttpApi registry row and NO 'request' operation until a Runner has started. Tests that pin a tool to the
+// 'request' operation call EnsureHttpApiRequestOperationAsync in their arrange step, which inserts the row with plain
+// SQL exactly as the registrar would (Source 'Builtin', SchemaVersion 1) when it is absent, and never touches it
+// when present. The schemas below mirror the HttpApi manifest the Runner embeds.
+
+using Microsoft.Data.SqlClient;
+
+/// <summary>Arranges the runtime-registered HttpApi connector and its 'request' operation in a test database.</summary>
+internal static class ConnectorCatalogTestSeed
+{
+    private const string RequestInputSchema =
+        "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"additionalProperties\":true,\"description\":\"Tool input: any argument object, mapped to the query string or the request body according to the pinned configuration.\",\"x-operationConfigSchema\":{\"type\":\"object\",\"required\":[\"method\",\"url\"],\"additionalProperties\":false,\"properties\":{\"method\":{\"type\":\"string\",\"enum\":[\"GET\",\"HEAD\",\"DELETE\",\"POST\",\"PUT\",\"PATCH\"]},\"url\":{\"type\":\"string\",\"format\":\"uri\",\"description\":\"Absolute http or https URL.\"},\"argumentMapping\":{\"type\":\"string\",\"enum\":[\"query\",\"body\"],\"description\":\"Defaults to query for GET, HEAD and DELETE and body otherwise.\"}}}}";
+
+    private const string RequestOutputSchema =
+        "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"statusCode\":{\"type\":\"integer\",\"description\":\"HTTP status code of the response.\"},\"body\":{\"type\":\"string\",\"description\":\"Response body, summarised and truncated to the connector output limit.\"}},\"required\":[\"statusCode\",\"body\"]}";
+
+    /// <summary>
+    /// Inserts the HttpApi registry row and its 'request' operation when absent; does nothing when present.
+    /// Steps: (1) insert the HttpApi registry row if the type is missing; (2) insert the 'request' operation if the
+    /// (connector, key) pair is missing, with Status Available, Source Builtin and SchemaVersion 1; (3) a duplicate-key
+    /// error from a parallel test doing the same is ignored, because the wanted state then exists.
+    /// </summary>
+    /// <param name="connectionString">Connection string of the (test) database.</param>
+    public static async Task EnsureHttpApiRequestOperationAsync(string connectionString)
+    {
+        const string sql = @"
+IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorRegistry WHERE ConnectorType = N'HttpApi')
+    INSERT INTO connectors.ConnectorRegistry (ConnectorId, ConnectorType, DisplayName, Version, EngineType, Source)
+    VALUES ('33333333-3333-3333-3333-333333333331', N'HttpApi', N'Generic HTTP/REST API', N'1.0.0', N'HttpApi', N'Builtin');
+IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType = N'HttpApi' AND OperationKey = N'request')
+    INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, CredentialScopeHint, Risk, Status, MinConnectorVersion, SortOrder, SchemaVersion, Source)
+    VALUES (N'HttpApi', N'request', N'HTTP request', N'Requests', N'Sends one HTTP request (test arrange row mirroring the HttpApi manifest).', @In, @Out, N'Write', NULL, N'Normal', N'Available', N'1.0.0', 10, 1, N'Builtin');";
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.Parameters.AddWithValue("@In", RequestInputSchema);
+        command.Parameters.AddWithValue("@Out", RequestOutputSchema);
+        try
+        {
+            await command.ExecuteNonQueryAsync();
+        }
+        catch (SqlException ex) when (ex.Number is 2627 or 2601)
+        {
+            // A parallel test inserted the same row between the existence check and the insert; the wanted state exists.
+        }
+    }
+}

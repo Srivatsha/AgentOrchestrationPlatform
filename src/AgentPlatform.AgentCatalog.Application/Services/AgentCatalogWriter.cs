@@ -133,6 +133,13 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
                         "A pinned tool has been archived. Save a new draft without it (or with a current tool) before publishing.");
                 }
 
+                if (tools.FirstOrDefault(t => t.AvailabilityRefusalCode is not null) is { } unavailable)
+                {
+                    throw new AgentCatalogValidationException(
+                        unavailable.AvailabilityRefusalCode!,
+                        $"A pinned tool cannot be published into an agent version: {unavailable.AvailabilityRefusalMessage} Save a new draft without it before publishing.");
+                }
+
                 if (tools.Any(t => !ToolNameRule.IsProviderSafe(t.ToolName)))
                 {
                     throw new AgentCatalogValidationException(

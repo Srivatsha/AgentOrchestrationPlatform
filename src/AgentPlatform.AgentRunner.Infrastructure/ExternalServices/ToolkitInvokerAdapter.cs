@@ -21,6 +21,8 @@ namespace AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 using HarnessInterfaces = AgentPlatform.AgentHarness.Application.Interfaces;
 using HarnessModels = AgentPlatform.AgentHarness.Application.Models;
 using ToolkitDtos = AgentPlatform.AgentToolkit.Application.Dtos;
+using AgentCatalogInterfaces = AgentPlatform.AgentCatalog.Application.Interfaces;
+using AgentPlatform.AgentCatalog.Domain.Rules;
 using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.AgentToolkit.Domain.Enums;
 using AgentPlatform.AgentRuntime.Application.Interfaces;
@@ -32,19 +34,29 @@ public sealed class ToolkitInvokerAdapter : HarnessInterfaces.IToolInvoker
 {
     private readonly IConnectorRegistry _connectorRegistry;
     private readonly ISessionProvider _sessionProvider;
+    private readonly AgentCatalogInterfaces.IConnectorAvailabilityReader _availability;
 
     /// <summary>Creates the adapter over the real Toolkit connector registry and this chunk's own real "HttpApi" session provider.</summary>
     /// <param name="connectorRegistry">Resolves a fresh <see cref="IToolConnector"/> instance per call.</param>
     /// <param name="sessionProvider">Opens/closes the real, credential-broker-backed session a connector rides.</param>
-    public ToolkitInvokerAdapter(IConnectorRegistry connectorRegistry, ISessionProvider sessionProvider)
+    /// <param name="availability">Reads connector and operation availability from the operations catalog; consulted before any session is opened.</param>
+    public ToolkitInvokerAdapter(IConnectorRegistry connectorRegistry, ISessionProvider sessionProvider, AgentCatalogInterfaces.IConnectorAvailabilityReader availability)
     {
         _connectorRegistry = connectorRegistry;
         _sessionProvider = sessionProvider;
+        _availability = availability;
     }
 
     /// <inheritdoc/>
     /// <remarks>
+    /// Chosen design (build-connector-operations-catalog, closes finding N4): this path is catalog-checked AND restricted to the
+    /// HttpApi "request" operation. The tool name is a connector type, there is no operation key, so only the connector's default
+    /// operation can be meant, and only HttpApi has a runtime whose arguments this path can validate. Anything else is refused
+    /// (Refused kind, JSON body with the code) before a session, credential or connector is touched.
+    ///
     /// Steps:
+    /// 0. Read the availability of (tool name, default operation) from the operations catalog; Planned, unknown or non-HttpApi is
+    ///    refused with CONNECTOR_NOT_AVAILABLE / OPERATION_NOT_AVAILABLE; an unreadable catalog returns a Transient failure.
     /// 1. Open a real session for this call's target type via <see cref="ISessionProvider"/>
     ///    (the same real Credential Broker checkout/revoke lifecycle
     ///    <see cref="NodeExecutors.ToolkitActionNodeExecutor"/> uses).
@@ -57,6 +69,28 @@ public sealed class ToolkitInvokerAdapter : HarnessInterfaces.IToolInvoker
     public async Task<HarnessModels.ToolInvocationResult> InvokeAsync(HarnessModels.ToolInvocationRequest request, CancellationToken ct)
     {
         var connectorType = request.ToolName;
+
+        AgentCatalogInterfaces.ConnectorAvailability availability;
+        try
+        {
+            availability = await _availability.GetAsync(connectorType, null, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Fail closed: nothing runs when the catalog cannot be read.
+            return Refusal(request, "CATALOG_UNAVAILABLE", "The connector catalog could not be read, so nothing was run.", HarnessModels.ToolInvocationErrorKind.Transient);
+        }
+
+        if (availability.RefusalCode is { } refusal)
+        {
+            return Refusal(request, refusal, "This connector operation is not available on this platform, so nothing was run.", HarnessModels.ToolInvocationErrorKind.Refused);
+        }
+
+        if (!ConnectorOperationRule.HasRuntime(connectorType, availability.EffectiveOperationKey))
+        {
+            return Refusal(request, ConnectorOperationRule.NotAvailableCode, "This connector operation has no runtime on this path, so nothing was run.", HarnessModels.ToolInvocationErrorKind.Refused);
+        }
+
         var runtimeSession = await _sessionProvider.OpenAsync(
             new SessionRequest(
                 RunId: new RunId(request.RunId),
@@ -87,6 +121,15 @@ public sealed class ToolkitInvokerAdapter : HarnessInterfaces.IToolInvoker
             await _sessionProvider.CloseAsync(runtimeSession).ConfigureAwait(false);
         }
     }
+
+    /// <summary>Builds a refusal result: nothing was sent to any connector and no session was opened.</summary>
+    /// <param name="request">The call.</param>
+    /// <param name="code">The machine-readable code.</param>
+    /// <param name="message">A fixed, internals-free explanation.</param>
+    /// <param name="kind">Refused for a catalog refusal; Transient when the catalog was unreachable.</param>
+    /// <returns>A failed result with a structured JSON body.</returns>
+    private static HarnessModels.ToolInvocationResult Refusal(HarnessModels.ToolInvocationRequest request, string code, string message, HarnessModels.ToolInvocationErrorKind kind) =>
+        new(request.ToolCallId, false, System.Text.Json.JsonSerializer.Serialize(new { error = code, message }), kind);
 
     /// <summary>Maps the Toolkit's <see cref="ConnectorErrorCategory"/> onto the Harness's own <see cref="HarnessModels.ToolInvocationErrorKind"/>.</summary>
     /// <param name="category">The Toolkit-reported category, or null on success.</param>

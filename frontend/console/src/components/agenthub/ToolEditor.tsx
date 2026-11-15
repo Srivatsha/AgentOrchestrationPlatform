@@ -6,9 +6,20 @@
  * that could hold a secret and shows none). It also lists the version history, compares two versions, saves a draft,
  * publishes it (with the row-version `If-Match` flow and the maker-checker message) and offers Archive and
  * Unarchive to holders of `tools.archive` only. Tools have no owner on the server, so none is shown here.
+ * Updated 2026-11-14 (build-connector-operations-catalog): after the connector, an operation picker (from the operations
+ * catalog) names what the tool does. Choosing one pre-fills the input schema (without the platform-only
+ * `x-operationConfigSchema` keyword), the side effect and a hint for the operation settings. A Planned operation is
+ * listed but disabled, and the server's OPERATION_NOT_AVAILABLE refusal is worded plainly (see publishErrors.ts).
+ * An existing HttpApi tool with no stored operation shows the default, `request`.
+ * Updated 2026-11-15 (owner): users never set the side effect. There is no field for it; the value sent to the API is
+ * derived from the chosen (or default) operation, and falls back to the stored value when the connector has no
+ * catalog operation. Write tools show "Changes data" and a publish line saying a second person must publish.
  */
 import { useMemo, useState } from 'react';
 import { useClients } from '../../clients/ClientProvider';
+import type { ConnectorOperation } from '../../api/IConnectorOperationsClient';
+import { ChangesDataBadge, OperationRiskBadge, OperationStatusBadge } from './OperationBadges';
+import { configHintOf, prefillInputSchema } from './operationSchema';
 import type { ToolDetail, ToolDraftInput, ToolSideEffect, ToolVersionDefinition } from '../../api/IToolCatalogClient';
 import { Alert, Button, ReadOnlyNote } from '../ui';
 import { ConfirmDialog } from '../ConfirmDialog';
@@ -24,6 +35,8 @@ import { useHubLoad } from './useHubLoad';
 /** The editable form of a tool's working copy. */
 interface ToolForm {
   connectorType: string;
+  /** The chosen operation key; empty means the connector's default (the server treats a missing key that way). */
+  connectorOperationKey: string;
   operationConfigJson: string;
   inputSchemaJson: string;
   sideEffect: ToolSideEffect;
@@ -34,6 +47,7 @@ interface ToolForm {
 /** Starting values for a tool with no version yet. */
 const DEFAULT_FORM: ToolForm = {
   connectorType: '',
+  connectorOperationKey: '',
   operationConfigJson: '{}',
   inputSchemaJson: '{\n  "type": "object",\n  "properties": {}\n}',
   sideEffect: 'ReadOnly',
@@ -45,6 +59,15 @@ const DEFAULT_FORM: ToolForm = {
 const POINTER = /^[A-Za-z0-9._:/-]+$/;
 
 /**
+ * Gets the operation a connector uses when a tool names none (mirrors the server's ConnectorOperationRule).
+ * @param connectorType The connector type.
+ * @returns `request` for HttpApi; an empty string for every other connector (they have no default operation).
+ */
+function defaultOperationKey(connectorType: string): string {
+  return connectorType === 'HttpApi' ? 'request' : '';
+}
+
+/**
  * Builds the form from a version.
  * @param v The version to copy, or undefined for a brand-new tool.
  * @returns The form values.
@@ -53,6 +76,7 @@ function formFrom(v: ToolVersionDefinition | undefined): ToolForm {
   if (!v) return DEFAULT_FORM;
   return {
     connectorType: v.connectorType,
+    connectorOperationKey: v.connectorOperationKey ?? v.effectiveOperationKey ?? '',
     operationConfigJson: v.operationConfigJson,
     inputSchemaJson: v.inputSchemaJson,
     sideEffect: v.sideEffect,
@@ -78,11 +102,13 @@ export function isJsonObject(text: string): boolean {
 /**
  * Checks the form so the user hears about a problem before a round trip (the server re-checks everything).
  * @param f The form.
+ * @param operation The catalog entry of the chosen operation, when it is known.
  * @returns Problems; empty when the form can be saved.
  */
-function validateForm(f: ToolForm): string[] {
+function validateForm(f: ToolForm, operation?: ConnectorOperation): string[] {
   const problems: string[] = [];
   if (f.connectorType.trim() === '') problems.push('Choose a connector.');
+  if (operation?.status === 'Planned') problems.push(`The operation "${operation.displayName}" is Planned: it is described only and cannot run yet. Choose an Available operation.`);
   if (!isJsonObject(f.operationConfigJson)) problems.push('Operation settings must be valid JSON describing an object, for example {}.');
   if (!isJsonObject(f.inputSchemaJson)) problems.push('Input schema must be valid JSON describing an object.');
   const hasTarget = f.credentialTargetType.trim() !== '';
@@ -107,6 +133,8 @@ function toDraft(f: ToolForm): ToolDraftInput {
     sideEffect: f.sideEffect,
     credentialTargetType: f.credentialTargetType.trim() === '' ? null : f.credentialTargetType.trim(),
     credentialScopeName: f.credentialScopeName.trim() === '' ? null : f.credentialScopeName.trim(),
+    // An empty key is left out: the server then uses the connector's default operation.
+    ...(f.connectorOperationKey.trim() === '' ? {} : { connectorOperationKey: f.connectorOperationKey.trim() }),
   };
 }
 
@@ -183,7 +211,7 @@ export function ToolEditor({ toolId, onBack }: { toolId: string; onBack(): void 
  * 4. A tool that writes or names a credential scope shows the maker-checker note: a different person must publish it.
  */
 function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; onChanged(message: string): void; onFailure(f: CatalogFailure): void }) {
-  const { toolCatalogClient, connectorCatalogClient } = useClients();
+  const { toolCatalogClient, connectorCatalogClient, connectorOperationsClient } = useClients();
   const access = useAgentHubAccess();
   const { tool } = detail;
   const versions = useMemo(() => [...detail.versions].sort((a, b) => b.versionNumber - a.versionNumber), [detail.versions]);
@@ -196,10 +224,19 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
   const [showProblems, setShowProblems] = useState(false);
   const connectors = useHubLoad(() => connectorCatalogClient.listConnectors(), [connectorCatalogClient]);
 
+  const connectorForOps = form.connectorType.trim();
+  const operations = useHubLoad(() => (connectorForOps === '' ? Promise.resolve<ConnectorOperation[]>([]) : connectorOperationsClient.listOperations(connectorForOps)), [connectorOperationsClient, connectorForOps]);
+  const operationList = operations.state.status === 'ready' ? operations.state.data : [];
+  const selectedOperationKey = form.connectorOperationKey || defaultOperationKey(form.connectorType);
+  const selectedOperation = operationList.find((o) => o.operationKey === selectedOperationKey);
+  const configHint = selectedOperation ? configHintOf(selectedOperation.inputSchemaJson) : null;
+
   const readOnly = !access.canEditTool || tool.isArchived;
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
-  const problems = validateForm(form);
-  const needsChecker = form.sideEffect === 'Write' || form.credentialScopeName.trim() !== '';
+  const problems = validateForm(form, selectedOperation);
+  // The side effect is never typed: it comes from the chosen (or default) operation. Without a catalog entry the stored value is kept.
+  const effectiveSideEffect: ToolSideEffect = selectedOperation ? (selectedOperation.sideEffect === 'Write' ? 'Write' : 'ReadOnly') : form.sideEffect;
+  const needsChecker = effectiveSideEffect === 'Write' || form.credentialScopeName.trim() !== '';
   const connectorOptions = connectors.state.status === 'ready' ? connectors.state.data : null;
 
   /** Saves the draft; reports success or the failure to the page. */
@@ -208,7 +245,7 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
     if (problems.length > 0) return;
     setBusy(true);
     try {
-      await toolCatalogClient.saveToolDraft(tool.toolId, toDraft(form));
+      await toolCatalogClient.saveToolDraft(tool.toolId, toDraft({ ...form, sideEffect: effectiveSideEffect }));
       onChanged('Draft saved.');
     } catch (e) {
       onFailure(describeCatalogFailure(e, 'save this draft'));
@@ -233,6 +270,25 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
   }
 
   const set = <K extends keyof ToolForm>(key: K, value: ToolForm[K]) => setForm((f) => ({ ...f, [key]: value }));
+
+  /** Changes the connector; the operation chosen for the old one no longer applies, so it goes back to the new connector's default. */
+  const chooseConnector = (type: string) => setForm((f) => ({ ...f, connectorType: type, connectorOperationKey: '' }));
+
+  /**
+   * Chooses an operation and pre-fills what it implies.
+   * @param key The operation key picked in the list.
+   * @remarks Steps: find the Available operation (a Planned one is disabled in the list and ignored here); keep its key; replace the input schema with the operation's own, minus the platform-only `x-operationConfigSchema` keyword; set the side effect from the operation (Write or Read only). Credentials are never filled in: the hint is only shown.
+   */
+  const chooseOperation = (key: string) => {
+    const op = operationList.find((o) => o.operationKey === key);
+    if (!op || op.status !== 'Available') return;
+    setForm((f) => ({
+      ...f,
+      connectorOperationKey: op.operationKey,
+      inputSchemaJson: prefillInputSchema(op.inputSchemaJson),
+      sideEffect: op.sideEffect === 'Write' ? 'Write' : 'ReadOnly',
+    }));
+  };
 
   return (
     <div className="flex flex-col gap-6">
@@ -275,7 +331,7 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
                 <option value="">Loading connectors…</option>
               </select>
             ) : connectorOptions && connectorOptions.length > 0 ? (
-              <select id="tool-connector" className="field-input" value={form.connectorType} disabled={readOnly} onChange={(e) => set('connectorType', e.target.value)}>
+              <select id="tool-connector" className="field-input" value={form.connectorType} disabled={readOnly} onChange={(e) => chooseConnector(e.target.value)}>
                 <option value="">Choose a connector</option>
                 {form.connectorType !== '' && !connectorOptions.some((c) => c.connectorType === form.connectorType) && <option value={form.connectorType}>{`${form.connectorType} (not in the catalog)`}</option>}
                 {connectorOptions.map((c) => (
@@ -283,21 +339,65 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
                 ))}
               </select>
             ) : (
-              <input id="tool-connector" className="field-input" value={form.connectorType} disabled={readOnly} onChange={(e) => set('connectorType', e.target.value)} />
+              <input id="tool-connector" className="field-input" value={form.connectorType} disabled={readOnly} onChange={(e) => chooseConnector(e.target.value)} />
             )}
             {connectors.state.status === 'error' && <p className="mt-1 text-xs text-ink-muted">The connector list could not be read, so the type is typed by hand.</p>}
             {connectorOptions && connectorOptions.length === 0 && <p className="mt-1 text-xs text-ink-muted">No connectors are registered, so the type is typed by hand.</p>}
           </div>
-          <div>
-            <label className="field-label" htmlFor="tool-side-effect">
-              Side effect
-            </label>
-            <select id="tool-side-effect" className="field-input" value={form.sideEffect} disabled={readOnly} onChange={(e) => set('sideEffect', e.target.value as ToolSideEffect)}>
-              <option value="ReadOnly">Read only</option>
-              <option value="Write">Write (changes something outside the platform)</option>
-            </select>
-          </div>
         </div>
+
+        {form.connectorType.trim() !== '' && (
+          <div>
+            <label className="field-label" htmlFor="tool-operation">
+              Operation
+            </label>
+            {operations.state.status === 'loading' ? (
+              <select id="tool-operation" className="field-input" disabled value="">
+                <option value="">Loading operations…</option>
+              </select>
+            ) : operationList.length > 0 ? (
+              <select id="tool-operation" className="field-input" value={selectedOperationKey} disabled={readOnly} onChange={(e) => chooseOperation(e.target.value)}>
+                <option value="" disabled>
+                  Choose an operation
+                </option>
+                {selectedOperationKey !== '' && !selectedOperation && <option value={selectedOperationKey}>{`${selectedOperationKey} (not in the catalog)`}</option>}
+                {operationList.map((o) => (
+                  <option key={o.operationKey} value={o.operationKey} disabled={o.status === 'Planned'}>
+                    {o.status === 'Planned' ? `${o.displayName} (${o.operationKey}) - Planned: cannot run yet` : `${o.displayName} (${o.operationKey})`}
+                  </option>
+                ))}
+              </select>
+            ) : null}
+            {operations.state.status === 'error' && <p className="mt-1 text-xs text-ink-muted">The operation list could not be read, so the connector&apos;s default operation is used.</p>}
+            {operations.state.status === 'ready' && operationList.length === 0 && <p className="mt-1 text-xs text-ink-muted">This connector has no operations in the catalog.</p>}
+            {operationList.some((o) => o.status === 'Planned') && (
+              <p className="mt-1 text-xs text-ink-muted">Planned operations are listed for reference and cannot be chosen: the platform cannot run them yet, and a tool that names one is refused.</p>
+            )}
+            {selectedOperation && (
+              <div className="mt-2 flex flex-col gap-1 rounded-md border border-line bg-surface-2 p-2" data-testid="operation-summary">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-medium text-ink">{selectedOperation.displayName}</span>
+                  <OperationStatusBadge status={selectedOperation.status} />
+                  <OperationRiskBadge risk={selectedOperation.risk} />
+                  <ChangesDataBadge sideEffect={selectedOperation.sideEffect} />
+                </div>
+                <p className="text-xs text-ink-soft">{selectedOperation.description}</p>
+                {selectedOperation.credentialScopeHint && (
+                  <p className="text-xs text-ink-soft">
+                    Credential scope hint: <span className="font-mono">{selectedOperation.credentialScopeHint}</span>. Name the scope below; the secret itself is never entered here.
+                  </p>
+                )}
+                {!readOnly && selectedOperation.status === 'Available' && (
+                  <div>
+                    <Button size="sm" variant="secondary" onClick={() => chooseOperation(selectedOperation.operationKey)}>
+                      Fill schema from this operation
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         <div>
           <label className="field-label" htmlFor="tool-schema">
@@ -314,6 +414,26 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
           <textarea id="tool-config" className="field-input font-mono" rows={4} value={form.operationConfigJson} disabled={readOnly} onChange={(e) => set('operationConfigJson', e.target.value)} />
           {!isJsonObject(form.operationConfigJson) && <p className="mt-1 text-xs text-danger">This is not valid JSON for an object.</p>}
           <p className="mt-1 text-xs text-ink-muted">Connector-specific settings. Never put a secret here: the server refuses content that looks like one.</p>
+          {configHint && (
+            <div className="mt-2 flex flex-col gap-1 rounded-md border border-line bg-surface-2 p-2 text-xs text-ink-soft" data-testid="config-hint">
+              <p>{`This operation expects these settings${configHint.required.length > 0 ? ` (required: ${configHint.required.join(', ')})` : ''}:`}</p>
+              <ul className="list-disc pl-5">
+                {configHint.fields.map((f) => (
+                  <li key={f.name}>
+                    <span className="font-mono">{f.name}</span>
+                    {f.description ? `: ${f.description}` : ''}
+                  </li>
+                ))}
+              </ul>
+              {!readOnly && form.operationConfigJson.trim() === '{}' && configHint.required.length > 0 && (
+                <div>
+                  <Button size="sm" variant="secondary" onClick={() => set('operationConfigJson', configHint.template)}>
+                    Insert settings template
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <fieldset className="flex flex-col gap-2" disabled={readOnly}>
@@ -380,7 +500,7 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
                   <th scope="col">Version</th>
                   <th scope="col">Status</th>
                   <th scope="col">Connector</th>
-                  <th scope="col">Side effect</th>
+                  <th scope="col">Operation</th>
                   <th scope="col">Credential scope</th>
                   <th scope="col">Created</th>
                   <th scope="col">Published</th>
@@ -394,7 +514,15 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
                       <StatusPill status={v.status === 'Published' ? 'Published' : 'Draft'} />
                     </td>
                     <td>{v.connectorType}</td>
-                    <td>{v.sideEffect === 'Write' ? 'Write' : 'Read only'}</td>
+                    <td className="font-mono">
+                      {v.effectiveOperationKey ?? v.connectorOperationKey ?? <span className="text-ink-muted">None</span>}
+                      {v.operationStatus === 'Planned' && <span className="ml-1 font-sans text-xs text-ink-muted">(Planned)</span>}
+                      {v.sideEffect === 'Write' && (
+                        <span className="ml-2 font-sans">
+                          <ChangesDataBadge sideEffect={v.sideEffect} />
+                        </span>
+                      )}
+                    </td>
                     <td>{v.credentialScopeName ? `${v.credentialTargetType ?? ''}/${v.credentialScopeName}` : <span className="text-ink-muted">None</span>}</td>
                     <td>{new Date(v.createdAt).toLocaleString()}</td>
                     <td>{v.publishedAt ? new Date(v.publishedAt).toLocaleString() : '—'}</td>
@@ -433,6 +561,7 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
       {confirmPublish && draft && (
         <ConfirmDialog title="Publish version" confirmLabel={`Publish version ${draft.versionNumber}`} busy={busy} onConfirm={() => void publish()} onCancel={() => setConfirmPublish(false)}>
           Publish version {draft.versionNumber} of <strong className="text-ink">{tool.name}</strong>? A published version can never be changed, and its name and description are frozen with it.
+          {draft.sideEffect === 'Write' && <span className="mt-2 block" data-testid="publish-changes-data">This tool can change data in the target system, so a second person must publish it.</span>}
         </ConfirmDialog>
       )}
     </div>

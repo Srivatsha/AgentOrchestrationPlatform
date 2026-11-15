@@ -8,6 +8,11 @@
 //     before any connector or session is touched.
 //   * Connector type, operation (method and URL), credential target type and credential scope all come
 //     from the pinned ToolVersion. Model arguments fill only input-schema slots (see HttpApiToolMapper).
+//   * A tool whose connector has no Available operation in connectors.ConnectorOperations is refused with CONNECTOR_NOT_AVAILABLE,
+//     and one whose operation is Planned with OPERATION_NOT_AVAILABLE (both read from the catalog data, see ConnectorOperationRule);
+//     an HttpApi tool whose operation is not "request" is also refused with OPERATION_NOT_AVAILABLE, before arguments, credentials, a session or
+//     a connector are touched. A NULL operation key means the connector's default ("request" for HttpApi), so tools saved
+//     before the operations catalog keep working. A connector type with no runtime stays refused as unsupported_connector.
 //   * Arguments are validated (bounded JSON object, conforming to the schema's top level) BEFORE any
 //     connector or session is created; failures are returned as a Refused result.
 //   * A tool with no credential pointer, or whose credential target type is not the one this Runner's
@@ -16,6 +21,7 @@
 // credential material, resolved headers or a full URL.
 
 using System.Text.Json;
+using AgentPlatform.AgentCatalog.Domain.Rules;
 using AgentPlatform.AgentHarness.Application.Interfaces;
 using AgentPlatform.AgentHarness.Application.Models;
 using AgentPlatform.AgentRuntime.Application.Models;
@@ -68,6 +74,7 @@ public sealed class PinnedToolBinding : IToolBinding
     /// <remarks>
     /// Steps:
     /// 1. Look the name up in the pinned set only (defence in depth: the Harness already checked it).
+    /// 1b. Refuse a Planned operation (OPERATION_NOT_AVAILABLE) before anything else runs; nothing is executed.
     /// 2. Validate the arguments against the pinned input schema; refuse on failure, before any connector or session.
     /// 3. Map the arguments onto the connector call from the pinned operation config; refuse on failure.
     /// 4. Refuse a tool without a usable pinned credential pointer.
@@ -82,6 +89,19 @@ public sealed class PinnedToolBinding : IToolBinding
         }
 
         var definition = tool.Definition;
+        if (definition.AvailabilityRefusalCode is { } availabilityCode)
+        {
+            _logger.LogWarning(
+                "Node {NodeId}: pinned tool {ToolName} (operation {OperationKey} of connector {ConnectorType}) was refused with {Code}; nothing was executed.",
+                _nodeId, definition.ToolName, definition.EffectiveOperationKey, definition.ConnectorType, availabilityCode);
+            return Refused(
+                request,
+                availabilityCode,
+                availabilityCode == ConnectorOperationRule.ConnectorNotAvailableCode
+                    ? "This tool's connector has no available operation on this platform, so it cannot run."
+                    : "This tool's connector operation is not available (planned, or not found in the catalog), so it cannot run.");
+        }
+
         if (!ToolArgumentValidator.TryValidate(request.ArgumentsJson, definition.InputSchemaJson, out var arguments, out var argumentError))
         {
             return Refused(request, "invalid_arguments", argumentError);
@@ -90,6 +110,11 @@ public sealed class PinnedToolBinding : IToolBinding
         if (!string.Equals(definition.ConnectorType, HttpApiConnectorType, StringComparison.Ordinal))
         {
             return Refused(request, "unsupported_connector", "This tool's connector type has no argument mapping on this platform yet.");
+        }
+
+        if (!ConnectorOperationRule.HasRuntime(definition.ConnectorType, definition.EffectiveOperationKey))
+        {
+            return Refused(request, ConnectorOperationRule.NotAvailableCode, "This tool's connector operation has no runtime on this platform.");
         }
 
         var mapped = HttpApiToolMapper.Map(definition.OperationConfigJson, arguments);

@@ -34,7 +34,7 @@ import { computeContentSize, nodesInRect, rectFromPoints, translatePositions, ty
 import { EdgeLine } from './EdgeLine';
 import type { RunNodeOverlay } from '../../domain/runs/runOverlay';
 import type { LayoutDirection, NodePosition } from './layout';
-import { categoryToShapeKind, computeBoundaryPoint, computeOutPortOffset, type Point } from './nodeBoundary';
+import { shapeKindOf, computeBoundaryPoint, computeOutPortOffset, type Point } from './nodeBoundary';
 import { NodeShape } from './NodeShape';
 import { clientToSvgPoint, nodeIdAtClientPoint } from './svgCoordinates';
 
@@ -142,7 +142,7 @@ export function GraphCanvas({
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
 
   /** The shape EdgeLine must connect to for a given node id - mirrors NodeShape.tsx's own category branching, see nodeBoundary.ts. */
-  const shapeKindFor = (nodeId: string) => categoryToShapeKind(nodeTypes.get(nodesById.get(nodeId)?.nodeType ?? '')?.category);
+  const shapeKindFor = (nodeId: string) => shapeKindOf(nodeTypes.get(nodesById.get(nodeId)?.nodeType ?? ''));
 
   // --- group drag -------------------------------------------------------------------------------
   /** Start positions of every node moving in the current drag, captured when the drag begins. */

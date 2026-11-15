@@ -43,7 +43,7 @@ const outputSchema: JsonSchema = {
 /** The "workflow.call" node type definition. */
 export const subWorkflowNodeType: INodeTypeDefinition = {
   typeId: SUB_WORKFLOW_TYPE_ID,
-  category: 'action',
+  category: 'control',
   paletteGroup: 'Flow control',
   glyph: 'subworkflow',
   displayName: 'Call Workflow',

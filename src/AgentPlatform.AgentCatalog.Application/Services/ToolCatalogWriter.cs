@@ -71,7 +71,9 @@ public sealed class ToolCatalogWriter : IToolCatalogWriter
     /// 1. Require tools.manage; take tenant and author from the caller.
     /// 2. Validate the content: JSON shape, no secret-looking operation config, credential pointer pair.
     /// 3. The store, in one transaction under a per-tool lock, requires the connector type to exist in
-    ///    connectors.ConnectorRegistry, then updates the existing draft or inserts the next version number.
+    ///    connectors.ConnectorRegistry and the operation key (or the connector's default) to exist in
+    ///    connectors.ConnectorOperations and not be Planned (OPERATION_NOT_AVAILABLE), then updates the existing
+    ///    draft or inserts the next version number.
     /// </remarks>
     public async Task<Guid> SaveDraftVersionAsync(Guid toolId, ToolDraft draft, CancellationToken cancellationToken)
     {
@@ -82,6 +84,7 @@ public sealed class ToolCatalogWriter : IToolCatalogWriter
             ConnectorType = draft.ConnectorType.Trim(),
             CredentialTargetType = string.IsNullOrWhiteSpace(draft.CredentialTargetType) ? null : draft.CredentialTargetType.Trim(),
             CredentialScopeName = string.IsNullOrWhiteSpace(draft.CredentialScopeName) ? null : draft.CredentialScopeName.Trim(),
+            ConnectorOperationKey = string.IsNullOrWhiteSpace(draft.ConnectorOperationKey) ? null : draft.ConnectorOperationKey.Trim(),
         };
         return await _store.SaveDraftAsync(tenantId, toolId, userId, normalized, cancellationToken).ConfigureAwait(false);
     }
@@ -94,6 +97,8 @@ public sealed class ToolCatalogWriter : IToolCatalogWriter
     ///    nothing changed) and re-validates the content inside the transaction.
     /// 3. Inside that transaction, refuse a tool name that breaks the provider-safe pattern (letters, digits, underscore, hyphen,
     ///    1 to 64 characters), then refuse the author when the version writes or has a credential scope (maker-checker).
+    /// 3b. Inside the same transaction, refuse a version whose effective operation is Planned (OPERATION_NOT_AVAILABLE),
+    ///    resolved by the store's read of connectors.ConnectorOperations under the same lock.
     /// 4. The store captures the tool's name and description, then sets Published, PublishedBy and PublishedAt; the
     ///    content and the captured identity are immutable from here.
     /// </remarks>
@@ -107,7 +112,27 @@ public sealed class ToolCatalogWriter : IToolCatalogWriter
             {
                 _validation.ValidateToolDraft(new ToolDraft(
                     version.ConnectorType, version.OperationConfigJson, version.InputSchemaJson,
-                    version.SideEffect, version.CredentialTargetType, version.CredentialScopeName));
+                    version.SideEffect, version.CredentialTargetType, version.CredentialScopeName, version.ConnectorOperationKey));
+
+                if (version.AvailabilityRefusalCode is ConnectorOperationRule.ConnectorNotAvailableCode)
+                {
+                    throw new AgentCatalogValidationException(
+                        ConnectorOperationRule.ConnectorNotAvailableCode,
+                        $"The tool cannot be published: {version.AvailabilityRefusalMessage}");
+                }
+
+                if (version.EffectiveOperationKey is null || version.OperationStatus is null)
+                {
+                    throw new AgentCatalogValidationException(
+                        $"The tool's operation is not an operation of connector '{version.ConnectorType}'. Choose one of its operations, then publish.");
+                }
+
+                if (version.AvailabilityRefusalCode is { } refusal)
+                {
+                    throw new AgentCatalogValidationException(
+                        refusal,
+                        $"The tool cannot be published: {version.AvailabilityRefusalMessage}");
+                }
 
                 if (!ToolNameRule.IsProviderSafe(version.ToolName))
                 {

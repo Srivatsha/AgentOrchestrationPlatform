@@ -27,13 +27,27 @@ export interface CatalogFailure {
  * @returns The classified failure.
  * @remarks
  * Steps:
- * 1. A non-ApiError is an unknown failure.
+ * 1. A non-ApiError is an unknown failure. The server codes OPERATION_NOT_AVAILABLE (a tool names a Planned operation of a partly available connector) and CONNECTOR_NOT_AVAILABLE (the connector has no Available operation at all) each get their own plain sentence, whatever the status.
  * 2. 428 means the publish carried no version token (reload and try again).
  * 3. 409: a message naming a different person is the maker-checker refusal (shown as the server worded it; reloading will not help); one mentioning reload or a change is a stale version (reload); any other is a plain conflict, shown as worded.
  * 4. 400 shows what the server said was invalid; 403, 404 and network failures get their own plain sentence.
  */
 export function describeCatalogFailure(error: unknown, action: string): CatalogFailure {
   if (!(error instanceof ApiError)) return { kind: 'unknown', message: `Could not ${action}.`, reload: false };
+  if (error.code === 'OPERATION_NOT_AVAILABLE') {
+    return {
+      kind: 'validation',
+      message: `The connector operation this tool names is Planned: it is described only and the platform cannot run it yet, so nothing was done. Choose an Available operation, then try to ${action} again.`,
+      reload: false,
+    };
+  }
+  if (error.code === 'CONNECTOR_NOT_AVAILABLE') {
+    return {
+      kind: 'validation',
+      message: `The connector this tool uses has no Available operation yet: it is described only and the platform cannot run it, so nothing was done. Choose a connector that has an Available operation, then try to ${action} again.`,
+      reload: false,
+    };
+  }
   if (error.status === 428) {
     return { kind: 'precondition', message: 'The page did not send the version it was showing, so nothing was changed. Reload and try again.', reload: true };
   }

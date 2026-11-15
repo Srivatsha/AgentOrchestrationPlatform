@@ -7,6 +7,7 @@ using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.AgentCatalog.Domain.Enums;
+using AgentPlatform.AgentCatalog.Domain.Rules;
 using AgentPlatform.AgentCatalog.Infrastructure.Persistence;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
 using AgentPlatform.WorkflowRegistry.Application.Models;
@@ -18,14 +19,45 @@ public sealed class AgentPinResolver : IAgentPinResolver
 {
     private readonly IAgentCatalogReader _agents;
     private readonly IToolCatalogReader _tools;
+    private readonly IConnectorAvailabilityReader _connectors;
 
     /// <summary>Creates the resolver.</summary>
     /// <param name="agents">The Agent Catalog's agent-version read contract.</param>
     /// <param name="tools">The Agent Catalog's tool-version read contract.</param>
-    public AgentPinResolver(IAgentCatalogReader agents, IToolCatalogReader tools)
+    /// <param name="connectors">The Agent Catalog's read-only connector operation availability contract.</param>
+    public AgentPinResolver(IAgentCatalogReader agents, IToolCatalogReader tools, IConnectorAvailabilityReader connectors)
     {
         _agents = agents;
         _tools = tools;
+        _connectors = connectors;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. For each toolkit.http node, read its ConnectorType (default HttpApi) and optional ConnectorOperationKey.
+    /// 2. Ask the availability reader (cached per distinct connector/operation pair within the call) and map to ToolkitNodeAvailability.
+    /// 3. A read failure propagates: promotion fails closed rather than waving a node through.
+    /// </remarks>
+    public async Task<IReadOnlyDictionary<string, ToolkitNodeAvailability>> ResolveToolkitNodesAsync(Domain.Entities.WorkflowGraphDocument graph, CancellationToken cancellationToken)
+    {
+        var result = new Dictionary<string, ToolkitNodeAvailability>(StringComparer.Ordinal);
+        var cache = new Dictionary<(string, string?), ConnectorAvailability>();
+        foreach (var node in graph.Nodes.Where(n => n.NodeType == "toolkit.http"))
+        {
+            var connectorType = node.Properties.TryGetValue("ConnectorType", out var c) && !string.IsNullOrWhiteSpace(c) ? c : ConnectorOperationRule.HttpApiConnectorType;
+            var key = node.Properties.TryGetValue("ConnectorOperationKey", out var k) && !string.IsNullOrWhiteSpace(k) ? k : null;
+            if (!cache.TryGetValue((connectorType, key), out var availability))
+            {
+                availability = await _connectors.GetAsync(connectorType, key, cancellationToken).ConfigureAwait(false);
+                cache[(connectorType, key)] = availability;
+            }
+
+            var isRequest = ConnectorOperationRule.HasRuntime(connectorType, availability.EffectiveOperationKey);
+            result[node.NodeId] = new ToolkitNodeAvailability(node.NodeId, connectorType, availability.EffectiveOperationKey, availability.RefusalCode, isRequest);
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -35,7 +67,8 @@ public sealed class AgentPinResolver : IAgentPinResolver
     /// <returns>A resolver backed by the real Catalog readers.</returns>
     public static AgentPinResolver ForConnectionString(string connectionString) => new(
         new AgentCatalogReader(new SqlAgentCatalogStore(connectionString)),
-        new ToolCatalogReader(new SqlToolCatalogStore(connectionString)));
+        new ToolCatalogReader(new SqlToolCatalogStore(connectionString)),
+        new SqlConnectorAvailabilityReader(connectionString));
 
     /// <inheritdoc/>
     /// <remarks>
@@ -69,7 +102,10 @@ public sealed class AgentPinResolver : IAgentPinResolver
                     t.Status == DefinitionStatus.Published,
                     t.CredentialTargetType,
                     t.CredentialScopeName,
-                    t.IsArchived))
+                    t.IsArchived,
+                    t.AvailabilityRefusalCode is not null,
+                    t.EffectiveOperationKey,
+                    t.AvailabilityRefusalCode))
                 .ToList();
 
             result[version.AgentVersionId] = new ResolvedAgentPin(

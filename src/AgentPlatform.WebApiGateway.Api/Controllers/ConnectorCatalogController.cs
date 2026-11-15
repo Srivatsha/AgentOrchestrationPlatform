@@ -47,8 +47,8 @@ public sealed class ConnectorCatalogController : ControllerBase
     /// 2. Map each Domain ConnectorDefinition to its wire DTO, converting the capability enum set
     ///    to strings at this one boundary (mirrors EfConnectorCatalogStore's own enum&lt;-&gt;string
     ///    boundary on the persistence side).
-    /// 3. This endpoint is deliberately unscoped by tenant - the connector catalog is a global,
-    ///    platform-level registry (connectors.ConnectorRegistry carries no TenantId column),
+    /// 3. This endpoint is deliberately unscoped by caller tenant - it serves the platform built-in connectors only
+    ///    (connectors.ConnectorRegistry rows with TenantId NULL; a row owned by a tenant is never returned, failing closed),
     ///    exactly like registry.WorkflowPromotions' read in EfPromotedWorkflowVersionResolver is
     ///    the one tenant-agnostic read that component performs.
     /// </remarks>

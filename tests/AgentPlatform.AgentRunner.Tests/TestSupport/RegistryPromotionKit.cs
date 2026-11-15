@@ -108,6 +108,35 @@ public sealed class RegistryPromotionKit : IAsyncDisposable
         return (workflowId, version.Value);
     }
 
+    /// <summary>Creates a workflow definition and saves a draft version with one toolkit.http node followed by an end node.</summary>
+    /// <param name="authorId">The maker.</param>
+    /// <param name="properties">The toolkit node's Properties bag.</param>
+    /// <returns>The workflow id and its draft version id.</returns>
+    public async Task<(Guid WorkflowId, Guid VersionId)> SaveToolkitWorkflowAsync(Guid authorId, Dictionary<string, string> properties)
+    {
+        var workflowId = Guid.NewGuid();
+        _db.WorkflowDefinitions.Add(new WorkflowDefinitionRecord
+        {
+            WorkflowId = workflowId,
+            TenantId = new TenantId(_tenantId),
+            Name = $"toolkit-flow-{workflowId:N}",
+            CreatedBy = authorId,
+            CreatedAt = DateTime.UtcNow
+        });
+        await _db.SaveChangesAsync();
+
+        var graph = new WorkflowGraphDocument(
+            "tk1",
+            new[]
+            {
+                new GraphNode("tk1", "toolkit.http", "Toolkit", new Dictionary<string, string>(properties)),
+                new GraphNode("end", "terminal", "End", new Dictionary<string, string>())
+            },
+            new[] { new GraphEdge("e1", "tk1", "end", EdgeConditionType.Always) });
+        var version = await _store.SaveDraftAsync(new WorkflowId(workflowId), graph, new UserId(authorId));
+        return (workflowId, version.Value);
+    }
+
     /// <summary>Reads the promotion check the Promote panel reads.</summary>
     /// <param name="workflowId">The workflow.</param>
     /// <param name="versionId">The version.</param>

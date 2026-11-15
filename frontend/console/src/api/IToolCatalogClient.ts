@@ -28,6 +28,8 @@ export interface ToolSummary {
   /** When the tool was archived, or null. */
   archivedAt: string | null;
   isArchived: boolean;
+  /** The latest version's side effect, when the server reports it on the list (the Tools tab then needs no extra read). */
+  latestSideEffect?: ToolSideEffect | null;
 }
 
 /** One version of a tool in full (the Gateway's ToolVersionDefinition). */
@@ -54,6 +56,12 @@ export interface ToolVersionDefinition {
   /** The token a publish must send as `If-Match`. */
   rowVersion: string;
   isArchived: boolean;
+  /** The connector operation the version names, or null (HttpApi then means `request`). */
+  connectorOperationKey?: string | null;
+  /** The operation the version effectively uses: the stored key, else the connector's default (HttpApi `request`), else null. */
+  effectiveOperationKey?: string | null;
+  /** Catalog status of the effective operation (Available or Planned), or null when none is resolved. */
+  operationStatus?: string | null;
 }
 
 /** One tool with all of its versions. */
@@ -70,6 +78,8 @@ export interface ToolDraftInput {
   sideEffect: ToolSideEffect;
   credentialTargetType: string | null;
   credentialScopeName: string | null;
+  /** The connector operation this tool performs; omitted or null means the connector's default. A Planned operation is refused (OPERATION_NOT_AVAILABLE). */
+  connectorOperationKey?: string | null;
 }
 
 /** One agent version that pins a version of a tool (a row of `GET /tools/{id}/usage`). */

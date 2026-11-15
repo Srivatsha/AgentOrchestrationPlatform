@@ -115,7 +115,8 @@ describe('ToolEditor: save and validate', () => {
 
   it('saves the draft with the connector, schema, side effect and credential NAMES', async () => {
     const { toolClient } = mount(AUTHOR);
-    fireEvent.change(await screen.findByLabelText('Side effect'), { target: { value: 'Write' } });
+    await screen.findByTestId('operation-summary');
+    expect(screen.queryByLabelText('Side effect')).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Credential target type'), { target: { value: 'Salesforce' } });
     fireEvent.change(screen.getByLabelText('Credential scope name'), { target: { value: 'orders-write' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
@@ -190,13 +191,31 @@ describe('ToolEditor: publish', () => {
   });
 });
 
+describe('ToolEditor: Changes data', () => {
+  it('the publish confirmation says a second person must publish a Write tool', async () => {
+    mount(PUBLISHER, withDraft());
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish version 2' }));
+    expect(within(screen.getByRole('dialog')).getByText('This tool can change data in the target system, so a second person must publish it.')).toBeInTheDocument();
+  });
+
+  it('the publish confirmation has no such line for a read-only tool', async () => {
+    const draft = toolVersion({ toolVersionId: TOOL_V2, versionNumber: 2, status: 'Draft', publishedAt: null, publishedBy: null, rowVersion: '00000000000000B2', sideEffect: 'ReadOnly' });
+    const client = fakeToolClient({ getTool: vi.fn().mockResolvedValue({ tool: { ...TOOL_SUMMARY, draftVersionId: TOOL_V2, latestVersionNumber: 2 }, versions: [toolVersion(), draft] }) });
+    mount(PUBLISHER, client);
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish version 2' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(/Publish version 2 of/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/second person must publish it/)).not.toBeInTheDocument();
+  });
+});
+
 describe('ToolEditor: compare', () => {
   it('diffs the input schema and lists the changed fields, including the credential names', async () => {
     mount([VIEW], withDraft());
     const diff = await screen.findByLabelText('Input schema, version 1 to version 2');
     expect(within(diff).getByText('- {"type":"object","properties":{}}')).toBeInTheDocument();
     const fields = screen.getByRole('table', { name: 'Changed fields' });
-    expect(within(fields).getByText('Side effect')).toBeInTheDocument();
+    expect(within(fields).getByText('Changes data')).toBeInTheDocument();
     expect(within(fields).getByText('Credential scope name')).toBeInTheDocument();
     expect(within(fields).getByText('orders-write')).toBeInTheDocument();
   });

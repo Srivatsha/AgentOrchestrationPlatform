@@ -504,34 +504,37 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
     {
         await using var context = TestSupport.BuildContext();
         var store = new EfWorkflowDefinitionStore(context, new DefaultGraphStructuralValidator(), TimeProvider.System);
+        // Every node is a promotable HttpApi request node: promotion refuses any other connector or operation (only HttpApi request has
+        // a runtime). One node uses the default scope, one names "read", and a third repeats the default, so the declaration spells out
+        // the defaults and collapses the duplicate.
         var graph = new WorkflowGraphDocument(
             "http",
             new[]
             {
                 new GraphNode("http", "toolkit.http", null, new Dictionary<string, string> { ["Url"] = "https://a.test" }),
-                new GraphNode("custom", "toolkit.http", null, new Dictionary<string, string> { ["Url"] = "https://b.test", ["ConnectorType"] = "Mainframe", ["ScopeName"] = "read" }),
+                new GraphNode("custom", "toolkit.http", null, new Dictionary<string, string> { ["ConnectorType"] = "HttpApi", ["ConnectorOperationKey"] = "request", ["Url"] = "https://b.test", ["ScopeName"] = "read" }),
+                new GraphNode("again", "toolkit.http", null, new Dictionary<string, string> { ["Url"] = "https://d.test" }),
                 new GraphNode("notify", "notify.webhook", null, new Dictionary<string, string> { ["WebhookUrl"] = "https://c.test", ["Message"] = "m" }),
                 new GraphNode("end", "terminal", null, new Dictionary<string, string>()),
             },
             new[]
             {
                 new GraphEdge("e1", "http", "custom", AgentPlatform.WorkflowRegistry.Domain.Enums.EdgeConditionType.Always),
-                new GraphEdge("e2", "custom", "notify", AgentPlatform.WorkflowRegistry.Domain.Enums.EdgeConditionType.Always),
-                new GraphEdge("e3", "notify", "end", AgentPlatform.WorkflowRegistry.Domain.Enums.EdgeConditionType.Always),
+                new GraphEdge("e2", "custom", "again", AgentPlatform.WorkflowRegistry.Domain.Enums.EdgeConditionType.Always),
+                new GraphEdge("e3", "again", "notify", AgentPlatform.WorkflowRegistry.Domain.Enums.EdgeConditionType.Always),
+                new GraphEdge("e4", "notify", "end", AgentPlatform.WorkflowRegistry.Domain.Enums.EdgeConditionType.Always),
             });
         var versionId = await store.SaveDraftAsync(new WorkflowId(_workflowId), graph, new UserId(TestSupport.DevUserId));
 
-        // Mainframe/read isn't seeded, so allow it for this test only.
-        const string allowRow = "INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES ('Mainframe', 'read');";
-        const string removeRow = "DELETE FROM registry.AllowedCredentialScopes WHERE TargetType = 'Mainframe' AND ScopeName = 'read';";
-        await context.Database.ExecuteSqlRawAsync(allowRow);
+        // HttpApi/read isn't seeded, so allow it for this test only.
+        await context.Database.ExecuteSqlRawAsync("INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) SELECT 'HttpApi', 'read' WHERE NOT EXISTS (SELECT 1 FROM registry.AllowedCredentialScopes WHERE TargetType = 'HttpApi' AND ScopeName = 'read');");
         try
         {
             await BuildService(context).PromoteAsync(versionId, EnvironmentName.Dev, new UserId(_secondUserId));
         }
         finally
         {
-            await context.Database.ExecuteSqlRawAsync(removeRow);
+            await context.Database.ExecuteSqlRawAsync("DELETE FROM registry.AllowedCredentialScopes WHERE TargetType = 'HttpApi' AND ScopeName = 'read';");
         }
 
         await using var check = TestSupport.BuildContext();
@@ -539,7 +542,48 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
             .Where(d => d.WorkflowVersionId == versionId.Value)
             .Select(d => d.TargetType + "/" + d.ScopeName)
             .ToListAsync();
-        Assert.Equal(new[] { "HttpApi/invoke", "Mainframe/read" }, declared.OrderBy(d => d, StringComparer.Ordinal));
+        Assert.Equal(new[] { "HttpApi/invoke", "HttpApi/read" }.OrderBy(d => d, StringComparer.Ordinal), declared.OrderBy(d => d, StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// Promotion refuses a toolkit node whose effective operation is not exactly HttpApi request, even when the catalog says that
+    /// operation is Available (another connector's operation), because the run has no runtime for it.
+    /// </summary>
+    [Fact]
+    public async Task PromoteAsync_RefusesAnAvailableOperationOfAnotherConnector()
+    {
+        await using var context = TestSupport.BuildContext();
+        var store = new EfWorkflowDefinitionStore(context, new DefaultGraphStructuralValidator(), TimeProvider.System);
+        var customConnector = "ScopeDemo" + Guid.NewGuid().ToString("N")[..8];
+        await using var seedContext = TestSupport.BuildContext();
+        await seedContext.Database.ExecuteSqlRawAsync(
+            @"INSERT INTO connectors.ConnectorRegistry (ConnectorId, ConnectorType, DisplayName, Version, EngineType, Source)
+              VALUES (NEWID(), {0}, N'Scope demo', N'1.0.0', N'Test', N'Builtin');
+              INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, Status, Source)
+              VALUES ({0}, N'fetch', N'Fetch', N'Test', N'Available.', N'{{""type"":""object""}}', N'{{""type"":""object""}}', N'Read', N'Available', N'Builtin');",
+            customConnector);
+        try
+        {
+            var graph = new WorkflowGraphDocument(
+                "custom",
+                new[]
+                {
+                    new GraphNode("custom", "toolkit.http", null, new Dictionary<string, string> { ["ConnectorType"] = customConnector, ["ConnectorOperationKey"] = "fetch" }),
+                    new GraphNode("end", "terminal", null, new Dictionary<string, string>()),
+                },
+                new[] { new GraphEdge("e1", "custom", "end", AgentPlatform.WorkflowRegistry.Domain.Enums.EdgeConditionType.Always) });
+            var versionId = await store.SaveDraftAsync(new WorkflowId(_workflowId), graph, new UserId(TestSupport.DevUserId));
+
+            var refused = await Assert.ThrowsAsync<WorkflowVersionNotPromotableException>(() =>
+                BuildService(context).PromoteAsync(versionId, EnvironmentName.Dev, new UserId(_secondUserId)));
+
+            Assert.Contains(refused.Issues, i => i.Code == "OPERATION_NOT_AVAILABLE" && i.NodeId == "custom");
+        }
+        finally
+        {
+            await seedContext.Database.ExecuteSqlRawAsync(
+                "DELETE FROM connectors.ConnectorOperations WHERE ConnectorType = {0}; DELETE FROM connectors.ConnectorRegistry WHERE ConnectorType = {0};", customConnector);
+        }
     }
 
     /// <summary>Fixed-tenant <see cref="ITenantContextAccessor"/> double for these tests.</summary>

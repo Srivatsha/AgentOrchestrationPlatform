@@ -154,13 +154,17 @@ public sealed record CreateToolRequest(Guid? ProjectId, string Name, string Desc
 /// <param name="SideEffect">ReadOnly or Write.</param>
 /// <param name="CredentialTargetType">The kind of credential target, or null with a null scope.</param>
 /// <param name="CredentialScopeName">The credential scope name, or null with a null target type.</param>
+/// <param name="ConnectorOperationKey">The connector operation this tool performs (connectors.ConnectorOperations), or null for the
+/// connector's default operation ("request" for HttpApi). A key the connector does not have is a validation error; a Planned
+/// operation is refused with OPERATION_NOT_AVAILABLE.</param>
 public sealed record ToolDraft(
     string ConnectorType,
     string OperationConfigJson,
     string InputSchemaJson,
     ToolSideEffect SideEffect,
     string? CredentialTargetType,
-    string? CredentialScopeName);
+    string? CredentialScopeName,
+    string? ConnectorOperationKey = null);
 
 /// <summary>One tool in a list.</summary>
 public sealed record ToolSummary(
@@ -184,7 +188,10 @@ public sealed record ToolSummary(
 /// <remarks>ToolName and ToolDescription are what the model sees. For a Published version they are the values
 /// captured at publish and never change; for a Draft they are the tool's current values. RowVersion is the
 /// publish concurrency token, as for agent versions. IsArchived is true when the owning tool has been archived (amended 2026-11-12):
-/// an archived tool cannot be added to an agent draft, published into an agent version, promoted, or run.</remarks>
+/// an archived tool cannot be added to an agent draft, published into an agent version, promoted, or run.
+/// ConnectorOperationKey (migration 0044) is the stored operation key, null meaning the connector's default. OperationStatus is the
+/// catalog status ("Available" or "Planned") of the EFFECTIVE operation, resolved by the store on every read; it is null when the
+/// effective operation has no catalog row (a non-HttpApi connector with no key). A Planned operation is refused everywhere it could run.</remarks>
 public sealed record ToolVersionDefinition(
     Guid ToolVersionId,
     Guid ToolId,
@@ -204,7 +211,31 @@ public sealed record ToolVersionDefinition(
     DateTime CreatedAt,
     DateTime? PublishedAt,
     string RowVersion,
-    bool IsArchived = false);
+    bool IsArchived = false,
+    string? ConnectorOperationKey = null,
+    string? OperationStatus = null,
+    bool ConnectorHasAvailableOperation = false)
+{
+    /// <summary>The operation key this version effectively uses: the stored key, else the connector's default ("request" for HttpApi), else null.</summary>
+    public string? EffectiveOperationKey => Domain.Rules.ConnectorOperationRule.EffectiveOperationKey(ConnectorType, ConnectorOperationKey);
+
+    /// <summary>
+    /// The code to refuse this version with because its connector or operation is not Available (CONNECTOR_NOT_AVAILABLE when the
+    /// connector has no Available operation, else OPERATION_NOT_AVAILABLE for a Planned operation), or null when neither applies.
+    /// ConnectorHasAvailableOperation is resolved by the store with OperationStatus (false when unresolved: the rule fails closed).
+    /// </summary>
+    public string? AvailabilityRefusalCode => Domain.Rules.ConnectorOperationRule.RefusalCode(OperationStatus, ConnectorHasAvailableOperation);
+
+    /// <summary>A sentence explaining the availability refusal, safe to show to a user; empty when there is none.</summary>
+    public string AvailabilityRefusalMessage => AvailabilityRefusalCode switch
+    {
+        Domain.Rules.ConnectorOperationRule.ConnectorNotAvailableCode =>
+            $"Connector '{ConnectorType}' has no available operation: no runtime has registered it on this platform, so its tools cannot be used yet.",
+        Domain.Rules.ConnectorOperationRule.NotAvailableCode =>
+            $"The operation '{EffectiveOperationKey}' of connector '{ConnectorType}' is planned and has no runtime yet.",
+        _ => string.Empty
+    };
+}
 
 /// <summary>One tool with every version. An addition beyond section 21.</summary>
 public sealed record ToolDetail(ToolSummary Tool, IReadOnlyList<ToolVersionDefinition> Versions);

@@ -20,6 +20,7 @@ import personas from './content/personas.md?raw';
 import users from './content/users.md?raw';
 import models from './content/models.md?raw';
 import glossary from './content/glossary.md?raw';
+import extending from './content/extending-node-types-and-connectors.md?raw';
 import updatingTheDocs from './content/updating-the-docs.md?raw';
 import { extractHeadings, extractTitle, type GuideHeading } from './slug';
 
@@ -53,6 +54,7 @@ const PAGE_DEFS: ReadonlyArray<{ slug: string; group: string; markdown: string }
   { slug: 'personas', group: 'Configure', markdown: personas },
   { slug: 'models', group: 'Configure', markdown: models },
   { slug: 'glossary', group: 'Reference', markdown: glossary },
+  { slug: 'extending-node-types-and-connectors', group: 'Reference', markdown: extending },
   { slug: 'updating-the-docs', group: 'Reference', markdown: updatingTheDocs },
 ];
 

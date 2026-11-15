@@ -30,7 +30,7 @@ internal static class PromotionReadiness
     /// <returns>The blocking issues and the credential scopes promotion would declare.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Resolve the agent versions the graph pins (same tenant only).
+    /// 1. Resolve the agent versions the graph pins (same tenant only), and the connector operation availability of each toolkit.http node.
     /// 2. Validate the graph, including the pins and every derived credential scope against the allowed list.
     /// 3. Derive the scopes with the same pins, so the panel and the declared scopes agree.
     /// </remarks>
@@ -43,7 +43,10 @@ internal static class PromotionReadiness
 
         var pins = await ResolveAgentPinsAsync(graph, tenantId, pinResolver).ConfigureAwait(false);
 
-        var issues = PromotionGraphValidator.Validate(graph, allowed.Select(s => (s.TargetType, s.ScopeName)).ToList(), pins);
+        // Read-only operations-catalog lookup for each toolkit.http node; an unreadable catalog throws, so promotion fails closed.
+        var toolkitNodes = await pinResolver.ResolveToolkitNodesAsync(graph, CancellationToken.None).ConfigureAwait(false);
+
+        var issues = PromotionGraphValidator.Validate(graph, allowed.Select(s => (s.TargetType, s.ScopeName)).ToList(), pins, toolkitNodes);
         var scopes = CredentialScopeDeriver.Derive(graph, pins)
             .OrderBy(s => s.TargetType, StringComparer.Ordinal)
             .ThenBy(s => s.ScopeName, StringComparer.Ordinal)

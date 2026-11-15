@@ -4,6 +4,7 @@
 // separate from IConnectorRegistry (the in-process runtime resolver) per the ISP split already
 // documented on that file.
 
+using AgentPlatform.AgentToolkit.Application.Dtos;
 using AgentPlatform.AgentToolkit.Domain.Entities;
 
 namespace AgentPlatform.AgentToolkit.Application.Interfaces;
@@ -21,8 +22,13 @@ public interface IConnectorCatalogStore
     /// </summary>
     /// <param name="definition">The validated connector definition to register.</param>
     /// <param name="ct">Cancellation for the database round-trip.</param>
+    /// <returns>What the registration did; see <see cref="ConnectorRegistrationResult"/>.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="definition"/> is null.</exception>
-    Task UpsertAsync(ConnectorDefinition definition, CancellationToken ct);
+    /// <remarks>
+    /// Only rows with Source = 'Builtin' are written. A row owned by a migration or a tenant definition is left alone
+    /// (<see cref="ConnectorRegistrationOutcome.SkippedNotBuiltin"/>). Nothing is ever deleted.
+    /// </remarks>
+    Task<ConnectorRegistrationResult> UpsertAsync(ConnectorDefinition definition, CancellationToken ct);
 
     /// <summary>Reads every connector currently registered in the catalog, with their declared capabilities.</summary>
     /// <param name="ct">Cancellation for the database round-trip.</param>
@@ -34,4 +40,16 @@ public interface IConnectorCatalogStore
     /// <param name="ct">Cancellation for the database round-trip.</param>
     /// <returns>The matching <see cref="ConnectorDefinition"/>, or <c>null</c> if not registered.</returns>
     Task<ConnectorDefinition?> GetByTypeAsync(string connectorType, CancellationToken ct);
+
+    /// <summary>Reads every connector with its platform features and operation counts (connectors.ConnectorOperations, migration 0044).</summary>
+    /// <param name="ct">Cancellation for the database round-trip.</param>
+    /// <returns>One summary per registered connector, ordered by display name.</returns>
+    Task<IReadOnlyList<ConnectorCatalogSummary>> ListSummariesAsync(CancellationToken ct);
+
+    /// <summary>Reads one connector's operations, filtered, in display order.</summary>
+    /// <param name="connectorType">The connector type key.</param>
+    /// <param name="filter">Category, status and search filters (all optional).</param>
+    /// <param name="ct">Cancellation for the database round-trip.</param>
+    /// <returns>The matching operations, or <c>null</c> when the connector type is not registered.</returns>
+    Task<IReadOnlyList<ConnectorOperation>?> GetOperationsAsync(string connectorType, ConnectorOperationFilter filter, CancellationToken ct);
 }

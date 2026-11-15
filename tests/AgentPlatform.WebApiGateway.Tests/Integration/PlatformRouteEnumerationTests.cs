@@ -174,6 +174,9 @@ public sealed class PlatformRouteEnumerationTests : IClassFixture<AuthAndHealthI
     [InlineData("POST api/v1/tools/{}/unarchive", "tools.archive")]
     [InlineData("GET api/v1/tools/{}/usage", "agents.view")]
     [InlineData("GET api/v1/agents/{}/usage", "agents.view")]
+    [InlineData("GET api/v1/connectors", "agents.view")]
+    [InlineData("GET api/v1/connectors/{}/operations", "agents.view")]
+    [InlineData("GET api/v1/node-types", "agents.view")]
     public void AgentHubRoute_DeclaresUserKindAndItsPermission(string key, string code)
     {
         var route = Assert.Single(PlatformRoutes.Describe(_factory.Services), r => r.Key == key);
@@ -181,5 +184,27 @@ public sealed class PlatformRouteEnumerationTests : IClassFixture<AuthAndHealthI
         Assert.Equal(PrincipalKind.User, route.Kind);
         Assert.False(route.Anonymous);
         Assert.False(route.AuthenticatedOnly);
+    }
+
+    /// <summary>
+    /// The connector catalog is read-only through the API (owner decision, 2026-11-14): only a runtime registering itself at start
+    /// writes it. Every route under api/v1/connectors and api/v1/connector-catalog must be a GET, and the two prefixes must really exist
+    /// (so the test cannot pass by finding nothing).
+    /// </summary>
+    [Fact]
+    public void ConnectorCatalogRoutes_AcceptOnlyGet()
+    {
+        var routes = PlatformRoutes.Describe(_factory.Services)
+            .Where(r => r.Key.Contains(" api/v1/connectors", StringComparison.Ordinal) || r.Key.Contains(" api/v1/connector-catalog", StringComparison.Ordinal))
+            .ToList();
+
+        Assert.Contains(routes, r => r.Key == "GET api/v1/connectors");
+        Assert.Contains(routes, r => r.Key == "GET api/v1/connector-catalog");
+        Assert.All(routes, r => Assert.StartsWith("GET ", r.Key, StringComparison.Ordinal));
+        Assert.DoesNotContain(PlatformRoutes.Describe(_factory.Services), r =>
+            (r.Key.StartsWith("POST ", StringComparison.Ordinal) || r.Key.StartsWith("PUT ", StringComparison.Ordinal)
+                || r.Key.StartsWith("PATCH ", StringComparison.Ordinal) || r.Key.StartsWith("DELETE ", StringComparison.Ordinal)
+                || r.Key.StartsWith("ANY ", StringComparison.Ordinal))
+            && r.Key.Contains("connector", StringComparison.OrdinalIgnoreCase));
     }
 }

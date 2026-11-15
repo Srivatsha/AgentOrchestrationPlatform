@@ -47,7 +47,7 @@ export const transformSetNodeType: INodeTypeDefinition = {
   typeId: TRANSFORM_SET_TYPE_ID,
   category: 'action',
   displayName: 'Transform Data',
-  paletteGroup: 'Logic',
+  paletteGroup: 'Flow control',
   subLabel: 'Set or reshape values',
   /** Exposes Fields/Mode to the property editor and schema validation. */
   getPropertySchema: () => schema,

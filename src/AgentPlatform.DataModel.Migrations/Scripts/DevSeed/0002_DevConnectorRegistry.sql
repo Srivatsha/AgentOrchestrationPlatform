@@ -1,19 +1,18 @@
 -- File: 0002_DevConnectorRegistry.sql
--- A handful of connectors.ConnectorRegistry rows for local development, per
--- this chunk's Deliverables note that Tier 2 chunks (Registry, Runner) have
--- FK dependencies on connector rows from day one. Fixed GUIDs, same rationale
+-- A placeholder connectors.ConnectorRegistry row for local development, per this chunk's Deliverables note that
+-- Tier 2 chunks (Registry, Runner) have FK dependencies on connector rows from day one. Fixed GUID, same rationale
 -- as 0001_DevTenantAndUser.sql.
+-- Since 0044_Connectors_OperationsCatalog.sql the Planned connectors (BrowserAutomation, Slack) and
+-- their capability rows come from the schema migration in every environment, so they are no longer inserted here.
+-- HttpApi is a RUNTIME connector: the Agent Runner registers it (row and operations) at start, so no migration seeds
+-- it. This dev seed keeps its registry row (Source 'Builtin', as the registrar writes it) so that a dev database
+-- works before the first Runner start. Idempotent and keyed on ConnectorType: a database that already holds the row
+-- (earlier seed, Runner registration) is left exactly as it is.
 
-INSERT INTO connectors.ConnectorRegistry (ConnectorId, ConnectorType, DisplayName, Version) VALUES
-    ('33333333-3333-3333-3333-333333333331', 'HttpApi',           'Generic HTTP/REST API',      '1.0.0'),
-    ('33333333-3333-3333-3333-333333333332', 'BrowserAutomation', 'Browser Automation',          '1.0.0'),
-    ('33333333-3333-3333-3333-333333333333', 'Mainframe3270',     'Mainframe Terminal (3270)',   '1.0.0'),
-    ('33333333-3333-3333-3333-333333333334', 'Slack',             'Slack Messaging',              '1.0.0');
-
-INSERT INTO connectors.ConnectorCapabilities (ConnectorId, Capability) VALUES
-    ('33333333-3333-3333-3333-333333333332', 'Screenshot'),
-    ('33333333-3333-3333-3333-333333333332', 'ScreenRecording'),
-    ('33333333-3333-3333-3333-333333333332', 'FileUpload'),
-    ('33333333-3333-3333-3333-333333333333', 'ScreenRecording'),
-    ('33333333-3333-3333-3333-333333333334', 'FileUpload');
+INSERT INTO connectors.ConnectorRegistry (ConnectorId, ConnectorType, DisplayName, Version, EngineType, Source)
+SELECT v.ConnectorId, v.ConnectorType, v.DisplayName, v.Version, v.EngineType, v.Source
+FROM (VALUES
+    (CAST('33333333-3333-3333-3333-333333333331' AS UNIQUEIDENTIFIER), N'HttpApi', N'Generic HTTP/REST API', N'1.0.0', N'HttpApi', N'Builtin')
+) AS v (ConnectorId, ConnectorType, DisplayName, Version, EngineType, Source)
+WHERE NOT EXISTS (SELECT 1 FROM connectors.ConnectorRegistry r WHERE r.ConnectorType = v.ConnectorType);
 GO

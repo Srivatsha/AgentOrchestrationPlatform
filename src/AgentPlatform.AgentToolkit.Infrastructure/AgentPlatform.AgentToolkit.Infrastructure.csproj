@@ -21,6 +21,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Connector definitions as data: each runtime connector's manifest (operations and their schemas) is embedded and registered at start. -->
+    <EmbeddedResource Include="Manifests\*.connector.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!--
       The contract test suite needs SimulatedHttpApiConnector's internal call-count/last-request
       inspection surface, and OutboundUrlAllowlistPolicy's internal IP-classification helper, to

@@ -144,6 +144,13 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                 throw new AgentCatalogValidationException("An archived tool cannot be added to an agent. Choose a current tool.");
             }
 
+            if (tools.FirstOrDefault(t => t.AvailabilityRefusalCode is not null) is { } unavailable)
+            {
+                throw new AgentCatalogValidationException(
+                    unavailable.AvailabilityRefusalCode!,
+                    $"A tool cannot be added to an agent: {unavailable.AvailabilityRefusalMessage}");
+            }
+
             var perResponse = draft.MaxToolCallsPerResponse ?? throw new InvalidOperationException("The writer resolves the tool-call caps before the store is called.");
             var perNode = draft.MaxToolCallsPerNode ?? throw new InvalidOperationException("The writer resolves the tool-call caps before the store is called.");
 

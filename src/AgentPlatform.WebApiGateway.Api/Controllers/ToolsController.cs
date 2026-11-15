@@ -5,6 +5,9 @@
 // and an If-Match header with the version's ETag; archive and unarchive need tools.archive (Admin only, migration 0042);
 // GET ?includeArchived=true needs tools.archive too (403 otherwise); GET {toolId}/usage needs agents.view; each is re-checked by the writer or guard. A tool version in a response holds a credential target type and scope NAME only: no secret
 // is ever stored, so none can be returned. A missing tool and another tenant's tool return the same 404.
+// The draft body takes an optional connectorOperationKey (build-connector-operations-catalog): an unknown key is 400, and a Planned
+// operation is 400 with the problem member code = OPERATION_NOT_AVAILABLE, at draft save and at publish. A version read shows the key,
+// effectiveOperationKey (null key means the connector default, request for HttpApi) and operationStatus (Available or Planned).
 // List and read withhold the project NAME of a tool whose project the caller cannot reach (security review, build-library-console).
 
 using AgentPlatform.AgentCatalog.Application.Interfaces;
@@ -182,7 +185,7 @@ public sealed class ToolsController : CatalogControllerBase
             toolId,
             new ToolDraft(
                 request.ConnectorType ?? string.Empty, request.OperationConfigJson ?? string.Empty, request.InputSchemaJson ?? string.Empty,
-                sideEffect, request.CredentialTargetType, request.CredentialScopeName),
+                sideEffect, request.CredentialTargetType, request.CredentialScopeName, request.ConnectorOperationKey),
             cancellationToken).ConfigureAwait(false);
         return Ok(new { toolVersionId });
     });

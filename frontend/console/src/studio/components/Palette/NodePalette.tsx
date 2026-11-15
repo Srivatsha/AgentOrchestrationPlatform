@@ -5,8 +5,11 @@
 // With the list growing past a handful of types, it is searchable and grouped into sections
 // (Actions / Logic / Human / Flow control) via nodeTypes/paletteGrouping.ts, shared with
 // AddNextNodeMenu so the two pickers stay consistent.
+// Updated 2026-11-14 (build-connector-operations-catalog): when `onShowReference` is given, each node carries an
+// info button that opens the Node types reference at that type, and the header offers the whole reference.
 
 import { useMemo, useState } from 'react';
+import { IconInfo } from '../../../components/icons';
 import { groupNodeTypes } from '../../domain/nodeTypes/paletteGrouping';
 import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
 
@@ -16,6 +19,8 @@ export interface NodePaletteProps {
   readonly onAddNode: (typeId: string) => void;
   readonly catalogStatus: 'loading' | 'ready' | 'error';
   readonly catalogErrorMessage?: string;
+  /** Opens the Node types reference at a type (or at the list when null). Omit to hide the info affordances. */
+  readonly onShowReference?: (typeId: string | null) => void;
 }
 
 /**
@@ -28,13 +33,20 @@ export interface NodePaletteProps {
  *    a degraded palette must say so, not silently look identical to a healthy one.
  * 3. Say so when the search matches nothing, rather than rendering an unexplained empty panel.
  */
-export function NodePalette({ nodeTypes, onAddNode, catalogStatus, catalogErrorMessage }: NodePaletteProps) {
+export function NodePalette({ nodeTypes, onAddNode, catalogStatus, catalogErrorMessage, onShowReference }: NodePaletteProps) {
   const [query, setQuery] = useState('');
   const groups = useMemo(() => groupNodeTypes(nodeTypes, query), [nodeTypes, query]);
 
   return (
     <nav aria-label="Node palette" className="flex flex-col gap-2 p-3 border-r border-line bg-surface-2 h-full overflow-y-auto">
-      <h2 className="text-xs uppercase tracking-wide text-ink-soft font-semibold">Palette</h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-xs uppercase tracking-wide text-ink-soft font-semibold">Palette</h2>
+        {onShowReference && (
+          <button type="button" onClick={() => onShowReference(null)} className="text-xs text-accent underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus" data-testid="palette-open-reference">
+            Node types reference
+          </button>
+        )}
+      </div>
 
       <input
         type="search"
@@ -63,16 +75,29 @@ export function NodePalette({ nodeTypes, onAddNode, catalogStatus, catalogErrorM
         <section key={group.title} aria-label={group.title} className="flex flex-col gap-2" data-testid={`palette-group-${group.title}`}>
           <h3 className="pt-1 text-[10px] font-semibold uppercase tracking-wide text-ink-muted">{group.title}</h3>
           {group.definitions.map((definition) => (
-            <button
-              key={definition.typeId}
-              type="button"
-              onClick={() => onAddNode(definition.typeId)}
-              className="text-left text-sm px-3 py-2 rounded-md border border-border bg-surface text-ink hover:bg-surface-2"
-              data-testid={`palette-add-${definition.typeId}`}
-            >
-              <span className="block font-medium">{definition.displayName}</span>
-              <span className="block text-xs text-ink-muted">{definition.typeId}</span>
-            </button>
+            <div key={definition.typeId} className="flex items-stretch gap-1">
+              <button
+                type="button"
+                onClick={() => onAddNode(definition.typeId)}
+                className="flex-1 text-left text-sm px-3 py-2 rounded-md border border-border bg-surface text-ink hover:bg-surface-2"
+                data-testid={`palette-add-${definition.typeId}`}
+              >
+                <span className="block font-medium">{definition.displayName}</span>
+                <span className="block text-xs text-ink-muted">{definition.typeId}</span>
+              </button>
+              {onShowReference && (
+                <button
+                  type="button"
+                  onClick={() => onShowReference(definition.typeId)}
+                  aria-label={`About the ${definition.displayName} node type`}
+                  title="About this node type"
+                  className="flex items-center rounded-md border border-border bg-surface px-2 text-ink-soft hover:bg-surface-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  data-testid={`palette-info-${definition.typeId}`}
+                >
+                  <IconInfo size={14} aria-hidden />
+                </button>
+              )}
+            </div>
           ))}
         </section>
       ))}

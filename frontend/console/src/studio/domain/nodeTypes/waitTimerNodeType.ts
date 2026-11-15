@@ -3,8 +3,8 @@
 // executes it with a Durable Task Framework durable timer (WorkflowOrchestration.ControlFlow.cs,
 // ExecuteWaitAsync) - the run is dehydrated for the wait, so even a multi-day delay holds no thread
 // and survives a restart. Property keys (Duration, Unit) and the 7-day ceiling mirror
-// WaitNodeOptions.cs. Mapped to the canvas 'action' category: NodeShape renders by category only
-// and 'control' means "terminal circle" there (and is what GraphValidator counts as a terminal).
+// WaitNodeOptions.cs. Category 'action', as the server descriptor says; the canvas terminal circle
+// is decided by isTerminalDefinition (type id), not by category.
 
 import type { GraphNode, ValidationIssue, WorkflowGraph } from '../types';
 import type { INodeTypeDefinition, JsonSchema } from './INodeTypeDefinition';
