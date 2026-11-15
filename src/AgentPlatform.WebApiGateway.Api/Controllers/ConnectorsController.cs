@@ -37,7 +37,8 @@ public sealed class ConnectorsController : ControllerBase
     {
         var connectors = await _catalog.ListConnectorsAsync(cancellationToken).ConfigureAwait(false);
         return Ok(connectors.Select(c => new ConnectorSummaryHttpDto(
-            c.ConnectorType, c.DisplayName, c.Version, c.PlatformFeatures, c.TotalOperations, c.AvailableOperations, c.PlannedOperations)).ToArray());
+            c.ConnectorType, c.DisplayName, c.Version, c.PlatformFeatures, c.TotalOperations, c.AvailableOperations, c.PlannedOperations,
+            c.EngineType, c.Source)).ToArray());
     }
 
     /// <summary>Lists one connector's operations with their schemas, filtered by category, status and search text.</summary>
@@ -51,7 +52,7 @@ public sealed class ConnectorsController : ControllerBase
     /// Steps:
     /// 1. Ask the service, which parses the filters (a bad one is an ArgumentException, answered 400 with a fixed message).
     /// 2. A null result means the connector is not registered: 404.
-    /// 3. Map the Domain operations to the wire shape with enum names as text.
+    /// 3. Read the connector's summary for its engine type and source (both read-only), and map the Domain operations to the wire shape with enum names as text.
     /// </remarks>
     [HttpGet("{type}/operations")]
     [Authorize(Policy = AuthorizationPolicyNames.CanViewAgent)]
@@ -73,10 +74,18 @@ public sealed class ConnectorsController : ControllerBase
             return Problem(statusCode: StatusCodes.Status404NotFound, title: "The requested item was not found.");
         }
 
+        var connector = await _catalog.GetConnectorAsync(type, cancellationToken).ConfigureAwait(false);
+        if (connector is null)
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: "The requested item was not found.");
+        }
+
         return Ok(new ConnectorOperationsHttpResponse(
             type,
             operations.Select(o => new ConnectorOperationHttpDto(
                 o.ConnectorType, o.OperationKey, o.DisplayName, o.Category, o.Description, o.InputSchemaJson, o.OutputSchemaJson,
-                o.SideEffect.ToString(), o.CredentialScopeHint, o.Risk.ToString(), o.Status.ToString(), o.MinConnectorVersion)).ToArray()));
+                o.SideEffect.ToString(), o.CredentialScopeHint, o.Risk.ToString(), o.Status.ToString(), o.MinConnectorVersion)).ToArray(),
+            connector.EngineType,
+            connector.Source));
     }
 }

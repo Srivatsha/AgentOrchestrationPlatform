@@ -60,12 +60,18 @@ public static class AgentToolkitServiceCollectionExtensions
     ///    <see cref="HttpApiConnector.TypeKey"/> — a future connector adds one more map entry
     ///    per registry, never touches this method's existing entries (OCP).
     /// </remarks>
-    public static IServiceCollection AddAgentToolkit(this IServiceCollection services, IConfiguration configuration)
+    /// <param name="fallbackConnectionString">
+    /// Used when "AgentToolkitDatabase" is not configured, before the local dev default. A host that has its own platform database
+    /// connection string (the Agent Runner's ConnectionStrings:AgentRunner) passes it, so the catalog it registers into is the
+    /// database it runs against and never silently the dev database.
+    /// </param>
+    public static IServiceCollection AddAgentToolkit(this IServiceCollection services, IConfiguration configuration, string? fallbackConnectionString = null)
     {
         services.AddOptions<AgentToolkitOptions>()
             .Bind(configuration.GetSection(AgentToolkitOptions.SectionName));
 
         var connectionString = configuration.GetConnectionString("AgentToolkitDatabase")
+            ?? fallbackConnectionString
             ?? @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;";
 
         services.AddDbContext<AgentToolkitDbContext>(options => options.UseSqlServer(connectionString));
@@ -73,6 +79,7 @@ public static class AgentToolkitServiceCollectionExtensions
         services.AddScoped<IConnectorCatalogStore, EfConnectorCatalogStore>();
         services.AddScoped<IConnectorOperationCatalogService, ConnectorOperationCatalogService>();
         services.AddScoped<IConnectorRegistrationService, ConnectorRegistrationService>();
+        services.AddSingleton<IConnectorDefinitionSource, Manifests.EmbeddedConnectorDefinitionSource>();
         services.AddSingleton<IOutboundUrlAllowlistPolicy, Security.OutboundUrlAllowlistPolicy>();
         services.AddSingleton<IOutputSummarizer, DefaultOutputSummarizer>();
 

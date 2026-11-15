@@ -114,17 +114,24 @@ public sealed class ToolCatalogWriter : IToolCatalogWriter
                     version.ConnectorType, version.OperationConfigJson, version.InputSchemaJson,
                     version.SideEffect, version.CredentialTargetType, version.CredentialScopeName, version.ConnectorOperationKey));
 
+                if (version.AvailabilityRefusalCode is ConnectorOperationRule.ConnectorNotAvailableCode)
+                {
+                    throw new AgentCatalogValidationException(
+                        ConnectorOperationRule.ConnectorNotAvailableCode,
+                        $"The tool cannot be published: {version.AvailabilityRefusalMessage}");
+                }
+
                 if (version.EffectiveOperationKey is null || version.OperationStatus is null)
                 {
                     throw new AgentCatalogValidationException(
                         $"The tool's operation is not an operation of connector '{version.ConnectorType}'. Choose one of its operations, then publish.");
                 }
 
-                if (ConnectorOperationRule.IsPlanned(version.OperationStatus))
+                if (version.AvailabilityRefusalCode is { } refusal)
                 {
                     throw new AgentCatalogValidationException(
-                        ConnectorOperationRule.NotAvailableCode,
-                        $"The operation '{version.EffectiveOperationKey}' of connector '{version.ConnectorType}' is planned and cannot be published: it has no runtime.");
+                        refusal,
+                        $"The tool cannot be published: {version.AvailabilityRefusalMessage}");
                 }
 
                 if (!ToolNameRule.IsProviderSafe(version.ToolName))

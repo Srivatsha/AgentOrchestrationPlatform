@@ -1,9 +1,10 @@
 // File: PlannedOperationRealDatabaseTests.cs
 // Planned connector operations (build-connector-operations-catalog) against the REAL Agent Catalog readers and writers, the
 // REAL PinnedToolBinding and the REAL Workflow Registry promotion gate over SQL Server:
-//   * run time: a tool version read from SQL whose operation is Planned is refused by the binding with OPERATION_NOT_AVAILABLE
-//     and nothing executes; an existing HttpApi tool with a NULL operation key, read from SQL, still invokes as "request";
-//   * promotion: an agent version that pins a Planned-operation tool is refused with OPERATION_NOT_AVAILABLE, and the panel's
+//   * run time: a tool version read from SQL whose connector has no Available operation (BrowserAutomation: every operation is
+//     Planned) is refused by the binding with CONNECTOR_NOT_AVAILABLE and nothing executes (the operation-level code,
+//     OPERATION_NOT_AVAILABLE, is covered by PinnedToolBindingOperationTests because no shipped connector is partly Available); an existing HttpApi tool with a NULL operation key, read from SQL, still invokes as "request";
+//   * promotion: an agent version that pins a tool of such a connector is refused with CONNECTOR_NOT_AVAILABLE, and the panel's
 //     check and the enforced promote path agree.
 // The database does not check Status, so these tests reach a Published Planned row with plain SQL, the way no caller could.
 
@@ -74,7 +75,7 @@ public sealed class PlannedOperationRealDatabaseTests
 
         Assert.False(result.Succeeded);
         Assert.Equal(ToolInvocationErrorKind.Refused, result.ErrorKind);
-        Assert.Contains("OPERATION_NOT_AVAILABLE", result.ResultJson);
+        Assert.Contains("CONNECTOR_NOT_AVAILABLE", result.ResultJson);
         Assert.Empty(registry.Created);
         Assert.Empty(sessions.Opens);
         Assert.Empty(registry.Connector.Invocations);
@@ -116,8 +117,8 @@ public sealed class PlannedOperationRealDatabaseTests
         var check = await registry.GetCheckAsync(workflowId, versionId);
         var thrown = await Assert.ThrowsAsync<WorkflowVersionNotPromotableException>(() => registry.PromoteAsync(versionId, world.Approver.UserId));
 
-        Assert.Contains(check.Issues, i => i.Code == "OPERATION_NOT_AVAILABLE" && i.NodeId == "agent1" && i.Message.Contains("planned_pin"));
-        Assert.Contains(thrown.Issues, i => i.Code == "OPERATION_NOT_AVAILABLE");
+        Assert.Contains(check.Issues, i => i.Code == "CONNECTOR_NOT_AVAILABLE" && i.NodeId == "agent1" && i.Message.Contains("planned_pin"));
+        Assert.Contains(thrown.Issues, i => i.Code == "CONNECTOR_NOT_AVAILABLE");
         Assert.Empty(await registry.DeclaredScopesAsync(versionId));
     }
 }

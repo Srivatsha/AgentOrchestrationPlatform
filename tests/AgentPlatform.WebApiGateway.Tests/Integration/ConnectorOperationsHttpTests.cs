@@ -66,6 +66,10 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
         Assert.Contains(browser.GetProperty("platformFeatures").EnumerateArray().Select(f => f.GetString()), f => f == "Screenshot");
         Assert.Equal(4, Find("Mainframe3270").GetProperty("totalOperations").GetInt32());
         Assert.Equal(2, Find("Slack").GetProperty("totalOperations").GetInt32());
+        Assert.Equal(("HttpApi", "Builtin"), (http.GetProperty("engineType").GetString(), http.GetProperty("source").GetString()));
+        Assert.Equal(("Browser", "Migration"), (browser.GetProperty("engineType").GetString(), browser.GetProperty("source").GetString()));
+        Assert.Equal(("Mainframe3270", "Migration"), (Find("Mainframe3270").GetProperty("engineType").GetString(), Find("Mainframe3270").GetProperty("source").GetString()));
+        Assert.Equal(("Slack", "Migration"), (Find("Slack").GetProperty("engineType").GetString(), Find("Slack").GetProperty("source").GetString()));
         Assert.All(list, c => Assert.Equal(c.GetProperty("totalOperations").GetInt32(), c.GetProperty("availableOperations").GetInt32() + c.GetProperty("plannedOperations").GetInt32()));
     }
 
@@ -88,6 +92,19 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
         Assert.Equal(JsonValueKind.Object, JsonDocument.Parse(typeInto.GetProperty("inputSchemaJson").GetString()!).RootElement.ValueKind);
         Assert.Equal(JsonValueKind.Object, JsonDocument.Parse(typeInto.GetProperty("outputSchemaJson").GetString()!).RootElement.ValueKind);
         Assert.True(typeInto.TryGetProperty("credentialScopeHint", out _));
+    }
+
+    /// <summary>The connector detail (the operations response) also reports the engine type and source, read-only.</summary>
+    [Fact]
+    public async Task ConnectorDetail_ReportsEngineTypeAndSource()
+    {
+        using var client = await ViewerAsync();
+
+        var http = await JsonAsync(await client.GetAsync("/api/v1/connectors/HttpApi/operations"));
+        var browser = await JsonAsync(await client.GetAsync("/api/v1/connectors/BrowserAutomation/operations"));
+
+        Assert.Equal(("HttpApi", "Builtin"), (http.GetProperty("engineType").GetString(), http.GetProperty("source").GetString()));
+        Assert.Equal(("Browser", "Migration"), (browser.GetProperty("engineType").GetString(), browser.GetProperty("source").GetString()));
     }
 
     /// <summary>The HttpApi request operation is Available and its input schema carries the pinned-configuration keyword the editor uses.</summary>
@@ -224,9 +241,9 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
         Assert.Equal("Available", version.GetProperty("operationStatus").GetString());
     }
 
-    /// <summary>A Planned operation is 400 with the code OPERATION_NOT_AVAILABLE; an unknown key is 400 without it; neither stores a version.</summary>
+    /// <summary>An operation of a connector with no Available operation is 400 with the code CONNECTOR_NOT_AVAILABLE; an unknown key is 400 without it; neither stores a version.</summary>
     [Fact]
-    public async Task ToolDraft_WithAPlannedOrUnknownOperation_Is400()
+    public async Task ToolDraft_OnAConnectorWithNoRuntimeOrWithAnUnknownOperation_Is400()
     {
         var tenant = await PersonaTenant.CreateAsync();
         await ArrangeHttpApiAsync();
@@ -236,7 +253,7 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
         var planned = await admin.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", DraftBody("BrowserAutomation", "click"));
         Assert.Equal(HttpStatusCode.BadRequest, planned.StatusCode);
         var body = await JsonAsync(planned);
-        Assert.Equal("OPERATION_NOT_AVAILABLE", body.GetProperty("code").GetString());
+        Assert.Equal("CONNECTOR_NOT_AVAILABLE", body.GetProperty("code").GetString());
         Assert.DoesNotContain("Exception", body.ToString());
 
         var unknown = await admin.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", DraftBody("HttpApi", "no_such_operation"));

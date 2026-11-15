@@ -1,6 +1,7 @@
 // File: ConnectorOperationRecord.cs
-// The EF Core-mapped persistence shape for connectors.ConnectorOperations (migration 0044). Read-only in
-// this component: the catalog rows are owned by the migration, so nothing here inserts or updates them.
+// The EF Core-mapped persistence shape for connectors.ConnectorOperations (migration 0044). Written only by
+// EfConnectorCatalogStore.UpsertAsync (the startup registration of a runtime connector, Source = 'Builtin'); the
+// Planned connectors' rows are written by the migration. No API endpoint writes them.
 
 namespace AgentPlatform.AgentToolkit.Infrastructure.Persistence.Records;
 
@@ -48,4 +49,10 @@ public sealed class ConnectorOperationRecord
 
     /// <summary>Maps to SortOrder.</summary>
     public int SortOrder { get; set; }
+
+    /// <summary>Maps to SchemaVersion (NOT NULL, at least 1): rises by 1 each time the registrar sees a changed input or output schema.</summary>
+    public int SchemaVersion { get; set; } = 1;
+
+    /// <summary>Maps to Source (NOT NULL): Builtin, Migration or Definition.</summary>
+    public string Source { get; set; } = "Builtin";
 }

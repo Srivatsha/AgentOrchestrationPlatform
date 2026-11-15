@@ -28,7 +28,8 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                tv.ConnectorType, tv.OperationConfigJson, tv.InputSchemaJson, tv.SideEffect,
                tv.CredentialTargetType, tv.CredentialScopeName, tv.AuthoredBy, tv.PublishedBy, tv.CreatedAt, tv.PublishedAt,
                tv.[RowVersion], CASE WHEN t.ArchivedAt IS NULL THEN 0 ELSE 1 END,
-               tv.ConnectorOperationKey, o.Status
+               tv.ConnectorOperationKey, o.Status,
+               CASE WHEN EXISTS (SELECT 1 FROM connectors.ConnectorOperations a WHERE a.ConnectorType = tv.ConnectorType AND a.Status = N'Available') THEN 1 ELSE 0 END
         FROM agents.ToolVersions tv
         INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId
         LEFT JOIN connectors.ConnectorOperations o ON o.ConnectorType = tv.ConnectorType
@@ -209,6 +210,22 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                 }
             }
 
+            bool connectorHasAvailableOperation;
+            await using (var availabilityCommand = SqlCatalogSupport.Command(
+                connection, transaction,
+                "SELECT CASE WHEN EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType = @C AND Status = N'Available') THEN 1 ELSE 0 END;",
+                ("@C", draft.ConnectorType)))
+            {
+                connectorHasAvailableOperation = Convert.ToInt32(await availabilityCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 1;
+            }
+
+            if (!connectorHasAvailableOperation)
+            {
+                throw new AgentCatalogValidationException(
+                    ConnectorOperationRule.ConnectorNotAvailableCode,
+                    $"Connector '{draft.ConnectorType}' has no available operation: no runtime has registered it on this platform, so tools on it cannot be saved yet.");
+            }
+
             var effectiveKey = ConnectorOperationRule.EffectiveOperationKey(draft.ConnectorType, draft.ConnectorOperationKey);
             if (effectiveKey is null)
             {
@@ -231,11 +248,11 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                     throw new AgentCatalogValidationException($"ConnectorOperationKey '{effectiveKey}' is not an operation of connector '{draft.ConnectorType}'.");
                 }
 
-                if (ConnectorOperationRule.IsPlanned(operationStatus))
+                if (ConnectorOperationRule.RefusalCode(operationStatus, true) is { } refusal)
                 {
                     throw new AgentCatalogValidationException(
-                        ConnectorOperationRule.NotAvailableCode,
-                        $"The operation '{effectiveKey}' of connector '{draft.ConnectorType}' is planned and cannot be used yet: it has no runtime.");
+                        refusal,
+                        $"The operation '{effectiveKey}' of connector '{draft.ConnectorType}' is not available (status {operationStatus}) and cannot be used yet: it has no runtime.");
                 }
             }
 
@@ -383,7 +400,8 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                 RowVersionToken.Format((byte[])reader.GetValue(17)),
                 reader.GetInt32(18) == 1,
                 reader.IsDBNull(19) ? null : reader.GetString(19),
-                reader.IsDBNull(20) ? null : reader.GetString(20)));
+                reader.IsDBNull(20) ? null : reader.GetString(20),
+                reader.GetInt32(21) == 1));
         }
 
         return list;

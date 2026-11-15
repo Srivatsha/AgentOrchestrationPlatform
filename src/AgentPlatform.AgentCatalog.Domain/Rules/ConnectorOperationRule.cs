@@ -1,17 +1,26 @@
 // File: ConnectorOperationRule.cs
 // Pure rules about which connector operation a tool version names (build-connector-operations-catalog).
-//   * A NULL ConnectorOperationKey means the connector's default operation. Only HttpApi has one ("request"), so every
-//     tool version saved before migration 0044 keeps working unchanged.
-//   * Status is enforced by the platform, not the database: a Planned operation (described only, no runtime) is refused
-//     at draft save, at publish, at promotion and at run, always with the same machine-readable code.
+//   * A NULL ConnectorOperationKey means the connector's default operation. This is ONE documented rule: only HttpApi has a
+//     default ("request"), kept so every tool version saved before migration 0044 keeps working unchanged. Whether that
+//     operation exists and can run is NOT a constant: it is read from connectors.ConnectorOperations like any other operation.
+//     (A catalog flag for "default operation" was considered and rejected as a schema change for a single legacy case; a new
+//     connector's tools name their operation explicitly.)
+//   * Availability is enforced by the platform, from catalog DATA, not by the database. Two signals, two codes:
+//       - OPERATION_NOT_AVAILABLE: the tool's operation exists but its Status is not Available (it is Planned: described only).
+//       - CONNECTOR_NOT_AVAILABLE: the connector's registry row exists but the connector has NO Available operation at all
+//         (no runtime registered it). This is the more specific, connector-wide refusal and wins when both apply.
+//     Both are refused at draft save, publish, promotion and run, always with the same machine-readable codes.
 
 namespace AgentPlatform.AgentCatalog.Domain.Rules;
 
 /// <summary>Defaults and codes for the connector operation a tool version names.</summary>
 public static class ConnectorOperationRule
 {
-    /// <summary>The error code returned wherever a Planned operation is refused.</summary>
+    /// <summary>The error code returned wherever an operation that is not Available is refused.</summary>
     public const string NotAvailableCode = "OPERATION_NOT_AVAILABLE";
+
+    /// <summary>The error code returned wherever a connector with no Available operation is refused.</summary>
+    public const string ConnectorNotAvailableCode = "CONNECTOR_NOT_AVAILABLE";
 
     /// <summary>The catalog Status text of an operation that has a runtime.</summary>
     public const string AvailableStatus = "Available";
@@ -19,7 +28,7 @@ public static class ConnectorOperationRule
     /// <summary>The catalog Status text of an operation that is described only.</summary>
     public const string PlannedStatus = "Planned";
 
-    /// <summary>The connector type that has a runtime today.</summary>
+    /// <summary>The connector type that has a default operation.</summary>
     public const string HttpApiConnectorType = "HttpApi";
 
     /// <summary>The key of the HttpApi default operation.</summary>
@@ -38,9 +47,31 @@ public static class ConnectorOperationRule
     public static string? EffectiveOperationKey(string connectorType, string? storedKey) =>
         string.IsNullOrWhiteSpace(storedKey) ? DefaultOperationKey(connectorType) : storedKey;
 
-    /// <summary>Gets whether a resolved catalog status means the operation must not be saved, published, promoted or run.</summary>
+    /// <summary>Gets whether a resolved catalog status means the operation is described only (Planned).</summary>
     /// <param name="operationStatus">The resolved status text, or null when none was resolved.</param>
     /// <returns>True only for Planned.</returns>
     public static bool IsPlanned(string? operationStatus) =>
         string.Equals(operationStatus, PlannedStatus, StringComparison.Ordinal);
+
+    /// <summary>Decides whether a tool must be refused because its connector or operation is not Available, and with which code.</summary>
+    /// <param name="operationStatus">The catalog Status of the tool's effective operation, or null when it has no catalog row.</param>
+    /// <param name="connectorHasAvailableOperation">Whether the connector has at least one Available operation, or null when unknown (treated as available, so callers that have not resolved it keep their old behaviour).</param>
+    /// <returns>CONNECTOR_NOT_AVAILABLE, OPERATION_NOT_AVAILABLE, or null when neither refusal applies.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. A connector with no Available operation is refused as a whole (CONNECTOR_NOT_AVAILABLE), whatever the operation's own row says.
+    /// 2. Otherwise an operation whose Status is present and is not Available is refused (OPERATION_NOT_AVAILABLE).
+    /// 3. A missing operation row is not a refusal here; each caller reports "not an operation of this connector" separately.
+    /// </remarks>
+    public static string? RefusalCode(string? operationStatus, bool? connectorHasAvailableOperation)
+    {
+        if (connectorHasAvailableOperation == false)
+        {
+            return ConnectorNotAvailableCode;
+        }
+
+        return operationStatus is not null && !string.Equals(operationStatus, AvailableStatus, StringComparison.Ordinal)
+            ? NotAvailableCode
+            : null;
+    }
 }

@@ -213,10 +213,28 @@ public sealed record ToolVersionDefinition(
     string RowVersion,
     bool IsArchived = false,
     string? ConnectorOperationKey = null,
-    string? OperationStatus = null)
+    string? OperationStatus = null,
+    bool? ConnectorHasAvailableOperation = null)
 {
     /// <summary>The operation key this version effectively uses: the stored key, else the connector's default ("request" for HttpApi), else null.</summary>
     public string? EffectiveOperationKey => Domain.Rules.ConnectorOperationRule.EffectiveOperationKey(ConnectorType, ConnectorOperationKey);
+
+    /// <summary>
+    /// The code to refuse this version with because its connector or operation is not Available (CONNECTOR_NOT_AVAILABLE when the
+    /// connector has no Available operation, else OPERATION_NOT_AVAILABLE for a Planned operation), or null when neither applies.
+    /// ConnectorHasAvailableOperation is resolved by the store with OperationStatus (null means unresolved and does not refuse).
+    /// </summary>
+    public string? AvailabilityRefusalCode => Domain.Rules.ConnectorOperationRule.RefusalCode(OperationStatus, ConnectorHasAvailableOperation);
+
+    /// <summary>A sentence explaining the availability refusal, safe to show to a user; empty when there is none.</summary>
+    public string AvailabilityRefusalMessage => AvailabilityRefusalCode switch
+    {
+        Domain.Rules.ConnectorOperationRule.ConnectorNotAvailableCode =>
+            $"Connector '{ConnectorType}' has no available operation: no runtime has registered it on this platform, so its tools cannot be used yet.",
+        Domain.Rules.ConnectorOperationRule.NotAvailableCode =>
+            $"The operation '{EffectiveOperationKey}' of connector '{ConnectorType}' is planned and has no runtime yet.",
+        _ => string.Empty
+    };
 }
 
 /// <summary>One tool with every version. An addition beyond section 21.</summary>

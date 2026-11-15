@@ -15,6 +15,12 @@ public interface IConnectorOperationCatalogService
     /// <returns>One summary per registered connector, ordered by display name.</returns>
     Task<IReadOnlyList<ConnectorCatalogSummary>> ListConnectorsAsync(CancellationToken ct);
 
+    /// <summary>Gets one connector's summary (engine, source, counts, platform features).</summary>
+    /// <param name="connectorType">The connector type key.</param>
+    /// <param name="ct">Cancellation for the database round-trip.</param>
+    /// <returns>The summary, or null when the connector type is unknown.</returns>
+    Task<ConnectorCatalogSummary?> GetConnectorAsync(string connectorType, CancellationToken ct);
+
     /// <summary>Lists one connector's operations, filtered.</summary>
     /// <param name="connectorType">The connector type key.</param>
     /// <param name="category">Optional category filter.</param>

@@ -112,6 +112,21 @@ public class AgentPinPromotionRulesTests
         Assert.DoesNotContain(clean, i => i.Code == "OPERATION_NOT_AVAILABLE");
     }
 
+    /// <summary>A pinned tool whose connector has no Available operation blocks promotion with CONNECTOR_NOT_AVAILABLE (not the operation code).</summary>
+    [Fact]
+    public void ConnectorWithNoAvailableOperation_IsBlocking_WithConnectorNotAvailable()
+    {
+        var agent = Guid.NewGuid();
+        var version = Guid.NewGuid();
+        var tool = new ResolvedToolPin(Guid.NewGuid(), "shot_tool", true, null, null, IsOperationPlanned: true, OperationKey: "click", OperationRefusalCode: "CONNECTOR_NOT_AVAILABLE");
+
+        var issues = PromotionGraphValidator.Validate(Graph(agent, version.ToString()), Allowed, Pins(agent, version, tool));
+
+        var issue = Assert.Single(issues, i => i.Code == "CONNECTOR_NOT_AVAILABLE");
+        Assert.Contains("shot_tool", issue.Message);
+        Assert.DoesNotContain(issues, i => i.Code == "OPERATION_NOT_AVAILABLE");
+    }
+
     /// <summary>With no pins resolved (null), an agent.invoke node is refused as an unknown pin rather than waved through.</summary>
     [Fact]
     public void NoResolution_IsRefused_NotWavedThrough()

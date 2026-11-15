@@ -71,8 +71,9 @@ public sealed class AgentPinResolver : IAgentPinResolver
                     t.CredentialTargetType,
                     t.CredentialScopeName,
                     t.IsArchived,
-                    ConnectorOperationRule.IsPlanned(t.OperationStatus),
-                    t.EffectiveOperationKey))
+                    t.AvailabilityRefusalCode is not null,
+                    t.EffectiveOperationKey,
+                    t.AvailabilityRefusalCode))
                 .ToList();
 
             result[version.AgentVersionId] = new ResolvedAgentPin(

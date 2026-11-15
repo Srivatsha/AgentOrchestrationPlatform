@@ -21,7 +21,7 @@ public sealed class ConnectorRegistrationServiceTests
         /// <summary>How many times <see cref="UpsertAsync"/> was called.</summary>
         public int UpsertCallCount { get; private set; }
         /// <inheritdoc />
-        public Task UpsertAsync(ConnectorDefinition definition, CancellationToken ct) { UpsertCallCount++; return Task.CompletedTask; }
+        public Task<AgentPlatform.AgentToolkit.Application.Dtos.ConnectorRegistrationResult> UpsertAsync(ConnectorDefinition definition, CancellationToken ct) { UpsertCallCount++; return Task.FromResult(new AgentPlatform.AgentToolkit.Application.Dtos.ConnectorRegistrationResult(AgentPlatform.AgentToolkit.Application.Dtos.ConnectorRegistrationOutcome.Inserted)); }
         /// <inheritdoc />
         public Task<IReadOnlyCollection<ConnectorDefinition>> GetAllAsync(CancellationToken ct) => Task.FromResult<IReadOnlyCollection<ConnectorDefinition>>(Array.Empty<ConnectorDefinition>());
         /// <inheritdoc />

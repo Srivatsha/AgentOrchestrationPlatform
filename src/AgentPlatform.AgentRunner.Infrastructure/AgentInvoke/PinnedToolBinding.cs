@@ -8,8 +8,9 @@
 //     before any connector or session is touched.
 //   * Connector type, operation (method and URL), credential target type and credential scope all come
 //     from the pinned ToolVersion. Model arguments fill only input-schema slots (see HttpApiToolMapper).
-//   * A tool whose connector operation is Planned in connectors.ConnectorOperations (migration 0044), or an HttpApi tool whose
-//     operation is not "request", is refused with the code OPERATION_NOT_AVAILABLE before arguments, credentials, a session or
+//   * A tool whose connector has no Available operation in connectors.ConnectorOperations is refused with CONNECTOR_NOT_AVAILABLE,
+//     and one whose operation is Planned with OPERATION_NOT_AVAILABLE (both read from the catalog data, see ConnectorOperationRule);
+//     an HttpApi tool whose operation is not "request" is also refused with OPERATION_NOT_AVAILABLE, before arguments, credentials, a session or
 //     a connector are touched. A NULL operation key means the connector's default ("request" for HttpApi), so tools saved
 //     before the operations catalog keep working. A connector type with no runtime stays refused as unsupported_connector.
 //   * Arguments are validated (bounded JSON object, conforming to the schema's top level) BEFORE any
@@ -88,12 +89,17 @@ public sealed class PinnedToolBinding : IToolBinding
         }
 
         var definition = tool.Definition;
-        if (ConnectorOperationRule.IsPlanned(definition.OperationStatus))
+        if (definition.AvailabilityRefusalCode is { } availabilityCode)
         {
             _logger.LogWarning(
-                "Node {NodeId}: pinned tool {ToolName} names the planned operation {OperationKey} of connector {ConnectorType}; the call was refused and nothing was executed.",
-                _nodeId, definition.ToolName, definition.EffectiveOperationKey, definition.ConnectorType);
-            return Refused(request, ConnectorOperationRule.NotAvailableCode, "This tool's connector operation is planned and has no runtime yet, so it cannot run.");
+                "Node {NodeId}: pinned tool {ToolName} (operation {OperationKey} of connector {ConnectorType}) was refused with {Code}; nothing was executed.",
+                _nodeId, definition.ToolName, definition.EffectiveOperationKey, definition.ConnectorType, availabilityCode);
+            return Refused(
+                request,
+                availabilityCode,
+                availabilityCode == ConnectorOperationRule.ConnectorNotAvailableCode
+                    ? "This tool's connector has no available operation on this platform, so it cannot run."
+                    : "This tool's connector operation is planned and has no runtime yet, so it cannot run.");
         }
 
         if (!ToolArgumentValidator.TryValidate(request.ArgumentsJson, definition.InputSchemaJson, out var arguments, out var argumentError))

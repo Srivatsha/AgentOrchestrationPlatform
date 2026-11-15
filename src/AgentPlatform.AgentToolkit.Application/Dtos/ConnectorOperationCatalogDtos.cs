@@ -14,6 +14,8 @@ namespace AgentPlatform.AgentToolkit.Application.Dtos;
 /// <param name="TotalOperations">All operations.</param>
 /// <param name="AvailableOperations">Operations with a runtime.</param>
 /// <param name="PlannedOperations">Operations described only.</param>
+/// <param name="EngineType">The code family that runs the connector's operations (read-only).</param>
+/// <param name="Source">Where the row came from: Builtin (registered by a runtime at start), Migration (seeded, Planned) or Definition (reserved). Read-only.</param>
 public sealed record ConnectorCatalogSummary(
     string ConnectorType,
     string DisplayName,
@@ -21,7 +23,9 @@ public sealed record ConnectorCatalogSummary(
     IReadOnlyList<string> PlatformFeatures,
     int TotalOperations,
     int AvailableOperations,
-    int PlannedOperations);
+    int PlannedOperations,
+    string EngineType = "",
+    string Source = "");
 
 /// <summary>Filter for a connector's operations; every member is optional and they combine with AND.</summary>
 /// <param name="Category">Exact category (case-insensitive), or null.</param>

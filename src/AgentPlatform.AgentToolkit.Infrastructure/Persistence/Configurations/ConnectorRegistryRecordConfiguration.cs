@@ -25,6 +25,9 @@ public sealed class ConnectorRegistryRecordConfiguration : IEntityTypeConfigurat
         builder.Property(c => c.ConnectorType).HasMaxLength(100).IsRequired();
         builder.Property(c => c.DisplayName).HasMaxLength(200).IsRequired();
         builder.Property(c => c.Version).HasMaxLength(50).IsRequired();
+        builder.Property(c => c.EngineType).HasMaxLength(50).IsRequired();
+        builder.Property(c => c.Source).HasMaxLength(20).IsRequired();
+        builder.Property(c => c.TenantId);
         builder.HasIndex(c => c.ConnectorType).IsUnique();
 
         builder.HasMany(c => c.Capabilities)

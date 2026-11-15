@@ -26,6 +26,18 @@ public sealed class ConnectorOperationCatalogService : IConnectorOperationCatalo
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
+    /// 1. Read the summaries (the catalog holds a handful of connectors, so one read is cheaper than a second query shape).
+    /// 2. Return the one whose type matches exactly, or null.
+    /// </remarks>
+    public async Task<ConnectorCatalogSummary?> GetConnectorAsync(string connectorType, CancellationToken ct)
+    {
+        var all = await _store.ListSummariesAsync(ct).ConfigureAwait(false);
+        return all.FirstOrDefault(c => string.Equals(c.ConnectorType, connectorType, StringComparison.Ordinal));
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
     /// 1. Parse the status text to the enum (anything but Available or Planned is an argument error, never passed to SQL).
     /// 2. Bound the search text; blank filters become null.
     /// 3. Ask the store, which returns null for an unknown connector.

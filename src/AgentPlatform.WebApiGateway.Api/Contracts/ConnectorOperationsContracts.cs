@@ -14,6 +14,8 @@ namespace AgentPlatform.WebApiGateway.Api.Contracts;
 /// <param name="TotalOperations">All operations.</param>
 /// <param name="AvailableOperations">Operations that can run.</param>
 /// <param name="PlannedOperations">Operations described only.</param>
+/// <param name="EngineType">The code family that runs the connector's operations (read-only; for example HttpApi, Browser).</param>
+/// <param name="Source">Where the row came from: Builtin (a runtime registered it at start), Migration (seeded, Planned) or Definition (reserved). Read-only.</param>
 public sealed record ConnectorSummaryHttpDto(
     string ConnectorType,
     string DisplayName,
@@ -21,7 +23,9 @@ public sealed record ConnectorSummaryHttpDto(
     IReadOnlyList<string> PlatformFeatures,
     int TotalOperations,
     int AvailableOperations,
-    int PlannedOperations);
+    int PlannedOperations,
+    string EngineType,
+    string Source);
 
 /// <summary>One operation of a connector.</summary>
 /// <param name="ConnectorType">The connector type key.</param>
@@ -53,4 +57,6 @@ public sealed record ConnectorOperationHttpDto(
 /// <summary>Response of GET /api/v1/connectors/{type}/operations.</summary>
 /// <param name="ConnectorType">The connector type key asked for.</param>
 /// <param name="Operations">The matching operations in display order.</param>
-public sealed record ConnectorOperationsHttpResponse(string ConnectorType, IReadOnlyList<ConnectorOperationHttpDto> Operations);
+/// <param name="EngineType">The connector's engine family (read-only).</param>
+/// <param name="Source">The connector row's source: Builtin, Migration or Definition (read-only).</param>
+public sealed record ConnectorOperationsHttpResponse(string ConnectorType, IReadOnlyList<ConnectorOperationHttpDto> Operations, string EngineType, string Source);

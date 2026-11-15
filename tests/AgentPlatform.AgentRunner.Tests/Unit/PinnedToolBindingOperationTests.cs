@@ -2,7 +2,9 @@
 // Run-time refusal of connector operations (build-connector-operations-catalog), tested on the real PinnedToolBinding
 // with recording doubles for the connector registry and the session provider (so "nothing was executed" is a fact:
 // zero connectors created, zero sessions opened, zero invocations):
-//   * a tool whose operation is Planned is refused with OPERATION_NOT_AVAILABLE before arguments, credentials or connectors;
+//   * a tool whose operation is Planned (on a connector that has other Available operations) is refused with
+//     OPERATION_NOT_AVAILABLE, and a tool whose connector has no Available operation at all with CONNECTOR_NOT_AVAILABLE
+//     (which wins), before arguments, credentials or connectors;
 //   * a connector with no runtime stays refused even if its status were Available (the refusal does not rest on Status alone);
 //   * an HttpApi tool with a NULL operation key (every tool saved before the catalog) still invokes, as "request";
 //   * an HttpApi tool naming any other operation is refused.
@@ -20,11 +22,11 @@ using static AgentPlatform.AgentRunner.Tests.TestSupport.AgentInvokeTestSupport;
 /// <summary>Unit tests for the pinned tool binding's operation rules; see the file header.</summary>
 public sealed class PinnedToolBindingOperationTests
 {
-    private static ToolVersionDefinition Definition(string connector = "HttpApi", string? key = null, string? status = null) => new(
+    private static ToolVersionDefinition Definition(string connector = "HttpApi", string? key = null, string? status = null, bool? connectorAvailable = null) => new(
         Guid.NewGuid(), Guid.NewGuid(), null, "lookup_items", "d", 1, DefinitionStatus.Published,
         connector, "{\"method\":\"GET\",\"url\":\"https://api.github.com/x\"}", QuerySchema, ToolSideEffect.ReadOnly,
         "HttpApi", "search", Guid.NewGuid(), Guid.NewGuid(), DateTime.UtcNow, DateTime.UtcNow, "rv",
-        ConnectorOperationKey: key, OperationStatus: status);
+        ConnectorOperationKey: key, OperationStatus: status, ConnectorHasAvailableOperation: connectorAvailable);
 
     private static async Task<(ToolInvocationResult Result, RecordingConnectorRegistry Registry, RecordingSessionProvider Sessions)> InvokeAsync(ToolVersionDefinition definition)
     {
@@ -55,6 +57,33 @@ public sealed class PinnedToolBindingOperationTests
         Assert.False(result.Succeeded);
         Assert.Equal(ToolInvocationErrorKind.Refused, result.ErrorKind);
         Assert.Contains("OPERATION_NOT_AVAILABLE", result.ResultJson);
+        AssertNothingExecuted(registry, sessions);
+    }
+
+    /// <summary>A connector with no Available operation is refused with CONNECTOR_NOT_AVAILABLE, even where the operation row is Planned or missing, and nothing executes.</summary>
+    [Theory]
+    [InlineData("BrowserAutomation", "click", "Planned")]
+    [InlineData("HttpApi", "request", null)]
+    [InlineData("HttpApi", null, null)]
+    public async Task ConnectorWithNoAvailableOperation_IsRefusedWithTheConnectorCode(string connector, string? key, string? status)
+    {
+        var (result, registry, sessions) = await InvokeAsync(Definition(connector, key, status, connectorAvailable: false));
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(ToolInvocationErrorKind.Refused, result.ErrorKind);
+        Assert.Contains("CONNECTOR_NOT_AVAILABLE", result.ResultJson);
+        AssertNothingExecuted(registry, sessions);
+    }
+
+    /// <summary>A Planned operation of a connector that has an Available one is refused with the operation code, not the connector code.</summary>
+    [Fact]
+    public async Task PlannedOperation_OfAConnectorWithAnAvailableOne_IsRefusedWithTheOperationCode()
+    {
+        var (result, registry, sessions) = await InvokeAsync(Definition("HttpApi", "later", "Planned", connectorAvailable: true));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("OPERATION_NOT_AVAILABLE", result.ResultJson);
+        Assert.DoesNotContain("CONNECTOR_NOT_AVAILABLE", result.ResultJson);
         AssertNothingExecuted(registry, sessions);
     }
 

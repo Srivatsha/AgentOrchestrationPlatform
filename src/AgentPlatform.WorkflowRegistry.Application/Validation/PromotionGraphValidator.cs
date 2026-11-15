@@ -161,9 +161,17 @@ public static class PromotionGraphValidator
                 yield return new PromotionIssue("TOOL_VERSION_NOT_PUBLISHED", $"{Name(node)} uses tool '{tool.ToolName}', whose pinned version is not published.", node.NodeId);
             }
 
-            foreach (var tool in pin.Tools.Where(t => t.IsOperationPlanned))
+            foreach (var tool in pin.Tools.Where(t => t.IsOperationPlanned || t.OperationRefusalCode is not null))
             {
-                yield return new PromotionIssue("OPERATION_NOT_AVAILABLE", $"{Name(node)} uses tool '{tool.ToolName}', whose connector operation '{tool.OperationKey}' is planned and has no runtime yet.", node.NodeId);
+                // CONNECTOR_NOT_AVAILABLE: the connector has no Available operation at all. OPERATION_NOT_AVAILABLE: the operation is planned (the legacy flag counts as this).
+                if (tool.OperationRefusalCode == "CONNECTOR_NOT_AVAILABLE")
+                {
+                    yield return new PromotionIssue("CONNECTOR_NOT_AVAILABLE", $"{Name(node)} uses tool '{tool.ToolName}', whose connector has no available operation: no runtime has registered it on this platform.", node.NodeId);
+                }
+                else
+                {
+                    yield return new PromotionIssue("OPERATION_NOT_AVAILABLE", $"{Name(node)} uses tool '{tool.ToolName}', whose connector operation '{tool.OperationKey}' is planned and has no runtime yet.", node.NodeId);
+                }
             }
 
             foreach (var tool in pin.Tools.Where(t => t.IsArchived))

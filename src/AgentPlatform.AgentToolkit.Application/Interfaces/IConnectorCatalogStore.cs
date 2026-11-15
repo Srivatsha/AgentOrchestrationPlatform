@@ -22,8 +22,13 @@ public interface IConnectorCatalogStore
     /// </summary>
     /// <param name="definition">The validated connector definition to register.</param>
     /// <param name="ct">Cancellation for the database round-trip.</param>
+    /// <returns>What the registration did; see <see cref="ConnectorRegistrationResult"/>.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="definition"/> is null.</exception>
-    Task UpsertAsync(ConnectorDefinition definition, CancellationToken ct);
+    /// <remarks>
+    /// Only rows with Source = 'Builtin' are written. A row owned by a migration or a tenant definition is left alone
+    /// (<see cref="ConnectorRegistrationOutcome.SkippedNotBuiltin"/>). Nothing is ever deleted.
+    /// </remarks>
+    Task<ConnectorRegistrationResult> UpsertAsync(ConnectorDefinition definition, CancellationToken ct);
 
     /// <summary>Reads every connector currently registered in the catalog, with their declared capabilities.</summary>
     /// <param name="ct">Cancellation for the database round-trip.</param>

@@ -1,4 +1,7 @@
 // File: EfConnectorCatalogStore.cs
+// (Amended for build-connector-operations-catalog: UpsertAsync now also writes EngineType, Source, the operations and their
+// SchemaVersion, in one transaction, for a runtime connector registering itself at start. It never deletes and never rewrites
+// a row whose Source is not 'Builtin'.)
 // The real IConnectorCatalogStore implementation against AgentToolkitDbContext. The one subtle
 // requirement here (flagged during pre-start review): connectors.ConnectorRegistry.ConnectorType
 // already carries a UNIQUE constraint, and build-data-model-migrations' own dev seed already
@@ -12,71 +15,125 @@ using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.AgentToolkit.Domain.Entities;
 using AgentPlatform.AgentToolkit.Domain.Enums;
 using AgentPlatform.AgentToolkit.Infrastructure.Persistence.Records;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace AgentPlatform.AgentToolkit.Infrastructure.Persistence;
 
 /// <summary>EF Core-backed <see cref="IConnectorCatalogStore"/> implementation.</summary>
 public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
 {
+    /// <summary>The Source value of every row this store writes (a runtime connector that registered itself).</summary>
+    private const string BuiltinSource = "Builtin";
+
     private readonly AgentToolkitDbContext _dbContext;
+    private readonly ILogger<EfConnectorCatalogStore>? _logger;
 
     /// <summary>Constructs the store with its DbContext.</summary>
     /// <param name="dbContext">The connectors-schema-scoped EF Core context.</param>
-    public EfConnectorCatalogStore(AgentToolkitDbContext dbContext)
+    /// <param name="logger">Optional logger (NLog behind ILogger); tests may omit it.</param>
+    public EfConnectorCatalogStore(AgentToolkitDbContext dbContext, ILogger<EfConnectorCatalogStore>? logger = null)
     {
         _dbContext = dbContext;
+        _logger = logger;
     }
 
     /// <summary>
-    /// Inserts a new catalog row, or updates the existing one, for the given connector type.
+    /// Registers a connector definition: inserts the registry row, its platform features and its operations, or converges the
+    /// existing Builtin row to the definition. Never deletes.
     /// </summary>
     /// <param name="definition">The validated connector definition to persist.</param>
     /// <param name="ct">Cancellation for the database round-trip.</param>
+    /// <returns>What the registration did.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="definition"/> is null.</exception>
     /// <remarks>
     /// Steps:
-    /// 1. Look up an existing row by ConnectorType (the DB's real UNIQUE key) with its
-    ///    capability rows eagerly loaded — never by ConnectorId, since a fresh
-    ///    <see cref="ConnectorDefinition"/> built at process startup has no prior identity to
-    ///    match against.
-    /// 2. If found, update DisplayName/Version in place and replace the capability set (remove
-    ///    rows no longer declared, add newly declared ones) rather than deleting and
-    ///    re-inserting the parent row — this preserves the existing ConnectorId, which other
-    ///    Tier 2 chunks may already hold a foreign key to.
-    /// 3. If not found, insert a brand-new row (and its capability rows) with a fresh
-    ///    ConnectorId.
-    /// 4. Save changes in one round-trip.
+    /// 1. Run <see cref="UpsertOnceAsync"/>. Two hosts can start together and both see the row missing; the loser's insert
+    ///    hits the UNIQUE key (SQL error 2627 or 2601). That one error is retried once from a clean change tracker, so the
+    ///    second pass finds the winner's row and converges it, and two simultaneous Runner starts both succeed.
+    /// 2. Any other failure propagates to the caller (the startup registration logs it and applies its retry policy).
     /// </remarks>
-    public async Task UpsertAsync(ConnectorDefinition definition, CancellationToken ct)
+    public async Task<ConnectorRegistrationResult> UpsertAsync(ConnectorDefinition definition, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(definition);
+
+        try
+        {
+            return await UpsertOnceAsync(definition, ct).ConfigureAwait(false);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2627 or 2601 })
+        {
+            _dbContext.ChangeTracker.Clear();
+            return await UpsertOnceAsync(definition, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>One attempt at the registration, inside one short database transaction.</summary>
+    /// <param name="definition">The definition to register.</param>
+    /// <param name="ct">Cancellation for the database round-trips.</param>
+    /// <returns>What the attempt did.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Open one transaction. Nothing outside the database is called inside it.
+    /// 2. Look up the registry row by ConnectorType (the real UNIQUE key) with its platform features. If it exists and its
+    ///    Source is not 'Builtin' (a migration seeded it, or a tenant definition owns it), commit nothing and return
+    ///    SkippedNotBuiltin: a runtime never rewrites a row it does not own.
+    /// 3. Insert the registry row (Source 'Builtin', TenantId NULL, EngineType from the definition) or update DisplayName,
+    ///    Version and EngineType in place, keeping its ConnectorId. Replace the platform feature set. Save: the parent row is
+    ///    written before any operation (the lock order the migration documents).
+    /// 4. Load the connector's existing operations. For each declared operation: insert it (SchemaVersion 1, Source 'Builtin'),
+    ///    or, when the existing row is Builtin, copy the descriptive fields and Status and bump SchemaVersion by exactly 1 when
+    ///    the input schema or the output schema differs as JSON (the operation binding lives inside the input schema as
+    ///    x-operationConfigSchema, so a binding change is a schema change). A row with another Source is left alone.
+    /// 5. A Builtin operation the definition no longer declares is counted and logged at Warning, and left exactly as it is: the row
+    ///    is never deleted (tool versions may reference it) and its Status is not changed by a registration that merely omitted it.
+    ///    Retiring an operation is a deliberate act (a migration or a later definition lifecycle), not a side effect of a manifest edit.
+    /// 6. Save and commit. When nothing differed, EF writes nothing and the outcome is Unchanged.
+    /// </remarks>
+    private async Task<ConnectorRegistrationResult> UpsertOnceAsync(ConnectorDefinition definition, CancellationToken ct)
+    {
+        await using var transaction = await _dbContext.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
 
         var existing = await _dbContext.ConnectorRegistry
             .Include(c => c.Capabilities)
             .SingleOrDefaultAsync(c => c.ConnectorType == definition.ConnectorType, ct)
             .ConfigureAwait(false);
 
+        if (existing is not null && !string.Equals(existing.Source, BuiltinSource, StringComparison.Ordinal))
+        {
+            _logger?.LogWarning(
+                "Connector {ConnectorType} is owned by source {Source}; the runtime registration left it unchanged.",
+                definition.ConnectorType, existing.Source);
+            return new ConnectorRegistrationResult(ConnectorRegistrationOutcome.SkippedNotBuiltin);
+        }
+
         var desiredCapabilities = definition.Capabilities.Select(CapabilityToString).ToHashSet(StringComparer.Ordinal);
+        var inserted = existing is null;
 
         if (existing is null)
         {
-            var record = new ConnectorRegistryRecord
+            _dbContext.ConnectorRegistry.Add(new ConnectorRegistryRecord
             {
                 ConnectorId = Guid.NewGuid(),
                 ConnectorType = definition.ConnectorType,
                 DisplayName = definition.DisplayName,
                 Version = definition.Version,
+                EngineType = definition.EngineType,
+                Source = BuiltinSource,
+                TenantId = null,
                 Capabilities = desiredCapabilities
                     .Select(cap => new ConnectorCapabilityRecord { Capability = cap })
                     .ToList()
-            };
-            _dbContext.ConnectorRegistry.Add(record);
+            });
         }
         else
         {
             existing.DisplayName = definition.DisplayName;
             existing.Version = definition.Version;
+            existing.EngineType = definition.EngineType;
 
             var currentCapabilities = existing.Capabilities.Select(c => c.Capability).ToHashSet(StringComparer.Ordinal);
             var toRemove = existing.Capabilities.Where(c => !desiredCapabilities.Contains(c.Capability)).ToList();
@@ -92,7 +149,107 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
             }
         }
 
+        var registryChanged = inserted || _dbContext.ChangeTracker.HasChanges();
         await _dbContext.SaveChangesAsync(ct).ConfigureAwait(false);
+
+        var records = await _dbContext.ConnectorOperations
+            .Where(o => o.ConnectorType == definition.ConnectorType)
+            .ToListAsync(ct)
+            .ConfigureAwait(false);
+        var byKey = records.ToDictionary(o => o.OperationKey, StringComparer.Ordinal);
+
+        int operationsInserted = 0, operationsUpdated = 0, bumps = 0, notDeclared = 0;
+        foreach (var operation in definition.Operations)
+        {
+            if (!byKey.TryGetValue(operation.OperationKey, out var record))
+            {
+                _dbContext.ConnectorOperations.Add(new ConnectorOperationRecord
+                {
+                    OperationId = Guid.NewGuid(),
+                    ConnectorType = operation.ConnectorType,
+                    OperationKey = operation.OperationKey,
+                    DisplayName = operation.DisplayName,
+                    Category = operation.Category,
+                    Description = operation.Description,
+                    InputSchema = operation.InputSchemaJson,
+                    OutputSchema = operation.OutputSchemaJson,
+                    SideEffect = operation.SideEffect.ToString(),
+                    CredentialScopeHint = operation.CredentialScopeHint,
+                    Risk = operation.Risk.ToString(),
+                    Status = operation.Status.ToString(),
+                    MinConnectorVersion = operation.MinConnectorVersion,
+                    SortOrder = operation.SortOrder,
+                    SchemaVersion = 1,
+                    Source = BuiltinSource
+                });
+                operationsInserted++;
+                continue;
+            }
+
+            if (!string.Equals(record.Source, BuiltinSource, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var schemaChanged = !JsonEquivalent(record.InputSchema, operation.InputSchemaJson)
+                || !JsonEquivalent(record.OutputSchema, operation.OutputSchemaJson);
+            if (schemaChanged)
+            {
+                record.InputSchema = operation.InputSchemaJson;
+                record.OutputSchema = operation.OutputSchemaJson;
+                record.SchemaVersion += 1;
+                bumps++;
+            }
+
+            record.DisplayName = operation.DisplayName;
+            record.Category = operation.Category;
+            record.Description = operation.Description;
+            record.SideEffect = operation.SideEffect.ToString();
+            record.CredentialScopeHint = operation.CredentialScopeHint;
+            record.Risk = operation.Risk.ToString();
+            record.Status = operation.Status.ToString();
+            record.MinConnectorVersion = operation.MinConnectorVersion;
+            record.SortOrder = operation.SortOrder;
+            if (_dbContext.Entry(record).State == EntityState.Modified)
+            {
+                operationsUpdated++;
+            }
+        }
+
+        var declared = definition.Operations.Select(o => o.OperationKey).ToHashSet(StringComparer.Ordinal);
+        foreach (var record in records.Where(r => !declared.Contains(r.OperationKey)
+                     && string.Equals(r.Source, BuiltinSource, StringComparison.Ordinal)))
+        {
+            notDeclared++;
+            _logger?.LogWarning(
+                "Operation {OperationKey} of connector {ConnectorType} is in the catalog but no longer declared by its definition; the row is left unchanged.",
+                record.OperationKey, record.ConnectorType);
+        }
+
+        var operationsChanged = _dbContext.ChangeTracker.HasChanges();
+        await _dbContext.SaveChangesAsync(ct).ConfigureAwait(false);
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+
+        var outcome = inserted
+            ? ConnectorRegistrationOutcome.Inserted
+            : (registryChanged || operationsChanged ? ConnectorRegistrationOutcome.Updated : ConnectorRegistrationOutcome.Unchanged);
+        return new ConnectorRegistrationResult(outcome, operationsInserted, operationsUpdated, bumps, notDeclared);
+    }
+
+    /// <summary>Compares two JSON texts by value, ignoring whitespace and property order.</summary>
+    /// <param name="stored">The text stored in the database.</param>
+    /// <param name="declared">The text the definition declares.</param>
+    /// <returns>True when both parse and are deeply equal; false when they differ or the stored text is not valid JSON.</returns>
+    private static bool JsonEquivalent(string stored, string declared)
+    {
+        try
+        {
+            return JsonNode.DeepEquals(JsonNode.Parse(stored), JsonNode.Parse(declared));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Reads every registered connector with its capabilities.</summary>
@@ -155,7 +312,7 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
             return new ConnectorCatalogSummary(
                 c.ConnectorType, c.DisplayName, c.Version,
                 c.Capabilities.Select(cap => cap.Capability).OrderBy(x => x, StringComparer.Ordinal).ToArray(),
-                available + planned, available, planned);
+                available + planned, available, planned, c.EngineType, c.Source);
         }).ToArray();
     }
 
@@ -223,7 +380,7 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
         var capabilities = record.Capabilities
             .Select(c => Enum.Parse<ConnectorCapabilityKind>(c.Capability))
             .ToArray();
-        return new ConnectorDefinition(record.ConnectorType, record.DisplayName, record.Version, capabilities);
+        return new ConnectorDefinition(record.ConnectorType, record.DisplayName, record.Version, capabilities, record.EngineType);
     }
 
     /// <summary>Converts a <see cref="ConnectorCapabilityKind"/> to the exact string form the DB column stores.</summary>

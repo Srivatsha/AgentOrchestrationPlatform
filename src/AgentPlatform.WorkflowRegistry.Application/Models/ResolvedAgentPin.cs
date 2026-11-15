@@ -15,6 +15,7 @@ namespace AgentPlatform.WorkflowRegistry.Application.Models;
 /// <param name="IsArchived">Whether the owning tool has been archived (amended 2026-11-12); promotion refuses an agent version that pins one.</param>
 /// <param name="IsOperationPlanned">Whether the tool version's effective connector operation is Planned in the operations catalog (it has no runtime); promotion refuses it with OPERATION_NOT_AVAILABLE.</param>
 /// <param name="OperationKey">The effective connector operation key, for the message; null when unknown.</param>
+/// <param name="OperationRefusalCode">OPERATION_NOT_AVAILABLE or CONNECTOR_NOT_AVAILABLE when the operations catalog says the tool's operation or connector cannot run; null otherwise. When null and <paramref name="IsOperationPlanned"/> is true the code is OPERATION_NOT_AVAILABLE.</param>
 public sealed record ResolvedToolPin(
     Guid ToolVersionId,
     string ToolName,
@@ -23,7 +24,8 @@ public sealed record ResolvedToolPin(
     string? CredentialScopeName,
     bool IsArchived = false,
     bool IsOperationPlanned = false,
-    string? OperationKey = null);
+    string? OperationKey = null,
+    string? OperationRefusalCode = null);
 
 /// <summary>One pinned agent version, as resolved for a single tenant. A missing or other-tenant version is simply absent from the resolution.</summary>
 /// <param name="AgentVersionId">The pinned agent version.</param>
