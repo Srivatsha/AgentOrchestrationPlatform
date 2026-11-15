@@ -12,7 +12,6 @@ using Microsoft.Extensions.Options;
 
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;
 using AgentPlatform.ApprovalsHitl.Tests.Fakes;
-using AgentPlatform.ApprovalsHitl.Application.Options;
 using AgentPlatform.ApprovalsHitl.Application.Services;
 using AgentPlatform.ApprovalsHitl.Domain.Entities;
 using AgentPlatform.ApprovalsHitl.Infrastructure.ExternalServices;
@@ -33,7 +32,7 @@ public static class TestServiceFactory
     {
         var store = new EfApprovalTaskStore(db);
         var assigneeResolver = new EfAssigneeResolutionService(db);
-        var authorizationService = new ApprovalAuthorizationService(assigneeResolver, Options.Create(new ApprovalsHitlOptions()));
+        var authorizationService = new ApprovalAuthorizationService(assigneeResolver, new FakeApprovalProjectAccess());
         var eventPublisher = new InMemoryWorkflowEventPublisher(TimeProvider.System);
 
         return new ApprovalTaskService(store, new NoOpDispatcher(), authorizationService, eventPublisher, new FakeApprovalProjectAccess(), TimeProvider.System, NullLogger<ApprovalTaskService>.Instance);

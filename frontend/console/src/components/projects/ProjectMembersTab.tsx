@@ -28,11 +28,15 @@ export const MEMBER_PERSONA_NAMES: readonly string[] = ['Project Owner', 'Author
  * @returns The text for the error alert.
  * @remarks
  * Steps:
- * 1. A 403 says only an Admin or an owner of this project can change its members.
- * 2. Any other ApiError (400 not in tenant or persona not allowed, 404) shows the server's message.
- * 3. Anything else a generic line.
+ * 1. A 409 with code `last_project_owner` says the project must keep at least one Project Owner and to assign another first.
+ * 2. A 403 says only an Admin or an owner of this project can change its members.
+ * 3. Any other ApiError (400 not in tenant or persona not allowed, 404) shows the server's message.
+ * 4. Anything else a generic line.
  */
 export function describeMemberError(e: unknown, verb: string): string {
+  if (e instanceof ApiError && e.status === 409 && e.code === 'last_project_owner') {
+    return `Could not ${verb}: a project must keep at least one Project Owner. Make someone else a Project Owner first, then try again.`;
+  }
   if (e instanceof ApiError && e.status === 403) {
     return `Could not ${verb}: only an Admin or an owner of this project can change its members.`;
   }
@@ -45,7 +49,8 @@ export function describeMemberError(e: unknown, verb: string): string {
  * @remarks
  * Steps:
  * 1. Load the members, the name-only directory and the personas.
- * 2. Show a table of name and persona; names the directory cannot resolve show as "Unknown user".
+ * 2. Show a table of name and persona; the name comes from the members API (resolved server-side), then the directory,
+ *    and only a user neither knows shows as "Unknown user".
  * 3. With the permission, show Add (users not already members, member personas only) and a Remove per row.
  * 4. Every write waits for the server; on success the list reloads, on failure an alert shows and nothing changes.
  */
@@ -96,8 +101,9 @@ export function ProjectMembersTab({ projectId }: { projectId: string }) {
   }, [projectClient, adminUsersClient, projectId, reload]);
 
   const refresh = useCallback(() => setReload((n) => n + 1), []);
-  /** Resolves a user id to a display name from the directory, or "Unknown user" when it is not listed. */
-  const nameOf = (userId: string) => directory.find((d) => d.userId === userId)?.displayName ?? 'Unknown user';
+  /** Resolves a member to a display name: the server's name first, then the directory, else "Unknown user". */
+  const nameOf = (member: ProjectMember) =>
+    member.displayName || directory.find((d) => d.userId === member.userId)?.displayName || 'Unknown user';
   /** Resolves a persona role id to its persona name, or "Unknown persona" when it is not listed. */
   const personaName = (roleId: string) => personas.find((p) => p.roleId === roleId)?.name ?? 'Unknown persona';
   const memberPersonas = useMemo(() => personas.filter((p) => MEMBER_PERSONA_NAMES.includes(p.name)), [personas]);
@@ -220,11 +226,11 @@ export function ProjectMembersTab({ projectId }: { projectId: string }) {
             <tbody>
               {members.map((m) => (
                 <tr key={m.userId}>
-                  <td className="font-medium text-ink">{nameOf(m.userId)}</td>
+                  <td className="font-medium text-ink">{nameOf(m)}</td>
                   <td className="text-ink-soft">{personaName(m.personaRoleId)}</td>
                   {canManage && (
                     <td>
-                      <Button size="sm" variant="danger-text" aria-label={`Remove ${nameOf(m.userId)}`} disabled={busy} onClick={() => setRemoving(m)}>
+                      <Button size="sm" variant="danger-text" aria-label={`Remove ${nameOf(m)}`} disabled={busy} onClick={() => setRemoving(m)}>
                         Remove
                       </Button>
                     </td>
@@ -238,7 +244,7 @@ export function ProjectMembersTab({ projectId }: { projectId: string }) {
 
       {removing && (
         <ConfirmDialog title="Remove member" confirmLabel="Remove" tone="danger" busy={busy} onConfirm={() => handleRemove(removing)} onCancel={() => setRemoving(null)}>
-          Remove <strong className="text-ink">{nameOf(removing.userId)}</strong> from this project? They can no longer see it. Their account and other
+          Remove <strong className="text-ink">{nameOf(removing)}</strong> from this project? They can no longer see it. Their account and other
           projects are not affected.
         </ConfirmDialog>
       )}

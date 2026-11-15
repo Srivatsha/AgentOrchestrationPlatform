@@ -38,4 +38,13 @@ public interface IAssigneeResolutionService
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><see langword="true"/> if <paramref name="candidate"/> matches <paramref name="rule"/> within <paramref name="tenantId"/>.</returns>
     Task<bool> IsMemberAsync(AssigneeRule rule, Guid tenantId, UserId candidate, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Lists every tenant administrator of a tenant: each user holding <c>personas.manage</c> through a persona
+    /// (never a role matched by name). Used for SLA escalation recipients.
+    /// </summary>
+    /// <param name="tenantId">The tenant to resolve within.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Every administrator with contact details. Empty (never null) if none.</returns>
+    Task<IReadOnlyList<ResolvedAssignee>> ResolveTenantAdministratorsAsync(Guid tenantId, CancellationToken cancellationToken);
 }

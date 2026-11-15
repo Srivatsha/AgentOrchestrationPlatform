@@ -11,8 +11,9 @@
 namespace AgentPlatform.WebApiGateway.Api.Contracts;
 
 /// <summary>The request body for creating a new chat session.</summary>
-/// <param name="ProjectId">The project to scope the session to, if any.</param>
-/// <param name="WorkflowId">The workflow to scope the session to, if any.</param>
+/// <param name="ProjectId">The project to scope a workflow-less session to, if any. IGNORED when <paramref name="WorkflowId"/> is
+/// supplied: the session's project is then the workflow's own project, resolved server-side.</param>
+/// <param name="WorkflowId">The workflow to scope the session to, if any; it decides the session's project.</param>
 /// <param name="Title">A human-readable label for the session.</param>
 public sealed record CreateChatSessionHttpRequest(Guid? ProjectId, Guid? WorkflowId, string Title);
 

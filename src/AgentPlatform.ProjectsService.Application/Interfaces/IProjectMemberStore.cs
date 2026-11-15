@@ -27,6 +27,7 @@ public interface IProjectMemberStore
     /// hold only one persona grant per project at a time.
     /// </summary>
     /// <param name="member">The membership grant to upsert.</param>
+    /// <exception cref="AgentPlatform.ProjectsService.Domain.Exceptions.LastProjectOwnerException">The change would demote the project's last Project Owner. Checked inside one transaction that first locks the project row, so concurrent demotions cannot leave zero owners.</exception>
     Task UpsertAsync(ProjectMember member);
 
     /// <summary>
@@ -37,6 +38,7 @@ public interface IProjectMemberStore
     /// <param name="userId">The member to remove.</param>
     /// <returns><see langword="true"/> if a row was actually deleted; <see langword="false"/> if
     /// no matching membership row existed.</returns>
+    /// <exception cref="AgentPlatform.ProjectsService.Domain.Exceptions.LastProjectOwnerException">The user is the project's last Project Owner. Checked inside one transaction that first locks the project row, so concurrent removals cannot leave zero owners.</exception>
     Task<bool> RemoveAsync(Guid projectId, Guid userId);
 
     /// <summary>Lists every membership grant for a project.</summary>

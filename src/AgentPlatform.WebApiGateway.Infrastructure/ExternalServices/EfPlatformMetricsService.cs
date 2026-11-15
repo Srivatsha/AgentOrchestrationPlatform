@@ -63,10 +63,10 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
 
         return ids.Count == 0
             ? " AND " + projectColumn + " IS NULL"
-            : " AND (" + projectColumn + " IS NULL OR " + projectColumn + " IN (" + string.Join(",", ids.Select((_, i) => "@acc" + i)) + "))";
+            : " AND (" + projectColumn + " IS NULL OR " + projectColumn + " IN (SELECT CAST([value] AS uniqueidentifier) FROM OPENJSON(@accJson)))";
     }
 
-    /// <summary>Binds the accessible project ids as @acc0..@accN parameters (a no-op for unrestricted).</summary>
+    /// <summary>Binds the accessible project ids as ONE JSON array parameter @accJson read by OPENJSON (a no-op for unrestricted); never one parameter per id, so the 2,100-parameter ceiling cannot be reached.</summary>
     /// <param name="command">The command carrying a <see cref="ScopePredicate"/>.</param>
     /// <param name="ids">The accessible project ids, or null.</param>
     private static void AddScopeParameters(SqlCommand command, IReadOnlyCollection<Guid>? ids)
@@ -76,11 +76,7 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
             return;
         }
 
-        var index = 0;
-        foreach (var id in ids)
-        {
-            command.Parameters.Add("@acc" + index++, SqlDbType.UniqueIdentifier).Value = id;
-        }
+        command.Parameters.Add("@accJson", SqlDbType.NVarChar, -1).Value = System.Text.Json.JsonSerializer.Serialize(ids);
     }
 
     private readonly string _connectionString;

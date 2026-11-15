@@ -19,6 +19,9 @@ using AgentPlatform.ApprovalsHitl.Domain.ValueObjects;
 /// <summary>EF Core-backed <see cref="IAssigneeResolutionService"/>.</summary>
 public sealed class EfAssigneeResolutionService : IAssigneeResolutionService
 {
+    /// <summary>The permission that marks a tenant administrator (held only by the Admin persona).</summary>
+    private const string TenantAdministratorPermission = "personas.manage";
+
     private readonly ApprovalsHitlDbContext _db;
 
     /// <summary>Creates the resolution service.</summary>
@@ -55,6 +58,29 @@ public sealed class EfAssigneeResolutionService : IAssigneeResolutionService
             select new ResolvedAssignee(new UserId(user.UserId), user.Email, user.DisplayName);
 
         return await query.ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Parameterized SQL over tenancy.TenantUserRoles -> RolePermissions -> Permissions for the code
+    ///    <c>personas.manage</c> within the explicit tenant (the same grant chain the canonical permission checker reads).
+    /// 2. Join the matching user ids to tenancy.Users for contact details.
+    /// </remarks>
+    public async Task<IReadOnlyList<ResolvedAssignee>> ResolveTenantAdministratorsAsync(Guid tenantId, CancellationToken cancellationToken)
+    {
+        var adminIds = await _db.Database.SqlQuery<Guid>($@"
+            SELECT DISTINCT tur.UserId AS [Value]
+            FROM tenancy.TenantUserRoles tur
+            JOIN tenancy.RolePermissions rp ON rp.RoleId = tur.RoleId
+            JOIN tenancy.Permissions p ON p.PermissionId = rp.PermissionId
+            WHERE tur.TenantId = {tenantId} AND p.Code = {TenantAdministratorPermission}")
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        return await _db.Users
+            .Where(u => adminIds.Contains(u.UserId))
+            .Select(u => new ResolvedAssignee(new UserId(u.UserId), u.Email, u.DisplayName))
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />

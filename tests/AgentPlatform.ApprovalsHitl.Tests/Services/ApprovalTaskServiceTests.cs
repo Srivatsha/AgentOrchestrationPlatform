@@ -14,7 +14,6 @@ using Microsoft.Extensions.Options;
 
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;
 using AgentPlatform.ApprovalsHitl.Application.Models;
-using AgentPlatform.ApprovalsHitl.Application.Options;
 using AgentPlatform.ApprovalsHitl.Application.Services;
 using AgentPlatform.ApprovalsHitl.Domain.Entities;
 using AgentPlatform.ApprovalsHitl.Domain.Enums;
@@ -40,12 +39,12 @@ public sealed class ApprovalTaskServiceTests
         var assigneeResolver = new FakeAssigneeResolutionService();
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
         var eventPublisher = new InMemoryWorkflowEventPublisher(clock);
-        var options = Options.Create(new ApprovalsHitlOptions());
+        var projectAccess = new FakeApprovalProjectAccess();
 
-        var dispatcher = new NotificationDispatcher(channels, assigneeResolver, new NoOpNotificationLogStore(), clock, NullLogger<NotificationDispatcher>.Instance);
-        var authorizationService = new ApprovalAuthorizationService(assigneeResolver, options);
+        var dispatcher = new NotificationDispatcher(channels, assigneeResolver, store, projectAccess, new NoOpNotificationLogStore(), clock, NullLogger<NotificationDispatcher>.Instance);
+        var authorizationService = new ApprovalAuthorizationService(assigneeResolver, projectAccess);
 
-        var service = new ApprovalTaskService(store, dispatcher, authorizationService, eventPublisher, new FakeApprovalProjectAccess(), clock, NullLogger<ApprovalTaskService>.Instance);
+        var service = new ApprovalTaskService(store, dispatcher, authorizationService, eventPublisher, projectAccess, clock, NullLogger<ApprovalTaskService>.Instance);
 
         return (service, store, assigneeResolver, eventPublisher, clock);
     }

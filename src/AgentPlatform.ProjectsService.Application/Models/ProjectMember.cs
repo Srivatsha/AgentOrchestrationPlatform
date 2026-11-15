@@ -16,4 +16,7 @@ namespace AgentPlatform.ProjectsService.Application.Models;
 /// component-technical-specification.md §15's LSP/DIP notes and this chunk's own Do-not list.</param>
 /// <param name="AddedAt">When this grant was added (or last re-granted, for an upsert of an
 /// existing member's persona).</param>
-public sealed record ProjectMember(Guid ProjectId, Guid UserId, Guid PersonaRoleId, DateTimeOffset AddedAt);
+/// <param name="DisplayName">The member's display name from the user directory, resolved server-side within the tenant;
+/// filled by the list read only (null on a write-side value, or when the user has no directory row in the tenant).
+/// Email is deliberately NOT carried: the directory is name-only and the member list is readable by every project member.</param>
+public sealed record ProjectMember(Guid ProjectId, Guid UserId, Guid PersonaRoleId, DateTimeOffset AddedAt, string? DisplayName = null);

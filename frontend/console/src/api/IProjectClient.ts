@@ -21,6 +21,8 @@ export interface ProjectMember {
   userId: string;
   personaRoleId: string;
   addedAt: string;
+  /** The member's display name, resolved by the server within the tenant; absent or null when the user has no directory entry. */
+  displayName?: string | null;
 }
 
 /** Contract for the Projects module. */

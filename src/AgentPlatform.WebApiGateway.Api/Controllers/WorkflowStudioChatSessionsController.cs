@@ -53,19 +53,23 @@ public sealed class WorkflowStudioChatSessionsController : ControllerBase
     /// <param name="request">The optional project/workflow scope and the session's title.</param>
     /// <param name="ct">Propagates cancellation.</param>
     /// <returns>201 with the new session's id.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. A workflow-scoped session takes its project from the WORKFLOW (looked up server-side in the validated tenant).
+    ///    Any <c>ProjectId</c> in the request body is IGNORED when a workflow is supplied, so a forged or conflicting
+    ///    project id can never attribute the session to a project the workflow does not belong to. (Decision: ignore,
+    ///    not 400, because <c>ProjectId</c> is a legitimate field for sessions that have no workflow.)
+    /// 2. A workflow that is missing, foreign-tenant or in a project the caller cannot reach is the same 404.
+    /// 3. A session with no workflow is project-scoped: the supplied project must exist in the tenant and be reachable
+    ///    through the project access policy (a missing, foreign or hidden project is the same 404).
+    /// 4. Persist with the derived project; tenant and owner come from the validated token.
+    /// </remarks>
     [HttpPost("")]
     [Authorize(Policy = AuthorizationPolicyNames.CanAuthorWorkflow)]
     public async Task<IActionResult> Create([FromBody] CreateChatSessionHttpRequest request, CancellationToken ct)
     {
-        // Project membership: a session may only be created in (and for a workflow of) a project the caller can reach; a
-        // project or workflow id that is missing, foreign or hidden is the same 404.
-        if (request.ProjectId is { } createProject
-            && (await _projects.FindAsync(createProject).ConfigureAwait(false) is null
-                || !await _projectAccess.CanAccessAsync(createProject, ct).ConfigureAwait(false)))
-        {
-            return Problem(statusCode: StatusCodes.Status404NotFound, title: "The specified project was not found.");
-        }
-
+        // The session's project comes from the workflow, never from the request body, when a workflow is supplied.
+        Guid? sessionProjectId = request.ProjectId;
         if (request.WorkflowId is { } createWorkflow)
         {
             var lookup = await _workflowProjects.FindAsync(ResolveTenantId(), createWorkflow, ct).ConfigureAwait(false);
@@ -73,10 +77,19 @@ public sealed class WorkflowStudioChatSessionsController : ControllerBase
             {
                 return Problem(statusCode: StatusCodes.Status404NotFound, title: $"Workflow '{createWorkflow}' was not found.");
             }
+
+            sessionProjectId = lookup.ProjectId;
+        }
+        else if (request.ProjectId is { } createProject
+            && (await _projects.FindAsync(createProject).ConfigureAwait(false) is null
+                || !await _projectAccess.CanAccessAsync(createProject, ct).ConfigureAwait(false)))
+        {
+            // Project membership: a project-scoped session may only be created in a project the caller can reach.
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: "The specified project was not found.");
         }
 
         var sessionId = await _store.CreateSessionAsync(
-            ResolveTenantId(), ResolveUserId(), request.ProjectId, request.WorkflowId, request.Title, ct).ConfigureAwait(false);
+            ResolveTenantId(), ResolveUserId(), sessionProjectId, request.WorkflowId, request.Title, ct).ConfigureAwait(false);
 
         return Created($"api/v1/workflow-studio/sessions/{sessionId}", new CreateChatSessionHttpResponse(sessionId));
     }

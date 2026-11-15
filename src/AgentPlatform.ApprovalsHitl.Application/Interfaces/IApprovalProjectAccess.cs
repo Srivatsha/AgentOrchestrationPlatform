@@ -17,4 +17,14 @@ public interface IApprovalProjectAccess
     /// <param name="ct">Cancellation.</param>
     /// <returns>All projects for a tenant Admin, otherwise the projects the caller is a member of.</returns>
     Task<ApprovalProjectScope> GetScopeAsync(Guid tenantId, Guid userId, CancellationToken ct);
+
+    /// <summary>
+    /// Whether the user is a tenant administrator: holds <c>personas.manage</c> per the database personas. This is the
+    /// ONE Admin check in Approvals (override resolve, visibility of every task, SLA escalation); no role is matched by name.
+    /// </summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="userId">The user.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>True for a tenant administrator.</returns>
+    Task<bool> IsTenantAdministratorAsync(Guid tenantId, Guid userId, CancellationToken ct);
 }

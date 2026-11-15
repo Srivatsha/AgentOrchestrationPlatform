@@ -33,6 +33,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+    <Compile Include="..\Shared\MassMembershipSeed.cs" Link="TestSupport\MassMembershipSeed.cs" />
   </ItemGroup>
 
 </Project>

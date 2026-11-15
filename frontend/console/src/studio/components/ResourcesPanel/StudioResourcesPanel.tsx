@@ -86,7 +86,7 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
       onOpenWorkflow(workflowId);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
-        setFormError(`A workflow named "${name}" already exists.`);
+        setFormError('That name is not available. Choose a different name.');
       } else {
         setFormError(e instanceof ApiError ? e.message : 'Failed to create workflow.');
       }

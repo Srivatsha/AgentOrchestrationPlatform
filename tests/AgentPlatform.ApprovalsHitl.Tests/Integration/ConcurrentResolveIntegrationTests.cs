@@ -33,7 +33,6 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
-using AgentPlatform.ApprovalsHitl.Application.Options;
 using AgentPlatform.ApprovalsHitl.Tests.Fakes;
 using AgentPlatform.ApprovalsHitl.Application.Services;
 using AgentPlatform.ApprovalsHitl.Domain.Entities;
@@ -143,7 +142,7 @@ public sealed class ConcurrentResolveIntegrationTests : IAsyncLifetime
         await using var db = TestSupport.BuildTenantScopedContext(_tenantId);
         var store = new EfApprovalTaskStore(db);
         var assigneeResolver = new EfAssigneeResolutionService(db);
-        var authorizationService = new ApprovalAuthorizationService(assigneeResolver, Options.Create(new ApprovalsHitlOptions()));
+        var authorizationService = new ApprovalAuthorizationService(assigneeResolver, new FakeApprovalProjectAccess());
         var dispatcher = new NoOpDispatcher();
         var service = new ApprovalTaskService(store, dispatcher, authorizationService, sharedEventPublisher, new FakeApprovalProjectAccess(), TimeProvider.System, NullLogger<ApprovalTaskService>.Instance);
 

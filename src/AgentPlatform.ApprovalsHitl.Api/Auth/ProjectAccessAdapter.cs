@@ -29,5 +29,9 @@ public sealed class ApprovalsProjectAccess : IApprovalProjectAccess
         var scope = await _policy.GetAccessScopeAsync(tenantId, userId, ct).ConfigureAwait(false);
         return scope.Unrestricted ? ApprovalProjectScope.All() : ApprovalProjectScope.Only(scope.ProjectIds);
     }
+
+    /// <inheritdoc />
+    public Task<bool> IsTenantAdministratorAsync(Guid tenantId, Guid userId, CancellationToken ct) =>
+        _policy.IsTenantAdministratorAsync(tenantId, userId, ct);
 }
 

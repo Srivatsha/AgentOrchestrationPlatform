@@ -18,6 +18,8 @@ public sealed class NotificationDispatcher : INotificationDispatcher
 {
     private readonly IReadOnlyList<INotificationChannel> _channels;
     private readonly IAssigneeResolutionService _assigneeResolver;
+    private readonly IApprovalTaskStore _taskStore;
+    private readonly IApprovalProjectAccess _projectAccess;
     private readonly IApprovalNotificationLogStore _logStore;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<NotificationDispatcher> _logger;
@@ -25,18 +27,24 @@ public sealed class NotificationDispatcher : INotificationDispatcher
     /// <summary>Creates the dispatcher.</summary>
     /// <param name="channels">Every registered channel (OCP - new channels are added here, this class never changes).</param>
     /// <param name="assigneeResolver">Resolves the task's rule to concrete recipients.</param>
+    /// <param name="taskStore">Resolves the run's project server-side (run -> workflow version -> definition).</param>
+    /// <param name="projectAccess">The project-membership seam: a recipient is notified only when they may reach the run's project.</param>
     /// <param name="logStore">Persistence port for <c>hitl.NotificationLog</c>.</param>
     /// <param name="timeProvider">Source of the current time, injectable for deterministic tests.</param>
     /// <param name="logger">Logger for diagnostics.</param>
     public NotificationDispatcher(
         IEnumerable<INotificationChannel> channels,
         IAssigneeResolutionService assigneeResolver,
+        IApprovalTaskStore taskStore,
+        IApprovalProjectAccess projectAccess,
         IApprovalNotificationLogStore logStore,
         TimeProvider timeProvider,
         ILogger<NotificationDispatcher> logger)
     {
         _channels = channels.ToList();
         _assigneeResolver = assigneeResolver;
+        _taskStore = taskStore;
+        _projectAccess = projectAccess;
         _logStore = logStore;
         _timeProvider = timeProvider;
         _logger = logger;
@@ -45,7 +53,9 @@ public sealed class NotificationDispatcher : INotificationDispatcher
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
-    /// 1. Resolve the task's AssigneeRule to concrete recipients within its owning tenant.
+    /// 1. Resolve the task's AssigneeRule to concrete recipients within its owning tenant, then resolve the run's
+    ///    project server-side and keep only recipients who may reach it (project members or tenant Admins,
+    ///    through IApprovalProjectAccess). A run whose workflow has no project keeps tenant-wide behaviour.
     /// 2. For each recipient, for each registered channel, attempt delivery and record the
     ///    outcome to hitl.NotificationLog - every combination is attempted independently, so one
     ///    recipient's bad email address never prevents another recipient's Teams notification.
@@ -57,7 +67,8 @@ public sealed class NotificationDispatcher : INotificationDispatcher
     {
         try
         {
-            var recipients = await _assigneeResolver.ResolveAsync(task.AssigneeRule, tenantId, cancellationToken).ConfigureAwait(false);
+            var resolved = await _assigneeResolver.ResolveAsync(task.AssigneeRule, tenantId, cancellationToken).ConfigureAwait(false);
+            var recipients = await KeepProjectReachableAsync(task, tenantId, resolved, cancellationToken).ConfigureAwait(false);
 
             foreach (var recipient in recipients)
             {
@@ -73,6 +84,52 @@ public sealed class NotificationDispatcher : INotificationDispatcher
         {
             _logger.LogError(ex, "Notification dispatch failed while resolving assignees for approval task {ApprovalTaskId}.", task.ApprovalTaskId);
         }
+    }
+
+    /// <summary>Drops recipients who are neither members of the run's project nor tenant administrators.</summary>
+    /// <param name="task">The task being notified about.</param>
+    /// <param name="tenantId">The run's owning tenant.</param>
+    /// <param name="resolved">The recipients the assignee rule resolved to.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The recipients allowed to be told about this task.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Look up the run's project with the explicit tenant (the sweep has no ambient tenant). NotFound fails closed (nobody); NoProject means tenant-wide: keep everyone.
+    /// 2. For each recipient ask the shared scope seam; keep them when the scope is unrestricted (Admin) or lists the project.
+    /// 3. Log (without contact details) how many were withheld.
+    /// </remarks>
+    private async Task<IReadOnlyList<ResolvedAssignee>> KeepProjectReachableAsync(ApprovalTask task, Guid tenantId, IReadOnlyList<ResolvedAssignee> resolved, CancellationToken cancellationToken)
+    {
+        var lookup = await _taskStore.GetProjectIdForTenantAsync(task.RunId, tenantId).ConfigureAwait(false);
+        if (lookup.Kind == RunProjectLookupKind.NotFound)
+        {
+            _logger.LogWarning("Approval task {ApprovalTaskId}: run project could not be resolved in the tenant; nobody was notified (fail closed).", task.ApprovalTaskId);
+            return Array.Empty<ResolvedAssignee>();
+        }
+
+        if (lookup.Kind == RunProjectLookupKind.NoProject)
+        {
+            return resolved;
+        }
+
+        var projectId = lookup.ProjectId;
+
+        var kept = new List<ResolvedAssignee>();
+        foreach (var recipient in resolved)
+        {
+            var scope = await _projectAccess.GetScopeAsync(tenantId, recipient.UserId.Value, cancellationToken).ConfigureAwait(false);
+            if (scope.AllowsOrUnassigned(projectId))
+            {
+                kept.Add(recipient);
+            }
+        }
+
+        if (kept.Count < resolved.Count)
+        {
+            _logger.LogInformation("Approval task {ApprovalTaskId}: {Withheld} assignee(s) not notified because they are not members of project {ProjectId} and not tenant administrators.", task.ApprovalTaskId, resolved.Count - kept.Count, projectId);
+        }
+
+        return kept;
     }
 
     /// <summary>Sends one notification through one channel, logging the outcome and swallowing any unexpected exception.</summary>

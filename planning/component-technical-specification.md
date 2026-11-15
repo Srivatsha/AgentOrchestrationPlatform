@@ -1914,7 +1914,7 @@ in Tier 1 with four rows under a live `UQ_Roles_Name` constraint — `Viewer`, `
 including the dev-seed user). The original draft of this section invented a five-name set
 (Administrator/Project Owner/Developer/Approver/Viewer) that both collides with that constraint
 and silently renames `Admin`, which `build-approvals-hitl` already depends on by that exact string
-(`ApprovalsHitlOptions.OverrideRoleName`/`EscalationRoleName` both default to the literal `"Admin"`).
+(historical: `ApprovalsHitlOptions.OverrideRoleName`/`EscalationRoleName` defaulted to the literal `"Admin"`; `build-membership-hardening` removed them, and Approvals now has one Admin check, the `personas.manage` permission).
 **The reconciled, binding persona set reuses the four existing role names as-is and adds exactly
 one new row:** `Admin`, `Author`, `Approver`, `Viewer` (unchanged, get `RolePermissions` rows
 attached to their existing `RoleId`s — never re-inserted, never renamed) plus **`Project Owner`**
@@ -2758,7 +2758,7 @@ one winner; the loser gets the 409 "already handled".
   Gateway forwards the caller's token, and the Runner uses a short-lived service token for the run's
   tenant. `build-identity-provider` later moves all of these to its shared setup.
 - **Approval visibility:** the inbox lists tasks whose rule matches the caller, plus all tasks for
-  `Admin`, matching `ApprovalsHitlOptions.OverrideRoleName`.
+  tenant Admins (callers holding `personas.manage`; no role is matched by name).
 - **Authorization (updated 2026-11-07, `build-permission-enforcement`):**
   - One `IPermissionChecker`-backed handler serves every policy.
   - `CanCancelRun` requires `runs.cancel` (Admin, Project Owner, Author).

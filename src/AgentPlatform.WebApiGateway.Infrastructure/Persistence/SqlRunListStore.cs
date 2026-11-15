@@ -109,16 +109,9 @@ public sealed class SqlRunListStore : IRunListStore
             }
             else
             {
-                var names = new List<string>();
-                var index = 0;
-                foreach (var id in accessible)
-                {
-                    var name = "@Acc" + index++;
-                    names.Add(name);
-                    command.Parameters.AddWithValue(name, id);
-                }
-
-                sql.Append(" AND (wd.ProjectId IS NULL OR wd.ProjectId IN (").Append(string.Join(",", names)).Append("))");
+                // One JSON array parameter read by OPENJSON: never one parameter per project (2,100-parameter ceiling).
+                command.Parameters.Add("@AccJson", System.Data.SqlDbType.NVarChar, -1).Value = System.Text.Json.JsonSerializer.Serialize(accessible);
+                sql.Append(" AND (wd.ProjectId IS NULL OR wd.ProjectId IN (SELECT CAST([value] AS uniqueidentifier) FROM OPENJSON(@AccJson)))");
             }
         }
 
