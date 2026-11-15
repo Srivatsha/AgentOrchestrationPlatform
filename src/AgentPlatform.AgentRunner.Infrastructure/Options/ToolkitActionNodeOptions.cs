@@ -55,12 +55,11 @@ public sealed class ToolkitActionNodeOptions
     public static ToolkitActionNodeOptions FromProperties(IReadOnlyDictionary<string, string> properties)
     {
         var connectorType = properties.TryGetValue("ConnectorType", out var connectorTypeText) && !string.IsNullOrWhiteSpace(connectorTypeText) ? connectorTypeText : "HttpApi";
-        var operationKey = properties.TryGetValue("ConnectorOperationKey", out var keyText) && !string.IsNullOrWhiteSpace(keyText) ? keyText.Trim() : null;
+        var operationKey = properties.TryGetValue("ConnectorOperationKey", out var keyText) && !string.IsNullOrWhiteSpace(keyText) ? keyText : null;
         properties.TryGetValue("Url", out var url);
 
         var effective = ConnectorOperationRule.EffectiveOperationKey(connectorType, operationKey);
-        var isHttpApiRequest = string.Equals(connectorType, ConnectorOperationRule.HttpApiConnectorType, StringComparison.Ordinal)
-            && string.Equals(effective, ConnectorOperationRule.HttpApiDefaultOperationKey, StringComparison.Ordinal);
+        var isHttpApiRequest = ConnectorOperationRule.HasRuntime(connectorType, effective);
         if (isHttpApiRequest && string.IsNullOrWhiteSpace(url))
         {
             throw new InvalidOperationException("A 'toolkit.http' node must configure a non-empty 'Url' property.");

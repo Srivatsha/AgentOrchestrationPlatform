@@ -112,7 +112,7 @@ public sealed class PinnedToolBinding : IToolBinding
             return Refused(request, "unsupported_connector", "This tool's connector type has no argument mapping on this platform yet.");
         }
 
-        if (!string.Equals(definition.EffectiveOperationKey, ConnectorOperationRule.HttpApiDefaultOperationKey, StringComparison.Ordinal))
+        if (!ConnectorOperationRule.HasRuntime(definition.ConnectorType, definition.EffectiveOperationKey))
         {
             return Refused(request, ConnectorOperationRule.NotAvailableCode, "This tool's connector operation has no runtime on this platform.");
         }

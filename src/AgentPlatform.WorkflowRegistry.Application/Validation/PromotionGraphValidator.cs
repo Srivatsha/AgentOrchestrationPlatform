@@ -130,10 +130,20 @@ public static class PromotionGraphValidator
                 continue;
             }
 
+            if (facts is not null && !facts.IsHttpApiRequest)
+            {
+                // Available in the catalog, but only HttpApi request has a runtime (ConnectorOperationRule.HasRuntime, applied by the
+                // resolver, exact and ordinal). Spelling variants such as "httpapi" or " request " land here: the case-insensitive SQL
+                // lookup calls them Available, the run would refuse them, so promotion refuses them too.
+                yield return new PromotionIssue("OPERATION_NOT_AVAILABLE", $"{Name(node)} uses operation '{facts.EffectiveOperationKey ?? "(none chosen)"}' of connector '{facts.ConnectorType}', which has no runtime on this platform: only the HttpApi 'request' operation can run.", node.NodeId);
+                continue;
+            }
+
             node.Properties.TryGetValue("ConnectorType", out var connectorType);
             node.Properties.TryGetValue("ConnectorOperationKey", out var operationKey);
+            // Without catalog facts (callers that did not resolve them) the same exact rule applies to the raw properties.
             var isRequest = facts?.IsHttpApiRequest
-                ?? ((string.IsNullOrWhiteSpace(connectorType) || connectorType == "HttpApi") && (string.IsNullOrWhiteSpace(operationKey) || operationKey.Trim() == "request"));
+                ?? ((string.IsNullOrWhiteSpace(connectorType) || connectorType == "HttpApi") && (string.IsNullOrWhiteSpace(operationKey) || operationKey == "request"));
             if (isRequest && (!node.Properties.TryGetValue("Url", out var url) || string.IsNullOrWhiteSpace(url)))
             {
                 yield return new PromotionIssue("MISSING_REQUIRED_PROPERTY", $"{Name(node)} is missing 'Url'.", node.NodeId);

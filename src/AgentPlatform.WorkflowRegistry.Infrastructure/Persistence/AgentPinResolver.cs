@@ -46,15 +46,14 @@ public sealed class AgentPinResolver : IAgentPinResolver
         foreach (var node in graph.Nodes.Where(n => n.NodeType == "toolkit.http"))
         {
             var connectorType = node.Properties.TryGetValue("ConnectorType", out var c) && !string.IsNullOrWhiteSpace(c) ? c : ConnectorOperationRule.HttpApiConnectorType;
-            var key = node.Properties.TryGetValue("ConnectorOperationKey", out var k) && !string.IsNullOrWhiteSpace(k) ? k.Trim() : null;
+            var key = node.Properties.TryGetValue("ConnectorOperationKey", out var k) && !string.IsNullOrWhiteSpace(k) ? k : null;
             if (!cache.TryGetValue((connectorType, key), out var availability))
             {
                 availability = await _connectors.GetAsync(connectorType, key, cancellationToken).ConfigureAwait(false);
                 cache[(connectorType, key)] = availability;
             }
 
-            var isRequest = connectorType == ConnectorOperationRule.HttpApiConnectorType
-                && availability.EffectiveOperationKey == ConnectorOperationRule.HttpApiDefaultOperationKey;
+            var isRequest = ConnectorOperationRule.HasRuntime(connectorType, availability.EffectiveOperationKey);
             result[node.NodeId] = new ToolkitNodeAvailability(node.NodeId, connectorType, availability.EffectiveOperationKey, availability.RefusalCode, isRequest);
         }
 

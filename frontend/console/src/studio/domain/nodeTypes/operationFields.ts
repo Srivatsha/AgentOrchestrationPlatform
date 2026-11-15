@@ -50,6 +50,14 @@ export function isHttpRequest(properties: Readonly<Record<string, string>>): boo
   return connector === HTTP_API_CONNECTOR && operation === HTTP_REQUEST_OPERATION;
 }
 
+/**
+ * Node property names a generated field must never use, because they are the node's own properties (exact, case-sensitive match):
+ * the connector and operation choice, the credential scope, the HttpApi request properties, and the retry keys.
+ */
+export const RESERVED_NODE_PROPERTIES: ReadonlySet<string> = new Set([
+  'ConnectorType', 'ConnectorOperationKey', 'ScopeName', 'Url', 'Method', 'Body', 'MaxAttempts', 'BackoffSeconds', 'TimeoutSeconds',
+]);
+
 /** One form field generated from an operation's input schema. */
 export interface OperationField {
   readonly name: string;
@@ -70,7 +78,7 @@ export interface OperationFields {
  * Generates form fields from an operation's input schema.
  * @param inputSchemaJson The operation's input schema text.
  * @returns The renderable fields and the names the form cannot render; both empty when the text is not an object schema.
- * @remarks Steps: parse; read `properties` and `required`; an enum of strings becomes `enum`; type string, number, integer (as number) and boolean become fields; everything else is unsupported. The platform-only `x-operationConfigSchema` keyword is not a property, so it never appears.
+ * @remarks Steps: parse; read `properties` and `required`; an enum of strings becomes `enum`; type string, number, integer (as number) and boolean become fields; everything else is unsupported, as is any property named like a reserved node property (see RESERVED_NODE_PROPERTIES). The platform-only `x-operationConfigSchema` keyword is not a property, so it never appears.
  */
 export function operationFieldsOf(inputSchemaJson: string): OperationFields {
   const schema = parseSchema(inputSchemaJson);
@@ -82,6 +90,11 @@ export function operationFieldsOf(inputSchemaJson: string): OperationFields {
   for (const [name, raw] of Object.entries(props as Record<string, unknown>)) {
     const p = (typeof raw === 'object' && raw !== null ? raw : {}) as { type?: unknown; enum?: unknown; description?: unknown };
     const description = typeof p.description === 'string' ? p.description : '';
+    if (RESERVED_NODE_PROPERTIES.has(name)) {
+      // A field with this name would overwrite the node's own property of the same name (for example Url or ConnectorType).
+      unsupported.push(name);
+      continue;
+    }
     const base = { name, required: required.includes(name), description };
     if (Array.isArray(p.enum) && p.enum.length > 0 && p.enum.every((v) => typeof v === 'string')) fields.push({ ...base, kind: 'enum', enumValues: p.enum as string[] });
     else if (p.type === 'string') fields.push({ ...base, kind: 'string', enumValues: [] });

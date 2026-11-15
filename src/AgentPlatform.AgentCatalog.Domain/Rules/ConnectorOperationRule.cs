@@ -47,6 +47,21 @@ public static class ConnectorOperationRule
     public static string? EffectiveOperationKey(string connectorType, string? storedKey) =>
         string.IsNullOrWhiteSpace(storedKey) ? DefaultOperationKey(connectorType) : storedKey;
 
+    /// <summary>
+    /// The ONE rule for "has a runtime today": only the HttpApi connector's <c>request</c> operation does. Run paths
+    /// (ToolkitActionNodeExecutor, ToolkitInvokerAdapter, PinnedToolBinding) and promotion all call this.
+    /// </summary>
+    /// <param name="connectorType">The connector type exactly as stored (not trimmed or case-folded).</param>
+    /// <param name="effectiveOperationKey">The effective key from <see cref="EffectiveOperationKey"/> (not trimmed or case-folded).</param>
+    /// <returns>True only for the exact, ordinal pair HttpApi + request.</returns>
+    /// <remarks>
+    /// The SQL catalog collation is case-insensitive, so a catalog lookup reports Available for variants such as "httpapi",
+    /// "Request" or " request ". Those must not run or promote, so this comparison is deliberately ordinal and untrimmed.
+    /// </remarks>
+    public static bool HasRuntime(string? connectorType, string? effectiveOperationKey) =>
+        string.Equals(connectorType, HttpApiConnectorType, StringComparison.Ordinal)
+        && string.Equals(effectiveOperationKey, HttpApiDefaultOperationKey, StringComparison.Ordinal);
+
     /// <summary>Gets whether a resolved catalog status means the operation is described only (Planned).</summary>
     /// <param name="operationStatus">The resolved status text, or null when none was resolved.</param>
     /// <returns>True only for Planned.</returns>

@@ -123,8 +123,7 @@ public sealed class ToolkitActionNodeExecutor : INodeExecutor
                     : $"{refusal}: this node's connector operation is not available (planned, or not found in the catalog), so it cannot run.");
         }
 
-        if (!string.Equals(options.ConnectorType, ConnectorOperationRule.HttpApiConnectorType, StringComparison.Ordinal)
-            || !string.Equals(availability.EffectiveOperationKey, ConnectorOperationRule.HttpApiDefaultOperationKey, StringComparison.Ordinal))
+        if (!ConnectorOperationRule.HasRuntime(options.ConnectorType, availability.EffectiveOperationKey))
         {
             // Available in the catalog but this executor only knows how to run HttpApi request (arguments are Method/Url/Body).
             return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation, $"{ConnectorOperationRule.NotAvailableCode}: this node's connector operation has no runtime in this executor.");

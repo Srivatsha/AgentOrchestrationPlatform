@@ -139,6 +139,46 @@ public sealed class ToolkitNodeCatalogCheckRealDatabaseTests
         Assert.Single(registry.Connector.Invocations);
     }
 
+    /// <summary>
+    /// Spelling variants of the connector type or operation key are refused at run with OPERATION_NOT_AVAILABLE and nothing executes: the
+    /// SQL catalog is case-insensitive (so it may call them Available), but only the exact, ordinal HttpApi + request has a runtime.
+    /// </summary>
+    [Theory]
+    [InlineData("httpapi", null)]
+    [InlineData("HttpApi ", null)]
+    [InlineData("HTTPAPI", null)]
+    [InlineData("HttpApi", "Request")]
+    [InlineData("HttpApi", "REQUEST")]
+    [InlineData("HttpApi", " request ")]
+    public async Task SpellingVariants_AreRefusedAtRun_AndNothingExecutes(string connectorType, string? key)
+    {
+        var sut = Executor(out var registry, out var sessions);
+        var properties = new Dictionary<string, string> { ["ConnectorType"] = connectorType, ["Url"] = "https://api.github.com/zen" };
+        if (key is not null)
+        {
+            properties["ConnectorOperationKey"] = key;
+        }
+
+        var result = await sut.ExecuteAsync(Context(properties), CancellationToken.None);
+
+        Assert.Equal(NodeExecutionStatus.Failed, result.Status);
+        Assert.Equal(NodeErrorCategory.Validation, result.ErrorCategory);
+        Assert.StartsWith("OPERATION_NOT_AVAILABLE", result.ErrorMessage);
+        AssertNothingExecuted(registry, sessions);
+    }
+
+    /// <summary>A blank key on the exact HttpApi connector stays valid (it means request) and still runs.</summary>
+    [Fact]
+    public async Task BlankKeyOnExactHttpApi_StillRuns()
+    {
+        var sut = Executor(out var registry, out var sessions);
+
+        var result = await sut.ExecuteAsync(Context(new() { ["ConnectorType"] = "HttpApi", ["ConnectorOperationKey"] = "  ", ["Url"] = "https://api.github.com/zen" }), CancellationToken.None);
+
+        Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
+        Assert.Single(registry.Connector.Invocations);
+    }
+
     /// <summary>An HttpApi request node with no Url keeps its Validation failure and executes nothing.</summary>
     [Fact]
     public async Task HttpApiRequestNode_WithNoUrl_StillFailsValidation()
@@ -164,7 +204,7 @@ public sealed class ToolkitNodeCatalogCheckRealDatabaseTests
         Assert.Null(other.EffectiveOperationKey);
 
         var named = ToolkitActionNodeOptions.FromProperties(new Dictionary<string, string> { ["ConnectorType"] = "BrowserAutomation", ["ConnectorOperationKey"] = " click " });
-        Assert.Equal("click", named.EffectiveOperationKey);
+        Assert.Equal(" click ", named.EffectiveOperationKey);
 
         Assert.Throws<InvalidOperationException>(() => ToolkitActionNodeOptions.FromProperties(new Dictionary<string, string> { ["ConnectorOperationKey"] = "request" }));
     }
@@ -204,6 +244,23 @@ public sealed class ToolkitNodeCatalogCheckRealDatabaseTests
         Assert.False(result.Succeeded);
         Assert.Equal(ToolInvocationErrorKind.Refused, result.ErrorKind);
         Assert.Contains(code, result.ResultJson);
+        AssertNothingExecuted(registry, sessions);
+    }
+
+    /// <summary>The tool path refuses spelling variants of the HttpApi tool name (the catalog is case-insensitive) with nothing executed.</summary>
+    [Theory]
+    [InlineData("httpapi")]
+    [InlineData("HttpApi ")]
+    [InlineData("HTTPAPI")]
+    public async Task ToolPath_RefusesSpellingVariantsOfHttpApi_AndNothingExecutes(string toolName)
+    {
+        var sut = Adapter(out var registry, out var sessions);
+
+        var result = await sut.InvokeAsync(new ToolInvocationRequest(Guid.NewGuid(), "c1", toolName, "{\"method\":\"GET\",\"url\":\"https://api.github.com/zen\"}"), CancellationToken.None);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(ToolInvocationErrorKind.Refused, result.ErrorKind);
+        Assert.Contains("OPERATION_NOT_AVAILABLE", result.ResultJson);
         AssertNothingExecuted(registry, sessions);
     }
 
@@ -292,6 +349,53 @@ public sealed class ToolkitNodeCatalogCheckRealDatabaseTests
         Assert.Contains(laterCheck.Issues, i => i.Code == "OPERATION_NOT_AVAILABLE");
         Assert.DoesNotContain(laterCheck.Issues, i => i.Code == "CONNECTOR_NOT_AVAILABLE");
         Assert.Contains(thrown.Issues, i => i.Code == "OPERATION_NOT_AVAILABLE");
+    }
+
+    /// <summary>
+    /// Spelling variants (and an Available operation of another connector) are refused by BOTH the check panel and the enforced promote
+    /// with OPERATION_NOT_AVAILABLE, because the run has no runtime for them. Nothing is promoted.
+    /// </summary>
+    [Theory]
+    [InlineData("httpapi", null)]
+    [InlineData("HttpApi ", null)]
+    [InlineData("HTTPAPI", null)]
+    [InlineData("HttpApi", "Request")]
+    [InlineData("HttpApi", "REQUEST")]
+    [InlineData("HttpApi", " request ")]
+    [InlineData("THROWAWAY", "fetch")]
+    public async Task SpellingVariantsAndOtherConnectorOperations_AreRefusedAtPromotion(string connectorType, string? key)
+    {
+        await using var throwaway = await ThrowawayConnector.CreateAsync();
+        var (kit, world) = await KitAsync();
+        await using var _ = kit;
+        var properties = new Dictionary<string, string> { ["ConnectorType"] = connectorType == "THROWAWAY" ? throwaway.Type : connectorType, ["Url"] = "https://api.github.com/zen" };
+        if (key is not null)
+        {
+            properties["ConnectorOperationKey"] = key;
+        }
+
+        var (workflowId, versionId) = await kit.SaveToolkitWorkflowAsync(world.Author.UserId, properties);
+
+        var check = await kit.GetCheckAsync(workflowId, versionId);
+        var thrown = await Assert.ThrowsAsync<WorkflowVersionNotPromotableException>(() => kit.PromoteAsync(versionId, world.Approver.UserId));
+
+        Assert.Contains(check.Issues, i => i.Code == "OPERATION_NOT_AVAILABLE" && i.NodeId == "tk1");
+        Assert.Contains(thrown.Issues, i => i.Code == "OPERATION_NOT_AVAILABLE" && i.NodeId == "tk1");
+        Assert.Empty(await kit.DeclaredScopesAsync(versionId));
+    }
+
+    /// <summary>A blank key on the exact HttpApi connector promotes: it means request.</summary>
+    [Fact]
+    public async Task BlankKeyOnExactHttpApi_StillPromotes()
+    {
+        var (kit, world) = await KitAsync();
+        await using var _ = kit;
+        var (workflowId, versionId) = await kit.SaveToolkitWorkflowAsync(world.Author.UserId, new() { ["ConnectorType"] = "HttpApi", ["ConnectorOperationKey"] = " ", ["Url"] = "https://api.github.com/zen" });
+
+        var check = await kit.GetCheckAsync(workflowId, versionId);
+
+        Assert.DoesNotContain(check.Issues, i => i.Code is "CONNECTOR_NOT_AVAILABLE" or "OPERATION_NOT_AVAILABLE" or "MISSING_REQUIRED_PROPERTY");
+        await kit.PromoteAsync(versionId, world.Approver.UserId);
     }
 
     /// <summary>A normal HttpApi toolkit workflow (no key, and with the key request) has no catalog issue, and an HttpApi request node without a Url is still refused for the missing Url.</summary>
