@@ -94,17 +94,25 @@ public sealed class NotificationDispatcher : INotificationDispatcher
     /// <returns>The recipients allowed to be told about this task.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Look up the run's project with the explicit tenant (the sweep has no ambient tenant). None means tenant-wide: keep everyone.
+    /// 1. Look up the run's project with the explicit tenant (the sweep has no ambient tenant). NotFound fails closed (nobody); NoProject means tenant-wide: keep everyone.
     /// 2. For each recipient ask the shared scope seam; keep them when the scope is unrestricted (Admin) or lists the project.
     /// 3. Log (without contact details) how many were withheld.
     /// </remarks>
     private async Task<IReadOnlyList<ResolvedAssignee>> KeepProjectReachableAsync(ApprovalTask task, Guid tenantId, IReadOnlyList<ResolvedAssignee> resolved, CancellationToken cancellationToken)
     {
-        var projectId = await _taskStore.GetProjectIdForTenantAsync(task.RunId, tenantId).ConfigureAwait(false);
-        if (projectId is null)
+        var lookup = await _taskStore.GetProjectIdForTenantAsync(task.RunId, tenantId).ConfigureAwait(false);
+        if (lookup.Kind == RunProjectLookupKind.NotFound)
+        {
+            _logger.LogWarning("Approval task {ApprovalTaskId}: run project could not be resolved in the tenant; nobody was notified (fail closed).", task.ApprovalTaskId);
+            return Array.Empty<ResolvedAssignee>();
+        }
+
+        if (lookup.Kind == RunProjectLookupKind.NoProject)
         {
             return resolved;
         }
+
+        var projectId = lookup.ProjectId;
 
         var kept = new List<ResolvedAssignee>();
         foreach (var recipient in resolved)

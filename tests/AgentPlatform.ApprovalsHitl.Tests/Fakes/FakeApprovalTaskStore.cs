@@ -115,7 +115,12 @@ public sealed class FakeApprovalTaskStore : IApprovalTaskStore
     public Task<Guid?> GetProjectIdAsync(RunId runId) => Task.FromResult(ProjectId);
 
     /// <inheritdoc />
-    public Task<Guid?> GetProjectIdForTenantAsync(RunId runId, Guid tenantId) => Task.FromResult(ProjectId);
+    public Task<RunProjectLookup> GetProjectIdForTenantAsync(RunId runId, Guid tenantId) =>
+        Task.FromResult(ProjectLookupFails ? RunProjectLookup.NotFound
+            : ProjectId is { } p ? RunProjectLookup.InProject(p) : RunProjectLookup.NoProject);
+
+    /// <summary>When true the explicit-tenant project lookup reports NotFound (models an unresolvable run).</summary>
+    public bool ProjectLookupFails { get; set; }
 
     /// <summary>Whether every run belongs to the acting tenant (default true); tests set false to model a foreign or missing run.</summary>
     public bool RunsBelongToActingTenant { get; set; } = true;

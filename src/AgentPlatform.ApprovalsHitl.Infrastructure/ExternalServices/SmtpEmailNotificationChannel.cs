@@ -64,7 +64,7 @@ public sealed class SmtpEmailNotificationChannel : INotificationChannel
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Email delivery failed for approval task {ApprovalTaskId} to {Recipient}.", notification.ApprovalTaskId, notification.Recipient.Email);
+            _logger.LogWarning(ex, "Email delivery failed for approval task {ApprovalTaskId} to user {RecipientUserId}.", notification.ApprovalTaskId, notification.Recipient.UserId.Value);
             return NotificationResult.Failed(ex.Message);
         }
     }

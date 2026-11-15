@@ -96,12 +96,13 @@ public interface IApprovalTaskStore
 
     /// <summary>
     /// Resolves the project of a run's workflow for an EXPLICIT tenant, independent of any ambient tenant (the SLA sweep has none).
-    /// Null when the workflow has no project or the run does not belong to that tenant.
+    /// NotFound when the run/version/definition chain does not resolve in that tenant (callers must fail closed),
+    /// NoProject when it resolves but the workflow has no project, Project(id) otherwise.
     /// </summary>
     /// <param name="runId">The run.</param>
     /// <param name="tenantId">The run's owning tenant.</param>
-    /// <returns>The project id, or null.</returns>
-    Task<Guid?> GetProjectIdForTenantAsync(RunId runId, Guid tenantId);
+    /// <returns>The three-way lookup result.</returns>
+    Task<Models.RunProjectLookup> GetProjectIdForTenantAsync(RunId runId, Guid tenantId);
 
     /// <summary>
     /// Whether the run exists AND belongs to the ambient (acting) tenant. A service caller (the Agent Runner) acts for exactly one tenant;

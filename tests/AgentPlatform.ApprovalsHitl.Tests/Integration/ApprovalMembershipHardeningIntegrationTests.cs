@@ -15,6 +15,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 using AgentPlatform.ApprovalsHitl.Api.Auth;
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;
+using AgentPlatform.ApprovalsHitl.Application.Models;
 using AgentPlatform.ApprovalsHitl.Application.Services;
 using AgentPlatform.ApprovalsHitl.Domain.Entities;
 using AgentPlatform.ApprovalsHitl.Domain.ValueObjects;
@@ -29,6 +30,8 @@ public sealed class ApprovalMembershipHardeningIntegrationTests : IAsyncLifetime
 {
     private Guid _tenant, _otherTenant, _project, _memberUser, _nonMemberUser, _adminUser, _otherTenantUser;
     private Guid _projectRun, _noProjectRun, _otherTenantProjectRun;
+    private Guid _customAdminUser, _lookalikeUser;
+    private string _customRoleName = "", _lookalikeRoleName = "";
 
     /// <inheritdoc />
     public async Task InitializeAsync()
@@ -49,6 +52,26 @@ public sealed class ApprovalMembershipHardeningIntegrationTests : IAsyncLifetime
 
         await TestSupport.GrantRoleAsync(connection, _tenant, _adminUser, "Admin");
         await TestSupport.GrantRoleAsync(connection, _otherTenant, _otherTenantUser, "Approver");
+
+        // Q4: two custom personas. One holds personas.manage under a non-Admin name; the lookalike is named like Admin but holds nothing.
+        _customAdminUser = await TestSupport.SeedUserAsync(connection, _tenant, "Custom Persona Admin");
+        _lookalikeUser = await TestSupport.SeedUserAsync(connection, _tenant, "Admin Lookalike");
+        _customRoleName = "mh-ops-" + tag;
+        _lookalikeRoleName = "Admin-" + tag;
+        await using (var roleCommand = connection.CreateCommand())
+        {
+            roleCommand.CommandText = @"
+                INSERT INTO tenancy.Roles (Name) VALUES (@Custom), (@Lookalike);
+                INSERT INTO tenancy.RolePermissions (RoleId, PermissionId)
+                SELECT r.RoleId, p.PermissionId FROM tenancy.Roles r CROSS JOIN tenancy.Permissions p
+                WHERE r.Name = @Custom AND p.Code = 'personas.manage';";
+            roleCommand.Parameters.AddWithValue("@Custom", _customRoleName);
+            roleCommand.Parameters.AddWithValue("@Lookalike", _lookalikeRoleName);
+            await roleCommand.ExecuteNonQueryAsync();
+        }
+
+        await TestSupport.GrantRoleAsync(connection, _tenant, _customAdminUser, _customRoleName);
+        await TestSupport.GrantRoleAsync(connection, _tenant, _lookalikeUser, _lookalikeRoleName);
 
         _project = Guid.NewGuid();
         await using (var command = connection.CreateCommand())
@@ -87,8 +110,14 @@ public sealed class ApprovalMembershipHardeningIntegrationTests : IAsyncLifetime
             DELETE FROM projects.Projects WHERE TenantId IN (@T, @O);
             DELETE FROM tenancy.TenantUserRoles WHERE TenantId IN (@T, @O);
             DELETE FROM tenancy.TenantUsers WHERE TenantId IN (@T, @O);
-            DELETE FROM tenancy.Users WHERE UserId IN (@A, @B, @C, @D);
-            DELETE FROM tenancy.Tenants WHERE TenantId IN (@T, @O);";
+            DELETE FROM tenancy.Users WHERE UserId IN (@A, @B, @C, @D, @E, @F);
+            DELETE FROM tenancy.Tenants WHERE TenantId IN (@T, @O);
+            DELETE FROM tenancy.RolePermissions WHERE RoleId IN (SELECT RoleId FROM tenancy.Roles WHERE Name IN (@CR, @LR));
+            DELETE FROM tenancy.Roles WHERE Name IN (@CR, @LR);";
+        command.Parameters.AddWithValue("@E", _customAdminUser);
+        command.Parameters.AddWithValue("@F", _lookalikeUser);
+        command.Parameters.AddWithValue("@CR", _customRoleName);
+        command.Parameters.AddWithValue("@LR", _lookalikeRoleName);
         command.Parameters.AddWithValue("@T", _tenant);
         command.Parameters.AddWithValue("@O", _otherTenant);
         command.Parameters.AddWithValue("@A", _memberUser);
@@ -120,8 +149,7 @@ public sealed class ApprovalMembershipHardeningIntegrationTests : IAsyncLifetime
     }
 
     /// <summary>Builds the production-shaped policy adapter over the real database personas.</summary>
-    private static ApprovalsProjectAccess BuildAccess() =>
-        new(new SqlProjectAccessPolicy(TestSupport.ConnectionString, new SqlPersonaPermissionChecker(TestSupport.ConnectionString)));
+    private static ApprovalsProjectAccess BuildAccess() => RealApprovalProjectAccess.Build();
 
     /// <summary>Dispatches a role:Approver task for a run and returns the recipient user ids the recording channel saw.</summary>
     /// <param name="tenantId">The run's tenant.</param>
@@ -166,11 +194,39 @@ public sealed class ApprovalMembershipHardeningIntegrationTests : IAsyncLifetime
         await using var db = TestSupport.BuildTenantFreeContext();
         var store = new EfApprovalTaskStore(db);
 
-        Assert.Equal(_project, await store.GetProjectIdForTenantAsync(new RunId(_projectRun), _tenant));
-        Assert.Null(await store.GetProjectIdForTenantAsync(new RunId(_projectRun), _otherTenant));
+        var inProject = await store.GetProjectIdForTenantAsync(new RunId(_projectRun), _tenant);
+        Assert.Equal(RunProjectLookupKind.Project, inProject.Kind);
+        Assert.Equal(_project, inProject.ProjectId);
+        Assert.Equal(RunProjectLookupKind.NotFound, (await store.GetProjectIdForTenantAsync(new RunId(_projectRun), _otherTenant)).Kind);
+        Assert.Equal(RunProjectLookupKind.NoProject, (await store.GetProjectIdForTenantAsync(new RunId(_noProjectRun), _tenant)).Kind);
 
         var notified = await NotifiedAsync(_otherTenant, _otherTenantProjectRun);
         Assert.Equal(new[] { _otherTenantUser }, notified.ToArray());
+    }
+
+    /// <summary>S1: a run that does not resolve in the tenant (unknown run, or another tenant's run) fails closed - nobody is notified, unlike a genuine no-project run.</summary>
+    [Fact]
+    public async Task UnresolvableRun_FailsClosed_NotifiesNobody()
+    {
+        Assert.Empty(await NotifiedAsync(_tenant, Guid.NewGuid()));
+        Assert.Empty(await NotifiedAsync(_tenant, _otherTenantProjectRun));
+        Assert.NotEmpty(await NotifiedAsync(_tenant, _noProjectRun));
+    }
+
+    /// <summary>Q4: a custom persona that holds personas.manage (not named Admin) overrides a task assigned to someone else; a lookalike persona without the permission cannot.</summary>
+    [Fact]
+    public async Task CustomPersonaWithPersonasManage_IsAdmin_LookalikeWithoutPermissionIsNot()
+    {
+        await using var db = TestSupport.BuildTenantScopedContext(_tenant);
+        var authorization = new ApprovalAuthorizationService(new EfAssigneeResolutionService(db), BuildAccess());
+        var task = ApprovalTask.Create(new RunId(_noProjectRun), "gate", AssigneeRule.ForUser(new UserId(_memberUser)), TimeSpan.FromHours(1), DateTimeOffset.UtcNow);
+
+        Assert.True(await authorization.CanResolveAsync(task, _tenant, new UserId(_customAdminUser), CancellationToken.None));
+        Assert.False(await authorization.CanResolveAsync(task, _tenant, new UserId(_lookalikeUser), CancellationToken.None));
+
+        var admins = (await new EfAssigneeResolutionService(db).ResolveTenantAdministratorsAsync(_tenant, CancellationToken.None)).Select(a => a.UserId.Value).ToHashSet();
+        Assert.Contains(_customAdminUser, admins);
+        Assert.DoesNotContain(_lookalikeUser, admins);
     }
 
     /// <summary>The single Admin check: an Admin resolves a task assigned to someone else; a non-assignee non-admin may not.</summary>
@@ -195,34 +251,8 @@ public sealed class ApprovalMembershipHardeningIntegrationTests : IAsyncLifetime
 
         var admins = await resolver.ResolveTenantAdministratorsAsync(_tenant, CancellationToken.None);
 
-        Assert.Equal(new[] { _adminUser }, admins.Select(a => a.UserId.Value).ToArray());
+        Assert.Equal(new[] { _adminUser, _customAdminUser }.OrderBy(g => g), admins.Select(a => a.UserId.Value).OrderBy(g => g));
         Assert.Empty(await resolver.ResolveTenantAdministratorsAsync(_otherTenant, CancellationToken.None));
-    }
-
-    /// <summary>A permission checker over the real database personas (tenancy.TenantUserRoles to RolePermissions to Permissions), the same chain production reads.</summary>
-    private sealed class SqlPersonaPermissionChecker : AgentPlatform.ProjectsService.Application.Interfaces.IPermissionChecker
-    {
-        private readonly string _connectionString;
-
-        /// <summary>Creates the checker.</summary>
-        /// <param name="connectionString">Test database.</param>
-        public SqlPersonaPermissionChecker(string connectionString) => _connectionString = connectionString;
-
-        /// <inheritdoc />
-        public async Task<bool> HasPermissionAsync(Guid tenantId, Guid userId, string permissionCode)
-        {
-            await using var connection = new SqlConnection(_connectionString);
-            await connection.OpenAsync();
-            await using var command = connection.CreateCommand();
-            command.CommandText = @"SELECT 1 FROM tenancy.TenantUserRoles tur
-                JOIN tenancy.RolePermissions rp ON rp.RoleId = tur.RoleId
-                JOIN tenancy.Permissions p ON p.PermissionId = rp.PermissionId
-                WHERE tur.TenantId = @T AND tur.UserId = @U AND p.Code = @C;";
-            command.Parameters.AddWithValue("@T", tenantId);
-            command.Parameters.AddWithValue("@U", userId);
-            command.Parameters.AddWithValue("@C", permissionCode);
-            return await command.ExecuteScalarAsync() is not null;
-        }
     }
 
     /// <summary>A notification log store that records nothing.</summary>

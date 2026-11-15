@@ -256,18 +256,29 @@ public sealed class EfApprovalTaskStore : IApprovalTaskStore
     /// <remarks>
     /// Steps:
     /// 1. Ignore the ambient tenant filters (the sweep has none) and constrain run AND definition to the explicit tenant instead.
-    /// 2. Return the definition's ProjectId (null when unassigned, unresolved or foreign-tenant).
+    /// 2. Select the definition's ProjectId as a one-element row so "no row" (NotFound) differs from "row with null" (NoProject).
+    /// 3. Map to NotFound / NoProject / Project(id).
     /// </remarks>
-    public async Task<Guid?> GetProjectIdForTenantAsync(RunId runId, Guid tenantId)
+    public async Task<AgentPlatform.ApprovalsHitl.Application.Models.RunProjectLookup> GetProjectIdForTenantAsync(RunId runId, Guid tenantId)
     {
         var tenant = new AgentPlatform.MultiTenancy.Domain.ValueObjects.TenantId(tenantId);
-        return await (from rh in _db.RunHistory.IgnoreQueryFilters() // TENANT-ISOLATION-OVERRIDE: explicit tenant constraint in the where clause; the sweep has no ambient tenant.
+        var rows = await (from rh in _db.RunHistory.IgnoreQueryFilters() // TENANT-ISOLATION-OVERRIDE: explicit tenant constraint in the where clause; the sweep has no ambient tenant.
                       join v in _db.WorkflowVersions on rh.WorkflowVersionId equals v.WorkflowVersionId
                       join d in _db.WorkflowDefinitions.IgnoreQueryFilters() on v.WorkflowId equals d.WorkflowId // TENANT-ISOLATION-OVERRIDE: explicit tenant constraint in the where clause.
                       where rh.RunId == runId.Value && rh.TenantId == tenant && d.TenantId == tenant
                       select d.ProjectId)
-            .FirstOrDefaultAsync()
+            .Take(1)
+            .ToListAsync()
             .ConfigureAwait(false);
+
+        if (rows.Count == 0)
+        {
+            return AgentPlatform.ApprovalsHitl.Application.Models.RunProjectLookup.NotFound;
+        }
+
+        return rows[0] is { } projectId
+            ? AgentPlatform.ApprovalsHitl.Application.Models.RunProjectLookup.InProject(projectId)
+            : AgentPlatform.ApprovalsHitl.Application.Models.RunProjectLookup.NoProject;
     }
 
     /// <inheritdoc />
