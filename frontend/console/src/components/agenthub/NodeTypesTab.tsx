@@ -10,13 +10,13 @@ import { ReadOnlyNote } from '../ui';
 
 /**
  * The Node types tab.
- * @returns A read-only note and the searchable reference (which has its own loading, empty, error and forbidden states).
+ * @returns A read-only note and the filterable table with details drawer (which has its own loading, empty, error and forbidden states).
  */
 export function NodeTypesTab() {
   return (
     <section aria-label="Node types" className="flex flex-col gap-3">
       <ReadOnlyNote>These are the steps the platform can run. Workflow Studio places them on a canvas; they cannot be edited here.</ReadOnlyNote>
-      <NodeTypeReference />
+      <NodeTypeReference urlState />
     </section>
   );
 }

@@ -1,52 +1,76 @@
 /**
  * File: ConnectorDetail.test.tsx
- * Added 2026-11-14 (build-connector-operations-catalog). Component tests for a connector's operations view with the
- * narrow operations client faked: operations grouped by category, the Available, Planned and High-risk badges, the
- * Read or Write indicator, search and status filtering, the "no match" and "no operations" empty states, the error,
- * 403 and unknown-connector states, the Platform features section, and the credential-safety rule: `secureTextRef`
- * is shown as a credential scope reference with its hint and the view offers no field to type a secret into.
+ * Added 2026-11-14 (build-connector-operations-catalog); rewritten 2026-11-15 for the table layout. Component tests for
+ * a connector's operations view with the narrow operations client faked: the operations table (columns, badges, Read or
+ * Write, truncated description), category chips with counts (and High risk), category then search and status together,
+ * the URL holding the filters and restoring them on load, the empty-filter state with Clear filters, the Schema drawer
+ * (the named operation's schemas, credential scope hint and secureTextRef note) with focus returning to the button, the
+ * error, 403 and unknown-connector states, the Platform features section, and the credential-safety rule: no field
+ * that could hold a secret.
  */
 import { fireEvent, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/errors';
 import { PERMISSIONS } from '../../auth/permissions';
 import { fakeOperationsClient, renderHub } from '../../test/agentHubFixtures';
-import { ConnectorDetail, operationMatches } from './ConnectorDetail';
-import { OP_CLICK, OP_REQUEST, OP_TYPE_INTO } from '../../test/agentHubFixtures';
+import { ConnectorDetail, operationChips, operationMatches } from './ConnectorDetail';
+import { OP_CLICK, OP_INJECT, OP_REQUEST, OP_TYPE_INTO } from '../../test/agentHubFixtures';
 
 const VIEW = [PERMISSIONS.agentsView];
 
-/** Mounts the detail of one connector. */
-function mount(type: string, client = fakeOperationsClient()) {
-  renderHub(<ConnectorDetail connectorType={type} onBack={() => {}} />, { codes: VIEW, clients: { connectorOperationsClient: client } });
+/** Shows the current URL search so tests can assert what the view wrote. */
+function Search() {
+  return <div data-testid="search">{useLocation().search}</div>;
+}
+
+/** Mounts the detail of one connector, optionally at a URL that already holds filters. */
+function mount(type: string, client = fakeOperationsClient(), url?: string) {
+  renderHub(
+    <>
+      <ConnectorDetail connectorType={type} onBack={() => {}} />
+      <Search />
+    </>,
+    { codes: VIEW, url, clients: { connectorOperationsClient: client } },
+  );
   return client;
 }
 
-describe('ConnectorDetail: operations', () => {
-  it('groups operations by category with a count per group', async () => {
-    mount('BrowserAutomation');
-    expect(await screen.findByRole('region', { name: 'Element interaction' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 4, name: 'Element interaction (2)' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 4, name: 'Browser session (1)' })).toBeInTheDocument();
-  });
+/** The keys of the operation rows currently shown. */
+function shownKeys(): string[] {
+  return screen.getAllByTestId(/^operation-/).map((r) => r.getAttribute('data-testid')!.replace('operation-', ''));
+}
 
-  it('marks Planned operations as described only and never usable, and flags High risk and side effect', async () => {
+describe('ConnectorDetail: operations table', () => {
+  it('shows one row per operation with name, key, category, status, side effect, risk and description', async () => {
     mount('BrowserAutomation');
-    const inject = await screen.findByTestId('operation-inject_javascript');
+    const table = await screen.findByRole('table', { name: 'Operations of Browser Automation' });
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Operation', 'Category', 'Status', 'Side effect', 'Risk', 'Description', 'Schema']);
+    const inject = within(table).getByTestId('operation-inject_javascript');
+    expect(within(inject).getByText('Inject JavaScript')).toBeInTheDocument();
+    expect(within(inject).getByText('inject_javascript')).toHaveClass('font-mono');
+    expect(within(inject).getByText('Browser session')).toBeInTheDocument();
     expect(within(inject).getByText('Planned')).toBeInTheDocument();
     expect(within(inject).getByText('High risk')).toBeInTheDocument();
     expect(within(inject).getByText('Writes')).toBeInTheDocument();
-    expect(within(inject).getByText(/Planned: described only, cannot run yet/)).toBeInTheDocument();
     expect(within(inject).queryByText('Available')).not.toBeInTheDocument();
     expect(within(screen.getByTestId('operation-click')).queryByText('High risk')).not.toBeInTheDocument();
   });
 
-  it('marks an Available operation as Available, with its Writes indicator, and no planned warning', async () => {
+  it('marks an Available operation as Available, with its Writes indicator', async () => {
     mount('HttpApi');
     const request = await screen.findByTestId('operation-request');
     expect(within(request).getByText('Available')).toBeInTheDocument();
     expect(within(request).getByText('Writes')).toBeInTheDocument();
-    expect(within(request).queryByText(/cannot run yet/)).not.toBeInTheDocument();
+  });
+
+  it('truncates the description to one line with the full text on hover and focus', async () => {
+    mount('HttpApi');
+    const cell = within(await screen.findByTestId('operation-request')).getByText('Sends one HTTP request.');
+    expect(cell).toHaveAttribute('title', 'Sends one HTTP request.');
+    expect(cell).toHaveAttribute('tabindex', '0');
+    expect(cell).toHaveClass('truncate');
   });
 
   it('shows the engine and the source read-only in the header', async () => {
@@ -55,56 +79,157 @@ describe('ConnectorDetail: operations', () => {
     expect(screen.getByText('Browser')).toBeInTheDocument();
   });
 
-  it('shows the header, a note when nothing can run, and the platform features', async () => {
+  it('shows the header, a note when nothing can run, and the platform features above the table', async () => {
     mount('BrowserAutomation');
     expect(await screen.findByRole('heading', { level: 2, name: 'Browser Automation' })).toBeInTheDocument();
     expect(screen.getByText(/No operation of this connector can run yet/)).toBeInTheDocument();
-    const features = screen.getByRole('region', { name: 'Platform features' });
+    const features = await screen.findByRole('region', { name: 'Platform features' });
     expect(within(features).getByText('FileUpload')).toBeInTheDocument();
     expect(within(features).getByText('ScreenRecording')).toBeInTheDocument();
-  });
-
-  it('shows the input and output schema in the shared code viewer when expanded', async () => {
-    mount('HttpApi');
-    const request = await screen.findByTestId('operation-request');
-    expect(within(request).queryByTestId('input-schema-request')).not.toBeInTheDocument();
-    fireEvent.click(within(request).getByRole('button', { name: /Show schemas/ }));
-    expect(within(request).getByTestId('input-schema-request')).toHaveAttribute('data-language', 'json');
-    expect(within(request).getByTestId('output-schema-request')).toHaveTextContent('statusCode');
-    expect(within(request).getByRole('button', { name: /Hide schemas/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(features.compareDocumentPosition(await screen.findByRole('table')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 
-describe('ConnectorDetail: search and status filter', () => {
+describe('ConnectorDetail: category chips', () => {
+  it('shows All and one chip per category with counts, then High risk', async () => {
+    mount('BrowserAutomation');
+    const group = await screen.findByRole('group', { name: 'Filter operations by category' });
+    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['All3', 'Element interaction2', 'Browser session1', 'High risk1']);
+    expect(within(group).getByRole('button', { name: /^All/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('filters by category, marks the chip pressed, and goes back to All when pressed again', async () => {
+    const user = userEvent.setup();
+    mount('BrowserAutomation');
+    const chip = await screen.findByRole('button', { name: /^Element interaction/ });
+    await user.click(chip);
+    expect(chip).toHaveAttribute('aria-pressed', 'true');
+    expect(shownKeys().sort()).toEqual(['click', 'type_into']);
+    expect(screen.getByTestId('search')).toHaveTextContent('cat=Element+interaction');
+    await user.click(chip);
+    expect(chip).toHaveAttribute('aria-pressed', 'false');
+    expect(shownKeys()).toHaveLength(3);
+    expect(screen.getByTestId('search')).toBeEmptyDOMElement();
+  });
+
+  it('the High risk chip shows only High operations', async () => {
+    const user = userEvent.setup();
+    mount('BrowserAutomation');
+    await user.click(await screen.findByRole('button', { name: /^High risk/ }));
+    expect(shownKeys()).toEqual(['inject_javascript']);
+  });
+
+  it('shows no High risk chip when no operation is High', async () => {
+    mount('HttpApi');
+    await screen.findByRole('group', { name: 'Filter operations by category' });
+    expect(screen.queryByRole('button', { name: /^High risk/ })).not.toBeInTheDocument();
+  });
+
+  it('operationChips counts categories in catalog order', () => {
+    expect(operationChips([OP_CLICK, OP_TYPE_INTO, OP_INJECT]).map((c) => `${c.label}:${c.count}`)).toEqual(['Element interaction:2', 'Browser session:1', 'High risk:1']);
+  });
+});
+
+describe('ConnectorDetail: search, status and category together', () => {
+  it('combines the category chip with search and status', async () => {
+    const user = userEvent.setup();
+    mount('BrowserAutomation');
+    await user.click(await screen.findByRole('button', { name: /^Element interaction/ }));
+    await user.type(screen.getByLabelText('Search operations'), 'types');
+    expect(shownKeys()).toEqual(['type_into']);
+    await user.selectOptions(screen.getByLabelText('Status'), 'Available');
+    expect(await screen.findByText('No operations match')).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Status'), 'Planned');
+    expect(shownKeys()).toEqual(['type_into']);
+    const search = screen.getByTestId('search');
+    expect(search).toHaveTextContent('cat=Element+interaction');
+    expect(search).toHaveTextContent('q=types');
+    expect(search).toHaveTextContent('status=Planned');
+  });
+
   it('filters by search text across name, key, category and description', async () => {
     mount('BrowserAutomation');
     await screen.findByTestId('operation-click');
     fireEvent.change(screen.getByLabelText('Search operations'), { target: { value: 'script' } });
-    expect(screen.getByTestId('operation-inject_javascript')).toBeInTheDocument();
-    expect(screen.queryByTestId('operation-click')).not.toBeInTheDocument();
-    expect(screen.queryByRole('heading', { level: 4, name: /Element interaction/ })).not.toBeInTheDocument();
+    expect(shownKeys()).toEqual(['inject_javascript']);
   });
 
-  it('filters by status', async () => {
+  it('says so when nothing matches, and Clear filters restores every operation and the URL', async () => {
+    const user = userEvent.setup();
     mount('BrowserAutomation');
-    await screen.findByTestId('operation-click');
-    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'Available' } });
-    expect(await screen.findByText('No operations match')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'Planned' } });
-    expect(screen.getByTestId('operation-click')).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: /^Browser session/ }));
+    await user.type(screen.getByLabelText('Search operations'), 'zzzz');
+    expect(screen.getByText('No operations match')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(shownKeys()).toHaveLength(3);
+    expect(screen.getByTestId('search')).toBeEmptyDOMElement();
+    expect(screen.getByLabelText('Search operations')).toHaveValue('');
   });
 
-  it('says so when a search matches nothing', async () => {
-    mount('HttpApi');
-    await screen.findByTestId('operation-request');
-    fireEvent.change(screen.getByLabelText('Search operations'), { target: { value: 'zzzz' } });
-    expect(screen.getByText('No operations match')).toBeInTheDocument();
+  it('restores category, status and search from the URL on load', async () => {
+    mount('BrowserAutomation', fakeOperationsClient(), '/agent-hub?tab=connectors&connector=BrowserAutomation&cat=Element+interaction&status=Planned&q=click');
+    await screen.findByRole('table');
+    expect(shownKeys()).toEqual(['click']);
+    expect(screen.getByRole('button', { name: /^Element interaction/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('Search operations')).toHaveValue('click');
+    expect(screen.getByLabelText('Status')).toHaveValue('Planned');
+    expect(screen.getByTestId('search')).toHaveTextContent('tab=connectors');
+  });
+
+  it('ignores an unknown category in the URL', async () => {
+    mount('BrowserAutomation', fakeOperationsClient(), '/agent-hub?cat=Nope');
+    await screen.findByRole('table');
+    expect(shownKeys()).toHaveLength(3);
   });
 
   it('operationMatches needs every word', () => {
     expect(operationMatches(OP_REQUEST, 'http request')).toBe(true);
     expect(operationMatches(OP_REQUEST, 'http click')).toBe(false);
     expect(operationMatches(OP_CLICK, '')).toBe(true);
+  });
+});
+
+describe('ConnectorDetail: Schema drawer', () => {
+  it('opens the schemas of the named operation in the shared code viewer', async () => {
+    const user = userEvent.setup();
+    mount('HttpApi');
+    await user.click(await screen.findByRole('button', { name: 'Schema for HTTP request' }));
+    const drawer = await screen.findByRole('dialog', { name: 'HTTP request schema' });
+    expect(within(drawer).getByTestId('input-schema-request')).toHaveAttribute('data-language', 'json');
+    expect(within(drawer).getByTestId('output-schema-request')).toHaveTextContent('statusCode');
+    expect(within(drawer).getByText(/Needs connector version 1.0.0/)).toBeInTheDocument();
+  });
+
+  it('opens the right operation, not another one', async () => {
+    const user = userEvent.setup();
+    mount('BrowserAutomation');
+    await user.click(await screen.findByRole('button', { name: 'Schema for Click' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Click schema' });
+    expect(within(drawer).getByTestId('input-schema-click')).toHaveTextContent('clickType');
+    expect(within(drawer).queryByTestId('input-schema-type_into')).not.toBeInTheDocument();
+    expect(within(drawer).getByText(/Planned: described only, cannot run yet/)).toBeInTheDocument();
+  });
+
+  it('closes with Escape and returns focus to the button that opened it', async () => {
+    const user = userEvent.setup();
+    mount('HttpApi');
+    const button = await screen.findByRole('button', { name: 'Schema for HTTP request' });
+    await user.click(button);
+    await screen.findByRole('dialog', { name: 'HTTP request schema' });
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+  });
+
+  it('keeps focus inside the drawer when tabbing past its last control', async () => {
+    const user = userEvent.setup();
+    mount('HttpApi');
+    await user.click(await screen.findByRole('button', { name: 'Schema for HTTP request' }));
+    const drawer = await screen.findByRole('dialog', { name: 'HTTP request schema' });
+    for (let i = 0; i < 30; i += 1) {
+      await user.tab();
+      expect(drawer).toContainElement(document.activeElement as HTMLElement);
+    }
   });
 });
 
@@ -138,22 +263,21 @@ describe('ConnectorDetail: states', () => {
 });
 
 describe('ConnectorDetail: secret text is a credential scope reference only', () => {
-  it('shows secureTextRef as a credential scope reference with the hint, and offers no field to type a secret', async () => {
+  it('shows secureTextRef as a credential scope reference with the hint in the schema view, and offers no field to type a secret', async () => {
+    const user = userEvent.setup();
     mount('BrowserAutomation');
-    const typeInto = await screen.findByTestId('operation-type_into');
-    expect(within(typeInto).getByText('Planned')).toBeInTheDocument();
-    expect(within(typeInto).getByText('browser-login')).toBeInTheDocument();
-    expect(within(typeInto).getByText(/Credential scope hint/)).toBeInTheDocument();
-
-    fireEvent.click(within(typeInto).getByRole('button', { name: /Show schemas/ }));
-    expect(within(typeInto).getByText(/credential scope reference \(secureTextRef\), never as a typed value/)).toBeInTheDocument();
-    // The schema, as text in the viewer, declares the reference as a scope name.
-    const schema = within(typeInto).getByTestId('input-schema-type_into');
+    await user.click(await screen.findByRole('button', { name: 'Schema for Type into' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Type into schema' });
+    expect(within(drawer).getByText('Planned')).toBeInTheDocument();
+    expect(within(drawer).getByText('browser-login')).toBeInTheDocument();
+    expect(within(drawer).getByText(/Credential scope hint/)).toBeInTheDocument();
+    expect(within(drawer).getByText(/credential scope reference \(secureTextRef\), never as a typed value/)).toBeInTheDocument();
+    const schema = within(drawer).getByTestId('input-schema-type_into');
     expect(schema).toHaveTextContent('secureTextRef');
     expect(schema).toHaveTextContent('credentialScope');
-    // Nothing on this view can hold a typed value: no text box, password box or text area for the operation.
-    expect(within(typeInto).queryByRole('textbox')).not.toBeInTheDocument();
-    expect(typeInto.querySelector('input[type="password"], textarea')).toBeNull();
+    // Nothing in the schema view can hold a typed value.
+    expect(within(drawer).queryByRole('textbox')).not.toBeInTheDocument();
+    expect(drawer.querySelector('input[type="password"], textarea')).toBeNull();
     expect(OP_TYPE_INTO.inputSchemaJson).toContain('secureTextRef');
   });
 });

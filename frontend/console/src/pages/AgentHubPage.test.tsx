@@ -214,6 +214,13 @@ describe('Connectors tab', () => {
     expect(within(browser).getByText('FileUpload, ScreenRecording, Screenshot')).toBeInTheDocument();
   });
 
+  it('opens a connector at the filters named in the URL', async () => {
+    renderHub(<AgentHubPage />, { codes: VIEW, url: '/agent-hub?tab=connectors&connector=BrowserAutomation&cat=Browser+session', clients: { connectorOperationsClient: fakeOperationsClient() } });
+    expect(await screen.findByTestId('operation-inject_javascript')).toBeInTheDocument();
+    expect(screen.queryByTestId('operation-click')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Browser session/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('opens a connector into its operations and returns, holding the connector in the URL', async () => {
     renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { connectorOperationsClient: fakeOperationsClient() } });
     fireEvent.click(await screen.findByRole('button', { name: 'Open Browser Automation' }));
@@ -242,17 +249,56 @@ describe('Connectors tab', () => {
 describe('Node types tab', () => {
   it('lists the server node types read-only, with a link to the developer guide', async () => {
     renderHub(<AgentHubPage />, { codes: VIEW, url: '/agent-hub?tab=node-types' });
-    const list = await screen.findByRole('navigation', { name: 'Node type list' });
-    expect(within(list).getByText('agent.invoke')).toBeInTheDocument();
-    expect(within(list).getByText('toolkit.http')).toBeInTheDocument();
+    const table = await screen.findByRole('table', { name: 'Node types' });
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Type', 'Display name', 'Category', 'Description', 'Retry', 'Details']);
+    expect(within(table).getByText('agent.invoke')).toBeInTheDocument();
+    expect(within(table).getByText('toolkit.http')).toBeInTheDocument();
+    const decision = within(table).getByTestId('node-type-decision');
+    expect(within(decision).getAllByText('Decision')).toHaveLength(2);
+    expect(within(decision).getByText('No')).toBeInTheDocument();
+    expect(within(screen.getByTestId('node-type-toolkit.http')).getByText('Yes')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Read the developer guide' })).toHaveAttribute('href', '/help/extending-node-types-and-connectors');
   });
 
   it('reads through the narrow node type client, not the Studio registry', async () => {
     const client = fakeNodeTypeClient();
     renderHub(<AgentHubPage />, { codes: VIEW, url: '/agent-hub?tab=node-types', clients: { nodeTypeReferenceClient: client } });
-    await screen.findByRole('navigation', { name: 'Node type list' });
+    await screen.findByRole('table', { name: 'Node types' });
     expect(client.listNodeTypes).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows category chips with counts, filters by category and holds the filter in the URL', async () => {
+    renderHub(<AgentHubPage />, { codes: VIEW, url: '/agent-hub?tab=node-types&cat=control' });
+    const group = await screen.findByRole('group', { name: 'Filter node types by category' });
+    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['All13', 'Action6', 'Decision1', 'Human1', 'Control5']);
+    expect(within(group).getByRole('button', { name: /^Control/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('node-type-terminal')).toBeInTheDocument();
+    expect(screen.queryByTestId('node-type-toolkit.http')).not.toBeInTheDocument();
+    fireEvent.click(within(group).getByRole('button', { name: /^Action/ }));
+    expect(await screen.findByTestId('node-type-toolkit.http')).toBeInTheDocument();
+    expect(screen.queryByTestId('node-type-terminal')).not.toBeInTheDocument();
+  });
+
+  it('opens the named type in the Details drawer and returns focus to its button', async () => {
+    renderHub(<AgentHubPage />, { codes: VIEW, url: '/agent-hub?tab=node-types' });
+    const button = await screen.findByRole('button', { name: 'Details for Agent' });
+    button.focus();
+    fireEvent.click(button);
+    const drawer = await screen.findByRole('dialog', { name: 'Agent details' });
+    const article = within(drawer).getByRole('article', { name: 'Agent node type' });
+    for (const name of ['Properties', 'Outputs', 'Retry and failure', 'Limits', 'Example']) expect(within(article).getByRole('region', { name })).toBeInTheDocument();
+    expect(within(drawer).getByTestId('node-example-agent.invoke')).toBeInTheDocument();
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+  });
+
+  it('searches with the category, says so when nothing matches, and Clear filters resets', async () => {
+    renderHub(<AgentHubPage />, { codes: VIEW, url: '/agent-hub?tab=node-types&cat=control&q=zzzz' });
+    expect(await screen.findByText('No node types match')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(await screen.findByTestId('node-type-toolkit.http')).toBeInTheDocument();
+    expect(screen.getByLabelText('Search node types')).toHaveValue('');
   });
 
   it('shows loading, empty, error and 403 states', async () => {

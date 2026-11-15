@@ -37,8 +37,8 @@ describe('NodePaletteDialog: the Node types reference from the palette', () => {
     expect(within(detail).getByRole('region', { name: 'Retry and failure' })).toBeInTheDocument();
     expect(within(detail).getByRole('region', { name: 'Limits' })).toBeInTheDocument();
     expect(within(detail).getByRole('region', { name: 'Example' })).toBeInTheDocument();
-    expect(screen.getByRole('navigation', { name: 'Node type list' }).querySelector('[aria-current="true"]')).toHaveTextContent('agent.invoke');
-    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('dialog', { name: 'Agent details' })).toContainElement(detail);
+    expect(screen.getByRole('table', { name: 'Node types' })).toBeInTheDocument();
     expect(nodeTypeClient.listNodeTypes).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('link', { name: 'Read the developer guide' })).toHaveAttribute('href', '/help/extending-node-types-and-connectors');
   });
@@ -46,7 +46,8 @@ describe('NodePaletteDialog: the Node types reference from the palette', () => {
   it('opens the whole reference from the header link and returns to the palette', async () => {
     mount();
     fireEvent.click(screen.getByTestId('palette-open-reference'));
-    expect(await screen.findByRole('navigation', { name: 'Node type list' })).toBeInTheDocument();
+    expect(await screen.findByRole('table', { name: 'Node types' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: /details$/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Back to palette' }));
     expect(screen.getByTestId('palette-add-toolkit.http')).toBeInTheDocument();
   });
@@ -57,16 +58,41 @@ describe('NodePaletteDialog: the Node types reference from the palette', () => {
     expect(onAddNode).toHaveBeenCalledWith('decision');
   });
 
-  it('searches the reference and shows what a node type does not edit in Studio', async () => {
+  it('shows what a node type does not edit in Studio', async () => {
     mount();
     fireEvent.click(screen.getByTestId('palette-info-harness.turn'));
     const detail = await screen.findByRole('article', { name: /node type/ });
     expect(within(detail).getAllByText(/Studio does not edit this yet/).length).toBeGreaterThan(0);
+  });
+
+  it('filters the reference by category chip and search, and keeps the filters out of the URL', async () => {
+    mount();
+    fireEvent.click(screen.getByTestId('palette-open-reference'));
+    const group = await screen.findByRole('group', { name: 'Filter node types by category' });
+    fireEvent.click(within(group).getByRole('button', { name: /^Control/ }));
+    expect(screen.getByTestId('node-type-terminal')).toBeInTheDocument();
+    expect(screen.queryByTestId('node-type-toolkit.http')).not.toBeInTheDocument();
+    fireEvent.click(within(group).getByRole('button', { name: /^All/ }));
     fireEvent.change(screen.getByLabelText('Search node types'), { target: { value: 'timer' } });
-    await waitFor(() => expect(screen.queryByText('harness.turn')).not.toBeInTheDocument(), { timeout: 5000 });
-    expect(within(screen.getByRole('navigation', { name: 'Node type list' })).getByText('wait.timer')).toBeInTheDocument();
+    expect(await screen.findByTestId('node-type-wait.timer')).toBeInTheDocument();
+    expect(screen.queryByTestId('node-type-harness.turn')).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Search node types'), { target: { value: 'zzzz' } });
     expect(screen.getByText('No node types match')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(await screen.findByTestId('node-type-toolkit.http')).toBeInTheDocument();
+  });
+
+  it('opens a type from its Details button, and Escape closes only the drawer', async () => {
+    mount();
+    fireEvent.click(screen.getByTestId('palette-open-reference'));
+    const button = await screen.findByRole('button', { name: 'Details for Decision' });
+    button.focus();
+    fireEvent.click(button);
+    expect(await screen.findByRole('dialog', { name: 'Decision details' })).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Decision details' })).not.toBeInTheDocument());
+    expect(screen.getByRole('dialog', { name: 'Node types' })).toBeInTheDocument();
+    expect(button).toHaveFocus();
   });
 
   it('shows the 403 state of the reference', async () => {

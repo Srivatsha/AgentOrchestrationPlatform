@@ -79,19 +79,19 @@ Only Admins see **Show archived**, **Archive** and **Unarchive** on the Tools ta
 
 ## Connectors and operations
 
-The **Connectors** tab lists every connector with how many operations are **Available** and how many are **Planned**, its **engine** (the code that runs its operations) and its **source** (where its entry came from: built in at start, a migration, or a definition). Select a connector to see its operations grouped by category.
+The **Connectors** tab lists every connector with how many operations are **Available** and how many are **Planned**, its **engine** (the code that runs its operations) and its **source** (where its entry came from: built in at start, a migration, or a definition). Select a connector to see its operations in a table: the operation (its name, with its key under it), category, status, side effect, risk and a one-line description. Hover over or focus a description to read all of it.
 
 - **Available** means the platform can run the operation now. **Planned** means it is described only: it cannot run yet, and a tool cannot use it.
 - **High risk** marks operations that can run script, change browser storage or block the user. **Read** and **Write** show whether the operation changes anything outside the platform.
 - Workflow Studio's **Toolkit Action** step uses the same catalog: the author chooses a connector, then an operation, and the step's fields come from that operation. Planned connectors and operations are shown but cannot be chosen there either.
-- Each operation shows its input and output schema, and a credential scope hint when it needs one. A hint is only a scope **name**; secrets are never typed into a tool.
-- Use the search box and the status filter to narrow the list. **Platform features** lists what the connector's engine provides on its own, outside any single operation.
+- Each row has a **Schema** button. It opens a panel with the operation's input and output schema, and a credential scope hint when it needs one. A hint is only a scope **name**; secrets are never typed into a tool. Closing the panel (Escape or Close) puts you back on the button.
+- Above the table, **category chips** show how many operations each category has, with **High risk** as a chip of its own. Choose a chip to show only that category (choose it again to show all). Combine a chip with the search box and the status filter; if nothing matches, **Clear filters** brings every operation back. The filters are kept in the address, so a link or a reload shows the same view. **Platform features** lists what the connector's engine provides on its own, outside any single operation.
 
 The catalog is data owned by the platform. You cannot add or change a connector or an operation from the Console. Developers add them as described in [Extending node types and connectors](/help/extending-node-types-and-connectors).
 
 ## Node types
 
-The **Node types** tab is the reference for every step Workflow Studio can place: what it does, its properties (which are required, which accept {{ ... }} values), the outputs it produces, how it retries and fails, its limits and a worked example. The same reference opens from the palette in [Workflow Studio](/help/workflow-studio). Developers add a node type as described in [Extending node types and connectors](/help/extending-node-types-and-connectors).
+The **Node types** tab is the reference for every step Workflow Studio can place: what it does, its properties (which are required, which accept {{ ... }} values), the outputs it produces, how it retries and fails, its limits and a worked example. It is a table (type, display name, category, a one-line description and whether a retry policy applies) with category chips and a search box above it; the filters are kept in the address. A row's **Details** button opens a panel with the properties, outputs, retry and failure behaviour, limits and example. The same reference opens from the palette in [Workflow Studio](/help/workflow-studio). Developers add a node type as described in [Extending node types and connectors](/help/extending-node-types-and-connectors).
 ## Use an agent in a workflow
 
 In [Workflow Studio](/help/workflow-studio), an agent step picks an **agent** and then one **Published version**. If the agent has a newer Published version than the one pinned, the step shows a notice and a **Switch** button. The pin never moves by itself.
