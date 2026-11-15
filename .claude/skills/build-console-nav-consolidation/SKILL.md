@@ -1,6 +1,6 @@
 ---
 name: build-console-nav-consolidation
-description: Tier 10 — removes the duplicate Queues and Assets left-nav items. Queues become a tab of Runs, project assets live in the Projects page, and shared tenant-wide queues and assets get a clear home. Old links redirect.
+description: Tier 10 — removes the duplicate Queues and Assets left-nav items (Queues become a tab of Runs, project assets live in the Projects page, shared tenant-wide items get a home, old links redirect), and docks Workflow Studio's Properties and Assistant panels in one full-height right pane, Visual Studio style.
 ---
 
 # Build: Console Navigation Consolidation
@@ -36,6 +36,17 @@ description: Tier 10 — removes the duplicate Queues and Assets left-nav items.
 5. **Permissions:** unchanged. Each tab and action keeps its current gating.
 6. **Help pages:** runs, queues, assets, projects and getting-started updated; old help links still resolve.
 7. Browser e2e specs updated for the new paths (run when `E2E_REAL_STACK=1`; state it if not run).
+8. **Studio right dock (owner, 2026-11-15, Visual Studio style).** Today the config panel and the AI Assistant are stacked in the right column, each at about half height. Replace that with one **full-height right dock**:
+   - tabs **Properties | Assistant**, each using the whole height;
+   - a **split** toggle that shows both with a draggable horizontal divider;
+   - the dock's left edge drags to resize its width (sensible minimum and maximum);
+   - a **collapse** button folds it to a thin icon strip so the canvas gets full width; clicking an icon reopens that tab;
+   - selecting a node switches to Properties, and sending or opening the assistant switches to Assistant (unless split is on);
+   - tab, split, divider position, width and collapsed state are remembered per user in browser storage (wrapped in try/catch; safe defaults if unavailable);
+   - on narrow screens the dock becomes a slide-over drawer;
+   - keyboard: the tabs follow the shared `Tabs` pattern; the collapse and split buttons are reachable and labelled.
+
+   Use the shared components and tokens; no change to what the panels contain. Component tests for tabs, split, resize limits, collapse, auto-switching, persistence and the narrow layout.
 
 ## Definition of done
 - Component tests: nav items, Runs tabs with scope kept, Shared entry, redirects (with scope), deep links, permission gating unchanged.
