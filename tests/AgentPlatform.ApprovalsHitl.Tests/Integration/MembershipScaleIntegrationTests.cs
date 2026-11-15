@@ -13,7 +13,6 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
 
 using AgentPlatform.ApprovalsHitl.Application.Models;
-using AgentPlatform.ApprovalsHitl.Application.Options;
 using AgentPlatform.ApprovalsHitl.Domain.ValueObjects;
 using AgentPlatform.ApprovalsHitl.Infrastructure.Persistence;
 using AgentPlatform.ApprovalsHitl.Tests.Fakes;
@@ -60,7 +59,7 @@ public sealed class MembershipScaleIntegrationTests : IAsyncLifetime
     {
         await using var db = TestSupport.BuildTenantScopedContext(_seed.TenantId);
         var access = new FakeApprovalProjectAccess { Scope = ApprovalProjectScope.Only(_seed.MemberProjectIds) };
-        var query = new EfApprovalTaskQuery(db, new EfAssigneeResolutionService(db), Options.Create(new ApprovalsHitlOptions()), access);
+        var query = new EfApprovalTaskQuery(db, new EfAssigneeResolutionService(db), access);
 
         var closed = await query.GetClosedVisibleToAsync(new UserId(_user), 50);
 

@@ -255,6 +255,24 @@ public sealed class EfApprovalTaskStore : IApprovalTaskStore
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
+    /// 1. Ignore the ambient tenant filters (the sweep has none) and constrain run AND definition to the explicit tenant instead.
+    /// 2. Return the definition's ProjectId (null when unassigned, unresolved or foreign-tenant).
+    /// </remarks>
+    public async Task<Guid?> GetProjectIdForTenantAsync(RunId runId, Guid tenantId)
+    {
+        var tenant = new AgentPlatform.MultiTenancy.Domain.ValueObjects.TenantId(tenantId);
+        return await (from rh in _db.RunHistory.IgnoreQueryFilters() // TENANT-ISOLATION-OVERRIDE: explicit tenant constraint in the where clause; the sweep has no ambient tenant.
+                      join v in _db.WorkflowVersions on rh.WorkflowVersionId equals v.WorkflowVersionId
+                      join d in _db.WorkflowDefinitions.IgnoreQueryFilters() on v.WorkflowId equals d.WorkflowId // TENANT-ISOLATION-OVERRIDE: explicit tenant constraint in the where clause.
+                      where rh.RunId == runId.Value && rh.TenantId == tenant && d.TenantId == tenant
+                      select d.ProjectId)
+            .FirstOrDefaultAsync()
+            .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
     /// 1. Query the tenant-filtered RunHistory set (the ambient tenant filter applies automatically).
     /// 2. A foreign tenant's run and a missing run both come back false.
     /// </remarks>

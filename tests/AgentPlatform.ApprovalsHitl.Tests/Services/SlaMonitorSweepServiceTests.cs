@@ -12,7 +12,6 @@ using Microsoft.Extensions.Options;
 
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;
 using AgentPlatform.ApprovalsHitl.Application.Models;
-using AgentPlatform.ApprovalsHitl.Application.Options;
 using AgentPlatform.ApprovalsHitl.Application.Services;
 using AgentPlatform.ApprovalsHitl.Domain.Entities;
 using AgentPlatform.ApprovalsHitl.Domain.Enums;
@@ -67,7 +66,7 @@ public sealed class SlaMonitorSweepServiceTests
         await store.InsertAsync(task);
 
         var manager = new ResolvedAssignee(new UserId(Guid.NewGuid()), "manager@example.com", "The Manager");
-        assigneeResolver.Register(AssigneeRule.Role("Admin"), store.TenantId, manager); // "Admin" is ApprovalsHitlOptions' default EscalationRoleName.
+        assigneeResolver.RegisterAdministrators(store.TenantId, manager); // Escalation goes to personas.manage holders, not a role named "Admin".
 
         // Advance PAST the 4-hour SLA window - the only way this sweep would ever see a breach.
         clock.Advance(TimeSpan.FromHours(5));
@@ -130,7 +129,7 @@ public sealed class SlaMonitorSweepServiceTests
 
     /// <summary>Builds a real SlaMonitorSweepService against the given fakes.</summary>
     private static SlaMonitorSweepService BuildSweep(IApprovalTaskStore store, ISlaEscalationStore escalationStore, IAssigneeResolutionService assigneeResolver, INotificationDispatcher dispatcher, TimeProvider clock) =>
-        new(store, escalationStore, assigneeResolver, dispatcher, clock, Options.Create(new ApprovalsHitlOptions()), NullLogger<SlaMonitorSweepService>.Instance);
+        new(store, escalationStore, assigneeResolver, dispatcher, clock, NullLogger<SlaMonitorSweepService>.Instance);
 
     /// <summary>Records every task this dispatcher was asked to notify about, without touching any real channel.</summary>
     private sealed class RecordingDispatcher : INotificationDispatcher

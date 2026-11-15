@@ -14,4 +14,8 @@ public sealed class NoProjectAccess : IApprovalProjectAccess
     /// <inheritdoc />
     public Task<ApprovalProjectScope> GetScopeAsync(Guid tenantId, Guid userId, CancellationToken ct) =>
         Task.FromResult(ApprovalProjectScope.Only(Array.Empty<Guid>()));
+
+    /// <inheritdoc />
+    /// <remarks>Fail closed: nobody is an administrator until a host registers the real policy adapter.</remarks>
+    public Task<bool> IsTenantAdministratorAsync(Guid tenantId, Guid userId, CancellationToken ct) => Task.FromResult(false);
 }

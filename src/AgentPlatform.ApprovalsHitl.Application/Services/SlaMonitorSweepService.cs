@@ -8,11 +8,8 @@
 namespace AgentPlatform.ApprovalsHitl.Application.Services;
 
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;
-using AgentPlatform.ApprovalsHitl.Application.Options;
-using AgentPlatform.ApprovalsHitl.Domain.ValueObjects;
 
 /// <summary>The concrete <see cref="ISlaMonitor"/>.</summary>
 public sealed class SlaMonitorSweepService : ISlaMonitor
@@ -22,16 +19,14 @@ public sealed class SlaMonitorSweepService : ISlaMonitor
     private readonly IAssigneeResolutionService _assigneeResolver;
     private readonly INotificationDispatcher _dispatcher;
     private readonly TimeProvider _timeProvider;
-    private readonly ApprovalsHitlOptions _options;
     private readonly ILogger<SlaMonitorSweepService> _logger;
 
     /// <summary>Creates the sweep service.</summary>
     /// <param name="taskStore">Persistence port used to find breached, unescalated tasks and to resolve each one's owning tenant.</param>
     /// <param name="escalationStore">Persistence port for recording escalation rows.</param>
-    /// <param name="assigneeResolver">Resolves the configured escalation role to concrete recipients.</param>
+    /// <param name="assigneeResolver">Resolves the tenant administrators (personas.manage holders) to concrete recipients.</param>
     /// <param name="dispatcher">Notifies the resolved escalation recipients.</param>
     /// <param name="timeProvider">Source of the current time - the fake-clock seam this chunk's Definition of Done depends on.</param>
-    /// <param name="options">Configured escalation role.</param>
     /// <param name="logger">Logger for diagnostics.</param>
     public SlaMonitorSweepService(
         IApprovalTaskStore taskStore,
@@ -39,7 +34,6 @@ public sealed class SlaMonitorSweepService : ISlaMonitor
         IAssigneeResolutionService assigneeResolver,
         INotificationDispatcher dispatcher,
         TimeProvider timeProvider,
-        IOptions<ApprovalsHitlOptions> options,
         ILogger<SlaMonitorSweepService> logger)
     {
         _taskStore = taskStore;
@@ -47,7 +41,6 @@ public sealed class SlaMonitorSweepService : ISlaMonitor
         _assigneeResolver = assigneeResolver;
         _dispatcher = dispatcher;
         _timeProvider = timeProvider;
-        _options = options.Value;
         _logger = logger;
     }
 
@@ -60,8 +53,8 @@ public sealed class SlaMonitorSweepService : ISlaMonitor
     ///    because it is no longer Pending, which is the whole "cancel pending escalation
     ///    notifications on resolution" Deliverable, satisfied by construction rather than a
     ///    separate cancellation call (see ISlaEscalationStore.cs's header).
-    /// 3. For each breached task, resolve its owning tenant, resolve the configured escalation
-    ///    role within that tenant, record one SlaEscalations row per resolved recipient, and
+    /// 3. For each breached task, resolve its owning tenant, resolve that tenant's administrators
+    ///    (personas.manage holders; no role is matched by name), record one SlaEscalations row per resolved recipient, and
     ///    dispatch a real notification about the escalation - "notify a manager," per the
     ///    Deliverables' "(reassign or notify a manager)" choice.
     /// 4. A failure escalating one task is logged and does not abort the sweep for the rest -
@@ -80,12 +73,11 @@ public sealed class SlaMonitorSweepService : ISlaMonitor
             try
             {
                 var tenantId = await _taskStore.GetOwningTenantIdAsync(task.RunId).ConfigureAwait(false);
-                var escalationRule = AssigneeRule.Role(_options.EscalationRoleName);
-                var recipients = await _assigneeResolver.ResolveAsync(escalationRule, tenantId, cancellationToken).ConfigureAwait(false);
+                var recipients = await _assigneeResolver.ResolveTenantAdministratorsAsync(tenantId, cancellationToken).ConfigureAwait(false);
 
                 if (recipients.Count == 0)
                 {
-                    _logger.LogWarning("SLA breach on approval task {ApprovalTaskId} could not be escalated: no user holds role '{Role}' in tenant {TenantId}.", task.ApprovalTaskId, _options.EscalationRoleName, tenantId);
+                    _logger.LogWarning("SLA breach on approval task {ApprovalTaskId} could not be escalated: no tenant administrator (personas.manage) exists in tenant {TenantId}.", task.ApprovalTaskId, tenantId);
                     continue;
                 }
 

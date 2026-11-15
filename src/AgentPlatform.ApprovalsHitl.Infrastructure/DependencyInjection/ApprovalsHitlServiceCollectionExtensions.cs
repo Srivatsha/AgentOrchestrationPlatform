@@ -22,7 +22,6 @@ using AgentPlatform.Coordination.Application;
 using AgentPlatform.Coordination.Infrastructure;
 using AgentPlatform.MultiTenancy.Infrastructure.Persistence;
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;
-using AgentPlatform.ApprovalsHitl.Application.Options;
 using AgentPlatform.ApprovalsHitl.Application.Services;
 using AgentPlatform.ApprovalsHitl.Infrastructure.ExternalServices;
 using AgentPlatform.ApprovalsHitl.Infrastructure.Persistence;
@@ -35,7 +34,7 @@ public static class ApprovalsHitlServiceCollectionExtensions
     /// EF Core context both the Api and Worker hosts share.
     /// </summary>
     /// <param name="services">The service collection to register against.</param>
-    /// <param name="configuration">Used to resolve the <c>hitl.*</c> connection string, <see cref="ApprovalsHitlOptions"/>, and <see cref="SmtpEmailOptions"/>.</param>
+    /// <param name="configuration">Used to resolve the <c>hitl.*</c> connection string, and <see cref="SmtpEmailOptions"/>.</param>
     /// <returns>The same <paramref name="services"/> instance, for chaining.</returns>
     /// <remarks>
     /// Steps:
@@ -74,8 +73,6 @@ public static class ApprovalsHitlServiceCollectionExtensions
         services.AddScoped<INotificationDispatcher, NotificationDispatcher>();
         services.AddScoped<IApprovalTaskService, ApprovalTaskService>();
         services.AddScoped<ISlaMonitor, SlaMonitorSweepService>();
-
-        services.Configure<ApprovalsHitlOptions>(configuration.GetSection(ApprovalsHitlOptions.SectionName));
 
         services.Configure<SmtpEmailOptions>(configuration.GetSection(SmtpEmailOptions.SectionName));
         services.AddSingleton<ISmtpMailTransport>(sp =>

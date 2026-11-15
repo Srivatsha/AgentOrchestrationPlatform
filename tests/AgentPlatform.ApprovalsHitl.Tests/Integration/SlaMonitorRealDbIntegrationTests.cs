@@ -21,7 +21,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 using AgentPlatform.MultiTenancy.Domain.Exceptions;
-using AgentPlatform.ApprovalsHitl.Application.Options;
 using AgentPlatform.ApprovalsHitl.Application.Services;
 using AgentPlatform.ApprovalsHitl.Domain.Entities;
 using AgentPlatform.ApprovalsHitl.Domain.ValueObjects;
@@ -136,7 +135,7 @@ public sealed class SlaMonitorRealDbIntegrationTests : IClassFixture<SlaMonitorR
         var escalationStore = new EfSlaEscalationStore(sweepDb);
         var assigneeResolver = new EfAssigneeResolutionService(sweepDb);
         var dispatcher = new RecordingNotificationDispatcher();
-        var sweep = new SlaMonitorSweepService(sweepTaskStore, escalationStore, assigneeResolver, dispatcher, clock, Options.Create(new ApprovalsHitlOptions()), NullLogger<SlaMonitorSweepService>.Instance);
+        var sweep = new SlaMonitorSweepService(sweepTaskStore, escalationStore, assigneeResolver, dispatcher, clock, NullLogger<SlaMonitorSweepService>.Instance);
 
         var escalatedCount = await sweep.RunSweepAsync(CancellationToken.None);
 

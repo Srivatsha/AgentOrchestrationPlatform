@@ -8,10 +8,7 @@
 
 namespace AgentPlatform.ApprovalsHitl.Application.Services;
 
-using Microsoft.Extensions.Options;
-
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;
-using AgentPlatform.ApprovalsHitl.Application.Options;
 using AgentPlatform.ApprovalsHitl.Domain.Entities;
 using AgentPlatform.ApprovalsHitl.Domain.ValueObjects;
 
@@ -19,23 +16,24 @@ using AgentPlatform.ApprovalsHitl.Domain.ValueObjects;
 public sealed class ApprovalAuthorizationService : IApprovalAuthorizationService
 {
     private readonly IAssigneeResolutionService _assigneeResolver;
-    private readonly ApprovalsHitlOptions _options;
+    private readonly IApprovalProjectAccess _projectAccess;
 
     /// <summary>Creates the authorization service.</summary>
-    /// <param name="assigneeResolver">Used to check both the task's own assignee rule and the configured override role.</param>
-    /// <param name="options">Carries the configured override role name.</param>
-    public ApprovalAuthorizationService(IAssigneeResolutionService assigneeResolver, IOptions<ApprovalsHitlOptions> options)
+    /// <param name="assigneeResolver">Used to check the task's own assignee rule.</param>
+    /// <param name="projectAccess">The single Admin check (personas.manage via the database personas) used for the override.</param>
+    public ApprovalAuthorizationService(IAssigneeResolutionService assigneeResolver, IApprovalProjectAccess projectAccess)
     {
         _assigneeResolver = assigneeResolver;
-        _options = options.Value;
+        _projectAccess = projectAccess;
     }
 
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
     /// 1. Check whether the resolver matches the task's own stored AssigneeRule.
-    /// 2. If not, check whether the resolver holds the configured override role within the
-    ///    task's owning tenant - "a role with override permission," per the Security checklist.
+    /// 2. If not, check whether the resolver is a tenant administrator (personas.manage held through a
+    ///    database persona in the task's owning tenant) - "a role with override permission," per the
+    ///    Security checklist. No role is matched by name.
     /// 3. Authorized if either check passes.
     /// </remarks>
     public async Task<bool> CanResolveAsync(ApprovalTask task, Guid tenantId, UserId resolver, CancellationToken cancellationToken)
@@ -45,7 +43,6 @@ public sealed class ApprovalAuthorizationService : IApprovalAuthorizationService
             return true;
         }
 
-        var overrideRule = AssigneeRule.Role(_options.OverrideRoleName);
-        return await _assigneeResolver.IsMemberAsync(overrideRule, tenantId, resolver, cancellationToken).ConfigureAwait(false);
+        return await _projectAccess.IsTenantAdministratorAsync(tenantId, resolver.Value, cancellationToken).ConfigureAwait(false);
     }
 }

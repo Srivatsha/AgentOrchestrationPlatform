@@ -12,7 +12,6 @@ using Microsoft.Extensions.Options;
 
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;
 using AgentPlatform.ApprovalsHitl.Application.Models;
-using AgentPlatform.ApprovalsHitl.Application.Options;
 using AgentPlatform.ApprovalsHitl.Domain.Enums;
 using AgentPlatform.ApprovalsHitl.Domain.ValueObjects;
 using AgentPlatform.ApprovalsHitl.Infrastructure.Persistence.Records;
@@ -23,20 +22,17 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
     private readonly ApprovalsHitlDbContext _db;
     private readonly IAssigneeResolutionService _assigneeResolver;
 
-    private readonly ApprovalsHitlOptions _options;
     private readonly IApprovalProjectAccess _projectAccess;
 
     /// <summary>Creates the query service.</summary>
     /// <param name="db">The tenant-scoped EF Core context.</param>
     /// <param name="assigneeResolver">Used to check role-based assignee membership per candidate task.</param>
-    /// <param name="options">Supplies the override role name.</param>
     /// <param name="projectAccess">Project-membership scope; tasks of projects the caller cannot reach are excluded in the query.</param>
-    public EfApprovalTaskQuery(ApprovalsHitlDbContext db, IAssigneeResolutionService assigneeResolver, IOptions<ApprovalsHitlOptions> options, IApprovalProjectAccess projectAccess)
+    public EfApprovalTaskQuery(ApprovalsHitlDbContext db, IAssigneeResolutionService assigneeResolver, IApprovalProjectAccess projectAccess)
     {
         _projectAccess = projectAccess;
         _db = db;
         _assigneeResolver = assigneeResolver;
-        _options = options.Value;
     }
 
     /// <inheritdoc />
@@ -181,11 +177,11 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
                     && d.ProjectId != null && !allowed.Contains(d.ProjectId.Value)))));
     }
 
-    /// <summary>Whether the user holds the configured override role (default Admin) in the tenant.</summary>
+    /// <summary>Whether the user is a tenant administrator (personas.manage via the database personas) in the tenant.</summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="userId">The user.</param>
     private Task<bool> HoldsOverrideRoleAsync(Guid tenantId, UserId userId) =>
-        _assigneeResolver.IsMemberAsync(AssigneeRule.Role(_options.OverrideRoleName), tenantId, userId, CancellationToken.None);
+        _projectAccess.IsTenantAdministratorAsync(tenantId, userId.Value, CancellationToken.None);
 
     /// <summary>Maps one EF-mapped <see cref="ApprovalTaskRecord"/> to its full read-side <see cref="ApprovalTaskDetail"/>.</summary>
     /// <param name="record">The record read back from the database.</param>
