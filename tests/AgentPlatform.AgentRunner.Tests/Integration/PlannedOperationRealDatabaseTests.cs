@@ -6,6 +6,8 @@
 //     OPERATION_NOT_AVAILABLE, is covered by PinnedToolBindingOperationTests because no shipped connector is partly Available); an existing HttpApi tool with a NULL operation key, read from SQL, still invokes as "request";
 //   * promotion: an agent version that pins a tool of such a connector is refused with CONNECTOR_NOT_AVAILABLE, and the panel's
 //     check and the enforced promote path agree.
+// The operation-level code, OPERATION_NOT_AVAILABLE, is proved the same way (promotion check, enforced promotion and the run
+// stage over SQL) on a ThrowawayConnector that has an Available operation next to its Planned "later" one.
 // The database does not check Status, so these tests reach a Published Planned row with plain SQL, the way no caller could.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
@@ -120,5 +122,64 @@ public sealed class PlannedOperationRealDatabaseTests
         Assert.Contains(check.Issues, i => i.Code == "CONNECTOR_NOT_AVAILABLE" && i.NodeId == "agent1" && i.Message.Contains("planned_pin"));
         Assert.Contains(thrown.Issues, i => i.Code == "CONNECTOR_NOT_AVAILABLE");
         Assert.Empty(await registry.DeclaredScopesAsync(versionId));
+    }
+
+    /// <summary>Creates a Published tool version on the throwaway connector's Planned "later" operation: saved on "fetch", switched and published with SQL.</summary>
+    private static async Task<Guid> PublishedLaterToolAsync(World world, ThrowawayConnector connector, string name)
+    {
+        var (_, versionId) = await CreateConnectorToolAsync(world, connector.Type, "fetch", name, publish: false);
+        await ExecAsync("UPDATE agents.ToolVersions SET ConnectorOperationKey = 'later' WHERE ToolVersionId = @V;", ("@V", versionId));
+        await ExecAsync(
+            @"UPDATE tv SET Status = 'Published', PublishedBy = @P, PublishedAt = SYSUTCDATETIME(), CapturedToolName = t.Name, CapturedToolDescription = t.Description
+              FROM agents.ToolVersions tv INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId WHERE tv.ToolVersionId = @V;",
+            ("@P", world.Approver.UserId), ("@V", versionId));
+        return versionId;
+    }
+
+    /// <summary>B4(c): a connector with an Available operation whose pinned tool uses a Planned one is refused at promotion with OPERATION_NOT_AVAILABLE, in the panel's check and the enforced path alike.</summary>
+    [Fact]
+    public async Task AgentPinningAPlannedOperationOfAMixedConnector_IsRefusedAtPromotion_WithTheOperationCode()
+    {
+        await using var connector = await ThrowawayConnector.CreateAsync();
+        var world = await CreateWorldAsync();
+        var toolVersion = await PublishedLaterToolAsync(world, connector, "mixed_later_pin");
+        var (agentId, agentVersion) = await CreateAgentAsync(world, "agent", null, 5, 8000, Array.Empty<Guid>(), publish: false);
+        await ExecAsync("INSERT INTO agents.AgentVersionTools (AgentVersionId, ToolVersionId) VALUES (@A, @T);", ("@A", agentVersion), ("@T", toolVersion));
+        await ExecAsync(
+            "UPDATE agents.AgentVersions SET Status = 'Published', PublishedBy = @P, PublishedAt = SYSUTCDATETIME() WHERE AgentVersionId = @V;",
+            ("@P", world.Approver.UserId), ("@V", agentVersion));
+        await using var registry = new RegistryPromotionKit(world.TenantId);
+        var (workflowId, versionId) = await registry.SaveAgentWorkflowAsync(world.Author.UserId, agentId, agentVersion, "task");
+
+        var check = await registry.GetCheckAsync(workflowId, versionId);
+        var thrown = await Assert.ThrowsAsync<WorkflowVersionNotPromotableException>(() => registry.PromoteAsync(versionId, world.Approver.UserId));
+
+        Assert.Contains(check.Issues, i => i.Code == "OPERATION_NOT_AVAILABLE" && i.NodeId == "agent1" && i.Message.Contains("mixed_later_pin"));
+        Assert.DoesNotContain(check.Issues, i => i.Code == "CONNECTOR_NOT_AVAILABLE");
+        Assert.Contains(thrown.Issues, i => i.Code == "OPERATION_NOT_AVAILABLE");
+        Assert.Empty(await registry.DeclaredScopesAsync(versionId));
+    }
+
+    /// <summary>B4(e): a tool version on a Planned operation of a connector that has an Available one, read from SQL, is refused by the real binding with OPERATION_NOT_AVAILABLE and nothing executes.</summary>
+    [Fact]
+    public async Task PlannedOperationOfAMixedConnector_ReadFromSql_IsRefusedAtRunWithTheOperationCode()
+    {
+        await using var connector = await ThrowawayConnector.CreateAsync();
+        var world = await CreateWorldAsync();
+        var versionId = await PublishedLaterToolAsync(world, connector, "mixed_later_run");
+        var definition = await ReadAsync(world, versionId);
+        Assert.Equal("Planned", definition.OperationStatus);
+        Assert.True(definition.ConnectorHasAvailableOperation);
+        var binding = Binding(definition, out var registry, out var sessions);
+
+        var result = await binding.InvokeAsync(new ToolInvocationRequest(Guid.NewGuid(), "c1", "mixed_later_run", "{}"), CancellationToken.None);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(ToolInvocationErrorKind.Refused, result.ErrorKind);
+        Assert.Contains("OPERATION_NOT_AVAILABLE", result.ResultJson);
+        Assert.DoesNotContain("CONNECTOR_NOT_AVAILABLE", result.ResultJson);
+        Assert.Empty(registry.Created);
+        Assert.Empty(sessions.Opens);
+        Assert.Empty(registry.Connector.Invocations);
     }
 }

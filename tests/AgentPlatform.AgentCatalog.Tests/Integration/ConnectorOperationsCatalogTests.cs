@@ -5,7 +5,14 @@
 // (SchemaVersion default 1, Source check), the shape of the table's constraints, the grants arrangement for the one
 // shared app_role (INSERT/UPDATE allowed for the registrar, DELETE denied), agents.ToolVersions.ConnectorOperationKey
 // (composite foreign key, NULL allowed, frozen once Published), and the migration plus the dev seed being safe to run again.
-// The re-run test ALTERs a trigger on agents.ToolVersions, so its class runs alone (no parallel collections).
+// Concurrency guarantee (real, and limited): the SchemaMutating collection below only stops other test CLASSES OF THIS
+// PROJECT from running in parallel with these tests; test projects (Toolkit, Gateway, Runner, Registry) run in separate
+// processes at the same time against the same database. So nothing here relies on being alone: every fingerprint and count is
+// scoped to Source = 'Migration' rows (rows only a migration owns; other projects only insert Builtin/Definition throwaway rows),
+// and the two tests that re-run the migration script (which ALTERs the trigger on agents.ToolVersions and re-MERGEs seeded rows)
+// do it inside a transaction that is always rolled back, so no drift, trigger text or SchemaVersion change is ever visible to
+// another process. That ALTER TRIGGER takes a schema-modification lock on agents.ToolVersions for the length of the transaction,
+// so a concurrent writer to that table waits briefly; if this test is picked as a deadlock victim (1205) it retries once.
 
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -27,7 +34,10 @@ public sealed class SchemaMutatingCollection
 [Collection(SchemaMutatingCollection.Name)]
 public sealed class ConnectorOperationsCatalogTests
 {
-    private const string SeededOps = "FROM connectors.ConnectorOperations WHERE Source = 'Migration'";
+    /// <summary>The three connector types migration 0044 seeds; other test projects create throwaway connectors (some with Source 'Migration'), so seeded-row queries name the types too.</summary>
+    private const string SeededTypes = "('BrowserAutomation', 'Mainframe3270', 'Slack')";
+
+    private const string SeededOps = "FROM connectors.ConnectorOperations WHERE Source = 'Migration' AND ConnectorType IN " + SeededTypes;
 
     /// <summary>Reads rows as pipe-joined text so a test can compare whole result sets.</summary>
     /// <param name="sql">The query.</param>
@@ -73,7 +83,7 @@ public sealed class ConnectorOperationsCatalogTests
     [Fact]
     public async Task Seed_BrowserOperations_AreGroupedByCategory()
     {
-        var rows = await RowsAsync("SELECT Category, COUNT(*) FROM connectors.ConnectorOperations WHERE ConnectorType = 'BrowserAutomation' GROUP BY Category ORDER BY 1;");
+        var rows = await RowsAsync("SELECT Category, COUNT(*) FROM connectors.ConnectorOperations WHERE ConnectorType = 'BrowserAutomation' AND Source = 'Migration' GROUP BY Category ORDER BY 1;");
         Assert.Equal(new[] { "Browser session|11", "Element interaction|10", "High risk|3", "Reading and extraction|7", "Synchronization|3" }, rows);
     }
 
@@ -88,9 +98,9 @@ public sealed class ConnectorOperationsCatalogTests
     [Fact]
     public async Task HighRisk_IsExactlyTheThreeBrowserOperations()
     {
-        var rows = await RowsAsync("SELECT OperationKey + '|' + Category + '|' + Status FROM connectors.ConnectorOperations WHERE Risk = 'High' ORDER BY OperationKey;");
+        var rows = await RowsAsync($"SELECT OperationKey + '|' + Category + '|' + Status {SeededOps} AND Risk = 'High' ORDER BY OperationKey;");
         Assert.Equal(new[] { "block_user_input|High risk|Planned", "inject_javascript|High risk|Planned", "set_browser_data|High risk|Planned" }, rows);
-        Assert.Empty(await RowsAsync("SELECT 1 FROM connectors.ConnectorOperations WHERE Category = 'High risk' AND Risk <> 'High';"));
+        Assert.Empty(await RowsAsync($"SELECT 1 {SeededOps} AND Category = 'High risk' AND Risk <> 'High';"));
     }
 
     /// <summary>Both schema columns are valid JSON Schema objects on every seeded row; every row has an output schema.</summary>
@@ -116,16 +126,20 @@ public sealed class ConnectorOperationsCatalogTests
     public async Task SchemaVersion_DefaultsToOne_AndSourceIsMigrationForTheSeed()
     {
         Assert.Equal(new[] { "1|Migration|40" }, await RowsAsync($"SELECT SchemaVersion, Source, COUNT(*) {SeededOps} GROUP BY SchemaVersion, Source;"));
-        var key = "ver_" + Guid.NewGuid().ToString("N")[..8];
+        // A throwaway connector (not Slack): a transient extra Slack row would disturb other test projects counting Slack operations.
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var type = "VerTest" + suffix;
+        var key = "ver_" + suffix;
         try
         {
-            await ExecAsync($"INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, Source) VALUES ('Slack', '{key}', 'x', 'x', 'x', '{{}}', '{{}}', 'Read', 'Definition');");
+            await ExecAsync($"INSERT INTO connectors.ConnectorRegistry (ConnectorType, DisplayName, Version, EngineType, Source) VALUES ('{type}', 'x', '1', 'Test', 'Builtin');");
+            await ExecAsync($"INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, Source) VALUES ('{type}', '{key}', 'x', 'x', 'x', '{{}}', '{{}}', 'Read', 'Definition');");
             Assert.Equal(1, await ScalarAsync($"SELECT SchemaVersion FROM connectors.ConnectorOperations WHERE OperationKey = '{key}';"));
             Assert.Equal(547, (await FailsAsync($"UPDATE connectors.ConnectorOperations SET SchemaVersion = 0 WHERE OperationKey = '{key}';")).Number);
         }
         finally
         {
-            await ExecAsync($"DELETE FROM connectors.ConnectorOperations WHERE OperationKey = '{key}';");
+            await ExecAsync($"DELETE FROM connectors.ConnectorOperations WHERE ConnectorType = '{type}'; DELETE FROM connectors.ConnectorRegistry WHERE ConnectorType = '{type}';");
         }
     }
 
@@ -206,7 +220,8 @@ public sealed class ConnectorOperationsCatalogTests
         Assert.Equal("HttpApi", (await RowsAsync("SELECT EngineType FROM connectors.ConnectorRegistry WHERE ConnectorType = 'HttpApi';")).Single());
         var shape = await RowsAsync("SELECT name + '|' + CASE is_nullable WHEN 1 THEN 'null' ELSE 'notnull' END FROM sys.columns WHERE object_id = OBJECT_ID('connectors.ConnectorRegistry') AND name IN ('EngineType','Source','TenantId') ORDER BY name;");
         Assert.Equal(new[] { "EngineType|notnull", "Source|notnull", "TenantId|null" }, shape);
-        Assert.Empty(await RowsAsync("SELECT 1 FROM connectors.ConnectorRegistry WHERE EngineType = '' OR TenantId IS NOT NULL;"));
+        // Scoped to platform-owned rows: concurrent tests legitimately create tenant-owned (Definition) connectors.
+        Assert.Empty(await RowsAsync("SELECT 1 FROM connectors.ConnectorRegistry WHERE Source IN ('Migration', 'Builtin') AND (EngineType = '' OR TenantId IS NOT NULL);"));
     }
 
     /// <summary>A registry row needs an engine and a valid Source; TenantId must name a real tenant; ConnectorType stays globally unique.</summary>
@@ -251,10 +266,12 @@ public sealed class ConnectorOperationsCatalogTests
     [InlineData("NoSuchConnector", "x", "Read", "Normal", "Planned", 547)]
     public async Task InvalidValues_AreRefused(string connector, string key, string side, string risk, string status, int expectedError)
     {
-        var before = await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectorOperations;");
+        // Counted for the refused pair only (not the whole table), so concurrent throwaway rows cannot disturb the check.
+        var countSql = $"SELECT COUNT(*) FROM connectors.ConnectorOperations WHERE ConnectorType = '{connector}' AND OperationKey = '{key}';";
+        var before = await ScalarAsync(countSql);
         var error = await FailsAsync(InsertSql(connector, key, side, risk, status));
         Assert.Equal(expectedError, error.Number);
-        Assert.Equal(before, await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectorOperations;"));
+        Assert.Equal(before, await ScalarAsync(countSql));
     }
 
     /// <summary>A schema column that is not JSON is refused.</summary>
@@ -360,47 +377,128 @@ public sealed class ConnectorOperationsCatalogTests
     }
 
     /// <summary>
-    /// Running the migration script and the dev seed again (on a database that already holds every row) changes no row,
-    /// schema text or count, and does not touch a runtime-registered (Builtin) HttpApi row. The class runs alone because
-    /// the script ALTERs a trigger on agents.ToolVersions, which other tests use.
+    /// Running the migration script and the dev seed again (on a database that already holds every row) changes no
+    /// migration-owned row, schema text or count, and does not touch the runtime-registered (Builtin) HttpApi rows.
+    /// Steps: (1) arrange the HttpApi rows; (2) in one transaction that is always rolled back, lock the HttpApi rows, take a
+    /// fingerprint of the Source = 'Migration' rows plus the HttpApi rows, run the script once and the dev seed twice, and
+    /// compare the fingerprint. Nothing the script changes (including the trigger ALTER) outlives the transaction.
     /// </summary>
     [Fact]
     public async Task Migration_IsRerunnable()
     {
         await CreateTenantAsync(); // arranges the Builtin HttpApi row and its 'request' operation
-        const string fingerprint = "SELECT (SELECT COUNT(*) FROM connectors.ConnectorOperations), (SELECT COUNT(*) FROM connectors.ConnectorRegistry), (SELECT COUNT(*) FROM connectors.ConnectorCapabilities), (SELECT CHECKSUM_AGG(CHECKSUM(ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, CredentialScopeHint, Risk, Status, MinConnectorVersion, SortOrder, SchemaVersion, Source)) FROM connectors.ConnectorOperations), (SELECT CHECKSUM_AGG(CHECKSUM(ConnectorId, ConnectorType, DisplayName, Version, EngineType, Source, TenantId)) FROM connectors.ConnectorRegistry);";
-        var before = await RowsAsync(fingerprint);
-        await RunScriptAsync(Path.Combine("Schema", "0044_Connectors_OperationsCatalog.sql"));
-        await RunScriptAsync(Path.Combine("DevSeed", "0002_DevConnectorRegistry.sql"));
-        await RunScriptAsync(Path.Combine("DevSeed", "0002_DevConnectorRegistry.sql"));
-        Assert.Equal(before, await RowsAsync(fingerprint));
+        const string lockHttpApi = "SELECT COUNT(*) FROM connectors.ConnectorOperations WITH (UPDLOCK, HOLDLOCK) WHERE ConnectorType = 'HttpApi'; SELECT COUNT(*) FROM connectors.ConnectorRegistry WITH (UPDLOCK, HOLDLOCK) WHERE ConnectorType = 'HttpApi';";
+        // Scope: the seeded Migration rows of the three seeded types, plus HttpApi (locked above). Throwaway connectors of other
+        // processes are outside both sets.
+        const string scopeOps = "(ConnectorType IN ('BrowserAutomation', 'Mainframe3270', 'Slack') AND Source = 'Migration') OR ConnectorType = 'HttpApi'";
+        const string scopeRegistry = scopeOps;
+        const string scopeCapabilities = "(r.ConnectorType IN ('BrowserAutomation', 'Mainframe3270', 'Slack') AND r.Source = 'Migration') OR r.ConnectorType = 'HttpApi'";
+        const string fingerprint =
+            @"SELECT (SELECT COUNT(*) FROM connectors.ConnectorOperations WHERE " + scopeOps + @"),
+                     (SELECT COUNT(*) FROM connectors.ConnectorRegistry WHERE " + scopeRegistry + @"),
+                     (SELECT COUNT(*) FROM connectors.ConnectorCapabilities c JOIN connectors.ConnectorRegistry r ON r.ConnectorId = c.ConnectorId WHERE " + scopeCapabilities + @"),
+                     (SELECT CHECKSUM_AGG(CHECKSUM(ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, CredentialScopeHint, Risk, Status, MinConnectorVersion, SortOrder, SchemaVersion, Source)) FROM connectors.ConnectorOperations WHERE " + scopeOps + @"),
+                     (SELECT CHECKSUM_AGG(CHECKSUM(ConnectorId, ConnectorType, DisplayName, Version, EngineType, Source, TenantId)) FROM connectors.ConnectorRegistry WHERE " + scopeRegistry + @");";
+        await InRolledBackTransactionAsync(async (connection, transaction) =>
+        {
+            await RowsAsync(connection, transaction, lockHttpApi);
+            var before = await RowsAsync(connection, transaction, fingerprint);
+            await RunScriptAsync(connection, transaction, Path.Combine("Schema", "0044_Connectors_OperationsCatalog.sql"));
+            await RunScriptAsync(connection, transaction, Path.Combine("DevSeed", "0002_DevConnectorRegistry.sql"));
+            await RunScriptAsync(connection, transaction, Path.Combine("DevSeed", "0002_DevConnectorRegistry.sql"));
+            Assert.Equal(before, await RowsAsync(connection, transaction, fingerprint));
+        });
     }
 
     /// <summary>
     /// Re-running the migration converges a drifted Migration-owned row back to the script and raises SchemaVersion by one
-    /// because its schema changed; a second run changes nothing. SchemaVersion is reset afterwards so the seed assertions hold.
+    /// because its schema changed; a second run changes nothing. The migration only converges rows its own script names, so
+    /// the drifted row has to be a seeded one (a throwaway row would be ignored); the drift, the convergence and the
+    /// SchemaVersion bump therefore happen inside a transaction that is always rolled back and are never visible elsewhere.
     /// </summary>
     [Fact]
     public async Task Migration_Rerun_ConvergesDriftAndBumpsSchemaVersion()
     {
         const string probe = "SELECT SchemaVersion, DisplayName, InputSchema FROM connectors.ConnectorOperations WHERE ConnectorType = 'Slack' AND OperationKey = 'post_message';";
         var original = (await RowsAsync(probe)).Single();
-        try
+        await InRolledBackTransactionAsync(async (connection, transaction) =>
         {
-            await ExecAsync("UPDATE connectors.ConnectorOperations SET DisplayName = 'drifted', InputSchema = '{\"type\":\"object\"}' WHERE ConnectorType = 'Slack' AND OperationKey = 'post_message';");
-            await RunScriptAsync(Path.Combine("Schema", "0044_Connectors_OperationsCatalog.sql"));
-            var converged = (await RowsAsync(probe)).Single();
+            await using (var drift = connection.CreateCommand())
+            {
+                drift.Transaction = transaction;
+                drift.CommandText = "UPDATE connectors.ConnectorOperations SET DisplayName = 'drifted', InputSchema = '{\"type\":\"object\"}' WHERE ConnectorType = 'Slack' AND OperationKey = 'post_message';";
+                Assert.Equal(1, await drift.ExecuteNonQueryAsync());
+            }
+
+            await RunScriptAsync(connection, transaction, Path.Combine("Schema", "0044_Connectors_OperationsCatalog.sql"));
+            var converged = (await RowsAsync(connection, transaction, probe)).Single();
             Assert.StartsWith("2|", converged, StringComparison.Ordinal);
             Assert.Equal(original[2..], converged[2..]);
-            await RunScriptAsync(Path.Combine("Schema", "0044_Connectors_OperationsCatalog.sql"));
-            Assert.Equal(converged, (await RowsAsync(probe)).Single());
-        }
-        finally
-        {
-            await ExecAsync("UPDATE connectors.ConnectorOperations SET SchemaVersion = 1 WHERE ConnectorType = 'Slack' AND OperationKey = 'post_message';");
-        }
+            await RunScriptAsync(connection, transaction, Path.Combine("Schema", "0044_Connectors_OperationsCatalog.sql"));
+            Assert.Equal(converged, (await RowsAsync(connection, transaction, probe)).Single());
+        });
 
-        Assert.Equal(original, (await RowsAsync(probe)).Single());
+        Assert.Equal(original, (await RowsAsync(probe)).Single()); // rolled back: no other process ever saw the drift
+    }
+
+    /// <summary>
+    /// Runs a body on one connection inside a transaction that is always rolled back; retried once when chosen as a deadlock victim.
+    /// Steps: (1) open a connection and begin a transaction; (2) run the body; (3) roll back whatever happened; (4) on error 1205
+    /// on the first attempt, start again once.
+    /// </summary>
+    /// <param name="body">The work to run with the connection and its transaction.</param>
+    private static async Task InRolledBackTransactionAsync(Func<SqlConnection, SqlTransaction, Task> body)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            await using var connection = new SqlConnection(ConnectionString);
+            await connection.OpenAsync();
+            await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+            try
+            {
+                await body(connection, transaction);
+                return;
+            }
+            catch (SqlException ex) when (ex.Number == 1205 && attempt == 1)
+            {
+                // Deadlock victim: SQL Server already rolled the transaction back; run the body once more.
+            }
+            finally
+            {
+                try
+                {
+                    await transaction.RollbackAsync();
+                }
+                catch (InvalidOperationException)
+                {
+                    // Already rolled back by the deadlock victim handling.
+                }
+            }
+        }
+    }
+
+    /// <summary>Reads rows as pipe-joined text inside an open transaction.</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">Its transaction.</param>
+    /// <param name="sql">The query.</param>
+    /// <returns>One string per row of the last result set.</returns>
+    private static async Task<List<string>> RowsAsync(SqlConnection connection, SqlTransaction transaction, string sql)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        var rows = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync();
+        do
+        {
+            rows.Clear();
+            while (await reader.ReadAsync())
+            {
+                rows.Add(string.Join("|", Enumerable.Range(0, reader.FieldCount).Select(i => reader.GetValue(i).ToString())));
+            }
+        }
+        while (await reader.NextResultAsync());
+        return rows;
     }
 
     /// <summary>Builds an INSERT of a catalog row with valid JSON and the given enum-like values.</summary>
@@ -424,9 +522,11 @@ public sealed class ConnectorOperationsCatalogTests
         return versionId;
     }
 
-    /// <summary>Executes a migration script batch by batch against the test database.</summary>
+    /// <summary>Executes a migration script batch by batch on an open connection, inside its transaction.</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">Its transaction.</param>
     /// <param name="relative">Path under Scripts, for example Schema\0044_....sql.</param>
-    private static async Task RunScriptAsync(string relative)
+    private static async Task RunScriptAsync(SqlConnection connection, SqlTransaction transaction, string relative)
     {
         var dir = AppContext.BaseDirectory;
         string? path = null;
@@ -443,11 +543,10 @@ public sealed class ConnectorOperationsCatalogTests
 
         Assert.NotNull(path);
         var batches = Regex.Split(await File.ReadAllTextAsync(path!), @"^\s*GO\s*$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
-        await using var connection = new SqlConnection(ConnectionString);
-        await connection.OpenAsync();
         foreach (var batch in batches.Where(b => !string.IsNullOrWhiteSpace(b)))
         {
             await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
             command.CommandText = batch;
             await command.ExecuteNonQueryAsync();
         }

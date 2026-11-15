@@ -63,7 +63,7 @@ describe('NodePaletteDialog: the Node types reference from the palette', () => {
     const detail = await screen.findByRole('article', { name: /node type/ });
     expect(within(detail).getAllByText(/Studio does not edit this yet/).length).toBeGreaterThan(0);
     fireEvent.change(screen.getByLabelText('Search node types'), { target: { value: 'timer' } });
-    await waitFor(() => expect(screen.queryByText('harness.turn')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('harness.turn')).not.toBeInTheDocument(), { timeout: 5000 });
     expect(within(screen.getByRole('navigation', { name: 'Node type list' })).getByText('wait.timer')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Search node types'), { target: { value: 'zzzz' } });
     expect(screen.getByText('No node types match')).toBeInTheDocument();

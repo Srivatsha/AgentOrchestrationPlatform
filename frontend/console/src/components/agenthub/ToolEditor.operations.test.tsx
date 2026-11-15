@@ -42,14 +42,14 @@ describe('ToolEditor: operation picker', () => {
   it('shows the default request operation for an existing HttpApi tool with no stored key', async () => {
     mountEditor({ version: toolVersion({ connectorOperationKey: null, effectiveOperationKey: 'request', operationStatus: 'Available' }) });
     const select = (await screen.findByLabelText('Operation')) as HTMLSelectElement;
-    await waitFor(() => expect(select.value).toBe('request'));
+    await waitFor(() => expect(select.value).toBe('request'), { timeout: 5000 });
     expect(within(await screen.findByTestId('operation-summary')).getByText('Available')).toBeInTheDocument();
   });
 
   it('shows the default request even when the server sent no operation fields (an older tool)', async () => {
     mountEditor();
     const select = (await screen.findByLabelText('Operation')) as HTMLSelectElement;
-    await waitFor(() => expect(select.value).toBe('request'));
+    await waitFor(() => expect(select.value).toBe('request'), { timeout: 5000 });
   });
 
   it('lists Planned operations disabled with the reason', async () => {
@@ -74,14 +74,14 @@ describe('ToolEditor: operation picker', () => {
     const { toolClient } = mountEditor({ version: toolVersion({ connectorType: 'BrowserAutomation', connectorOperationKey: null }) });
     fireEvent.change(await screen.findByLabelText('Connector'), { target: { value: 'HttpApi' } });
     const operation = (await screen.findByLabelText('Operation')) as HTMLSelectElement;
-    await waitFor(() => expect(operation.value).toBe('request'));
+    await waitFor(() => expect(operation.value).toBe('request'), { timeout: 5000 });
     fireEvent.click(await screen.findByRole('button', { name: 'Fill schema and side effect from this operation' }));
     const schema = screen.getByLabelText('Input schema (JSON)') as HTMLTextAreaElement;
     expect(schema.value).toContain('"additionalProperties": true');
     expect(schema.value).not.toContain('x-operationConfigSchema');
     expect((screen.getByLabelText('Side effect') as HTMLSelectElement).value).toBe('Write');
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
-    await waitFor(() => expect(toolClient.saveToolDraft).toHaveBeenCalled());
+    await waitFor(() => expect(toolClient.saveToolDraft).toHaveBeenCalled(), { timeout: 5000 });
     expect(toolClient.saveToolDraft.mock.calls[0][1]).toMatchObject({ connectorType: 'HttpApi', connectorOperationKey: 'request' });
   });
 

@@ -24,8 +24,9 @@ public sealed class ToolConnectorOperationTests
 {
     /// <summary>
     /// A throwaway connector with one Available operation ("fetch") and one Planned operation ("later"), inserted with plain SQL
-    /// (Source Migration, so no registration touches it) and removed on dispose. It exists only to prove the operation-level code,
-    /// because every shipped connector is either fully Available or fully Planned. No tool version is ever saved against it.
+    /// (Source Builtin, a unique type name, so no registration and no seeded-row query of another test touches it) and removed on
+    /// dispose. It exists only to prove the operation-level code, because every shipped connector is either fully Available or
+    /// fully Planned. Tests save a draft against "fetch" and reach "later" with plain SQL (the composite foreign key allows it).
     /// </summary>
     private sealed class MixedConnector : IAsyncDisposable
     {
@@ -40,19 +41,34 @@ public sealed class ToolConnectorOperationTests
             var connector = new MixedConnector("Mixed" + Guid.NewGuid().ToString("N")[..12]);
             await ExecAsync(
                 @"INSERT INTO connectors.ConnectorRegistry (ConnectorId, ConnectorType, DisplayName, Version, EngineType, Source)
-                  VALUES (NEWID(), @T, N'Mixed test connector', N'1.0.0', N'Test', N'Migration');
+                  VALUES (NEWID(), @T, N'Mixed test connector', N'1.0.0', N'Test', N'Builtin');
                   INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, Status, Source)
-                  VALUES (@T, N'fetch', N'Fetch', N'Test', N'An available operation.', N'{""type"":""object""}', N'{""type"":""object""}', N'Read', N'Available', N'Migration'),
-                         (@T, N'later', N'Later', N'Test', N'A planned operation.', N'{""type"":""object""}', N'{""type"":""object""}', N'Read', N'Planned', N'Migration');",
+                  VALUES (@T, N'fetch', N'Fetch', N'Test', N'An available operation.', N'{""type"":""object""}', N'{""type"":""object""}', N'Read', N'Available', N'Builtin'),
+                         (@T, N'later', N'Later', N'Test', N'A planned operation.', N'{""type"":""object""}', N'{""type"":""object""}', N'Read', N'Planned', N'Builtin');",
                 ("@T", connector.Type));
             return connector;
         }
 
-        /// <summary>Removes the operations and the connector row.</summary>
-        public async ValueTask DisposeAsync() =>
-            await ExecAsync(
-                "DELETE FROM connectors.ConnectorOperations WHERE ConnectorType = @T; DELETE FROM connectors.ConnectorRegistry WHERE ConnectorType = @T;",
-                ("@T", Type));
+        /// <summary>
+        /// Removes the connector's Draft tool versions, then its operations and registry row. A Published tool version can never be
+        /// deleted (trigger TR_ToolVersions_PublishedNotDeletable), so when a test published one the cleanup stops at the foreign key
+        /// (error 547) and the uniquely named connector stays, harmlessly: other tests' seeded-row queries name the seeded types.
+        /// </summary>
+        public async ValueTask DisposeAsync()
+        {
+            try
+            {
+                await ExecAsync(
+                    @"DELETE FROM agents.ToolVersions WHERE ConnectorType = @T AND Status <> 'Published';
+                      DELETE FROM connectors.ConnectorOperations WHERE ConnectorType = @T;
+                      DELETE FROM connectors.ConnectorRegistry WHERE ConnectorType = @T;",
+                    ("@T", Type));
+            }
+            catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 547)
+            {
+                // A Published tool version pins this connector for good; leave the throwaway rows.
+            }
+        }
     }
 
     private static string Name() => "op_" + Guid.NewGuid().ToString("N")[..12];
@@ -247,5 +263,95 @@ public sealed class ToolConnectorOperationTests
 
         var onPublish = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => approver.Agents.PublishVersionAsync(agentVersion, reviewed.RowVersion, default));
         Assert.Equal(ConnectorOperationRule.ConnectorNotAvailableCode, onPublish.Code);
+    }
+
+    /// <summary>Moves a draft of the Mixed connector to its Planned "later" operation with plain SQL, as no caller could.</summary>
+    /// <param name="versionId">The draft tool version.</param>
+    private static Task PointAtLaterAsync(Guid versionId) =>
+        ExecAsync("UPDATE agents.ToolVersions SET ConnectorOperationKey = 'later' WHERE ToolVersionId = @V;", ("@V", versionId));
+
+    /// <summary>Marks a tool version Published with plain SQL, as no caller could, to reach a Published Planned version.</summary>
+    /// <param name="versionId">The tool version.</param>
+    /// <param name="publisher">The publishing user.</param>
+    private static Task PublishWithSqlAsync(Guid versionId, Guid publisher) =>
+        ExecAsync(
+            @"UPDATE tv SET Status = 'Published', PublishedBy = @P, PublishedAt = SYSUTCDATETIME(), CapturedToolName = t.Name, CapturedToolDescription = t.Description
+              FROM agents.ToolVersions tv INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId WHERE tv.ToolVersionId = @V;",
+            ("@P", publisher), ("@V", versionId));
+
+    /// <summary>
+    /// B4(a): a draft of a connector that has an Available operation, pointed at its Planned operation behind the writer's back, is
+    /// refused at publish with OPERATION_NOT_AVAILABLE (the connector-wide code does not apply) and stays a Draft.
+    /// </summary>
+    [Fact]
+    public async Task PlannedOperationOfAMixedConnector_IsRefusedAtToolPublish_AndTheVersionStaysADraft()
+    {
+        await using var mixed = await MixedConnector.CreateAsync();
+        var (_, author, approver) = await WorldAsync();
+        var toolId = await NewToolAsync(author);
+        var versionId = await author.Tools.SaveDraftVersionAsync(toolId, ToolDraft(connector: mixed.Type) with { ConnectorOperationKey = "fetch" }, default);
+        await PointAtLaterAsync(versionId);
+        var reviewed = await ReadAsync(approver, versionId);
+        Assert.Equal("Planned", reviewed.OperationStatus);
+        Assert.True(reviewed.ConnectorHasAvailableOperation);
+
+        var error = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => approver.Tools.PublishVersionAsync(versionId, reviewed.RowVersion, default));
+
+        Assert.Equal(ConnectorOperationRule.NotAvailableCode, error.Code);
+        Assert.Equal(Domain.Enums.DefinitionStatus.Draft, (await ReadAsync(author, versionId)).Status);
+    }
+
+    /// <summary>B4(b): an agent draft cannot pin a Published version on the Planned "later" operation, and an agent draft that already pins one cannot be published; both give OPERATION_NOT_AVAILABLE.</summary>
+    [Fact]
+    public async Task PlannedOperationOfAMixedConnector_IsRefusedAtAgentDraftSave_AndAgentPublish()
+    {
+        await using var mixed = await MixedConnector.CreateAsync();
+        var (tenant, author, approver) = await WorldAsync();
+        var toolId = await NewToolAsync(author);
+        var toolVersion = await author.Tools.SaveDraftVersionAsync(toolId, ToolDraft(connector: mixed.Type) with { ConnectorOperationKey = "fetch" }, default);
+        await PointAtLaterAsync(toolVersion);
+        await PublishWithSqlAsync(toolVersion, approver.UserId);
+        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "agent " + Name(), "d"), default);
+
+        var onDraft = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => author.Agents.SaveDraftVersionAsync(agentId, AgentDraft(toolVersion), default));
+        Assert.Equal(ConnectorOperationRule.NotAvailableCode, onDraft.Code);
+
+        var agentVersion = await author.Agents.SaveDraftVersionAsync(agentId, AgentDraft(), default);
+        await ExecAsync("INSERT INTO agents.AgentVersionTools (AgentVersionId, ToolVersionId) VALUES (@A, @T);", ("@A", agentVersion), ("@T", toolVersion));
+        var reviewed = (await approver.AgentReader.GetVersionAsync(tenant, agentVersion, default))!;
+
+        var onPublish = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => approver.Agents.PublishVersionAsync(agentVersion, reviewed.RowVersion, default));
+        Assert.Equal(ConnectorOperationRule.NotAvailableCode, onPublish.Code);
+        Assert.Equal(Domain.Enums.DefinitionStatus.Draft, (await approver.AgentReader.GetVersionAsync(tenant, agentVersion, default))!.Status);
+    }
+
+    /// <summary>
+    /// B4(d): a draft on a connector with no default operation and a NULL key is refused at publish, however it got there: Slack
+    /// (no Available operation) with CONNECTOR_NOT_AVAILABLE, and a Mixed connector (has one, but a NULL key names none) with
+    /// a plain validation error with no machine code ("The tool's operation is not an operation ..."). The draft stays a Draft.
+    /// </summary>
+    [Theory]
+    [InlineData("Slack", ConnectorOperationRule.ConnectorNotAvailableCode)]
+    [InlineData("mixed", null)]
+    public async Task NullKeyOnAConnectorWithNoDefault_IsRefusedAtToolPublish(string connector, string? expectedCode)
+    {
+        await using var mixed = await MixedConnector.CreateAsync();
+        var type = connector == "mixed" ? mixed.Type : connector;
+        var (_, author, approver) = await WorldAsync();
+        var toolId = await NewToolAsync(author);
+        var versionId = await author.Tools.SaveDraftVersionAsync(toolId, ToolDraft(), default);
+        await ExecAsync("UPDATE agents.ToolVersions SET ConnectorType = @C, ConnectorOperationKey = NULL WHERE ToolVersionId = @V;", ("@C", type), ("@V", versionId));
+        var reviewed = await ReadAsync(approver, versionId);
+        Assert.Null(reviewed.EffectiveOperationKey);
+
+        var error = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => approver.Tools.PublishVersionAsync(versionId, reviewed.RowVersion, default));
+
+        Assert.Equal(expectedCode, error.Code);
+        if (expectedCode is null)
+        {
+            Assert.Contains("operation is not an operation", error.Message);
+        }
+
+        Assert.Equal(Domain.Enums.DefinitionStatus.Draft, (await ReadAsync(author, versionId)).Status);
     }
 }

@@ -49,6 +49,10 @@ public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthI
             // applied, and its Development appsettings name the shared development database; environment
             // variables are added after that file, so this is what points the host at the test database.
             TestDatabase.ExportToHostEnvironment("Gateway", "WorkflowRegistry", "Tenancy", "AssetsDatabase", "AgentToolkitDatabase", "AgentRuntimeDatabase");
+            // Migration 0044 does not seed the HttpApi 'request' operation (the Runner registers it at start), so a freshly
+            // migrated database has none; every test class that saves HttpApi tool drafts shares this factory, so the row
+            // is arranged here once (idempotent; a no-op when a Runner or an earlier run already created it).
+            ConnectorCatalogTestSeed.EnsureHttpApiRequestOperationAsync(TestSupport.ConnectionString).GetAwaiter().GetResult();
             builder.ConfigureAppConfiguration((_, config) =>
             {
                 config.AddInMemoryCollection(new Dictionary<string, string?>

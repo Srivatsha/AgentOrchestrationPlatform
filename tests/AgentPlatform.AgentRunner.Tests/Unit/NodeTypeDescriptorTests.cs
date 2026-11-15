@@ -27,10 +27,12 @@ using static AgentPlatform.AgentRunner.Tests.TestSupport.AgentInvokeTestSupport;
 /// <summary>Descriptor parity, completeness and fixture tests; see the file header.</summary>
 public sealed class NodeTypeDescriptorTests
 {
-    private static readonly string[] ControlTypes =
-    {
-        ControlNodeTypes.Wait, ControlNodeTypes.Fork, ControlNodeTypes.Join, ControlNodeTypes.ForEach, ControlNodeTypes.SubWorkflow, ControlNodeTypes.Transform
-    };
+    /// <summary>Every public const string of ControlNodeTypes, read by reflection so a new control type cannot be forgotten here.</summary>
+    private static readonly string[] ControlTypes = typeof(ControlNodeTypes)
+        .GetFields(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
+        .Where(f => f.IsLiteral && !f.IsInitOnly && f.FieldType == typeof(string))
+        .Select(f => (string)f.GetRawConstantValue()!)
+        .ToArray();
 
     /// <summary>Reads the node type each registered executor handles from its public NodeType constant.</summary>
     /// <returns>Executor type name to node type key, for every executor the real composition registers.</returns>
