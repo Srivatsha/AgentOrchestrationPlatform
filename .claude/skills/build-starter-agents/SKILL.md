@@ -22,24 +22,38 @@ description: Tier 10 — the starter agent templates from ADR 0002 (Data Fetcher
    - publish follows maker-checker;
    - a template shows Planned until the engines it needs are registered.
    - Moving definitions between tenants or environments is a separate topic: don't build it.
-2. **Six templates,** each with instructions, input and output schemas in the ADR 0002 envelope, starter tools and sensible limits:
+2. **Six templates,** each with instructions, input and output schemas in the ADR 0002 envelope, sensible limits, and a declared **minimum tool set**.
 
-   | Template | Tools it starts with |
+   **Owner decision, 2026-11-15:** bare-minimum agents get their **bare-minimum tools**, generated from the tenant's available connectors. Tools are **not** pre-created for every connector and operation combination. Each agent gets only the tools its job needs, never every tool the tenant has, because a smaller set costs fewer tokens and the model picks better.
+
+   | Template | Minimum tools (generated from the chosen connections) |
    |---|---|
-   | Data Fetcher | data connection query and read |
-   | Web Navigator | browser operations, Playwright |
-   | Document Extractor | read artifact |
-   | Classifier / Router | none |
-   | Validator | optional data tools |
-   | Summarizer / Reporter | none |
+   | Data Fetcher | describe schema, plus read or query (approved query) on each chosen data connection: relational, document or file |
+   | Web Navigator | browser: open, navigate, click, type into (secure text from a credential scope), get text, extract table, wait for element, screenshot |
+   | Document Extractor | read artifact (generic, no connection) |
+   | Classifier / Router | none (model only) |
+   | Validator | none by default; optional read or query on one chosen data connection for reference data |
+   | Summarizer / Reporter | none (model only) |
 
    Write the instructions as our own text. Use secure-text credential scopes for logins and never embed secrets.
+2a. **Generate tools from a connection:**
+   - **Offer:** creating or editing a connection offers "Generate tools" for its **Available** operations: Read operations preselected, Writes opt-in, Planned never offered.
+   - **Content:** each tool's name, description and input schema come from the operation; the connection and credential scope are filled in.
+   - **Publishing:** tools are created as **drafts**, with a **bulk publish** where Writes tools still need a second person.
+   - **No duplicates:** an existing tool for the same operation and connection is reused, not duplicated.
+2b. **Template wizard:**
+   - **Steps:** "Use template" asks only for what the template's minimum tool set needs (for example, which data connections, or which website connection), then generates or reuses exactly those tools, attaches them to the agent draft, and shows everything for review and publish.
+   - **Missing pieces:** if a required connection type or operation isn't Available yet, the wizard says which one and stops rather than creating a half-working agent.
+   - **Generic tools** with no connection (read artifact) ship as tenant-level templates and are reused.
 3. **Example workflows,** importable as templates too: invoice intake, order reconciliation and support triage (ADR 0002 section 2.6), wired with explicit `needs_review` branches and approvals.
 4. Help pages: "Start from a template", one page per agent, and the example workflows.
 
 ## Definition of done
 - Tests:
   - template copy into a tenant;
+  - "Generate tools" offers only Available operations, preselects Read, never duplicates an existing tool for the same operation and connection, and creates drafts;
+  - bulk publish keeps maker-checker for Writes tools;
+  - each wizard attaches exactly the template's minimum tool set (no extra tools) and stops with a clear message when a needed connection or operation is missing;
   - tenant isolation;
   - no secrets in templates;
   - Planned until engines are present;
