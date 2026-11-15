@@ -2,7 +2,8 @@
  * File: AgentHubPage.test.tsx
  * Added 2026-11-13 (build-library-console). Component tests for the Agent Hub page with the narrow client
  * interfaces faked (never the network): the four tabs held in the URL, the loading, empty, error and 403 state of
- * the Agents, Tools and Connectors tabs, the read-only Node types tab, the columns each table shows (tools have no
+ * the Agents, Tools, Connectors and Node types tabs (the last two read the operations catalog and the server node
+ * type descriptors, updated 2026-11-14 for build-connector-operations-catalog), the columns each table shows (tools have no
  * Owner column), "Where used" including its 404 and 403 handling, and which controls each permission reveals.
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -10,9 +11,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/errors';
 import { PERMISSIONS } from '../auth/permissions';
 import { AgentHubPage } from './AgentHubPage';
-import { buildNodeTypeRegistry } from '../studio/domain/nodeTypes/registry';
-import { NodeTypesTab } from '../components/agenthub/NodeTypesTab';
-import { AGENT_SUMMARY, TOOL_SUMMARY, fakeAgentClient, fakeConnectorClient, fakeToolClient, renderHub } from '../test/agentHubFixtures';
+import { AGENT_SUMMARY, TOOL_SUMMARY, fakeAgentClient, fakeConnectorClient, fakeNodeTypeClient, fakeOperationsClient, fakeToolClient, renderHub } from '../test/agentHubFixtures';
 
 const VIEW = [PERMISSIONS.agentsView];
 const FORBIDDEN = () => Promise.reject(new ApiError('no', 403, 'forbidden'));
@@ -27,8 +26,8 @@ describe('AgentHubPage tabs', () => {
   });
 
   it('opens the tab named in the URL', async () => {
-    renderHub(<AgentHubPage />, { codes: VIEW, url: '/agent-hub?tab=connectors', clients: { connectorCatalogClient: fakeConnectorClient() } });
-    expect(await screen.findByText('Generic HTTP/REST API')).toBeInTheDocument();
+    renderHub(<AgentHubPage />, { codes: VIEW, url: '/agent-hub?tab=connectors', clients: { connectorOperationsClient: fakeOperationsClient() } });
+    expect(await screen.findByRole('button', { name: 'Open Generic HTTP/REST API' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Connectors' })).toHaveAttribute('aria-selected', 'true');
   });
 });
@@ -199,44 +198,75 @@ describe('Tools tab', () => {
 describe('Connectors tab', () => {
   const url = '/agent-hub?tab=connectors';
 
-  it('lists connectors read-only with their capabilities', async () => {
-    renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { connectorCatalogClient: fakeConnectorClient() } });
+  it('lists connectors with available and planned operation counts and their platform features', async () => {
+    renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { connectorOperationsClient: fakeOperationsClient() } });
     const table = await screen.findByRole('table', { name: 'Registered connectors' });
-    expect(within(table).getByText('HttpApi')).toBeInTheDocument();
-    expect(within(table).getByText('Screenshot')).toBeInTheDocument();
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    const http = within(table).getByRole('button', { name: 'Open Generic HTTP/REST API' }).closest('tr') as HTMLElement;
+    expect(within(http).getByText('Builtin')).toBeInTheDocument();
+    expect(within(http).getByText('1 available')).toBeInTheDocument();
+    expect(within(http).getByText('0 planned')).toBeInTheDocument();
+    const browser = within(table).getByText('BrowserAutomation').closest('tr') as HTMLElement;
+    expect(within(browser).getByText('Browser')).toBeInTheDocument();
+    expect(within(browser).getByText('Migration')).toBeInTheDocument();
+    expect(within(browser).getByText('0 available')).toBeInTheDocument();
+    expect(within(browser).getByText('3 planned')).toBeInTheDocument();
+    expect(within(browser).getByText('None can run yet')).toBeInTheDocument();
+    expect(within(browser).getByText('FileUpload, ScreenRecording, Screenshot')).toBeInTheDocument();
+  });
+
+  it('opens a connector into its operations and returns, holding the connector in the URL', async () => {
+    renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { connectorOperationsClient: fakeOperationsClient() } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Browser Automation' }));
+    expect(await screen.findByRole('heading', { level: 2, name: 'Browser Automation' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to connectors' }));
+    expect(await screen.findByRole('table', { name: 'Registered connectors' })).toBeInTheDocument();
   });
 
   it('shows loading, empty, error and 403 states', async () => {
     let resolve!: (v: unknown) => void;
-    const first = renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { connectorCatalogClient: fakeConnectorClient({ listConnectors: vi.fn().mockReturnValue(new Promise((r) => (resolve = r))) }) } });
+    const first = renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { connectorOperationsClient: fakeOperationsClient({ listConnectorSummaries: vi.fn().mockReturnValue(new Promise((r) => (resolve = r))) }) } });
     expect(screen.getByText('Loading connectors…')).toBeInTheDocument();
     resolve([]);
     expect(await screen.findByText('No connectors registered')).toBeInTheDocument();
     first.unmount();
-    const failing = renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { connectorCatalogClient: fakeConnectorClient({ listConnectors: vi.fn().mockRejectedValue(new ApiError('catalog down', 500, 'unknown')) }) } });
+    const failing = renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { connectorOperationsClient: fakeOperationsClient({ listConnectorSummaries: vi.fn().mockRejectedValue(new ApiError('catalog down', 500, 'unknown')) }) } });
     expect(await screen.findByText('catalog down')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
     failing.unmount();
-    renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { connectorCatalogClient: fakeConnectorClient({ listConnectors: vi.fn().mockImplementation(FORBIDDEN) }) } });
+    renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { connectorOperationsClient: fakeOperationsClient({ listConnectorSummaries: vi.fn().mockImplementation(FORBIDDEN) }) } });
     expect(await screen.findByText(/do not have permission to view connectors/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   });
 });
 
 describe('Node types tab', () => {
-  it('lists the Studio registry read-only', () => {
+  it('lists the server node types read-only, with a link to the developer guide', async () => {
     renderHub(<AgentHubPage />, { codes: VIEW, url: '/agent-hub?tab=node-types' });
-    const table = screen.getByRole('table', { name: 'Node types available in Workflow Studio' });
-    expect(within(table).getByText('agent.invoke')).toBeInTheDocument();
-    expect(within(table).getByText('toolkit.http')).toBeInTheDocument();
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    const list = await screen.findByRole('navigation', { name: 'Node type list' });
+    expect(within(list).getByText('agent.invoke')).toBeInTheDocument();
+    expect(within(list).getByText('toolkit.http')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Read the developer guide' })).toHaveAttribute('href', '/help/extending-node-types-and-connectors');
   });
 
-  it('shows an empty state when the registry has no types', () => {
-    renderHub(<NodeTypesTab registry={new Map()} />, { codes: VIEW });
-    expect(screen.getByText('No node types')).toBeInTheDocument();
+  it('reads through the narrow node type client, not the Studio registry', async () => {
+    const client = fakeNodeTypeClient();
+    renderHub(<AgentHubPage />, { codes: VIEW, url: '/agent-hub?tab=node-types', clients: { nodeTypeReferenceClient: client } });
+    await screen.findByRole('navigation', { name: 'Node type list' });
+    expect(client.listNodeTypes).toHaveBeenCalledTimes(1);
   });
 
-  it('builds from the real registry', () => {
-    expect(buildNodeTypeRegistry([]).size).toBeGreaterThan(0);
+  it('shows loading, empty, error and 403 states', async () => {
+    const url = '/agent-hub?tab=node-types';
+    let resolve!: (v: unknown) => void;
+    const first = renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { nodeTypeReferenceClient: fakeNodeTypeClient({ listNodeTypes: vi.fn().mockReturnValue(new Promise((r) => (resolve = r))) }) } });
+    expect(screen.getByText('Loading node types…')).toBeInTheDocument();
+    resolve([]);
+    expect(await screen.findByText('No node types')).toBeInTheDocument();
+    first.unmount();
+    const failing = renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { nodeTypeReferenceClient: fakeNodeTypeClient({ listNodeTypes: vi.fn().mockRejectedValue(new ApiError('descriptors down', 500, 'unknown')) }) } });
+    expect(await screen.findByText('descriptors down')).toBeInTheDocument();
+    failing.unmount();
+    renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { nodeTypeReferenceClient: fakeNodeTypeClient({ listNodeTypes: vi.fn().mockImplementation(FORBIDDEN) }) } });
+    expect(await screen.findByText(/do not have permission to view node types/)).toBeInTheDocument();
   });
 });

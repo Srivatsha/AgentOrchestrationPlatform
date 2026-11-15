@@ -13,6 +13,9 @@ import { AuthContextTestHarness } from '../auth/testHarness';
 import { ClientProvider, type Clients } from '../clients/ClientProvider';
 import type { AgentSummary, AgentToolCallSettings, AgentVersionDefinition, IAgentAuthoringClient } from '../api/IAgentCatalogClient';
 import type { IConnectorCatalogClient } from '../api/IConnectorCatalogClient';
+import type { ConnectorOperation, ConnectorSummary, IConnectorOperationsClient } from '../api/IConnectorOperationsClient';
+import type { INodeTypeReferenceClient, NodeTypeDescriptor } from '../api/INodeTypeReferenceClient';
+import serverNodeTypes from '../studio/nodeTypes.server.json';
 import type { IProjectClient } from '../api/IProjectClient';
 import type { IToolCatalogClient, ToolSummary, ToolVersionDefinition } from '../api/IToolCatalogClient';
 
@@ -162,6 +165,97 @@ export function fakeConnectorClient(over: Partial<IConnectorCatalogClient> = {})
   } as IConnectorCatalogClient & { listConnectors: Mock };
 }
 
+/** Two connectors as the operations catalog reports them: one with a runtime, one described only. */
+export const CONNECTOR_SUMMARIES: ConnectorSummary[] = [
+  { connectorType: 'HttpApi', displayName: 'Generic HTTP/REST API', version: '1.0.0', platformFeatures: ['Screenshot'], totalOperations: 1, availableOperations: 1, plannedOperations: 0, engineType: 'HttpApi', source: 'Builtin' },
+  { connectorType: 'BrowserAutomation', displayName: 'Browser Automation', version: '1.0.0', platformFeatures: ['FileUpload', 'ScreenRecording', 'Screenshot'], totalOperations: 3, availableOperations: 0, plannedOperations: 3, engineType: 'Browser', source: 'Migration' },
+];
+
+/** The HttpApi `request` operation, Available, with the platform-only config keyword in its input schema. */
+export const OP_REQUEST: ConnectorOperation = {
+  connectorType: 'HttpApi',
+  operationKey: 'request',
+  displayName: 'HTTP request',
+  category: 'Requests',
+  description: 'Sends one HTTP request.',
+  inputSchemaJson: '{"type":"object","additionalProperties":true,"x-operationConfigSchema":{"type":"object","required":["method","url"],"properties":{"method":{"type":"string","enum":["GET","POST"]},"url":{"type":"string","description":"Absolute http or https URL."}}}}',
+  outputSchemaJson: '{"type":"object","properties":{"statusCode":{"type":"integer"}}}',
+  sideEffect: 'Write',
+  credentialScopeHint: null,
+  risk: 'Normal',
+  status: 'Available',
+  minConnectorVersion: '1.0.0',
+};
+
+/** Browser `click`, Planned. */
+export const OP_CLICK: ConnectorOperation = {
+  connectorType: 'BrowserAutomation',
+  operationKey: 'click',
+  displayName: 'Click',
+  category: 'Element interaction',
+  description: 'Clicks an element on the page.',
+  inputSchemaJson: '{"type":"object","properties":{"clickType":{"type":"string"}}}',
+  outputSchemaJson: '{"type":"object","properties":{}}',
+  sideEffect: 'Write',
+  credentialScopeHint: null,
+  risk: 'Normal',
+  status: 'Planned',
+  minConnectorVersion: '1.0.0',
+};
+
+/** Browser `type_into`, Planned: text is a literal OR a credential scope reference, never a literal secret. */
+export const OP_TYPE_INTO: ConnectorOperation = {
+  connectorType: 'BrowserAutomation',
+  operationKey: 'type_into',
+  displayName: 'Type into',
+  category: 'Element interaction',
+  description: 'Types text into an input element.',
+  inputSchemaJson:
+    '{"type":"object","properties":{"text":{"type":"string","description":"Literal, non-secret text to type."},"secureTextRef":{"type":"object","required":["credentialScope"],"properties":{"credentialScope":{"type":"string","description":"Name of the credential scope holding the secret text."}}}}}',
+  outputSchemaJson: '{"type":"object","properties":{}}',
+  sideEffect: 'Write',
+  credentialScopeHint: 'browser-login',
+  risk: 'Normal',
+  status: 'Planned',
+  minConnectorVersion: '1.0.0',
+};
+
+/** Browser `inject_javascript`, Planned and High risk. */
+export const OP_INJECT: ConnectorOperation = {
+  connectorType: 'BrowserAutomation',
+  operationKey: 'inject_javascript',
+  displayName: 'Inject JavaScript',
+  category: 'Browser session',
+  description: 'Runs a script in the page.',
+  inputSchemaJson: '{"type":"object","properties":{"script":{"type":"string"}}}',
+  outputSchemaJson: '{"type":"object","properties":{}}',
+  sideEffect: 'Write',
+  credentialScopeHint: null,
+  risk: 'High',
+  status: 'Planned',
+  minConnectorVersion: '1.0.0',
+};
+
+/** The operations of each fake connector. */
+export const OPERATIONS_BY_CONNECTOR: Record<string, ConnectorOperation[]> = {
+  HttpApi: [OP_REQUEST],
+  BrowserAutomation: [OP_CLICK, OP_TYPE_INTO, OP_INJECT],
+};
+
+/** A fake operations client: every method a `vi.fn` answering from the sample catalog. */
+export function fakeOperationsClient(over: Partial<IConnectorOperationsClient> = {}): IConnectorOperationsClient & { [K in keyof IConnectorOperationsClient]: Mock } {
+  return {
+    listConnectorSummaries: vi.fn().mockResolvedValue(CONNECTOR_SUMMARIES),
+    listOperations: vi.fn().mockImplementation(async (type: string) => OPERATIONS_BY_CONNECTOR[type] ?? []),
+    ...over,
+  } as IConnectorOperationsClient & { [K in keyof IConnectorOperationsClient]: Mock };
+}
+
+/** A fake node type reference client answering with the committed server descriptor fixture. */
+export function fakeNodeTypeClient(over: Partial<INodeTypeReferenceClient> = {}): INodeTypeReferenceClient & { listNodeTypes: Mock } {
+  return { listNodeTypes: vi.fn().mockResolvedValue(serverNodeTypes as unknown as NodeTypeDescriptor[]), ...over } as INodeTypeReferenceClient & { listNodeTypes: Mock };
+}
+
 /** A project client that lists no projects (the project dropdown renders nothing). */
 export const NO_PROJECTS: IProjectClient = { listProjects: async () => [] } as unknown as IProjectClient;
 
@@ -175,7 +269,7 @@ export function renderHub(ui: ReactElement, options: { codes?: readonly string[]
   return render(
     <MemoryRouter initialEntries={[options.url ?? '/agent-hub']}>
       <AuthContextTestHarness session={null} permissions={options.codes ?? []}>
-        <ClientProvider clients={{ projectClient: NO_PROJECTS, ...options.clients }}>{ui}</ClientProvider>
+        <ClientProvider clients={{ projectClient: NO_PROJECTS, connectorOperationsClient: fakeOperationsClient(), nodeTypeReferenceClient: fakeNodeTypeClient(), ...options.clients }}>{ui}</ClientProvider>
       </AuthContextTestHarness>
     </MemoryRouter>,
   );

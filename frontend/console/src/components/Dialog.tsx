@@ -17,7 +17,7 @@ import { IconX } from './icons';
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** A modal dialog. */
-export function Dialog({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }) {
+export function Dialog({ title, onClose, children, widthClass = 'max-w-md' }: { title: string; onClose(): void; children: ReactNode; widthClass?: string }) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -72,7 +72,7 @@ export function Dialog({ title, onClose, children }: { title: string; onClose():
         aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={trapTab}
-        className="w-full max-w-md rounded-lg border border-line bg-surface-raised p-5 shadow-lg"
+        className={`max-h-[90vh] w-full ${widthClass} overflow-y-auto rounded-lg border border-line bg-surface-raised p-5 shadow-lg`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between">

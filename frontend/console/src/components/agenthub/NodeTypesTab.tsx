@@ -1,60 +1,22 @@
 /**
  * File: NodeTypesTab.tsx
- * Added 2026-11-13 (build-library-console). The Agent Hub's Node types tab: a read-only table of the node types
- * Workflow Studio can place on a canvas. There is no server endpoint for node types, so the Console's own Studio
- * registry is the only source; the table is built from it and nothing is invented. Because the registry is
- * compiled into the Console there is no loading, error or 403 state here (the connector list that seeds
- * toolkit.http is empty in this view, which does not change the type list). The registry can be injected for tests.
+ * Added 2026-11-13 (build-library-console); rebuilt 2026-11-14 (build-connector-operations-catalog). The Agent Hub's
+ * Node types tab: the node type reference, read from the server's descriptor list (`GET /api/v1/node-types`) through
+ * a narrow client, not from the Studio registry, so Agent Hub and Workflow Studio show one source. Read only: a node
+ * type is added by code, following the developer guide.
  */
-import { useMemo } from 'react';
-import { buildNodeTypeRegistry, type NodeTypeRegistry } from '../../studio/domain/nodeTypes/registry';
-import { EmptyState, ReadOnlyNote } from '../ui';
-import { IconStudio } from '../icons';
+import { NodeTypeReference } from '../nodetypes/NodeTypeReference';
+import { ReadOnlyNote } from '../ui';
 
 /**
  * The Node types tab.
- * @param props An optional registry (tests inject one); the Studio registry by default.
- * @returns A table of type id, name, group, category and property count, or an empty state.
- * @remarks Steps: build the registry once; list each definition's type id, display name, palette group (or category), sub-label and number of properties.
+ * @returns A read-only note and the searchable reference (which has its own loading, empty, error and forbidden states).
  */
-export function NodeTypesTab({ registry }: { registry?: NodeTypeRegistry } = {}) {
-  const types = useMemo(() => Array.from((registry ?? buildNodeTypeRegistry([])).values()), [registry]);
+export function NodeTypesTab() {
   return (
     <section aria-label="Node types" className="flex flex-col gap-3">
-      <ReadOnlyNote>These are the steps Workflow Studio can place on a canvas. They come from Studio itself and cannot be edited here.</ReadOnlyNote>
-      {types.length === 0 ? (
-        <EmptyState icon={<IconStudio size={28} />} title="No node types" description="Studio has no node types registered." />
-      ) : (
-        <div className="overflow-x-auto rounded-md border border-line bg-surface">
-          <table className="data-table">
-            <caption className="sr-only">Node types available in Workflow Studio</caption>
-            <thead>
-              <tr>
-                <th scope="col">Type</th>
-                <th scope="col">Name</th>
-                <th scope="col">Group</th>
-                <th scope="col">Category</th>
-                <th scope="col">Description</th>
-                <th scope="col" className="text-right">
-                  Properties
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {types.map((t) => (
-                <tr key={t.typeId}>
-                  <td className="font-mono">{t.typeId}</td>
-                  <td>{t.displayName}</td>
-                  <td>{t.paletteGroup ?? '—'}</td>
-                  <td>{t.category}</td>
-                  <td className="text-ink-soft">{t.subLabel ?? '—'}</td>
-                  <td className="text-right tabular-nums">{Object.keys(t.getPropertySchema()).length}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <ReadOnlyNote>These are the steps the platform can run. Workflow Studio places them on a canvas; they cannot be edited here.</ReadOnlyNote>
+      <NodeTypeReference />
     </section>
   );
 }

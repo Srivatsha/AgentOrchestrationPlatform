@@ -22,6 +22,10 @@ import { HttpToolCatalogClient } from '../api/HttpToolCatalogClient';
 import type { IToolCatalogClient } from '../api/IToolCatalogClient';
 import { HttpConnectorCatalogClient } from '../api/HttpConnectorCatalogClient';
 import type { IConnectorCatalogClient } from '../api/IConnectorCatalogClient';
+import { HttpConnectorOperationsClient } from '../api/HttpConnectorOperationsClient';
+import type { IConnectorOperationsClient } from '../api/IConnectorOperationsClient';
+import { HttpNodeTypeReferenceClient } from '../api/HttpNodeTypeReferenceClient';
+import type { INodeTypeReferenceClient } from '../api/INodeTypeReferenceClient';
 import { HttpRunStepDetailsClient } from '../api/HttpRunStepDetailsClient';
 import type { IRunStepDetailsClient } from '../api/IRunStepDetailsClient';
 import { HttpRunsClient, type IRunTimelineReadClient, type IWorkflowRunControlClient } from '../studio/api/runsClient';
@@ -64,6 +68,10 @@ export interface Clients {
   toolCatalogClient: IToolCatalogClient;
   /** Agent Hub: the read-only connector catalog. */
   connectorCatalogClient: IConnectorCatalogClient;
+  /** Agent Hub and the tool editor: the connector operations catalog (counts, operations, Available or Planned). */
+  connectorOperationsClient: IConnectorOperationsClient;
+  /** Agent Hub and Workflow Studio: the server's node type descriptors (`GET /api/v1/node-types`). */
+  nodeTypeReferenceClient: INodeTypeReferenceClient;
   /** Write operations on runs (start, cancel, run again). Only the views that act on runs read this one (ISP). */
   runControlClient: IWorkflowRunControlClient;
   /** A run's per-node timeline: Studio's shared timeline read. */
@@ -108,6 +116,8 @@ function defaultClients(): Clients {
     agentAuthoringClient: agentClient,
     toolCatalogClient: new HttpToolCatalogClient(),
     connectorCatalogClient: new HttpConnectorCatalogClient(),
+    connectorOperationsClient: new HttpConnectorOperationsClient(),
+    nodeTypeReferenceClient: new HttpNodeTypeReferenceClient(),
     runControlClient: runsClient,
     runTimelineClient: runsClient,
     runStepDetailsClient: new HttpRunStepDetailsClient(),

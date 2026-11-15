@@ -45,8 +45,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useProjectScope } from '../../projects/useProjectScope';
-import { IconPlus, IconSparkles } from '../../components/icons';
-import { Dialog } from '../../components/Dialog';
+import { IconPlus } from '../../components/icons';
 import { ProjectDropdown } from '../../components/ProjectDropdown';
 import { useWorkflowAutosave } from '../state/useWorkflowAutosave';
 import { useAgentVersionPins } from '../state/useAgentVersionPins';
@@ -68,7 +67,7 @@ import { buildReplaceGraphActions, isEmptyGraph } from '../domain/templates/repl
 import type { WorkflowTemplate } from '../domain/templates/workflowTemplates';
 import { EdgeInspector } from '../components/PropertyEditor/EdgeInspector';
 import { BoundNodePropertyEditor } from '../components/PropertyEditor/BoundNodePropertyEditor';
-import { NodePalette } from '../components/Palette/NodePalette';
+import { NodePaletteDialog } from '../components/Palette/NodePaletteDialog';
 import { StudioResourcesPanel } from '../components/ResourcesPanel/StudioResourcesPanel';
 import { SimulationPanel } from '../components/SimulationPanel/SimulationPanel';
 import { StudioToolbar, type AutosaveStatus, type PublishUiState } from '../components/Toolbar/StudioToolbar';
@@ -924,17 +923,13 @@ export function WorkflowStudioPage() {
       )}
 
       {isPaletteOpen && (
-        <Dialog title="Add a disconnected node" onClose={() => setIsPaletteOpen(false)}>
-          <div className="flex items-center gap-2 mb-3 text-sm text-ink-soft">
-            <IconSparkles size={14} /> Or ask the AI assistant to suggest one.
-          </div>
-          <NodePalette
-            nodeTypes={nodeTypes ?? new Map()}
-            onAddNode={handleAddNode}
-            catalogStatus={catalog.status}
-            catalogErrorMessage={catalog.status === 'error' ? catalog.message : undefined}
-          />
-        </Dialog>
+        <NodePaletteDialog
+          nodeTypes={nodeTypes ?? new Map()}
+          onAddNode={handleAddNode}
+          catalogStatus={catalog.status}
+          catalogErrorMessage={catalog.status === 'error' ? catalog.message : undefined}
+          onClose={() => setIsPaletteOpen(false)}
+        />
       )}
     </div>
   );

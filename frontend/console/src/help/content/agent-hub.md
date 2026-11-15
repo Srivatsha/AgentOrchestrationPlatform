@@ -7,8 +7,8 @@ You need permission to view agents to open the page. What you can change depends
 The page has four tabs, kept in the address so you can link to one:
 - **Agents**: the agents in your tenant. You can create, edit, publish and archive them.
 - **Tools**: the tools agents can call. You can create, edit and publish them; only Admins can archive them.
-- **Connectors**: the connectors the platform has registered. Read only.
-- **Node types**: the steps Workflow Studio can place on a canvas. Read only.
+- **Connectors**: the connectors the platform knows and the operations each offers. See [Connectors and operations](#connectors-and-operations). Nothing here can be edited.
+- **Node types**: the steps Workflow Studio can place on a canvas, with their properties, outputs and limits. See [Node types](#node-types). Nothing here can be edited.
 
 Use the project selector at the top right to show one project's agents and tools, or **All projects**.
 
@@ -63,6 +63,7 @@ Under **Compare versions**, choose two versions. Instructions are shown line by 
 
 A tool is something an agent can call. Open the **Tools** tab and select **New tool**; the name must be unique in your tenant. In the editor you set:
 - **Connector**: chosen from the connectors the platform has registered.
+- **Operation**: after you choose a connector, pick the operation the tool performs. Choosing one fills in the input schema and the side effect for you, and you can then edit them. **Planned** operations are listed but cannot be chosen: they are described only and cannot run yet. A tool saved without an operation on the HTTP connector shows the default, equest.
 - **Input schema**: JSON describing the arguments the model may supply. The editor checks that it is valid JSON before you save.
 - **Operation settings**: connector-specific settings, also JSON. Never put a secret here; the server refuses content that looks like one.
 - **Side effect**: **Read only**, or **Write** when the tool changes something outside the platform.
@@ -70,10 +71,27 @@ A tool is something an agent can call. Open the **Tools** tab and select **New t
 
 Publishing works as for agents. Because a tool that writes, or uses a credential scope, is higher risk, the person who authored it cannot publish it: a different person must.
 
+If the server refuses a save or a publish with CONNECTOR_NOT_AVAILABLE (the connector has no Available operation at all) or OPERATION_NOT_AVAILABLE (the operation is Planned), the editor says so in plain words and nothing is changed. Choose an Available operation and try again.
+
 ## Archive and restore a tool
 
 Only Admins see **Show archived**, **Archive** and **Unarchive** on the Tools tab. Archiving asks you to confirm. An archived tool leaves the list and cannot be added to an agent. An agent version that already has it is refused at publish, at promotion and at run time until the tool is unarchived. Nothing is deleted, and **Unarchive** restores it at once.
 
+## Connectors and operations
+
+The **Connectors** tab lists every connector with how many operations are **Available** and how many are **Planned**, its **engine** (the code that runs its operations) and its **source** (where its entry came from: built in at start, a migration, or a definition). Select a connector to see its operations grouped by category.
+
+- **Available** means the platform can run the operation now. **Planned** means it is described only: it cannot run yet, and a tool cannot use it.
+- **High risk** marks operations that can run script, change browser storage or block the user. **Read** and **Write** show whether the operation changes anything outside the platform.
+- Each operation shows its input and output schema, and a credential scope hint when it needs one. A hint is only a scope **name**; secrets are never typed into a tool.
+- Use the search box and the status filter to narrow the list. **Platform features** lists what the connector's engine provides on its own, outside any single operation.
+
+The catalog is data owned by the platform. You cannot add or change a connector or an operation from the Console. Developers add them as described in [Extending node types and connectors](/help/extending-node-types-and-connectors).
+
+## Node types
+
+The **Node types** tab is the reference for every step Workflow Studio can place: what it does, its properties (which are required, which accept {{ ... }} values), the outputs it produces, how it retries and fails, its limits and a worked example. The same reference opens from the palette in [Workflow Studio](/help/workflow-studio). Developers add a node type as described in [Extending node types and connectors](/help/extending-node-types-and-connectors).
 ## Use an agent in a workflow
 
 In [Workflow Studio](/help/workflow-studio), an agent step picks an **agent** and then one **Published version**. If the agent has a newer Published version than the one pinned, the step shows a notice and a **Switch** button. The pin never moves by itself.
+
