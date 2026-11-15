@@ -1538,6 +1538,7 @@
       <button role="tab" class="sidebar-link active" id="tab-btn-overview" aria-selected="true" aria-controls="view-overview"><span class="sidebar-icon" aria-hidden="true">◈</span>Overview</button>
       <button role="tab" class="sidebar-link" id="tab-btn-chunks" aria-selected="false" aria-controls="view-chunks"><span class="sidebar-icon" aria-hidden="true">▦</span>All Chunks</button>
       <button role="tab" class="sidebar-link" id="tab-btn-queue" aria-selected="false" aria-controls="view-queue"><span class="sidebar-icon" aria-hidden="true">⇣</span>Build Queue</button>
+      <button role="tab" class="sidebar-link" id="tab-btn-testguide" aria-selected="false" aria-controls="view-testguide"><span class="sidebar-icon" aria-hidden="true">✓</span>What to Test</button>
       <button role="tab" class="sidebar-link" id="tab-btn-timeline" aria-selected="false" aria-controls="view-timeline"><span class="sidebar-icon" aria-hidden="true">≡</span>Activity Timeline</button>
       <button role="tab" class="sidebar-link" id="tab-btn-slack" aria-selected="false" aria-controls="view-slack"><span class="sidebar-icon" aria-hidden="true">#</span>Slack</button>
     </div>
@@ -1619,6 +1620,16 @@
     <h3 class="section-title" style="font-size:15px;margin-top:18px;">Waiting on an owner discussion</h3>
     <ul class="item-list" id="queue-discussions" style="gap:6px;"></ul>
     <div class="derivation-note" id="queue-empty" hidden>Could not read <code>.claude/build-queue.json</code> (open this page over http://).</div>
+  </section>
+
+  <section class="view" id="view-testguide" role="tabpanel" aria-labelledby="tab-btn-testguide">
+    <h2 class="section-title">What to test <span class="count" id="tg-count"></span></h2>
+    <p class="view-intro" id="tg-intro">What you can try in the running Console, from the implementation log. Tick an item when you've checked it; ticks are kept in this browser only.</p>
+    <div class="stat-row" id="tg-stat-row"></div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;" id="tg-filters"></div>
+    <ul class="item-list" id="tg-items" style="gap:10px;list-style:none;padding-left:0;"></ul>
+    <div class="derivation-note" id="tg-empty" hidden>Could not read <code>.claude/test-guide.json</code> (open this page over http://).</div>
+    <div class="derivation-note">Kept current by the PO at each merge, in <code>.claude/test-guide.json</code>. "Branch" items run on side ports (Console http://localhost:5190) until merged.</div>
   </section>
 
   <section class="view" id="view-timeline" role="tabpanel" aria-labelledby="tab-btn-timeline">
@@ -6671,6 +6682,7 @@
     overview: { tab: document.getElementById('tab-btn-overview'), view: document.getElementById('view-overview') },
     chunks: { tab: document.getElementById('tab-btn-chunks'), view: document.getElementById('view-chunks') },
     queue: { tab: document.getElementById('tab-btn-queue'), view: document.getElementById('view-queue') },
+    testguide: { tab: document.getElementById('tab-btn-testguide'), view: document.getElementById('view-testguide') },
     timeline: { tab: document.getElementById('tab-btn-timeline'), view: document.getElementById('view-timeline') },
     slack: { tab: document.getElementById('tab-btn-slack'), view: document.getElementById('view-slack') },
     architecture: { tab: document.getElementById('tab-btn-architecture'), view: document.getElementById('view-architecture') },
@@ -6703,6 +6715,66 @@
     badge.className = 'mode-badge ' + dataMode;
     text.textContent = dataMode === 'live' ? 'LIVE' : 'SNAPSHOT';
     document.getElementById('last-checked-time').textContent = lastCheckedAt ? fmtTime(lastCheckedAt.toISOString()) : '—';
+  }
+
+  // ---------------- What to test ----------------
+  // Renders .claude/test-guide.json: one card per testable feature, with an area filter and a per-browser "tested" tick.
+  var TEST_GUIDE = null;
+  var TG_AREA = 'All';
+  var TG_KEY = 'dashboardTestedItems';
+
+  /** Reads the set of ticked item ids from browser storage (empty when storage is unavailable). */
+  function tgTicked() {
+    try { return JSON.parse(localStorage.getItem(TG_KEY) || '{}') || {}; } catch (e) { return {}; }
+  }
+
+  /** Stores the set of ticked item ids; ignores storage errors. */
+  function tgSave(map) {
+    try { localStorage.setItem(TG_KEY, JSON.stringify(map)); } catch (e) { /* private window or blocked storage */ }
+  }
+
+  /** Renders the What to Test tab. */
+  function renderTestGuide() {
+    var listEl = document.getElementById('tg-items');
+    if (!listEl) return;
+    var emptyEl = document.getElementById('tg-empty');
+    if (!TEST_GUIDE || !TEST_GUIDE.items) { emptyEl.hidden = false; listEl.innerHTML = ''; return; }
+    emptyEl.hidden = true;
+    var ticked = tgTicked();
+    var items = TEST_GUIDE.items;
+    var areas = ['All'].concat(items.map(function (i) { return i.area; }).filter(function (a, idx, arr) { return arr.indexOf(a) === idx; }));
+    if (areas.indexOf(TG_AREA) < 0) TG_AREA = 'All';
+    var shown = items.filter(function (i) { return TG_AREA === 'All' || i.area === TG_AREA; });
+    var doneCount = items.filter(function (i) { return ticked[i.id]; }).length;
+    document.getElementById('tg-count').textContent = '(' + items.length + ')';
+    document.getElementById('tg-intro').textContent = 'What you can try in the running Console (' + (TEST_GUIDE.console || '') + '). ' + (TEST_GUIDE.signIn || '') + ' Tick an item when you have checked it; ticks are kept in this browser only.';
+    document.getElementById('tg-stat-row').innerHTML = [
+      { n: items.length, l: 'Things to test' },
+      { n: items.filter(function (i) { return i.status === 'branch'; }).length, l: 'On a branch' },
+      { n: doneCount, l: 'Ticked by you' },
+      { n: items.length - doneCount, l: 'Not yet checked' }
+    ].map(function (e) { return '<div class="stat-tile"><div class="n">' + e.n + '</div><div class="l">' + esc(e.l) + '</div></div>'; }).join('');
+    document.getElementById('tg-filters').innerHTML = areas.map(function (a) {
+      var on = a === TG_AREA;
+      return '<button type="button" class="tg-area" data-area="' + esc(a) + '" aria-pressed="' + on + '" style="padding:4px 10px;border-radius:999px;border:1px solid ' + (on ? 'var(--accent)' : 'rgba(127,127,127,0.35)') + ';background:transparent;color:inherit;cursor:pointer;">' + esc(a) + '</button>';
+    }).join('');
+    listEl.innerHTML = shown.map(function (i) {
+      var t = !!ticked[i.id];
+      var badge = i.status === 'branch' ? '<span class="count">on a branch</span>' : '<span class="count">on master</span>';
+      return '<li style="border:1px solid rgba(127,127,127,0.3);border-radius:8px;padding:10px 12px;' + (t ? 'opacity:0.65;' : '') + '">' +
+        '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">' +
+        '<label style="display:inline-flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" class="tg-tick" data-id="' + esc(i.id) + '"' + (t ? ' checked' : '') + ' aria-label="Tested: ' + esc(i.title) + '"><strong>' + esc(i.title) + '</strong></label>' +
+        '<span class="count">' + esc(i.area) + '</span>' + badge + (i.since ? '<code style="opacity:0.7;">' + esc(i.since) + '</code>' : '') + '</div>' +
+        '<div style="margin-top:6px;font-size:13px;"><strong>Where:</strong> <code>' + esc(i.where || '') + '</code> &nbsp; <strong>Sign in as:</strong> ' + esc(i.as || '') + '</div>' +
+        '<ol style="margin:6px 0 0 18px;font-size:13px;">' + (i.steps || []).map(function (st) { return '<li>' + esc(st) + '</li>'; }).join('') + '</ol>' +
+        '<div class="derivation-note" style="margin-top:6px;"><strong>You should see:</strong> ' + esc(i.expect || '') + '</div></li>';
+    }).join('');
+    document.querySelectorAll('#tg-filters .tg-area').forEach(function (b) {
+      b.addEventListener('click', function () { TG_AREA = b.getAttribute('data-area'); renderTestGuide(); });
+    });
+    listEl.querySelectorAll('.tg-tick').forEach(function (cb) {
+      cb.addEventListener('change', function () { var m = tgTicked(); if (cb.checked) m[cb.getAttribute('data-id')] = true; else delete m[cb.getAttribute('data-id')]; tgSave(m); renderTestGuide(); });
+    });
   }
 
   // ---------------- Build queue ----------------
@@ -6870,6 +6942,7 @@
     renderRisks();
     renderLessons();
     renderQueue();
+    renderTestGuide();
     renderPitch();
   }
 
@@ -7088,6 +7161,7 @@
       DATA = SNAPSHOT;
       dataMode = 'snapshot';
     }).then(function () {
+      fetch('../../test-guide.json', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (g) { TEST_GUIDE = g; renderTestGuide(); }).catch(function () { TEST_GUIDE = null; renderTestGuide(); });
       fetch('../../build-queue.json', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (q) { BUILD_QUEUE = q; renderQueue(); }).catch(function () { BUILD_QUEUE = null; renderQueue(); });
       return fetch('../../session-activity.jsonl', { cache: 'no-store' }).then(function (r) {
         return r.ok ? r.text() : '';
