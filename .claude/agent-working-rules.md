@@ -58,6 +58,7 @@
 - Never combine `-E` with `-U`/`-P`.
 - "Login timeout" or "delay in opening server connection" usually means SQL Server is short of memory. Run `dotnet build-server shutdown`, set `MSBUILDDISABLENODEREUSE=1`, and check for idle `MSBuild.dll` processes. Don't retry in a loop.
 - Check the table name in the migration script before querying it (`registry.WorkflowDefinitions`, not `Workflows`; the DbUp journal is `dbo.SchemaMigrationsJournal`).
+- **The migration tool:** in a build chunk, every run of `src/AgentPlatform.DataModel.Migrations` passes `--connection-string` naming your own database. Without it, the tool migrates the owner's `AgentPlatformDev`. On 2026-11-15 an agent ran `--help` with no connection string; the tool ignored `--help` and migrated `AgentPlatformDev`. The tool now refuses unknown arguments and prints usage for `--help`, but the rule stands: no run without `--connection-string`.
 
 ### 8. Builds and processes
 - Running services lock build output (MSB3027/MSB3026). Build in your own worktree, or stop only the processes your own session started. Never stop processes by name.
