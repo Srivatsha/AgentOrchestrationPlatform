@@ -77,6 +77,6 @@ cd frontend/console; npm run build; npx vitest run
   - Overview: Dashboard
   - Build: Workflow Studio, then Agent Hub later
   - Release: Environments
-  - Execution: Runs, Approvals, Queues
-  - Configure: Projects, Assets, Personas
+  - Execution: Runs (with a Queues tab), Approvals
+  - Configure: Projects (with project and shared assets), Users, Personas, Models
 - **Product names:** the workflow builder is "Workflow Studio". Agents, tools, connectors and node types live in **Agent Hub** (owner, 2026-11-12; formerly planned as "Library"; not "Marketplace", which would imply third-party listings). The chunk keeps its id `build-library-console`.
