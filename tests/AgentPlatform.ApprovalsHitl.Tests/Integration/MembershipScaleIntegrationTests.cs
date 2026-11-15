@@ -26,15 +26,19 @@ public sealed class MembershipScaleIntegrationTests : IAsyncLifetime
     private Guid _user;
     private Guid _memberTask;
     private Guid _hiddenTask;
+    private Guid _memberPendingTask;
+    private Guid _hiddenPendingTask;
 
-    /// <summary>Seeds the tenant, the 2,300 member projects, and a resolved task in a member and in the non-member project.</summary>
+    /// <summary>Seeds the tenant, the 2,300 member projects, and resolved and pending tasks in a member and in the non-member project.</summary>
     public async Task InitializeAsync()
     {
         var (seed, users) = await MassMembershipSeed.CreateAsync(TestSupport.ConnectionString, "Approver");
         _seed = seed;
         _user = users["Approver"];
-        _memberTask = await NewResolvedTaskAsync(_seed.MemberProjectIds[0]);
-        _hiddenTask = await NewResolvedTaskAsync(_seed.NonMemberProjectId);
+        _memberTask = await NewTaskAsync(_seed.MemberProjectIds[0], resolved: true);
+        _hiddenTask = await NewTaskAsync(_seed.NonMemberProjectId, resolved: true);
+        _memberPendingTask = await NewTaskAsync(_seed.MemberProjectIds[0], resolved: false);
+        _hiddenPendingTask = await NewTaskAsync(_seed.NonMemberProjectId, resolved: false);
     }
 
     /// <summary>Removes the tasks, runs, workflows, projects, members, users and tenant.</summary>
@@ -58,8 +62,7 @@ public sealed class MembershipScaleIntegrationTests : IAsyncLifetime
     public async Task ClosedTasks_With2300ProjectScope_IncludesMemberTask_ExcludesHiddenTask()
     {
         await using var db = TestSupport.BuildTenantScopedContext(_seed.TenantId);
-        var access = new FakeApprovalProjectAccess { Scope = ApprovalProjectScope.Only(_seed.MemberProjectIds) };
-        var query = new EfApprovalTaskQuery(db, new EfAssigneeResolutionService(db), access);
+        var query = new EfApprovalTaskQuery(db, new EfAssigneeResolutionService(db), RealApprovalProjectAccess.Build());
 
         var closed = await query.GetClosedVisibleToAsync(new UserId(_user), 50);
 
@@ -67,10 +70,24 @@ public sealed class MembershipScaleIntegrationTests : IAsyncLifetime
         Assert.DoesNotContain(closed, t => t.ApprovalTaskId.Value == _hiddenTask);
     }
 
-    /// <summary>Inserts a workflow in a project with a run and a Resolved task that the seeded user resolved.</summary>
+    /// <summary>The pending-list path is a separate query: with the real policy and 2,300 projects it returns the member project's pending task and not the hidden one.</summary>
+    [Fact]
+    public async Task PendingTasks_With2300ProjectScope_IncludesMemberTask_ExcludesHiddenTask()
+    {
+        await using var db = TestSupport.BuildTenantScopedContext(_seed.TenantId);
+        var query = new EfApprovalTaskQuery(db, new EfAssigneeResolutionService(db), RealApprovalProjectAccess.Build());
+
+        var pending = await query.GetPendingForAssigneeAsync(new UserId(_user));
+
+        Assert.Contains(pending, t => t.ApprovalTaskId.Value == _memberPendingTask);
+        Assert.DoesNotContain(pending, t => t.ApprovalTaskId.Value == _hiddenPendingTask);
+    }
+
+    /// <summary>Inserts a workflow in a project with a run and a task: Resolved (resolved by the seeded user) or Pending (assigned to the seeded user).</summary>
     /// <param name="projectId">The workflow's project.</param>
+    /// <param name="resolved">True for a Resolved task, false for a Pending one.</param>
     /// <returns>The task id.</returns>
-    private async Task<Guid> NewResolvedTaskAsync(Guid projectId)
+    private async Task<Guid> NewTaskAsync(Guid projectId, bool resolved)
     {
         Guid w = Guid.NewGuid(), v = Guid.NewGuid(), r = Guid.NewGuid(), task = Guid.NewGuid();
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
@@ -84,7 +101,12 @@ public sealed class MembershipScaleIntegrationTests : IAsyncLifetime
             INSERT INTO execution.RunHistory (RunId, TenantId, WorkflowVersionId, TriggerId, Status, DtfInstanceId, StartedAt, CompletedAt)
             VALUES (@R, @T, @V, NULL, 'Running', @Rs, SYSUTCDATETIME(), NULL);
             INSERT INTO hitl.ApprovalTasks (ApprovalTaskId, RunId, NodeId, Status, AssigneeRule, SlaDeadline, ResolvedBy, Decision, ResolvedAt, CreatedAt)
-            VALUES (@K, @R, 'gate', 'Resolved', 'role:Approver', DATEADD(hour, 1, SYSUTCDATETIME()), @U, 'Approved', SYSUTCDATETIME(), SYSUTCDATETIME());";
+            VALUES (@K, @R, 'gate', @S, @Rule, DATEADD(hour, 1, SYSUTCDATETIME()), @RB, @D, @RA, SYSUTCDATETIME());";
+        command.Parameters.AddWithValue("@S", resolved ? "Resolved" : "Pending");
+        command.Parameters.AddWithValue("@Rule", $"user:{_user}");
+        command.Parameters.AddWithValue("@RB", resolved ? (object)_user : DBNull.Value);
+        command.Parameters.AddWithValue("@D", resolved ? (object)"Approved" : DBNull.Value);
+        command.Parameters.AddWithValue("@RA", resolved ? (object)DateTime.UtcNow : DBNull.Value);
         command.Parameters.AddWithValue("@W", w);
         command.Parameters.AddWithValue("@T", _seed.TenantId);
         command.Parameters.AddWithValue("@N", $"scale-{w:N}");
