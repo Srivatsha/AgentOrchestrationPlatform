@@ -72,7 +72,9 @@ describe('ToolEditor: operation picker', () => {
 
   it('pre-fills the schema without the config keyword and sends the chosen key on save', async () => {
     const { toolClient } = mountEditor({ version: toolVersion({ connectorType: 'BrowserAutomation', connectorOperationKey: null }) });
-    fireEvent.change(await screen.findByLabelText('Connector'), { target: { value: 'HttpApi' } });
+    // The Connector select first renders as a disabled "Loading connectors" placeholder; wait for the real option.
+    await screen.findByRole('option', { name: /Generic HTTP\/REST API/ });
+    fireEvent.change(screen.getByLabelText('Connector'), { target: { value: 'HttpApi' } });
     const operation = (await screen.findByLabelText('Operation')) as HTMLSelectElement;
     await waitFor(() => expect(operation.value).toBe('request'), { timeout: 5000 });
     fireEvent.click(await screen.findByRole('button', { name: 'Fill schema and side effect from this operation' }));

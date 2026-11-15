@@ -46,6 +46,23 @@ describe('toolkit.http validation against the operations catalog', () => {
   it('refuses a connector with no Available operation with CONNECTOR_NOT_AVAILABLE, and does not ask for a Url', () => {
     expect(codes(node({ ConnectorType: 'BrowserAutomation', ConnectorOperationKey: 'click' }))).toEqual(['CONNECTOR_NOT_AVAILABLE']);
     expect(codes(node({ ConnectorType: 'Slack' }))).toEqual(['CONNECTOR_NOT_AVAILABLE']);
+    // Validating a non-HttpApi node must not mutate the shared schema.
+    expect(withCatalog.getPropertySchema().Url.required).toBe(true);
+  });
+
+  it('matches connector and key exactly like the server (ordinal, untrimmed), so near-misses are refused', () => {
+    expect(codes(node({ ConnectorOperationKey: ' request ', Url: 'https://x' }))).toContain('OPERATION_NOT_AVAILABLE');
+    expect(codes(node({ ConnectorType: 'HttpApi ', Url: 'https://x' }))).toContain('CONNECTOR_NOT_AVAILABLE');
+    expect(codes(node({ ConnectorType: ' HttpApi', ConnectorOperationKey: 'request', Url: 'https://x' }))).toContain('CONNECTOR_NOT_AVAILABLE');
+    expect(codes(node({ ConnectorType: 'httpapi', Url: 'https://x' }))).toContain('CONNECTOR_NOT_AVAILABLE');
+    expect(codes(node({ ConnectorOperationKey: 'Request', Url: 'https://x' }))).toContain('OPERATION_NOT_AVAILABLE');
+    expect(withCatalog.getPropertySchema().Url.required).toBe(true);
+  });
+
+  it('treats a whitespace-only key or type as blank: HttpApi request is the default', () => {
+    expect(codes(node({ ConnectorOperationKey: '   ', Url: 'https://x' }))).toEqual([]);
+    expect(codes(node({ ConnectorOperationKey: '   ' }))).toEqual(['MISSING_REQUIRED_PROPERTY']);
+    expect(codes(node({ ConnectorType: '  ', Url: 'https://x' }))).toEqual([]);
   });
 
   it('refuses a Planned or unknown operation with OPERATION_NOT_AVAILABLE', () => {

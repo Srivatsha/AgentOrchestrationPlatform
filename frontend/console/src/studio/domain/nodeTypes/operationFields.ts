@@ -39,9 +39,12 @@ export function buildOperationAvailability(operationsByConnector: Readonly<Recor
  * @returns The connector (default HttpApi) and the operation key (default `request` for HttpApi, otherwise empty).
  */
 export function effectiveOperation(properties: Readonly<Record<string, string>>): { connector: string; operation: string } {
-  const connector = (properties.ConnectorType ?? '').trim() || HTTP_API_CONNECTOR;
-  const stored = (properties.ConnectorOperationKey ?? '').trim();
-  return { connector, operation: stored || (connector === HTTP_API_CONNECTOR ? HTTP_REQUEST_OPERATION : '') };
+  // Ordinal and untrimmed, like the server rule ConnectorOperationRule.HasRuntime: only a whitespace-only (or absent) value counts as blank.
+  const rawType = properties.ConnectorType ?? '';
+  const rawKey = properties.ConnectorOperationKey ?? '';
+  const connector = rawType.trim() === '' ? HTTP_API_CONNECTOR : rawType;
+  const operation = rawKey.trim() !== '' ? rawKey : (connector === HTTP_API_CONNECTOR ? HTTP_REQUEST_OPERATION : '');
+  return { connector, operation };
 }
 
 /** True when the node runs HttpApi `request`, the one operation that uses Url, Method and Body. */
