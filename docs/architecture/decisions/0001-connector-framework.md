@@ -235,6 +235,8 @@ Chunks 3 to 5 can run in parallel after chunk 2. `build-network-boundaries` stay
 
 1. **Scope:** connectors are added at tenant level, for all projects to consume, and that is the only level allowed.
 2. **Read-only:** data sources are read-only in the first release, with no insert, update or delete operations.
-3. **On-premises gateway:** explanation requested; still open.
+3. **On-premises gateway:** not needed. Data sources must be directly reachable from where the platform runs. No gateway chunk.
 4. **Network order:** `build-network-boundaries` stays last, because enterprise deployments bring their own default network policies.
-5. Still open: natural-language queries, first database vendors, large results.
+5. **Natural language to query:** in scope as the very last stage, after every engine chunk.
+6. **First database vendors:** SQL Server, PostgreSQL and Oracle.
+7. **Large results:** proposed in section 7, awaiting confirmation.
