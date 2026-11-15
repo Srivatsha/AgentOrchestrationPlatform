@@ -3,7 +3,7 @@
 // and ProviderKeyRef since migration 0037). One parameterised GROUP BY query, always filtered by TenantId and
 // the date range (served by IX_CostLedger_Tenant_Recorded_Usage). The grouping columns are chosen from a fixed
 // allowlist (project, user, provider and model, day); no caller text is ever concatenated into the SQL, and
-// the optional project filters are bound as parameters. Project and user names come from LEFT JOINs.
+// the optional project filters are bound as parameters (the allowed-project set as one JSON array read by OPENJSON, so there is no project-count cap). Project and user names come from LEFT JOINs.
 
 using System.Text;
 
@@ -19,8 +19,6 @@ namespace AgentPlatform.LlmGateway.Infrastructure.Persistence;
 /// <summary>Aggregates the cost ledger into usage rows.</summary>
 public sealed class SqlUsageQueryService : IUsageQueryService
 {
-    private const int MaxAllowedProjects = 1000;
-
     private readonly CostLedgerDbContext _db;
 
     /// <summary>Creates the service.</summary>
@@ -43,11 +41,6 @@ public sealed class SqlUsageQueryService : IUsageQueryService
         if (query.AllowedProjectIds is { Count: 0 })
         {
             return new UsageResult(Array.Empty<UsageRow>(), 0, 0, 0m, 0);
-        }
-
-        if (query.AllowedProjectIds is { Count: > MaxAllowedProjects })
-        {
-            throw new ArgumentException($"At most {MaxAllowedProjects} projects may be filtered at once.", nameof(query));
         }
 
         var groupProject = query.GroupBy.HasFlag(UsageGroupBy.Project);
@@ -98,16 +91,10 @@ public sealed class SqlUsageQueryService : IUsageQueryService
 
         if (query.AllowedProjectIds is { } allowed)
         {
-            var names = new List<string>();
-            var index = 0;
-            foreach (var id in allowed)
-            {
-                var name = "@allowed" + index++;
-                names.Add(name);
-                parameters.Add(new SqlParameter(name, id));
-            }
-
-            sql.Append(" AND c.ProjectId IN (").Append(string.Join(", ", names)).Append(')');
+            // One JSON array parameter read by OPENJSON: never one parameter per project, so there is no
+            // project-count ceiling (SQL Server allows about 2,100 parameters per command).
+            parameters.Add(new SqlParameter("@allowedJson", System.Data.SqlDbType.NVarChar, -1) { Value = System.Text.Json.JsonSerializer.Serialize(allowed) });
+            sql.Append(" AND c.ProjectId IN (SELECT CAST([value] AS uniqueidentifier) FROM OPENJSON(@allowedJson))");
         }
 
         if (groupBy.Count > 0)

@@ -53,7 +53,7 @@ public sealed class EfApprovalTaskListReader : IApprovalTaskListReader
         {
             projectFilter = accessibleProjectIds.Count == 0
                 ? " AND wd.ProjectId IS NULL"
-                : " AND (wd.ProjectId IS NULL OR wd.ProjectId IN (" + string.Join(",", accessibleProjectIds.Select((_, i) => "@a" + i)) + "))";
+                : " AND (wd.ProjectId IS NULL OR wd.ProjectId IN (SELECT CAST([value] AS uniqueidentifier) FROM OPENJSON(@AccJson)))";
         }
 
         var sql = $@"
@@ -75,11 +75,8 @@ public sealed class EfApprovalTaskListReader : IApprovalTaskListReader
         command.Parameters.AddWithValue("@TenantId", tenantId.Value);
         if (accessibleProjectIds is not null)
         {
-            var accessible = accessibleProjectIds.ToList();
-            for (var i = 0; i < accessible.Count; i++)
-            {
-                command.Parameters.AddWithValue("@a" + i, accessible[i]);
-            }
+            // One JSON array parameter read by OPENJSON: never one parameter per project (2,100-parameter ceiling).
+            command.Parameters.Add("@AccJson", System.Data.SqlDbType.NVarChar, -1).Value = System.Text.Json.JsonSerializer.Serialize(accessibleProjectIds);
         }
 
         for (var i = 0; i < ids.Count; i++)

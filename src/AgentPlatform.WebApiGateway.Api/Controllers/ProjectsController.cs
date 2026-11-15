@@ -236,6 +236,25 @@ public sealed class ProjectsController : ControllerBase
         {
             return Problem(statusCode: StatusCodes.Status400BadRequest, title: ex.Message);
         }
+        catch (LastProjectOwnerException ex)
+        {
+            return LastProjectOwnerConflict(ex);
+        }
+    }
+
+    /// <summary>Builds the 409 problem returned when a membership change would leave a project with no Project Owner.</summary>
+    /// <param name="ex">The refused change.</param>
+    /// <returns>A 409 problem carrying the machine-readable code <c>last_project_owner</c>.</returns>
+    private static ObjectResult LastProjectOwnerConflict(LastProjectOwnerException ex)
+    {
+        var problem = new ProblemDetails
+        {
+            Status = StatusCodes.Status409Conflict,
+            Title = "A project must keep at least one Project Owner.",
+            Detail = ex.Message,
+        };
+        problem.Extensions["code"] = LastProjectOwnerException.ErrorCode;
+        return new ObjectResult(problem) { StatusCode = StatusCodes.Status409Conflict };
     }
 
     /// <summary>Revokes a user's membership on a project. Requires <c>projects.manage</c>.</summary>
@@ -255,6 +274,10 @@ public sealed class ProjectsController : ControllerBase
         catch (ProjectNotFoundException ex)
         {
             return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
+        }
+        catch (LastProjectOwnerException ex)
+        {
+            return LastProjectOwnerConflict(ex);
         }
     }
 }
