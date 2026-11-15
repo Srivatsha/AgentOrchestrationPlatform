@@ -9,9 +9,12 @@ type Listener = (prompt: string) => void;
 
 let listener: Listener | null = null;
 let held: string | null = null;
+// Observers told that a prompt was requested (the Studio dock uses it to bring the Assistant tab forward). Several may exist; they never receive the text.
+const activityObservers = new Set<() => void>();
 
 /** Asks the chat panel to send `prompt` as the next user turn. */
 export function requestAiPrompt(prompt: string): void {
+  activityObservers.forEach((observe) => observe());
   if (listener) {
     listener(prompt);
   } else {
@@ -29,5 +32,13 @@ export function subscribeAiPrompts(next: Listener): () => void {
   }
   return () => {
     if (listener === next) listener = null;
+  };
+}
+
+/** Observes prompt requests (without their text); returns the unsubscribe function. Added 2026-11-15 (build-console-nav-consolidation) so the right dock can reveal the Assistant. */
+export function observeAiPromptRequests(observer: () => void): () => void {
+  activityObservers.add(observer);
+  return () => {
+    activityObservers.delete(observer);
   };
 }
