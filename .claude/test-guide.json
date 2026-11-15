@@ -5,6 +5,24 @@
   "signIn": "Dev sign-in: choose a tenant and a user by name. Seeded users cover Admin, Project Owner, Author, Approver and Viewer; switch users from the header to test permissions.",
   "items": [
     {
+      "id": "nav-consolidation",
+      "area": "Navigation",
+      "status": "branch",
+      "since": "feat/nav-consolidation",
+      "title": "Queues in Runs, Assets in Projects, Studio right dock",
+      "where": "Branch Console http://localhost:5190 (uses your real data on the main Platform API)",
+      "as": "Admin, then a Viewer",
+      "steps": [
+        "Left nav: Execution shows Runs and Approvals; Configure shows Projects, Users, Personas, Models.",
+        "Runs > Queues tab: pick a project, then All projects; the project stays selected when switching tabs.",
+        "Projects: the Shared row is first; open it for shared Assets and Queues (Queues links to Runs > Queues, shared only).",
+        "Old links: /queues?projectId=<id> lands on Runs > Queues; /assets with All projects lands on Projects > Shared > Assets.",
+        "Studio: Properties and Assistant are tabs in one right dock; select a node; turn Split on and drag the divider; drag the dock edge; collapse and reopen from the icon strip; reload and check the layout is remembered; narrow the window below 1024px for the drawer.",
+        "Check the dock and the Shared page in light and dark themes."
+      ],
+      "expect": "No Queues or Assets in the left nav; everything reachable from Runs and Projects; old links redirect with the project kept; the dock gives each panel the full height and remembers your layout; no floating windows."
+    },
+    {
       "id": "connector-catalog",
       "area": "Agent Hub",
       "status": "master",
