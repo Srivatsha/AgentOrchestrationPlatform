@@ -95,7 +95,7 @@ The connector catalog is **data**: a connector is a row in `connectors.Connector
 
 Direction: [ADR 0001, connector framework](architecture/decisions/0001-connector-framework.md) (engines in code, connector definitions as data) is the design this follows. It describes more than exists: today the only runtime engine is `HttpApi`, and the connector builder, relational, document and MCP engines it describes are future chunks, not built.
 
-Every connector row has an **EngineType** (the code family that runs it: `HttpApi`, `Browser`, `Mainframe3270`, `Slack`) and a **Source**, which says where the row came from. The Console shows both, read-only.
+Every connector row has an **EngineType** (the code family that runs it: `HttpApi`, `Browser`, `Slack`) and a **Source**, which says where the row came from. The Console shows both, read-only.
 
 | Source | Meaning |
 | --- | --- |
@@ -131,7 +131,7 @@ If an operation takes secret text, the input schema offers a credential scope re
 
 ### 2. Describe a Planned connector with a migration
 
-Planned connectors (BrowserAutomation, Mainframe3270 and Slack today) come from `0044_Connectors_OperationsCatalog.sql`, with Source `Migration` and Status `Planned`. To describe more, add a migration with the next free number (take it when you finish, not when you start). Insert with a `MERGE` on the natural key (`ConnectorType`, `OperationKey`) so it is safe to run again; for a new connector, add its `connectors.ConnectorRegistry` row (with its `EngineType`) first. The application role is denied INSERT, UPDATE and DELETE on these tables, so only migrations and the Runner's registrar write them.
+Planned connectors (BrowserAutomation and Slack today) come from `0044_Connectors_OperationsCatalog.sql`, with Source `Migration` and Status `Planned`. To describe more, add a migration with the next free number (take it when you finish, not when you start). Insert with a `MERGE` on the natural key (`ConnectorType`, `OperationKey`) so it is safe to run again; for a new connector, add its `connectors.ConnectorRegistry` row (with its `EngineType`) first. The application role is denied INSERT, UPDATE and DELETE on these tables, so only migrations and the Runner's registrar write them.
 
 ### 3. Add a new engine (code)
 
@@ -152,7 +152,7 @@ An HttpApi operation sends requests to the outside world, so two guards apply an
 
 The platform, not the database, enforces availability. Both codes are in `ConnectorOperationRule` (`src/AgentPlatform.AgentCatalog.Domain/Rules/ConnectorOperationRule.cs`) and arrive as the problem member `code`:
 
-- `CONNECTOR_NOT_AVAILABLE`: the connector has no Available operation at all (Browser, Mainframe3270, Slack today).
+- `CONNECTOR_NOT_AVAILABLE`: the connector has no Available operation at all (Browser, Slack today).
 - `OPERATION_NOT_AVAILABLE`: the connector is partly available but the named operation is Planned.
 
 A tool version that names such a connector or operation is refused at four points: saving a draft (400), publishing, promotion, and run time (`PinnedToolBinding`, `src/AgentPlatform.AgentRunner.Infrastructure/AgentInvoke/PinnedToolBinding.cs`, refuses before anything executes). A tool version with an empty operation key uses the connector's default operation, which is `request` for HttpApi and none for any other connector. The Console words both codes plainly (`publishErrors.ts`) and shows Planned operations disabled in the tool editor.

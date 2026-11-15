@@ -2,7 +2,7 @@
 -- A placeholder connectors.ConnectorRegistry row for local development, per this chunk's Deliverables note that
 -- Tier 2 chunks (Registry, Runner) have FK dependencies on connector rows from day one. Fixed GUID, same rationale
 -- as 0001_DevTenantAndUser.sql.
--- Since 0044_Connectors_OperationsCatalog.sql the Planned connectors (BrowserAutomation, Mainframe3270, Slack) and
+-- Since 0044_Connectors_OperationsCatalog.sql the Planned connectors (BrowserAutomation, Slack) and
 -- their capability rows come from the schema migration in every environment, so they are no longer inserted here.
 -- HttpApi is a RUNTIME connector: the Agent Runner registers it (row and operations) at start, so no migration seeds
 -- it. This dev seed keeps its registry row (Source 'Builtin', as the registrar writes it) so that a dev database

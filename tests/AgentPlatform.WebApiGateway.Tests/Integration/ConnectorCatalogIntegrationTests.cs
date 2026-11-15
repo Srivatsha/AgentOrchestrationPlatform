@@ -3,7 +3,7 @@
 // against the real local SQL Server instance (.\SRI/the test database) - per build-agent-studio-ui's
 // dispatch brief, Architect decision (3): this endpoint must be covered by a real-DB integration
 // test proving the real seeded rows come back, never a fake. The rows asserted here
-// (HttpApi/BrowserAutomation/Mainframe3270/Slack and their capabilities) are exactly
+// (HttpApi/BrowserAutomation/Slack and their capabilities) are exactly
 // build-data-model-migrations' own dev seed (Scripts/DevSeed/0002_DevConnectorRegistry.sql) - if
 // this test passes, the endpoint is reading the real connectors.ConnectorRegistry/
 // ConnectorCapabilities tables through the Agent Toolkit's own EfConnectorCatalogStore, not a
@@ -81,9 +81,6 @@ public sealed class ConnectorCatalogIntegrationTests : IClassFixture<AuthAndHeal
         Assert.Contains("Screenshot", browserAutomation.Capabilities);
         Assert.Contains("ScreenRecording", browserAutomation.Capabilities);
         Assert.Contains("FileUpload", browserAutomation.Capabilities);
-
-        var mainframe = Assert.Single(body.Connectors, c => c.ConnectorType == "Mainframe3270");
-        Assert.Contains("ScreenRecording", mainframe.Capabilities);
 
         var slack = Assert.Single(body.Connectors, c => c.ConnectorType == "Slack");
         Assert.Contains("FileUpload", slack.Capabilities);

@@ -1,6 +1,6 @@
 // File: ConnectorOperationsCatalogTests.cs
 // Real-database tests for migration 0044_Connectors_OperationsCatalog.sql (build-connector-operations-catalog):
-// the Planned-only operations seed (40 rows, Source 'Migration', no HttpApi rows: the Runner registers HttpApi itself),
+// the Planned-only operations seed (36 rows, Source 'Migration', no HttpApi rows: the Runner registers HttpApi itself),
 // the new ConnectorRegistry columns (EngineType, Source, nullable TenantId), the new ConnectorOperations columns
 // (SchemaVersion default 1, Source check), the shape of the table's constraints, the grants arrangement for the one
 // shared app_role (INSERT/UPDATE allowed for the registrar, DELETE denied), agents.ToolVersions.ConnectorOperationKey
@@ -34,8 +34,8 @@ public sealed class SchemaMutatingCollection
 [Collection(SchemaMutatingCollection.Name)]
 public sealed class ConnectorOperationsCatalogTests
 {
-    /// <summary>The three connector types migration 0044 seeds; other test projects create throwaway connectors (some with Source 'Migration'), so seeded-row queries name the types too.</summary>
-    private const string SeededTypes = "('BrowserAutomation', 'Mainframe3270', 'Slack')";
+    /// <summary>The two connector types migration 0044 seeds; other test projects create throwaway connectors (some with Source 'Migration'), so seeded-row queries name the types too. (Existing databases may still hold an old Mainframe3270 row: the migration never deletes it, so it is deliberately not named here.)</summary>
+    private const string SeededTypes = "('BrowserAutomation', 'Slack')";
 
     private const string SeededOps = "FROM connectors.ConnectorOperations WHERE Source = 'Migration' AND ConnectorType IN " + SeededTypes;
 
@@ -74,8 +74,8 @@ public sealed class ConnectorOperationsCatalogTests
     public async Task Seed_HasPlannedConnectorsOnly()
     {
         var rows = await RowsAsync($"SELECT ConnectorType, Status, COUNT(*) {SeededOps} GROUP BY ConnectorType, Status ORDER BY 1, 2;");
-        Assert.Equal(new[] { "BrowserAutomation|Planned|34", "Mainframe3270|Planned|4", "Slack|Planned|2" }, rows);
-        Assert.Equal(40, await ScalarAsync($"SELECT COUNT(*) {SeededOps};"));
+        Assert.Equal(new[] { "BrowserAutomation|Planned|34", "Slack|Planned|2" }, rows);
+        Assert.Equal(36, await ScalarAsync($"SELECT COUNT(*) {SeededOps};"));
         Assert.Empty(await RowsAsync("SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType = 'HttpApi' AND Source = 'Migration';"));
     }
 
@@ -108,7 +108,7 @@ public sealed class ConnectorOperationsCatalogTests
     public async Task Seed_SchemasAreValidJsonObjects()
     {
         var rows = await RowsAsync($"SELECT ConnectorType + '.' + OperationKey + '|' + InputSchema + '|' + OutputSchema {SeededOps};");
-        Assert.Equal(40, rows.Count);
+        Assert.Equal(36, rows.Count);
         foreach (var row in rows)
         {
             var parts = row.Split('|', 3);
@@ -125,7 +125,7 @@ public sealed class ConnectorOperationsCatalogTests
     [Fact]
     public async Task SchemaVersion_DefaultsToOne_AndSourceIsMigrationForTheSeed()
     {
-        Assert.Equal(new[] { "1|Migration|40" }, await RowsAsync($"SELECT SchemaVersion, Source, COUNT(*) {SeededOps} GROUP BY SchemaVersion, Source;"));
+        Assert.Equal(new[] { "1|Migration|36" }, await RowsAsync($"SELECT SchemaVersion, Source, COUNT(*) {SeededOps} GROUP BY SchemaVersion, Source;"));
         // A throwaway connector (not Slack): a transient extra Slack row would disturb other test projects counting Slack operations.
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var type = "VerTest" + suffix;
@@ -198,18 +198,16 @@ public sealed class ConnectorOperationsCatalogTests
         Assert.Contains("get_text", reads);
         Assert.Contains("extract_table", reads);
         Assert.DoesNotContain("click", reads);
-        Assert.Equal("Write", (await RowsAsync("SELECT SideEffect FROM connectors.ConnectorOperations WHERE ConnectorType = 'Slack' AND OperationKey = 'post_message';")).Single());
-        Assert.Equal("Read", (await RowsAsync("SELECT SideEffect FROM connectors.ConnectorOperations WHERE ConnectorType = 'Mainframe3270' AND OperationKey = 'read_field';")).Single());
-    }
+        Assert.Equal("Write", (await RowsAsync("SELECT SideEffect FROM connectors.ConnectorOperations WHERE ConnectorType = 'Slack' AND OperationKey = 'post_message';")).Single());    }
 
     /// <summary>The Planned connectors' registry rows carry their engine, Source 'Migration' and no tenant; the same capability flags come from the schema migration.</summary>
     [Fact]
     public async Task PlannedConnectors_HaveEngineSourceAndCapabilities_FromTheMigration()
     {
-        var registry = await RowsAsync("SELECT ConnectorType, EngineType, Source, ISNULL(CONVERT(NVARCHAR(40), TenantId), 'null') FROM connectors.ConnectorRegistry WHERE ConnectorType IN ('BrowserAutomation','Mainframe3270','Slack') ORDER BY 1;");
-        Assert.Equal(new[] { "BrowserAutomation|Browser|Migration|null", "Mainframe3270|Mainframe3270|Migration|null", "Slack|Slack|Migration|null" }, registry);
-        var caps = await RowsAsync("SELECT r.ConnectorType, c.Capability FROM connectors.ConnectorCapabilities c JOIN connectors.ConnectorRegistry r ON r.ConnectorId = c.ConnectorId WHERE r.ConnectorType IN ('BrowserAutomation','Mainframe3270','Slack') ORDER BY 1, 2;");
-        Assert.Equal(new[] { "BrowserAutomation|FileUpload", "BrowserAutomation|ScreenRecording", "BrowserAutomation|Screenshot", "Mainframe3270|ScreenRecording", "Slack|FileUpload" }, caps);
+        var registry = await RowsAsync("SELECT ConnectorType, EngineType, Source, ISNULL(CONVERT(NVARCHAR(40), TenantId), 'null') FROM connectors.ConnectorRegistry WHERE ConnectorType IN ('BrowserAutomation','Slack') ORDER BY 1;");
+        Assert.Equal(new[] { "BrowserAutomation|Browser|Migration|null", "Slack|Slack|Migration|null" }, registry);
+        var caps = await RowsAsync("SELECT r.ConnectorType, c.Capability FROM connectors.ConnectorCapabilities c JOIN connectors.ConnectorRegistry r ON r.ConnectorId = c.ConnectorId WHERE r.ConnectorType IN ('BrowserAutomation','Slack') ORDER BY 1, 2;");
+        Assert.Equal(new[] { "BrowserAutomation|FileUpload", "BrowserAutomation|ScreenRecording", "BrowserAutomation|Screenshot", "Slack|FileUpload" }, caps);
     }
 
     /// <summary>The dev-seed HttpApi row names the HttpApi engine; EngineType and Source are NOT NULL and TenantId is nullable.</summary>
@@ -388,11 +386,21 @@ public sealed class ConnectorOperationsCatalogTests
     {
         await CreateTenantAsync(); // arranges the Builtin HttpApi row and its 'request' operation
         const string lockHttpApi = "SELECT COUNT(*) FROM connectors.ConnectorOperations WITH (UPDLOCK, HOLDLOCK) WHERE ConnectorType = 'HttpApi'; SELECT COUNT(*) FROM connectors.ConnectorRegistry WITH (UPDLOCK, HOLDLOCK) WHERE ConnectorType = 'HttpApi';";
-        // Scope: the seeded Migration rows of the three seeded types, plus HttpApi (locked above). Throwaway connectors of other
+        // Scope: the seeded Migration rows of the seeded types (and any retired Mainframe3270 row), plus HttpApi (locked above). Throwaway connectors of other
         // processes are outside both sets.
+        // 'Mainframe3270' is in the scope on purpose: an existing database may still hold the retired Mainframe3270 row
+        // (and the test arranges one inside the transaction); neither script may touch, recreate or delete it.
         const string scopeOps = "(ConnectorType IN ('BrowserAutomation', 'Mainframe3270', 'Slack') AND Source = 'Migration') OR ConnectorType = 'HttpApi'";
         const string scopeRegistry = scopeOps;
         const string scopeCapabilities = "(r.ConnectorType IN ('BrowserAutomation', 'Mainframe3270', 'Slack') AND r.Source = 'Migration') OR r.ConnectorType = 'HttpApi'";
+        const string arrangeRetiredRow =
+            @"IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorRegistry WHERE ConnectorType = 'Mainframe3270')
+              BEGIN
+                  INSERT INTO connectors.ConnectorRegistry (ConnectorId, ConnectorType, DisplayName, Version, EngineType, Source)
+                  VALUES (NEWID(), N'Mainframe3270', N'Mainframe Terminal (3270)', N'1.0.0', N'Mainframe3270', N'Migration');
+                  INSERT INTO connectors.ConnectorCapabilities (ConnectorId, Capability)
+                  SELECT ConnectorId, N'ScreenRecording' FROM connectors.ConnectorRegistry WHERE ConnectorType = 'Mainframe3270';
+              END";
         const string fingerprint =
             @"SELECT (SELECT COUNT(*) FROM connectors.ConnectorOperations WHERE " + scopeOps + @"),
                      (SELECT COUNT(*) FROM connectors.ConnectorRegistry WHERE " + scopeRegistry + @"),
@@ -402,6 +410,7 @@ public sealed class ConnectorOperationsCatalogTests
         await InRolledBackTransactionAsync(async (connection, transaction) =>
         {
             await RowsAsync(connection, transaction, lockHttpApi);
+            await RowsAsync(connection, transaction, arrangeRetiredRow);
             var before = await RowsAsync(connection, transaction, fingerprint);
             await RunScriptAsync(connection, transaction, Path.Combine("Schema", "0044_Connectors_OperationsCatalog.sql"));
             await RunScriptAsync(connection, transaction, Path.Combine("DevSeed", "0002_DevConnectorRegistry.sql"));

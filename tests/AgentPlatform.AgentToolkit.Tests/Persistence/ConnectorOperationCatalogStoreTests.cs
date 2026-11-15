@@ -40,7 +40,6 @@ public sealed class ConnectorOperationCatalogStoreTests
         var browser = summaries.Single(s => s.ConnectorType == "BrowserAutomation");
         Assert.Equal((34, 0, 34), (browser.TotalOperations, browser.AvailableOperations, browser.PlannedOperations));
         Assert.Equal(new[] { "FileUpload", "ScreenRecording", "Screenshot" }, browser.PlatformFeatures.ToArray());
-        Assert.Equal(4, summaries.Single(s => s.ConnectorType == "Mainframe3270").TotalOperations);
         Assert.Equal(2, summaries.Single(s => s.ConnectorType == "Slack").TotalOperations);
         Assert.All(summaries, s => Assert.Equal(s.TotalOperations, s.AvailableOperations + s.PlannedOperations));
         Assert.Equal(summaries.Select(s => s.DisplayName).OrderBy(n => n, StringComparer.OrdinalIgnoreCase), summaries.Select(s => s.DisplayName));

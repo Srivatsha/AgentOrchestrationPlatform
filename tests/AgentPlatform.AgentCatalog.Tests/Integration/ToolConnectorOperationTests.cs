@@ -138,7 +138,6 @@ public sealed class ToolConnectorOperationTests
     [InlineData("BrowserAutomation", "no_such_operation")]
     [InlineData("BrowserAutomation", null)]
     [InlineData("Slack", "click")]
-    [InlineData("Mainframe3270", "send_keys")]
     public async Task ConnectorWithNoAvailableOperation_IsRefusedWhateverTheKey(string connector, string? key)
     {
         var (_, author, _) = await WorldAsync();
@@ -202,7 +201,6 @@ public sealed class ToolConnectorOperationTests
     [Theory]
     [InlineData("BrowserAutomation", "click")]
     [InlineData("BrowserAutomation", "inject_javascript")]
-    [InlineData("Mainframe3270", "send_keys")]
     [InlineData("Slack", "post_message")]
     public async Task OperationOfAConnectorWithNoRuntime_IsRefusedAtDraftCreate_AndDraftUpdate(string connector, string key)
     {

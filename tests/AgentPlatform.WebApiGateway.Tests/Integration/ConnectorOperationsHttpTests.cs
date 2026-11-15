@@ -64,11 +64,9 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
         Assert.Equal(0, browser.GetProperty("availableOperations").GetInt32());
         Assert.Equal(34, browser.GetProperty("plannedOperations").GetInt32());
         Assert.Contains(browser.GetProperty("platformFeatures").EnumerateArray().Select(f => f.GetString()), f => f == "Screenshot");
-        Assert.Equal(4, Find("Mainframe3270").GetProperty("totalOperations").GetInt32());
         Assert.Equal(2, Find("Slack").GetProperty("totalOperations").GetInt32());
         Assert.Equal(("HttpApi", "Builtin"), (http.GetProperty("engineType").GetString(), http.GetProperty("source").GetString()));
         Assert.Equal(("Browser", "Migration"), (browser.GetProperty("engineType").GetString(), browser.GetProperty("source").GetString()));
-        Assert.Equal(("Mainframe3270", "Migration"), (Find("Mainframe3270").GetProperty("engineType").GetString(), Find("Mainframe3270").GetProperty("source").GetString()));
         Assert.Equal(("Slack", "Migration"), (Find("Slack").GetProperty("engineType").GetString(), Find("Slack").GetProperty("source").GetString()));
         Assert.All(list, c => Assert.Equal(c.GetProperty("totalOperations").GetInt32(), c.GetProperty("availableOperations").GetInt32() + c.GetProperty("plannedOperations").GetInt32()));
     }
