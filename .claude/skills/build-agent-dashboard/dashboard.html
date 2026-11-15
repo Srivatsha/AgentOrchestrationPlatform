@@ -1537,6 +1537,7 @@
       <div class="sidebar-group-label">Build</div>
       <button role="tab" class="sidebar-link active" id="tab-btn-overview" aria-selected="true" aria-controls="view-overview"><span class="sidebar-icon" aria-hidden="true">◈</span>Overview</button>
       <button role="tab" class="sidebar-link" id="tab-btn-chunks" aria-selected="false" aria-controls="view-chunks"><span class="sidebar-icon" aria-hidden="true">▦</span>All Chunks</button>
+      <button role="tab" class="sidebar-link" id="tab-btn-queue" aria-selected="false" aria-controls="view-queue"><span class="sidebar-icon" aria-hidden="true">⇣</span>Build Queue</button>
       <button role="tab" class="sidebar-link" id="tab-btn-timeline" aria-selected="false" aria-controls="view-timeline"><span class="sidebar-icon" aria-hidden="true">≡</span>Activity Timeline</button>
       <button role="tab" class="sidebar-link" id="tab-btn-slack" aria-selected="false" aria-controls="view-slack"><span class="sidebar-icon" aria-hidden="true">#</span>Slack</button>
     </div>
@@ -1606,6 +1607,18 @@
         <tbody id="chunk-table-body"></tbody>
       </table>
     </div>
+  </section>
+
+  <section class="view" id="view-queue" role="tabpanel" aria-labelledby="tab-btn-queue">
+    <h2 class="section-title">Build queue <span class="count" id="queue-count"></span></h2>
+    <p class="view-intro">The order chunks run in, top to bottom. Chunks in one step can run together (at most two at a time). The order comes from <code>.claude/build-queue.json</code>, kept current by the PO; each chunk's status comes live from the ledger. <span id="queue-updated"></span></p>
+    <div class="stat-row" id="queue-stat-row"></div>
+    <ol class="item-list" id="queue-steps" style="gap:10px;list-style:none;padding-left:0;"></ol>
+    <h3 class="section-title" style="font-size:15px;margin-top:18px;">Not yet scheduled</h3>
+    <ul class="item-list" id="queue-unscheduled" style="gap:6px;"></ul>
+    <h3 class="section-title" style="font-size:15px;margin-top:18px;">Waiting on an owner discussion</h3>
+    <ul class="item-list" id="queue-discussions" style="gap:6px;"></ul>
+    <div class="derivation-note" id="queue-empty" hidden>Could not read <code>.claude/build-queue.json</code> (open this page over http://).</div>
   </section>
 
   <section class="view" id="view-timeline" role="tabpanel" aria-labelledby="tab-btn-timeline">
@@ -6657,6 +6670,7 @@
   var TABS = {
     overview: { tab: document.getElementById('tab-btn-overview'), view: document.getElementById('view-overview') },
     chunks: { tab: document.getElementById('tab-btn-chunks'), view: document.getElementById('view-chunks') },
+    queue: { tab: document.getElementById('tab-btn-queue'), view: document.getElementById('view-queue') },
     timeline: { tab: document.getElementById('tab-btn-timeline'), view: document.getElementById('view-timeline') },
     slack: { tab: document.getElementById('tab-btn-slack'), view: document.getElementById('view-slack') },
     architecture: { tab: document.getElementById('tab-btn-architecture'), view: document.getElementById('view-architecture') },
@@ -6689,6 +6703,55 @@
     badge.className = 'mode-badge ' + dataMode;
     text.textContent = dataMode === 'live' ? 'LIVE' : 'SNAPSHOT';
     document.getElementById('last-checked-time').textContent = lastCheckedAt ? fmtTime(lastCheckedAt.toISOString()) : '—';
+  }
+
+  // ---------------- Build queue ----------------
+  // The run order from .claude/build-queue.json (kept by the PO), joined with each chunk's ledger status.
+  var BUILD_QUEUE = null;
+
+  /** Returns the ledger chunk for an id, or null. */
+  function queueChunk(id) {
+    return (DATA.chunks || []).find(function (c) { return c.id === id; }) || null;
+  }
+
+  /** Renders the Build Queue tab: ordered steps with live status pills, the next step highlighted. */
+  function renderQueue() {
+    var stepsEl = document.getElementById('queue-steps');
+    if (!stepsEl) return;
+    var emptyEl = document.getElementById('queue-empty');
+    if (!BUILD_QUEUE || !BUILD_QUEUE.steps) { emptyEl.hidden = false; stepsEl.innerHTML = ''; return; }
+    emptyEl.hidden = true;
+    var all = [], done = 0, active = 0;
+    BUILD_QUEUE.steps.forEach(function (st) { st.chunks.forEach(function (id) { all.push(id); var c = queueChunk(id); var status = c ? chunkStatus(c) : 'Not Started'; if (status === 'Completed') done++; else if (status !== 'Not Started') active++; }); });
+    document.getElementById('queue-count').textContent = '(' + BUILD_QUEUE.steps.length + ' steps, ' + all.length + ' chunks)';
+    document.getElementById('queue-updated').textContent = BUILD_QUEUE.updated ? 'Order last updated ' + BUILD_QUEUE.updated + '.' : '';
+    document.getElementById('queue-stat-row').innerHTML = [
+      { n: all.length, l: 'Chunks in queue' }, { n: done, l: 'Completed' }, { n: active, l: 'Started' }, { n: all.length - done - active, l: 'Waiting' }
+    ].map(function (e) { return '<div class="stat-tile"><div class="n">' + e.n + '</div><div class="l">' + esc(e.l) + '</div></div>'; }).join('');
+    var nextFound = false;
+    stepsEl.innerHTML = BUILD_QUEUE.steps.map(function (st) {
+      var statuses = st.chunks.map(function (id) { var c = queueChunk(id); return c ? chunkStatus(c) : 'Not Started'; });
+      var stepDone = statuses.every(function (x) { return x === 'Completed'; });
+      var isNext = !stepDone && !nextFound; if (isNext) nextFound = true;
+      var border = isNext ? 'var(--accent)' : 'var(--line, rgba(127,127,127,0.3))';
+      return '<li style="border:1px solid ' + border + ';border-radius:8px;padding:10px 12px;' + (stepDone ? 'opacity:0.6;' : '') + '">' +
+        '<div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;"><strong>' + esc(String(st.step)) + '. ' + esc(st.label) + '</strong>' +
+        (isNext ? '<span class="count">current</span>' : '') + (stepDone ? '<span class="count">done</span>' : '') + '</div>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;">' + st.chunks.map(function (id, i) {
+          return '<span data-chunk="' + esc(id) + '" class="queue-chunk" tabindex="0" style="cursor:pointer;display:inline-flex;gap:6px;align-items:center;">' +
+            statusPillHTML(statuses[i], statuses[i] === 'Not Started') + '<code>' + esc(id) + '</code></span>';
+        }).join('') + '</div>' +
+        (st.note ? '<div class="derivation-note" style="margin-top:6px;">' + esc(st.note) + '</div>' : '') + '</li>';
+    }).join('');
+    document.getElementById('queue-unscheduled').innerHTML = (BUILD_QUEUE.notScheduled || []).map(function (u) {
+      return '<li><code>' + esc(u.chunk) + '</code> - ' + esc(u.note || '') + '</li>';
+    }).join('');
+    document.getElementById('queue-discussions').innerHTML = (BUILD_QUEUE.ownerDiscussions || []).map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('');
+    stepsEl.querySelectorAll('.queue-chunk').forEach(function (el) {
+      var open = function () { var id = el.getAttribute('data-chunk'); if (queueChunk(id) && typeof openModal === 'function') openModal(id, el); };
+      el.addEventListener('click', open);
+      el.addEventListener('keydown', function (e) { if (e.key === 'Enter') open(); });
+    });
   }
 
   // ---------------- Lessons & errors ----------------
@@ -6806,6 +6869,7 @@
     renderDependencyGraph();
     renderRisks();
     renderLessons();
+    renderQueue();
     renderPitch();
   }
 
@@ -7024,6 +7088,7 @@
       DATA = SNAPSHOT;
       dataMode = 'snapshot';
     }).then(function () {
+      fetch('../../build-queue.json', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (q) { BUILD_QUEUE = q; renderQueue(); }).catch(function () { BUILD_QUEUE = null; renderQueue(); });
       return fetch('../../session-activity.jsonl', { cache: 'no-store' }).then(function (r) {
         return r.ok ? r.text() : '';
       }).catch(function () { return ''; });
