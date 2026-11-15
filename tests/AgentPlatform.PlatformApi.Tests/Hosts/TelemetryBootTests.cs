@@ -166,6 +166,61 @@ public sealed class TelemetryBootTests
         Assert.Contains(snapshot, a => a.Kind == ActivityKind.Server && a.TraceId.ToString() == traceId);
     }
 
+    /// <summary>
+    /// NB-1: a VALID USER token (not a service token) on /internal/v1 with a caller-chosen traceparent is still re-rooted: a new trace id
+    /// plus a link to the supplied context; the parent is not continued.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Mint a user token with the host's own dev token issuer (a real signed user JWT the user scheme accepts).
+    /// 2. Call /internal/v1 with that bearer and a chosen traceparent.
+    /// 3. Assert one http.server.public root exists with a new trace id and a link to the chosen one, and no server span joined it.
+    /// </remarks>
+    [Fact]
+    public async Task PlatformApi_InternalRoute_WithUserToken_IsReRooted()
+    {
+        const string traceId = "2bf7651916cd43dd8448eb211c80319d";
+        const string spanId = "d7ad6b7169203332";
+        var stopped = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = _ => true,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = a =>
+            {
+                lock (stopped)
+                {
+                    stopped.Add(a);
+                }
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        using var factory = new PlatformHostFactory(backgroundServices: false);
+        using var host = factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?> { ["Observability:GeneralTraceExporter"] = "Null", ["Observability:LlmSpanExporter"] = "Null" })));
+        using var client = host.CreateClient();
+        var userToken = host.Services.GetRequiredService<AgentPlatform.WebApiGateway.Api.Auth.DevTokenIssuer>()
+            .IssueToken(Guid.NewGuid(), Guid.NewGuid()).Token;
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/internal/v1/telemetry-edge-probe");
+        request.Headers.TryAddWithoutValidation("traceparent", $"00-{traceId}-{spanId}-01");
+        request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + userToken);
+        await client.SendAsync(request);
+        await Task.Delay(300);
+
+        List<Activity> snapshot;
+        lock (stopped)
+        {
+            snapshot = stopped.ToList();
+        }
+
+        var root = Assert.Single(snapshot, a => a.OperationName == "http.server.public");
+        Assert.NotEqual(traceId, root.TraceId.ToString());
+        Assert.Equal(traceId, Assert.Single(root.Links).Context.TraceId.ToString());
+        Assert.DoesNotContain(snapshot, a => a.Kind == ActivityKind.Server && a.IsAllDataRequested && a.TraceId.ToString() == traceId);
+    }
+
     /// <summary>No committed appsettings file of the three hosts sets an OTLP endpoint, headers or an Exporter value.</summary>
     [Fact]
     public void CommittedAppSettings_SetNoOtlpEndpointOrHeaders()
