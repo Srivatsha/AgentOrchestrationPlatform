@@ -260,6 +260,7 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
         var records = await _dbContext.ConnectorRegistry
             .Include(c => c.Capabilities)
             .AsNoTracking()
+            .Where(c => c.TenantId == null) // platform built-ins only (fail closed); see the TenantId note on ListSummariesAsync
             .ToListAsync(ct)
             .ConfigureAwait(false);
 
@@ -275,7 +276,7 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
         var record = await _dbContext.ConnectorRegistry
             .Include(c => c.Capabilities)
             .AsNoTracking()
-            .SingleOrDefaultAsync(c => c.ConnectorType == connectorType, ct)
+            .SingleOrDefaultAsync(c => c.ConnectorType == connectorType && c.TenantId == null, ct) // platform built-ins only (fail closed)
             .ConfigureAwait(false);
 
         return record is null ? null : ToDomain(record);
@@ -284,6 +285,9 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
+    /// 0. Tenant scope: only platform built-in rows (TenantId IS NULL) are read, so a row owned by a tenant is never listed. This
+    ///    fails closed. A later tenant-custom connector will read TenantId IS NULL OR TenantId = the caller's tenant, taking the
+    ///    tenant from the authenticated principal, never from a request parameter.
     /// 1. Read the registry rows with their platform-feature (capability) rows.
     /// 2. Read the Status of every operation (one grouped query, no per-connector round-trips).
     /// 3. Combine into one summary per connector with total, available and planned counts, ordered by display name.
@@ -293,12 +297,14 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
         var connectors = await _dbContext.ConnectorRegistry
             .Include(c => c.Capabilities)
             .AsNoTracking()
+            .Where(c => c.TenantId == null)
             .OrderBy(c => c.DisplayName)
             .ToListAsync(ct)
             .ConfigureAwait(false);
 
         var counts = await _dbContext.ConnectorOperations
             .AsNoTracking()
+            .Where(o => _dbContext.ConnectorRegistry.Any(c => c.ConnectorType == o.ConnectorType && c.TenantId == null))
             .GroupBy(o => new { o.ConnectorType, o.Status })
             .Select(g => new { g.Key.ConnectorType, g.Key.Status, Count = g.Count() })
             .ToListAsync(ct)
@@ -319,7 +325,8 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
-    /// 1. An unregistered connector type returns null (the endpoint answers 404).
+    /// 1. An unregistered connector type, or one owned by a tenant (TenantId not NULL), returns null (the endpoint answers 404). Platform
+    ///    built-ins only, failing closed; a later tenant-custom connector will use TenantId IS NULL OR TenantId = the principal's tenant.
     /// 2. Apply the filters in SQL: exact category, exact status, and a LIKE search over key, name, category and description
     ///    with the user text escaped so %, _ and [ match literally. Every value is a parameter; nothing is concatenated into SQL.
     /// 3. Order by SortOrder then key and map the text columns to the Domain enums.
@@ -327,7 +334,7 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
     public async Task<IReadOnlyList<ConnectorOperation>?> GetOperationsAsync(string connectorType, ConnectorOperationFilter filter, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(filter);
-        var exists = await _dbContext.ConnectorRegistry.AsNoTracking().AnyAsync(c => c.ConnectorType == connectorType, ct).ConfigureAwait(false);
+        var exists = await _dbContext.ConnectorRegistry.AsNoTracking().AnyAsync(c => c.ConnectorType == connectorType && c.TenantId == null, ct).ConfigureAwait(false);
         if (!exists)
         {
             return null;

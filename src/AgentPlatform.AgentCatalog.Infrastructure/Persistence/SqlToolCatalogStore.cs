@@ -29,10 +29,13 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                tv.CredentialTargetType, tv.CredentialScopeName, tv.AuthoredBy, tv.PublishedBy, tv.CreatedAt, tv.PublishedAt,
                tv.[RowVersion], CASE WHEN t.ArchivedAt IS NULL THEN 0 ELSE 1 END,
                tv.ConnectorOperationKey, o.Status,
-               CASE WHEN EXISTS (SELECT 1 FROM connectors.ConnectorOperations a WHERE a.ConnectorType = tv.ConnectorType AND a.Status = N'Available') THEN 1 ELSE 0 END
+               CASE WHEN EXISTS (SELECT 1 FROM connectors.ConnectorOperations a
+                              INNER JOIN connectors.ConnectorRegistry ar ON ar.ConnectorType = a.ConnectorType AND ar.TenantId IS NULL
+                              WHERE a.ConnectorType = tv.ConnectorType AND a.Status = N'Available') THEN 1 ELSE 0 END
         FROM agents.ToolVersions tv
         INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId
         LEFT JOIN connectors.ConnectorOperations o ON o.ConnectorType = tv.ConnectorType
+            AND EXISTS (SELECT 1 FROM connectors.ConnectorRegistry r WHERE r.ConnectorType = tv.ConnectorType AND r.TenantId IS NULL)
             AND o.OperationKey = COALESCE(tv.ConnectorOperationKey, CASE WHEN tv.ConnectorType = N'" + ConnectorOperationRule.HttpApiConnectorType + "' THEN N'" + ConnectorOperationRule.HttpApiDefaultOperationKey + "' END)";
 
     private readonly string _connectionString;
@@ -174,7 +177,7 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
     /// Steps:
     /// 1. Lock the tool row (UPDLOCK, HOLDLOCK), filtered by tenant: none means not found.
     /// 2. Refuse an archived tool.
-    /// 3. Require the connector type to exist in connectors.ConnectorRegistry.
+    /// 3. Require the connector type to exist in connectors.ConnectorRegistry as a platform built-in (TenantId IS NULL, fail closed).
     /// 3b. Resolve the effective operation (the key, else the connector's default); a connector with no default needs a key, a key the
     ///     connector does not have is a validation error, and a Planned operation is refused with OPERATION_NOT_AVAILABLE.
     /// 4. If a Draft exists, update it in place and set AuthoredBy to the caller; otherwise insert the next version number.
@@ -201,7 +204,8 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
 
             await using (var connectorCommand = SqlCatalogSupport.Command(
                 connection, transaction,
-                "SELECT 1 FROM connectors.ConnectorRegistry WHERE ConnectorType = @C;",
+                // Platform built-ins only (TenantId IS NULL, fail closed); a later tenant-custom connector will use TenantId IS NULL OR TenantId = the principal's tenant
+                "SELECT 1 FROM connectors.ConnectorRegistry WHERE ConnectorType = @C AND TenantId IS NULL;",
                 ("@C", draft.ConnectorType)))
             {
                 if (await connectorCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is null)
@@ -213,7 +217,7 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
             bool connectorHasAvailableOperation;
             await using (var availabilityCommand = SqlCatalogSupport.Command(
                 connection, transaction,
-                "SELECT CASE WHEN EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType = @C AND Status = N'Available') THEN 1 ELSE 0 END;",
+                "SELECT CASE WHEN EXISTS (SELECT 1 FROM connectors.ConnectorOperations o INNER JOIN connectors.ConnectorRegistry r ON r.ConnectorType = o.ConnectorType AND r.TenantId IS NULL WHERE o.ConnectorType = @C AND o.Status = N'Available') THEN 1 ELSE 0 END;",
                 ("@C", draft.ConnectorType)))
             {
                 connectorHasAvailableOperation = Convert.ToInt32(await availabilityCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 1;
@@ -237,7 +241,7 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                 string? operationStatus;
                 await using (var operationCommand = SqlCatalogSupport.Command(
                     connection, transaction,
-                    "SELECT Status FROM connectors.ConnectorOperations WHERE ConnectorType = @C AND OperationKey = @K;",
+                    "SELECT o.Status FROM connectors.ConnectorOperations o INNER JOIN connectors.ConnectorRegistry r ON r.ConnectorType = o.ConnectorType AND r.TenantId IS NULL WHERE o.ConnectorType = @C AND o.OperationKey = @K;",
                     ("@C", draft.ConnectorType), ("@K", effectiveKey)))
                 {
                     operationStatus = await operationCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;

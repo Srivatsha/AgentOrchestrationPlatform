@@ -278,4 +278,47 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
         Assert.Equal(HttpStatusCode.Created, tool.StatusCode);
         return (await JsonAsync(tool)).GetProperty("toolId").GetGuid();
     }
+
+    /// <summary>
+    /// A registry row owned by a tenant (TenantId not NULL) is invisible to the catalog reads: not in the list, and 404 for its detail and
+    /// operations. Only platform built-ins are served until a tenant-custom connector feature exists. The row is plain SQL, removed in finally.
+    /// </summary>
+    [Fact]
+    public async Task TenantOwnedConnector_IsNotListed_AndItsDetailAndOperationsAre404()
+    {
+        await ArrangeHttpApiAsync();
+        var tenant = await PersonaTenant.CreateAsync();
+        using var client = await tenant.ClientAsync(_factory, "Viewer");
+        var type = "TenantOwned" + Guid.NewGuid().ToString("N")[..10];
+        try
+        {
+            await using (var connection = new Microsoft.Data.SqlClient.SqlConnection(TestSupport.ConnectionString))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText =
+                    @"INSERT INTO connectors.ConnectorRegistry (ConnectorId, ConnectorType, DisplayName, Version, EngineType, Source, TenantId)
+                      VALUES (NEWID(), @T, N'Tenant owned test connector', N'1.0.0', N'Test', N'Definition', @Tenant);
+                      INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, Status, Source)
+                      VALUES (@T, N'fetch', N'Fetch', N'Test', N'An available operation.', N'{}', N'{}', N'Read', N'Available', N'Definition');";
+                command.Parameters.AddWithValue("@T", type);
+                command.Parameters.AddWithValue("@Tenant", tenant.TenantId);
+                await command.ExecuteNonQueryAsync();
+            }
+
+            var list = (await JsonAsync(await client.GetAsync("/api/v1/connectors"))).EnumerateArray().Select(c => c.GetProperty("connectorType").GetString()).ToList();
+            Assert.DoesNotContain(type, list);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/v1/connectors/{type}/operations")).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/v1/connectors/{type}/operations?status=Available")).StatusCode);
+        }
+        finally
+        {
+            await using var connection = new Microsoft.Data.SqlClient.SqlConnection(TestSupport.ConnectionString);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM connectors.ConnectorOperations WHERE ConnectorType = @T; DELETE FROM connectors.ConnectorRegistry WHERE ConnectorType = @T;";
+            command.Parameters.AddWithValue("@T", type);
+            await command.ExecuteNonQueryAsync();
+        }
+    }
 }

@@ -99,7 +99,7 @@ public sealed class PinnedToolBinding : IToolBinding
                 availabilityCode,
                 availabilityCode == ConnectorOperationRule.ConnectorNotAvailableCode
                     ? "This tool's connector has no available operation on this platform, so it cannot run."
-                    : "This tool's connector operation is planned and has no runtime yet, so it cannot run.");
+                    : "This tool's connector operation is not available (planned, or not found in the catalog), so it cannot run.");
         }
 
         if (!ToolArgumentValidator.TryValidate(request.ArgumentsJson, definition.InputSchemaJson, out var arguments, out var argumentError))

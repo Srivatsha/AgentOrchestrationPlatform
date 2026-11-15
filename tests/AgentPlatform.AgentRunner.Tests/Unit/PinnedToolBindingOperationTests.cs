@@ -22,7 +22,7 @@ using static AgentPlatform.AgentRunner.Tests.TestSupport.AgentInvokeTestSupport;
 /// <summary>Unit tests for the pinned tool binding's operation rules; see the file header.</summary>
 public sealed class PinnedToolBindingOperationTests
 {
-    private static ToolVersionDefinition Definition(string connector = "HttpApi", string? key = null, string? status = null, bool? connectorAvailable = null) => new(
+    private static ToolVersionDefinition Definition(string connector = "HttpApi", string? key = null, string? status = null, bool connectorAvailable = true) => new(
         Guid.NewGuid(), Guid.NewGuid(), null, "lookup_items", "d", 1, DefinitionStatus.Published,
         connector, "{\"method\":\"GET\",\"url\":\"https://api.github.com/x\"}", QuerySchema, ToolSideEffect.ReadOnly,
         "HttpApi", "search", Guid.NewGuid(), Guid.NewGuid(), DateTime.UtcNow, DateTime.UtcNow, "rv",
@@ -87,13 +87,26 @@ public sealed class PinnedToolBindingOperationTests
         AssertNothingExecuted(registry, sessions);
     }
 
-    /// <summary>A connector with no runtime is refused and executes nothing even when its status says Available, or when no status was resolved.</summary>
+    /// <summary>An operation whose status could not be resolved is refused with OPERATION_NOT_AVAILABLE and nothing executes (fail closed).</summary>
     [Theory]
-    [InlineData("Available")]
-    [InlineData(null)]
-    public async Task ConnectorWithNoRuntime_IsRefused_EvenWithoutAPlannedStatus(string? status)
+    [InlineData("HttpApi", null)]
+    [InlineData("HttpApi", "request")]
+    [InlineData("BrowserAutomation", "click")]
+    public async Task UnresolvedOperationStatus_IsRefused_FailClosed(string connector, string? key)
     {
-        var (result, registry, sessions) = await InvokeAsync(Definition("BrowserAutomation", "click", status));
+        var (result, registry, sessions) = await InvokeAsync(Definition(connector, key, status: null));
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(ToolInvocationErrorKind.Refused, result.ErrorKind);
+        Assert.Contains("OPERATION_NOT_AVAILABLE", result.ResultJson);
+        AssertNothingExecuted(registry, sessions);
+    }
+
+    /// <summary>A connector with no runtime in this process is refused and executes nothing even when its catalog status says Available.</summary>
+    [Fact]
+    public async Task ConnectorWithNoRuntime_IsRefused_EvenWithAnAvailableStatus()
+    {
+        var (result, registry, sessions) = await InvokeAsync(Definition("BrowserAutomation", "click", "Available"));
 
         Assert.False(result.Succeeded);
         Assert.Equal(ToolInvocationErrorKind.Refused, result.ErrorKind);
@@ -101,13 +114,11 @@ public sealed class PinnedToolBindingOperationTests
         AssertNothingExecuted(registry, sessions);
     }
 
-    /// <summary>An HttpApi tool with a NULL key (the shape of every tool saved before the catalog) still invokes, whether or not a status was resolved.</summary>
-    [Theory]
-    [InlineData(null)]
-    [InlineData("Available")]
-    public async Task HttpApiToolWithNullKey_StillInvokes(string? status)
+    /// <summary>An HttpApi tool with a NULL key (the shape of every tool saved before the catalog) still invokes when the catalog holds request as Available.</summary>
+    [Fact]
+    public async Task HttpApiToolWithNullKey_StillInvokes()
     {
-        var (result, registry, sessions) = await InvokeAsync(Definition(key: null, status: status));
+        var (result, registry, sessions) = await InvokeAsync(Definition(key: null, status: "Available"));
 
         Assert.True(result.Succeeded);
         Assert.Single(registry.Connector.Invocations);

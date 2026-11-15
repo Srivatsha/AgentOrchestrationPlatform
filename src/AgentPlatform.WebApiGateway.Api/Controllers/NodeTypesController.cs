@@ -2,8 +2,8 @@
 // HTTP entry point for the node type reference (build-connector-operations-catalog). GET only: the descriptors are
 // static data built into the Runner's Application layer (AgentRunner.Application.NodeTypes) and describe what the
 // Runner's executors read. Node types are never editable at run time; extension is by code, following
-// docs/extending-node-types-and-connectors.md. The list is global platform metadata (no tenant data), served to any
-// caller holding agents.view. No logic lives here.
+// docs/extending-node-types-and-connectors.md. The list is global platform metadata built into code (it is not read from the
+// connector registry table, so TenantId does not apply), served to any caller holding agents.view. No logic lives here.
 
 using AgentPlatform.AgentRunner.Application.NodeTypes;
 using AgentPlatform.IdentityAccess.Application.Models;

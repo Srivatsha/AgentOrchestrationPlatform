@@ -394,4 +394,36 @@ public sealed class ConnectorRegistrationRealDatabaseTests
             Assert.Equal(idBefore, await ScalarAsync("SELECT CAST(ConnectorId AS NVARCHAR(50)) FROM connectors.ConnectorRegistry WHERE ConnectorType = N'HttpApi';"));
         }
     }
+
+    /// <summary>
+    /// A registry row owned by a tenant (TenantId not NULL) is not returned by any catalog read of the store: not by GetAll, the summary
+    /// list, GetByType or the operations read. Platform built-ins only (fail closed). The row is plain SQL, removed in finally.
+    /// </summary>
+    [Fact]
+    public async Task TenantOwnedRow_IsNotReturnedByAnyCatalogRead()
+    {
+        var type = NewType();
+        try
+        {
+            var tenant = await ScalarAsync("SELECT TOP 1 CAST(TenantId AS NVARCHAR(40)) FROM tenancy.Tenants;");
+            Assert.NotNull(tenant);
+            await ExecAsync(
+                @"INSERT INTO connectors.ConnectorRegistry (ConnectorId, ConnectorType, DisplayName, Version, EngineType, Source, TenantId)
+                  VALUES (NEWID(), @T, N'Tenant owned test connector', N'1.0.0', N'Test', N'Definition', @Tenant);
+                  INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, Status, Source)
+                  VALUES (@T, N'fetch', N'Fetch', N'Test', N'An available operation.', N'{}', N'{}', N'Read', N'Available', N'Definition');",
+                ("@T", type), ("@Tenant", Guid.Parse(tenant!)));
+            await using var context = NewContext();
+            var store = new EfConnectorCatalogStore(context, NullLogger<EfConnectorCatalogStore>.Instance);
+
+            Assert.DoesNotContain(await store.GetAllAsync(CancellationToken.None), c => c.ConnectorType == type);
+            Assert.DoesNotContain(await store.ListSummariesAsync(CancellationToken.None), c => c.ConnectorType == type);
+            Assert.Null(await store.GetByTypeAsync(type, CancellationToken.None));
+            Assert.Null(await store.GetOperationsAsync(type, new ConnectorOperationFilter(null, null, null), CancellationToken.None));
+        }
+        finally
+        {
+            await CleanupAsync(type);
+        }
+    }
 }

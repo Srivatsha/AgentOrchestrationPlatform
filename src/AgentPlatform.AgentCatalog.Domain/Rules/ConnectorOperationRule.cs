@@ -54,23 +54,24 @@ public static class ConnectorOperationRule
         string.Equals(operationStatus, PlannedStatus, StringComparison.Ordinal);
 
     /// <summary>Decides whether a tool must be refused because its connector or operation is not Available, and with which code.</summary>
-    /// <param name="operationStatus">The catalog Status of the tool's effective operation, or null when it has no catalog row.</param>
-    /// <param name="connectorHasAvailableOperation">Whether the connector has at least one Available operation, or null when unknown (treated as available, so callers that have not resolved it keep their old behaviour).</param>
+    /// <param name="operationStatus">The catalog Status of the tool's effective operation, or null when it cannot be resolved (no catalog row, or the connector is not a platform built-in).</param>
+    /// <param name="connectorHasAvailableOperation">Whether the connector has at least one Available operation. False when it has none or the answer is unknown: this fails closed.</param>
     /// <returns>CONNECTOR_NOT_AVAILABLE, OPERATION_NOT_AVAILABLE, or null when neither refusal applies.</returns>
     /// <remarks>
     /// Steps:
     /// 1. A connector with no Available operation is refused as a whole (CONNECTOR_NOT_AVAILABLE), whatever the operation's own row says.
-    /// 2. Otherwise an operation whose Status is present and is not Available is refused (OPERATION_NOT_AVAILABLE).
-    /// 3. A missing operation row is not a refusal here; each caller reports "not an operation of this connector" separately.
+    /// 2. Otherwise an operation whose Status is missing (it cannot be resolved) or is not Available is refused (OPERATION_NOT_AVAILABLE).
+    ///    Unknown never counts as available. Callers that can tell a missing operation apart (draft save) report "not an operation of
+    ///    this connector" before they consult this rule.
     /// </remarks>
-    public static string? RefusalCode(string? operationStatus, bool? connectorHasAvailableOperation)
+    public static string? RefusalCode(string? operationStatus, bool connectorHasAvailableOperation)
     {
-        if (connectorHasAvailableOperation == false)
+        if (!connectorHasAvailableOperation)
         {
             return ConnectorNotAvailableCode;
         }
 
-        return operationStatus is not null && !string.Equals(operationStatus, AvailableStatus, StringComparison.Ordinal)
+        return !string.Equals(operationStatus, AvailableStatus, StringComparison.Ordinal)
             ? NotAvailableCode
             : null;
     }

@@ -23,7 +23,8 @@ public sealed class PinnedToolBindingTests
     private static PinnedTool Tool(string name) => new(new ToolVersionDefinition(
         Guid.NewGuid(), Guid.NewGuid(), null, name, "d", 1, DefinitionStatus.Published,
         "HttpApi", "{\"method\":\"GET\",\"url\":\"https://api.github.com/x\"}", QuerySchema, ToolSideEffect.ReadOnly,
-        "HttpApi", "search", Guid.NewGuid(), Guid.NewGuid(), DateTime.UtcNow, DateTime.UtcNow, "rv"));
+        "HttpApi", "search", Guid.NewGuid(), Guid.NewGuid(), DateTime.UtcNow, DateTime.UtcNow, "rv",
+        OperationStatus: "Available", ConnectorHasAvailableOperation: true));
 
     /// <summary>Builds the binding over one pinned tool with fresh recording doubles.</summary>
     /// <param name="registry">Receives the registry double.</param>

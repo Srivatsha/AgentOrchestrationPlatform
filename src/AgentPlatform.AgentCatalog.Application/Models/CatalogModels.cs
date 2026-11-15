@@ -214,7 +214,7 @@ public sealed record ToolVersionDefinition(
     bool IsArchived = false,
     string? ConnectorOperationKey = null,
     string? OperationStatus = null,
-    bool? ConnectorHasAvailableOperation = null)
+    bool ConnectorHasAvailableOperation = false)
 {
     /// <summary>The operation key this version effectively uses: the stored key, else the connector's default ("request" for HttpApi), else null.</summary>
     public string? EffectiveOperationKey => Domain.Rules.ConnectorOperationRule.EffectiveOperationKey(ConnectorType, ConnectorOperationKey);
@@ -222,7 +222,7 @@ public sealed record ToolVersionDefinition(
     /// <summary>
     /// The code to refuse this version with because its connector or operation is not Available (CONNECTOR_NOT_AVAILABLE when the
     /// connector has no Available operation, else OPERATION_NOT_AVAILABLE for a Planned operation), or null when neither applies.
-    /// ConnectorHasAvailableOperation is resolved by the store with OperationStatus (null means unresolved and does not refuse).
+    /// ConnectorHasAvailableOperation is resolved by the store with OperationStatus (false when unresolved: the rule fails closed).
     /// </summary>
     public string? AvailabilityRefusalCode => Domain.Rules.ConnectorOperationRule.RefusalCode(OperationStatus, ConnectorHasAvailableOperation);
 

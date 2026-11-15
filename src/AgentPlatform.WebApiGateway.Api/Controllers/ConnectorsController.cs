@@ -2,8 +2,9 @@
 // HTTP entry point for the connector operations catalog (build-connector-operations-catalog). It sits beside
 // ConnectorCatalogController (api/v1/connector-catalog, the palette read gated on workflows.view) because the
 // Agent Hub and the tool editor are agents.view surfaces. GET only: the catalog rows are owned by migrations and
-// nothing here writes them. The catalog is a global platform registry (no TenantId column), so the reads are not
-// tenant-scoped; the caller is still a validated user holding agents.view. No logic lives here: the Agent Toolkit's
+// nothing here writes them. The registry rows carry a nullable TenantId (NULL = platform built-in); these reads return
+// built-ins only (TenantId IS NULL, fail closed) in the Agent Toolkit's catalog store. A later tenant-custom connector will use
+// TenantId IS NULL OR TenantId = the caller's tenant, taken from the principal. The caller is a validated user holding agents.view. No logic lives here: the Agent Toolkit's
 // IConnectorOperationCatalogService validates the filters and reads through its catalog store.
 
 using AgentPlatform.AgentToolkit.Application.Interfaces;
