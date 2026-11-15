@@ -11,11 +11,14 @@
  * `x-operationConfigSchema` keyword), the side effect and a hint for the operation settings. A Planned operation is
  * listed but disabled, and the server's OPERATION_NOT_AVAILABLE refusal is worded plainly (see publishErrors.ts).
  * An existing HttpApi tool with no stored operation shows the default, `request`.
+ * Updated 2026-11-15 (owner): users never set the side effect. There is no field for it; the value sent to the API is
+ * derived from the chosen (or default) operation, and falls back to the stored value when the connector has no
+ * catalog operation. Write tools show "Changes data" and a publish line saying a second person must publish.
  */
 import { useMemo, useState } from 'react';
 import { useClients } from '../../clients/ClientProvider';
 import type { ConnectorOperation } from '../../api/IConnectorOperationsClient';
-import { OperationRiskBadge, OperationSideEffectBadge, OperationStatusBadge } from './OperationBadges';
+import { ChangesDataBadge, OperationRiskBadge, OperationStatusBadge } from './OperationBadges';
 import { configHintOf, prefillInputSchema } from './operationSchema';
 import type { ToolDetail, ToolDraftInput, ToolSideEffect, ToolVersionDefinition } from '../../api/IToolCatalogClient';
 import { Alert, Button, ReadOnlyNote } from '../ui';
@@ -231,7 +234,9 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
   const readOnly = !access.canEditTool || tool.isArchived;
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
   const problems = validateForm(form, selectedOperation);
-  const needsChecker = form.sideEffect === 'Write' || form.credentialScopeName.trim() !== '';
+  // The side effect is never typed: it comes from the chosen (or default) operation. Without a catalog entry the stored value is kept.
+  const effectiveSideEffect: ToolSideEffect = selectedOperation ? (selectedOperation.sideEffect === 'Write' ? 'Write' : 'ReadOnly') : form.sideEffect;
+  const needsChecker = effectiveSideEffect === 'Write' || form.credentialScopeName.trim() !== '';
   const connectorOptions = connectors.state.status === 'ready' ? connectors.state.data : null;
 
   /** Saves the draft; reports success or the failure to the page. */
@@ -240,7 +245,7 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
     if (problems.length > 0) return;
     setBusy(true);
     try {
-      await toolCatalogClient.saveToolDraft(tool.toolId, toDraft(form));
+      await toolCatalogClient.saveToolDraft(tool.toolId, toDraft({ ...form, sideEffect: effectiveSideEffect }));
       onChanged('Draft saved.');
     } catch (e) {
       onFailure(describeCatalogFailure(e, 'save this draft'));
@@ -339,15 +344,6 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
             {connectors.state.status === 'error' && <p className="mt-1 text-xs text-ink-muted">The connector list could not be read, so the type is typed by hand.</p>}
             {connectorOptions && connectorOptions.length === 0 && <p className="mt-1 text-xs text-ink-muted">No connectors are registered, so the type is typed by hand.</p>}
           </div>
-          <div>
-            <label className="field-label" htmlFor="tool-side-effect">
-              Side effect
-            </label>
-            <select id="tool-side-effect" className="field-input" value={form.sideEffect} disabled={readOnly} onChange={(e) => set('sideEffect', e.target.value as ToolSideEffect)}>
-              <option value="ReadOnly">Read only</option>
-              <option value="Write">Write (changes something outside the platform)</option>
-            </select>
-          </div>
         </div>
 
         {form.connectorType.trim() !== '' && (
@@ -383,7 +379,7 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
                   <span className="text-sm font-medium text-ink">{selectedOperation.displayName}</span>
                   <OperationStatusBadge status={selectedOperation.status} />
                   <OperationRiskBadge risk={selectedOperation.risk} />
-                  <OperationSideEffectBadge sideEffect={selectedOperation.sideEffect} />
+                  <ChangesDataBadge sideEffect={selectedOperation.sideEffect} />
                 </div>
                 <p className="text-xs text-ink-soft">{selectedOperation.description}</p>
                 {selectedOperation.credentialScopeHint && (
@@ -394,7 +390,7 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
                 {!readOnly && selectedOperation.status === 'Available' && (
                   <div>
                     <Button size="sm" variant="secondary" onClick={() => chooseOperation(selectedOperation.operationKey)}>
-                      Fill schema and side effect from this operation
+                      Fill schema from this operation
                     </Button>
                   </div>
                 )}
@@ -505,7 +501,6 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
                   <th scope="col">Status</th>
                   <th scope="col">Connector</th>
                   <th scope="col">Operation</th>
-                  <th scope="col">Side effect</th>
                   <th scope="col">Credential scope</th>
                   <th scope="col">Created</th>
                   <th scope="col">Published</th>
@@ -522,8 +517,12 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
                     <td className="font-mono">
                       {v.effectiveOperationKey ?? v.connectorOperationKey ?? <span className="text-ink-muted">None</span>}
                       {v.operationStatus === 'Planned' && <span className="ml-1 font-sans text-xs text-ink-muted">(Planned)</span>}
+                      {v.sideEffect === 'Write' && (
+                        <span className="ml-2 font-sans">
+                          <ChangesDataBadge sideEffect={v.sideEffect} />
+                        </span>
+                      )}
                     </td>
-                    <td>{v.sideEffect === 'Write' ? 'Write' : 'Read only'}</td>
                     <td>{v.credentialScopeName ? `${v.credentialTargetType ?? ''}/${v.credentialScopeName}` : <span className="text-ink-muted">None</span>}</td>
                     <td>{new Date(v.createdAt).toLocaleString()}</td>
                     <td>{v.publishedAt ? new Date(v.publishedAt).toLocaleString() : '—'}</td>
@@ -562,6 +561,7 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
       {confirmPublish && draft && (
         <ConfirmDialog title="Publish version" confirmLabel={`Publish version ${draft.versionNumber}`} busy={busy} onConfirm={() => void publish()} onCancel={() => setConfirmPublish(false)}>
           Publish version {draft.versionNumber} of <strong className="text-ink">{tool.name}</strong>? A published version can never be changed, and its name and description are frozen with it.
+          {draft.sideEffect === 'Write' && <span className="mt-2 block" data-testid="publish-changes-data">This tool can change data in the target system, so a second person must publish it.</span>}
         </ConfirmDialog>
       )}
     </div>

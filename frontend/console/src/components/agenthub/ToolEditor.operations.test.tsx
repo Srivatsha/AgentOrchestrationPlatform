@@ -64,7 +64,7 @@ describe('ToolEditor: operation picker', () => {
     const summary = await screen.findByTestId('operation-summary');
     expect(within(summary).getByText('Planned')).toBeInTheDocument();
     expect(within(summary).queryByRole('button', { name: /Fill schema/ })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Side effect'), { target: { value: 'Write' } });
+    fireEvent.change(screen.getByLabelText('Input schema (JSON)'), { target: { value: '{"type":"object","properties":{"a":{}}}' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     expect(await screen.findByText(/is Planned: it is described only and cannot run yet/)).toBeInTheDocument();
     expect(toolClient.saveToolDraft).not.toHaveBeenCalled();
@@ -77,14 +77,14 @@ describe('ToolEditor: operation picker', () => {
     fireEvent.change(screen.getByLabelText('Connector'), { target: { value: 'HttpApi' } });
     const operation = (await screen.findByLabelText('Operation')) as HTMLSelectElement;
     await waitFor(() => expect(operation.value).toBe('request'), { timeout: 5000 });
-    fireEvent.click(await screen.findByRole('button', { name: 'Fill schema and side effect from this operation' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Fill schema from this operation' }));
     const schema = screen.getByLabelText('Input schema (JSON)') as HTMLTextAreaElement;
     expect(schema.value).toContain('"additionalProperties": true');
     expect(schema.value).not.toContain('x-operationConfigSchema');
-    expect((screen.getByLabelText('Side effect') as HTMLSelectElement).value).toBe('Write');
+    expect(screen.queryByLabelText('Side effect')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(toolClient.saveToolDraft).toHaveBeenCalled(), { timeout: 5000 });
-    expect(toolClient.saveToolDraft.mock.calls[0][1]).toMatchObject({ connectorType: 'HttpApi', connectorOperationKey: 'request' });
+    expect(toolClient.saveToolDraft.mock.calls[0][1]).toMatchObject({ connectorType: 'HttpApi', connectorOperationKey: 'request', sideEffect: 'Write' });
   });
 
   it('hints the pinned settings from x-operationConfigSchema and inserts a template on request', async () => {
@@ -98,7 +98,7 @@ describe('ToolEditor: operation picker', () => {
   it('words the server OPERATION_NOT_AVAILABLE refusal plainly', async () => {
     const toolClient = fakeToolClient({ saveToolDraft: vi.fn().mockRejectedValue(new ApiError('The request is invalid.', 400, 'validation', 'OPERATION_NOT_AVAILABLE')) });
     mountEditor({ toolClient });
-    fireEvent.change(await screen.findByLabelText('Side effect'), { target: { value: 'Write' } });
+    fireEvent.change(await screen.findByLabelText('Input schema (JSON)'), { target: { value: '{"type":"object","properties":{"a":{}}}' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     expect(await screen.findByText(/is Planned: it is described only and the platform cannot run it yet/)).toBeInTheDocument();
   });
@@ -106,7 +106,7 @@ describe('ToolEditor: operation picker', () => {
   it('words the server CONNECTOR_NOT_AVAILABLE refusal plainly', async () => {
     const toolClient = fakeToolClient({ saveToolDraft: vi.fn().mockRejectedValue(new ApiError('The request is invalid.', 400, 'validation', 'CONNECTOR_NOT_AVAILABLE')) });
     mountEditor({ toolClient });
-    fireEvent.change(await screen.findByLabelText('Side effect'), { target: { value: 'Write' } });
+    fireEvent.change(await screen.findByLabelText('Input schema (JSON)'), { target: { value: '{"type":"object","properties":{"a":{}}}' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     expect(await screen.findByText(/has no Available operation yet/)).toBeInTheDocument();
   });

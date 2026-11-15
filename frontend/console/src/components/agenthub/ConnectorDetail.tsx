@@ -1,7 +1,7 @@
 /**
  * File: ConnectorDetail.tsx
  * Added 2026-11-14 (build-connector-operations-catalog). One connector in the Agent Hub: its operations as a table
- * (name with the key under it, category, an Available or Planned badge, Read or Writes, a High risk badge when High, a
+ * (name with the key under it, category, an Available or Planned badge, a High risk badge when High, a
  * one-line description and a Schema button). A Planned operation says plainly that it is described only and cannot run
  * yet. Category chips with counts (and a High risk chip) sit on top, combined with a search box and a status filter;
  * the three filters live in the URL (`cat`, `status`, `q`). The Schema button opens a drawer with the credential scope
@@ -10,6 +10,7 @@
  * resolves at run time; this view has no field that could hold a secret. Loading, empty, error and 403 states match
  * the other tabs.
  * Updated 2026-11-15 (owner feedback: hard to read): the grouped card list became this table with chips and a drawer.
+ * Updated 2026-11-15 (owner): no Side effect column; the drawer shows a "Changes data" note for Write operations only.
  */
 import { useMemo, useState } from 'react';
 import { useClients } from '../../clients/ClientProvider';
@@ -21,7 +22,7 @@ import { DetailsButton, DetailsDrawer } from '../catalog/DetailsDrawer';
 import { TruncatedText } from '../catalog/TruncatedText';
 import { useCatalogFilters } from '../catalog/useCatalogFilters';
 import { HubLoadNotice } from './HubParts';
-import { OperationRiskBadge, OperationSideEffectBadge, OperationStatusBadge } from './OperationBadges';
+import { ChangesDataBadge, OperationRiskBadge, OperationStatusBadge } from './OperationBadges';
 import { SECURE_TEXT_REF, countSecureTextRefs, prettySchema } from './operationSchema';
 import { useHubLoad } from './useHubLoad';
 
@@ -194,7 +195,6 @@ export function ConnectorDetail({ connectorType, onBack }: { connectorType: stri
                         <th scope="col">Operation</th>
                         <th scope="col">Category</th>
                         <th scope="col">Status</th>
-                        <th scope="col">Side effect</th>
                         <th scope="col">Risk</th>
                         <th scope="col">Description</th>
                         <th scope="col">
@@ -212,9 +212,6 @@ export function ConnectorDetail({ connectorType, onBack }: { connectorType: stri
                           <td className="text-ink-soft">{op.category}</td>
                           <td>
                             <OperationStatusBadge status={op.status} />
-                          </td>
-                          <td>
-                            <OperationSideEffectBadge sideEffect={op.sideEffect} />
                           </td>
                           <td>
                             <OperationRiskBadge risk={op.risk} />
@@ -251,7 +248,7 @@ export function ConnectorDetail({ connectorType, onBack }: { connectorType: stri
  * @returns The key and badges, the Planned note, the credential scope hint, the secureTextRef note and both schemas in the code viewer.
  * @remarks
  * Steps:
- * 1. Show the key and the status, risk and side-effect badges; a Planned operation spells out "described only, cannot run yet".
+ * 1. Show the key and the status and risk badges, then a "Changes data" note for a Write operation only (nothing for a Read one); a Planned operation spells out "described only, cannot run yet".
  * 2. Show the credential scope hint when present, as a scope NAME.
  * 3. If the input schema declares `secureTextRef`, say it is a credential scope reference resolved at run time and that a literal secret must never be given as text.
  * 4. Show the input and output schemas read-only and the minimum connector version.
@@ -264,9 +261,16 @@ function OperationSchemaView({ op }: { op: ConnectorOperation }) {
         <span className="font-mono text-sm text-ink-soft">{op.operationKey}</span>
         <OperationStatusBadge status={op.status} />
         <OperationRiskBadge risk={op.risk} />
-        <OperationSideEffectBadge sideEffect={op.sideEffect} />
       </div>
       <p className="text-sm text-ink-soft">{op.description}</p>
+      {op.sideEffect === 'Write' && (
+        <div className="flex flex-col gap-1 rounded-md border border-line bg-surface-2 p-2" data-testid="changes-data-note">
+          <div>
+            <ChangesDataBadge sideEffect={op.sideEffect} />
+          </div>
+          <p className="text-xs text-ink-soft">Running this operation can change data in the target system.</p>
+        </div>
+      )}
       {op.status === 'Planned' && <p className="text-xs text-ink-muted">Planned: described only, cannot run yet. A tool that names this operation is refused.</p>}
       {op.credentialScopeHint && (
         <p className="text-sm text-ink-soft">

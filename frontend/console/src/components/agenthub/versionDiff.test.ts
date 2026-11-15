@@ -41,7 +41,7 @@ describe('agentFieldChanges', () => {
 describe('toolFieldChanges', () => {
   it('lists connector, side effect and credential name changes', () => {
     const changes = toolFieldChanges(toolVersion(), toolVersion({ connectorType: 'Sql', sideEffect: 'Write', credentialTargetType: 'Db', credentialScopeName: 'rw' }));
-    expect(changes.map((c) => c.label)).toEqual(['Connector', 'Side effect', 'Credential target type', 'Credential scope name']);
+    expect(changes.map((c) => c.label)).toEqual(['Connector', 'Changes data', 'Credential target type', 'Credential scope name']);
     expect(changes[3]).toMatchObject({ from: '(none)', to: 'rw' });
   });
 });

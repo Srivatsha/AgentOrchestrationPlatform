@@ -28,6 +28,8 @@ export interface ToolSummary {
   /** When the tool was archived, or null. */
   archivedAt: string | null;
   isArchived: boolean;
+  /** The latest version's side effect, when the server reports it on the list (the Tools tab then needs no extra read). */
+  latestSideEffect?: ToolSideEffect | null;
 }
 
 /** One version of a tool in full (the Gateway's ToolVersionDefinition). */

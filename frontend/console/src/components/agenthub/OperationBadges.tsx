@@ -2,7 +2,7 @@
  * File: OperationBadges.tsx
  * Added 2026-11-14 (build-connector-operations-catalog). The small labels an operation carries: Available or Planned
  * (a Planned operation has a dashed border and says it cannot run, so it never reads as usable, and the state is
- * a word, never colour alone), the High-risk flag, and the Read or Write side effect. Colours come from the shared
+ * a word, never colour alone), the High-risk flag, and the "Changes data" flag shown only for a Write side effect. Colours come from the shared
  * tone classes; the dashed outline follows the flow atlas' solid-versus-dashed language (settled versus not yet).
  */
 import type { OperationRisk, OperationSideEffect, OperationStatus } from '../../api/IConnectorOperationsClient';
@@ -35,11 +35,16 @@ export function OperationRiskBadge({ risk }: { risk: OperationRisk }) {
 }
 
 /**
- * The side-effect indicator.
- * @param props The side effect.
- * @returns "Writes" (warning tone: it changes something outside the platform) or "Read only" (neutral).
+ * The "Changes data" indicator (the plain-language form of a Write side effect; users never see the raw word).
+ * @param props The side effect of an operation (`Read` or `Write`) or of a tool version (`ReadOnly` or `Write`).
+ * @returns A warning-toned "Changes data" pill for Write, and nothing at all for a read.
  */
-export function OperationSideEffectBadge({ sideEffect }: { sideEffect: OperationSideEffect }) {
-  const tone: BadgeTone = sideEffect === 'Write' ? 'warning' : 'neutral';
-  return <span className={`${PILL} ${TONE_CLASSES[tone]}`}>{sideEffect === 'Write' ? 'Writes' : 'Read only'}</span>;
+export function ChangesDataBadge({ sideEffect }: { sideEffect: OperationSideEffect | 'ReadOnly' }) {
+  if (sideEffect !== 'Write') return null;
+  const tone: BadgeTone = 'warning';
+  return (
+    <span className={`${PILL} ${TONE_CLASSES[tone]}`} title="Running this can change data in the target system">
+      Changes data
+    </span>
+  );
 }

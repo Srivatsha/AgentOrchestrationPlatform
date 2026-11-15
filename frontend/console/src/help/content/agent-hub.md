@@ -63,13 +63,12 @@ Under **Compare versions**, choose two versions. Instructions are shown line by 
 
 A tool is something an agent can call. Open the **Tools** tab and select **New tool**; the name must be unique in your tenant. In the editor you set:
 - **Connector**: chosen from the connectors the platform has registered.
-- **Operation**: after you choose a connector, pick the operation the tool performs. Choosing one fills in the input schema and the side effect for you, and you can then edit them. **Planned** operations are listed but cannot be chosen: they are described only and cannot run yet. A tool saved without an operation on the HTTP connector shows the default, equest.
+- **Operation**: after you choose a connector, pick the operation the tool performs. Choosing one fills in the input schema for you, and you can then edit it. Whether the tool changes data comes from the operation: you never set it. **Planned** operations are listed but cannot be chosen: they are described only and cannot run yet. A tool saved without an operation on the HTTP connector shows the default, equest.
 - **Input schema**: JSON describing the arguments the model may supply. The editor checks that it is valid JSON before you save.
 - **Operation settings**: connector-specific settings, also JSON. Never put a secret here; the server refuses content that looks like one.
-- **Side effect**: **Read only**, or **Write** when the tool changes something outside the platform.
 - **Credential target type** and **Credential scope name**: the **names** of a credential held by the Credential Broker. The Agent Hub never shows or accepts the secret itself. Fill in both or neither.
 
-Publishing works as for agents. Because a tool that writes, or uses a credential scope, is higher risk, the person who authored it cannot publish it: a different person must.
+Publishing works as for agents. A tool marked **Changes data** (its operation can change data in the target system), or one that uses a credential scope, is higher risk, so the person who authored it cannot publish it: a second person must. The publish confirmation says so for such a tool. Tools marked **Changes data** also carry that badge in the Tools list.
 
 If the server refuses a save or a publish with CONNECTOR_NOT_AVAILABLE (the connector has no Available operation at all) or OPERATION_NOT_AVAILABLE (the operation is Planned), the editor says so in plain words and nothing is changed. Choose an Available operation and try again.
 
@@ -79,10 +78,10 @@ Only Admins see **Show archived**, **Archive** and **Unarchive** on the Tools ta
 
 ## Connectors and operations
 
-The **Connectors** tab lists every connector with how many operations are **Available** and how many are **Planned**, its **engine** (the code that runs its operations) and its **source** (where its entry came from: built in at start, a migration, or a definition). Select a connector to see its operations in a table: the operation (its name, with its key under it), category, status, side effect, risk and a one-line description. Hover over or focus a description to read all of it.
+The **Connectors** tab lists every connector with how many operations are **Available** and how many are **Planned**, its **engine** (the code that runs its operations) and its **source** (where its entry came from: built in at start, a migration, or a definition). Select a connector to see its operations in a table: the operation (its name, with its key under it), category, status, risk and a one-line description. Hover over or focus a description to read all of it.
 
 - **Available** means the platform can run the operation now. **Planned** means it is described only: it cannot run yet, and a tool cannot use it.
-- **High risk** marks operations that can run script, change browser storage or block the user. **Read** and **Write** show whether the operation changes anything outside the platform.
+- **High risk** marks operations that can run script, change browser storage or block the user. Select **Schema** on an operation that can change data in the target system and the panel says **Changes data**; an operation that only reads shows no such note.
 - Workflow Studio's **Toolkit Action** step uses the same catalog: the author chooses a connector, then an operation, and the step's fields come from that operation. Planned connectors and operations are shown but cannot be chosen there either.
 - Each row has a **Schema** button. It opens a panel with the operation's input and output schema, and a credential scope hint when it needs one. A hint is only a scope **name**; secrets are never typed into a tool. Closing the panel (Escape or Close) puts you back on the button.
 - Above the table, **category chips** show how many operations each category has, with **High risk** as a chip of its own. Choose a chip to show only that category (choose it again to show all). Combine a chip with the search box and the status filter; if nothing matches, **Clear filters** brings every operation back. The filters are kept in the address, so a link or a reload shows the same view. **Platform features** lists what the connector's engine provides on its own, outside any single operation.

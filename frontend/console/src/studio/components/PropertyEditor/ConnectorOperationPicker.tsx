@@ -15,7 +15,7 @@
 import type { ChangeEvent } from 'react';
 import { useClients } from '../../../clients/ClientProvider';
 import type { ConnectorOperation, ConnectorSummary } from '../../../api/IConnectorOperationsClient';
-import { OperationRiskBadge, OperationSideEffectBadge, OperationStatusBadge } from '../../../components/agenthub/OperationBadges';
+import { ChangesDataBadge, OperationRiskBadge, OperationStatusBadge } from '../../../components/agenthub/OperationBadges';
 import { HubLoadNotice } from '../../../components/agenthub/HubParts';
 import { prettySchema } from '../../../components/agenthub/operationSchema';
 import { useHubLoad } from '../../../components/agenthub/useHubLoad';
@@ -139,7 +139,7 @@ export function ConnectorOperationPicker({ node, onPropertyChange }: ConnectorOp
             <span className="text-sm font-medium text-ink">{selectedOperation.displayName}</span>
             <OperationStatusBadge status={selectedOperation.status} />
             <OperationRiskBadge risk={selectedOperation.risk} />
-            <OperationSideEffectBadge sideEffect={selectedOperation.sideEffect} />
+<ChangesDataBadge sideEffect={selectedOperation.sideEffect} />
           </div>
           <p className="text-xs text-ink-soft">{selectedOperation.description}</p>
         </div>

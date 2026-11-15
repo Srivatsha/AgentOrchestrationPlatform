@@ -16,7 +16,7 @@ import { ApiError } from '../../api/errors';
 import { PERMISSIONS } from '../../auth/permissions';
 import { fakeOperationsClient, renderHub } from '../../test/agentHubFixtures';
 import { ConnectorDetail, operationChips, operationMatches } from './ConnectorDetail';
-import { OP_CLICK, OP_INJECT, OP_REQUEST, OP_TYPE_INTO } from '../../test/agentHubFixtures';
+import { OP_CLICK, OP_INJECT, OP_NAVIGATE, OP_REQUEST, OP_TYPE_INTO } from '../../test/agentHubFixtures';
 
 const VIEW = [PERMISSIONS.agentsView];
 
@@ -43,26 +43,26 @@ function shownKeys(): string[] {
 }
 
 describe('ConnectorDetail: operations table', () => {
-  it('shows one row per operation with name, key, category, status, side effect, risk and description', async () => {
+  it('shows one row per operation with name, key, category, status, risk and description, and no Side effect column', async () => {
     mount('BrowserAutomation');
     const table = await screen.findByRole('table', { name: 'Operations of Browser Automation' });
-    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Operation', 'Category', 'Status', 'Side effect', 'Risk', 'Description', 'Schema']);
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Operation', 'Category', 'Status', 'Risk', 'Description', 'Schema']);
     const inject = within(table).getByTestId('operation-inject_javascript');
     expect(within(inject).getByText('Inject JavaScript')).toBeInTheDocument();
     expect(within(inject).getByText('inject_javascript')).toHaveClass('font-mono');
     expect(within(inject).getByText('Browser session')).toBeInTheDocument();
     expect(within(inject).getByText('Planned')).toBeInTheDocument();
     expect(within(inject).getByText('High risk')).toBeInTheDocument();
-    expect(within(inject).getByText('Writes')).toBeInTheDocument();
+    expect(within(inject).queryByText(/Writes|Read only|Changes data/)).not.toBeInTheDocument();
     expect(within(inject).queryByText('Available')).not.toBeInTheDocument();
     expect(within(screen.getByTestId('operation-click')).queryByText('High risk')).not.toBeInTheDocument();
   });
 
-  it('marks an Available operation as Available, with its Writes indicator', async () => {
+  it('marks an Available operation as Available, with no side-effect word in the row', async () => {
     mount('HttpApi');
     const request = await screen.findByTestId('operation-request');
     expect(within(request).getByText('Available')).toBeInTheDocument();
-    expect(within(request).getByText('Writes')).toBeInTheDocument();
+    expect(within(request).queryByText(/Writes|Read only|Changes data/)).not.toBeInTheDocument();
   });
 
   it('truncates the description to one line with the full text on hover and focus', async () => {
@@ -198,6 +198,26 @@ describe('ConnectorDetail: Schema drawer', () => {
     expect(within(drawer).getByTestId('input-schema-request')).toHaveAttribute('data-language', 'json');
     expect(within(drawer).getByTestId('output-schema-request')).toHaveTextContent('statusCode');
     expect(within(drawer).getByText(/Needs connector version 1.0.0/)).toBeInTheDocument();
+  });
+
+  it('says "Changes data" in the drawer of a Write operation', async () => {
+    const user = userEvent.setup();
+    mount('BrowserAutomation');
+    await user.click(await screen.findByRole('button', { name: 'Schema for Click' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Click schema' });
+    const note = within(drawer).getByTestId('changes-data-note');
+    expect(within(note).getByText('Changes data')).toBeInTheDocument();
+    expect(within(note).getByText('Running this operation can change data in the target system.')).toBeInTheDocument();
+  });
+
+  it('shows nothing about data changes in the drawer of a Read operation', async () => {
+    const user = userEvent.setup();
+    mount('BrowserAutomation', fakeOperationsClient({ listOperations: vi.fn().mockResolvedValue([OP_CLICK, OP_NAVIGATE]) }));
+    await user.click(await screen.findByRole('button', { name: 'Schema for Navigate to URL' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Navigate to URL schema' });
+    expect(within(drawer).getByTestId('schema-navigate_to_url')).toBeInTheDocument();
+    expect(within(drawer).queryByTestId('changes-data-note')).not.toBeInTheDocument();
+    expect(within(drawer).queryByText(/Changes data|change data|Read only|Writes/)).not.toBeInTheDocument();
   });
 
   it('opens the right operation, not another one', async () => {

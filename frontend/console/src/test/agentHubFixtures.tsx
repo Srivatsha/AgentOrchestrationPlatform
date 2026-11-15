@@ -187,6 +187,22 @@ export const OP_REQUEST: ConnectorOperation = {
   minConnectorVersion: '1.0.0',
 };
 
+/** Browser `navigate_to_url`, Planned and Read only (no "Changes data" note). */
+export const OP_NAVIGATE: ConnectorOperation = {
+  connectorType: 'BrowserAutomation',
+  operationKey: 'navigate_to_url',
+  displayName: 'Navigate to URL',
+  category: 'Navigation',
+  description: 'Opens a URL in the browser.',
+  inputSchemaJson: '{"type":"object","properties":{"url":{"type":"string"}}}',
+  outputSchemaJson: '{"type":"object","properties":{}}',
+  sideEffect: 'Read',
+  credentialScopeHint: null,
+  risk: 'Normal',
+  status: 'Planned',
+  minConnectorVersion: '1.0.0',
+};
+
 /** Browser `click`, Planned. */
 export const OP_CLICK: ConnectorOperation = {
   connectorType: 'BrowserAutomation',
