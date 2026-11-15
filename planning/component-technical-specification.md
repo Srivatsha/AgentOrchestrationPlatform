@@ -1074,7 +1074,7 @@ public interface ISupportsScreenshot
 
 ### Amendment 2026-11-14: connector framework (ADR 0001, accepted)
 `docs/architecture/decisions/0001-connector-framework.md` governs connectors from now on and overrides the "one connector class per target technology" model above where they differ.
-- **Engines** (code, few): HTTP, relational database, document database, tabular files, file and object storage, MCP client; browser and mainframe later. **Providers** are small driver adapters inside an engine (SQL Server, PostgreSQL and Oracle first in the relational engine).
+- **Engines** (code, few): HTTP, relational database, document database, tabular files, file and object storage, MCP client; browser (Playwright) later; mainframe skipped until a validation environment exists (owner, 2026-11-15). **Providers** are small driver adapters inside an engine (SQL Server, PostgreSQL and Oracle first in the relational engine).
 - **Connector definitions are data:** versioned manifests (engine, provider, auth through the Credential Broker, connection parameters, operations with input and output schemas, limits), maker-checker publish, published versions immutable, tools pin a definition version. Created **at tenant level only**, available to every project in the tenant (`connectors.manage`, `connectors.publish`). Built by OpenAPI or Postman import, database introspection, MCP sync, an Agent Hub builder or a manifest file.
 - **Connections** are tenant-level instances of a definition with a credential scope; projects use them through tools.
 - **Data sources are read-only** in the first release. Queries are parameterised; natural-language queries come last.

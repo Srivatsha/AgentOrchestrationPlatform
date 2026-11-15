@@ -192,7 +192,7 @@ Every agent step returns the same envelope, so workflows handle all agents the s
 
 ## 6. Owner decisions (2026-11-15)
 
-1. **Starter set:** the six agents are the minimum. Mainframe Operator follows when a mainframe engine exists.
+1. **Starter set:** the six agents are the minimum. **Mainframe is skipped for now** (owner, 2026-11-15): there is no mainframe to validate against, so there is no mainframe engine, no Mainframe Operator template and no mainframe catalog entries until the owner reopens it.
 2. **Templates are copied per tenant**, and so is everything a tenant owns: the tenant controls its own versions and keys. **Moving definitions between tenants and between environments** (agents, tools, connectors, prompts, workflows) is a separate topic, still to be discussed.
 3. **`needs_review` is wired explicitly by workflow authors**, only where they need it. There is no automatic routing (Studio may warn when it's left unhandled). **Human-in-the-loop is a larger topic, planned later:** approvals with author-defined forms, inputs and outputs, and workflow routing based on the approval's output, instead of a plain approve or reject.
 4. **Confidence:** keep it, optional and labelled as model-reported.

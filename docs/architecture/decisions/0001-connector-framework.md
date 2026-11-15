@@ -60,7 +60,7 @@ A **tool** stays what it is today: one operation of a connector definition, with
 | File and object storage (a source for tabular files and documents) | **local upload**, **Amazon S3**, **Azure Blob**, SharePoint/OneDrive later | list, read, write (if allowed) |
 | MCP client | any MCP server (remote or self-hosted) | whatever tools the server publishes, synced as operations |
 | Browser automation (later) | Chromium-based | the operation set in `build-connector-operations-catalog` (click, type into, extract table and so on) |
-| Mainframe (later) | TN3270 | connect, send keys, read field, wait for text |
+| Mainframe (deferred (owner, 2026-11-15): no mainframe available to validate against) | TN3270 | connect, send keys, read field, wait for text |
 
 **Rules:**
 - Excel and CSV are formats, so the tabular-file engine reads them from any storage provider. Adding SharePoint as storage makes Excel-on-SharePoint work without a new connector.
@@ -180,7 +180,7 @@ Those two go through the same engine via a short-lived job in the execution zone
 **Changes to current plans:**
 - `build-connector-operations-catalog` continues; its versioned operations data model with an engine column is the foundation.
 - `build-connector-expansion` (Tier 12) is replaced by the chunks below.
-- Browser and mainframe become engines in a later wave.
+- Browser becomes an engine in a later wave (`build-browser-engine`, Playwright). Mainframe is deferred (owner, 2026-11-15): no mainframe available to validate against.
 
 ## 4. Delivery plan (proposed chunks, in order)
 
@@ -215,7 +215,7 @@ Those two go through the same engine via a short-lived job in the execution zone
    - on-premises gateway;
    - SharePoint and OneDrive;
    - browser engine;
-   - mainframe engine;
+   - mainframe engine (deferred (owner, 2026-11-15): no mainframe available to validate against);
    - GraphQL;
    - Snowflake.
 
