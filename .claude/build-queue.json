@@ -17,7 +17,7 @@
       "chunks": [
         "build-console-nav-consolidation"
       ],
-      "note": "Queues into Runs, Assets into Projects with a Shared entry, Studio right dock (no floating windows). Ready to start."
+      "note": "Running now, in parallel with the connector framework. Queues into Runs, Assets into Projects with a Shared entry, Studio right dock (no floating windows)."
     },
     {
       "step": 3,
@@ -25,7 +25,7 @@
       "chunks": [
         "build-workflow-names-per-project"
       ],
-      "note": "Workflow names unique inside a project. Ready to start (membership hardening merged)."
+      "note": "Starts when the navigation chunk finishes (both change the cross-project lists)."
     },
     {
       "step": 4,
@@ -33,7 +33,7 @@
       "chunks": [
         "build-connector-framework"
       ],
-      "note": "ADR 0001: connectors as data, tenant connections, OpenAPI import, artifact store, 1,000-record cap."
+      "note": "Running now (Backend Architect on Opus, full threat model). Connectors as data, tenant connections, OpenAPI import, artifact store, 1,000-record cap."
     },
     {
       "step": 5,
