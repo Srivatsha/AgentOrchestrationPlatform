@@ -9,13 +9,13 @@ import { createBrowserRouter, Navigate, type RouteObject } from 'react-router-do
 import { AppShell } from './components/AppShell';
 import { LoginPage } from './pages/LoginPage';
 import { ForbiddenPage } from './pages/ForbiddenPage';
-import { RunListPage } from './pages/RunListPage';
+import { RunsPage } from './pages/RunsPage';
+import { SharedItemsPage } from './pages/SharedItemsPage';
+import { AssetsRedirect, QueuesRedirect } from './projects/LegacyRedirects';
 import { RunDetailPage } from './pages/RunDetailPage';
 import { ApprovalInboxPage } from './pages/ApprovalInboxPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { ProjectsPage } from './pages/ProjectsPage';
-import { QueuesPage } from './pages/QueuesPage';
-import { AssetsPage } from './pages/AssetsPage';
 import { PersonasPage } from './pages/PersonasPage';
 import { UsersPage } from './pages/UsersPage';
 import { ModelsPage } from './pages/ModelsPage';
@@ -93,10 +93,11 @@ export const router = createBrowserRouter([
         ),
       },
       {
+        // Open to any signed-in user: the Queues tab always was; RunsPage itself requires runs.view for the Runs tab.
         path: 'runs',
         element: (
-          <RouteGuard permission={PERMISSIONS.runsView}>
-            <RunListPage />
+          <RouteGuard>
+            <RunsPage />
           </RouteGuard>
         ),
       },
@@ -125,6 +126,16 @@ export const router = createBrowserRouter([
         ),
       },
       {
+        // Added 2026-11-15 (build-console-nav-consolidation): the "Shared" entry (tenant-wide assets and queues). A static path, so it
+        // wins over `projects/:projectId`; the nav scope never reads `shared` as a project id.
+        path: 'projects/shared',
+        element: (
+          <RouteGuard>
+            <SharedItemsPage />
+          </RouteGuard>
+        ),
+      },
+      {
         // Added 2026-10-30 (flat project scoping), redesigned same day per user feedback: a
         // direct link to one project - ProjectsPage itself handles both this and the bare
         // `/projects` path (see that file's own header), picking the first project when no id is
@@ -137,20 +148,13 @@ export const router = createBrowserRouter([
         ),
       },
       {
+        // Updated 2026-11-15 (build-console-nav-consolidation): Queues is a tab of Runs and assets live under Projects; the old paths redirect, keeping the scope.
         path: 'queues',
-        element: (
-          <RouteGuard>
-            <QueuesPage />
-          </RouteGuard>
-        ),
+        element: <QueuesRedirect />,
       },
       {
         path: 'assets',
-        element: (
-          <RouteGuard>
-            <AssetsPage />
-          </RouteGuard>
-        ),
+        element: <AssetsRedirect />,
       },
       {
         // Added 2026-11-08 (build-user-docs): the in-app user guide. Any signed-in user may read it, so the

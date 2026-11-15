@@ -39,7 +39,7 @@ If you belong to more than one tenant, the tenant name at the top right of the h
 
 A **project** groups related workflows, assets, queues and runs.
 
-- The **project picker** appears on the Dashboard, Projects, Queues and Assets pages and in the Workflow Studio toolbar. Runs and Environments have their own **Project** filter. Every one offers an explicit **All projects** choice, and nothing is selected for you.
+- The **project picker** appears on the Dashboard, Projects and Queues pages and in the Workflow Studio toolbar. Runs and Environments have their own **Project** filter. Every one offers an explicit **All projects** choice, and nothing is selected for you.
 - Your choice is held in the page address (`?projectId=`), not in your browser, so a link, a reload or Back restores the same view and you can share the link. Moving to another page from the menu starts at **All projects** again.
 - **All projects** shows every project you can see. That is the projects you are a member of, or all of them if you are an Admin. If you are not a member of any project, ask an Admin or a project owner to add you.
 
@@ -52,8 +52,8 @@ The left navigation has five groups.
 - **Overview:** [Dashboard](/help/dashboard).
 - **Build:** [Workflow Studio](/help/workflow-studio).
 - **Release:** [Environments](/help/environments).
-- **Execution:** [Runs](/help/runs), [Approvals](/help/approvals) and [Queues](/help/queues).
-- **Configure:** [Projects](/help/projects), [Assets](/help/assets), [Personas](/help/personas) and, for Admins, [Users](/help/users).
+- **Execution:** [Runs](/help/runs) (its **Queues** tab holds the [queues](/help/queues)) and [Approvals](/help/approvals).
+- **Configure:** [Projects](/help/projects) (a project's [assets](/help/assets) are on its tabs, and tenant-wide ones are under **Shared**), [Personas](/help/personas) and, for Admins, [Users](/help/users).
 
 Each page has a small **?** beside its title. It opens the part of this guide that explains that page. **Help** in the user menu and the footer **Docs** link open this guide too.
 

@@ -1,6 +1,8 @@
 # Runs
 
-A **run** is one execution of one version of a workflow. Execution > Runs lists them and shows what each one did. You need the permission to view runs to open this area.
+A **run** is one execution of one version of a workflow. Execution > Runs lists them and shows what each one did. You need the permission to view runs to see the run list.
+
+The page has two tabs, **Runs** and **Queues**. The tab is held in the page address (`?tab=queues`), and the project choice carries across both tabs. The **Queues** tab is the [queues](/help/queues) page, which any signed-in user can open; without the permission to view runs you see only that tab.
 
 ## The run list
 

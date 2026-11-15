@@ -64,12 +64,12 @@ describe('AppShell', () => {
   it('hides permission-gated links while permissions load and says so when the lookup failed', () => {
     const loading = renderShell({ permissions: { status: 'loading' } });
     const labels = () => Array.from(screen.getByRole('navigation', { name: 'Primary' }).querySelectorAll('a')).map((el) => el.textContent);
-    expect(labels()).toEqual(['Queues', 'Projects', 'Assets', 'Personas']);
+    expect(labels()).toEqual(['Projects', 'Personas']);
     expect(screen.queryByText('Permissions unavailable')).not.toBeInTheDocument();
     loading.unmount();
 
     renderShell({ permissions: { status: 'failed' } });
-    expect(labels()).toEqual(['Queues', 'Projects', 'Assets', 'Personas']);
+    expect(labels()).toEqual(['Projects', 'Personas']);
     expect(screen.getByRole('alert')).toHaveTextContent('Permissions unavailable');
   });
 
@@ -79,7 +79,7 @@ describe('AppShell', () => {
     const groups = Array.from(nav.querySelectorAll('div.uppercase')).map((el) => el.textContent);
     expect(groups).toEqual(['Overview', 'Build', 'Release', 'Execution', 'Configure']);
     const links = Array.from(nav.querySelectorAll('a')).map((el) => el.textContent);
-    expect(links).toEqual(['Dashboard', 'Workflow Studio', 'Environments', 'Runs', 'Approvals', 'Queues', 'Projects', 'Assets', 'Personas']);
+    expect(links).toEqual(['Dashboard', 'Workflow Studio', 'Environments', 'Runs', 'Approvals', 'Projects', 'Personas']);
     expect(screen.getByRole('link', { name: 'Runs' })).toHaveAttribute('href', '/runs');
   });
 

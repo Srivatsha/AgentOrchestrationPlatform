@@ -60,13 +60,16 @@ function readPersistedCollapsed(): boolean {
  * Steps:
  * 1. Use `?projectId=` when the page has it (Dashboard, Studio, Environments, Runs, Queues, Assets).
  * 2. Otherwise use the project in a `/projects/:projectId` path.
- * 3. Otherwise there is no scope.
+ * 3. `/projects/shared` is the tenant-wide "Shared" entry, not a project, so it carries no scope.
+ * 4. Otherwise there is no scope.
  */
 export function currentProjectScope(pathname: string, search: string): string | null {
   const fromQuery = new URLSearchParams(search).get(PROJECT_SCOPE_PARAM);
   if (fromQuery) return fromQuery;
   const match = /^\/projects\/([^/?#]+)/.exec(pathname);
-  return match ? decodeURIComponent(match[1]) : null;
+  if (!match) return null;
+  const id = decodeURIComponent(match[1]);
+  return id === 'shared' ? null : id;
 }
 
 /**
