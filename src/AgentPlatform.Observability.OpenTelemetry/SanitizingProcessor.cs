@@ -23,11 +23,25 @@ public sealed class SanitizingProcessor : OtelProcessor
         TelemetryAttributeNames.ClientAddress, TelemetryAttributeNames.UserAgentOriginal, "network.peer.address", "client.port",
     };
 
+    private static int _layoutWarned;
+
     private readonly IRedactionFilter _filter;
+    private readonly Action<Activity> _eventDropper;
 
     /// <summary>Creates the processor.</summary>
     /// <param name="filter">The shared redaction filter.</param>
-    public SanitizingProcessor(IRedactionFilter filter) => _filter = filter;
+    public SanitizingProcessor(IRedactionFilter filter) : this(filter, DropExceptionEvents)
+    {
+    }
+
+    /// <summary>Test seam: creates the processor with a replacement for the exception-event backstop.</summary>
+    /// <param name="filter">The shared redaction filter.</param>
+    /// <param name="eventDropper">The backstop that removes exception events (may throw; the processor must still sanitize tags).</param>
+    internal SanitizingProcessor(IRedactionFilter filter, Action<Activity> eventDropper)
+    {
+        _filter = filter;
+        _eventDropper = eventDropper;
+    }
 
     /// <summary>
     /// Sanitizes a finished span.
@@ -38,11 +52,12 @@ public sealed class SanitizingProcessor : OtelProcessor
     /// 1. Error span: for an instrumentation-library span DROP the status description (it is an exception message, free text the
     ///    platform does not control, for example a SQL error naming an object); for the platform's own spans redact it. The Error
     ///    status itself is always kept.
-    /// 1b. Drop any span event named "exception" (a backstop to RecordException=false: its message and stack are free text).
     /// 2. Remove the tags in the removal list (query string, SQL text, client address, user agent).
     /// 3. For a span whose source is an instrumentation library (not the platform's own source), redact every string tag
     ///    value except the stable semantic-convention keys that never hold free text.
-    /// 4. Swallow any failure: sanitizing must never fail a request.
+    /// 4. Swallow any failure of steps 1-3: sanitizing must never fail a request.
+    /// 5. Last, in its own try/catch, drop any span event named "exception" (a backstop to RecordException=false: its message and
+    ///    stack are free text). It runs after the tag steps so a failure of this reflection-based step cannot skip them.
     /// </remarks>
     public override void OnEnd(Activity data)
     {
@@ -53,8 +68,6 @@ public sealed class SanitizingProcessor : OtelProcessor
                 data.SetStatus(ActivityStatusCode.Error, IsInstrumentationSource(data.Source.Name) ? null : _filter.Redact(data.StatusDescription));
             }
 
-            DropExceptionEvents(data);
-
             foreach (var key in RemovedTags)
             {
                 if (data.GetTagItem(key) is not null)
@@ -63,30 +76,37 @@ public sealed class SanitizingProcessor : OtelProcessor
                 }
             }
 
-            if (!IsInstrumentationSource(data.Source.Name))
+            if (IsInstrumentationSource(data.Source.Name))
             {
-                return;
-            }
-
-            foreach (var tag in data.TagObjects.ToList())
-            {
-                if (tag.Value is string text && !text.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !IsStructural(tag.Key))
+                foreach (var tag in data.TagObjects.ToList())
                 {
-                    var redacted = _filter.Redact(text);
-                    if (!ReferenceEquals(redacted, text) && redacted != text)
+                    if (tag.Value is string text && !text.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !IsStructural(tag.Key))
                     {
-                        data.SetTag(tag.Key, redacted);
+                        var redacted = _filter.Redact(text);
+                        if (!ReferenceEquals(redacted, text) && redacted != text)
+                        {
+                            data.SetTag(tag.Key, redacted);
+                        }
                     }
-                }
-                else if (tag.Value is string url && url.StartsWith("http", StringComparison.OrdinalIgnoreCase) && tag.Key != "url.full")
-                {
-                    data.SetTag(tag.Key, _filter.Redact(url));
+                    else if (tag.Value is string url && url.StartsWith("http", StringComparison.OrdinalIgnoreCase) && tag.Key != "url.full")
+                    {
+                        data.SetTag(tag.Key, _filter.Redact(url));
+                    }
                 }
             }
         }
         catch (Exception)
         {
             // Never fail a request because of telemetry.
+        }
+
+        try
+        {
+            _eventDropper(data);
+        }
+        catch (Exception)
+        {
+            // The backstop failing must not matter: the tag steps above already ran.
         }
     }
 
@@ -110,6 +130,12 @@ public sealed class SanitizingProcessor : OtelProcessor
         if (field is null)
         {
             // The runtime layout changed: leave the events alone rather than duplicate them (RecordException=false is the primary control).
+            // Log once, with no span data, so the gap is visible.
+            if (Interlocked.Exchange(ref _layoutWarned, 1) == 0)
+            {
+                System.Diagnostics.Trace.TraceWarning("SanitizingProcessor: Activity._events not found; exception-event backstop is inactive (RecordException=false remains the primary control).");
+            }
+
             return;
         }
 
