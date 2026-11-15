@@ -4,59 +4,280 @@
   "console": "http://localhost:5174",
   "signIn": "Dev sign-in: choose a tenant and a user by name. Seeded users cover Admin, Project Owner, Author, Approver and Viewer; switch users from the header to test permissions.",
   "items": [
-    { "id": "connector-catalog", "area": "Agent Hub", "status": "branch", "since": "feat/connector-ops", "title": "Connector operations and the node type reference", "where": "/agent-hub (Connectors, Node types tabs); /workflow-studio (palette info)", "as": "Author or Admin",
-      "steps": ["Open Agent Hub > Connectors > Browser Automation.", "Search and filter its operations; open one to see its schema.", "Create a tool: pick HttpApi > request; check Planned operations are greyed out.", "In Studio, open a Toolkit Action node: pick a connector, then an operation.", "Open the Node types reference from the palette."],
-      "expect": "Operations show Available or Planned badges; Planned ones can't be chosen anywhere; Toolkit Action shows only the chosen operation's fields; fork, join, for-each and call-workflow show as control nodes." },
-    { "id": "membership-hardening", "area": "Projects", "status": "branch", "since": "feat/membership-hardening", "title": "Last-owner guard, member names, name clashes", "where": "/projects (Members tab)", "as": "Project Owner, then Admin",
-      "steps": ["Try to remove or demote the only Project Owner of a project.", "Look at the member list.", "Create a project or workflow with a name that already exists."],
-      "expect": "Removing the last owner is refused with a clear message; members show real names (no emails); a taken name says only 'That name is not available'." },
-    { "id": "telemetry", "area": "Platform", "status": "master", "since": "348a2117", "title": "Traces and metrics (OpenTelemetry)", "where": "scripts/dev-services-up.ps1 -Telemetry, then http://localhost:18888", "as": "Any",
-      "steps": ["With Docker Desktop running, start services with: .\\scripts\\dev-services-up.ps1 -Telemetry", "Start a workflow run in the Console.", "Open the Aspire dashboard > Traces."],
-      "expect": "The run appears as one trace across the Platform API and the Runner, with steps, tool calls and model calls (tokens, cost, project, user); no prompt text by default." },
-    { "id": "agent-hub", "area": "Agent Hub", "status": "master", "since": "87b0971", "title": "Agents and tools: edit, version, publish, archive", "where": "/agent-hub", "as": "Author to create, a different user to publish, Admin to archive",
-      "steps": ["Create a tool and an agent as an Author.", "Sign in as another user (Approver or Admin) and publish the tool, then the agent.", "Open an agent's version history and compare two versions.", "Check 'Where used' after pinning the agent in a workflow.", "As a Project Owner, confirm Archive is not offered; as Admin, archive and unarchive a tool."],
-      "expect": "Publishing needs a second person; diff shows changes; where-used lists the workflow; only Admins archive or unarchive." },
-    { "id": "agent-runs", "area": "Agents", "status": "master", "since": "a1894c8", "title": "Agents that call tools with a real model", "where": "/workflow-studio (Agent step), /runs", "as": "Author",
-      "steps": ["Add your Anthropic key under Configure > Models > General.", "In Studio add an Agent step, pick a published agent version, save and test-run.", "Open the run and the agent step's details."],
-      "expect": "The step shows the model, tokens, cost and each tool call; a step that runs out of tool calls fails once and is not retried." },
-    { "id": "models", "area": "Configure", "status": "master", "since": "6c77e95", "title": "Models: keys, routes, usage", "where": "/models (General, Routes, Usage tabs)", "as": "Admin",
-      "steps": ["General: set the tenant default Anthropic key; toggle 'Require project keys'.", "Routes: edit the 'standard' alias to a different model and save.", "Usage: view tokens and cost by project and model.", "On a project's AI keys tab, set a project key."],
-      "expect": "Keys are write-only (only the last characters show); the alias switch takes effect on the next call; usage is split by project and user." },
-    { "id": "platform-api", "area": "Platform", "status": "master", "since": "185f650", "title": "Three programs instead of seven", "where": "scripts/dev-services-up.ps1", "as": "Any",
-      "steps": ["Start services with .\\scripts\\dev-services-up.ps1.", "Check the windows: Platform API, Agent Runner, Credential Broker, Console.", "Use Studio, Runs and Approvals as usual."],
-      "expect": "Everything works through port 5000; nothing listens on 5130 or 5299; scheduled triggers still fire." },
-    { "id": "membership", "area": "Projects", "status": "master", "since": "55284b5", "title": "Project access follows membership", "where": "/projects, /runs, /workflow-studio", "as": "A user who is not a member of a project",
-      "steps": ["As Admin, add a user to project A only (Projects > Members).", "Sign in as that user.", "Try to open project B's workflows and runs (including by pasting a link)."],
-      "expect": "Project B's items are not listed and a direct link shows 'not found'; Admins see all projects." },
-    { "id": "users", "area": "Configure", "status": "master", "since": "55284b5", "title": "User administration", "where": "/users", "as": "Admin",
-      "steps": ["Open Users; assign a persona to a user by name.", "Open Personas > holders.", "Try to revoke Admin from the last Admin."],
-      "expect": "Assignments take effect at the user's next request; revoking the last Admin is refused." },
-    { "id": "run-detail", "area": "Runs", "status": "master", "since": "cddd533", "title": "Run graph and step details", "where": "/runs/<run id>", "as": "Any with runs.view",
-      "steps": ["Open a run; watch node colours change while it runs.", "Use zoom and the minimap (bottom right).", "Click a step to open its details drawer."],
-      "expect": "Each node shows its state; the drawer shows input, output, attempts and model usage, with secrets masked." },
-    { "id": "runs", "area": "Runs", "status": "master", "since": "8ab63b8", "title": "Start, cancel and run again", "where": "/runs", "as": "Author or Admin",
-      "steps": ["Filter the run list; choose 'All projects'.", "Start a run from the dialog.", "Cancel a running run; then use Run again on it."],
-      "expect": "Filters stay in the address; cancel ends the run Cancelled; Run again starts a linked run on the promoted version." },
-    { "id": "approvals", "area": "Approvals", "status": "master", "since": "b77aee6", "title": "Approval inbox", "where": "/approvals", "as": "Approver (and Viewer to check it is hidden)",
-      "steps": ["Run a workflow with a Human review step.", "Open Approvals; review the run context; approve or reject.", "Check the Resolved view.", "Sign in as a Viewer."],
-      "expect": "Reject ends the run Cancelled; resolved items show who decided and when; Viewers don't see Approvals." },
-    { "id": "release", "area": "Release", "status": "master", "since": "b12d733", "title": "Environments, promotion and triggers", "where": "/release/environments", "as": "Author to request, a different user to approve where required",
-      "steps": ["Open a workflow's release page: Live config, Versions, Promotions, Triggers.", "Promote a version to Dev.", "Add a cron trigger and wait for it to fire."],
-      "expect": "Live config shows what runs in each environment; environments that need a separate approver refuse self-approval; the trigger starts runs." },
-    { "id": "studio", "area": "Workflow Studio", "status": "master", "since": "a3958b3", "title": "Build and test-run a workflow", "where": "/workflow-studio", "as": "Author",
-      "steps": ["Create a workflow; add steps with the + on a node.", "Ask the AI Assistant to add or change a step and review its proposal.", "Save a version; Test run with JSON input."],
-      "expect": "Drafts autosave; the assistant proposes changes you approve; test run warns about unsaved edits not promoted to Dev." },
-    { "id": "queues", "area": "Queues", "status": "master", "since": "510cc84", "title": "Queue operations", "where": "/queues (moving into Runs > Queues later)", "as": "Admin or Project Owner",
-      "steps": ["Add an item to a queue.", "Filter by status; page through items.", "Re-queue a failed item."],
-      "expect": "Failed items show their last error; re-queue resets retries; buttons are hidden without queues.manage." },
-    { "id": "assets", "area": "Assets", "status": "master", "since": "c448d26", "title": "Assets and secret text", "where": "/assets (moving into Projects later)", "as": "Admin",
-      "steps": ["Create a Text asset marked secret; reopen it.", "Use it in a workflow step and run it.", "Open the step details."],
-      "expect": "The secret value is never shown again; step details mask it." },
-    { "id": "tenants", "area": "Platform", "status": "master", "since": "90fdff4", "title": "Tenant switcher, theme and help", "where": "header", "as": "A user in two tenants",
-      "steps": ["Use the tenant menu in the header to switch tenant.", "Open the user menu: change Theme; open Help.", "Use the ? link on any page."],
-      "expect": "Data switches to the other tenant; System is the default theme; ? opens that page's guide." },
-    { "id": "dashboard", "area": "Overview", "status": "master", "since": "13a24e0", "title": "Dashboard metrics", "where": "/dashboard", "as": "Any with runs.view",
-      "steps": ["Open the dashboard; switch project and time window."],
-      "expect": "Run counts follow the project filter; approval median and queue figures appear." }
+    {
+      "id": "connector-catalog",
+      "area": "Agent Hub",
+      "status": "branch",
+      "since": "feat/connector-ops",
+      "title": "Connector operations, Toolkit Action and the node type reference",
+      "where": "/agent-hub (Connectors, Node types tabs); /workflow-studio (palette info)",
+      "as": "Author or Admin",
+      "steps": [
+        "Agent Hub > Connectors > Browser Automation: use the category chips, search and status filter; open a row's Schema drawer.",
+        "Check Write operations (for example Click) show \"Changes data\" in the drawer, and Read ones (for example Get text) show nothing.",
+        "Agent Hub > Node types: filter by category; open Details.",
+        "Create a tool on HttpApi > request; publish confirmation explains \"Changes data\" for writing tools.",
+        "In Studio add a Toolkit Action: pick BrowserAutomation (operations disabled, no HTTP fields), then HttpApi > request (URL, method, body).",
+        "Open the Node types reference from the Studio palette info button."
+      ],
+      "expect": "Operations and node types are tables with category chips and a Schema or Details button; no raw side-effect column; Planned operations can't be used in Studio, at promotion or at run; control nodes show as control."
+    },
+    {
+      "id": "membership-hardening",
+      "area": "Projects",
+      "status": "branch",
+      "since": "feat/membership-hardening",
+      "title": "Last-owner guard, member names, name clashes",
+      "where": "/projects (Members tab)",
+      "as": "Project Owner, then Admin",
+      "steps": [
+        "Try to remove or demote the only Project Owner of a project.",
+        "Look at the member list.",
+        "Create a project or workflow with a name that already exists."
+      ],
+      "expect": "Removing the last owner is refused with a clear message; members show real names (no emails); a taken name says only 'That name is not available'."
+    },
+    {
+      "id": "telemetry",
+      "area": "Platform",
+      "status": "master",
+      "since": "348a2117",
+      "title": "Traces and metrics (OpenTelemetry)",
+      "where": "scripts/dev-services-up.ps1 -Telemetry, then http://localhost:18888",
+      "as": "Any",
+      "steps": [
+        "With Docker Desktop running, start services with: .\\scripts\\dev-services-up.ps1 -Telemetry",
+        "Start a workflow run in the Console.",
+        "Open the Aspire dashboard > Traces."
+      ],
+      "expect": "The run appears as one trace across the Platform API and the Runner, with steps, tool calls and model calls (tokens, cost, project, user); no prompt text by default."
+    },
+    {
+      "id": "agent-hub",
+      "area": "Agent Hub",
+      "status": "master",
+      "since": "87b0971",
+      "title": "Agents and tools: edit, version, publish, archive",
+      "where": "/agent-hub",
+      "as": "Author to create, a different user to publish, Admin to archive",
+      "steps": [
+        "Create a tool and an agent as an Author.",
+        "Sign in as another user (Approver or Admin) and publish the tool, then the agent.",
+        "Open an agent's version history and compare two versions.",
+        "Check 'Where used' after pinning the agent in a workflow.",
+        "As a Project Owner, confirm Archive is not offered; as Admin, archive and unarchive a tool."
+      ],
+      "expect": "Publishing needs a second person; diff shows changes; where-used lists the workflow; only Admins archive or unarchive."
+    },
+    {
+      "id": "agent-runs",
+      "area": "Agents",
+      "status": "master",
+      "since": "a1894c8",
+      "title": "Agents that call tools with a real model",
+      "where": "/workflow-studio (Agent step), /runs",
+      "as": "Author",
+      "steps": [
+        "Add your Anthropic key under Configure > Models > General.",
+        "In Studio add an Agent step, pick a published agent version, save and test-run.",
+        "Open the run and the agent step's details."
+      ],
+      "expect": "The step shows the model, tokens, cost and each tool call; a step that runs out of tool calls fails once and is not retried."
+    },
+    {
+      "id": "models",
+      "area": "Configure",
+      "status": "master",
+      "since": "6c77e95",
+      "title": "Models: keys, routes, usage",
+      "where": "/models (General, Routes, Usage tabs)",
+      "as": "Admin",
+      "steps": [
+        "General: set the tenant default Anthropic key; toggle 'Require project keys'.",
+        "Routes: edit the 'standard' alias to a different model and save.",
+        "Usage: view tokens and cost by project and model.",
+        "On a project's AI keys tab, set a project key."
+      ],
+      "expect": "Keys are write-only (only the last characters show); the alias switch takes effect on the next call; usage is split by project and user."
+    },
+    {
+      "id": "platform-api",
+      "area": "Platform",
+      "status": "master",
+      "since": "185f650",
+      "title": "Three programs instead of seven",
+      "where": "scripts/dev-services-up.ps1",
+      "as": "Any",
+      "steps": [
+        "Start services with .\\scripts\\dev-services-up.ps1.",
+        "Check the windows: Platform API, Agent Runner, Credential Broker, Console.",
+        "Use Studio, Runs and Approvals as usual."
+      ],
+      "expect": "Everything works through port 5000; nothing listens on 5130 or 5299; scheduled triggers still fire."
+    },
+    {
+      "id": "membership",
+      "area": "Projects",
+      "status": "master",
+      "since": "55284b5",
+      "title": "Project access follows membership",
+      "where": "/projects, /runs, /workflow-studio",
+      "as": "A user who is not a member of a project",
+      "steps": [
+        "As Admin, add a user to project A only (Projects > Members).",
+        "Sign in as that user.",
+        "Try to open project B's workflows and runs (including by pasting a link)."
+      ],
+      "expect": "Project B's items are not listed and a direct link shows 'not found'; Admins see all projects."
+    },
+    {
+      "id": "users",
+      "area": "Configure",
+      "status": "master",
+      "since": "55284b5",
+      "title": "User administration",
+      "where": "/users",
+      "as": "Admin",
+      "steps": [
+        "Open Users; assign a persona to a user by name.",
+        "Open Personas > holders.",
+        "Try to revoke Admin from the last Admin."
+      ],
+      "expect": "Assignments take effect at the user's next request; revoking the last Admin is refused."
+    },
+    {
+      "id": "run-detail",
+      "area": "Runs",
+      "status": "master",
+      "since": "cddd533",
+      "title": "Run graph and step details",
+      "where": "/runs/<run id>",
+      "as": "Any with runs.view",
+      "steps": [
+        "Open a run; watch node colours change while it runs.",
+        "Use zoom and the minimap (bottom right).",
+        "Click a step to open its details drawer."
+      ],
+      "expect": "Each node shows its state; the drawer shows input, output, attempts and model usage, with secrets masked."
+    },
+    {
+      "id": "runs",
+      "area": "Runs",
+      "status": "master",
+      "since": "8ab63b8",
+      "title": "Start, cancel and run again",
+      "where": "/runs",
+      "as": "Author or Admin",
+      "steps": [
+        "Filter the run list; choose 'All projects'.",
+        "Start a run from the dialog.",
+        "Cancel a running run; then use Run again on it."
+      ],
+      "expect": "Filters stay in the address; cancel ends the run Cancelled; Run again starts a linked run on the promoted version."
+    },
+    {
+      "id": "approvals",
+      "area": "Approvals",
+      "status": "master",
+      "since": "b77aee6",
+      "title": "Approval inbox",
+      "where": "/approvals",
+      "as": "Approver (and Viewer to check it is hidden)",
+      "steps": [
+        "Run a workflow with a Human review step.",
+        "Open Approvals; review the run context; approve or reject.",
+        "Check the Resolved view.",
+        "Sign in as a Viewer."
+      ],
+      "expect": "Reject ends the run Cancelled; resolved items show who decided and when; Viewers don't see Approvals."
+    },
+    {
+      "id": "release",
+      "area": "Release",
+      "status": "master",
+      "since": "b12d733",
+      "title": "Environments, promotion and triggers",
+      "where": "/release/environments",
+      "as": "Author to request, a different user to approve where required",
+      "steps": [
+        "Open a workflow's release page: Live config, Versions, Promotions, Triggers.",
+        "Promote a version to Dev.",
+        "Add a cron trigger and wait for it to fire."
+      ],
+      "expect": "Live config shows what runs in each environment; environments that need a separate approver refuse self-approval; the trigger starts runs."
+    },
+    {
+      "id": "studio",
+      "area": "Workflow Studio",
+      "status": "master",
+      "since": "a3958b3",
+      "title": "Build and test-run a workflow",
+      "where": "/workflow-studio",
+      "as": "Author",
+      "steps": [
+        "Create a workflow; add steps with the + on a node.",
+        "Ask the AI Assistant to add or change a step and review its proposal.",
+        "Save a version; Test run with JSON input."
+      ],
+      "expect": "Drafts autosave; the assistant proposes changes you approve; test run warns about unsaved edits not promoted to Dev."
+    },
+    {
+      "id": "queues",
+      "area": "Queues",
+      "status": "master",
+      "since": "510cc84",
+      "title": "Queue operations",
+      "where": "/queues (moving into Runs > Queues later)",
+      "as": "Admin or Project Owner",
+      "steps": [
+        "Add an item to a queue.",
+        "Filter by status; page through items.",
+        "Re-queue a failed item."
+      ],
+      "expect": "Failed items show their last error; re-queue resets retries; buttons are hidden without queues.manage."
+    },
+    {
+      "id": "assets",
+      "area": "Assets",
+      "status": "master",
+      "since": "c448d26",
+      "title": "Assets and secret text",
+      "where": "/assets (moving into Projects later)",
+      "as": "Admin",
+      "steps": [
+        "Create a Text asset marked secret; reopen it.",
+        "Use it in a workflow step and run it.",
+        "Open the step details."
+      ],
+      "expect": "The secret value is never shown again; step details mask it."
+    },
+    {
+      "id": "tenants",
+      "area": "Platform",
+      "status": "master",
+      "since": "90fdff4",
+      "title": "Tenant switcher, theme and help",
+      "where": "header",
+      "as": "A user in two tenants",
+      "steps": [
+        "Use the tenant menu in the header to switch tenant.",
+        "Open the user menu: change Theme; open Help.",
+        "Use the ? link on any page."
+      ],
+      "expect": "Data switches to the other tenant; System is the default theme; ? opens that page's guide."
+    },
+    {
+      "id": "dashboard",
+      "area": "Overview",
+      "status": "master",
+      "since": "13a24e0",
+      "title": "Dashboard metrics",
+      "where": "/dashboard",
+      "as": "Any with runs.view",
+      "steps": [
+        "Open the dashboard; switch project and time window."
+      ],
+      "expect": "Run counts follow the project filter; approval median and queue figures appear."
+    }
   ]
 }
