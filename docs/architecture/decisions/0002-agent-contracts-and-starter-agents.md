@@ -4,7 +4,7 @@
      output so workflows can stitch them together, and which minimum set of agents and tools the platform ships once the
      connector engines exist. Status: Proposed, awaiting owner review. Builds on ADR 0001 (connector framework). -->
 
-- **Status:** Proposed (2026-11-15), for owner review
+- **Status:** **Accepted** (owner, 2026-11-15). Owner decisions are in section 6 and override anything earlier in this record.
 - **Decision owner:** product owner
 - **Related:** ADR 0001 (connector framework; engines, connections, the artifact store, the 1,000-record cap), spec §8 (Harness), §21 (agents and tools), `build-agent-invoke`, `build-browser-engine`, `build-prompt-library`
 
@@ -189,3 +189,11 @@ Every agent step returns the same envelope, so workflows handle all agents the s
 3. **`needs_review` routing:** should the platform route automatically to an Approval node when an agent returns `needs_review`, or should workflow authors always wire it explicitly? Proposed: explicit wiring, with a Studio warning when it's left unhandled.
 4. **Confidence scores:** keep `confidence` in the envelope (model-reported and not calibrated), or drop it to avoid false precision? Proposed: keep it optional and label it as model-reported.
 5. **Order:** run `build-agent-contracts` next in the queue, ahead of agent sharing and the prompt library, which both benefit from it?
+
+## 6. Owner decisions (2026-11-15)
+
+1. **Starter set:** the six agents are the minimum. Mainframe Operator follows when a mainframe engine exists.
+2. **Templates are copied per tenant**, and so is everything a tenant owns: the tenant controls its own versions and keys. **Moving definitions between tenants and between environments** (agents, tools, connectors, prompts, workflows) is a separate topic, still to be discussed.
+3. **`needs_review` is wired explicitly by workflow authors**, only where they need it. There is no automatic routing (Studio may warn when it's left unhandled). **Human-in-the-loop is a larger topic, planned later:** approvals with author-defined forms, inputs and outputs, and workflow routing based on the approval's output, instead of a plain approve or reject.
+4. **Confidence:** keep it, optional and labelled as model-reported.
+5. **Order:** `build-agent-contracts` runs **after the engines** (data engines, MCP and browser), followed by `build-starter-agents`. Both come before `build-nl-data-query`.
