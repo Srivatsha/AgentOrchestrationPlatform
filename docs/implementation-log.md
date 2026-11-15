@@ -10,6 +10,17 @@ A running record of what landed on `master`, newest first. It covers what was ac
 ---
 
 
+## 2026-11-15: Connector operations catalog and node type reference
+`5bc8b596` merges `feat/connector-ops` (chunk `build-connector-operations-catalog`; Frontend Architect, built by Data Dev, Backend Dev (conn) and UI Dev, reviewed by Security Engineer (conn) with a threat note and QA Engineer (conn); 2 revision cycles, plus owner-requested changes found while testing).
+- **Connector operations as data** (migration 0044): each operation has a category, schemas, side effect, risk and an honest Available or Planned status. Browser Automation (34) and Slack (2) are Planned; Mainframe dropped; HttpApi registers itself at Runner start from a manifest, so a new operation on an existing engine needs no code (ADR 0001 foundation).
+- **Planned operations can't be used anywhere:** refused at tool and agent save and publish, promotion and run; the Toolkit Action node now picks connector, then operation, then fields.
+- **Node types** come from one server catalog that Studio matches exactly; the Studio palette and Agent Hub show the same reference.
+- **Owner changes while testing:** operations and node types as tables with category chips and a Schema or Details button; side effect hidden behind a plain "Changes data" note for writing operations and tools; Browser read-only operations reclassified as Read; Studio aligned to the server (control category, palette group, defaults, agent.invoke retry fields).
+- **Also fixed:** the Runner's toolkit fell back to the `AgentPlatformDev` connection string; it now uses its own.
+- **Tests:** Agent Runner 462, Gateway 884, Agent Catalog 243, Registry 218, Agent Toolkit 151, Console 1,267.
+- **Apply:** `--seed` (0044), then restart.
+- **Follow-ups:** a dedicated Runner database role; Tier 12 preconditions (retire undeclared Builtin operations, enforce secure text at run time, review the risk of `get_browser_data`); promotion panel codes; stale properties after an operation switch; add the side effect to the tools list response.
+
 ## 2026-11-15: OpenTelemetry and provider-key hardening
 `348a2117` merges `feat/opentelemetry` (chunk `build-opentelemetry`; Backend Architect, built by Observability Dev, Backend Dev (otel) and UI Dev, reviewed by Security Architect with a full threat model, Security Engineer (otel) and QA Engineer (otel); 3 revision cycles, after which the owner capped revisions at 2).
 - **OpenTelemetry in all three hosts** behind one replaceable adapter (owner: vendor-neutral, Arize-ready); OTLP, File or Null by configuration; nothing exported without an endpoint. One run is one trace; GenAI and OpenInference LLM spans with tenant, project, user and cost; bounded metrics; trace ids in NLog lines. Prompts, secrets, SQL text and URL queries are never exported by default.

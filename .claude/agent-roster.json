@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-15T01:57:54.466Z",
+  "lastUpdated": "2026-11-15T15:16:08.120Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -384,6 +384,47 @@
       "tier": "10",
       "status": "Completed",
       "assignedAgent": "Backend Architect"
+    },
+    {
+      "name": "Backend Architect",
+      "type": "architect",
+      "chunk": "build-membership-hardening",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-15T05:45:30.386Z",
+      "completedAt": "2026-11-15T15:16:08.120Z"
+    },
+    {
+      "name": "Data Dev (memb)",
+      "type": "data-engineer-agent",
+      "chunk": "build-membership-hardening",
+      "presence": "Offline",
+      "status": "Completed",
+      "completedAt": "2026-11-15T15:16:08.120Z"
+    },
+    {
+      "name": "Backend Dev (memb)",
+      "type": "middleware-api-agent",
+      "chunk": "build-membership-hardening",
+      "presence": "Offline",
+      "status": "Completed",
+      "completedAt": "2026-11-15T15:16:08.120Z"
+    },
+    {
+      "name": "Security Engineer (memb)",
+      "type": "security-agent",
+      "chunk": "build-membership-hardening",
+      "presence": "Offline",
+      "status": "Completed",
+      "completedAt": "2026-11-15T15:16:08.120Z"
+    },
+    {
+      "name": "QA Engineer (memb)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-membership-hardening",
+      "presence": "Offline",
+      "status": "Completed",
+      "completedAt": "2026-11-15T15:16:08.120Z"
     }
   ],
   "agents": [
@@ -1828,8 +1869,8 @@
       "name": "Frontend Architect",
       "type": "architect",
       "chunk": "build-connector-operations-catalog",
-      "presence": "Online",
-      "status": "In Progress",
+      "presence": "Offline",
+      "status": "Completed",
       "startedAt": "2026-11-14T18:48:44.111Z"
     },
     {
@@ -1898,9 +1939,134 @@
       "name": "Backend Dev (conn)",
       "type": "middleware-api-agent",
       "chunk": "build-connector-operations-catalog",
-      "presence": "Online",
-      "status": "In Progress (security findings N1, N2, N7)",
-      "startedAt": "2026-11-15T00:31:00.000Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-15T00:31:00.000Z",
+      "completedAt": "2026-11-15T03:00:00.000Z"
+    },
+    {
+      "name": "QA Engineer (conn)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Completed (Sign-off after revision cycle 1)",
+      "startedAt": "2026-11-15T03:01:00.000Z",
+      "completedAt": "2026-11-15T03:20:00.000Z"
+    },
+    {
+      "name": "Backend Dev (conn)",
+      "type": "middleware-api-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Completed (revision cycle 1)",
+      "startedAt": "2026-11-15T03:21:00.000Z",
+      "completedAt": "2026-11-15T04:30:00.000Z"
+    },
+    {
+      "name": "Data Dev",
+      "type": "data-engineer-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Completed (owner scope change: drop Mainframe3270)",
+      "startedAt": "2026-11-15T04:31:00.000Z",
+      "completedAt": "2026-11-15T05:30:00.000Z"
+    },
+    {
+      "name": "UI Dev",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Completed (Studio matches server descriptors)",
+      "startedAt": "2026-11-16T09:00:00.000Z",
+      "completedAt": "2026-11-16T09:30:00.000Z"
+    },
+    {
+      "name": "Backend Dev (conn)",
+      "type": "middleware-api-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Completed (toolkit action node follows the operation catalog, N4)",
+      "startedAt": "2026-11-16T10:00:00.000Z",
+      "completedAt": "2026-11-16T11:00:00.000Z"
+    },
+    {
+      "name": "UI Dev",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Completed (Toolkit Action node editor follows the catalog)",
+      "startedAt": "2026-11-16T11:01:00.000Z",
+      "completedAt": "2026-11-16T12:00:00.000Z"
+    },
+    {
+      "name": "Security Engineer (conn)",
+      "type": "security-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Completed (N4 re-check, Sign-off)",
+      "startedAt": "2026-11-16T12:01:00.000Z",
+      "completedAt": "2026-11-16T12:15:00.000Z"
+    },
+    {
+      "name": "QA Engineer (conn)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Interrupted before start (toolkit node follow-on QA review not run)",
+      "startedAt": "2026-11-16T12:16:00.000Z"
+    },
+    {
+      "name": "Backend Dev (conn)",
+      "type": "middleware-api-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Completed (promotion and run alignment, spelling tests)",
+      "startedAt": "2026-11-16T13:00:00.000Z",
+      "completedAt": "2026-11-16T14:00:00.000Z"
+    },
+    {
+      "name": "QA Engineer (conn)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Completed (Sign-off after cycle 2 fixes: B1 Studio trim, B2 test race)",
+      "startedAt": "2026-11-16T14:01:00.000Z",
+      "completedAt": "2026-11-16T14:30:00.000Z"
+    },
+    {
+      "name": "UI Dev",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Completed (revision cycle 2)",
+      "startedAt": "2026-11-16T14:31:00.000Z",
+      "completedAt": "2026-11-16T15:30:00.000Z"
+    },
+    {
+      "name": "UI Dev",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Completed (owner: tables for connector operations and node types)",
+      "startedAt": "2026-11-17T09:00:00.000Z",
+      "completedAt": "2026-11-17T10:00:00.000Z"
+    },
+    {
+      "name": "Data Dev",
+      "type": "data-engineer-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Completed (owner: correct Browser side effects)",
+      "startedAt": "2026-11-17T10:01:00.000Z",
+      "completedAt": "2026-11-17T10:30:00.000Z"
+    },
+    {
+      "name": "UI Dev",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Completed (owner: Changes data wording, no raw side-effect column)",
+      "startedAt": "2026-11-17T10:31:00.000Z"
     }
   ]
 }

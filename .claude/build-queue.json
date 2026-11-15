@@ -9,7 +9,7 @@
         "build-connector-operations-catalog",
         "build-membership-hardening"
       ],
-      "note": "Connector catalog: owner testing; Toolkit Action fix in final QA. Membership hardening: approved, waiting for merge."
+      "note": "Connector catalog merged (5bc8b596). Membership hardening: approved, owner testing on side ports next."
     },
     {
       "step": 2,

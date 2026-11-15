@@ -7,8 +7,8 @@
     {
       "id": "connector-catalog",
       "area": "Agent Hub",
-      "status": "branch",
-      "since": "feat/connector-ops",
+      "status": "master",
+      "since": "5bc8b596",
       "title": "Connector operations, Toolkit Action and the node type reference",
       "where": "/agent-hub (Connectors, Node types tabs); /workflow-studio (palette info)",
       "as": "Author or Admin",
@@ -28,7 +28,7 @@
       "status": "branch",
       "since": "feat/membership-hardening",
       "title": "Last-owner guard, member names, name clashes",
-      "where": "/projects (Members tab)",
+      "where": "/projects (Members tab), on the side-port Console http://localhost:5190",
       "as": "Project Owner, then Admin",
       "steps": [
         "Try to remove or demote the only Project Owner of a project.",
