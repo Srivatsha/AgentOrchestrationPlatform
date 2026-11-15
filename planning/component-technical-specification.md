@@ -1072,6 +1072,15 @@ public interface ISupportsScreenshot
 - [ ] Each connector has a contract test suite it must pass to be registered (verifies lifecycle compliance, error classification correctness)
 - [ ] Simulation-mode fakes exist for every connector type, used by Agent Studio's dry-run feature
 
+### Amendment 2026-11-14: connector framework (ADR 0001, accepted)
+`docs/architecture/decisions/0001-connector-framework.md` governs connectors from now on and overrides the "one connector class per target technology" model above where they differ.
+- **Engines** (code, few): HTTP, relational database, document database, tabular files, file and object storage, MCP client; browser and mainframe later. **Providers** are small driver adapters inside an engine (SQL Server, PostgreSQL and Oracle first in the relational engine).
+- **Connector definitions are data:** versioned manifests (engine, provider, auth through the Credential Broker, connection parameters, operations with input and output schemas, limits), maker-checker publish, published versions immutable, tools pin a definition version. Created **at tenant level only**, available to every project in the tenant (`connectors.manage`, `connectors.publish`). Built by OpenAPI or Postman import, database introspection, MCP sync, an Agent Hub builder or a manifest file.
+- **Connections** are tenant-level instances of a definition with a credential scope; projects use them through tools.
+- **Data sources are read-only** in the first release. Queries are parameterised; natural-language queries come last.
+- **Results:** at most 1,000 records per call (hard cap, `truncated` flag); larger-than-sample results go to the artifact store (`Local` or `S3`, `AzureBlob` later) and the model receives a summary and a reference.
+- **Placement:** engines run in the Agent Runner (execution zone); introspection and "test connection" run there too, never in the Platform API. No on-premises gateway: sources must be reachable from where the platform runs.
+
 ---
 
 ## 11. Credential Broker

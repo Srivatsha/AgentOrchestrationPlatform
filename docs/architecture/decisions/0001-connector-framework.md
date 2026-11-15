@@ -4,7 +4,7 @@
      external systems and data sources. Status: Proposed, awaiting owner review. When accepted, spec §21 (agents and
      tools) and the connector section are amended, and the chunks listed under "Delivery plan" are written. -->
 
-- **Status:** Proposed (2026-11-14), for owner review. Owner answers so far are in section 6.
+- **Status:** **Accepted** (owner, 2026-11-14). Owner decisions are in section 6 and override anything earlier in this record.
 - **Decision owner:** product owner
 - **Replaces:** the Tier 12 placeholder `build-connector-expansion` ("one target type per chunk")
 - **Related:** `build-connector-operations-catalog` (in progress; becomes the foundation), `build-network-boundaries` (egress proxy), `build-knowledge-store` (document search, Tier 12), spec §9 (LLM Gateway), §21 (agents and tools)
@@ -239,4 +239,5 @@ Chunks 3 to 5 can run in parallel after chunk 2. `build-network-boundaries` stay
 4. **Network order:** `build-network-boundaries` stays last, because enterprise deployments bring their own default network policies.
 5. **Natural language to query:** in scope as the very last stage, after every engine chunk.
 6. **First database vendors:** SQL Server, PostgreSQL and Oracle.
-7. **Large results:** proposed in section 7, awaiting confirmation.
+7. **Large results:** every data operation returns **at most 1,000 records per call** (a hard cap; a connection or tool may set a lower one, never a higher one), with a `truncated` flag when more exist. Within that cap, a result larger than a small sample (about 50 rows or 64 KB) is written to the **artifact store** and the model receives a summary: columns and types, row count, a sample and a reference. Later steps read the stored file by reference.
+8. **Artifact store:** one platform interface with the backend chosen by configuration: `Local` (a folder; dev and tests) and `S3` (any S3-compatible store; production) now, `AzureBlob` later. Paths are scoped by tenant, project, run and step. Files are encrypted at rest, deleted with the run's retention (per tenant), read and written only by the platform, and S3 credentials come from the Credential Broker. Built in `build-connector-framework`.
