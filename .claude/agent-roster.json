@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-14T14:50:43.354Z",
+  "lastUpdated": "2026-11-15T01:57:54.466Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -382,7 +382,7 @@
     {
       "id": "build-opentelemetry",
       "tier": "10",
-      "status": "In Progress",
+      "status": "Completed",
       "assignedAgent": "Backend Architect"
     }
   ],
@@ -1765,18 +1765,19 @@
       "name": "Backend Architect",
       "type": "architect",
       "chunk": "build-opentelemetry",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-14T04:25:00.000Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-14T04:25:00.000Z",
+      "completedAt": "2026-11-15T04:00:00.000Z"
     },
     {
       "name": "Observability Dev",
       "type": "observability-monitoring-agent",
       "chunk": "build-opentelemetry",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-14T10:30:00.000Z",
-      "completedAt": "2026-11-14T05:30:00.000Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-15T02:15:00.000Z",
+      "completedAt": "2026-11-15T03:30:00.000Z"
     },
     {
       "name": "Backend Dev (otel)",
@@ -1784,8 +1785,8 @@
       "chunk": "build-opentelemetry",
       "presence": "Offline",
       "status": "Completed",
-      "startedAt": "2026-11-14T09:00:00.000Z",
-      "completedAt": "2026-11-14T09:30:00.000Z"
+      "startedAt": "2026-11-14T21:00:00.000Z",
+      "completedAt": "2026-11-14T23:40:00.000Z"
     },
     {
       "name": "UI Dev",
@@ -1793,32 +1794,113 @@
       "chunk": "build-opentelemetry",
       "presence": "Offline",
       "status": "Completed",
-      "startedAt": "2026-11-14T09:35:00.000Z",
-      "completedAt": "2026-11-14T09:45:00.000Z"
+      "startedAt": "2026-11-14T23:45:00.000Z",
+      "completedAt": "2026-11-15T00:30:00.000Z"
     },
     {
       "name": "Security Engineer (otel)",
       "type": "security-agent",
       "chunk": "build-opentelemetry",
       "presence": "Offline",
-      "status": "Needs Revision",
-      "startedAt": "2026-11-14T09:50:00.000Z"
+      "status": "Completed",
+      "startedAt": "2026-11-14T20:45:00.000Z",
+      "completedAt": "2026-11-14T20:55:00.000Z"
     },
     {
       "name": "QA Engineer (otel)",
       "type": "qa-test-engineer-agent",
       "chunk": "build-opentelemetry",
       "presence": "Offline",
-      "status": "Needs Revision",
-      "startedAt": "2026-11-14T10:05:00.000Z"
+      "status": "Completed",
+      "startedAt": "2026-11-15T00:35:00.000Z",
+      "completedAt": "2026-11-15T01:00:00.000Z"
     },
     {
       "name": "Security Architect",
       "type": "security-agent",
       "chunk": "build-opentelemetry",
       "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-15T01:30:00.000Z",
+      "completedAt": "2026-11-15T02:10:00.000Z"
+    },
+    {
+      "name": "Frontend Architect",
+      "type": "architect",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Online",
       "status": "In Progress",
-      "startedAt": "2026-11-14T05:35:00.000Z"
+      "startedAt": "2026-11-14T18:48:44.111Z"
+    },
+    {
+      "name": "Data Dev",
+      "type": "data-engineer-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-14T18:55:00.000Z",
+      "completedAt": "2026-11-14T19:05:00.000Z"
+    },
+    {
+      "name": "Backend Dev (conn)",
+      "type": "middleware-api-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-14T19:06:00.000Z",
+      "completedAt": "2026-11-14T20:08:00.000Z"
+    },
+    {
+      "name": "UI Dev",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Rate limited (partial work, resumes after scope change)",
+      "startedAt": "2026-11-14T20:09:00.000Z"
+    },
+    {
+      "name": "Data Dev",
+      "type": "data-engineer-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-14T22:40:00.000Z",
+      "completedAt": "2026-11-14T23:05:00.000Z"
+    },
+    {
+      "name": "Backend Dev (conn)",
+      "type": "middleware-api-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-14T23:06:00.000Z",
+      "completedAt": "2026-11-15T00:05:00.000Z"
+    },
+    {
+      "name": "UI Dev",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-15T00:06:00.000Z",
+      "completedAt": "2026-11-15T00:20:00.000Z"
+    },
+    {
+      "name": "Security Engineer (conn)",
+      "type": "security-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-15T00:21:00.000Z",
+      "completedAt": "2026-11-15T00:30:00.000Z"
+    },
+    {
+      "name": "Backend Dev (conn)",
+      "type": "middleware-api-agent",
+      "chunk": "build-connector-operations-catalog",
+      "presence": "Online",
+      "status": "In Progress (security findings N1, N2, N7)",
+      "startedAt": "2026-11-15T00:31:00.000Z"
     }
   ]
 }
