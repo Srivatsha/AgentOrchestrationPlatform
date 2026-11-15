@@ -6,6 +6,8 @@
 // single instance. Mirrors TriggerSchedulerHostedService: thin BackgroundService, one DI scope per sweep, all sweep logic in
 // Application/Services/SlaMonitorSweepService.cs.
 
+using System.Diagnostics;
+using AgentPlatform.Observability.Application.Telemetry;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -78,7 +80,27 @@ public sealed class SlaMonitorHostedService : BackgroundService
                     Interlocked.Increment(ref _sweeps);
                     using var scope = _scopeFactory.CreateScope();
                     var monitor = scope.ServiceProvider.GetRequiredService<ISlaMonitor>();
-                    var escalatedCount = await monitor.RunSweepAsync(cancellationToken).ConfigureAwait(false);
+
+                    // Telemetry: each sweep is its own root trace (background work has no caller). An empty sweep is
+                    // made unrecorded below so it is never exported; only sweeps that escalated something are kept.
+                    using var sweep = TraceContextCarrier.StartRoot(PlatformTelemetry.Source, TelemetryNames.SlaEscalationActivity, ActivityKind.Internal, links: null);
+                    int escalatedCount;
+                    try
+                    {
+                        escalatedCount = await monitor.RunSweepAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception) when (sweep is not null)
+                    {
+                        sweep.SetStatus(ActivityStatusCode.Error, "sla sweep failed");
+                        throw;
+                    }
+
+                    sweep?.SetTag("escalated.count", escalatedCount);
+                    if (sweep is not null && escalatedCount == 0)
+                    {
+                        sweep.ActivityTraceFlags &= ~ActivityTraceFlags.Recorded;
+                    }
+
                     if (escalatedCount > 0)
                     {
                         _logger.LogInformation("SLA monitor sweep escalated {Count} breached approval task(s).", escalatedCount);

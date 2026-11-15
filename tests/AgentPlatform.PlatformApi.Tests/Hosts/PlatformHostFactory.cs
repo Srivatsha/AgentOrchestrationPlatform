@@ -92,6 +92,32 @@ public sealed class PlatformHostFactory : WebApplicationFactory<Program>
         Logs = new CapturedLogs();
     }
 
+    /// <summary>Mints a valid service token (signed with the generated private key; the host only knows the public half).</summary>
+    /// <returns>The compact JWT.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Build the claims the service scheme requires (sub, client_id, a tenant id and token_use=service).
+    /// 2. Sign with RS256 using the generated key, with the host's default issuer and audience, valid for two minutes.
+    /// </remarks>
+    public static string MintServiceToken()
+    {
+        var claims = new[]
+        {
+            new System.Security.Claims.Claim("sub", "agent-runner"),
+            new System.Security.Claims.Claim("client_id", "agent-runner"),
+            new System.Security.Claims.Claim("tenant_id", Guid.NewGuid().ToString()),
+            new System.Security.Claims.Claim("token_use", "service"),
+        };
+        var token = new System.IdentityModel.Tokens.Jwt.JwtSecurityToken(
+            "agentplatform-agent-runner",
+            "agentplatform-platform-api-internal",
+            claims,
+            DateTime.UtcNow,
+            DateTime.UtcNow.AddMinutes(2),
+            new Microsoft.IdentityModel.Tokens.SigningCredentials(new Microsoft.IdentityModel.Tokens.RsaSecurityKey(RunnerKey), Microsoft.IdentityModel.Tokens.SecurityAlgorithms.RsaSha256));
+        return new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().WriteToken(token);
+    }
+
     /// <summary>Gets the log capture attached to this host.</summary>
     public CapturedLogs Logs { get; }
 

@@ -3,7 +3,7 @@
  * The real `ILlmSettingsClient`, against `LlmSettingsController` and `ProjectLlmKeysController`.
  * Added 2026-11-12 (build-llm-provider-settings).
  * SECURITY: the key is only ever placed in the JSON body of a PUT; it is never put in a URL, logged,
- * stored, or copied into an error. A 409 on a key PUT becomes `KeyStorageNotConfiguredError`.
+ * stored, or copied into an error. A 409 (category `KeyStorageNotConfigured`) on a key PUT or DELETE becomes `KeyStorageNotConfiguredError`.
  */
 import { apiFetch } from './httpClient';
 import { ApiError } from './errors';
@@ -29,16 +29,41 @@ const seg = (value: string): string => encodeURIComponent(value);
  * @remarks
  * Steps:
  * 1. PUT `{ apiKey }`.
- * 2. A 409 (the only conflict this endpoint returns is KeyStorageNotConfigured) becomes `KeyStorageNotConfiguredError`.
+ * 2. A 409 whose `category` is `KeyStorageNotConfigured` becomes `KeyStorageNotConfiguredError` (fixed copy; no server text kept).
  * 3. Any other failure propagates unchanged.
  */
 async function putKey(path: string, apiKey: string): Promise<ProviderKeyMetadata> {
   try {
     return await apiFetch<ProviderKeyMetadata>(path, { method: 'PUT', body: { apiKey } });
   } catch (e) {
-    if (e instanceof ApiError && e.status === 409) throw new KeyStorageNotConfiguredError();
-    throw e;
+    throw mapStorageRefusal(e);
   }
+}
+
+/**
+ * Sends a key DELETE and maps the storage-refusal conflict to its own error.
+ * @param path The DELETE path.
+ * @remarks
+ * Steps:
+ * 1. DELETE the path.
+ * 2. A 409 with category `KeyStorageNotConfigured` becomes `KeyStorageNotConfiguredError`; anything else propagates unchanged.
+ */
+async function deleteKey(path: string): Promise<void> {
+  try {
+    await apiFetch<void>(path, { method: 'DELETE' });
+  } catch (e) {
+    throw mapStorageRefusal(e);
+  }
+}
+
+/**
+ * Turns a 409 `KeyStorageNotConfigured` ApiError into the fixed-copy error; returns any other error as is.
+ * @param e The caught value.
+ * @returns The error to throw.
+ */
+function mapStorageRefusal(e: unknown): unknown {
+  if (e instanceof ApiError && e.status === 409 && e.category === 'KeyStorageNotConfigured') return new KeyStorageNotConfiguredError();
+  return e;
 }
 
 /** HTTP-backed `ILlmSettingsClient`. */
@@ -85,7 +110,7 @@ export class HttpLlmSettingsClient implements ILlmSettingsClient {
 
   /** @inheritdoc */
   deleteTenantKey(providerId: string): Promise<void> {
-    return apiFetch<void>(`/api/v1/llm/provider-keys/${seg(providerId)}`, { method: 'DELETE' });
+    return deleteKey(`/api/v1/llm/provider-keys/${seg(providerId)}`);
   }
 
   /** @inheritdoc */
@@ -100,6 +125,6 @@ export class HttpLlmSettingsClient implements ILlmSettingsClient {
 
   /** @inheritdoc */
   deleteProjectKey(projectId: string, providerId: string): Promise<void> {
-    return apiFetch<void>(`/api/v1/projects/${seg(projectId)}/llm/provider-keys/${seg(providerId)}`, { method: 'DELETE' });
+    return deleteKey(`/api/v1/projects/${seg(projectId)}/llm/provider-keys/${seg(providerId)}`);
   }
 }

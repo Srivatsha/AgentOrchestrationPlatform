@@ -54,6 +54,10 @@ public sealed class ServiceTokenAndApprovalsClientTests
             IssuerSigningKey = new RsaSecurityKey(rsa),
             ValidAlgorithms = new[] { SecurityAlgorithms.RsaSha256 },
             ValidateLifetime = true,
+            // The key pair is shared by the whole test process. The default CryptoProviderFactory caches the verifying provider by the
+            // key's identity, so a provider built over THIS test's RSA (disposed at the end of the test) would be handed to a later,
+            // unrelated host validating with the same public key, which then rejected every token (SecurityTokenSignatureKeyNotFound).
+            CryptoProviderFactory = new CryptoProviderFactory { CacheSignatureProviders = false },
         };
         var principal = new JwtSecurityTokenHandler { MapInboundClaims = false }.ValidateToken(raw, parameters, out var validated);
         Assert.Equal(tenant.ToString(), principal.FindFirst("tenant_id")!.Value);

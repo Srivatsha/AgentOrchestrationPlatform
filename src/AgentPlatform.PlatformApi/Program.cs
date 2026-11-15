@@ -20,6 +20,7 @@ using AgentPlatform.ApprovalsHitl.Api.Endpoints;
 using AgentPlatform.ApprovalsHitl.Infrastructure.DependencyInjection;
 using AgentPlatform.IdentityAccess.Application.Models;
 using AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection;
+using AgentPlatform.Observability.OpenTelemetry;
 using AgentPlatform.PlatformApi.InProcess;
 using AgentPlatform.PlatformApi.Security.Authentication;
 using AgentPlatform.PlatformApi.Security.Authorization;
@@ -29,6 +30,7 @@ using AgentPlatform.WebApiGateway.Api.Controllers;
 using AgentPlatform.WebApiGateway.Infrastructure.DependencyInjection;
 using AgentPlatform.WorkflowRegistry.Infrastructure.DependencyInjection;
 using AgentPlatform.WorkflowRegistry.Api.Endpoints;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.OpenApi.Models;
 using NLog.Web;
@@ -39,6 +41,9 @@ var builder = WebApplication.CreateBuilder(args);
 // solution-wide. NLog replaces the default provider entirely.
 builder.Logging.ClearProviders();
 builder.Host.UseNLog();
+
+// Telemetry (build-opentelemetry): the ONE adapter call. OTLP export only when Observability:Exporter=Otlp and an endpoint is set.
+builder.Services.AddPlatformTelemetry(builder.Configuration);
 
 // --- One database by default. The merged host reads ConnectionStrings:Gateway (required, validated by AddWebApiGatewayCore)
 // and lets the component-specific names default to it, so no component silently falls back to a hardcoded local instance.
@@ -135,6 +140,25 @@ builder.Services.AddSwaggerGen(options =>
 });
 
 var app = builder.Build();
+
+// Operator maintenance mode (provider-key encryption): a command-line switch, never an HTTP endpoint (the platform has no
+// platform-admin role). The host is built so it shares the configuration, but it does not start listening.
+if (AgentPlatform.PlatformApi.ProviderKeyMaintenanceCommand.IsRequested(args))
+{
+    Environment.ExitCode = await AgentPlatform.PlatformApi.ProviderKeyMaintenanceCommand.RunAsync(app.Services, args);
+    return;
+}
+
+// Trace edge (build-opentelemetry, security controls T1/T3): first in the pipeline. A public request's caller-supplied
+// traceparent never becomes the run's trace id or forces sampling (a new root with a link is started instead); only
+// /internal/v1 continues a parent. Inbound baggage and tracestate headers are dropped here.
+// /internal/v1 continues the parent only for a validated SERVICE token (decided here, per request, by authenticating it; an anonymous or
+// user caller is re-rooted like any public one).
+app.UsePublicTraceEdge(async context =>
+{
+    var result = await context.AuthenticateAsync(PlatformAuthSchemes.Service).ConfigureAwait(false);
+    return result.Succeeded && result.Principal?.FindFirst(PlatformClaims.PrincipalKind)?.Value == PlatformClaims.KindService;
+});
 
 // Swagger documents the full API surface, including the dev-only token-mint route, so serving it is gated exactly like the
 // dev-token issuer: on by default in Development, off elsewhere unless explicitly opted into.

@@ -21,8 +21,9 @@ using Xunit;
 /// <summary>xUnit collection fixture that owns one real, running Credential Broker Api process for the whole test run.</summary>
 public sealed class CredentialBrokerProcessFixture : IAsyncLifetime
 {
-    /// <summary>The dedicated port this fixture's Broker instance listens on.</summary>
-    public const int Port = 8843;
+    /// <summary>The free port this fixture's Broker instance listens on (OS-assigned per run).</summary>
+    // Chosen by the operating system so concurrent worktrees running this suite never share a Broker port.
+    public int Port { get; } = TestPorts.GetFree();
 
     /// <summary>The base address this chunk's own real HttpCredentialBrokerClient wiring should point at.</summary>
     public string BaseAddress => $"http://localhost:{Port}";

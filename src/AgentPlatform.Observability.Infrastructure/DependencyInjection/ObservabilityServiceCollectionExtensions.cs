@@ -61,13 +61,13 @@ public static class ObservabilityServiceCollectionExtensions
 
         services.AddKeyedSingleton<ITelemetryExporter>("general", (sp, _) =>
         {
-            var inner = CreateExporter(options.GeneralTraceExporter, options.GeneralTraceFilePath);
+            var inner = CreateExporter(EffectiveKind(options, options.GeneralTraceExporter), options.GeneralTraceFilePath);
             return new SamplingTelemetryExporter(inner, sp.GetRequiredService<ISamplingPolicy>(), options.SampleRate);
         });
 
         services.AddKeyedSingleton<ITelemetryExporter>("llm", (sp, _) =>
         {
-            var inner = CreateExporter(options.LlmSpanExporter, options.LlmSpanFilePath);
+            var inner = CreateExporter(EffectiveKind(options, options.LlmSpanExporter), options.LlmSpanFilePath);
             return new SamplingTelemetryExporter(inner, sp.GetRequiredService<ISamplingPolicy>(), options.SampleRate);
         });
 
@@ -76,6 +76,27 @@ public static class ObservabilityServiceCollectionExtensions
 
         return services;
     }
+
+    /// <summary>
+    /// Works out which record exporter kind a group uses once the overall <c>Observability:Exporter</c> choice is considered.
+    /// </summary>
+    /// <param name="options">The bound options.</param>
+    /// <param name="groupKind">The group's own legacy kind ("File" or "Null").</param>
+    /// <returns>"File" or "Null".</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. With no overall Exporter set, the group's own key decides (unchanged behaviour).
+    /// 2. "File" selects File and "Null" selects Null for both groups.
+    /// 3. "Otlp" selects Null for the record groups: the same spans leave through the activity pipeline
+    ///    (the adapter), so exporting them here as well would duplicate them.
+    /// </remarks>
+    public static string EffectiveKind(ObservabilityOptions options, string groupKind) => options.Exporter?.Trim().ToLowerInvariant() switch
+    {
+        null or "" => groupKind,
+        "file" => "File",
+        "null" or "otlp" => "Null",
+        _ => throw new NotSupportedException($"Unknown Observability:Exporter '{options.Exporter}'. Supported: Otlp, File, Null."),
+    };
 
     /// <summary>
     /// One sentence: resolves the concrete exporter implementation named by <paramref name="kind"/>.

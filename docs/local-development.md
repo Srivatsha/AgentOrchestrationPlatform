@@ -290,7 +290,7 @@ Without Vault, keys are stored encrypted (AES-256-GCM) under a key-encryption ke
    # or: $env:LlmGateway__ProviderKeys__KeyEncryptionKey = "<base64 from step 1>"
    ```
 
-   `LlmGateway:ProviderKeys:KeyEncryptionKeyId` (default `kek-1`) names the KEK and is stored with each ciphertext. A wrong-length or non-base64 KEK stops the host at startup with a message that names the setting and never prints the value. Rotating the KEK means setting a new id and re-entering the keys (a row written under another id is refused, not guessed at).
+   `LlmGateway:ProviderKeys:KeyEncryptionKeyId` (default `kek-1`) names the KEK and is stored with each ciphertext. A wrong-length or non-base64 KEK stops the host at startup with a message that names the setting and never prints the value. A row written under a key id the host does not hold is refused with a decryption error, never guessed at and never replaced by another key; see "Rotating the key-encryption key" below.
 
 3. Set a key through the API or the Console as an Admin (or as a Project Owner for their own project), never through a file. For example, with an Admin bearer token in `$token`:
 
@@ -311,9 +311,152 @@ Without Vault, keys are stored encrypted (AES-256-GCM) under a key-encryption ke
 
    The key is held in memory only for that request. Do not paste a real key into a script, a test, `appsettings*.json` or a commit. Tests use obvious fakes such as `sk-test-...` and generate their own KEK in memory.
 
-Settings that apply (all optional, none committed): `LlmGateway:ProviderKeys:KeyEncryptionKey`, `LlmGateway:ProviderKeys:KeyEncryptionKeyId`, `LlmGateway:ProviderKeys:CacheSeconds` (resolved-key cache, at most 30), and for Vault `LlmGateway:Vault:Address`, `LlmGateway:Vault:SecretPathPrefix` (a KV v2 data path that contains `/data/`, for example `secret/data/llm-gateway`; any other value stops the host at startup) and `LlmGateway:Vault:Token` (Vault wins over the KEK when its address is set; the token comes from user-secrets or an environment variable, never appsettings). A key change made through one host reaches the other host within the cache lifetime (30 seconds at most); the host that handled the change applies it at once.
+Settings that apply (all optional, none committed): `LlmGateway:ProviderKeys:KeyEncryptionKey`, `LlmGateway:ProviderKeys:KeyEncryptionKeyId`, `LlmGateway:ProviderKeys:CacheSeconds` (resolved-key cache, at most 30), and for Vault `LlmGateway:Vault:Address`, `LlmGateway:Vault:SecretPathPrefix` (a KV v2 data path that contains `/data/`, for example `secret/data/llm-gateway`; any other value stops the host at startup) and `LlmGateway:Vault:Token` (Vault wins over the KEK when its address is set; the token comes from user-secrets or an environment variable, never appsettings). If you change `SecretPathPrefix`, list the old value in `LlmGateway:Vault:PreviousSecretPathPrefixes` (an array, each validated like the current prefix) so a later replace can delete the secret left at the old path; a stored old path under any other prefix or mount is never deleted and a Warning is logged. A key change made through one host reaches the other host within the cache lifetime (30 seconds at most); the host that handled the change applies it at once.
+
+### Rotating the key-encryption key (rolling, no re-entering of keys)
+
+Configure a key ring instead of the single key. Every host that reads provider keys (Platform API and the Runner worker) needs the same ring:
+
+```powershell
+# index 0 = the key rows are written under today, index 1 = the new key; the active id is the one used to ENCRYPT
+dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKeys:0:Id" "kek-1" --project src/AgentPlatform.PlatformApi
+dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKeys:0:Key" "<existing base64>" --project src/AgentPlatform.PlatformApi
+dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKeys:1:Id" "kek-2" --project src/AgentPlatform.PlatformApi
+dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKeys:1:Key" "<new base64 of 32 random bytes>" --project src/AgentPlatform.PlatformApi
+dotnet user-secrets set "LlmGateway:ProviderKeys:ActiveKeyEncryptionKeyId" "kek-2" --project src/AgentPlatform.PlatformApi
+```
+
+(The single `KeyEncryptionKey` / `KeyEncryptionKeyId` pair still works and is a one-key ring; do not set it together with `KeyEncryptionKeys`. Startup refuses a key that is not 32 bytes, duplicate ids, two ids with the same key material, an active id that is not in the ring, an id over 50 characters, and a ring of several keys with no active id; the messages never print a key.)
+
+1. **Add the new key as active, keep the old one**, and restart every host. New and replaced keys are now encrypted under `kek-2`; existing rows still decrypt under `kek-1`.
+2. **Count rows per key id** (operator command, no HTTP endpoint exists because the platform has no platform-admin role): `dotnet run --project src/AgentPlatform.PlatformApi -- --provider-key-kek-counts`. The output (NLog) lists each key id, its row count and whether this host holds the key. At every host start an Error line is also logged for any key id with rows that the host does not hold.
+3. **Rotate**: `dotnet run --project src/AgentPlatform.PlatformApi -- --rotate-provider-keys` (optional `--max-rows=N` to do it in slices). It re-encrypts row by row (tenant and project keys, not Vault rows) with a compare-and-swap, so a key replaced or deleted while it runs is left alone. It is safe to stop and rerun, and the platform keeps serving calls throughout. Exit code 0 means every row is on the active key; 1 means some remain or could not be decrypted (see the log); 2 means a configuration or database failure. The run and its counts are in the log with timestamps.
+4. **Confirm zero rows on the old id** by running the counts command again (or `SELECT KekId, COUNT(*) FROM llm.TenantProviderKeys GROUP BY KekId`, and the same on `llm.ProjectProviderKeys`).
+5. **Remove the old key** from the ring and restart the hosts. Do not remove it earlier: any row still under it would fail to decrypt, and calls that need it would fail (they do not fall back to another key).
+
+Rollback: set `ActiveKeyEncryptionKeyId` back to the old id while keeping both keys in the ring, restart, and rotate again; rows move back to the old key.
+
+A Vault-held key is replaced only on a host that has Vault configured; replacing it on a host without Vault is refused (`KeyStorageNotConfigured`, HTTP 409) so the secret is never orphaned.
 
 The dev tenant's model routing is seeded into the database (`llm.Routes`), so `classification` and `deep-reasoning` calls go to Anthropic and need a key for the project (or a tenant default) before an agent or Studio chat call can succeed. An Admin can point those routes at `fake-provider` (no key needed) from the Models page, or with `PUT /api/v1/llm/routes/ComplexityHint/{hint}`.
+
+## Viewing traces and metrics locally (OpenTelemetry)
+
+Every host (Platform API, Agent Runner Worker, Credential Broker) emits OpenTelemetry traces and metrics, but exports **nothing** until you
+switch an exporter on. With no setting a host starts normally, creates the spans in memory for log correlation, and sends them nowhere.
+The wiring is one call per host (`AddPlatformTelemetry`) into one adapter project, `AgentPlatform.Observability.OpenTelemetry`; the
+components themselves only use `System.Diagnostics` and the Observability interfaces, so the backend can be replaced without touching them.
+
+### Configuration keys
+
+All keys live under `Observability` and can be set in configuration or as environment variables (`Observability__Otlp__Endpoint`, and so on).
+Dev `appsettings` never set an endpoint or headers; keep it that way, and put credentials only in environment variables or a secret store.
+
+| Key | Meaning |
+| --- | --- |
+| `Observability:Exporter` | `Otlp`, `File` or `Null`. Unset keeps the older per-group keys (`GeneralTraceExporter`, `LlmSpanExporter`, each `File` or `Null`). `File` writes the library's own span records (every LLM call span, and the run-start enrichment record) as JSON lines to `observability-logs/*.jsonl`; run, node and tool call spans are only available through `Otlp`. `Otlp` sends traces and metrics over OTLP (the file-style groups are then discarded so nothing is exported twice). |
+| `Observability:Otlp:Endpoint` | Collector or backend base URL. Empty means no OTLP exporter is registered and nothing fails. |
+| `Observability:Otlp:Protocol` | `grpc` (default) or `http/protobuf`. For `http/protobuf` the host appends `/v1/traces` and `/v1/metrics` to the endpoint. |
+| `Observability:Otlp:Headers` | `key=value,key2=value2` request headers (for example an API key). Secret: environment variable or secret store only. Never logged, never put on a span. |
+| `Observability:Otlp:SamplingRatio` | Fraction of new traces to sample, 0 to 1 (default: `Observability:SampleRate`, default 1). |
+| `Observability:Otlp:ExportMetrics` | `false` for a traces-only backend such as a local Phoenix (default `true`). |
+| `Observability:Otlp:ServiceName` | The `service.name` resource attribute (default: the host's assembly name). |
+| `Observability:CaptureContent` | `true` attaches prompt and response text to LLM spans, after the same redaction as run payloads. **Off by default**; with it off no span, record or metric carries prompt or response content. |
+
+### What is emitted
+
+- **Traces, one run is one trace.** The Platform API request span (ASP.NET Core), then `run.start` (the hand-off into the task hub), then `run`, then one `node`
+  per node execution, then `chat <model>` (the LLM call, emitted only by the LLM Gateway) and `tool.call` (at the Toolkit boundary, with the connector's HTTP
+  request as its child). HttpClient propagation also carries the context from the Runner to the Platform API (`/internal/v1`) and to the Credential Broker, and
+  SQL calls appear as spans (the Durable Task Framework's own polling procedures are filtered out). A trigger fire is its own root (`trigger.fire`); the run it
+  starts is a new trace whose `run.start` carries a link to the fire. An SLA sweep that escalated something is its own root trace (`approval.sla_sweep`).
+- **LLM spans** keep the OpenInference attributes (`openinference.span.kind`, `llm.model_name`, `llm.provider`, `llm.token_count.*`) and also carry the
+  OpenTelemetry GenAI attributes (`gen_ai.system`, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`,
+  `gen_ai.usage.output_tokens`, `gen_ai.operation.name`), plus `tenant.id`, `project.id`, `user.id`, `run.id`, `node.id` and `platform.cost.usd`.
+  All names are defined once in `TelemetryAttributeNames`.
+- **Metrics** (meter `AgentPlatform`): `agentplatform.llm.tokens` and `agentplatform.llm.cost` by tenant, project, user and model; `agentplatform.llm.duration`;
+  `agentplatform.run.count` and `agentplatform.run.duration` by outcome; `agentplatform.approval.wait` by decision. Metric labels are always bounded: never a
+  run, node or trigger id.
+- **Never in telemetry (spans, metrics, exported records):** tokens, API keys and key ids, Vault paths, service-account secrets, claim sets, raw payloads, SQL text, and (by default) prompts and
+  responses. A service account's `client_id` is allowed. Server logs may carry `ProviderKeyId`, and an orphaned old Vault path is logged at Warning.
+- **Logs.** NLog is unchanged. Each host's console and file lines now read `...|logger|trace=<TraceId>|span=<SpanId>|message`, so a log line can be matched to its
+  trace (the `${activity}` renderer comes from the `NLog.DiagnosticSource` package). Lines written outside any span show empty ids.
+
+### Sampling and errors
+
+Head sampling uses the ratio above, and a span that ends in **error is always exported**, whatever the ratio. That guarantee is per span. Keeping the healthy
+siblings of a failed span (the whole trace) needs tail sampling, which belongs in the collector (for example the OpenTelemetry Collector's `tail_sampling`
+processor with an error status policy), not in the host.
+
+### Telemetry security rules
+
+- **Propagation is W3C `traceparent` only.** No `baggage` or `tracestate` is sent or read, and run, tenant, user and project ids never travel in baggage. By
+  default a `traceparent` is sent on every outbound call. Set `Observability:Propagation:TraceContextHosts` to the platform's own host names to restrict it;
+  loopback is always allowed. The orchestration input stores the traceparent only; an inbound `tracestate` is discarded.
+- **Public routes start a new trace.** A request from a user principal does not adopt the caller's trace id or sampled flag: it starts a new root and records a
+  link to the supplied context. Only `/internal/v1` requests authenticated with a valid platform service token continue an incoming parent; all others start a new root and link the caller's context. The Credential Broker does not yet apply this edge (follow-up).
+- **OTLP endpoint.** A plain `http://` endpoint to a non-loopback host registers no exporter and logs a value-free error (the host still starts), unless
+  `Observability:Otlp:AllowInsecureEndpoint` is `true`. Headers are never attached to a non-loopback `http://` endpoint, even with that flag.
+- **Shared collector.** Spans and metrics carry tenant ids, project ids and user GUIDs (and `client_id` of service accounts). A collector shared by several
+  tenants therefore holds all of them: isolating who can query it is the operator's responsibility. There is deliberately no tenant self-service OTLP target.
+  Trigger-fire links carry ids only, never payloads. Server spans do not carry `client.address` or `user_agent.original`.
+- **Content and secrets.** `Observability:CaptureContent` is host configuration only (no API or Console setting changes it) and logs one value-free startup
+  warning when on. Exception events are off, URLs keep only the origin, provider key shapes (`sk-`, `sk-ant-`, `sk-proj-`, `Bearer`) are redacted, and the
+  exporters' own HttpClient loggers are removed entirely (`RemoveAllLoggers`) and every other client's logged header values are redacted, so the OTLP headers never reach a log. Each host's `nlog.config` also drops `System.Net.Http.HttpClient.*` lines below Warning, because the Information lines (`Start processing HTTP request <url>`, `Sending HTTP request <url>`) carry full outbound URLs that may hold secrets in tool or webhook URLs. The `model` metric label is bounded to catalog ids or `unknown`.
+- 4xx responses on server spans are not errors; only 5xx and exceptions are.
+
+### Looking at traces on your machine (needs Docker)
+
+Start one of the optional, off-by-default compose profiles. Both listen on `127.0.0.1` for OTLP gRPC (4317) and OTLP HTTP (4318); run only one at a time.
+
+```powershell
+docker compose --profile telemetry up -d otel-dashboard          # .NET Aspire dashboard (traces, metrics, logs) at http://localhost:18888
+# or
+docker compose --profile telemetry-jaeger up -d jaeger           # Jaeger (traces only) at http://localhost:16686
+```
+
+Then start the services with the exporter switched on (the start scripts pass the environment through):
+
+```powershell
+$env:Observability__Exporter = 'Otlp'
+$env:Observability__Otlp__Endpoint = 'http://localhost:4317'
+$env:Observability__Otlp__Protocol = 'grpc'
+.\scripts\dev-services-up.ps1
+```
+
+Start a run from the Console or the API, then open the dashboard: the run is one trace across the Platform API and the Runner, and the LLM and tool calls
+sit under their node. Stop with `docker compose --profile telemetry down`. Without Docker, set `Observability__Exporter=File` and read the LLM span lines under
+`observability-logs/` in each host's folder (run, node and tool call spans need an OTLP backend).
+
+### Example: Arize Phoenix and Arize AX over OTLP with OpenInference
+
+The LLM spans already use OpenInference attribute names, so an Arize backend reads them as LLM spans with no code change. Only configuration differs.
+The values below are placeholders; put real keys in environment variables or a secret store, never in a committed file. Check Arize's current
+documentation for the exact header names of your account type.
+
+Phoenix, self-hosted on your machine (traces only, so metrics are switched off):
+
+```powershell
+docker run -d --name phoenix -p 6006:6006 arizephoenix/phoenix:latest
+$env:Observability__Exporter = 'Otlp'
+$env:Observability__Otlp__Endpoint = 'http://localhost:6006'
+$env:Observability__Otlp__Protocol = 'http/protobuf'      # the host appends /v1/traces
+$env:Observability__Otlp__ExportMetrics = 'false'
+```
+
+Arize AX (hosted):
+
+```powershell
+$env:Observability__Exporter = 'Otlp'
+$env:Observability__Otlp__Endpoint = 'https://otlp.arize.com'
+$env:Observability__Otlp__Protocol = 'grpc'
+$env:Observability__Otlp__ExportMetrics = 'false'
+$env:Observability__Otlp__Headers = 'space_id=<your-space-id>,api_key=<your-api-key>'   # placeholders; secret
+```
+
+To send general traces to one backend (Tempo, Jaeger) and LLM spans to Arize, run an OpenTelemetry Collector between the hosts and the backends and route by
+span attribute (`openinference.span.kind`); the hosts then only ever know the collector's endpoint. Prompt and response text stays off unless
+`Observability__CaptureContent=true`; check your data-residency decision before switching it on for a hosted backend.
 
 ## Talking to the local Vault dev server
 

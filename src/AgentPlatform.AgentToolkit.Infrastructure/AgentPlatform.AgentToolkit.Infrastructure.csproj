@@ -17,6 +17,7 @@
   <ItemGroup>
     <!-- Per the Project structure convention: Infrastructure references Application only. -->
     <ProjectReference Include="..\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj" />
+    <ProjectReference Include="..\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj" />
   </ItemGroup>
 
   <ItemGroup>

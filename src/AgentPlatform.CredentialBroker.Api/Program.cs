@@ -18,6 +18,7 @@
 
 using AgentPlatform.CredentialBroker.Api.Endpoints;
 using AgentPlatform.CredentialBroker.Infrastructure.DependencyInjection;
+using AgentPlatform.Observability.OpenTelemetry;
 
 using NLog.Web;
 
@@ -28,6 +29,9 @@ var builder = WebApplication.CreateBuilder(args);
 // configured via nlog.config with Console + rolling File targets.
 builder.Logging.ClearProviders();
 builder.Host.UseNLog();
+
+// Telemetry (build-opentelemetry): the ONE adapter call. OTLP export only when Observability:Exporter=Otlp and an endpoint is set.
+builder.Services.AddPlatformTelemetry(builder.Configuration);
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
@@ -44,3 +48,11 @@ if (app.Environment.IsDevelopment())
 app.MapCredentialEndpoints();
 
 app.Run();
+
+/// <summary>
+/// Exposes the generated <c>Program</c> class to <c>WebApplicationFactory&lt;Program&gt;</c> so the host-boot tests can start this host
+/// in memory - top-level statements otherwise generate an internal Program class invisible outside this assembly.
+/// </summary>
+public partial class Program
+{
+}

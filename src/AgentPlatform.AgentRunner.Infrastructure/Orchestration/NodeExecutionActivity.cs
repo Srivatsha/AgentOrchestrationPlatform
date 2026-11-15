@@ -32,16 +32,19 @@ public sealed class NodeExecutionActivity : AsyncTaskActivity<NodeContext, NodeR
     private readonly INodeExecutorRegistry _executorRegistry;
     private readonly IRunStatusRecorder _statusRecorder;
     private readonly ILogger<NodeExecutionActivity> _logger;
+    private readonly RunSpanTracker _tracker;
 
     /// <summary>Creates the activity with the registry it resolves the concrete executor from.</summary>
     /// <param name="executorRegistry">Resolves the <see cref="INodeExecutor"/> for a given node type.</param>
     /// <param name="statusRecorder">Records the Paused, Running and Retrying statuses this activity observes.</param>
     /// <param name="logger">Structured logger for this activity's invocations.</param>
-    public NodeExecutionActivity(INodeExecutorRegistry executorRegistry, IRunStatusRecorder statusRecorder, ILogger<NodeExecutionActivity> logger)
+    /// <param name="tracker">Creates the run and node spans; the shared instance when null.</param>
+    public NodeExecutionActivity(INodeExecutorRegistry executorRegistry, IRunStatusRecorder statusRecorder, ILogger<NodeExecutionActivity> logger, RunSpanTracker? tracker = null)
     {
         _executorRegistry = executorRegistry;
         _statusRecorder = statusRecorder;
         _logger = logger;
+        _tracker = tracker ?? RunSpanTracker.Shared;
     }
 
     /// <summary>
@@ -64,6 +67,27 @@ public sealed class NodeExecutionActivity : AsyncTaskActivity<NodeContext, NodeR
     /// 4. Return the executor's result as-is; the orchestrator sees exactly what the executor produced.
     /// </remarks>
     protected override async Task<NodeResult> ExecuteAsync(TaskContext context, NodeContext request)
+    {
+        // Telemetry (build-opentelemetry): the node span is started HERE, in the activity, from the trace context the
+        // orchestrator copied into the input - never in orchestrator code. Spans are children of the run span.
+        using var span = _tracker.StartNode(context.OrchestrationInstance.InstanceId, request);
+        try
+        {
+            var result = await ExecuteCoreAsync(request).ConfigureAwait(false);
+            span.SetResult(result);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            span.SetException(ex);
+            throw;
+        }
+    }
+
+    /// <summary>Runs the node (the original body of ExecuteAsync, unchanged) inside the node span.</summary>
+    /// <param name="request">The node input.</param>
+    /// <returns>The executor's result.</returns>
+    private async Task<NodeResult> ExecuteCoreAsync(NodeContext request)
     {
         _logger.LogInformation(
             "Executing node {NodeId} of type {NodeType} (visit #{VisitCount}) for run {RunId}.",

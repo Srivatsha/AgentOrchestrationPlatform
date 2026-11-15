@@ -64,6 +64,9 @@ public class RedactionSharedCodeTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IRedactionFilter, MarkerRedactionFilter>();
+        // Prompt and response content is off by default (build-opentelemetry); this test is about what the
+        // content looks like WHEN it is switched on, so switch it on.
+        services.Configure<AgentPlatform.Observability.Infrastructure.DependencyInjection.ObservabilityOptions>(o => o.CaptureContent = true);
         services.AddKeyedSingleton<ITelemetryExporter>("llm", capturingExporter);
         services.AddSingleton<ILlmSpanEmitter, OpenInferenceLlmSpanEmitter>();
         await using var provider = services.BuildServiceProvider();

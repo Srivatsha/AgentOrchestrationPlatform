@@ -25,21 +25,28 @@ using Microsoft.Extensions.Logging;
 /// <param name="InstanceId">The orchestration instance id, which is the RunId of a top-level run.</param>
 /// <param name="Status">The final status to record: Completed, Failed or Cancelled.</param>
 /// <param name="Output">The run's output, or <see langword="null"/> when the run faulted before producing one.</param>
-public sealed record RunEndRecord(string InstanceId, RecordedRunStatus Status, WorkflowRunOutput? Output);
+/// <summary>
+/// The end-of-run command. TraceParent/TraceState/RunStartedUtc (build-opentelemetry) are optional and last so a
+/// record from a history written before this build still deserializes; they let the activity complete the run span.
+/// </summary>
+public sealed record RunEndRecord(string InstanceId, RecordedRunStatus Status, WorkflowRunOutput? Output, string? TraceParent = null, string? TraceState = null, DateTime? RunStartedUtc = null);
 
 /// <summary>Writes a finished run's final status through <see cref="IRunStatusRecorder"/>.</summary>
 public sealed class RecordRunEndActivity : AsyncTaskActivity<RunEndRecord, bool>
 {
     private readonly IRunStatusRecorder _recorder;
     private readonly ILogger<RecordRunEndActivity> _logger;
+    private readonly RunSpanTracker _tracker;
 
     /// <summary>Creates the activity.</summary>
     /// <param name="recorder">The status writer.</param>
     /// <param name="logger">Logger for diagnostics.</param>
-    public RecordRunEndActivity(IRunStatusRecorder recorder, ILogger<RecordRunEndActivity> logger)
+    /// <param name="tracker">The run span tracker; the shared instance when null.</param>
+    public RecordRunEndActivity(IRunStatusRecorder recorder, ILogger<RecordRunEndActivity> logger, RunSpanTracker? tracker = null)
     {
         _recorder = recorder;
         _logger = logger;
+        _tracker = tracker ?? RunSpanTracker.Shared;
     }
 
     /// <summary>Records the final status.</summary>
@@ -56,6 +63,8 @@ public sealed class RecordRunEndActivity : AsyncTaskActivity<RunEndRecord, bool>
     /// </remarks>
     protected override async Task<bool> ExecuteAsync(TaskContext context, RunEndRecord record)
     {
+        // Telemetry: complete the run span and record run metrics first; the tracker never throws.
+        _tracker.CompleteRun(record);
         try
         {
             var outputJson = record.Output is null ? null : JsonSerializer.Serialize(record.Output);

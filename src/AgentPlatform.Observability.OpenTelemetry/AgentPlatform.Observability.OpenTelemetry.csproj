@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The ONE project allowed to reference OpenTelemetry.* packages (owner decision, 2026-11-14: vendor
+    neutral). Components record spans and metrics with BCL System.Diagnostics types and the Observability
+    seams; this adapter subscribes to them and exports over OTLP. An architecture test parses every .csproj
+    and fails if any other project (outside the three hosts and test projects) references OpenTelemetry.*.
+    Versions are pinned exactly (no floating ranges). The OTLP exporter is 1.15.3 because every earlier
+    version from 1.8.0 to 1.15.2 carries advisory GHSA-4625-4j76-fww9 (NuGet audit warning NU1902). The
+    instrumentation packages are the newest stable releases that match the 1.15 SDK line. All of these
+    are stable releases (the SQL client instrumentation is stable from 1.15).
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.Observability.OpenTelemetry.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj" />
+    <ProjectReference Include="..\AgentPlatform.Observability.Infrastructure\AgentPlatform.Observability.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="OpenTelemetry" Version="1.15.3" />
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.15.3" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.15.3" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.15.2" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.Http" Version="1.15.1" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.SqlClient" Version="1.15.2" />
+  </ItemGroup>
+
+</Project>

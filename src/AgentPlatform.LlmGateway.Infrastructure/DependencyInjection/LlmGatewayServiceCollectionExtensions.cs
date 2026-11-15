@@ -112,6 +112,10 @@ public static class LlmGatewayServiceCollectionExtensions
         services.AddSingleton<SqlProviderKeyStore>();
         services.AddSingleton<IProviderKeyStore>(sp => sp.GetRequiredService<SqlProviderKeyStore>());
         services.AddSingleton<IProviderKeySecretReader>(sp => sp.GetRequiredService<SqlProviderKeyStore>());
+        // Rotation and per-key-id counts (operator command-line switch only) and the background startup check that logs
+        // rows under key-encryption key ids this host does not hold.
+        services.AddSingleton<IProviderKeyRotationService, SqlProviderKeyRotationService>();
+        services.AddHostedService<ProviderKeyKekStartupCheck>();
         services.AddScoped<IProviderKeyResolver, ProviderKeyResolver>();
         services.AddScoped<IProviderKeyAdminService, ProviderKeyAdminService>();
         services.AddScoped<ITenantLlmSettingsService, TenantLlmSettingsService>();
@@ -216,18 +220,18 @@ public static class LlmGatewayServiceCollectionExtensions
     /// <param name="configuration">Supplies LlmGateway:ProviderKeys and LlmGateway:Vault.</param>
     /// <remarks>
     /// Steps:
-    /// 1. Read ProviderKeyOptions; when a key-encryption key is present, decode and validate it NOW (fail fast at
-    ///    startup, with a message that never prints the value) and register the cipher.
+    /// 1. Read ProviderKeyOptions; when key-encryption keys are present (the single shorthand or the KeyEncryptionKeys ring),
+    ///    decode and validate them NOW (fail fast at startup, with messages that never print a value) and register the cipher.
     /// 2. Read the Vault options; when an address is set, require https (loopback http allowed for dev), require a
     ///    token, and register the Vault client.
     /// </remarks>
     private static void AddProviderKeyStorage(IServiceCollection services, IConfiguration configuration)
     {
         var keyOptions = configuration.GetSection(ProviderKeyOptions.SectionName).Get<ProviderKeyOptions>() ?? new ProviderKeyOptions();
-        if (keyOptions.HasKeyEncryptionKey)
+        var ring = keyOptions.BuildKeyRing();
+        if (ring is not null)
         {
-            var kek = keyOptions.DecodeKeyEncryptionKey();
-            services.AddSingleton(new AesGcmProviderKeyCipher(kek, keyOptions.KeyEncryptionKeyId));
+            services.AddSingleton(new AesGcmProviderKeyCipher(ring.Keys, ring.ActiveId));
         }
 
         var vaultOptions = configuration.GetSection(VaultProviderKeyOptions.SectionName).Get<VaultProviderKeyOptions>() ?? new VaultProviderKeyOptions();
@@ -257,6 +261,10 @@ public static class LlmGatewayServiceCollectionExtensions
 
         // Fail at startup, not at the first delete, when the prefix is not a KV v2 data path.
         VaultHttpProviderKeyVault.ValidatePathPrefix(vaultOptions.SecretPathPrefix);
+        foreach (var previous in vaultOptions.PreviousSecretPathPrefixes)
+        {
+            VaultHttpProviderKeyVault.ValidatePathPrefix(previous);
+        }
 
         var vaultToken = vaultOptions.Token;
         services.AddHttpClient<VaultHttpProviderKeyVault>(client =>
@@ -268,7 +276,8 @@ public static class LlmGatewayServiceCollectionExtensions
             new VaultHttpProviderKeyVault(
                 sp.GetRequiredService<System.Net.Http.IHttpClientFactory>().CreateClient(nameof(VaultHttpProviderKeyVault)),
                 vaultOptions.SecretPathPrefix,
-                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<VaultHttpProviderKeyVault>>()));
+                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<VaultHttpProviderKeyVault>>(),
+                vaultOptions.PreviousSecretPathPrefixes));
     }
 
     /// <summary>The routing-table cache lifetime in seconds (at most 30, per the design).</summary>
