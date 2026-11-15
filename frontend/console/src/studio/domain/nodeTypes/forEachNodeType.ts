@@ -75,7 +75,7 @@ export function forEachMaxItems(node: GraphNode): number | null {
 /** The "loop.foreach" node type definition. */
 export const forEachNodeType: INodeTypeDefinition = {
   typeId: FOR_EACH_TYPE_ID,
-  category: 'action',
+  category: 'control',
   paletteGroup: 'Flow control',
   glyph: 'loop',
   displayName: 'For Each',

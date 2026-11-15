@@ -6,15 +6,16 @@
 
 import { describe, expect, it } from 'vitest';
 import { NODE_HEIGHT, NODE_WIDTH } from './layout';
-import { categoryToShapeKind, computeBoundaryPoint, computeOutPortOffset, nodeCenter } from './nodeBoundary';
+import { shapeKindOf, computeBoundaryPoint, computeOutPortOffset, nodeCenter } from './nodeBoundary';
 
-describe('categoryToShapeKind', () => {
-  it('maps every real node category to the shape NodeShape.tsx actually draws for it', () => {
-    expect(categoryToShapeKind('decision')).toBe('diamond');
-    expect(categoryToShapeKind('control')).toBe('circle');
-    expect(categoryToShapeKind('action')).toBe('rect');
-    expect(categoryToShapeKind('human')).toBe('rect');
-    expect(categoryToShapeKind(undefined)).toBe('rect');
+describe('shapeKindOf', () => {
+  it('maps every real node type to the shape NodeShape.tsx actually draws for it', () => {
+    expect(shapeKindOf({ typeId: 'decision', category: 'decision' })).toBe('diamond');
+    expect(shapeKindOf({ typeId: 'terminal', category: 'control' })).toBe('circle');
+    expect(shapeKindOf({ typeId: 'parallel.fork', category: 'control' })).toBe('rect');
+    expect(shapeKindOf({ typeId: 'toolkit.http', category: 'action' })).toBe('rect');
+    expect(shapeKindOf({ typeId: 'approval.human', category: 'human' })).toBe('rect');
+    expect(shapeKindOf(undefined)).toBe('rect');
   });
 });
 

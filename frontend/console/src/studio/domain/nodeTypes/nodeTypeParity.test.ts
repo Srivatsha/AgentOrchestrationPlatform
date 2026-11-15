@@ -10,9 +10,8 @@
  * except the three retry keys (MaxAttempts, BackoffSeconds, TimeoutSeconds), which the descriptors document under
  * `behaviour` and which Studio must offer exactly when `behaviour.retrySupported` is true.
  *
- * KNOWN_DISCREPANCIES records, per node type, the disagreements found on 2026-11-14 when this gate was first run.
- * They are compared EXACTLY: a new disagreement fails the test, and so does fixing one without removing its entry,
- * so the list can only shrink. Resolving them is a product decision (which side is right), not a test change.
+ * There is no allow-list: the server descriptors are the source of truth (owner decision 2026-11-15) and Studio
+ * matches them exactly, so any disagreement fails the test.
  */
 import { describe, expect, it } from 'vitest';
 import serverNodeTypes from '../../nodeTypes.server.json';
@@ -26,24 +25,6 @@ const server = serverNodeTypes as unknown as NodeTypeDescriptor[];
 /** The registry as Studio builds it with the one connector that has a runtime (HttpApi). */
 const registry = buildNodeTypeRegistry(['HttpApi']);
 const RETRY_KEYS = Object.keys(RETRY_POLICY_SCHEMA);
-
-/**
- * Disagreements between the Studio registry and the server descriptors, found when the gate was first run.
- * Category: Studio draws fork, join, for-each and call-workflow with the 'action' canvas shape while the descriptor says
- * 'control'. Group: Studio lists transform.set under Logic, the descriptor under Flow control. Default: the Runner
- * supplies a default the descriptor documents but Studio's editor shows none (it leaves the field empty). Retry keys:
- * the descriptor says agent.invoke supports the retry policy, but Studio's agent.invoke editor offers no retry fields.
- */
-const KNOWN_DISCREPANCIES: Readonly<Record<string, readonly string[]>> = {
-  'agent.invoke': ['agent.invoke retry keys: Studio offers false, descriptor retrySupported true'],
-  decision: ['decision.Operator default: Studio undefined, server Equals'],
-  'approval.human': ['approval.human.AssigneeRule default: Studio undefined, server role:Approver', 'approval.human.SlaWindowMinutes default: Studio undefined, server 1440'],
-  'parallel.fork': ['parallel.fork category: Studio action, server control'],
-  'parallel.join': ['parallel.join category: Studio action, server control'],
-  'loop.foreach': ['loop.foreach category: Studio action, server control'],
-  'workflow.call': ['workflow.call category: Studio action, server control'],
-  'transform.set': ['transform.set palette group: Studio Logic, server Flow control'],
-};
 
 /**
  * Lists every disagreement between one descriptor and its Studio definition.
@@ -93,12 +74,8 @@ describe('node type parity: Studio registry versus the server descriptors', () =
     expect([...registry.keys()]).toEqual(server.map((d) => d.key));
   });
 
-  it.each(server.map((d) => [d.key, d] as const))('%s agrees with its descriptor, apart from the recorded discrepancies', (key, descriptor) => {
-    expect(disagreements(descriptor, registry.get(key))).toEqual(KNOWN_DISCREPANCIES[key] ?? []);
-  });
-
-  it('only records discrepancies for node types that exist', () => {
-    for (const key of Object.keys(KNOWN_DISCREPANCIES)) expect(server.some((d) => d.key === key)).toBe(true);
+  it.each(server.map((d) => [d.key, d] as const))('%s agrees with its descriptor, exactly', (key, descriptor) => {
+    expect(disagreements(descriptor, registry.get(key))).toEqual([]);
   });
 
   it('would catch a drift: a changed category, a missing property and a wrong required flag are all reported', () => {

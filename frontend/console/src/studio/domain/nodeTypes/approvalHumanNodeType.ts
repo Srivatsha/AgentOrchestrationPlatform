@@ -15,8 +15,8 @@ import { validateAgainstSchema } from './schemaValidation';
 export const APPROVAL_HUMAN_TYPE_ID = 'approval.human';
 
 const schema: JsonSchema = {
-  AssigneeRule: { type: 'string', title: 'Assignee rule', required: true, role: 'config', description: 'e.g. "role:Approver" - who the real Approvals service routes this task to.' },
-  SlaWindowMinutes: { type: 'number', title: 'SLA window (minutes)', required: true, role: 'config', description: 'The deadline shown to the approver and surfaced on the run timeline - never buried, per this chunk\'s own AX requirement.' },
+  AssigneeRule: { type: 'string', title: 'Assignee rule', required: true, default: 'role:Approver', role: 'config', description: 'e.g. "role:Approver" - who the real Approvals service routes this task to.' },
+  SlaWindowMinutes: { type: 'number', title: 'SLA window (minutes)', required: true, default: '1440', role: 'config', description: 'The deadline shown to the approver and surfaced on the run timeline - never buried, per this chunk\'s own AX requirement.' },
 };
 
 /** What a Human Approval node produces once resolved - authoring-time documentation only, see getOutputSchema's own doc comment on INodeTypeDefinition. */

@@ -14,7 +14,8 @@
 // actually draws that shape (same NODE_WIDTH/NODE_HEIGHT, same circle radius) - these are not an
 // independent approximation, they describe the literal geometry already on screen.
 
-import type { NodeCategory } from '../../domain/nodeTypes/INodeTypeDefinition';
+import type { INodeTypeDefinition } from '../../domain/nodeTypes/INodeTypeDefinition';
+import { isTerminalDefinition } from '../../domain/nodeTypes/terminalNodeType';
 import { NODE_HEIGHT, NODE_WIDTH, type LayoutDirection, type NodePosition } from './layout';
 
 /** A plain 2D point in the same SVG user-space coordinates NodePosition uses. */
@@ -26,10 +27,10 @@ export interface Point {
 /** The three shapes NodeShape.tsx actually draws, by category. */
 export type NodeShapeKind = 'circle' | 'diamond' | 'rect';
 
-/** Maps a node type's category to the shape NodeShape.tsx renders for it - mirrors that file's own isDecision/isTerminal/isTaskCard branching exactly. */
-export function categoryToShapeKind(category: NodeCategory | undefined): NodeShapeKind {
-  if (category === 'decision') return 'diamond';
-  if (category === 'control') return 'circle';
+/** Maps a node type to the shape NodeShape.tsx renders for it - mirrors that file's own isDecision/isTerminal/isTaskCard branching exactly. The circle is the terminal type only (the 'control' category is wider: fork, join, for-each and call-workflow are rectangles). */
+export function shapeKindOf(definition: Pick<INodeTypeDefinition, 'typeId' | 'category'> | undefined): NodeShapeKind {
+  if (definition?.category === 'decision') return 'diamond';
+  if (isTerminalDefinition(definition)) return 'circle';
   return 'rect';
 }
 

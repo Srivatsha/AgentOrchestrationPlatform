@@ -13,6 +13,7 @@
 
 import type { GraphNode, ValidationIssue, WorkflowGraph } from '../types';
 import type { INodeTypeDefinition, JsonSchema, NodeValidationContext } from './INodeTypeDefinition';
+import { RETRY_POLICY_SCHEMA, validateRetryPolicy } from './retryPolicy';
 
 /** Must match the Agent Runner's agent.invoke executor node type. */
 export const AGENT_INVOKE_TYPE_ID = 'agent.invoke';
@@ -24,6 +25,7 @@ export const AGENT_VERSION_ID_KEY = 'AgentVersionId';
 const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const schema: JsonSchema = {
+  ...RETRY_POLICY_SCHEMA,
   TaskInput: {
     type: 'string',
     title: 'Task input (optional)',
@@ -72,7 +74,8 @@ export const agentInvokeNodeType: INodeTypeDefinition = {
    * Steps:
    * 1. Both AgentId and AgentVersionId must be present: one AGENT_REFERENCE_MISSING per absent key.
    * 2. A present id must look like a GUID (AGENT_REFERENCE_INVALID), the shape the catalog issues.
-   * 3. When the caller knows the catalog's answer for the pinned version, a Draft pin is
+   * 3. Check the optional retry policy keys (MaxAttempts, BackoffSeconds, TimeoutSeconds) the Runner applies to every node but decision, terminal and approval.human.
+   * 4. When the caller knows the catalog's answer for the pinned version, a Draft pin is
    *    AGENT_VERSION_NOT_PUBLISHED and an unknown one is AGENT_VERSION_NOT_FOUND; an unknown answer is skipped.
    */
   validate(node: GraphNode, _graph: WorkflowGraph, context?: NodeValidationContext): ValidationIssue[] {
@@ -98,6 +101,6 @@ export const agentInvokeNodeType: INodeTypeDefinition = {
       issues.push({ severity: 'blocking', code: 'AGENT_VERSION_NOT_FOUND', message: `Agent node "${node.nodeId}" pins a version that was not found in the agent catalog.`, nodeId: node.nodeId });
     }
 
-    return issues;
+    return [...issues, ...validateRetryPolicy(node, AGENT_INVOKE_TYPE_ID)];
   },
 };

@@ -97,8 +97,8 @@ export interface INodeTypeDefinition {
   /**
    * Which palette section this type is listed under (e.g. "Actions", "Flow control"). Optional --
    * when absent the palette falls back to a title derived from {@link category}. Needed because
-   * several flow-control types share the canvas 'action' category (NodeShape renders by category
-   * only), so category alone cannot group them usefully.
+   * the category (which mirrors the server descriptors) is coarser than the palette sections,
+   * so category alone cannot group them usefully.
    */
   readonly paletteGroup?: string;
   /**

@@ -10,6 +10,7 @@
 import type { NodeValidationContext } from '../nodeTypes/INodeTypeDefinition';
 import type { NodeTypeRegistry } from '../nodeTypes/registry';
 import type { ValidationIssue, WorkflowGraph } from '../types';
+import { isTerminalDefinition } from '../nodeTypes/terminalNodeType';
 import { validateGraphBindings } from '../dataMapping/validateBindings';
 import { checkCycleHasExit } from './cycleExitRule';
 import { findCycles } from './cycles';
@@ -87,7 +88,7 @@ export class GraphValidator implements IGraphValidator {
 
     // Step 3
     const hasReachableTerminal = graph.nodes.some(
-      (node) => reachable.has(node.nodeId) && this.nodeTypes.get(node.nodeType)?.category === 'control',
+      (node) => reachable.has(node.nodeId) && isTerminalDefinition(this.nodeTypes.get(node.nodeType)),
     );
     if (!hasReachableTerminal) {
       issues.push({

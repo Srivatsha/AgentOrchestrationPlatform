@@ -87,6 +87,7 @@ import { ConflictBanner } from '../components/Versions/ConflictBanner';
 import { TestRunDialog } from '../components/TestRun/TestRunDialog';
 import { RecentVersionsDialog } from '../components/Versions/RecentVersionsDialog';
 import { HttpWorkflowStudioChatClient } from '../api/workflowStudioChatClient';
+import { requiredDefaults } from '../domain/nodeTypes/requiredDefaults';
 import { useAuth } from '../../auth/AuthContext';
 import { useCanDo } from '../../auth/permissionMatrix';
 import { HttpRunsClient } from '../api/runsClient';
@@ -400,7 +401,7 @@ export function WorkflowStudioPage() {
     const definition = nodeTypes?.get(typeId);
     store.dispatch({
       type: 'ADD_NODE',
-      node: { nodeId, nodeType: typeId, displayName: definition?.displayName ?? typeId, properties: {} },
+      node: { nodeId, nodeType: typeId, displayName: definition?.displayName ?? typeId, properties: requiredDefaults(definition) },
     });
     setSelectedNodeId(nodeId);
     setSelectedEdgeId(null);
@@ -428,7 +429,7 @@ export function WorkflowStudioPage() {
 
     store.dispatch({
       type: 'ADD_NODE_WITH_EDGE',
-      node: { nodeId, nodeType: typeId, displayName: definition?.displayName ?? typeId, properties: {} },
+      node: { nodeId, nodeType: typeId, displayName: definition?.displayName ?? typeId, properties: requiredDefaults(definition) },
       edge: { edgeId, fromNodeId, toNodeId: nodeId, conditionType: 'Always' },
     });
     setSelectedNodeId(nodeId);
