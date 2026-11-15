@@ -377,8 +377,8 @@ Dev `appsettings` never set an endpoint or headers; keep it that way, and put cr
 - **Metrics** (meter `AgentPlatform`): `agentplatform.llm.tokens` and `agentplatform.llm.cost` by tenant, project, user and model; `agentplatform.llm.duration`;
   `agentplatform.run.count` and `agentplatform.run.duration` by outcome; `agentplatform.approval.wait` by decision. Metric labels are always bounded: never a
   run, node or trigger id.
-- **Never recorded anywhere:** tokens, API keys and key ids, Vault paths, service-account secrets, claim sets, raw payloads, SQL text, and (by default) prompts and
-  responses. A service account's `client_id` is allowed.
+- **Never in telemetry (spans, metrics, exported records):** tokens, API keys and key ids, Vault paths, service-account secrets, claim sets, raw payloads, SQL text, and (by default) prompts and
+  responses. A service account's `client_id` is allowed. Server logs may carry `ProviderKeyId`, and an orphaned old Vault path is logged at Warning.
 - **Logs.** NLog is unchanged. Each host's console and file lines now read `...|logger|trace=<TraceId>|span=<SpanId>|message`, so a log line can be matched to its
   trace (the `${activity}` renderer comes from the `NLog.DiagnosticSource` package). Lines written outside any span show empty ids.
 
@@ -390,11 +390,11 @@ processor with an error status policy), not in the host.
 
 ### Telemetry security rules
 
-- **Propagation is W3C `traceparent` only.** No `baggage` or `tracestate` is sent or read, and run, tenant, user and project ids never travel in baggage. A
-  `traceparent` is sent only to the hosts in `Observability:Propagation:TraceContextHosts` (the platform's own services), not to connector or provider hosts.
-  The orchestration input stores the traceparent only; an inbound `tracestate` is discarded.
+- **Propagation is W3C `traceparent` only.** No `baggage` or `tracestate` is sent or read, and run, tenant, user and project ids never travel in baggage. By
+  default a `traceparent` is sent on every outbound call. Set `Observability:Propagation:TraceContextHosts` to the platform's own host names to restrict it;
+  loopback is always allowed. The orchestration input stores the traceparent only; an inbound `tracestate` is discarded.
 - **Public routes start a new trace.** A request from a user principal does not adopt the caller's trace id or sampled flag: it starts a new root and records a
-  link to the supplied context. Only `/internal/v1` and the Credential Broker continue an incoming parent.
+  link to the supplied context. Only `/internal/v1` requests authenticated with a valid platform service token continue an incoming parent; all others start a new root and link the caller's context. The Credential Broker does not yet apply this edge (follow-up).
 - **OTLP endpoint.** A plain `http://` endpoint to a non-loopback host registers no exporter and logs a value-free error (the host still starts), unless
   `Observability:Otlp:AllowInsecureEndpoint` is `true`. Headers are never attached to a non-loopback `http://` endpoint, even with that flag.
 - **Shared collector.** Spans and metrics carry tenant ids, project ids and user GUIDs (and `client_id` of service accounts). A collector shared by several
@@ -402,7 +402,7 @@ processor with an error status policy), not in the host.
   Trigger-fire links carry ids only, never payloads. Server spans do not carry `client.address` or `user_agent.original`.
 - **Content and secrets.** `Observability:CaptureContent` is host configuration only (no API or Console setting changes it) and logs one value-free startup
   warning when on. Exception events are off, URLs keep only the origin, provider key shapes (`sk-`, `sk-ant-`, `sk-proj-`, `Bearer`) are redacted, and the
-  exporters' own HttpClient loggers stay at Warning so the OTLP headers never reach a log at Trace. The `model` metric label is bounded to catalog ids or `unknown`.
+  exporters' own HttpClient loggers are removed entirely (`RemoveAllLoggers`) and every other client's logged header values are redacted, so the OTLP headers never reach a log. Each host's `nlog.config` also drops `System.Net.Http.HttpClient.*` lines below Warning, because the Information lines (`Start processing HTTP request <url>`, `Sending HTTP request <url>`) carry full outbound URLs that may hold secrets in tool or webhook URLs. The `model` metric label is bounded to catalog ids or `unknown`.
 - 4xx responses on server spans are not errors; only 5xx and exceptions are.
 
 ### Looking at traces on your machine (needs Docker)
