@@ -78,9 +78,10 @@ public static class WorkflowDefinitionEndpoints
             var workflowId = await store.CreateAsync(request.Name, request.Description, request.ProjectId, creator).ConfigureAwait(false);
             return Results.Created($"/api/v1/workflows/{workflowId.Value}", new CreateWorkflowHttpResponse(workflowId.Value));
         }
-        catch (WorkflowNameAlreadyExistsException ex)
+        catch (WorkflowNameAlreadyExistsException)
         {
-            return Results.Conflict(new { error = ex.Message });
+            // Generic on purpose: names are unique per tenant, so a precise message could reveal a name used in a hidden project.
+            return Results.Conflict(new { error = WorkflowNameAlreadyExistsException.PublicMessage, code = WorkflowNameAlreadyExistsException.ErrorCode });
         }
     }
 
@@ -126,9 +127,10 @@ public static class WorkflowDefinitionEndpoints
         {
             return Results.NotFound();
         }
-        catch (WorkflowNameAlreadyExistsException ex)
+        catch (WorkflowNameAlreadyExistsException)
         {
-            return Results.Conflict(new { error = ex.Message });
+            // Generic on purpose: names are unique per tenant, so a precise message could reveal a name used in a hidden project.
+            return Results.Conflict(new { error = WorkflowNameAlreadyExistsException.PublicMessage, code = WorkflowNameAlreadyExistsException.ErrorCode });
         }
     }
 

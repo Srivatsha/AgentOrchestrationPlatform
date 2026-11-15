@@ -12,6 +12,16 @@ namespace AgentPlatform.ProjectsService.Domain.Exceptions;
 /// <summary>Thrown when creating a project whose name is already taken within the same tenant.</summary>
 public sealed class ProjectNameAlreadyExistsException : Exception
 {
+    /// <summary>The machine-readable code every name-collision response carries (the same for projects and workflows).</summary>
+    public const string ErrorCode = "name_not_available";
+
+    /// <summary>
+    /// The ONLY text a caller is shown for a name collision. Names are unique per tenant, so a precise message ("a project named X
+    /// exists", its id, which project) would let a caller learn that a project they cannot reach uses a name. This says nothing
+    /// about where the clash is. The detailed <see cref="Exception.Message"/> stays in server logs only.
+    /// </summary>
+    public const string PublicMessage = "That name is not available. Choose a different name.";
+
     /// <summary>The tenant the name collided within.</summary>
     public Guid TenantId { get; }
 

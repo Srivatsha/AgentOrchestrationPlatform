@@ -177,7 +177,7 @@ export function ProjectsPage() {
       refresh();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
-        setEditFormError(`A project named "${editName}" already exists.`);
+        setEditFormError('That name is not available. Choose a different name.');
       } else {
         setEditFormError(e instanceof ApiError ? e.message : 'Failed to update project.');
       }

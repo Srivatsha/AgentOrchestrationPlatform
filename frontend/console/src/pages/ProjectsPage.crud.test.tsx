@@ -110,12 +110,12 @@ describe('ProjectsPage create', () => {
 
   it('shows the API message and keeps the dialog open when create fails', async () => {
     const client = new FakeProjectClient([project({})]);
-    client.failOn.createProject = new ApiError('A project named "Billing" already exists.', 409, 'unknown');
+    client.failOn.createProject = new ApiError('That name is not available. Choose a different name.', 409, 'unknown');
     renderPage(client);
     const dialog = await openCreate();
     fireEvent.change(within(dialog).getByLabelText(/name/i), { target: { value: 'Billing' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create project' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('already exists');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('not available');
   });
 });
 
@@ -138,12 +138,12 @@ describe('ProjectsPage edit', () => {
     await waitFor(() => expect(client.argsOf('updateProject')).toEqual([['p-1', 'Claims 2', null]]));
   });
 
-  it('names the duplicate on a 409', async () => {
+  it('says only that the name is not available on a 409, never naming a project', async () => {
     const client = new FakeProjectClient([project({})]);
     client.failOn.updateProject = new ApiError('conflict', 409, 'unknown');
     const dialog = await openEdit(client);
     fireEvent.change(within(dialog).getByLabelText(/name/i), { target: { value: 'Taken' } });
     fireEvent.click(within(dialog).getByRole('button', { name: /save/i }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('A project named "Taken" already exists.');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('That name is not available. Choose a different name.');
   });
 });

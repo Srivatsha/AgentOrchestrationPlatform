@@ -97,9 +97,9 @@ public sealed class ProjectsController : ControllerBase
         {
             return Problem(statusCode: StatusCodes.Status403Forbidden, title: ex.Message);
         }
-        catch (ProjectNameAlreadyExistsException ex)
+        catch (ProjectNameAlreadyExistsException)
         {
-            return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
+            return NameNotAvailable();
         }
     }
 
@@ -124,9 +124,9 @@ public sealed class ProjectsController : ControllerBase
         {
             return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
         }
-        catch (ProjectNameAlreadyExistsException ex)
+        catch (ProjectNameAlreadyExistsException)
         {
-            return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
+            return NameNotAvailable();
         }
     }
 
@@ -240,6 +240,19 @@ public sealed class ProjectsController : ControllerBase
         {
             return LastProjectOwnerConflict(ex);
         }
+    }
+
+    /// <summary>Builds the generic 409 returned for a project name collision: it never says which project holds the name, its id, or that it exists elsewhere.</summary>
+    /// <returns>A 409 problem with the fixed "not available" message and the code <c>name_not_available</c>.</returns>
+    private static ObjectResult NameNotAvailable()
+    {
+        var problem = new ProblemDetails
+        {
+            Status = StatusCodes.Status409Conflict,
+            Title = ProjectNameAlreadyExistsException.PublicMessage,
+        };
+        problem.Extensions["code"] = ProjectNameAlreadyExistsException.ErrorCode;
+        return new ObjectResult(problem) { StatusCode = StatusCodes.Status409Conflict };
     }
 
     /// <summary>Builds the 409 problem returned when a membership change would leave a project with no Project Owner.</summary>
