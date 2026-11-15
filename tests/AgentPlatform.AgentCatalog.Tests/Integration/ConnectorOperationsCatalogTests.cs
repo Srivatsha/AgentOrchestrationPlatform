@@ -198,7 +198,46 @@ public sealed class ConnectorOperationsCatalogTests
         Assert.Contains("get_text", reads);
         Assert.Contains("extract_table", reads);
         Assert.DoesNotContain("click", reads);
-        Assert.Equal("Write", (await RowsAsync("SELECT SideEffect FROM connectors.ConnectorOperations WHERE ConnectorType = 'Slack' AND OperationKey = 'post_message';")).Single());    }
+        Assert.Equal("Write", (await RowsAsync("SELECT SideEffect FROM connectors.ConnectorOperations WHERE ConnectorType = 'Slack' AND OperationKey = 'post_message';")).Single());
+        Assert.Equal("Write", (await RowsAsync("SELECT SideEffect FROM connectors.ConnectorOperations WHERE ConnectorType = 'Slack' AND OperationKey = 'upload_file';")).Single());
+
+        // Browser: exactly these are Write; every other Browser operation is Read.
+        var expectedWrites = new[] { "block_user_input", "click", "drag_and_drop", "handle_dialog", "inject_javascript", "select_item", "send_hotkey", "set_browser_data", "set_checked", "set_text", "type_into", "upload_file" };
+        var writes = await RowsAsync("SELECT OperationKey FROM connectors.ConnectorOperations WHERE ConnectorType = 'BrowserAutomation' AND SideEffect = 'Write' ORDER BY 1;");
+        Assert.Equal(expectedWrites, writes);
+        foreach (var key in new[] { "open_browser", "navigate_to_url", "go_back", "go_forward", "refresh_page", "get_page_url", "get_text", "get_attribute", "extract_table", "wait_for_element", "element_exists", "take_screenshot", "find_elements", "ocr_text", "get_browser_data", "close_tab", "window_operation", "set_focus", "hover", "scroll", "for_each_element", "wait_for_page_load" })
+        {
+            Assert.Contains(key, reads);
+        }
+
+        // Risk High stays exactly where it was.
+        Assert.Equal(new[] { "block_user_input", "inject_javascript", "set_browser_data" },
+            await RowsAsync("SELECT OperationKey FROM connectors.ConnectorOperations WHERE ConnectorType = 'BrowserAutomation' AND Risk = 'High' ORDER BY 1;"));
+    }
+
+    /// <summary>
+    /// A database that already has the old SideEffect values converges on re-run: the corrected SideEffect is written back and
+    /// SchemaVersion does not move because no schema changed. Runs inside a rolled-back transaction.
+    /// </summary>
+    [Fact]
+    public async Task Migration_Rerun_ConvergesSideEffect_WithoutBumpingSchemaVersion()
+    {
+        const string probe = "SELECT OperationKey + '|' + SideEffect + '|' + CAST(SchemaVersion AS NVARCHAR(10)) FROM connectors.ConnectorOperations WHERE ConnectorType = 'BrowserAutomation' AND OperationKey IN ('navigate_to_url', 'click') ORDER BY 1;";
+        var original = await RowsAsync(probe);
+        Assert.Equal(new[] { "click|Write|1", "navigate_to_url|Read|1" }, original);
+        await InRolledBackTransactionAsync(async (connection, transaction) =>
+        {
+            await using (var drift = connection.CreateCommand())
+            {
+                drift.Transaction = transaction;
+                drift.CommandText = "UPDATE connectors.ConnectorOperations SET SideEffect = CASE SideEffect WHEN 'Read' THEN 'Write' ELSE 'Read' END WHERE ConnectorType = 'BrowserAutomation' AND OperationKey IN ('navigate_to_url', 'click');";
+                Assert.Equal(2, await drift.ExecuteNonQueryAsync());
+            }
+
+            await RunScriptAsync(connection, transaction, Path.Combine("Schema", "0044_Connectors_OperationsCatalog.sql"));
+            Assert.Equal(original, await RowsAsync(connection, transaction, probe));
+        });
+    }
 
     /// <summary>The Planned connectors' registry rows carry their engine, Source 'Migration' and no tenant; the same capability flags come from the schema migration.</summary>
     [Fact]
