@@ -7,7 +7,10 @@
  * definition, so this stays honest to what the shipped node types actually declare.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render as rtlRender, screen, within } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { ClientProvider } from '../../../clients/ClientProvider';
+import { fakeOperationsClient } from '../../../test/agentHubFixtures';
 import { NodePropertyEditor } from './NodePropertyEditor';
 import { buildToolkitHttpNodeType } from '../../domain/nodeTypes/toolkitHttpNodeType';
 import { decisionNodeType } from '../../domain/nodeTypes/decisionNodeType';
@@ -16,6 +19,9 @@ import type { AssetSummary } from '../../../api/IAssetClient';
 import type { GraphNode, WorkflowGraph } from '../../domain/types';
 
 const noop = () => {};
+
+/** Renders under the client provider the connector/operation picker needs (the sample operations catalog). */
+const render = (ui: ReactElement) => rtlRender(<ClientProvider clients={{ connectorOperationsClient: fakeOperationsClient() }}>{ui}</ClientProvider>);
 
 describe('NodePropertyEditor', () => {
   it('groups toolkit.http\'s properties into Input and Config sections, and renders a read-only Output section listing StatusCode/Body', () => {
@@ -39,10 +45,11 @@ describe('NodePropertyEditor', () => {
     expect(inputSection).toHaveTextContent('URL');
     expect(inputSection).toHaveTextContent('Request body');
 
-    // Config section carries the fixed, authored-once fields (Method/Connector/Credential scope).
+    // Config section carries the fixed, authored-once fields (Method/Credential scope).
     const configSection = screen.getByTestId('node-property-config-section');
     expect(configSection).toHaveTextContent('HTTP Method');
-    expect(configSection).toHaveTextContent('Connector');
+    // Connector and Operation are chosen in the picker above the sections (see ConnectorOperationPicker.test.tsx).
+    expect(screen.getByTestId('connector-operation-picker')).toBeInTheDocument();
     expect(configSection).toHaveTextContent('Credential scope');
 
     // Output section is read-only documentation, not an editable control.

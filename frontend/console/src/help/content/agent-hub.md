@@ -83,6 +83,7 @@ The **Connectors** tab lists every connector with how many operations are **Avai
 
 - **Available** means the platform can run the operation now. **Planned** means it is described only: it cannot run yet, and a tool cannot use it.
 - **High risk** marks operations that can run script, change browser storage or block the user. **Read** and **Write** show whether the operation changes anything outside the platform.
+- Workflow Studio's **Toolkit Action** step uses the same catalog: the author chooses a connector, then an operation, and the step's fields come from that operation. Planned connectors and operations are shown but cannot be chosen there either.
 - Each operation shows its input and output schema, and a credential scope hint when it needs one. A hint is only a scope **name**; secrets are never typed into a tool.
 - Use the search box and the status filter to narrow the list. **Platform features** lists what the connector's engine provides on its own, outside any single operation.
 
