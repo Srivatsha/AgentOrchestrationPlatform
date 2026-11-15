@@ -25,10 +25,10 @@
     {
       "id": "membership-hardening",
       "area": "Projects",
-      "status": "branch",
-      "since": "feat/membership-hardening",
+      "status": "master",
+      "since": "0e2b03a6",
       "title": "Last-owner guard, member names, name clashes",
-      "where": "/projects (Members tab), on the side-port Console http://localhost:5190",
+      "where": "/projects (Members tab)",
       "as": "Project Owner, then Admin",
       "steps": [
         "Try to remove or demote the only Project Owner of a project.",

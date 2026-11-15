@@ -10,6 +10,16 @@ A running record of what landed on `master`, newest first. It covers what was ac
 ---
 
 
+## 2026-11-15: Membership hardening
+`0e2b03a6` merges `feat/membership-hardening` (chunk `build-membership-hardening`; Backend Architect, built by Data Dev (memb) and Backend Dev (memb), reviewed by Security Engineer (memb) with a threat note and QA Engineer (memb); 1 revision cycle; owner tested the last-owner guard on side ports).
+- **Last-owner guard:** removing or demoting the last Project Owner is refused (409 `last_project_owner`), race-safe, for Admins too.
+- **No parameter ceiling:** membership-filtered lists work for users in thousands of projects (tested with 2,300); the usage report's 1,000-project cap is gone.
+- **Approval notifications** go only to members of the run's project and tenant Admins; the Approvals Admin check is `personas.manage`.
+- **Chat sessions** take their project from the workflow; **member lists** show names without email; **name clashes** return one generic "not available".
+- **Also:** the migration tool now refuses unknown arguments and prints usage for `--help` (`6f531cfb`), after an agent's `--help` run migrated `AgentPlatformDev` (harmless: it applied the already-approved 0043).
+- **Tests:** Gateway 905 (two `RunStatusRepairIntegrationTests` failed under load in the full run and passed alone), Projects 67, Approvals 88, Registry 221, Console 1,165. No migration.
+- **Follow-ups:** workflow names unique per project (owner: yes, queued); SLA escalations don't notify the Admins they record (`build-approval-routing`); align 409 body shapes; show ownerless or ghost-owned projects to Admins; chat session project after a workflow moves; `RunStatusRepairIntegrationTests` flakes under load.
+
 ## 2026-11-15: Connector operations catalog and node type reference
 `5bc8b596` merges `feat/connector-ops` (chunk `build-connector-operations-catalog`; Frontend Architect, built by Data Dev, Backend Dev (conn) and UI Dev, reviewed by Security Engineer (conn) with a threat note and QA Engineer (conn); 2 revision cycles, plus owner-requested changes found while testing).
 - **Connector operations as data** (migration 0044): each operation has a category, schemas, side effect, risk and an honest Available or Planned status. Browser Automation (34) and Slack (2) are Planned; Mainframe dropped; HttpApi registers itself at Runner start from a manifest, so a new operation on an existing engine needs no code (ADR 0001 foundation).

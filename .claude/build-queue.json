@@ -9,7 +9,7 @@
         "build-connector-operations-catalog",
         "build-membership-hardening"
       ],
-      "note": "Connector catalog merged (5bc8b596). Membership hardening: approved, owner testing on side ports next."
+      "note": "Both merged: connector catalog (5bc8b596) and membership hardening (0e2b03a6)."
     },
     {
       "step": 2,
@@ -17,7 +17,7 @@
       "chunks": [
         "build-console-nav-consolidation"
       ],
-      "note": "Queues into Runs, Assets into Projects with a Shared entry, Studio right dock (no floating windows). After membership hardening merges."
+      "note": "Queues into Runs, Assets into Projects with a Shared entry, Studio right dock (no floating windows). Ready to start."
     },
     {
       "step": 3,
@@ -25,7 +25,7 @@
       "chunks": [
         "build-workflow-names-per-project"
       ],
-      "note": "Workflow names unique inside a project. After membership hardening merges."
+      "note": "Workflow names unique inside a project. Ready to start (membership hardening merged)."
     },
     {
       "step": 4,
