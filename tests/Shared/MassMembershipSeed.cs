@@ -142,7 +142,7 @@ internal sealed class MassMembershipSeed
     /// <remarks>
     /// Steps:
     /// 1. Delete the tenant's member rows, then its projects (children before parent).
-    /// 2. Delete the tenant-user links, the users and the tenant; failures are ignored (a test's own leftovers must not hide its result).
+    /// 2. Delete the tenant-user links, the users and the tenant. A SqlException does not fail the test (its own leftovers must not hide its result) but is recorded in CleanupFailure and written as a trace warning.
     /// </remarks>
     public async Task CleanupAsync(IEnumerable<Guid> userIds)
     {
@@ -164,11 +164,16 @@ internal sealed class MassMembershipSeed
 
             await ExecAsync(connection, "DELETE FROM tenancy.Tenants WHERE TenantId = @T;", ("@T", TenantId));
         }
-        catch (SqlException)
+        catch (SqlException ex)
         {
-            // Leftover dependent rows from the test keep the tenant; the throwaway rows are harmless.
+            // Leftover dependent rows from the test keep the tenant; the throwaway rows are harmless, but say what was left behind.
+            CleanupFailure = $"MassMembershipSeed cleanup of tenant {TenantId} could not finish (SQL error {ex.Number}): {ex.Message}";
+            System.Diagnostics.Trace.TraceWarning(CleanupFailure);
         }
     }
+
+    /// <summary>What the last <see cref="CleanupAsync"/> could not remove (null when it completed); also written as a trace warning.</summary>
+    public string? CleanupFailure { get; private set; }
 
     /// <summary>Runs one parameterized statement.</summary>
     /// <param name="connection">An open connection.</param>
