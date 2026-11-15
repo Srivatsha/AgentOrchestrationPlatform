@@ -6,6 +6,7 @@ description: Tier 10 — agents and tools follow project membership, with opt-in
 # Build: Agent Sharing and Project Membership for the Catalog
 
 ## Tier & dependencies
+- Security depth: **full threat model** (credential and key scope, project isolation).
 - Tier: 10
 - Depends on: `build-admin-users` (merged `55284b5`), `build-agent-tool-calling` (merged `a1894c8`), `build-agent-catalog`, `build-agent-invoke`
 - Changes authorization and credential scope: Architect on Opus; `security-agent` and `qa-test-engineer-agent` mandatory, with re-review of every blocking fix.

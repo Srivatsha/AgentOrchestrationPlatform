@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-13T15:05:30.423Z",
+  "lastUpdated": "2026-11-14T14:50:43.354Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -322,8 +322,8 @@
     {
       "id": "build-library-console",
       "tier": "10",
-      "status": "Not started",
-      "assignedAgent": null
+      "status": "Completed",
+      "assignedAgent": "Frontend Architect"
     },
     {
       "id": "build-operations-console",
@@ -378,6 +378,12 @@
       "tier": "10",
       "status": "Completed",
       "assignedAgent": "Peggy Carter"
+    },
+    {
+      "id": "build-opentelemetry",
+      "tier": "10",
+      "status": "In Progress",
+      "assignedAgent": "Backend Architect"
     }
   ],
   "agents": [
@@ -534,10 +540,10 @@
       "startedAt": "2026-10-02T16:32:40.737Z"
     },
     {
-      "name": "Jarvis",
+      "name": "PO",
       "type": "manager",
       "chunk": "build-walking-skeleton",
-      "status": "Tier 0 closed - Approved",
+      "status": "Coordinating the build (formerly named Jarvis)",
       "presence": "Standing By",
       "startedAt": null
     },
@@ -1700,6 +1706,119 @@
       "status": "Completed",
       "startedAt": "2026-11-14T02:25:00.000Z",
       "completedAt": "2026-11-14T02:35:00.000Z"
+    },
+    {
+      "name": "Frontend Architect",
+      "type": "architect",
+      "chunk": "build-library-console",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-14T14:45:30.389Z",
+      "completedAt": "2026-11-14T18:32:53.422Z"
+    },
+    {
+      "name": "Backend Dev (hub)",
+      "type": "middleware-api-agent",
+      "chunk": "build-library-console",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-14T14:45:30.391Z",
+      "completedAt": "2026-11-14T18:32:53.422Z"
+    },
+    {
+      "name": "UI Dev",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-library-console",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-14T04:45:00.000Z",
+      "completedAt": "2026-11-14T18:32:53.422Z"
+    },
+    {
+      "name": "Security Architect (hub)",
+      "type": "security-agent",
+      "chunk": "build-library-console",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-14T05:37:23.668Z",
+      "completedAt": "2026-11-14T18:32:53.422Z"
+    },
+    {
+      "name": "Security Engineer (hub)",
+      "type": "security-agent",
+      "chunk": "build-library-console",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-14T13:38:52.974Z",
+      "completedAt": "2026-11-14T18:32:53.422Z"
+    },
+    {
+      "name": "QA Engineer (hub)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-library-console",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-14T14:10:42.633Z",
+      "completedAt": "2026-11-14T18:32:53.422Z"
+    },
+    {
+      "name": "Backend Architect",
+      "type": "architect",
+      "chunk": "build-opentelemetry",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-14T04:25:00.000Z"
+    },
+    {
+      "name": "Observability Dev",
+      "type": "observability-monitoring-agent",
+      "chunk": "build-opentelemetry",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-14T10:30:00.000Z",
+      "completedAt": "2026-11-14T05:30:00.000Z"
+    },
+    {
+      "name": "Backend Dev (otel)",
+      "type": "middleware-api-agent",
+      "chunk": "build-opentelemetry",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-14T09:00:00.000Z",
+      "completedAt": "2026-11-14T09:30:00.000Z"
+    },
+    {
+      "name": "UI Dev",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-opentelemetry",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-14T09:35:00.000Z",
+      "completedAt": "2026-11-14T09:45:00.000Z"
+    },
+    {
+      "name": "Security Engineer (otel)",
+      "type": "security-agent",
+      "chunk": "build-opentelemetry",
+      "presence": "Offline",
+      "status": "Needs Revision",
+      "startedAt": "2026-11-14T09:50:00.000Z"
+    },
+    {
+      "name": "QA Engineer (otel)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-opentelemetry",
+      "presence": "Offline",
+      "status": "Needs Revision",
+      "startedAt": "2026-11-14T10:05:00.000Z"
+    },
+    {
+      "name": "Security Architect",
+      "type": "security-agent",
+      "chunk": "build-opentelemetry",
+      "presence": "Offline",
+      "status": "In Progress",
+      "startedAt": "2026-11-14T05:35:00.000Z"
     }
   ]
 }

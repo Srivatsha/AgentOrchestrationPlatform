@@ -10,6 +10,15 @@ A running record of what landed on `master`, newest first. It covers what was ac
 ---
 
 
+## 2026-11-14: Agent Hub
+`87b0971` merges `feat/agent-hub` (chunk `build-library-console`; Frontend Architect, built by UI Dev and Backend Dev (hub), reviewed by Security Architect, Security Engineer (hub) and QA Engineer (hub)).
+- **Agent Hub** in the Console (Build > Agent Hub): Agents, Tools, Connectors and Node types tabs; agent and tool editors with versions, diff and publish; where used for agents and tools; Studio newer-version notice; help page.
+- **Owner decisions applied:** tool archive and unarchive are Admin only (`tools.archive`, migration 0042); tool publish unchanged; an exhausted agent loop is not retried.
+- **Also:** every tool call the model makes now counts toward the per-response and per-node caps. Security review fixed where-used pin matching, the row cap applied before project filtering, hostile graphs causing a 500, and project names shown to non-members.
+- **Tests:** Gateway 856, Agent Catalog 187, Agent Harness 59, Agent Runner 364 of 365 (the known intermittent hard-kill replay test, which passes alone), Console 1,157.
+- **Apply:** `--seed` (0042), then restart.
+- **Follow-ups:** `build-connector-operations-catalog` (operation-level connector capabilities, a node type reference in Studio); a run-wide tool-call limit (spec gap); a durable audit row for archive; investigate the intermittent hard-kill replay tests (fixed port 18903); spec §8 and §21 wording for caps, `tools.archive` and the usage routes.
+
 ## 2026-11-14: Platform API consolidation (three trust zones)
 `185f650` squash-merges `feat/platform-api` (head `4213966`; squashed because an early branch commit held a dev private key, removed before review and trusted by nothing). Chunk `build-platform-api-consolidation`.
 - **Three executables instead of seven:** Platform API on :5000 (Gateway, Registry and Approvals routes, trigger scheduler and SLA escalations under SQL leases), Agent Runner Worker, Credential Broker. The old WebApiGateway.Api, WorkflowRegistry.Api/Worker and ApprovalsHitl.Api/Worker hosts are removed. Memory: 243.7 MB working set for 3 processes, against 466.7 MB for 7.

@@ -129,7 +129,9 @@ public sealed class AgentHarnessService : IAgentHarness
     /// 4. Persist the final context via IContextStore before returning, whichever outcome was reached
     ///    (skipped entirely in agent mode, which never reads the store back).
     /// Tool-call caps (agent mode): at most HarnessAgentOptions.MaxToolCallsPerResponse (default 8) and
-    /// MaxToolCallsPerRun (default 32) calls are dispatched; the rest are refused as tool_limit_exceeded results.
+    /// MaxToolCallsPerRun (default 32) calls are CONSUMED: every call the model makes uses one call from both caps, whether it is dispatched,
+    /// malformed, not on the allow-list or refused by the binding (amended 2026-11-13, build-library-console), so refused calls cannot dodge
+    /// the caps; call number cap+1 and every later one is refused as tool_limit_exceeded, tested before the malformed and allow-list checks.
     /// A response carrying tool calls when the request offered no tool schemas (and no Agent) is treated as a
     /// final answer with its assistant text; the calls are never dispatched.
     /// </remarks>
@@ -151,7 +153,9 @@ public sealed class AgentHarnessService : IAgentHarness
             context.Turns.SelectMany(t => t.ToolCalls).Select(c => c.ToolCallId), StringComparer.Ordinal);
         // Every raw model-supplied id seen on this node (seeded from the context like the set above), so a repeated unsafe id is caught.
         var seenModelIds = new HashSet<string>(usedToolCallIds, StringComparer.Ordinal);
-        var dispatchedThisRun = 0;
+        // Calls CONSUMED against the per-node cap: every call the model makes counts one, whether it is dispatched, malformed,
+        // not on the allow-list, refused by the binding or over a cap (owner decision 2026-11-13, build-library-console).
+        var consumedThisRun = 0;
         // Tools are only ever dispatched when the request offered some (an agent run, or harness.turn with
         // schemas). A provider response carrying tool calls for a request that offered none is never acted on.
         var toolsOffered = agent is not null || request.ToolSchemas.Count > 0;
@@ -242,10 +246,20 @@ public sealed class AgentHarnessService : IAgentHarness
             context = context.WithAppendedTurn(assistantTurn);
 
             var outcomes = new List<ToolCallOutcome>(uniqueCalls.Count);
-            var dispatchedThisResponse = 0;
+            var consumedThisResponse = 0;
             foreach (var toolCall in uniqueCalls)
             {
                 ct.ThrowIfCancellationRequested();
+
+                // Agent runs: this call counts toward both caps whatever becomes of it. The cap test uses the counts BEFORE this call,
+                // so the first N calls of a response (or node) run and call N+1 is the first one refused as over the cap.
+                var overResponseCap = agent is not null && consumedThisResponse >= agent.MaxToolCallsPerResponse;
+                var overCap = overResponseCap || (agent is not null && consumedThisRun >= agent.MaxToolCallsPerRun);
+                if (agent is not null)
+                {
+                    consumedThisResponse++;
+                    consumedThisRun++;
+                }
 
                 var invocationRequest = new ToolInvocationRequest(request.RunId, toolCall.ToolCallId, toolCall.ToolName, toolCall.ArgumentsJson);
                 ToolInvocationResult invocationResult;
@@ -255,10 +269,27 @@ public sealed class AgentHarnessService : IAgentHarness
                 {
                     invocationResult = await _toolInvoker.InvokeAsync(invocationRequest, ct).ConfigureAwait(false);
                 }
+                else if (overCap)
+                {
+                    // Over a cap: refused before dispatch, so the binding is never reached. Checked before the malformed and
+                    // allow-list tests, because every call counts and a refused call must not escape the cap.
+                    refused = true;
+                    _logger.LogWarning(
+                        "Refused a tool call over the {Scope} cap for run {RunId} node {NodeId}.",
+                        overResponseCap ? "response" : "run", request.RunId, request.NodeId);
+                    invocationResult = new ToolInvocationResult(
+                        toolCall.ToolCallId,
+                        false,
+                        ToolRefusals.LimitExceededJson(
+                            toolCall.ToolName,
+                            overResponseCap ? "response" : "run",
+                            overResponseCap ? agent!.MaxToolCallsPerResponse : agent!.MaxToolCallsPerRun),
+                        ToolInvocationErrorKind.Refused);
+                }
                 else if (toolCall.MalformedReason is not null)
                 {
                     // The provider adapter flagged this call malformed (no id or name, or arguments that are not a JSON
-                    // object). It is recorded as a refused outcome and never reaches the binding; it does not count toward a cap.
+                    // object). It is recorded as a refused outcome and never reaches the binding; it still used one call from each cap.
                     refused = true;
                     _logger.LogWarning(
                         "Refused a malformed tool call ({Reason}) for run {RunId} node {NodeId}.",
@@ -267,24 +298,6 @@ public sealed class AgentHarnessService : IAgentHarness
                         toolCall.ToolCallId,
                         false,
                         ToolRefusals.MalformedJson(toolCall.ToolName, toolCall.MalformedReason),
-                        ToolInvocationErrorKind.Refused);
-                }
-                else if (dispatchedThisResponse >= agent.MaxToolCallsPerResponse || dispatchedThisRun >= agent.MaxToolCallsPerRun)
-                {
-                    // Over a cap: refused before dispatch, so the binding is never reached. Refused calls do not
-                    // count toward either cap.
-                    refused = true;
-                    var perResponse = dispatchedThisResponse >= agent.MaxToolCallsPerResponse;
-                    _logger.LogWarning(
-                        "Refused a tool call over the {Scope} cap for run {RunId} node {NodeId}.",
-                        perResponse ? "response" : "run", request.RunId, request.NodeId);
-                    invocationResult = new ToolInvocationResult(
-                        toolCall.ToolCallId,
-                        false,
-                        ToolRefusals.LimitExceededJson(
-                            toolCall.ToolName,
-                            perResponse ? "response" : "run",
-                            perResponse ? agent.MaxToolCallsPerResponse : agent.MaxToolCallsPerRun),
                         ToolInvocationErrorKind.Refused);
                 }
                 else if (!agent.ToolBinding.AllowedToolNames.Contains(toolCall.ToolName, StringComparer.Ordinal))
@@ -303,8 +316,6 @@ public sealed class AgentHarnessService : IAgentHarness
                 }
                 else
                 {
-                    dispatchedThisResponse++;
-                    dispatchedThisRun++;
                     invocationResult = await agent.ToolBinding.InvokeAsync(invocationRequest, ct).ConfigureAwait(false);
                     refused = invocationResult.ErrorKind == ToolInvocationErrorKind.Refused;
                 }

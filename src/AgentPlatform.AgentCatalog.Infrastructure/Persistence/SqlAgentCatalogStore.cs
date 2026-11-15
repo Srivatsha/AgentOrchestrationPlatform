@@ -350,8 +350,11 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                      (SELECT MAX(v.VersionNumber) FROM agents.AgentVersions v WHERE v.AgentId = a.AgentId),
                      (SELECT TOP 1 v.AgentVersionId FROM agents.AgentVersions v WHERE v.AgentId = a.AgentId AND v.Status = 'Draft'),
                      (SELECT TOP 1 v.AgentVersionId FROM agents.AgentVersions v WHERE v.AgentId = a.AgentId AND v.Status = 'Published' ORDER BY v.VersionNumber DESC),
-                     (SELECT MAX(v.VersionNumber) FROM agents.AgentVersions v WHERE v.AgentId = a.AgentId AND v.Status = 'Published')
-              FROM agents.Agents a " + whereClause + " ORDER BY a.Name, a.CreatedAt",
+                     (SELECT MAX(v.VersionNumber) FROM agents.AgentVersions v WHERE v.AgentId = a.AgentId AND v.Status = 'Published'),
+                     p.Name, u.DisplayName, a.ArchivedAt
+              FROM agents.Agents a
+              LEFT JOIN projects.Projects p ON p.ProjectId = a.ProjectId AND p.TenantId = a.TenantId
+              LEFT JOIN tenancy.Users u ON u.UserId = a.OwnerUserId " + whereClause + " ORDER BY a.Name, a.CreatedAt",
             parameters);
         var list = new List<AgentSummary>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -361,7 +364,9 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                 reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetGuid(1), reader.GetString(2),
                 reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetGuid(4), reader.GetDateTime(5),
                 reader.IsDBNull(6) ? null : reader.GetInt32(6), reader.IsDBNull(7) ? null : reader.GetGuid(7),
-                reader.IsDBNull(8) ? null : reader.GetGuid(8), reader.IsDBNull(9) ? null : reader.GetInt32(9)));
+                reader.IsDBNull(8) ? null : reader.GetGuid(8), reader.IsDBNull(9) ? null : reader.GetInt32(9),
+                reader.IsDBNull(10) ? null : reader.GetString(10), reader.IsDBNull(11) ? null : reader.GetString(11),
+                reader.IsDBNull(12) ? null : reader.GetDateTime(12)));
         }
 
         return list;

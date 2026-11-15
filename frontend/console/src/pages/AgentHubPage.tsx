@@ -1,0 +1,79 @@
+/**
+ * File: AgentHubPage.tsx
+ * Added 2026-11-13 (build-library-console). Build > Agent Hub: where agents, tools, connectors and node types
+ * live. Four tabs held in the URL (`?tab=agents|tools|connectors|node-types`); opening an agent or a tool puts its
+ * id in the URL too (`?agent=` or `?tool=`), so an editor can be linked to and survives a reload. Agents and tools
+ * are editable by those with the matching permissions; Connectors and Node types are read-only views. The route
+ * needs `agents.view`. There is deliberately no tab for knowledge bundles or anything else with no runtime, and
+ * no sharing control: sharing agents across projects is a later chunk (build-agent-sharing).
+ */
+import { useSearchParams } from 'react-router-dom';
+import { ProjectDropdown } from '../components/ProjectDropdown';
+import { PageHeader, Tabs, type TabDef } from '../components/ui';
+import { AgentEditor } from '../components/agenthub/AgentEditor';
+import { AgentsTab } from '../components/agenthub/AgentsTab';
+import { ConnectorsTab } from '../components/agenthub/ConnectorsTab';
+import { NodeTypesTab } from '../components/agenthub/NodeTypesTab';
+import { ToolEditor } from '../components/agenthub/ToolEditor';
+import { ToolsTab } from '../components/agenthub/ToolsTab';
+import { useProjectScope } from '../projects/useProjectScope';
+
+const TABS: TabDef[] = [
+  { id: 'agents', label: 'Agents' },
+  { id: 'tools', label: 'Tools' },
+  { id: 'connectors', label: 'Connectors' },
+  { id: 'node-types', label: 'Node types' },
+];
+
+/**
+ * The Agent Hub page.
+ * @returns The header, the four tabs, and the editor of the opened agent or tool.
+ * @remarks
+ * Steps:
+ * 1. Read the project scope from the URL; the Agents and Tools lists honour it ("All projects" when unset).
+ * 2. Render the tabs from `?tab=`. On Agents, show the editor when `?agent=` is set, else the list; likewise `?tool=` on Tools.
+ * 3. Opening an item sets its parameter (replacing history); Back removes it.
+ */
+export function AgentHubPage() {
+  const { projectId } = useProjectScope();
+  const [params, setParams] = useSearchParams();
+
+  /** Sets or clears one URL parameter, keeping the others (tab, project). */
+  function setParam(name: string, value: string | null) {
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value) next.set(name, value);
+        else next.delete(name);
+        return next;
+      },
+      { replace: false },
+    );
+  }
+
+  const agentId = params.get('agent');
+  const toolId = params.get('tool');
+
+  return (
+    <div className="flex flex-col gap-4">
+      <PageHeader
+        help="agent-hub"
+        title="Agent Hub"
+        subtitle="The agents, tools, connectors and node types your workflows are built from."
+        actions={<ProjectDropdown />}
+      />
+      <Tabs label="Agent Hub sections" tabs={TABS} urlParam="tab">
+        {(active) => (
+          <>
+            {active === 'agents' &&
+              (agentId ? <AgentEditor agentId={agentId} onBack={() => setParam('agent', null)} /> : <AgentsTab projectId={projectId} onOpen={(id) => setParam('agent', id)} />)}
+            {active === 'tools' &&
+              (toolId ? <ToolEditor toolId={toolId} onBack={() => setParam('tool', null)} /> : <ToolsTab projectId={projectId} onOpen={(id) => setParam('tool', id)} />)}
+            {active === 'connectors' && <ConnectorsTab />}
+            {active === 'node-types' && <NodeTypesTab />}
+          </>
+        )}
+      </Tabs>
+    </div>
+  );
+}

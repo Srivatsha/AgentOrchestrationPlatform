@@ -254,25 +254,26 @@ public sealed class ToolCallingCatalogTests
 
     // ---------------------------------------------------------------- tool archive
 
-    /// <summary>Archive needs tools.manage, is idempotent, hides the tool from lists, and is a 404 for a missing or other tenant's tool.</summary>
+    /// <summary>Archive needs tools.archive (the Author, holding only tools.manage, is refused), is idempotent, hides the tool from lists, and is a 404 for a missing or other tenant's tool.</summary>
     [Fact]
     public async Task ArchiveTool_Permission_Idempotence_Lists_AndTenantIsolation()
     {
-        var (tenantId, _, author, approver, _) = await NewTenantAsync();
+        var (tenantId, admin, author, approver, _) = await NewTenantAsync();
         var (otherTenant, otherAdmin, _, _, _) = await NewTenantAsync();
         var toolId = await author.Tools.CreateToolAsync(new CreateToolRequest(null, UniqueToolName(), "d"), default);
 
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => approver.Tools.ArchiveToolAsync(toolId, default));
+        await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => author.Tools.ArchiveToolAsync(toolId, default));
         Assert.Single(await author.ToolReader.ListAsync(tenantId, null, default), t => t.ToolId == toolId);
 
-        await author.Tools.ArchiveToolAsync(toolId, default);
+        await admin.Tools.ArchiveToolAsync(toolId, default);
         var archivedAt = await ScalarAsync("SELECT DATEDIFF(SECOND, '2000-01-01', ArchivedAt) FROM agents.Tools WHERE ToolId = @T", ("@T", toolId));
-        await author.Tools.ArchiveToolAsync(toolId, default);
+        await admin.Tools.ArchiveToolAsync(toolId, default);
         Assert.Equal(archivedAt, await ScalarAsync("SELECT DATEDIFF(SECOND, '2000-01-01', ArchivedAt) FROM agents.Tools WHERE ToolId = @T", ("@T", toolId)));
 
         Assert.DoesNotContain(await author.ToolReader.ListAsync(tenantId, null, default), t => t.ToolId == toolId);
         Assert.NotNull(await author.ToolReader.GetToolAsync(tenantId, toolId, default));
-        await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => author.Tools.ArchiveToolAsync(Guid.NewGuid(), default));
+        await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => admin.Tools.ArchiveToolAsync(Guid.NewGuid(), default));
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => otherAdmin.Tools.ArchiveToolAsync(toolId, default));
         Assert.Equal(otherTenant, otherAdmin.TenantId);
     }
@@ -281,11 +282,11 @@ public sealed class ToolCallingCatalogTests
     [Fact]
     public async Task ArchivedTool_IsRefusedWhenAddedToAnAgentDraft()
     {
-        var (tenantId, _, author, _, _) = await NewTenantAsync();
+        var (tenantId, admin, author, _, _) = await NewTenantAsync();
         var toolVersion = await PublishedToolVersionAsync(author, UniqueToolName());
         var toolId = (await author.ToolReader.GetVersionsAsync(tenantId, new[] { toolVersion }, default)).Single().ToolId;
         Assert.False((await author.ToolReader.GetVersionsAsync(tenantId, new[] { toolVersion }, default)).Single().IsArchived);
-        await author.Tools.ArchiveToolAsync(toolId, default);
+        await admin.Tools.ArchiveToolAsync(toolId, default);
         Assert.True((await author.ToolReader.GetVersionsAsync(tenantId, new[] { toolVersion }, default)).Single().IsArchived);
         var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "A", null), default);
 
@@ -299,11 +300,11 @@ public sealed class ToolCallingCatalogTests
     [Fact]
     public async Task ArchivedTool_BlocksAgentPublish()
     {
-        var (tenantId, _, author, approver, _) = await NewTenantAsync();
+        var (tenantId, admin, author, approver, _) = await NewTenantAsync();
         var toolVersion = await PublishedToolVersionAsync(author, UniqueToolName());
         var toolId = (await author.ToolReader.GetVersionsAsync(tenantId, new[] { toolVersion }, default)).Single().ToolId;
         var (_, versionId) = await DraftAsync(author, null, null, toolVersion);
-        await author.Tools.ArchiveToolAsync(toolId, default);
+        await admin.Tools.ArchiveToolAsync(toolId, default);
 
         var ex = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => PublishAgentAsync(approver, versionId));
 

@@ -92,12 +92,34 @@ correction to anything already built. No Tier 0–3 chunk's verdict is reopened 
 
 ## Naming & the agent roster
 
-`.claude/agent-roster.json` is the live, machine-readable record of every named agent instance — separate from `.claude/build-status.md`, which is chunk-centric. The rule is simple: **whoever spawns an agent names it and registers it.** The Manager assigns a name to each Architect instance it spawns; the Architect assigns a name to each specialist instance it spawns. A name is never the role itself (the role is the `type` field) — this is what lets a dashboard or a person tell two concurrent `middleware-api-agent` instances apart at a glance.
+`.claude/agent-roster.json` is the live, machine-readable record of every named agent instance — separate from `.claude/build-status.md`, which is chunk-centric. The rule is simple: **whoever spawns an agent names it and registers it.** The Manager (or the PO) registers each Architect it spawns; the Architect registers each specialist it spawns, using the fixed role names below. Formerly a name was never the role itself (the role is the `type` field) — this is what lets a dashboard or a person tell two concurrent `middleware-api-agent` instances apart at a glance.
 
-**Naming scheme: Marvel superhero names.**
-- The **Manager** is always named **Jarvis** — fixed, not drawn from a pool, since there is exactly one Manager orchestrating a given build run.
-- Every **Architect** and **specialist/Team Member** instance draws a distinct Marvel hero name from this pool (extend it if exhausted, but never reuse a name that's currently active in the roster): Vision, Doctor Strange, Nick Fury, Professor X, Spider-Man, Ms. Marvel, Miles Morales, Shuri, Falcon, War Machine, Winter Soldier, Quicksilver, Captain America, Black Panther, Daredevil, Iron Fist, Ant-Man, Wasp, Beast, Mister Fantastic, Iron Man, Ironheart, Hawkeye, Black Widow, Star-Lord, Groot, Rocket, Scarlet Witch, Captain Marvel, Thor.
-- Check `.claude/agent-roster.json`'s active `agents[]` list before assigning — two agents working at the same time never share a name, even across different types.
+**Naming scheme: a fixed team, named by role and kind of work (owner decision, 2026-11-14).** The same names are reused on every chunk, so the roster stays readable without flattening different kinds of work into one name:
+
+| Name | Agent type | Used for |
+|---|---|---|
+| **PO** | (coordinating session; `manager` if spawned) | Plans chunks, decides what is ready and how many run in parallel, briefs Architects, owns the ledger, asks the owner before merges. Also the Manager role, formerly named Jarvis. |
+| **Backend Architect** | `architect` | Chunks whose main work is services, data, orchestration, security or infrastructure |
+| **Frontend Architect** | `architect` | Chunks whose main work is the Console, Studio or design system |
+| **Security Architect** | `security-agent` (Opus) or `architect` (Opus) | Leads security. Runs chunks whose main work is security (identity, credentials, keys, tenant isolation, service trust). Owns network boundaries: trust zones, ingress and egress rules, and every host-to-host or outbound flow. On every security-relevant chunk run by another Architect, writes the threat model at pre-start and gives the final security sign-off, which the post-completion verdict needs. |
+| **Backend Dev** | `middleware-api-agent` | APIs, services, Harness, Runner, LLM Gateway |
+| **Data Dev** | `data-engineer-agent` | Schema, migrations, SQL, transactions |
+| **UI Dev** | `ui-ux-ax-agent` | Console and Studio screens, design system |
+| **DevOps Dev** | `devops-agent` | Containers, CI/CD, infrastructure as code, scripts, and network policies (ingress, egress, proxies) to the Security Architect's design |
+| **Observability Dev** | `observability-monitoring-agent` | Telemetry, metrics, logging |
+| **Security Engineer** | `security-agent` | Detailed code-level security review and security fixes, working to the Security Architect's threat model. On low-risk chunks (no auth, credential, key or tenancy change) the Security Engineer's review is enough. |
+| **QA Engineer** | `qa-test-engineer-agent` | Test review: replay, concurrency, isolation |
+| **Generalist Dev** | `team-member` | Only where the routing table says so |
+
+- **Security-relevant** means the chunk changes authentication, authorization, credentials, keys, secrets, tenant or project isolation, service-to-service trust, or network boundaries (a new outbound destination, port, listener or host-to-host call). Such a chunk needs the Security Architect's sign-off; the Security Engineer's review alone does not close it.
+- **Security depth is proportionate (owner, 2026-11-14).** The Architect picks one level at pre-start and records it in the ledger:
+  - **None:** no security surface (UI only, docs, tests, refactors, reports). No Security Architect involvement; the Security Engineer reviews only if there is something to review.
+  - **Threat note:** a small, contained security change, such as one new permission rule or one new endpoint. Half a page covering the risks, the controls and the tests that prove them. The Security Architect gives a quick sign-off.
+  - **Full threat model:** identity, keys, credentials, secrets, tenant or project isolation, service trust or network boundaries. Trust boundaries, data flows and failure modes, with full sign-off.
+- A chunk with both backend and Console work gets the Architect of its main area; the other area's Dev still builds its part.
+- When the same name is active on two chunks at once, add the chunk's short tag in brackets: `Backend Dev (otel)`, `Backend Dev (hub)`.
+- One roster entry per name per chunk; a re-dispatch, revision cycle or resume updates that entry instead of adding a new one.
+- Entries from before 2026-11-14 keep their old hero names as history.
 
 On spawning: add a `chunks[].assignedAgent` pointer and an `agents[]` entry (`name`, `type`, `chunk`, `presence: "Online"`, `status: "In Progress"`, `startedAt`). On that agent reporting back: set `presence: "Offline"` (it is no longer actively working, whatever the outcome) and update `status` (`Completed`, `Needs Revision`, `Blocked`, `Escalated`) and the corresponding `chunks[].status`, and bump `lastUpdated`. **Agents are never deleted from `agents[]`** — a named hero stays on the roster, `Offline`, once done; this is what lets the dashboard show a full team roster with presence, not just whoever's active right now. If the same name is later reassigned to a new task, flip it back to `Online` and update its `chunk`/`status`/`startedAt` in place rather than creating a duplicate entry.
 

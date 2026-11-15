@@ -44,14 +44,71 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken cancellationToken)
+    /// <remarks>
+    /// Steps:
+    /// 1. Filter by the tenant and the optional project (plus tenant-wide tools).
+    /// 2. Leave archived tools out unless <paramref name="includeArchived"/> is true (a constant SQL fragment, never a value).
+    /// </remarks>
+    public async Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, bool includeArchived, CancellationToken cancellationToken)
     {
         await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        var archivedFilter = includeArchived ? string.Empty : " AND t.ArchivedAt IS NULL";
         return await ReadSummariesAsync(
             connection,
-            "WHERE t.TenantId = @T AND t.ArchivedAt IS NULL AND (@P IS NULL OR t.ProjectId = @P OR t.ProjectId IS NULL)",
+            "WHERE t.TenantId = @T" + archivedFilter + " AND (@P IS NULL OR t.ProjectId = @P OR t.ProjectId IS NULL)",
             cancellationToken,
             ("@T", tenantId), ("@P", projectId)).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Join the tool's versions to agents.AgentVersionTools and the agent versions to their agents.
+    /// 2. Filter by the tool's tenant AND the agent's tenant, so another tenant's rows can never appear.
+    /// </remarks>
+    public async Task<IReadOnlyList<AgentToolPinUsage>> FindAgentVersionsPinningToolAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = SqlCatalogSupport.Command(
+            connection, null,
+            @"SELECT a.AgentId, a.Name, a.ProjectId, av.AgentVersionId, av.VersionNumber, av.Status, tv.ToolVersionId, tv.VersionNumber
+              FROM agents.ToolVersions tv
+              INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId
+              INNER JOIN agents.AgentVersionTools avt ON avt.ToolVersionId = tv.ToolVersionId
+              INNER JOIN agents.AgentVersions av ON av.AgentVersionId = avt.AgentVersionId
+              INNER JOIN agents.Agents a ON a.AgentId = av.AgentId
+              WHERE t.ToolId = @ToolId AND t.TenantId = @T AND a.TenantId = @T
+              ORDER BY a.Name, av.VersionNumber, tv.VersionNumber;",
+            ("@ToolId", toolId), ("@T", tenantId));
+        var list = new List<AgentToolPinUsage>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            list.Add(new AgentToolPinUsage(
+                reader.GetGuid(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetGuid(2),
+                reader.GetGuid(3), reader.GetInt32(4), reader.GetString(5), reader.GetGuid(6), reader.GetInt32(7)));
+        }
+
+        return list;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Clear ArchivedAt for the tool in the caller's tenant only; nothing else on the row or its versions changes.
+    /// 2. No matching row (missing or another tenant's) is not found; an already active tool matches and stays unchanged.
+    /// </remarks>
+    public async Task UnarchiveAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = SqlCatalogSupport.Command(
+            connection, null,
+            "UPDATE agents.Tools SET ArchivedAt = NULL WHERE ToolId = @ToolId AND TenantId = @T;",
+            ("@ToolId", toolId), ("@T", tenantId));
+        if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 0)
+        {
+            throw new AgentCatalogNotFoundException();
+        }
     }
 
     /// <inheritdoc />
@@ -304,8 +361,10 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                      (SELECT MAX(v.VersionNumber) FROM agents.ToolVersions v WHERE v.ToolId = t.ToolId),
                      (SELECT TOP 1 v.ToolVersionId FROM agents.ToolVersions v WHERE v.ToolId = t.ToolId AND v.Status = 'Draft'),
                      (SELECT TOP 1 v.ToolVersionId FROM agents.ToolVersions v WHERE v.ToolId = t.ToolId AND v.Status = 'Published' ORDER BY v.VersionNumber DESC),
-                     (SELECT MAX(v.VersionNumber) FROM agents.ToolVersions v WHERE v.ToolId = t.ToolId AND v.Status = 'Published')
-              FROM agents.Tools t " + whereClause + " ORDER BY t.Name",
+                     (SELECT MAX(v.VersionNumber) FROM agents.ToolVersions v WHERE v.ToolId = t.ToolId AND v.Status = 'Published'),
+                     p.Name, t.ArchivedAt
+              FROM agents.Tools t
+              LEFT JOIN projects.Projects p ON p.ProjectId = t.ProjectId AND p.TenantId = t.TenantId " + whereClause + " ORDER BY t.Name",
             parameters);
         var list = new List<ToolSummary>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -314,7 +373,8 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
             list.Add(new ToolSummary(
                 reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetDateTime(4),
                 reader.IsDBNull(5) ? null : reader.GetInt32(5), reader.IsDBNull(6) ? null : reader.GetGuid(6),
-                reader.IsDBNull(7) ? null : reader.GetGuid(7), reader.IsDBNull(8) ? null : reader.GetInt32(8)));
+                reader.IsDBNull(7) ? null : reader.GetGuid(7), reader.IsDBNull(8) ? null : reader.GetInt32(8),
+                reader.IsDBNull(9) ? null : reader.GetString(9), reader.IsDBNull(10) ? null : reader.GetDateTime(10)));
         }
 
         return list;

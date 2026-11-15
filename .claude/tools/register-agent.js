@@ -37,7 +37,7 @@ var chunk = arg('chunk');
 var role = arg('role');
 
 if (!name) {
-  console.error('Usage: node register-agent.js --name "<Marvel name>" [--chunk <chunk-id>] [--role <architect|specialist-type>]');
+  console.error('Usage: node register-agent.js --name "<Team name, e.g. Backend Dev (otel)>" [--chunk <chunk-id>] [--role <architect|specialist-type>]');
   process.exit(1);
 }
 

@@ -27,6 +27,8 @@ export class ApiError extends Error {
   public readonly code: string | null;
   /** Machine-readable ProblemDetails `category` extension (e.g. `KeyStorageNotConfigured`), else null. Branch on it; never display it. */
   public readonly category: string | null;
+  /** The ProblemDetails `detail` text when the server sent one (for a 400 it lists what was invalid), else null. */
+  public detail: string | null = null;
 
   /**
    * Builds a typed API error from an HTTP response (or a network-level failure).
@@ -60,9 +62,11 @@ export class ApiError extends Error {
     let title: string | null = null;
     let code: string | null = null;
     let category: string | null = null;
+    let detail: string | null = null;
     try {
-      const body = (await response.clone().json()) as { title?: string; code?: string; category?: string };
+      const body = (await response.clone().json()) as { title?: string; code?: string; category?: string; detail?: string };
       title = body?.title ?? null;
+      detail = typeof body?.detail === 'string' ? body.detail : null;
       code = typeof body?.code === 'string' ? body.code : null;
       category = typeof body?.category === 'string' ? body.category : null;
     } catch {
@@ -70,7 +74,9 @@ export class ApiError extends Error {
     }
 
     const kind = ApiError.kindForStatus(response.status);
-    return new ApiError(title ?? response.statusText ?? `Request failed (${response.status})`, response.status, kind, code, category);
+    const error = new ApiError(title ?? response.statusText ?? `Request failed (${response.status})`, response.status, kind, code, category);
+    error.detail = detail;
+    return error;
   }
 
   /** Maps a raw HTTP status to the coarse `ApiErrorKind` the UI branches on. */

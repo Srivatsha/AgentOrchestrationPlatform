@@ -130,4 +130,26 @@ describe('AgentPinPicker', () => {
     expect(await screen.findAllByTestId('agent-pin-picker')).toHaveLength(1);
     expect(screen.getByLabelText(/Task input/)).toBeInTheDocument();
   });
+
+  it('shows a notice, and a Switch button, when a newer Published version exists than the pinned one; the pin does not move by itself', async () => {
+    const V3 = '22222222-2222-2222-2222-222222222223';
+    const newer: AgentCatalogDetail = {
+      ...detail,
+      versions: [...detail.versions, { agentVersionId: V3, agentId: A, agentName: 'Triage', versionNumber: 3, status: 'Published', toolVersionIds: [] }],
+    };
+    const onChange = vi.fn();
+    render(<AgentPinPicker node={nodeWith({ AgentId: A, AgentVersionId: V1 })} agentCatalog={client({ getAgent: vi.fn().mockResolvedValue(newer) })} onPropertyChange={onChange} />);
+    const notice = await screen.findByTestId('agent-newer-version');
+    expect(notice).toHaveTextContent('A newer version, v3, is published');
+    expect(notice).toHaveTextContent('stays on v1');
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to v3' }));
+    expect(onChange).toHaveBeenCalledWith('AgentVersionId', V3);
+  });
+
+  it('shows no newer-version notice when the pin is the newest Published version, or when a newer one is only a Draft', async () => {
+    render(<AgentPinPicker node={nodeWith({ AgentId: A, AgentVersionId: V1 })} agentCatalog={client()} onPropertyChange={() => {}} />);
+    await waitFor(() => expect(screen.getByTestId('agent-pin-status')).toHaveTextContent('Published'));
+    expect(screen.queryByTestId('agent-newer-version')).not.toBeInTheDocument();
+  });
 });

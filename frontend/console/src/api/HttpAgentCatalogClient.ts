@@ -1,14 +1,26 @@
 /**
  * File: HttpAgentCatalogClient.ts
- * The real `IAgentCatalogClient`, against the Gateway's `AgentsController` routes. It goes through
- * `apiFetch`, so the bearer token, error classification (403 becomes kind `forbidden`) and the
- * same-origin `/api` proxy are the same as every other Console client.
+ * The real `IAgentAuthoringClient` (which includes Studio's read-only `IAgentCatalogClient`), against the
+ * Gateway's `AgentsController` routes. It goes through `apiFetch`, so the bearer token, error classification
+ * (403 becomes kind `forbidden`) and the same-origin `/api` proxy are the same as every other Console client.
+ * Updated 2026-11-13 (build-library-console): the Agent Hub's full reads, create, save draft, publish
+ * (with the `If-Match` row-version token), archive and where-used.
  */
 import { apiFetch } from './httpClient';
-import type { AgentCatalogDetail, AgentCatalogSummary, AgentToolCallSettings, IAgentCatalogClient } from './IAgentCatalogClient';
+import type {
+  AgentCatalogDetail,
+  AgentCatalogSummary,
+  AgentDetail,
+  AgentDraftInput,
+  AgentSummary,
+  AgentToolCallSettings,
+  AgentWorkflowUsage,
+  AgentWorkflowUsageList,
+  IAgentAuthoringClient,
+} from './IAgentCatalogClient';
 
-/** HTTP-backed `IAgentCatalogClient`. */
-export class HttpAgentCatalogClient implements IAgentCatalogClient {
+/** HTTP-backed `IAgentAuthoringClient`. */
+export class HttpAgentCatalogClient implements IAgentAuthoringClient {
   /**
    * Lists agents.
    * @param projectId Optional project filter, sent as a query string.
@@ -36,5 +48,80 @@ export class HttpAgentCatalogClient implements IAgentCatalogClient {
    */
   getToolCallSettings(): Promise<AgentToolCallSettings> {
     return apiFetch<AgentToolCallSettings>('/api/v1/agents/settings');
+  }
+
+  /**
+   * Lists agents with the Agent Hub's extra fields.
+   * @param projectId Optional project filter.
+   * @returns The full summaries (the same route as `listAgents`).
+   */
+  listAgentSummaries(projectId?: string | null): Promise<AgentSummary[]> {
+    const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+    return apiFetch<AgentSummary[]>(`/api/v1/agents${qs}`);
+  }
+
+  /**
+   * Reads one agent with every version in full.
+   * @param agentId The agent id.
+   * @returns The agent and its versions, drafts included.
+   */
+  getAgentDetail(agentId: string): Promise<AgentDetail> {
+    return apiFetch<AgentDetail>(`/api/v1/agents/${encodeURIComponent(agentId)}`);
+  }
+
+  /**
+   * Creates an agent. The body carries content only: owner and tenant come from the session on the server.
+   * @param input Project (or null for tenant-wide), name and description.
+   * @returns The new agent's id.
+   */
+  createAgent(input: { projectId: string | null; name: string; description: string | null }): Promise<{ agentId: string }> {
+    return apiFetch<{ agentId: string }>('/api/v1/agents', { method: 'POST', body: input });
+  }
+
+  /**
+   * Saves the agent's draft.
+   * @param agentId The agent id.
+   * @param draft The draft content.
+   * @returns The draft version's id.
+   */
+  saveAgentDraft(agentId: string, draft: AgentDraftInput): Promise<{ agentVersionId: string }> {
+    return apiFetch<{ agentVersionId: string }>(`/api/v1/agents/${encodeURIComponent(agentId)}/draft`, { method: 'PUT', body: draft });
+  }
+
+  /**
+   * Publishes a draft version.
+   * @param agentVersionId The draft version id.
+   * @param rowVersion The row version the reviewer saw, sent quoted as `If-Match`.
+   * @remarks Steps: POST the publish route with `If-Match: "<rowVersion>"`; the server answers 428/400/409 when the token is missing, malformed or stale.
+   */
+  async publishAgentVersion(agentVersionId: string, rowVersion: string): Promise<void> {
+    await apiFetch<void>(`/api/v1/agents/versions/${encodeURIComponent(agentVersionId)}/publish`, {
+      method: 'POST',
+      headers: { 'If-Match': `"${rowVersion}"` },
+    });
+  }
+
+  /**
+   * Archives an agent.
+   * @param agentId The agent id.
+   */
+  async archiveAgent(agentId: string): Promise<void> {
+    await apiFetch<void>(`/api/v1/agents/${encodeURIComponent(agentId)}/archive`, { method: 'POST' });
+  }
+
+  /**
+   * Reads where an agent is used.
+   * @param agentId The agent id.
+   * @returns The workflow versions pinning any of its versions; the array carries `truncated: true` when the server's cap was reached.
+   * @remarks
+   * Steps:
+   * 1. Fetch the usage body.
+   * 2. Return the workflows array, setting `truncated` on it only when the server reported true.
+   */
+  async getAgentUsage(agentId: string): Promise<AgentWorkflowUsageList> {
+    const body = await apiFetch<{ workflows: AgentWorkflowUsage[]; truncated?: boolean }>(`/api/v1/agents/${encodeURIComponent(agentId)}/usage`);
+    const list: AgentWorkflowUsageList = body.workflows;
+    if (body.truncated === true) list.truncated = true;
+    return list;
   }
 }

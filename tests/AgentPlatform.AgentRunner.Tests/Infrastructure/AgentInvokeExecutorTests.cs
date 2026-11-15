@@ -215,9 +215,9 @@ public sealed class AgentInvokeExecutorTests
         Assert.Empty(rig.Registry.Created);
     }
 
-    /// <summary>Limits: the agent's MaxIterations ceiling ends the run with ToolFailure and a message naming the limit.</summary>
+    /// <summary>Limits: the agent's MaxIterations ceiling ends the run with the non-retryable Validation category and a message naming the limit.</summary>
     [Fact]
-    public async Task IterationCeiling_FailsWithToolFailureAndClearMessage()
+    public async Task IterationCeiling_FailsWithValidationAndClearMessage()
     {
         var rig = await BuildRigAsync();
         var (_, toolVersion) = await CreateToolAsync(rig.World, "lookup_items", GetConfig, QuerySchema);
@@ -228,7 +228,7 @@ public sealed class AgentInvokeExecutorTests
             Context(runId, rig.World.TenantId, agentId, versionId, "Go.\n" + Directive("lookup_items", "{\"q\":\"x\"}", repeat: true)), CancellationToken.None);
 
         Assert.Equal(NodeExecutionStatus.Failed, result.Status);
-        Assert.Equal(NodeErrorCategory.ToolFailure, result.ErrorCategory);
+        Assert.Equal(NodeErrorCategory.Validation, result.ErrorCategory);
         Assert.Contains("iteration limit of 2", result.ErrorMessage);
         Assert.Equal(2, OutputOf(result).GetProperty("toolCallCount").GetInt32());
     }

@@ -35,6 +35,8 @@ public static class PermissionCodes
     public const string ToolsManage = "tools.manage";
     /// <summary>Publish a tool version (Admin, Project Owner, Approver).</summary>
     public const string ToolsPublish = "tools.publish";
+    /// <summary>Archive and unarchive a tool (migration 0042; Admin only).</summary>
+    public const string ToolsArchive = "tools.archive";
 
     /// <summary>Manage the LLM routing table, the require-project-keys setting and provider keys (migration 0037; Admin and Project Owner, the latter only for their own projects).</summary>
     public const string LlmSettingsManage = "llm.settings.manage";

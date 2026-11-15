@@ -6,6 +6,7 @@ description: Tier 10 — reusable, versioned prompts in Agent Hub, pinned by ver
 # Build: Prompt Library
 
 ## Tier & dependencies
+- Security depth: **threat note** (maker-checker publish, template injection, playground spend).
 - Tier: 10
 - Depends on: `build-agent-catalog`, `build-agent-invoke`, `build-agent-tool-calling` (separate system and task roles, which is where prompts plug in), `build-library-console` (Agent Hub screens), `build-llm-provider-settings` (project keys, usage attribution)
 - Prompts go into agent runs: Architect on Opus; `security-agent` and `qa-test-engineer-agent` mandatory, with re-review of every blocking fix.
