@@ -12,6 +12,7 @@ namespace AgentPlatform.ProjectsService.Tests.Integration;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging.Abstractions;
 
+using AgentPlatform.ProjectsService.Application.Interfaces;
 using AgentPlatform.ProjectsService.Application.Services;
 using AgentPlatform.ProjectsService.Domain.Exceptions;
 using AgentPlatform.ProjectsService.Infrastructure.Persistence;
@@ -49,11 +50,13 @@ public sealed class LastProjectOwnerGuardIntegrationTests
     /// <param name="tenantId">The ambient tenant.</param>
     /// <param name="callerId">The caller.</param>
     /// <param name="db">The tenant-scoped context (owned by the caller of this helper).</param>
-    private static ProjectMembershipService Service(Guid tenantId, Guid callerId, ProjectsDbContext db)
+    /// <param name="gate">Optional start gate: when given, the store call (upsert or remove) waits until every racing task has reached it.</param>
+    private static ProjectMembershipService Service(Guid tenantId, Guid callerId, ProjectsDbContext db, StartGate? gate = null)
     {
         var permissions = new FakePermissionChecker { GrantAll = true };
+        IProjectMemberStore store = new EfProjectMemberStore(db);
         return new ProjectMembershipService(
-            new EfProjectMemberStore(db),
+            gate is null ? store : new GatedStore(store, gate),
             permissions,
             TestSupport.AccessPolicy(permissions),
             new FixedTenantContextAccessor(tenantId),
@@ -231,7 +234,47 @@ public sealed class LastProjectOwnerGuardIntegrationTests
         Assert.Equal(1, await OwnerCountAsync(connection, projectId));
     }
 
-    /// <summary>Two owners removed at the same instant: exactly one removal wins, the other is refused, one owner remains. Repeated to make the race likely.</summary>
+    /// <summary>Rounds each race test repeats; the start gate makes every round a genuine overlap, so a lost race shows within a few rounds.</summary>
+    private const int RaceRounds = 25;
+
+    /// <summary>Upper bound for one round of racing operations; exceeding it is treated as a deadlock.</summary>
+    private static readonly TimeSpan RoundTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Runs the actions concurrently, each on its own connection, released together by a start gate right before the store call.
+    /// </summary>
+    /// <param name="s">The tenant setup.</param>
+    /// <param name="actions">The operations to race.</param>
+    /// <returns>For each action, true when it succeeded and false when the guard refused it. Any other exception (a deadlock victim, say) fails the test.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Create one StartGate sized to the number of actions and one tenant-scoped context per action.
+    /// 2. Start every action on the thread pool; each awaits the gate inside the store call, so all of them hit the database together.
+    /// 3. Await all of them under RoundTimeout (a timeout means a deadlock or hang) and report which succeeded.
+    /// </remarks>
+    private static async Task<bool[]> RaceAsync(Setup s, params Func<ProjectMembershipService, Task>[] actions)
+    {
+        var gate = new StartGate(actions.Length);
+
+        async Task<bool> TryAsync(Func<ProjectMembershipService, Task> action)
+        {
+            await using var db = TestSupport.BuildTenantScopedContext(s.TenantId);
+            try
+            {
+                await action(Service(s.TenantId, s.AdminId, db, gate));
+                return true;
+            }
+            catch (LastProjectOwnerException)
+            {
+                return false;
+            }
+        }
+
+        var all = Task.WhenAll(actions.Select(a => Task.Run(() => TryAsync(a))));
+        return await all.WaitAsync(RoundTimeout);
+    }
+
+    /// <summary>Two owners removed at the same instant: exactly one removal wins, the other is refused, one owner remains.</summary>
     [Fact]
     public async Task ConcurrentRemovalOfTwoOwners_NeverLeavesZeroOwners()
     {
@@ -239,26 +282,12 @@ public sealed class LastProjectOwnerGuardIntegrationTests
         await connection.OpenAsync();
         var s = await NewTenantAsync(connection);
 
-        for (var round = 0; round < 10; round++)
+        for (var round = 0; round < RaceRounds; round++)
         {
             var owners = new List<Guid>();
             var projectId = await ProjectWithOwnersAsync(connection, s, 2, owners);
 
-            async Task<bool> TryRemoveAsync(Guid owner)
-            {
-                await using var db = TestSupport.BuildTenantScopedContext(s.TenantId);
-                try
-                {
-                    await Service(s.TenantId, s.AdminId, db).RemoveMemberAsync(projectId, owner);
-                    return true;
-                }
-                catch (LastProjectOwnerException)
-                {
-                    return false;
-                }
-            }
-
-            var results = await Task.WhenAll(Task.Run(() => TryRemoveAsync(owners[0])), Task.Run(() => TryRemoveAsync(owners[1])));
+            var results = await RaceAsync(s, svc => svc.RemoveMemberAsync(projectId, owners[0]), svc => svc.RemoveMemberAsync(projectId, owners[1]));
 
             Assert.Equal(1, results.Count(r => r));
             Assert.Equal(1, await OwnerCountAsync(connection, projectId));
@@ -273,32 +302,139 @@ public sealed class LastProjectOwnerGuardIntegrationTests
         await connection.OpenAsync();
         var s = await NewTenantAsync(connection);
 
-        for (var round = 0; round < 10; round++)
+        for (var round = 0; round < RaceRounds; round++)
         {
             var owners = new List<Guid>();
             var projectId = await ProjectWithOwnersAsync(connection, s, 2, owners);
 
-            async Task<bool> TryAsync(Func<ProjectMembershipService, Task> action)
-            {
-                await using var db = TestSupport.BuildTenantScopedContext(s.TenantId);
-                try
-                {
-                    await action(Service(s.TenantId, s.AdminId, db));
-                    return true;
-                }
-                catch (LastProjectOwnerException)
-                {
-                    return false;
-                }
-            }
-
-            var results = await Task.WhenAll(
-                Task.Run(() => TryAsync(svc => svc.RemoveMemberAsync(projectId, owners[0]))),
-                Task.Run(() => TryAsync(svc => svc.AddMemberAsync(projectId, owners[1], s.AuthorRole))));
+            var results = await RaceAsync(s, svc => svc.RemoveMemberAsync(projectId, owners[0]), svc => svc.AddMemberAsync(projectId, owners[1], s.AuthorRole));
 
             Assert.Equal(1, results.Count(r => r));
             Assert.Equal(1, await OwnerCountAsync(connection, projectId));
         }
+    }
+
+    /// <summary>Both owners demoted to Author at the same instant: exactly one demotion wins and one owner remains.</summary>
+    [Fact]
+    public async Task ConcurrentDemotionOfTwoOwners_NeverLeavesZeroOwners()
+    {
+        await using var connection = new SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+        var s = await NewTenantAsync(connection);
+
+        for (var round = 0; round < RaceRounds; round++)
+        {
+            var owners = new List<Guid>();
+            var projectId = await ProjectWithOwnersAsync(connection, s, 2, owners);
+
+            var results = await RaceAsync(s, svc => svc.AddMemberAsync(projectId, owners[0], s.AuthorRole), svc => svc.AddMemberAsync(projectId, owners[1], s.AuthorRole));
+
+            Assert.Equal(1, results.Count(r => r));
+            Assert.Equal(1, await OwnerCountAsync(connection, projectId));
+        }
+    }
+
+    /// <summary>Adding a member while an owner is removed from the same project must finish (no deadlock) and both succeed, leaving one owner and the new member.</summary>
+    [Fact]
+    public async Task ConcurrentAddMemberAndRemove_OnSameProject_FinishesWithoutDeadlock()
+    {
+        await using var connection = new SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+        var s = await NewTenantAsync(connection);
+
+        for (var round = 0; round < RaceRounds; round++)
+        {
+            var owners = new List<Guid>();
+            var projectId = await ProjectWithOwnersAsync(connection, s, 2, owners);
+            var newcomer = await TestSupport.SeedUserAsync(connection, s.TenantId, "Newcomer " + round);
+
+            var results = await RaceAsync(s, svc => svc.AddMemberAsync(projectId, newcomer, s.AuthorRole), svc => svc.RemoveMemberAsync(projectId, owners[0]));
+
+            Assert.All(results, Assert.True);
+            Assert.Equal(1, await OwnerCountAsync(connection, projectId));
+            await using var check = connection.CreateCommand();
+            check.CommandText = "SELECT COUNT(*) FROM projects.ProjectMembers WHERE ProjectId = @P AND UserId = @U;";
+            check.Parameters.AddWithValue("@P", projectId);
+            check.Parameters.AddWithValue("@U", newcomer);
+            Assert.Equal(1, (int)(await check.ExecuteScalarAsync())!);
+        }
+    }
+
+    /// <summary>A start barrier: every participant awaits <see cref="ArriveAsync"/> and all continue only when the last one has arrived.</summary>
+    private sealed class StartGate
+    {
+        private readonly int _participants;
+        private readonly TaskCompletionSource _open = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _arrived;
+
+        /// <summary>Creates the gate.</summary>
+        /// <param name="participants">How many tasks must arrive before any continues.</param>
+        public StartGate(int participants) => _participants = participants;
+
+        /// <summary>Signals arrival and waits for the others.</summary>
+        /// <remarks>
+        /// Steps:
+        /// 1. Increment the arrival count; the last arrival opens the gate.
+        /// 2. Everyone awaits the open gate (with a timeout so a missing participant cannot hang the run).
+        /// </remarks>
+        public async Task ArriveAsync()
+        {
+            if (Interlocked.Increment(ref _arrived) == _participants)
+            {
+                _open.TrySetResult();
+            }
+
+            await _open.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+    }
+
+    /// <summary>Decorates the real store so the two writing calls wait on the start gate first; reads pass straight through.</summary>
+    private sealed class GatedStore : IProjectMemberStore
+    {
+        private readonly IProjectMemberStore _inner;
+        private readonly StartGate _gate;
+
+        /// <summary>Creates the decorator.</summary>
+        /// <param name="inner">The real store.</param>
+        /// <param name="gate">The gate to wait on before writing.</param>
+        public GatedStore(IProjectMemberStore inner, StartGate gate)
+        {
+            _inner = inner;
+            _gate = gate;
+        }
+
+        /// <inheritdoc />
+        public Task<bool> ProjectExistsInTenantAsync(Guid projectId) => _inner.ProjectExistsInTenantAsync(projectId);
+
+        /// <inheritdoc />
+        /// <remarks>
+        /// Steps:
+        /// 1. Wait for every racing task to reach its write.
+        /// 2. Forward to the real store.
+        /// </remarks>
+        public async Task UpsertAsync(AgentPlatform.ProjectsService.Application.Models.ProjectMember member)
+        {
+            await _gate.ArriveAsync();
+            await _inner.UpsertAsync(member);
+        }
+
+        /// <inheritdoc />
+        /// <remarks>
+        /// Steps:
+        /// 1. Wait for every racing task to reach its write.
+        /// 2. Forward to the real store.
+        /// </remarks>
+        public async Task<bool> RemoveAsync(Guid projectId, Guid userId)
+        {
+            await _gate.ArriveAsync();
+            return await _inner.RemoveAsync(projectId, userId);
+        }
+
+        /// <inheritdoc />
+        public Task<IReadOnlyList<AgentPlatform.ProjectsService.Application.Models.ProjectMember>> ListAsync(Guid projectId) => _inner.ListAsync(projectId);
+
+        /// <inheritdoc />
+        public Task<bool> IsAssignableMemberPersonaAsync(Guid personaRoleId) => _inner.IsAssignableMemberPersonaAsync(personaRoleId);
     }
 
     /// <summary>Another tenant's context can neither remove nor demote a member of this tenant's project (the store sees no such project).</summary>
