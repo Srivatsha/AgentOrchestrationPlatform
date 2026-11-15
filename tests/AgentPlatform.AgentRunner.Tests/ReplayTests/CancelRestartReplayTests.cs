@@ -145,6 +145,7 @@ public sealed class CancelRestartReplayTests
         var (taskId, statusBefore) = await WaitForPendingTaskAsync(runId, TimeSpan.FromSeconds(90), worker, approvals);
         Assert.Equal("Pending", statusBefore);
         await WaitForLogAsync(worker, "Node HumanApproval finished with status", TimeSpan.FromSeconds(30));
+        await dtf.WaitUntilParkedAsync(runId, TimeSpan.FromSeconds(60)); // the completion is durably committed, so no redelivery after the kill
 
         worker.HardKill();
         await dtf.RaiseCancelAsync(runId); // nobody is alive to receive it
@@ -187,6 +188,7 @@ public sealed class CancelRestartReplayTests
         var (taskId, statusBefore) = await WaitForPendingTaskAsync(runId, TimeSpan.FromSeconds(90), worker, approvals);
         Assert.Equal("Pending", statusBefore);
         await WaitForLogAsync(worker, "Node HumanApproval finished with status", TimeSpan.FromSeconds(30));
+        await dtf.WaitUntilParkedAsync(runId, TimeSpan.FromSeconds(60));
 
         await dtf.RaiseCancelAsync(runId);
 
