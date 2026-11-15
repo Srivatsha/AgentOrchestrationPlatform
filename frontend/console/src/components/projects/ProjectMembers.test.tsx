@@ -92,6 +92,31 @@ describe('ProjectMembersTab', () => {
     await waitFor(() => expect(project.argsOf('removeMember')).toEqual([['p1', 'u1']]));
   });
 
+  it('shows the server-resolved display name even when the directory does not list the user', async () => {
+    const members = [{ projectId: 'p1', userId: 'u9', personaRoleId: 'r-owner', addedAt: '', displayName: 'Cy Server-Named' }];
+    renderMembers(new FakeProjectClient([], members));
+    expect(await screen.findByText('Cy Server-Named', { selector: 'td' })).toBeInTheDocument();
+    expect(screen.queryByText('Unknown user')).not.toBeInTheDocument();
+  });
+
+  it('explains a last_project_owner 409 on remove in plain words', async () => {
+    const project = new FakeProjectClient([], MEMBERS);
+    project.failOn.removeMember = new ApiError('This is the last Project Owner.', 409, 'already-resolved', 'last_project_owner');
+    renderMembers(project);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Ada Lovelace' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('must keep at least one Project Owner');
+  });
+
+  it('explains a last_project_owner 409 on a persona change in plain words', async () => {
+    const project = new FakeProjectClient([], MEMBERS);
+    project.failOn.addMember = new ApiError('This is the last Project Owner.', 409, 'already-resolved', 'last_project_owner');
+    renderMembers(project);
+    const form = await fillAdd();
+    fireEvent.click(within(form).getByRole('button', { name: 'Add member' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Make someone else a Project Owner first');
+  });
+
   it('shows a 403 on remove as an error alert', async () => {
     const project = new FakeProjectClient([], MEMBERS);
     project.failOn.removeMember = new ApiError('Forbidden', 403, 'forbidden');

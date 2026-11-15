@@ -211,6 +211,9 @@ public sealed class EfProjectMemberStore : IProjectMemberStore
     ///    tenant-filtered `_db.Projects` DbSet - the ambient tenant's filter applies automatically
     ///    to that subquery reference, so a project belonging to a different tenant yields an empty
     ///    list rather than another tenant's membership data.
+    /// 2. Read the members' display names with one parameterized query joining tenancy.TenantUsers on the explicit
+    ///    ambient tenant, so a user is named only through a membership of THIS tenant (never another tenant's directory row).
+    /// 3. A member with no directory row in the tenant keeps a null name (the Console then falls back to its own label).
     /// </remarks>
     public async Task<IReadOnlyList<ProjectMember>> ListAsync(Guid projectId)
     {
@@ -219,8 +222,29 @@ public sealed class EfProjectMemberStore : IProjectMemberStore
             .ToListAsync()
             .ConfigureAwait(false);
 
-        return records.Select(ToDomain).ToList();
+        if (records.Count == 0)
+        {
+            return Array.Empty<ProjectMember>();
+        }
+
+        var tenantId = _db.TenantContextAccessor.Current.Value;
+        var names = await _db.Database
+            .SqlQuery<MemberNameRow>($@"SELECT u.UserId AS UserId, u.DisplayName AS DisplayName
+                                        FROM projects.ProjectMembers pm
+                                        JOIN tenancy.TenantUsers tu ON tu.UserId = pm.UserId AND tu.TenantId = {tenantId}
+                                        JOIN tenancy.Users u ON u.UserId = tu.UserId
+                                        WHERE pm.ProjectId = {projectId}")
+            .ToListAsync()
+            .ConfigureAwait(false);
+        var nameByUser = names.ToDictionary(n => n.UserId, n => n.DisplayName);
+
+        return records.Select(r => ToDomain(r) with { DisplayName = nameByUser.TryGetValue(r.UserId, out var name) ? name : null }).ToList();
     }
+
+    /// <summary>One (user, display name) row of the member-name read.</summary>
+    /// <param name="UserId">The user.</param>
+    /// <param name="DisplayName">Their display name.</param>
+    private sealed record MemberNameRow(Guid UserId, string DisplayName);
 
     /// <inheritdoc />
     /// <remarks>
