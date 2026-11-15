@@ -1,7 +1,7 @@
 // File: ConnectorOperationCatalogStoreTests.cs
 // Real-database tests of the connector operations catalog reads (build-connector-operations-catalog): the real
 // EfConnectorCatalogStore and the real ConnectorOperationCatalogService over the migrated test database (migration 0044's
-// seed): summaries with counts and platform features, category/status/search filters, LIKE-wildcard escaping, ordering, the
+// Planned seed plus the HttpApi 'request' row arranged by ConnectorCatalogTestSeed): summaries with counts and platform features, category/status/search filters, LIKE-wildcard escaping, ordering, the
 // unknown-connector null, and the service's filter validation.
 
 using AgentPlatform.AgentToolkit.Application.Dtos;
@@ -29,6 +29,7 @@ public sealed class ConnectorOperationCatalogStoreTests
     [Fact]
     public async Task ListSummaries_HasCountsAndPlatformFeatures()
     {
+        await ConnectorCatalogTestSeed.EnsureHttpApiRequestOperationAsync(ConnectionString); // HttpApi registers itself at Runner start; arrange its row
         var (store, _, context) = Build();
         await using var _c = context;
 
@@ -49,6 +50,7 @@ public sealed class ConnectorOperationCatalogStoreTests
     [Fact]
     public async Task GetOperations_FiltersByCategoryStatusAndSearch()
     {
+        await ConnectorCatalogTestSeed.EnsureHttpApiRequestOperationAsync(ConnectionString); // HttpApi registers itself at Runner start; arrange its row
         var (store, _, context) = Build();
         await using var _c = context;
         var none = new ConnectorOperationFilter(null, null, null);
@@ -114,6 +116,7 @@ public sealed class ConnectorOperationCatalogStoreTests
     [Fact]
     public async Task Service_ValidatesFilters()
     {
+        await ConnectorCatalogTestSeed.EnsureHttpApiRequestOperationAsync(ConnectionString); // HttpApi registers itself at Runner start; arrange its row
         var (_, service, context) = Build();
         await using var _c = context;
 

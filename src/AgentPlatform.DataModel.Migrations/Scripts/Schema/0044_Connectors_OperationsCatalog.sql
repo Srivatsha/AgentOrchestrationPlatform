@@ -1,17 +1,50 @@
 -- File: 0044_Connectors_OperationsCatalog.sql
--- build-connector-operations-catalog (Tier 10). Connector capabilities at the level of operations.
+-- build-connector-operations-catalog (Tier 10). Connector capabilities at the level of operations, as versioned data.
+-- Design reference: docs/architecture/decisions/0001-connector-framework.md (engines in code, connector definitions as data).
+--
+-- Who writes the catalog (owner decision, 2026-11-14)
+--   * RUNTIME connectors (HttpApi today) register THEMSELVES when the Agent Runner starts: the Runner upserts the
+--     connector row and its operations from an embedded manifest through IConnectorRegistrationService.RegisterAsync
+--     (Source = 'Builtin'). This migration therefore seeds NO HttpApi connector row and NO HttpApi 'request' operation.
+--     (DevSeed/0002_DevConnectorRegistry.sql keeps a placeholder HttpApi registry row so a dev database works before
+--     the first Runner start; registration then converges it.)
+--   * PLANNED connectors (BrowserAutomation 34 operations, Mainframe3270 4, Slack 2: described, no runtime) are seeded
+--     here, in every environment, with Source = 'Migration' and Status = 'Planned'. Re-running converges those rows.
+--   * No API ever writes the catalog (see Grants).
 --
 -- Objects created or changed
---   connectors.ConnectorRegistry      The four catalog rows (HttpApi, BrowserAutomation, Mainframe3270, Slack) now exist
---                                     in EVERY environment, not only after the dev seed. Same fixed ids as
---                                     DevSeed/0002_DevConnectorRegistry.sql, which is made idempotent so both orders work.
+--   connectors.ConnectorRegistry      Gains, all NOT NULL except TenantId:
+--       EngineType NVARCHAR(50)  The code family that runs the connector's operations (ADR 0001: engines in code, connector
+--                                definitions as data). Values today: 'HttpApi' (generic HTTP engine), 'Browser'
+--                                (browser automation engine), 'Mainframe3270' (terminal engine), 'Slack' (Slack engine).
+--                                An open code-family name, deliberately not a CHECK: adding an engine is a code change, not a
+--                                schema change. Backfilled for existing rows; no default, so a writer must state it.
+--       Source     NVARCHAR(20)  Where the row came from: 'Builtin' (registered by a runtime at start), 'Migration' (seeded
+--                                by a migration script, the Planned connectors), 'Definition' (RESERVED for the later
+--                                connector builder; nothing writes it yet). CHECK-constrained. A projection of nothing:
+--                                the row itself is the source of truth; this column records provenance only.
+--       TenantId   UNIQUEIDENTIFIER NULL  NULL = platform built-in, available to every tenant. A later tenant custom
+--                                connector sets it. FK to tenancy.Tenants. NO project column (connectors are tenant-level,
+--                                ADR 0001 owner decision). The repository uses no row-level security or security policy
+--                                anywhere (grep of Scripts finds none), so a nullable TenantId trips no convention, and NO
+--                                tenant policy or RLS is added here.
+--       Uniqueness stays global: UQ_ConnectorRegistry_Type (ConnectorType) is unchanged. A later tenant-custom connector
+--       would need to replace it with a unique index on (ISNULL(TenantId, empty guid), ConnectorType) and make
+--       agents.ToolVersions and connectors.ConnectorOperations reference ConnectorId (or a (TenantId, ConnectorType)
+--       key) instead of ConnectorType; that is a deliberate later migration, not done now.
 --   connectors.ConnectorOperations    One row per operation a connector offers: key, display name, category, description,
 --                                     input and output JSON Schema, SideEffect (Read|Write), CredentialScopeHint,
---                                     Risk (Normal|High), Status (Available|Planned), minimum connector version, sort order.
---                                     Unique (ConnectorType, OperationKey). Status is the honesty flag: Available means a
---                                     runtime exists and is tested, Planned means described only and must never run.
---                                     This is catalog METADATA, owned by migrations (source of truth); it is not a
---                                     projection of anything. connectors.ConnectorCapabilities is untouched (platform features).
+--                                     Risk (Normal|High), Status (Available|Planned), minimum connector version, sort order,
+--                                     plus SchemaVersion INT NOT NULL DEFAULT 1 (the registrar increments it when an
+--                                     operation's schemas or binding change; this script does so when it changes a Planned
+--                                     operation's schemas) and Source NVARCHAR(20) NOT NULL CHECK ('Builtin','Migration',
+--                                     'Definition'), as on the registry. Unique (ConnectorType, OperationKey). Status is the
+--                                     honesty flag: Available means a runtime exists and is tested, Planned means described
+--                                     only and must never run. This is catalog METADATA (source of truth is the registrar or
+--                                     the migration that wrote it); it is not a projection of anything.
+--                                     connectors.ConnectorCapabilities is untouched in shape (platform features); this script
+--                                     seeds the Planned connectors' capability rows (Browser: Screenshot, ScreenRecording,
+--                                     FileUpload; Mainframe3270: ScreenRecording; Slack: FileUpload).
 --   agents.ToolVersions               Gains ConnectorOperationKey NVARCHAR(100) NULL and a composite FK
 --                                     (ConnectorType, ConnectorOperationKey) -> ConnectorOperations. NULL (all existing rows)
 --                                     means the connector's default operation ("request" for HttpApi); MATCH SIMPLE
@@ -21,15 +54,67 @@
 --                                     refused by ANY update (50331), so the key is frozen at publish. The frozen tool identity
 --                                     from 0034 (CapturedToolName/Description) is NOT a hash and is not affected.
 --
--- Grants: app_role holds schema-wide SELECT/INSERT/UPDATE/DELETE on connectors (0011). The catalog is written by
--- migrations only (the migration login), so INSERT/UPDATE/DELETE are DENYed to app_role here (same pattern as
--- 0041); app_role keeps SELECT. DENY overrides the schema-wide GRANT.
+-- Grants: ONE shared database role, app_role, serves every host (Platform API, Gateway, Agent Runner, Registry, ...):
+-- 0011 grants it schema-wide SELECT/INSERT/UPDATE/DELETE on connectors, and the repository defines no per-service
+-- principal or role (0040 says the same). The Runner must write the catalog at start, and because it shares app_role
+-- it cannot be given write access that the Platform API does not also hold. The narrowest arrangement that works:
+--   * INSERT and UPDATE stay available to app_role on ConnectorRegistry, ConnectorCapabilities and ConnectorOperations
+--     (the schema-wide grant); the earlier DENY on ConnectorOperations from the first draft of this script is REVOKEd.
+--   * DELETE is DENYed on all three: the registrar upserts and never removes, and a row a tool version references must
+--     not vanish.
+--   * ISOLATION GAP: until the hosts connect as separate principals, the Platform API principal can also INSERT/UPDATE
+--     the catalog. "Only the Runner's startup and migrations write" is enforced by code (no API endpoint writes), not by
+--     the database. Closing it is a deployment task: give the Runner a dedicated role and DENY INSERT/UPDATE on these
+--     three tables to the API role (note a DENY on app_role would also bind the Runner while it is a member).
 --
--- Lock/access order: no new multi-table write path. The catalog is read-only at run time, so it adds no lock
--- contention; the FK from ToolVersions is covered by the (ConnectorType, OperationKey) unique index on the parent
--- and IX_ToolVersions_ConnectorOperation on the child.
+-- Lock/access order: registration writes ConnectorRegistry first, then ConnectorOperations and ConnectorCapabilities
+-- (parent before children), in one short transaction with no external call inside it. The catalog is read-only at run
+-- time otherwise. The FK from ToolVersions is covered by the (ConnectorType, OperationKey) unique index on the parent and
+-- IX_ToolVersions_ConnectorOperation on the child; IX_ConnectorRegistry_TenantId covers the new nullable FK.
 --
--- Idempotent: OBJECT_ID / COL_LENGTH guards, MERGE on the natural key, ALTER TRIGGER, DENY. One DDL step per batch.
+-- Idempotent: OBJECT_ID / COL_LENGTH guards, MERGE on the natural key, ALTER TRIGGER, GRANT/DENY. One DDL step per batch.
+
+IF COL_LENGTH('connectors.ConnectorRegistry', 'EngineType') IS NULL
+    ALTER TABLE connectors.ConnectorRegistry ADD EngineType NVARCHAR(50) NULL;
+GO
+
+IF COL_LENGTH('connectors.ConnectorRegistry', 'Source') IS NULL
+    ALTER TABLE connectors.ConnectorRegistry ADD Source NVARCHAR(20) NULL;
+GO
+
+IF COL_LENGTH('connectors.ConnectorRegistry', 'TenantId') IS NULL
+    ALTER TABLE connectors.ConnectorRegistry ADD TenantId UNIQUEIDENTIFIER NULL;
+GO
+
+-- Backfill rows that existed before this script (a dev database), then tighten. Only touches NULLs, so a re-run is a no-op.
+UPDATE connectors.ConnectorRegistry
+SET EngineType = CASE ConnectorType WHEN N'BrowserAutomation' THEN N'Browser' ELSE ConnectorType END
+WHERE EngineType IS NULL;
+
+UPDATE connectors.ConnectorRegistry
+SET Source = CASE ConnectorType WHEN N'HttpApi' THEN N'Builtin' ELSE N'Migration' END
+WHERE Source IS NULL;
+GO
+
+IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'connectors.ConnectorRegistry') AND name = N'EngineType' AND is_nullable = 1)
+    ALTER TABLE connectors.ConnectorRegistry ALTER COLUMN EngineType NVARCHAR(50) NOT NULL;
+GO
+
+IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'connectors.ConnectorRegistry') AND name = N'Source' AND is_nullable = 1)
+    ALTER TABLE connectors.ConnectorRegistry ALTER COLUMN Source NVARCHAR(20) NOT NULL;
+GO
+
+IF OBJECT_ID(N'connectors.CK_ConnectorRegistry_Source', N'C') IS NULL
+    ALTER TABLE connectors.ConnectorRegistry ADD CONSTRAINT CK_ConnectorRegistry_Source CHECK (Source IN (N'Builtin', N'Migration', N'Definition'));
+GO
+
+IF OBJECT_ID(N'connectors.FK_ConnectorRegistry_Tenant', N'F') IS NULL
+    ALTER TABLE connectors.ConnectorRegistry ADD CONSTRAINT FK_ConnectorRegistry_Tenant FOREIGN KEY (TenantId) REFERENCES tenancy.Tenants (TenantId);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_ConnectorRegistry_TenantId' AND object_id = OBJECT_ID(N'connectors.ConnectorRegistry'))
+    CREATE INDEX IX_ConnectorRegistry_TenantId ON connectors.ConnectorRegistry (TenantId) WHERE TenantId IS NOT NULL;
+GO
 
 IF OBJECT_ID(N'connectors.ConnectorOperations', N'U') IS NULL
 BEGIN
@@ -48,35 +133,54 @@ BEGIN
         Status               NVARCHAR(10)     NOT NULL CONSTRAINT DF_ConnectorOperations_Status DEFAULT N'Planned',
         MinConnectorVersion  NVARCHAR(50)     NOT NULL CONSTRAINT DF_ConnectorOperations_MinVersion DEFAULT N'1.0.0',
         SortOrder            INT              NOT NULL CONSTRAINT DF_ConnectorOperations_Sort DEFAULT 0,
+        SchemaVersion        INT              NOT NULL CONSTRAINT DF_ConnectorOperations_SchemaVersion DEFAULT 1,
+        Source               NVARCHAR(20)     NOT NULL, -- no default: every writer states where the row came from
         CONSTRAINT UQ_ConnectorOperations_Key UNIQUE (ConnectorType, OperationKey),
         CONSTRAINT CK_ConnectorOperations_KeyFormat CHECK (OperationKey <> N'' AND OperationKey COLLATE Latin1_General_BIN NOT LIKE N'%[^a-z0-9_]%'),
         CONSTRAINT CK_ConnectorOperations_SideEffect CHECK (SideEffect IN (N'Read', N'Write')),
         CONSTRAINT CK_ConnectorOperations_Risk CHECK (Risk IN (N'Normal', N'High')),
         CONSTRAINT CK_ConnectorOperations_Status CHECK (Status IN (N'Available', N'Planned')),
+        CONSTRAINT CK_ConnectorOperations_Source CHECK (Source IN (N'Builtin', N'Migration', N'Definition')),
+        CONSTRAINT CK_ConnectorOperations_SchemaVersion CHECK (SchemaVersion >= 1),
         CONSTRAINT CK_ConnectorOperations_InputSchema CHECK (ISJSON(InputSchema) = 1),
         CONSTRAINT CK_ConnectorOperations_OutputSchema CHECK (ISJSON(OutputSchema) = 1)
     );
 END
 GO
 
--- The four catalog connectors in every environment. Keyed on the natural key so an environment that already ran the
--- dev seed (same fixed ids) is left exactly as it is.
+-- The Planned catalog connectors in every environment (HttpApi registers itself at Runner start). Keyed on the natural
+-- key, so a database that already holds these rows (dev seed, earlier run) is left exactly as it is.
 MERGE connectors.ConnectorRegistry AS t
 USING (VALUES
-    (CAST('33333333-3333-3333-3333-333333333331' AS UNIQUEIDENTIFIER), N'HttpApi',           N'Generic HTTP/REST API',    N'1.0.0'),
-    (CAST('33333333-3333-3333-3333-333333333332' AS UNIQUEIDENTIFIER), N'BrowserAutomation', N'Browser Automation',        N'1.0.0'),
-    (CAST('33333333-3333-3333-3333-333333333333' AS UNIQUEIDENTIFIER), N'Mainframe3270',     N'Mainframe Terminal (3270)', N'1.0.0'),
-    (CAST('33333333-3333-3333-3333-333333333334' AS UNIQUEIDENTIFIER), N'Slack',             N'Slack Messaging',           N'1.0.0')
-) AS s (ConnectorId, ConnectorType, DisplayName, Version)
+    (CAST('33333333-3333-3333-3333-333333333332' AS UNIQUEIDENTIFIER), N'BrowserAutomation', N'Browser Automation',        N'1.0.0', N'Browser'),
+    (CAST('33333333-3333-3333-3333-333333333333' AS UNIQUEIDENTIFIER), N'Mainframe3270',     N'Mainframe Terminal (3270)', N'1.0.0', N'Mainframe3270'),
+    (CAST('33333333-3333-3333-3333-333333333334' AS UNIQUEIDENTIFIER), N'Slack',             N'Slack Messaging',           N'1.0.0', N'Slack')
+) AS s (ConnectorId, ConnectorType, DisplayName, Version, EngineType)
 ON t.ConnectorType = s.ConnectorType
 WHEN NOT MATCHED BY TARGET THEN
-    INSERT (ConnectorId, ConnectorType, DisplayName, Version) VALUES (s.ConnectorId, s.ConnectorType, s.DisplayName, s.Version);
+    INSERT (ConnectorId, ConnectorType, DisplayName, Version, EngineType, Source)
+    VALUES (s.ConnectorId, s.ConnectorType, s.DisplayName, s.Version, s.EngineType, N'Migration');
 GO
 
--- The operations catalog. Re-running converges descriptive columns to this script (it is the source of truth).
+-- Capability flags of the Planned connectors (moved here from the dev seed so every environment has them).
+INSERT INTO connectors.ConnectorCapabilities (ConnectorId, Capability)
+SELECT r.ConnectorId, v.Capability
+FROM (VALUES
+    (N'BrowserAutomation', N'Screenshot'),
+    (N'BrowserAutomation', N'ScreenRecording'),
+    (N'BrowserAutomation', N'FileUpload'),
+    (N'Mainframe3270',     N'ScreenRecording'),
+    (N'Slack',             N'FileUpload')
+) AS v (ConnectorType, Capability)
+INNER JOIN connectors.ConnectorRegistry r ON r.ConnectorType = v.ConnectorType
+WHERE NOT EXISTS (SELECT 1 FROM connectors.ConnectorCapabilities c WHERE c.ConnectorId = r.ConnectorId AND c.Capability = v.Capability);
+GO
+
+-- The Planned operations (40 rows). Re-running converges descriptive columns to this script for rows it owns
+-- (Source = 'Migration'); SchemaVersion rises only when a schema actually changed.
 MERGE connectors.ConnectorOperations AS t
 USING (VALUES
-    (N'HttpApi', N'request', N'HTTP request', N'Requests', N'Sends one HTTP request. The pinned tool configuration fixes method, absolute URL and argument mapping (see x-operationConfigSchema); the model supplies only the argument object. With mapping "query" each argument must be a string, number or boolean and becomes a URL-encoded query pair (default for GET, HEAD, DELETE); with mapping "body" the whole argument object is sent as the JSON request body (default for POST, PUT, PATCH). The model never sets headers, method or URL; Authorization comes from the connector session. The outbound allow-list applies to the final URL.', N'{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":true,"description":"Tool input: any argument object, mapped to the query string or the request body according to the pinned configuration.","x-operationConfigSchema":{"type":"object","required":["method","url"],"additionalProperties":false,"properties":{"method":{"type":"string","enum":["GET","HEAD","DELETE","POST","PUT","PATCH"]},"url":{"type":"string","format":"uri","description":"Absolute http or https URL."},"argumentMapping":{"type":"string","enum":["query","body"],"description":"Defaults to query for GET, HEAD and DELETE and body otherwise."}}}}', N'{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"statusCode":{"type":"integer","description":"HTTP status code of the response."},"body":{"type":"string","description":"Response body, summarised and truncated to the connector output limit."}},"required":["statusCode","body"]}', N'Write', NULL, N'Normal', N'Available', N'1.0.0', 10),
+
     (N'BrowserAutomation', N'open_browser', N'Open browser', N'Browser session', N'Starts a browser, or attaches to one that is already running, and opens a first page.', N'{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"url":{"type":"string","description":"Address to open first."},"browser":{"type":"string","enum":["chrome","edge","firefox"],"description":"Which browser to use."},"incognito":{"type":"boolean","description":"Open a private window."},"attachIfRunning":{"type":"boolean","description":"Reuse a matching running browser instead of starting a new one."},"closeOnFinish":{"type":"boolean","description":"Close the browser when the workflow step ends."}},"required":["url"]}', N'{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"sessionId":{"type":"string","description":"Handle for later operations."},"title":{"type":"string","description":"Page title after load."}},"required":["sessionId"]}', N'Write', NULL, N'Normal', N'Planned', N'1.0.0', 10),
     (N'BrowserAutomation', N'navigate_to_url', N'Navigate to URL', N'Browser session', N'Loads an address in the current tab.', N'{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"url":{"type":"string","description":"Address to load."},"waitForPageLoad":{"type":"string","enum":["none","interactive","complete"],"default":"complete","description":"How long to wait for the page to settle after the action."},"timeoutMs":{"type":"integer","description":"Maximum milliseconds to wait for the target.","minimum":0,"maximum":600000,"default":30000}},"required":["url"]}', N'{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"succeeded":{"type":"boolean","description":"True when the action completed."},"finalUrl":{"type":"string","description":"Address after redirects."}},"required":["succeeded"]}', N'Write', NULL, N'Normal', N'Planned', N'1.0.0', 20),
     (N'BrowserAutomation', N'go_back', N'Go back', N'Browser session', N'Moves one step back in the tab history.', N'{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"waitForPageLoad":{"type":"string","enum":["none","interactive","complete"],"default":"complete","description":"How long to wait for the page to settle after the action."},"timeoutMs":{"type":"integer","description":"Maximum milliseconds to wait for the target.","minimum":0,"maximum":600000,"default":30000}}}', N'{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"succeeded":{"type":"boolean","description":"True when the action completed."}},"required":["succeeded"]}', N'Write', NULL, N'Normal', N'Planned', N'1.0.0', 30),
@@ -119,20 +223,27 @@ USING (VALUES
     (N'Slack', N'upload_file', N'Upload file', N'Files', N'Shares a file held in platform storage into a channel.', N'{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"channel":{"type":"string","description":"Channel id or name."},"fileRef":{"type":"string","description":"Reference to a stored file."},"fileName":{"type":"string","description":"Name shown in Slack."},"comment":{"type":"string","description":"Message to accompany the file."}},"required":["channel","fileRef"]}', N'{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"succeeded":{"type":"boolean","description":"True when the action completed."},"fileId":{"type":"string","description":"Slack identifier of the uploaded file."}},"required":["succeeded","fileId"]}', N'Write', N'Slack bot token scope allowed to upload files', N'Normal', N'Planned', N'1.0.0', 20)
 ) AS s (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, CredentialScopeHint, Risk, Status, MinConnectorVersion, SortOrder)
 ON t.ConnectorType = s.ConnectorType AND t.OperationKey = s.OperationKey
-WHEN MATCHED THEN
+WHEN MATCHED AND t.Source = N'Migration' THEN
     UPDATE SET DisplayName = s.DisplayName, Category = s.Category, Description = s.Description,
+               SchemaVersion = CASE WHEN t.InputSchema <> s.InputSchema OR t.OutputSchema <> s.OutputSchema THEN t.SchemaVersion + 1 ELSE t.SchemaVersion END,
                InputSchema = s.InputSchema, OutputSchema = s.OutputSchema, SideEffect = s.SideEffect,
                CredentialScopeHint = s.CredentialScopeHint, Risk = s.Risk, Status = s.Status,
                MinConnectorVersion = s.MinConnectorVersion, SortOrder = s.SortOrder
 WHEN NOT MATCHED BY TARGET THEN
-    INSERT (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, CredentialScopeHint, Risk, Status, MinConnectorVersion, SortOrder)
-    VALUES (s.ConnectorType, s.OperationKey, s.DisplayName, s.Category, s.Description, s.InputSchema, s.OutputSchema, s.SideEffect, s.CredentialScopeHint, s.Risk, s.Status, s.MinConnectorVersion, s.SortOrder);
+    INSERT (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, CredentialScopeHint, Risk, Status, MinConnectorVersion, SortOrder, SchemaVersion, Source)
+    VALUES (s.ConnectorType, s.OperationKey, s.DisplayName, s.Category, s.Description, s.InputSchema, s.OutputSchema, s.SideEffect, s.CredentialScopeHint, s.Risk, s.Status, s.MinConnectorVersion, s.SortOrder, 1, N'Migration');
 GO
 
--- Read-only to the runtime login: written by migrations only.
+-- Catalog write path: the Runner's startup registration (as app_role, the shared role) upserts these three tables, and
+-- migrations seed them. INSERT/UPDATE remain granted through the schema-wide grant of 0011; DELETE is denied (never
+-- needed). REVOKE first clears the INSERT/UPDATE/DELETE DENY that the first draft of this script placed on
+-- ConnectorOperations (a no-op where it never existed). See the Grants note in the header for the isolation gap.
 IF DATABASE_PRINCIPAL_ID('app_role') IS NOT NULL
 BEGIN
-    DENY INSERT, UPDATE, DELETE ON connectors.ConnectorOperations TO app_role;
+    REVOKE INSERT, UPDATE, DELETE ON connectors.ConnectorOperations FROM app_role;
+    DENY DELETE ON connectors.ConnectorRegistry     TO app_role;
+    DENY DELETE ON connectors.ConnectorCapabilities TO app_role;
+    DENY DELETE ON connectors.ConnectorOperations   TO app_role;
 END
 GO
 

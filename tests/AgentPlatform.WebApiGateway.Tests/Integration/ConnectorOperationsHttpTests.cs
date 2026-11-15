@@ -24,7 +24,15 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
     /// <param name="factory">The real, running Platform API host.</param>
     public ConnectorOperationsHttpTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
 
-    private async Task<HttpClient> ViewerAsync() => await (await PersonaTenant.CreateAsync()).ClientAsync(_factory, "Viewer");
+    /// <summary>Arranges the runtime-registered HttpApi 'request' operation (no migration seeds it; the Runner registers it at start).</summary>
+    private static Task ArrangeHttpApiAsync() => ConnectorCatalogTestSeed.EnsureHttpApiRequestOperationAsync(TestSupport.ConnectionString);
+
+    /// <summary>Arranges the HttpApi operation, then returns a Viewer client.</summary>
+    private async Task<HttpClient> ViewerAsync()
+    {
+        await ArrangeHttpApiAsync();
+        return await (await PersonaTenant.CreateAsync()).ClientAsync(_factory, "Viewer");
+    }
 
     private static async Task<JsonElement> JsonAsync(HttpResponseMessage response) =>
         (await response.Content.ReadFromJsonAsync<JsonElement>());
@@ -185,6 +193,7 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
     [Fact]
     public async Task ToolDraft_WithAnAvailableOperation_IsSaved_AndReadBackWithStatus()
     {
+        await ArrangeHttpApiAsync();
         using var admin = await (await PersonaTenant.CreateAsync()).ClientAsync(_factory, "Admin");
         var toolId = await CreateToolAsync(admin);
 
@@ -202,6 +211,7 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
     [Fact]
     public async Task ToolDraft_WithoutAnOperationKey_StillWorksOnHttpApi()
     {
+        await ArrangeHttpApiAsync();
         using var admin = await (await PersonaTenant.CreateAsync()).ClientAsync(_factory, "Admin");
         var toolId = await CreateToolAsync(admin);
 
@@ -219,6 +229,7 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
     public async Task ToolDraft_WithAPlannedOrUnknownOperation_Is400()
     {
         var tenant = await PersonaTenant.CreateAsync();
+        await ArrangeHttpApiAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var toolId = await CreateToolAsync(admin);
 

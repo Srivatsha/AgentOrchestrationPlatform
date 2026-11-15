@@ -109,6 +109,8 @@ public static class AgentInvokeTestSupport
     /// <returns>The world.</returns>
     public static async Task<World> CreateWorldAsync()
     {
+        // HttpApi registers itself at Runner start in real life; arrange its row and 'request' operation for the catalog readers.
+        await ConnectorCatalogTestSeed.EnsureHttpApiRequestOperationAsync(SqlTestSupport.ConnectionString);
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
         var tenantId = await SqlTestSupport.SeedTenantAsync(connection, $"agent-invoke-{Guid.NewGuid():N}");
         await SqlTestSupport.SeedTenantQuotaAsync(connection, tenantId);

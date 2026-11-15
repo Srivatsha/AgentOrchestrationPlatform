@@ -1,9 +1,11 @@
 // File: ConnectorOperationsCatalogTests.cs
 // Real-database tests for migration 0044_Connectors_OperationsCatalog.sql (build-connector-operations-catalog):
-// the seeded operations catalog (counts, statuses, JSON validity, the type_into secure-reference rule, the
-// "only HttpApi request is Available" honesty rule), the table's constraints, the read-only grant to app_role,
-// agents.ToolVersions.ConnectorOperationKey (composite foreign key, NULL allowed, frozen once Published) and the
-// migration being safe to run again.
+// the Planned-only operations seed (40 rows, Source 'Migration', no HttpApi rows: the Runner registers HttpApi itself),
+// the new ConnectorRegistry columns (EngineType, Source, nullable TenantId), the new ConnectorOperations columns
+// (SchemaVersion default 1, Source check), the shape of the table's constraints, the grants arrangement for the one
+// shared app_role (INSERT/UPDATE allowed for the registrar, DELETE denied), agents.ToolVersions.ConnectorOperationKey
+// (composite foreign key, NULL allowed, frozen once Published), and the migration plus the dev seed being safe to run again.
+// The re-run test ALTERs a trigger on agents.ToolVersions, so its class runs alone (no parallel collections).
 
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -13,9 +15,20 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.CatalogTestSupport;
 
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
+/// <summary>Collection that runs without any other collection in parallel, for tests that change shared schema objects.</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class SchemaMutatingCollection
+{
+    /// <summary>Name used by [Collection].</summary>
+    public const string Name = "SchemaMutating";
+}
+
 /// <summary>Asserts the shape, seed and guards of the connector operations catalog; see the file header.</summary>
+[Collection(SchemaMutatingCollection.Name)]
 public sealed class ConnectorOperationsCatalogTests
 {
+    private const string SeededOps = "FROM connectors.ConnectorOperations WHERE Source = 'Migration'";
+
     /// <summary>Reads rows as pipe-joined text so a test can compare whole result sets.</summary>
     /// <param name="sql">The query.</param>
     /// <returns>One string per row.</returns>
@@ -42,12 +55,18 @@ public sealed class ConnectorOperationsCatalogTests
     private static async Task<SqlException> FailsAsync(string sql, params (string Name, object? Value)[] parameters) =>
         await Assert.ThrowsAsync<SqlException>(() => ExecAsync(sql, parameters));
 
-    /// <summary>The seeded counts per connector and status are exactly the documented ones.</summary>
+    /// <summary>Runs a statement as app_user (a member of app_role, the shared runtime role) and reverts.</summary>
+    /// <param name="sql">The statement.</param>
+    private static Task AsAppUserAsync(string sql) => ExecAsync($"EXECUTE AS USER = 'app_user'; {sql}; REVERT;");
+
+    /// <summary>The seeded counts per connector and status are exactly the documented Planned ones; the migration seeds no HttpApi row.</summary>
     [Fact]
-    public async Task Seed_HasExpectedCountsAndStatusesPerConnector()
+    public async Task Seed_HasPlannedConnectorsOnly()
     {
-        var rows = await RowsAsync("SELECT ConnectorType, Status, COUNT(*) FROM connectors.ConnectorOperations GROUP BY ConnectorType, Status ORDER BY 1, 2;");
-        Assert.Equal(new[] { "BrowserAutomation|Planned|34", "HttpApi|Available|1", "Mainframe3270|Planned|4", "Slack|Planned|2" }, rows);
+        var rows = await RowsAsync($"SELECT ConnectorType, Status, COUNT(*) {SeededOps} GROUP BY ConnectorType, Status ORDER BY 1, 2;");
+        Assert.Equal(new[] { "BrowserAutomation|Planned|34", "Mainframe3270|Planned|4", "Slack|Planned|2" }, rows);
+        Assert.Equal(40, await ScalarAsync($"SELECT COUNT(*) {SeededOps};"));
+        Assert.Empty(await RowsAsync("SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType = 'HttpApi' AND Source = 'Migration';"));
     }
 
     /// <summary>The browser set is grouped into the five documented categories with the documented sizes.</summary>
@@ -58,12 +77,11 @@ public sealed class ConnectorOperationsCatalogTests
         Assert.Equal(new[] { "Browser session|11", "Element interaction|10", "High risk|3", "Reading and extraction|7", "Synchronization|3" }, rows);
     }
 
-    /// <summary>Only HttpApi.request is Available; every other operation is Planned (no runtime exists for them).</summary>
+    /// <summary>Nothing the migration seeds is Available: the honesty flag is only ever raised by a runtime registering itself.</summary>
     [Fact]
-    public async Task OnlyHttpApiRequest_IsAvailable()
+    public async Task MigrationSeed_HasNoAvailableOperation()
     {
-        var rows = await RowsAsync("SELECT ConnectorType + '.' + OperationKey FROM connectors.ConnectorOperations WHERE Status = 'Available';");
-        Assert.Equal(new[] { "HttpApi.request" }, rows);
+        Assert.Empty(await RowsAsync($"SELECT ConnectorType + '.' + OperationKey {SeededOps} AND Status <> 'Planned';"));
     }
 
     /// <summary>Risk is High for exactly the three flagged browser operations, all in the High risk category and all Planned.</summary>
@@ -75,12 +93,12 @@ public sealed class ConnectorOperationsCatalogTests
         Assert.Empty(await RowsAsync("SELECT 1 FROM connectors.ConnectorOperations WHERE Category = 'High risk' AND Risk <> 'High';"));
     }
 
-    /// <summary>Both schema columns are valid JSON Schema objects on every row; every row has an output schema.</summary>
+    /// <summary>Both schema columns are valid JSON Schema objects on every seeded row; every row has an output schema.</summary>
     [Fact]
     public async Task Seed_SchemasAreValidJsonObjects()
     {
-        var rows = await RowsAsync("SELECT ConnectorType + '.' + OperationKey + '|' + InputSchema + '|' + OutputSchema FROM connectors.ConnectorOperations;");
-        Assert.Equal(41, rows.Count);
+        var rows = await RowsAsync($"SELECT ConnectorType + '.' + OperationKey + '|' + InputSchema + '|' + OutputSchema {SeededOps};");
+        Assert.Equal(40, rows.Count);
         foreach (var row in rows)
         {
             var parts = row.Split('|', 3);
@@ -91,6 +109,34 @@ public sealed class ConnectorOperationsCatalogTests
                 Assert.Equal("object", doc.RootElement.GetProperty("type").GetString());
             }
         }
+    }
+
+    /// <summary>Seeded operations start at SchemaVersion 1 with Source 'Migration'; a row inserted without SchemaVersion also gets 1.</summary>
+    [Fact]
+    public async Task SchemaVersion_DefaultsToOne_AndSourceIsMigrationForTheSeed()
+    {
+        Assert.Equal(new[] { "1|Migration|40" }, await RowsAsync($"SELECT SchemaVersion, Source, COUNT(*) {SeededOps} GROUP BY SchemaVersion, Source;"));
+        var key = "ver_" + Guid.NewGuid().ToString("N")[..8];
+        try
+        {
+            await ExecAsync($"INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, Source) VALUES ('Slack', '{key}', 'x', 'x', 'x', '{{}}', '{{}}', 'Read', 'Definition');");
+            Assert.Equal(1, await ScalarAsync($"SELECT SchemaVersion FROM connectors.ConnectorOperations WHERE OperationKey = '{key}';"));
+            Assert.Equal(547, (await FailsAsync($"UPDATE connectors.ConnectorOperations SET SchemaVersion = 0 WHERE OperationKey = '{key}';")).Number);
+        }
+        finally
+        {
+            await ExecAsync($"DELETE FROM connectors.ConnectorOperations WHERE OperationKey = '{key}';");
+        }
+    }
+
+    /// <summary>Source has no default (every writer must say where the row came from) and only the three documented values pass.</summary>
+    [Fact]
+    public async Task OperationSource_IsRequiredAndChecked()
+    {
+        var noSource = await FailsAsync("INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect) VALUES ('Slack', 'no_source', 'x', 'x', 'x', '{}', '{}', 'Read');");
+        Assert.Equal(515, noSource.Number);
+        var bogus = await FailsAsync("INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, Source) VALUES ('Slack', 'bad_source', 'x', 'x', 'x', '{}', '{}', 'Read', 'Elsewhere');");
+        Assert.Equal(547, bogus.Number);
     }
 
     /// <summary>type_into offers literal text OR a credential scope reference, never both, and carries a scope hint.</summary>
@@ -142,35 +188,73 @@ public sealed class ConnectorOperationsCatalogTests
         Assert.Equal("Read", (await RowsAsync("SELECT SideEffect FROM connectors.ConnectorOperations WHERE ConnectorType = 'Mainframe3270' AND OperationKey = 'read_field';")).Single());
     }
 
-    /// <summary>The platform features table is untouched by the migration (dev seed rows only).</summary>
+    /// <summary>The Planned connectors' registry rows carry their engine, Source 'Migration' and no tenant; the same capability flags come from the schema migration.</summary>
     [Fact]
-    public async Task ConnectorCapabilities_AreUntouched()
+    public async Task PlannedConnectors_HaveEngineSourceAndCapabilities_FromTheMigration()
     {
-        var rows = await RowsAsync("SELECT r.ConnectorType, c.Capability FROM connectors.ConnectorCapabilities c JOIN connectors.ConnectorRegistry r ON r.ConnectorId = c.ConnectorId WHERE r.ConnectorType IN ('HttpApi','BrowserAutomation','Mainframe3270','Slack') ORDER BY 1, 2;");
-        Assert.Equal(new[] { "BrowserAutomation|FileUpload", "BrowserAutomation|ScreenRecording", "BrowserAutomation|Screenshot", "Mainframe3270|ScreenRecording", "Slack|FileUpload" }, rows);
+        var registry = await RowsAsync("SELECT ConnectorType, EngineType, Source, ISNULL(CONVERT(NVARCHAR(40), TenantId), 'null') FROM connectors.ConnectorRegistry WHERE ConnectorType IN ('BrowserAutomation','Mainframe3270','Slack') ORDER BY 1;");
+        Assert.Equal(new[] { "BrowserAutomation|Browser|Migration|null", "Mainframe3270|Mainframe3270|Migration|null", "Slack|Slack|Migration|null" }, registry);
+        var caps = await RowsAsync("SELECT r.ConnectorType, c.Capability FROM connectors.ConnectorCapabilities c JOIN connectors.ConnectorRegistry r ON r.ConnectorId = c.ConnectorId WHERE r.ConnectorType IN ('BrowserAutomation','Mainframe3270','Slack') ORDER BY 1, 2;");
+        Assert.Equal(new[] { "BrowserAutomation|FileUpload", "BrowserAutomation|ScreenRecording", "BrowserAutomation|Screenshot", "Mainframe3270|ScreenRecording", "Slack|FileUpload" }, caps);
+    }
+
+    /// <summary>The dev-seed HttpApi row names the HttpApi engine; EngineType and Source are NOT NULL and TenantId is nullable.</summary>
+    [Fact]
+    public async Task RegistryColumns_HaveTheDocumentedShape()
+    {
+        await CreateTenantAsync(); // ensures the HttpApi row exists even on a database seeded without the dev seed
+        Assert.Equal("HttpApi", (await RowsAsync("SELECT EngineType FROM connectors.ConnectorRegistry WHERE ConnectorType = 'HttpApi';")).Single());
+        var shape = await RowsAsync("SELECT name + '|' + CASE is_nullable WHEN 1 THEN 'null' ELSE 'notnull' END FROM sys.columns WHERE object_id = OBJECT_ID('connectors.ConnectorRegistry') AND name IN ('EngineType','Source','TenantId') ORDER BY name;");
+        Assert.Equal(new[] { "EngineType|notnull", "Source|notnull", "TenantId|null" }, shape);
+        Assert.Empty(await RowsAsync("SELECT 1 FROM connectors.ConnectorRegistry WHERE EngineType = '' OR TenantId IS NOT NULL;"));
+    }
+
+    /// <summary>A registry row needs an engine and a valid Source; TenantId must name a real tenant; ConnectorType stays globally unique.</summary>
+    [Fact]
+    public async Task RegistryConstraints_AreEnforced()
+    {
+        Assert.Equal(515, (await FailsAsync("INSERT INTO connectors.ConnectorRegistry (ConnectorType, DisplayName, Version, Source) VALUES ('NoEngine', 'x', '1', 'Builtin');")).Number);
+        Assert.Equal(515, (await FailsAsync("INSERT INTO connectors.ConnectorRegistry (ConnectorType, DisplayName, Version, EngineType) VALUES ('NoSource', 'x', '1', 'X');")).Number);
+        Assert.Equal(547, (await FailsAsync("INSERT INTO connectors.ConnectorRegistry (ConnectorType, DisplayName, Version, EngineType, Source) VALUES ('BadSource', 'x', '1', 'X', 'Elsewhere');")).Number);
+        Assert.Equal(547, (await FailsAsync("INSERT INTO connectors.ConnectorRegistry (ConnectorType, DisplayName, Version, EngineType, Source, TenantId) VALUES ('BadTenant', 'x', '1', 'X', 'Definition', NEWID());")).Number);
+
+        var tenant = await CreateTenantAsync();
+        var type = "TenantCustom" + Guid.NewGuid().ToString("N")[..8];
+        try
+        {
+            await ExecAsync("INSERT INTO connectors.ConnectorRegistry (ConnectorType, DisplayName, Version, EngineType, Source, TenantId) VALUES (@C, 'x', '1', 'HttpApi', 'Definition', @T);", ("@C", type), ("@T", tenant));
+            var duplicate = await FailsAsync("INSERT INTO connectors.ConnectorRegistry (ConnectorType, DisplayName, Version, EngineType, Source, TenantId) VALUES (@C, 'x', '1', 'HttpApi', 'Definition', NULL);", ("@C", type));
+            Assert.Equal(2627, duplicate.Number);
+        }
+        finally
+        {
+            await ExecAsync("DELETE FROM connectors.ConnectorRegistry WHERE ConnectorType = @C;", ("@C", type));
+            await ExecAsync("DELETE FROM tenancy.Tenants WHERE TenantId = @T;", ("@T", tenant));
+        }
     }
 
     /// <summary>A second row with the same connector and key is refused (unique constraint).</summary>
     [Fact]
     public async Task DuplicateKey_IsRefused()
     {
-        var error = await FailsAsync(InsertSql("HttpApi", "request", "Read", "Normal", "Planned"));
+        var error = await FailsAsync(InsertSql("Slack", "post_message", "Read", "Normal", "Planned"));
         Assert.Equal(2627, error.Number);
     }
 
-    /// <summary>Bad SideEffect, Risk, Status, key format, non-JSON schemas and an unknown connector are each refused, and refused rows leave nothing behind.</summary>
+    /// <summary>Bad SideEffect, Risk, Status, key format and an unknown connector are each refused, and refused rows leave nothing behind.</summary>
     [Theory]
-    [InlineData("HttpApi", "bad_side", "Delete", "Normal", "Planned", 547)]
-    [InlineData("HttpApi", "bad_risk", "Read", "Critical", "Planned", 547)]
-    [InlineData("HttpApi", "bad_status", "Read", "Normal", "Live", 547)]
-    [InlineData("HttpApi", "Bad-Key", "Read", "Normal", "Planned", 547)]
-    [InlineData("HttpApi", "", "Read", "Normal", "Planned", 547)]
+    [InlineData("Slack", "bad_side", "Delete", "Normal", "Planned", 547)]
+    [InlineData("Slack", "bad_risk", "Read", "Critical", "Planned", 547)]
+    [InlineData("Slack", "bad_status", "Read", "Normal", "Live", 547)]
+    [InlineData("Slack", "Bad-Key", "Read", "Normal", "Planned", 547)]
+    [InlineData("Slack", "", "Read", "Normal", "Planned", 547)]
     [InlineData("NoSuchConnector", "x", "Read", "Normal", "Planned", 547)]
     public async Task InvalidValues_AreRefused(string connector, string key, string side, string risk, string status, int expectedError)
     {
+        var before = await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectorOperations;");
         var error = await FailsAsync(InsertSql(connector, key, side, risk, status));
         Assert.Equal(expectedError, error.Number);
-        Assert.Equal(41, await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectorOperations;"));
+        Assert.Equal(before, await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectorOperations;"));
     }
 
     /// <summary>A schema column that is not JSON is refused.</summary>
@@ -178,34 +262,57 @@ public sealed class ConnectorOperationsCatalogTests
     public async Task NonJsonSchema_IsRefused()
     {
         var error = await FailsAsync(
-            "INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect) VALUES ('HttpApi', 'not_json', 'x', 'x', 'x', 'not json', '{}', 'Read');");
+            "INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, Source) VALUES ('Slack', 'not_json', 'x', 'x', 'x', 'not json', '{}', 'Read', 'Definition');");
         Assert.Equal(547, error.Number);
         error = await FailsAsync(
-            "INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect) VALUES ('HttpApi', 'not_json', 'x', 'x', 'x', '{}', '[', 'Read');");
+            "INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, Source) VALUES ('Slack', 'not_json', 'x', 'x', 'x', '{}', '[', 'Read', 'Definition');");
         Assert.Equal(547, error.Number);
     }
 
-    /// <summary>app_role is DENIED insert, update and delete on the catalog (and keeps SELECT through the schema grant).</summary>
+    /// <summary>On the three catalog tables app_role holds only a DENY on DELETE; INSERT and UPDATE stay with the schema-wide grant for the registrar.</summary>
     [Fact]
-    public async Task AppRole_IsDeniedWrites_OnTheCatalog()
+    public async Task AppRole_DeleteIsDenied_OnAllThreeCatalogTables()
     {
-        var rows = await RowsAsync(
-            @"SELECT p.permission_name + '|' + p.state_desc FROM sys.database_permissions p
-              WHERE p.class = 1 AND p.grantee_principal_id = DATABASE_PRINCIPAL_ID('app_role')
-                AND p.major_id = OBJECT_ID('connectors.ConnectorOperations') ORDER BY 1;");
-        Assert.Equal(new[] { "DELETE|DENY", "INSERT|DENY", "UPDATE|DENY" }, rows);
+        foreach (var table in new[] { "ConnectorRegistry", "ConnectorCapabilities", "ConnectorOperations" })
+        {
+            var rows = await RowsAsync(
+                $@"SELECT p.permission_name + '|' + p.state_desc FROM sys.database_permissions p
+                   WHERE p.class = 1 AND p.grantee_principal_id = DATABASE_PRINCIPAL_ID('app_role')
+                     AND p.major_id = OBJECT_ID('connectors.{table}') ORDER BY 1;");
+            Assert.Equal(new[] { "DELETE|DENY" }, rows);
+        }
     }
 
-    /// <summary>The "request" operation's schema matches the mapper's tool input (any argument object) and documents the pinned config.</summary>
+    /// <summary>
+    /// Behaviour of the shared runtime principal (app_user, a member of app_role): it can register (INSERT, UPDATE) in
+    /// the three catalog tables and read them, but cannot DELETE. The Platform API shares this principal today, so it
+    /// is not read-only; that isolation gap is documented in the migration header.
+    /// </summary>
     [Fact]
-    public async Task HttpApiRequest_DescribesWhatTheMapperAccepts()
+    public async Task AppUser_CanRegisterButNotDelete_InTheCatalog()
     {
-        var rows = await RowsAsync("SELECT InputSchema FROM connectors.ConnectorOperations WHERE ConnectorType = 'HttpApi' AND OperationKey = 'request';");
-        using var doc = JsonDocument.Parse(Assert.Single(rows));
-        Assert.True(doc.RootElement.GetProperty("additionalProperties").GetBoolean());
-        var methods = doc.RootElement.GetProperty("x-operationConfigSchema").GetProperty("properties").GetProperty("method").GetProperty("enum")
-            .EnumerateArray().Select(e => e.GetString()).OrderBy(x => x, StringComparer.Ordinal).ToArray();
-        Assert.Equal(new[] { "DELETE", "GET", "HEAD", "PATCH", "POST", "PUT" }, methods);
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var type = "RegTest" + suffix;
+        var key = "reg_" + suffix;
+        try
+        {
+            await AsAppUserAsync($"INSERT INTO connectors.ConnectorRegistry (ConnectorType, DisplayName, Version, EngineType, Source) VALUES ('{type}', 'x', '1', 'HttpApi', 'Builtin')");
+            await AsAppUserAsync($"UPDATE connectors.ConnectorRegistry SET Version = '2' WHERE ConnectorType = '{type}'");
+            await AsAppUserAsync($"INSERT INTO connectors.ConnectorCapabilities (ConnectorId, Capability) SELECT ConnectorId, 'TestCap' FROM connectors.ConnectorRegistry WHERE ConnectorType = '{type}'");
+            await AsAppUserAsync($"INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, Source) VALUES ('{type}', '{key}', 'x', 'x', 'x', '{{}}', '{{}}', 'Read', 'Builtin')");
+            await AsAppUserAsync($"UPDATE connectors.ConnectorOperations SET SchemaVersion = 2 WHERE OperationKey = '{key}'");
+            Assert.Equal(2, await ScalarAsync($"SELECT SchemaVersion FROM connectors.ConnectorOperations WHERE OperationKey = '{key}';"));
+
+            Assert.Equal(229, (await FailsAsync($"EXECUTE AS USER = 'app_user'; DELETE FROM connectors.ConnectorOperations WHERE OperationKey = '{key}'; REVERT;")).Number);
+            Assert.Equal(229, (await FailsAsync($"EXECUTE AS USER = 'app_user'; DELETE FROM connectors.ConnectorCapabilities WHERE Capability = 'TestCap'; REVERT;")).Number);
+            Assert.Equal(229, (await FailsAsync($"EXECUTE AS USER = 'app_user'; DELETE FROM connectors.ConnectorRegistry WHERE ConnectorType = '{type}'; REVERT;")).Number);
+            Assert.Equal(1, await ScalarAsync($"SELECT COUNT(*) FROM connectors.ConnectorOperations WHERE OperationKey = '{key}';"));
+            await AsAppUserAsync("SELECT COUNT(*) FROM connectors.ConnectorOperations");
+        }
+        finally
+        {
+            await ExecAsync($"DELETE FROM connectors.ConnectorOperations WHERE OperationKey = '{key}'; DELETE FROM connectors.ConnectorCapabilities WHERE Capability = 'TestCap'; DELETE FROM connectors.ConnectorRegistry WHERE ConnectorType = '{type}';");
+        }
     }
 
     /// <summary>A tool version may have no operation key (existing rows), or one that exists for its connector; an unknown or cross-connector key is refused.</summary>
@@ -252,20 +359,53 @@ public sealed class ConnectorOperationsCatalogTests
         Assert.Equal(50332, error.Number);
     }
 
-    /// <summary>Running the migration script again changes no row, schema text or count, and the dev seed script is also safe to run again.</summary>
+    /// <summary>
+    /// Running the migration script and the dev seed again (on a database that already holds every row) changes no row,
+    /// schema text or count, and does not touch a runtime-registered (Builtin) HttpApi row. The class runs alone because
+    /// the script ALTERs a trigger on agents.ToolVersions, which other tests use.
+    /// </summary>
     [Fact]
     public async Task Migration_IsRerunnable()
     {
-        const string fingerprint = "SELECT (SELECT COUNT(*) FROM connectors.ConnectorOperations), (SELECT COUNT(*) FROM connectors.ConnectorRegistry), (SELECT COUNT(*) FROM connectors.ConnectorCapabilities), (SELECT CHECKSUM_AGG(CHECKSUM(ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, CredentialScopeHint, Risk, Status, MinConnectorVersion, SortOrder)) FROM connectors.ConnectorOperations);";
+        await CreateTenantAsync(); // arranges the Builtin HttpApi row and its 'request' operation
+        const string fingerprint = "SELECT (SELECT COUNT(*) FROM connectors.ConnectorOperations), (SELECT COUNT(*) FROM connectors.ConnectorRegistry), (SELECT COUNT(*) FROM connectors.ConnectorCapabilities), (SELECT CHECKSUM_AGG(CHECKSUM(ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, CredentialScopeHint, Risk, Status, MinConnectorVersion, SortOrder, SchemaVersion, Source)) FROM connectors.ConnectorOperations), (SELECT CHECKSUM_AGG(CHECKSUM(ConnectorId, ConnectorType, DisplayName, Version, EngineType, Source, TenantId)) FROM connectors.ConnectorRegistry);";
         var before = await RowsAsync(fingerprint);
         await RunScriptAsync(Path.Combine("Schema", "0044_Connectors_OperationsCatalog.sql"));
+        await RunScriptAsync(Path.Combine("DevSeed", "0002_DevConnectorRegistry.sql"));
         await RunScriptAsync(Path.Combine("DevSeed", "0002_DevConnectorRegistry.sql"));
         Assert.Equal(before, await RowsAsync(fingerprint));
     }
 
+    /// <summary>
+    /// Re-running the migration converges a drifted Migration-owned row back to the script and raises SchemaVersion by one
+    /// because its schema changed; a second run changes nothing. SchemaVersion is reset afterwards so the seed assertions hold.
+    /// </summary>
+    [Fact]
+    public async Task Migration_Rerun_ConvergesDriftAndBumpsSchemaVersion()
+    {
+        const string probe = "SELECT SchemaVersion, DisplayName, InputSchema FROM connectors.ConnectorOperations WHERE ConnectorType = 'Slack' AND OperationKey = 'post_message';";
+        var original = (await RowsAsync(probe)).Single();
+        try
+        {
+            await ExecAsync("UPDATE connectors.ConnectorOperations SET DisplayName = 'drifted', InputSchema = '{\"type\":\"object\"}' WHERE ConnectorType = 'Slack' AND OperationKey = 'post_message';");
+            await RunScriptAsync(Path.Combine("Schema", "0044_Connectors_OperationsCatalog.sql"));
+            var converged = (await RowsAsync(probe)).Single();
+            Assert.StartsWith("2|", converged, StringComparison.Ordinal);
+            Assert.Equal(original[2..], converged[2..]);
+            await RunScriptAsync(Path.Combine("Schema", "0044_Connectors_OperationsCatalog.sql"));
+            Assert.Equal(converged, (await RowsAsync(probe)).Single());
+        }
+        finally
+        {
+            await ExecAsync("UPDATE connectors.ConnectorOperations SET SchemaVersion = 1 WHERE ConnectorType = 'Slack' AND OperationKey = 'post_message';");
+        }
+
+        Assert.Equal(original, (await RowsAsync(probe)).Single());
+    }
+
     /// <summary>Builds an INSERT of a catalog row with valid JSON and the given enum-like values.</summary>
     private static string InsertSql(string connector, string key, string side, string risk, string status) =>
-        $"INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, Risk, Status) VALUES ('{connector}', '{key}', 'x', 'x', 'x', '{{}}', '{{}}', '{side}', '{risk}', '{status}');";
+        $"INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, Risk, Status, Source) VALUES ('{connector}', '{key}', 'x', 'x', 'x', '{{}}', '{{}}', '{side}', '{risk}', '{status}', 'Definition');";
 
     /// <summary>Inserts a Draft tool and tool version for HttpApi with the given operation key.</summary>
     /// <param name="tenantId">Owning tenant.</param>
