@@ -142,13 +142,15 @@ public sealed class PlatformSecretProviderTests
     public async Task GetKeyRing_ParsesAndTracksVersions()
     {
         var (provider, store, _, _) = Create();
-        store.Put("ring/x", TestData.RingJson("k1", "k1"));
+        var k1 = TestData.NewKey();
+        store.Put("ring/x", TestData.RingOf("k1", 0, new Dictionary<string, string?> { ["k1"] = k1 }));
         var name = new SecretName("ring/x");
         var first = await provider.GetKeyRingAsync(name);
         Assert.Same(first, await provider.GetKeyRingAsync(name));
         Assert.Equal("k1", first.ActiveId);
 
-        store.Put("ring/x", TestData.RingJson("k2", "k1", "k2"));
+        // The new ring activates k2, so it carries a higher generation (VS-08); k1 keeps its material.
+        store.Put("ring/x", TestData.RingOf("k2", 1, new Dictionary<string, string?> { ["k1"] = k1, ["k2"] = TestData.NewKey() }));
         await provider.RefreshAsync();
         var second = await provider.GetKeyRingAsync(name);
         Assert.Equal("k2", second.ActiveId);

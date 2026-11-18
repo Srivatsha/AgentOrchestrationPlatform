@@ -97,6 +97,18 @@ public interface IPlatformSecretProvider
     /// <returns>The parsed, validated ring.</returns>
     Task<SecretKeyRing> GetKeyRingAsync(SecretName name, CancellationToken ct = default);
 
+    /// <summary>Gets a symmetric signing key ring (the user-token key); a plain base64 key (the pre-ring value) is accepted as the one-key ring "legacy".</summary>
+    /// <param name="name">The logical name.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>The last accepted ring (a refused refresh keeps the previous one).</returns>
+    Task<SecretKeyRing> GetSigningKeyRingAsync(SecretName name, CancellationToken ct = default);
+
+    /// <summary>Gets a PEM key set (the Runner's key pairs or the Platform API's public keys); one plain PEM is accepted as the one-key set "legacy".</summary>
+    /// <param name="name">The logical name.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>The last accepted set (a refused refresh keeps the previous one).</returns>
+    Task<SecretPemKeySet> GetPemKeySetAsync(SecretName name, CancellationToken ct = default);
+
     /// <summary>Refreshes every cached secret now (a failed refresh keeps the last good value until the maximum staleness).</summary>
     /// <param name="ct">Cancellation.</param>
     Task RefreshAsync(CancellationToken ct = default);

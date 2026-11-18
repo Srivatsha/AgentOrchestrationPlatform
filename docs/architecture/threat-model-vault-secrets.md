@@ -59,7 +59,8 @@ the LLM per-tenant provider-key Vault path beyond its token handling (documented
   Addresses must be https, http only to loopback (`SecretHttp.RequireSecureAddress`). Closed, except: Azure `Authority` is not checked
   (VS-09).
 - **T (tampered response):** responses are parsed defensively; key rings are validated (`SecretKeyRing.Parse`). A malicious or
-  compromised vault can still choose the active key (VS-08).
+  compromised vault cannot silently drop a key or change the active key: a refreshed ring must follow the rotation rules or it is
+  refused and flagged (VS-08, closed). A writer who also raises the generation can still rotate, which is the vault's own authority.
 - **I (token disclosure):** HashiCorp sends `X-Vault-Token`, which .NET keeps on an automatic redirect, so a 3xx from the vault
   address (or a load balancer in front of it) hands the token to the redirect host. Verified by probe (VS-06).
 - **D (vault slow or down):** per-request timeout, stale-while-failing up to `MaxStaleness`, 10 second backoff, fail at start for
@@ -79,10 +80,12 @@ the LLM per-tenant provider-key Vault path beyond its token handling (documented
 ### TB3 Vault value into process memory
 - **I:** `SecretValue` and `SecretKeyRing` print redacted; values are not cached on disk. The overlay puts A3, A4 and A7 into
   `IConfiguration`, where any code that dumps configuration would see them. No route or log dumps configuration today (grep for
-  `GetDebugView` and `AsEnumerable` outside the guard found none). Accepted residual, see VS-15.
-- **T (rotation and downgrade):** any version change raises `Rotated`; there is no check that a new ring keeps the old ids or that its
-  active id is newer, so a vault writer (or disabling the newest Azure version) can force an old or attacker-known key active
-  (VS-08). Conjur can miss rotations entirely (VS-03).
+  `GetDebugView` and `AsEnumerable` outside the guard found none). Accepted residual, see VS-15 (connection strings and OTLP headers still
+  need a restart to change; the signing and encryption keys do not).
+- **T (rotation and downgrade):** every key set (ring or PEM set) passes `KeySetChangePolicy` before it replaces the last accepted one: a
+  lower generation, a changed active id without a higher generation, a dropped id that was not announced (or was the active key), and a
+  key id that kept its name with new material are all refused; the host keeps the last good set, logs a warning with no id or path, and
+  `ISecretHealth` reports `RefusedRefresh` (VS-08, closed). Conjur can miss rotations entirely (VS-03, closed).
 - **Separation of A1 from the Platform API:** in code, the Platform API never asks for `service-auth/runner-private-key` and refuses
   a "public" key that contains `PRIVATE KEY` (`PlatformAuthentication.ValidateConfiguration`). But the provider will read any name
   under the host's prefix, so the real control is the vault policy of the Platform API's identity, which nothing documents (VS-02).
@@ -113,9 +116,10 @@ the LLM per-tenant provider-key Vault path beyond its token handling (documented
 - **S:** the Runner reads A1 from the provider and re-checks the version on each mint (`ServiceTokenIssuer.LoadKey`); RSA 2048 or
   more; a PEM without the private half is refused. The Platform API gets only the public key and refuses private material. Closed in
   code; A1 separation at the vault is VS-02.
-- **D (rotation):** the Runner switches keys on the next mint, but the Platform API reads the public key once at start and supports a
-  single key, so a private-key rotation is an outage until the Platform API restarts. `docs/secrets.md` says "run both keys during
-  the change window", which the Platform API cannot do (VS-15).
+- **D (rotation):** the Runner holds a private key SET (primary and secondary) and signs with the active one, re-checked on each mint;
+  the Platform API holds the matching public key SET, accepts a service token from either listed key, and swaps the set without a
+  restart (`PlatformKeySetRefresher`, `ServiceVerificationKeys`). The three-step procedure in `docs/secrets.md` therefore has no outage
+  (VS-15, closed). A key that is not listed is refused.
 
 ### TB7 Credential Broker
 - **Platform API to Broker:** `AddAssetsService(..., credentialBrokerReachable: false)` registers `UnreachableCredentialBrokerClient`
@@ -156,14 +160,14 @@ security property; **Low** hardening. "Blocking" means it must be fixed before P
 | VS-05 | Medium | Guard heuristic gaps (verified by probe): `DurableTask:ConnectionString` with `Password=`, leaves ending `AccountKey`, `SigningKey`, `SecretKey`, `Passphrase`, `Credentials`, PEM private key values, array leaves (`...:ClientSecrets:0`). | Apply the password rule to any key whose leaf ends in `ConnectionString`; add the suffixes `Key` (allowlisting known non-secret `*Key` names), `Passphrase`, `Credential`, `Credentials`, `ConnectionString`; refuse any value containing `PRIVATE KEY-----`; check the parent segment when the leaf is a number. | Closed (rev 1): `ProductionSecretGuard`; tests `GuardWideningTests` | A05, A02 |
 | VS-06 | Medium | Vault token forwarded on redirect (verified by probe): `SecretStoreFactory` builds `SocketsHttpHandler` with automatic redirects on, and .NET keeps `X-Vault-Token` across a redirect. | `AllowAutoRedirect = false` in `SecretStoreFactory.Create`; a 3xx then maps to "unavailable". Test with a loopback listener returning 307. | Closed (rev 1): `SecretStoreFactory` (`AllowAutoRedirect = false`); test `NoRedirectTests` | A02, A07 |
 | VS-07 | Spec, escalated | See E1. | | Escalated | A01, A07 |
-| VS-08 | Medium | Key ring downgrade: a refresh accepts any new ring, including one that drops old ids (old ciphertext becomes undecryptable) or makes an old or foreign key active; disabling the newest Azure version reverts "current" to an older one. | Refuse (keep the last ring, warn) a ring that drops ids the previous ring held or whose active id was retired; for numeric versions refuse a lower version than the cached one. Emit a value-free rotation event for audit. | Deferred: needs an owner decision on the rotation and retirement procedure (owner: Security Architect) | A08, A02 |
+| VS-08 | Medium | Key ring downgrade: a refresh accepts any new ring, including one that drops old ids (old ciphertext becomes undecryptable) or makes an old or foreign key active; disabling the newest Azure version reverts "current" to an older one. | Refuse (keep the last ring, warn) a ring that drops ids the previous ring held or whose active id was retired; for numeric versions refuse a lower version than the cached one. Emit a value-free rotation event for audit. | Closed (rev 2, owner decision): `KeySetChangePolicy` (generation, announced drops, no silent active change, material unchanged) applied in `PlatformSecretProvider.Accept` for the artifact and LLM rings, the user-token key and the Runner key sets; `ISecretHealth` and `GET /api/v1/admin/secret-health` flag `RefusedRefresh`; tests `RefreshRefusalTests`, `SecretHealthHttpTests`. The value-free audit event is the warning log plus the status | A08, A02 |
 | VS-09 | Low | Azure `Authority` is not validated: an http authority would send the federated assertion in clear. | `SecretHttp.RequireSecureAddress(options.Authority, ...)` and require https in the constructor; test. | Closed (rev 1): `AzureKeyVaultSecretStore` constructor; test `AzureAuthorityTests` | A02, A05 |
 | VS-10 | Low | The environment name is the single switch for every relaxation; `ASPNETCORE_ENVIRONMENT`/`DOTNET_ENVIRONMENT=Development` in a production deployment turns the guard off and allows static tokens, the Development adapter, the in-memory Broker and key generation. | Deployment manifests must pin the environment; optionally refuse Development when `KUBERNETES_SERVICE_HOST` is set unless an explicit dev opt-in is present. | Deferred to the deployment chunk (owner: DevOps Dev) | A05 |
 | VS-11 | Low (pre-existing semantics, now live) | HashiCorp lease role ignores `TargetType`; static names lower-case and carry no tenant; the Vault lease outlives the Broker's clamp (role `default_ttl`); a lease issued at Vault is orphaned if the audit write then fails; the role is only URL-escaped (`.` and `..` pass). | Role `<target>-<scope>` validated against `^[a-z0-9-]+$`; document that each Vault role's `default_ttl` and `max_ttl` must not exceed the Broker's `MaxTtl`; revoke on audit failure. Tenant in the name follows E1. | Deferred to `build-connector-credentials` (owner: Backend Dev) | A01, A04 |
 | VS-12 | Low | Fail-open defaults: consumers use legacy settings when `SecretsSeamState` is missing; `AddCredentialBroker(environment: null)` means Development. Correct in today's three hosts. | Outside Development, throw when the seam state is missing; make `environment` required; an architecture test that each host calls `AddPlatformSecrets` before component registration. | Open, follow-up (Backend Dev) | A05 |
 | VS-13 | Low | HashiCorp re-logs-in on every 403, including real policy denials (login amplification); token and expiry fields are written outside the gate. | Re-login only when the token is known to be expired or on a "permission denied" with a token older than its lease; write token and expiry as one immutable pair. | Open, follow-up | A04 |
 | VS-14 | Low | Response bodies from vault, IMDS and token endpoints are read without a size limit. | Cap reads (for example 1 MiB) in `SecretHttp`. | Closed (rev 1): `SecretHttp.MaxResponseBytes`; test `ResponseCapTests` | A04 |
-| VS-15 | Low (docs) | Overlaid values (connection strings, signing key, public key, OTLP headers) and S3 static keys are read once; rotating them needs a restart. The Platform API supports one service public key, so "run both keys during the change window" in `docs/secrets.md` is not possible. | Document restart-required secrets; fix the rotation text, or add a second accepted public key later. | Open, follow-up (DevOps Dev) | A05 |
+| VS-15 | Low (docs) | Overlaid values (connection strings, signing key, public key, OTLP headers) and S3 static keys are read once; rotating them needs a restart. The Platform API supports one service public key, so "run both keys during the change window" in `docs/secrets.md` is not possible. | Document restart-required secrets; fix the rotation text, or add a second accepted public key later. | Closed (rev 2, owner decision): two keys, primary and secondary, for every rotatable secret with a verifier or decryptor side (artifact and LLM KEK rings, user-token key, Runner key pair); the Platform API accepts both Runner public keys and both user-token keys and follows the vault without a restart (`PlatformKeySetRefresher`, `UserSigningKeys`, `ServiceVerificationKeys`); the `docs/secrets.md` rotation section is the three-step procedure; tests `RotationProcedureTests`. Still restart-required, and documented as such: connection strings, OTLP headers, S3 static keys | A05 |
 | VS-16 | Low (docs) | `SecretName.ToString()` returns the logical name and is described as safe in diagnostics, contrary to `docs/secrets.md`. Inner exceptions may name file paths and the vault host. | Align the doc and the comment (logical names are not secrets, but are not logged). | Closed (rev 1): `SecretName.ToString()` is redacted; test `SecretNameRedactionTests` | A09 |
 
 ### Closed controls (with evidence)
@@ -181,6 +185,9 @@ security property; **Low** hardening. "Blocking" means it must be fixed before P
 | Platform API refuses private material as its "public" key | `PlatformAuthentication.ValidateConfiguration` (pre-existing) |
 | TLS validation never disabled | grep: no certificate validation callback or `DangerousAcceptAny` in `src` or `tests` |
 | No committed key material | `git diff master..HEAD`: no PEM header, no new base64 key; `.dev-keys/` ignored |
+| A refreshed key set that drops or silently changes a key is refused, the last good set stays, the status flag is raised (VS-08) | `RefreshRefusalTests` (refusal cases, last good kept, status, no id or key in the log), `ArtifactAndLlmConsumers_KeepTheLastGoodRing_WhenARefreshIsRefused` |
+| Two keys with the three-step rotation, no restart (VS-15) | `RotationProcedureTests` (artifact ring, user-token key with the real validation parameters, Runner key pair with the real issuer), `LegacySingleValues_StillLoad_AndAreFlagged` |
+| Secret-health route is Admin-only and value-free | `SecretHealthHttpTests`; `SecretHealthController` (user policy `personas.manage`) |
 
 ## 6. Escalations (spec level)
 
@@ -188,7 +195,8 @@ security property; **Low** hardening. "Blocking" means it must be fixed before P
   table; `/credentials/revoke` trusts the whole lease from the request body. Spec section 11 relies on network isolation alone. With
   real vault leases this is exploitable (VS-01 is the chunk-level mitigation, not the fix). Proposed: service-token authentication
   on Broker routes (`svc.*` permission), and a persisted lease record so revoke looks up `BackendLeaseId` by the Broker's own
-  `LeaseId` and checks the run. Route to the owner through the Architect.
+  `LeaseId` and checks the run. Route to the owner through the Architect. **Status (owner, 2026-11-18): planned in
+  `build-connector-credentials`, not in this branch.**
 
 ## 7. What this review could not verify
 

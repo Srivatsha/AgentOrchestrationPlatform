@@ -98,11 +98,28 @@ Checked and found to hold no secret: `SmtpEmail` (host, port, from address only)
 
 ## 7. Review items deferred (Security Engineer review, revision 1)
 
-Closed in revision 1: VS-01 to VS-06, VS-09, VS-14, VS-16 (see `docs/architecture/threat-model-vault-secrets.md` for the code and test of each). The rest are deliberately deferred, not forgotten:
+Closed in revision 1: VS-01 to VS-06, VS-09, VS-14, VS-16 (see `docs/architecture/threat-model-vault-secrets.md` for the code and test of each). Closed in revision 2 (owner decisions, 2026-11-18): VS-08 and VS-15, below. The rest are deliberately deferred, not forgotten:
 
-- **VS-08** key ring downgrade on refresh: deferred until the owner decides the rotation and retirement procedure (owner: Security Architect).
+- **E1** Credential Broker caller authentication and lease ownership: **planned in `build-connector-credentials`** (owner, 2026-11-18); not in this branch.
+- **VS-08** key ring downgrade on refresh: **closed (rev 2).** `KeySetChangePolicy` (`VersionedKeySet.cs`), applied by `PlatformSecretProvider.Accept` to every key set; tests `RefreshRefusalTests`, `SecretHealthHttpTests`. See section 8.
+- **VS-15** overlaid values and static S3 keys are read once: **closed (rev 2)** for the keys that matter: two keys (primary and secondary) with a no-restart three-step rotation for the artifact and LLM KEK rings, the user-token key and the Runner key pair; tests `RotationProcedureTests`. Connection strings, OTLP headers and S3 static keys still need a restart and are documented as such.
 - **VS-10** the environment name is the single switch for every relaxation: deferred to the deployment chunk (owner: DevOps Dev).
 - **VS-11** HashiCorp lease role, static credential names without a tenant, Vault role TTLs above the Broker clamp: deferred to `build-connector-credentials` (owner: Backend Dev).
 - **VS-12** fail-open defaults when the seam state is missing or the environment is null: deferred follow-up; correct in today's three hosts.
 - **VS-13** HashiCorp re-login on every 403 (login amplification): deferred follow-up.
-- **VS-15** overlaid values and static S3 keys are read once, so rotating them needs a restart: deferred follow-up (DevOps Dev, runbook).
+
+## 8. Key sets: generation, refusal and health (revision 2)
+
+Every rotatable key secret is a **key set** with two keys, primary and secondary (like Azure storage keys). Wire format (JSON; every field after `keys` is optional and a missing one means "unknown or zero"): `{"active","generation","rotatedAt","retired":[ids],"createdAt":{id:ISO8601},"keys":{id:material}}`. Material is base64 of 32 bytes (the symmetric rings: artifact KEK, LLM KEK, user-token key) or PEM text (the Runner's private key set and the Platform API's public key set). A pre-ring single value (a plain base64 key or one PEM) still loads as the one-key set `legacy`, generation 0, and is reported as needing rotation.
+
+A refreshed set replaces the last accepted one only if all of these hold, otherwise it is **refused** (the host keeps the last good set, logs a warning with no key id, name or path, and `ISecretHealth` says `RefusedRefresh` with the reason):
+1. the generation did not go down (`GenerationRegressed`);
+2. no key id kept its name with different material (`KeyMaterialChanged`);
+3. a changed active id comes with a strictly higher generation (`UnannouncedActivation`);
+4. every dropped id comes with a strictly higher generation, is named in `retired` (in the new set or the previous one), and was not the previous active id (`DroppedKeyInUse`);
+5. the text parses (`InvalidRing`).
+The first set a host reads is always accepted (a host must be able to start on what the vault holds).
+
+`ISecretHealth` (Secrets.Application) reports per secret name `Ok`, `RotationNeeded` (only one key where two are expected: `SingleKeyOnly`; or a key older than `Secrets:Rotation:MaxAgeDays`, default 90, by its `createdAt`: `KeyTooOld`; a key without `createdAt` is of unknown age and is not flagged) or `RefusedRefresh`. Names and fixed strings only. The Platform API exposes it to tenant Admins at `GET /api/v1/admin/secret-health`.
+
+Rotation procedure (details in `docs/secrets.md`): 1 regenerate the secondary (new id, old one in `retired`, generation up); 2 switch signing or encryption to it (active id changes, generation up); 3 after the change window regenerate the old primary (new id, old one in `retired`, generation up). Verification and decryption accept both listed keys at every step, with no restart: the Platform API swaps its user-token and Runner public key sets in place (`PlatformKeySetRefresher`).

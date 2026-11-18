@@ -8,6 +8,7 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using AgentPlatform.PlatformApi.Security.Authentication;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
@@ -21,10 +22,15 @@ public sealed class DevTokenIssuer
 
     /// <summary>Creates the issuer over the bound <see cref="JwtOptions"/>.</summary>
     /// <param name="options">The signing key, issuer, audience, and token lifetime to issue under.</param>
-    public DevTokenIssuer(IOptions<JwtOptions> options)
+    /// <param name="keys">The live user signing key set (VS-15): when present, tokens are signed with its active key and carry its id as "kid".</param>
+    public DevTokenIssuer(IOptions<JwtOptions> options, UserSigningKeys? keys = null)
     {
         _options = options.Value;
+        _keys = keys;
     }
+
+    /// <summary>The live key set; null when the issuer is built without one (it then signs with the configured key).</summary>
+    private readonly UserSigningKeys? _keys;
 
     /// <summary>
     /// Issues a signed JWT for the given identity.
@@ -53,8 +59,10 @@ public sealed class DevTokenIssuer
                 "Jwt:SigningKeyBase64 is not configured. This dev token issuer refuses to sign with an implicit default key.");
         }
 
-        var keyBytes = Convert.FromBase64String(_options.SigningKeyBase64);
-        var signingCredentials = new SigningCredentials(new SymmetricSecurityKey(keyBytes), SecurityAlgorithms.HmacSha256);
+        SecurityKey signingKey = _keys is not null
+            ? _keys.ActiveKey
+            : new SymmetricSecurityKey(Convert.FromBase64String(_options.SigningKeyBase64));
+        var signingCredentials = new SigningCredentials(signingKey, SecurityAlgorithms.HmacSha256);
 
         var claims = new[]
         {

@@ -32,7 +32,8 @@ public static class SecretsServiceCollectionExtensions
     /// 1. Bind SecretsOptions and validate the intervals.
     /// 2. Enforce the production guard unless Development.
     /// 3. When the seam is inactive (Development, no provider): register only the state marker and stop.
-    /// 4. Otherwise build the adapter and register ISecretStore, IPlatformSecretProvider and the hosted warm-up/refresh service.
+    /// 4. Otherwise build the adapter and register ISecretStore, IPlatformSecretProvider, ISecretHealth (the same instance) and the hosted warm-up/refresh service.
+    ///    An inactive seam registers an empty ISecretHealth.
     /// </remarks>
     public static IServiceCollection AddPlatformSecrets(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment, TimeProvider? time = null, HttpMessageHandler? handler = null)
     {
@@ -49,14 +50,17 @@ public static class SecretsServiceCollectionExtensions
         services.AddSingleton(options);
         if (!active)
         {
+            services.AddSingleton<ISecretHealth, EmptySecretHealth>();
             return services;
         }
 
         var clock = time ?? TimeProvider.System;
         services.TryAddSingleton(clock);
         services.AddSingleton(_ => SecretStoreFactory.Create(configuration, options, isDevelopment, clock, Environment.GetEnvironmentVariable, broker: false, handler));
-        services.AddSingleton<IPlatformSecretProvider>(sp => new PlatformSecretProvider(
+        services.AddSingleton(sp => new PlatformSecretProvider(
             sp.GetRequiredService<ISecretStore>(), options, clock, sp.GetRequiredService<ILogger<PlatformSecretProvider>>()));
+        services.AddSingleton<IPlatformSecretProvider>(sp => sp.GetRequiredService<PlatformSecretProvider>());
+        services.AddSingleton<ISecretHealth>(sp => sp.GetRequiredService<PlatformSecretProvider>());
         services.AddHostedService<SecretsHostedService>();
         return services;
     }

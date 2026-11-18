@@ -192,6 +192,24 @@ public static class TestData
     public static string RingJson(string active, params string[] ids) =>
         SecretKeyRing.ToJson(ids.ToDictionary(i => i, _ => (string?)NewKey()), active);
 
+    /// <summary>Builds the stored JSON of a ring with chosen keys and rotation metadata.</summary>
+    /// <param name="active">The active id.</param>
+    /// <param name="generation">The generation (null leaves it out).</param>
+    /// <param name="keys">Key id to base64 text.</param>
+    /// <param name="retired">Announced retired ids.</param>
+    /// <param name="createdAt">Creation times by id.</param>
+    /// <returns>The JSON text.</returns>
+    public static string RingOf(string active, int? generation, IReadOnlyDictionary<string, string?> keys, string[]? retired = null, IReadOnlyDictionary<string, DateTimeOffset>? createdAt = null) =>
+        SecretKeyRing.ToJson(keys, active, generation, retired, createdAt);
+
+    /// <summary>Creates a fresh RSA key pair as PEM texts.</summary>
+    /// <returns>The private and the public PEM.</returns>
+    public static (string Private, string Public) NewRsaPair()
+    {
+        using var rsa = RSA.Create(2048);
+        return (rsa.ExportPkcs8PrivateKeyPem(), rsa.ExportSubjectPublicKeyInfoPem());
+    }
+
     /// <summary>Builds configuration from key/value pairs.</summary>
     /// <param name="pairs">The settings.</param>
     /// <returns>The configuration root.</returns>

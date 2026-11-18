@@ -64,32 +64,73 @@ The Broker uses the same adapters on a separate path. Put overrides under `Secre
 
 | Name | Holds | Used by |
 |---|---|---|
-| `artifacts/kek-ring` | key ring (JSON) | Runner, Platform API (read) |
+| `artifacts/kek-ring` | key ring (JSON), two keys | Runner, Platform API (read) |
 | `artifacts/s3-access-key`, `artifacts/s3-secret-key` | static S3 keys, only when there is no workload identity | Runner, Platform API |
-| `llm/provider-kek-ring` | key ring (JSON) | LLM Gateway hosts |
-| `service-auth/runner-private-key` | PEM, RSA 2048 or more | Runner only |
-| `service-auth/runner-public-key` | PEM | Platform API (overlaid as `ServiceAuth:PublicKeyPem`) |
-| `auth/user-token-signing-key` | base64 key | Platform API (overlaid as `Jwt:SigningKeyBase64`) |
+| `llm/provider-kek-ring` | key ring (JSON), two keys | LLM Gateway hosts |
+| `service-auth/runner-private-key` | PEM key set (JSON), two RSA 2048 or larger private keys (a single PEM still works) | Runner only |
+| `service-auth/runner-public-key` | PEM key set (JSON), the two matching public keys (a single PEM still works) | Platform API (read at start from configuration, then followed live) |
+| `auth/user-token-signing-key` | key ring (JSON), two keys (a single base64 key still works) | Platform API (read at start from configuration, then followed live) |
 | `observability/otlp-headers` | OTLP auth headers | hosts with telemetry (overlaid) |
 | `db/platform-connection`, `db/runner-connection`, `db/tenancy-connection`, `db/durable-task-connection`, `db/broker-connection` | full connection string when it carries a password (omit for integrated or workload identity) | each host |
 
 Names are 1 to 4 `/`-separated segments of lower-case letters, digits and hyphens. Anything else is refused (no traversal).
 
-### Key ring format
+### Key set format (rings and PEM sets)
+
+Every rotatable key secret is a key set with TWO keys, a primary and a secondary (like Azure storage keys). The same JSON envelope serves the symmetric rings (artifact KEK, LLM KEK, user-token key: `keys` hold base64 of 32 bytes) and the Runner's PEM sets (`keys` hold PEM text):
 
 ```json
-{"active":"2026-11","keys":{"2026-05":"<base64 of 32 random bytes>","2026-11":"<base64 of 32 random bytes>"}}
+{"active":"2026-11-b","generation":3,"rotatedAt":"2026-11-18T10:00:00Z","retired":["2026-05-a"],
+ "createdAt":{"2026-11-a":"2026-11-01T09:00:00Z","2026-11-b":"2026-11-18T10:00:00Z"},
+ "keys":{"2026-11-a":"<base64 of 32 random bytes, or PEM>","2026-11-b":"<base64 of 32 random bytes, or PEM>"}}
 ```
-Every key is exactly 32 non-zero bytes, ids are 1 to 100 letters, digits, `.`, `_`, `-`, and the active id must be present.
+- Required: `active` (an id present in `keys`) and `keys`. A ring key is exactly 32 non-zero bytes; ids are 1 to 100 letters, digits, `.`, `_`, `-`.
+- Added fields, all optional and backward compatible (a missing one means unknown or zero): `generation` (a non-negative integer; missing = 0), `rotatedAt` (ISO 8601), `retired` (ids announced as retired), `createdAt` (ISO 8601 per id, for the age check).
+- Backward compatibility: a plain base64 key (the user-token key before rings) or one plain PEM (the Runner keys before sets) still loads as a one-key set with id `legacy` and generation 0. It works, and is reported `RotationNeeded` / `SingleKeyOnly`. To migrate, write a set that keeps the old key under the id `legacy` (same material), adds the second key, and carries `generation` 1 or more.
 
-## Rotating a key ring (no restart)
+#### What a host accepts on refresh
 
-1. Generate a new 32 byte key (`openssl rand -base64 32`).
-2. Write a new version of the ring secret: all existing ids kept, the new id added, `active` set to the new id.
-3. Within `Secrets:RefreshInterval` every host swaps its ring in place. New writes use the new id; old ciphertext still decrypts.
-4. Re-wrap or re-encrypt old rows with the existing maintenance commands (`--rewrap-artifact-keys`, the provider-key rotation endpoint). Only then drop the old id from the ring, in a later version.
+A host replaces the key set it uses only when the refreshed set follows the rotation rules; otherwise it **refuses** it, keeps the last good set, logs a warning (no key id, name or path) and reports `RefusedRefresh` in the secret-health status. The first set a host reads is always accepted. The rules:
 
-Rotating `service-auth/runner-private-key`: the Runner signs with the new key from its next mint; publish the matching `runner-public-key` first (the Platform API reads it at start, so restart it, or run both keys during the change window).
+| Rule | Reason reported when broken |
+|---|---|
+| `generation` must not go down | `GenerationRegressed` |
+| A key id must not keep its name with different material | `KeyMaterialChanged` |
+| A changed `active` needs a strictly higher `generation` | `UnannouncedActivation` |
+| A dropped id needs a strictly higher `generation`, must be listed in `retired` (in the new set, or already in the previous one), and must not be the previous active id | `DroppedKeyInUse` |
+| The text must be a valid set | `InvalidRing` |
+
+Fix a refused set by writing a new version that follows the rules; the status clears when a good version is read.
+
+## Rotating a key (no restart): the three-step procedure
+
+Applies to `artifacts/kek-ring`, `llm/provider-kek-ring`, `auth/user-token-signing-key` and the Runner pair (`service-auth/runner-private-key` with `service-auth/runner-public-key`). With two keys, verification and decryption accept BOTH listed keys at every step, so nothing needs a restart and nothing is rejected during the change window. Each step is one new version of the secret(s); every step raises `generation` by one. Within `Secrets:RefreshInterval` every host swaps its set in place.
+
+Let the set be `{primary (active), secondary}`.
+
+1. **Regenerate the secondary.** Generate a new key (ring: `openssl rand -base64 32`; Runner: a new RSA 2048 pair). Write a version where the secondary is replaced by the new key under a NEW id, the old secondary id is listed in `retired`, `active` is still the primary, and `generation` is one higher. Nothing signs or encrypts with the new key yet; a token or ciphertext made with the removed secondary is no longer accepted.
+2. **Switch signing or encryption to the new secondary.** Write a version with the same two keys, `active` set to the new secondary's id, `generation` one higher. New tokens and ciphertext use it; the old primary is still listed, so everything made before the switch is still accepted.
+3. **After the change window, regenerate the old primary.** Wait until nothing made with the old primary is still needed: for the KEK rings, until the re-wrap maintenance commands (`--rewrap-artifact-keys`, the provider-key rotation endpoint) have re-encrypted old rows; for tokens, until the longest token lifetime has passed. Then write a version where the old primary is replaced by a new key under a new id, its old id is listed in `retired`, `active` is unchanged (it is the other key), `generation` is one higher. A key you drop is no longer accepted.
+
+Afterwards the roles swap: the next rotation starts by regenerating the key that is now not active.
+
+The Runner pair. The Runner's private set and the Platform API's public set are two secrets, so publish the PUBLIC set first and the private set second at every step (the Platform API must be able to verify what the Runner is about to sign with). The Runner signs with the active private key (its id becomes the token's `kid`); the Platform API accepts a service token signed by any listed public key and never holds a private one. Both sets use the same ids and the same generation numbers.
+
+The Runner's own secrets are not shown by the Platform API's status route; check the Runner's log for the refusal warning there.
+
+### Secret-health status
+
+`GET /api/v1/admin/secret-health` (tenant Admin, user principals only; a service principal and every other persona get 403, no token 401) returns the status of the secrets the Platform API host holds:
+
+```json
+{"items":[{"name":"artifacts/kek-ring","state":"Ok","reason":"None"},
+          {"name":"auth/user-token-signing-key","state":"RotationNeeded","reason":"SingleKeyOnly"}]}
+```
+- `name`: the logical secret name. `state`: `Ok`, `RotationNeeded` or `RefusedRefresh`. `reason`: `None`, `KeyTooOld`, `SingleKeyOnly`, `InvalidRing`, `GenerationRegressed`, `UnannouncedActivation`, `DroppedKeyInUse` or `KeyMaterialChanged`. Items are ordered by name. Nothing else is returned: no value, key id, version or path. The list is empty when no secrets provider is configured (Development).
+- `RotationNeeded` when a key set holds only one key where two are expected (`SingleKeyOnly`), or when a key whose `createdAt` is recorded is older than `Secrets:Rotation:MaxAgeDays` (default 90; `KeyTooOld`). A key with no `createdAt` is of unknown age and is NOT flagged for age: record `createdAt` to get the age check. `RefusedRefresh` wins when both apply.
+- Secrets that are not key sets (connection strings, OTLP headers, S3 keys) are listed as `Ok` once read; they are not age-checked.
+
+Still restart-required (read once at start): connection strings (`db/*`), `observability/otlp-headers`, and the S3 static keys.
 
 ## Vault identities and policies
 
@@ -171,7 +212,7 @@ Related rules: the Runner never generates a service key outside Development; a s
 
 ## Required secrets by host
 
-With a provider configured, a host reads these at start and does not start if one is missing or invalid: any host that registers the artifact store with a backend needs `artifacts/kek-ring`; any host that composes the LLM Gateway (the Platform API, the Runner) needs `llm/provider-kek-ring`; the Runner needs `service-auth/runner-private-key` when it first signs. Everything else (connection strings, the signing key, the Runner public key, OTLP headers, S3 keys) is optional: when the vault holds none, the host keeps its integrated, file or workload identity setting.
+With a provider configured, a host reads these at start and does not start if one is missing or invalid: any host that registers the artifact store with a backend needs `artifacts/kek-ring`; any host that composes the LLM Gateway (the Platform API, the Runner) needs `llm/provider-kek-ring`; the Runner needs `service-auth/runner-private-key` when it first signs. Everything else (connection strings, the user-token signing key, the Runner public key set, OTLP headers, S3 keys) is optional: when the vault holds none, the host keeps its integrated, file or workload identity setting.
 
 ## When the vault is down
 

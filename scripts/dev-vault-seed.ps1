@@ -2,9 +2,10 @@
 # (docker compose --profile vault up -d vault-seam) so the platform secrets seam (Secrets:Provider=HashiCorp) has something to read.
 # PowerShell twin of dev-vault-seed.sh.
 #
-# Writes, under secret/data/agentplatform/ (KV v2, key "value"; names are docs/secrets.md "Logical names"):
-#   artifacts/kek-ring, llm/provider-kek-ring        key rings in the wire format {"active":"<id>","keys":{"<id>":"<base64 of 32 bytes>"}}
-#   service-auth/runner-private-key, runner-public-key   a freshly generated RSA 2048 pair (PEM)
+# Writes, under secret/data/agentplatform/ (KV v2, key "value"; names are docs/secrets.md "Logical names"). Every rotatable secret gets TWO keys
+# (VS-15: primary "dev-a" active, secondary "dev-b"), generation 0, with createdAt, in the wire format of docs/secrets.md:
+#   artifacts/kek-ring, llm/provider-kek-ring, auth/user-token-signing-key   key rings {"active","generation","createdAt","keys":{"<id>":"<base64 of 32 bytes>"}}
+#   service-auth/runner-private-key, runner-public-key   two freshly generated RSA 2048 pairs (PEM): a private key set and its public key set
 # Every value is random, generated at run time, and written ONLY to the vault: nothing is written to disk or git. An existing secret is
 # kept (so data encrypted earlier still decrypts) unless -Force. The dev vault is in memory, so re-run this after a container restart.
 # Needs openssl for the RSA pair (on PATH, or Git for Windows' usr\bin\openssl.exe, which is found automatically).
@@ -50,14 +51,45 @@ function Set-Secret {
     Write-Host "    wrote $Name"
 }
 
-# A key ring with one random 32 byte key, in the wire format.
-function New-Ring {
+# One random 32 byte key as base64.
+function New-KeyText {
     $bytes = New-Object byte[] 32
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
     $rng.GetBytes($bytes)
     $rng.Dispose()
-    $key = [Convert]::ToBase64String($bytes)
-    return '{"active":"dev-1","keys":{"dev-1":"' + $key + '"}}'
+    return [Convert]::ToBase64String($bytes)
+}
+
+# The wire format of a two-key set (VS-15: primary "dev-a" active, secondary "dev-b"), generation 0, both keys created now.
+function New-KeySetJson {
+    param([hashtable]$Material)
+    $now = (Get-Date).ToUniversalTime().ToString("o")
+    $set = [ordered]@{
+        active     = "dev-a"
+        generation = 0
+        rotatedAt  = $now
+        createdAt  = [ordered]@{ "dev-a" = $now; "dev-b" = $now }
+        keys       = [ordered]@{ "dev-a" = $Material["dev-a"]; "dev-b" = $Material["dev-b"] }
+    }
+    return ($set | ConvertTo-Json -Compress -Depth 5)
+}
+
+# A key ring with two random 32 byte keys (primary and secondary), in the wire format.
+function New-Ring {
+    return New-KeySetJson @{ "dev-a" = (New-KeyText); "dev-b" = (New-KeyText) }
+}
+
+# Generates one RSA 2048 pair; returns @{ Private = ...; Public = ... } (PEM).
+function New-RsaPair {
+    param([string]$OpenSsl)
+    # openssl prints key generation progress on stderr; in Windows PowerShell 5.1 that would stop the script under "Stop", so relax it here.
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $privatePem = (& $OpenSsl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>$null) -join "`n"
+    $publicPem = ($privatePem | & $OpenSsl rsa -pubout 2>$null) -join "`n"
+    $ErrorActionPreference = $previous
+    if (-not $privatePem -or -not $publicPem) { throw "openssl did not produce a key pair." }
+    return @{ Private = ($privatePem + "`n"); Public = ($publicPem + "`n") }
 }
 
 Write-Host "==> Seeding dev secrets into $VaultAddr (mount $Mount, prefix $PathPrefix)" -ForegroundColor Cyan
@@ -75,18 +107,23 @@ foreach ($name in @("artifacts/kek-ring", "llm/provider-kek-ring")) {
     }
 }
 
-# The Runner private and public key are one pair: write both or neither.
+# The user-token signing key: a two-key ring (the Platform API signs with the active key and accepts both).
+if (-not $Force -and (Test-Secret "auth/user-token-signing-key")) {
+    Write-Host "    kept  auth/user-token-signing-key (already present; -Force replaces it)"
+} else {
+    Set-Secret "auth/user-token-signing-key" (New-Ring)
+}
+
+# The Runner's private key set and the Platform API's public key set are one pair of sets: write both or neither. Two key pairs
+# (primary "dev-a" signs, secondary "dev-b" is accepted), so the rotation procedure in docs/secrets.md can be practised.
 if ($Force -or -not (Test-Secret "service-auth/runner-private-key") -or -not (Test-Secret "service-auth/runner-public-key")) {
     $openssl = Get-OpenSsl
-    # openssl prints key generation progress on stderr; in Windows PowerShell 5.1 that would stop the script under "Stop", so relax it here.
-    $ErrorActionPreference = "Continue"
-    $privatePem = (& $openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>$null) -join "`n"
-    $publicPem = ($privatePem | & $openssl rsa -pubout 2>$null) -join "`n"
-    $ErrorActionPreference = "Stop"
-    if (-not $privatePem -or -not $publicPem) { throw "openssl did not produce a key pair." }
-    Set-Secret "service-auth/runner-private-key" ($privatePem + "`n")
-    Set-Secret "service-auth/runner-public-key" ($publicPem + "`n")
-    $privatePem = $null
+    $pairA = New-RsaPair $openssl
+    $pairB = New-RsaPair $openssl
+    Set-Secret "service-auth/runner-private-key" (New-KeySetJson @{ "dev-a" = $pairA.Private; "dev-b" = $pairB.Private })
+    Set-Secret "service-auth/runner-public-key" (New-KeySetJson @{ "dev-a" = $pairA.Public; "dev-b" = $pairB.Public })
+    $pairA = $null
+    $pairB = $null
 } else {
     Write-Host "    kept  service-auth/runner-private-key and runner-public-key (already present)"
 }

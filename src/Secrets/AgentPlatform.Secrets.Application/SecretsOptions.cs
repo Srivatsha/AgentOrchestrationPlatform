@@ -4,6 +4,7 @@
 //   Secrets:RefreshInterval  how often a cached secret is re-read (default 5 minutes, minimum 10 seconds).
 //   Secrets:MaxStaleness     how long the last good value is served when refreshes fail (default 1 hour, never below the refresh interval).
 //   Secrets:RequestTimeout   per vault request (default 10 seconds, 1 to 120).
+//   Secrets:Rotation:MaxAgeDays  a key older than this (by the ring's createdAt; absent = unknown = not flagged) is reported RotationNeeded (default 90).
 // Per-adapter settings live in the adapter's own section (Secrets:HashiCorp, Secrets:AzureKeyVault, Secrets:CyberArkConjur, Secrets:Development).
 
 using AgentPlatform.Secrets.Domain;
@@ -43,6 +44,9 @@ public sealed class SecretsOptions
     /// <summary>Gets or sets the per-request timeout toward the vault.</summary>
     public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
+    /// <summary>Gets or sets the rotation settings (Secrets:Rotation).</summary>
+    public RotationOptions Rotation { get; set; } = new();
+
     /// <summary>Gets a value indicating whether a provider is named at all (the seam is explicitly configured).</summary>
     public bool IsExplicit => !string.IsNullOrWhiteSpace(Provider);
 
@@ -64,5 +68,17 @@ public sealed class SecretsOptions
         {
             throw new SecretConfigurationException("Secrets:RequestTimeout must be between 1 and 120 seconds.");
         }
+
+        if (Rotation.MaxAgeDays is < 1 or > 3650)
+        {
+            throw new SecretConfigurationException("Secrets:Rotation:MaxAgeDays must be between 1 and 3650.");
+        }
     }
+}
+
+/// <summary>Rotation settings (Secrets:Rotation).</summary>
+public sealed class RotationOptions
+{
+    /// <summary>Gets or sets the age in days after which a key whose ring records "createdAt" is reported as needing rotation (default 90).</summary>
+    public int MaxAgeDays { get; set; } = 90;
 }

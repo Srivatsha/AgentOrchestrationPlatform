@@ -48,7 +48,7 @@ public sealed class RotationTests
         Assert.Equal("k1", before.Crypto.KekId);
 
         // Rotate in the vault: a new active key, the old one stays in the ring.
-        store.Put("artifacts/kek-ring", SecretKeyRing.ToJson(new Dictionary<string, string?> { ["k1"] = k1, ["k2"] = k2 }, "k2"));
+        store.Put("artifacts/kek-ring", SecretKeyRing.ToJson(new Dictionary<string, string?> { ["k1"] = k1, ["k2"] = k2 }, "k2", generation: 1));
         Assert.Equal("k1", ring.ActiveKekId); // not yet: the interval has not passed
 
         time.Advance(TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(1));
@@ -70,12 +70,13 @@ public sealed class RotationTests
     {
         var time = new ManualTime();
         var store = new FakeSecretStore(time);
-        store.Put("artifacts/kek-ring", TestData.RingJson("a", "a"));
+        var keyA = TestData.NewKey();
+        store.Put("artifacts/kek-ring", SecretKeyRing.ToJson(new Dictionary<string, string?> { ["a"] = keyA }, "a"));
         var provider = new PlatformSecretProvider(store, new SecretsOptions(), time, new CaptureLoggerProvider().For<PlatformSecretProvider>());
         var ring = ArtifactKeyRingRefresher.Build(provider);
         await new ArtifactKeyRingRefresher(ring, provider).StartAsync(default);
 
-        store.Put("artifacts/kek-ring", TestData.RingJson("b", "a", "b"));
+        store.Put("artifacts/kek-ring", SecretKeyRing.ToJson(new Dictionary<string, string?> { ["a"] = keyA, ["b"] = TestData.NewKey() }, "b", generation: 1));
         await provider.RefreshAsync();
         Assert.Equal("b", ring.ActiveKekId);
     }
@@ -99,7 +100,7 @@ public sealed class RotationTests
         var oldRow = cipher.Encrypt("sk-live-old-provider-key", aad);
         Assert.Equal("old", oldRow.KekId);
 
-        store.Put("llm/provider-kek-ring", SecretKeyRing.ToJson(new Dictionary<string, string?> { ["old"] = k1, ["new"] = k2 }, "new"));
+        store.Put("llm/provider-kek-ring", SecretKeyRing.ToJson(new Dictionary<string, string?> { ["old"] = k1, ["new"] = k2 }, "new", generation: 1));
         time.Advance(TimeSpan.FromMinutes(6));
         await provider.GetAsync(SecretNames.LlmProviderKekRing);
 

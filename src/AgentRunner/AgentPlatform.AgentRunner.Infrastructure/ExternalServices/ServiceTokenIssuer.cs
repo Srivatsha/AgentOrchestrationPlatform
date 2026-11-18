@@ -15,6 +15,8 @@
 //  - Tenant-scoped: it carries exactly one acting tenant_id (the run's), never a wildcard; the API confirms every run it
 //    names belongs to that tenant.
 //  - Short-lived (default 2 minutes, capped at 5) and minted per request, so a leaked token is nearly worthless.
+// With the secrets seam the private key is a PEM key set (primary and secondary, VS-15): the active one signs and its id is the token's "kid";
+// a refreshed set the provider refuses (VS-08) leaves the last good key in use.
 // The token and the private key are never logged.
 
 namespace AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
@@ -140,7 +142,18 @@ public sealed class ServiceTokenIssuer
     private RsaSecurityKey LoadKey()
     {
         // With the secrets seam the key's version is checked on every mint (a cached lookup), so a rotated private key is used without a restart.
-        SecretValue? fromProvider = _secrets?.GetAsync(SecretNames.RunnerPrivateKey).GetAwaiter().GetResult();
+        // VS-15: the secret is a PEM key set (primary and secondary); the ACTIVE one signs. A plain PEM still works (the one-key set "legacy"). A refused
+        // refresh (VS-08) returns the last accepted set, so the Runner keeps signing with the last good key.
+        SecretPemKeySet? fromProvider;
+        try
+        {
+            fromProvider = _secrets?.GetPemKeySetAsync(SecretNames.RunnerPrivateKey).GetAwaiter().GetResult();
+        }
+        catch (SecretConfigurationException)
+        {
+            throw new InvalidOperationException("ServiceAuth private key is not a valid RSA private key PEM (or key set).");
+        }
+
         if (_key is not null && (fromProvider is null || fromProvider.Version == _keyVersion))
         {
             return _key;
@@ -153,7 +166,7 @@ public sealed class ServiceTokenIssuer
                 return _key;
             }
 
-            var pem = fromProvider?.Reveal() ?? _options.PrivateKeyPem;
+            var pem = fromProvider is null ? _options.PrivateKeyPem : fromProvider.GetPem(fromProvider.ActiveId);
             if (fromProvider is null && string.IsNullOrWhiteSpace(pem) && !string.IsNullOrWhiteSpace(_options.PrivateKeyPath) && File.Exists(_options.PrivateKeyPath))
             {
                 pem = File.ReadAllText(_options.PrivateKeyPath);
@@ -184,7 +197,7 @@ public sealed class ServiceTokenIssuer
                 throw new InvalidOperationException("The service RSA private key must be at least 2048 bits.");
             }
 
-            _key = new RsaSecurityKey(rsa);
+            _key = new RsaSecurityKey(rsa) { KeyId = fromProvider?.ActiveId };
             _keyVersion = fromProvider?.Version;
             return _key;
         }

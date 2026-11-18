@@ -5,6 +5,8 @@
 //     which calls fail with SecretStaleException. After a failure the next attempt waits a short backoff, so a degraded vault is not hammered
 //     (this is the circuit breaker; the per-request timeout is in the adapter).
 //   * A refresh that observes a different version raises Rotated, so key-ring consumers re-resolve without a restart.
+//   * A refreshed key set (ring or PEM set) must pass KeySetChangePolicy (VS-08): one that drops a key still needed, or activates a key without a
+//     higher generation, is REFUSED: the last accepted set keeps being served, a warning with no id/name/path is logged and ISecretHealth flags it.
 // Time comes from an injected TimeProvider so rotation and staleness are testable without waiting.
 // Nothing here logs a secret value, a key id, a vault path or a logical name; only counts and exception type names.
 
@@ -15,7 +17,7 @@ using Microsoft.Extensions.Logging;
 namespace AgentPlatform.Secrets.Application;
 
 /// <summary>Caching, refreshing, rotation-aware secret provider.</summary>
-public sealed class PlatformSecretProvider : IPlatformSecretProvider
+public sealed class PlatformSecretProvider : IPlatformSecretProvider, ISecretHealth
 {
     private static readonly TimeSpan FailureBackoff = TimeSpan.FromSeconds(10);
 
@@ -27,7 +29,10 @@ public sealed class PlatformSecretProvider : IPlatformSecretProvider
     private readonly ILogger<PlatformSecretProvider> _logger;
     private readonly ConcurrentDictionary<SecretName, Entry> _cache = new();
     private readonly ConcurrentDictionary<SecretName, SemaphoreSlim> _locks = new();
-    private readonly ConcurrentDictionary<SecretName, SecretKeyRing> _rings = new();
+    private readonly ConcurrentDictionary<SecretName, IVersionedKeySet> _accepted = new();
+    private readonly ConcurrentDictionary<SecretName, (string Version, KeySetRefusal Reason)> _refused = new();
+    private readonly ConcurrentDictionary<SecretName, KeySetKind> _kinds = new();
+    private readonly object _acceptLock = new();
 
     /// <summary>Creates the provider.</summary>
     /// <param name="store">The vault adapter.</param>
@@ -71,19 +76,132 @@ public sealed class PlatformSecretProvider : IPlatformSecretProvider
     /// <remarks>
     /// Steps:
     /// 1. Read the current value (cache aware).
-    /// 2. Re-use the parsed ring when the version is unchanged; otherwise parse and validate it.
+    /// 2. Accept it as the ring (see <see cref="Accept"/>): the first ring is taken as it is; a later one must pass the change policy, otherwise the last
+    ///    accepted ring is returned and the secret is flagged RefusedRefresh.
     /// </remarks>
     public async Task<SecretKeyRing> GetKeyRingAsync(SecretName name, CancellationToken ct = default)
     {
         var value = await GetAsync(name, ct).ConfigureAwait(false);
-        if (_rings.TryGetValue(name, out var ring) && ring.Version == value.Version)
+        return (SecretKeyRing)Accept(name, KeySetKind.Ring, value);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: as <see cref="GetKeyRingAsync"/>, with the legacy plain base64 key accepted as the one-key ring "legacy".</remarks>
+    public async Task<SecretKeyRing> GetSigningKeyRingAsync(SecretName name, CancellationToken ct = default)
+    {
+        var value = await GetAsync(name, ct).ConfigureAwait(false);
+        return (SecretKeyRing)Accept(name, KeySetKind.SigningRing, value);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: as <see cref="GetKeyRingAsync"/>, for a PEM key set (a plain PEM is the one-key set "legacy").</remarks>
+    public async Task<SecretPemKeySet> GetPemKeySetAsync(SecretName name, CancellationToken ct = default)
+    {
+        var value = await GetAsync(name, ct).ConfigureAwait(false);
+        return (SecretPemKeySet)Accept(name, KeySetKind.Pem, value);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. List every secret this provider has read or accepted as a key set.
+    /// 2. A key set whose latest version was refused is RefusedRefresh with the refusal as the reason.
+    /// 3. Otherwise a key set with a single key is RotationNeeded (SingleKeyOnly), and one with a key older than Secrets:Rotation:MaxAgeDays by its
+    ///    createdAt is RotationNeeded (KeyTooOld); a key without createdAt is of unknown age and is not flagged.
+    /// 4. Everything else is Ok.
+    /// </remarks>
+    public IReadOnlyList<SecretHealthItem> GetHealth()
+    {
+        var now = _time.GetUtcNow();
+        var maxAge = TimeSpan.FromDays(_options.Rotation.MaxAgeDays);
+        var names = _cache.Keys.Concat(_kinds.Keys).Distinct().OrderBy(n => n.Value, StringComparer.Ordinal);
+        var items = new List<SecretHealthItem>();
+        foreach (var name in names)
         {
-            return ring;
+            if (_refused.TryGetValue(name, out var refusal) && _accepted.ContainsKey(name))
+            {
+                items.Add(new SecretHealthItem(name.Value, SecretHealthState.RefusedRefresh, SecretHealthReasons.For(refusal.Reason)));
+            }
+            else if (_accepted.TryGetValue(name, out var set) && set.KeyIds.Count < 2)
+            {
+                items.Add(new SecretHealthItem(name.Value, SecretHealthState.RotationNeeded, SecretHealthReasons.SingleKeyOnly));
+            }
+            else if (set is not null && set.CreatedAt.Values.Any(created => now - created > maxAge))
+            {
+                items.Add(new SecretHealthItem(name.Value, SecretHealthState.RotationNeeded, SecretHealthReasons.KeyTooOld));
+            }
+            else
+            {
+                items.Add(new SecretHealthItem(name.Value, SecretHealthState.Ok, SecretHealthReasons.None));
+            }
         }
 
-        var parsed = SecretKeyRing.Parse(value.Reveal(), value.Version);
-        _rings[name] = parsed;
-        return parsed;
+        return items;
+    }
+
+    private enum KeySetKind
+    {
+        Ring,
+        SigningRing,
+        Pem,
+    }
+
+    /// <summary>Turns a read value into the accepted key set of its kind, applying the change policy to a new version.</summary>
+    /// <param name="name">The logical name.</param>
+    /// <param name="kind">Which key set type the name holds.</param>
+    /// <param name="value">The value just read.</param>
+    /// <returns>The accepted set: the new one when it passes, otherwise the last accepted one.</returns>
+    /// <exception cref="SecretConfigurationException">There is no accepted set yet and the value is not a valid one.</exception>
+    /// <remarks>
+    /// Steps:
+    /// 1. The accepted set of this version, or a version already refused, is returned without parsing again.
+    /// 2. Parse; an invalid new text is refused (InvalidRing) when a set was accepted before, otherwise it throws (a host cannot start on it).
+    /// 3. Evaluate the change policy; a refusal keeps the previous set, records the reason and logs a warning with no id, name or path.
+    /// 4. An accepted set replaces the previous one and clears any refusal flag.
+    /// </remarks>
+    private IVersionedKeySet Accept(SecretName name, KeySetKind kind, SecretValue value)
+    {
+        lock (_acceptLock)
+        {
+            _kinds[name] = kind;
+            _accepted.TryGetValue(name, out var current);
+            if (current is not null && (current.Version == value.Version || (_refused.TryGetValue(name, out var seen) && seen.Version == value.Version)))
+            {
+                return current;
+            }
+
+            IVersionedKeySet parsed;
+            try
+            {
+                parsed = kind switch
+                {
+                    KeySetKind.Pem => SecretPemKeySet.Parse(value.Reveal(), value.Version),
+                    KeySetKind.SigningRing => SecretKeyRing.Parse(value.Reveal(), value.Version, allowLegacySingleKey: true),
+                    _ => SecretKeyRing.Parse(value.Reveal(), value.Version),
+                };
+            }
+            catch (SecretConfigurationException) when (current is not null)
+            {
+                return Refuse(name, value.Version, KeySetRefusal.InvalidRing, current);
+            }
+
+            var verdict = KeySetChangePolicy.Evaluate(current, parsed);
+            if (verdict != KeySetRefusal.None)
+            {
+                return Refuse(name, value.Version, verdict, current!);
+            }
+
+            _accepted[name] = parsed;
+            _refused.TryRemove(name, out _);
+            return parsed;
+        }
+    }
+
+    private IVersionedKeySet Refuse(SecretName name, string version, KeySetRefusal reason, IVersionedKeySet current)
+    {
+        _refused[name] = (version, reason);
+        _logger.LogWarning("A refreshed key set was refused ({Reason}); the last good set stays in use.", reason);
+        return current;
     }
 
     /// <inheritdoc/>
@@ -169,6 +287,19 @@ public sealed class PlatformSecretProvider : IPlatformSecretProvider
             }
 
             _cache[name] = new Entry(fresh, now, null);
+            if (_kinds.TryGetValue(name, out var kind))
+            {
+                // Evaluate a key set at refresh time so a refusal is flagged even if no consumer re-reads it; an invalid first value is the caller's concern.
+                try
+                {
+                    Accept(name, kind, fresh);
+                }
+                catch (SecretConfigurationException)
+                {
+                    // No accepted set exists to keep; the consumer's own read reports it.
+                }
+            }
+
             if (existing is not null && existing.Value.Version != fresh.Version)
             {
                 RaiseRotated(name, fresh.Version);

@@ -8,6 +8,8 @@
 //                    audience. The Platform API therefore can validate a service token but can never mint one: only the
 //                    Agent Runner holds the private key.
 //
+// Both validators accept every key of a live key set (VerificationKeySets.cs: primary and secondary, swapped without a restart, VS-15).
+//
 // A policy scheme peeks at the still-unverified issuer and audience ONLY to choose which strict validator runs; the
 // chosen validator then checks signature, algorithm, issuer, audience and lifetime itself, so a forged audience just
 // routes the token to the validator that rejects it. Each scheme stamps the principal kind claim after stripping any
@@ -106,15 +108,18 @@ public static class PlatformAuthenticationExtensions
         var user = configuration.GetSection(UserTokenOptions.SectionName).Get<UserTokenOptions>() ?? new UserTokenOptions();
         var service = configuration.GetSection(ServiceTokenOptions.SectionName).Get<ServiceTokenOptions>() ?? new ServiceTokenOptions();
         var publicPem = ValidateConfiguration(user, service, configuration.GetSection(ServiceTokenOptions.SectionName));
-        var (serviceKey, serviceAlgorithm) = LoadPublicKey(publicPem);
+        var userKeys = new UserSigningKeys(user.SigningKeyBase64);
+        var serviceKeys = new ServiceVerificationKeys(publicPem);
+        services.AddSingleton(userKeys);
+        services.AddSingleton(serviceKeys);
 
         services.AddAuthentication(PlatformAuthSchemes.Selector)
             .AddPolicyScheme(PlatformAuthSchemes.Selector, PlatformAuthSchemes.Selector, options =>
             {
                 options.ForwardDefaultSelector = context => ChooseScheme(context, service);
             })
-            .AddJwtBearer(PlatformAuthSchemes.User, options => ConfigureUser(options, user))
-            .AddJwtBearer(PlatformAuthSchemes.Service, options => ConfigureService(options, service, serviceKey, serviceAlgorithm));
+            .AddJwtBearer(PlatformAuthSchemes.User, options => ConfigureUser(options, user, userKeys))
+            .AddJwtBearer(PlatformAuthSchemes.Service, options => ConfigureService(options, service, serviceKeys));
 
         services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAssertion(_ => false).Build());
@@ -261,7 +266,7 @@ public static class PlatformAuthenticationExtensions
         return PlatformAuthSchemes.User;
     }
 
-    private static void ConfigureUser(JwtBearerOptions options, UserTokenOptions user)
+    private static void ConfigureUser(JwtBearerOptions options, UserTokenOptions user, UserSigningKeys keys)
     {
         // Claim types stay exactly as issued ("sub", "tenant_id"): the Multi-Tenancy library reads "tenant_id" literally.
         options.MapInboundClaims = false;
@@ -272,7 +277,9 @@ public static class PlatformAuthenticationExtensions
             ValidateAudience = true,
             ValidAudience = user.Audience,
             ValidateIssuerSigningKey = true,
-            IssuerSigningKey = new SymmetricSecurityKey(Convert.FromBase64String(user.SigningKeyBase64)),
+
+            // Every key in the live set validates (primary and secondary); a key that is not listed does not. The set is swapped without a restart.
+            IssuerSigningKeyResolver = (_, _, _, _) => keys.VerificationKeys,
             ValidateLifetime = true,
             RequireExpirationTime = true,
             ClockSkew = TimeSpan.FromSeconds(30),
@@ -281,7 +288,7 @@ public static class PlatformAuthenticationExtensions
         options.Events = BuildEvents(PlatformClaims.KindUser, requireServiceTokenUse: false);
     }
 
-    private static void ConfigureService(JwtBearerOptions options, ServiceTokenOptions service, SecurityKey key, string algorithm)
+    private static void ConfigureService(JwtBearerOptions options, ServiceTokenOptions service, ServiceVerificationKeys keys)
     {
         options.MapInboundClaims = false;
         options.TokenValidationParameters = new TokenValidationParameters
@@ -291,11 +298,14 @@ public static class PlatformAuthenticationExtensions
             ValidateAudience = true,
             ValidAudience = service.Audience,
             ValidateIssuerSigningKey = true,
-            IssuerSigningKey = key,
+
+            // Every public key in the live set validates (primary and secondary). The algorithms stay an asymmetric allow-list; an RSA key can not
+            // verify ES256 or the other way round, and HMAC or "none" are never allowed.
+            IssuerSigningKeyResolver = (_, _, _, _) => keys.Keys,
             ValidateLifetime = true,
             RequireExpirationTime = true,
             ClockSkew = TimeSpan.FromSeconds(30),
-            ValidAlgorithms = new[] { algorithm },
+            ValidAlgorithms = new[] { SecurityAlgorithms.RsaSha256, SecurityAlgorithms.EcdsaSha256 },
         };
         options.Events = BuildEvents(PlatformClaims.KindService, requireServiceTokenUse: true);
     }

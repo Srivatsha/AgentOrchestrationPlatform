@@ -160,7 +160,7 @@ public sealed class ServiceTokenSeamTests
         var store = new FakeSecretStore(time);
         var (priv1, pub1) = NewPair();
         var (priv2, pub2) = NewPair();
-        store.Put("service-auth/runner-private-key", priv1);
+        store.Put("service-auth/runner-private-key", SecretPemKeySet.ToJson(new Dictionary<string, string?> { ["r1"] = priv1 }, "r1"));
         var provider = new PlatformSecretProvider(store, new SecretsOptions(), time, new CaptureLoggerProvider().For<PlatformSecretProvider>());
         var issuer = new ServiceTokenIssuer(Options.Create(new ServiceAuthOptions()), time, provider);
         var tenant = Guid.NewGuid();
@@ -169,7 +169,8 @@ public sealed class ServiceTokenSeamTests
         Assert.True(SignedBy(t1, pub1));
         Assert.False(SignedBy(t1, pub2));
 
-        store.Put("service-auth/runner-private-key", priv2);
+        // The second key is added and made active with a higher generation (VS-15 step 2); the first stays listed.
+        store.Put("service-auth/runner-private-key", SecretPemKeySet.ToJson(new Dictionary<string, string?> { ["r1"] = priv1, ["r2"] = priv2 }, "r2", generation: 1));
         time.Advance(TimeSpan.FromMinutes(6));
         await provider.GetAsync(SecretNames.RunnerPrivateKey); // the refresh observes the new version
         var t2 = issuer.Mint(tenant);

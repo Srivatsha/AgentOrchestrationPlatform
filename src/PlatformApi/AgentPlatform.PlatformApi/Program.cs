@@ -85,6 +85,12 @@ builder.Services.AddSingleton<DevTokenIssuer>();
 builder.Services.AddPlatformAuthentication(builder.Configuration);
 builder.Services.AddCallerPrincipals();
 
+// VS-15: with the secrets seam active the user-token and Runner public key sets follow the vault without a restart (primary and secondary both valid).
+if (builder.Services.GetSecretsSeamState()?.Active == true)
+{
+    builder.Services.AddHostedService<AgentPlatform.PlatformApi.PlatformKeySetRefresher>();
+}
+
 // --- Authorization: ONE policy provider and ONE handler for every policy of all three components. The provider builds a
 // policy from its "kind:permission" name; the handler enforces the kind and asks the principal-aware checker.
 builder.Services.AddSingleton<IAuthorizationPolicyProvider, CallerPolicyProvider>();
