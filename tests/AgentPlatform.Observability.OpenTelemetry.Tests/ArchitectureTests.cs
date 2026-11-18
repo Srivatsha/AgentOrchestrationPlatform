@@ -20,6 +20,11 @@ public sealed class ArchitectureTests
 
     private const string Adapter = "AgentPlatform.Observability.OpenTelemetry";
 
+    /// <summary>Returns the component folder under src that holds a project, which is the second dotted segment of its name.</summary>
+    /// <param name="project">The project name, for example AgentPlatform.PlatformApi.</param>
+    /// <returns>The component folder name, for example PlatformApi.</returns>
+    private static string ComponentOf(string project) => project.Split('.')[1];
+
     /// <summary>
     /// Finds the repository root by walking up from the test output to the folder holding the solution file.
     /// </summary>
