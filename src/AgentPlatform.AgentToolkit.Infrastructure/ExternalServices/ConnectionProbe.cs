@@ -27,8 +27,9 @@ public sealed record ProbeResult(string ResultCode, int? HttpStatus, int Elapsed
 /// <summary>Probes a connection's base URL for reachability.</summary>
 public sealed class ConnectionProbe
 {
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(10);
 
+    private readonly TimeSpan _timeout;
     private readonly IHttpClientFactory _clients;
     private readonly IOutboundUrlAllowlistPolicy _policy;
     private readonly BaseUrlPolicy _baseUrlPolicy;
@@ -39,8 +40,10 @@ public sealed class ConnectionProbe
     /// <param name="policy">The shared outbound SSRF policy.</param>
     /// <param name="baseUrlPolicy">The C21 base-URL policy of this host.</param>
     /// <param name="logger">Logger (host and code only).</param>
-    public ConnectionProbe(IHttpClientFactory clients, IOutboundUrlAllowlistPolicy policy, BaseUrlPolicy baseUrlPolicy, ILogger<ConnectionProbe> logger)
+    /// <param name="timeout">The probe timeout; null means 10 seconds (tests shorten it to prove the TIMEOUT code quickly).</param>
+    public ConnectionProbe(IHttpClientFactory clients, IOutboundUrlAllowlistPolicy policy, BaseUrlPolicy baseUrlPolicy, ILogger<ConnectionProbe> logger, TimeSpan? timeout = null)
     {
+        _timeout = timeout ?? DefaultTimeout;
         _clients = clients;
         _policy = policy;
         _baseUrlPolicy = baseUrlPolicy;
@@ -64,7 +67,7 @@ public sealed class ConnectionProbe
 
         var uri = new Uri(baseUrl);
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(Timeout);
+        budget.CancelAfter(_timeout);
         try
         {
             await _policy.ValidateUrlAsync(uri, budget.Token).ConfigureAwait(false);
