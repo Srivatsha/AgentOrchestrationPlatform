@@ -6,20 +6,21 @@
  * "Execution" by adding one object here; AppShell needed no change).
  *
  * Grouping is the owner's decision of 2026-11-07: Overview / Build / Release / Execution / Configure. Project
- * tabs (Workflows, Assets, Queues, Runs) still exist inside a project; the standalone Runs, Queues
- * and Assets pages are the cross-project views and carry an explicit "All projects" filter.
+ * tabs (Workflows, Assets, Queues, Runs) still exist inside a project; the standalone Runs page is the
+ * cross-project view and carries an explicit "All projects" filter.
+ *
+ * Updated 2026-11-15 (build-console-nav-consolidation): Queues and Assets left the nav (owner decision). Queues are a tab of
+ * Runs; assets live under Projects, with a "Shared" entry for tenant-wide ones. The old /queues and /assets routes redirect.
  */
 import type { ReactNode } from 'react';
 import {
   IconAgentHub,
   IconApprovals,
-  IconAssets,
   IconDashboard,
   IconModels,
   IconPersonas,
   IconUsers,
   IconProjects,
-  IconQueues,
   IconRelease,
   IconRuns,
   IconStudio,
@@ -76,7 +77,6 @@ export const NAV_GROUPS: readonly NavGroupDef[] = [
     items: [
       { to: '/runs', label: 'Runs', icon: (size) => <IconRuns size={size} />, permission: PERMISSIONS.runsView, scoped: true },
       { to: '/approvals', label: 'Approvals', icon: (size) => <IconApprovals size={size} />, permission: PERMISSIONS.approvalsResolve },
-      { to: '/queues', label: 'Queues', icon: (size) => <IconQueues size={size} />, scoped: true },
     ],
   },
   {
@@ -84,7 +84,6 @@ export const NAV_GROUPS: readonly NavGroupDef[] = [
     label: 'Configure',
     items: [
       { to: '/projects', label: 'Projects', icon: (size) => <IconProjects size={size} />, scoped: true },
-      { to: '/assets', label: 'Assets', icon: (size) => <IconAssets size={size} />, scoped: true },
       { to: '/users', label: 'Users', icon: (size) => <IconUsers size={size} />, permission: PERMISSIONS.personasManage },
       { to: '/personas', label: 'Personas', icon: (size) => <IconPersonas size={size} /> },
       { to: '/models', label: 'Models', icon: (size) => <IconModels size={size} />, permission: PERMISSIONS.llmSettingsManage },

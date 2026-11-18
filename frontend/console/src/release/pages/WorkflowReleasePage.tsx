@@ -148,6 +148,7 @@ export function WorkflowReleasePage() {
         className="mb-0"
         breadcrumbs={[{ label: 'Release' }, { label: 'Environments', to: '/release/environments' }, { label: workflow.name }]}
         title={workflow.name}
+        subtitle={workflow.projectName ? `Project: ${workflow.projectName}` : undefined}
         actions={
           <Toolbar label="Workflow links">
             <Link to={`/workflow-studio?workflowId=${encodedId}`} className={buttonClass('secondary')} data-testid="open-in-studio">

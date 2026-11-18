@@ -35,7 +35,14 @@ public sealed class WorkflowDefinitionRecordConfiguration : IEntityTypeConfigura
         builder.Property(x => x.CreatedAt).IsRequired();
 
         builder.HasIndex(x => x.TenantId).HasDatabaseName("IX_WorkflowDefinitions_Tenant");
-        builder.HasIndex(x => new { x.TenantId, x.Name }).IsUnique().HasDatabaseName("UQ_WorkflowDefinitions_TenantName");
+        // Names are unique per project (0046), not per tenant: one filtered unique index for workflows in
+        // a project and one for workflows with no project. Names and filters match the migration.
+        builder.HasIndex(x => new { x.TenantId, x.ProjectId, x.Name }).IsUnique()
+            .HasDatabaseName("UQ_WorkflowDefinitions_ProjectName")
+            .HasFilter("[DeletedAt] IS NULL AND [ProjectId] IS NOT NULL");
+        builder.HasIndex(x => new { x.TenantId, x.Name }).IsUnique()
+            .HasDatabaseName("UQ_WorkflowDefinitions_NoProjectName")
+            .HasFilter("[DeletedAt] IS NULL AND [ProjectId] IS NULL");
         builder.HasIndex(x => x.ProjectId).HasDatabaseName("IX_WorkflowDefinitions_Project");
     }
 }

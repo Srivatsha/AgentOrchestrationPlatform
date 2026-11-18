@@ -126,6 +126,11 @@ describe('WorkflowReleasePage states', () => {
     expect(await screen.findByRole('heading', { name: 'Claims intake' })).toBeTruthy();
   });
 
+  it('shows the project under the workflow name when the server provides it', async () => {
+    renderPage({ getWorkflow: async () => ({ ...WORKFLOW, projectId: 'p-1', projectName: 'Claims' }) });
+    expect(await screen.findByText('Project: Claims')).toBeTruthy();
+  });
+
   it('says so when the workflow is not found', async () => {
     renderPage({ getWorkflow: async () => null });
     expect(await screen.findByText('This workflow was not found.')).toBeTruthy();

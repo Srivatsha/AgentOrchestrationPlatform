@@ -22,13 +22,27 @@ const client = new HttpWorkflowDefinitionClient();
  * (callers fall back to displaying the raw id in that case).
  */
 export function useWorkflowName(workflowId: string, selectedProjectId: string | null): string | null {
+  return useWorkflowIdentity(workflowId, selectedProjectId).name;
+}
+
+/**
+ * Resolves the open workflow's name and project name (names are only unique inside a project, so
+ * the toolbar shows both).
+ * @param workflowId The open workflow's id, or '' if none is open.
+ * @param selectedProjectId The project scope held in the URL, or null if none is selected.
+ * @returns The name and the project name; each null while unresolved or when unknown/unreachable.
+ */
+export function useWorkflowIdentity(workflowId: string, selectedProjectId: string | null): { name: string | null; projectName: string | null } {
   const { workflows, isLoading: listLoading } = useWorkflowDefinitions(selectedProjectId);
   const [fallbackName, setFallbackName] = useState<string | null>(null);
+  const [fallbackProject, setFallbackProject] = useState<string | null>(null);
 
-  const nameFromSelectedProjectList = workflows.find((w) => w.workflowId === workflowId)?.name ?? null;
+  const fromList = workflows.find((w) => w.workflowId === workflowId);
+  const nameFromSelectedProjectList = fromList?.name ?? null;
 
   useEffect(() => {
     setFallbackName(null);
+    setFallbackProject(null);
     // Wait for the project-scoped list to finish its own fetch first - while it's still loading,
     // "not found yet" doesn't mean "not found," and firing the fallback lookup here would call it
     // on every single render, never giving the (usually sufficient) list a chance to resolve it.
@@ -40,7 +54,10 @@ export function useWorkflowName(workflowId: string, selectedProjectId: string | 
     client
       .getWorkflow(workflowId)
       .then((summary) => {
-        if (!cancelled) setFallbackName(summary?.name ?? null);
+        if (!cancelled) {
+          setFallbackName(summary?.name ?? null);
+          setFallbackProject(summary?.projectName ?? null);
+        }
       })
       .catch(() => {
         // A genuine failure (network/5xx) here just means the id keeps showing - never surface a
@@ -52,5 +69,7 @@ export function useWorkflowName(workflowId: string, selectedProjectId: string | 
     };
   }, [workflowId, listLoading, nameFromSelectedProjectList]);
 
-  return nameFromSelectedProjectList ?? fallbackName;
+  return fromList
+    ? { name: nameFromSelectedProjectList, projectName: fromList.projectName ?? null }
+    : { name: fallbackName, projectName: fallbackProject };
 }

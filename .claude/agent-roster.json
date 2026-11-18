@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-15T15:16:08.120Z",
+  "lastUpdated": "2026-11-18T14:25:38.152Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -425,6 +425,18 @@
       "presence": "Offline",
       "status": "Completed",
       "completedAt": "2026-11-15T15:16:08.120Z"
+    },
+    {
+      "id": "build-console-nav-consolidation",
+      "tier": "10",
+      "status": "Completed",
+      "assignedAgent": "Frontend Architect"
+    },
+    {
+      "id": "build-connector-framework",
+      "tier": "10",
+      "status": "In Progress",
+      "assignedAgent": "Backend Architect"
     }
   ],
   "agents": [
@@ -2067,6 +2079,148 @@
       "presence": "Offline",
       "status": "Completed (owner: Changes data wording, no raw side-effect column)",
       "startedAt": "2026-11-17T10:31:00.000Z"
+    },
+    {
+      "name": "Frontend Architect",
+      "type": "architect",
+      "chunk": "build-console-nav-consolidation",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-15T21:31:59.567Z",
+      "completedAt": "2026-11-15T23:21:07.701Z"
+    },
+    {
+      "name": "UI Dev",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-console-nav-consolidation",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-15T21:32:36.038Z",
+      "completedAt": "2026-11-15T23:12:51.434Z"
+    },
+    {
+      "name": "Backend Architect",
+      "type": "architect",
+      "chunk": "build-connector-framework",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-15T21:35:04.750Z"
+    },
+    {
+      "name": "Security Architect",
+      "type": "security-agent",
+      "chunk": "build-connector-framework",
+      "presence": "Offline",
+      "status": "Threat model done (1a6e3173); final sign-off pending",
+      "startedAt": "2026-11-15T21:36:50.448Z",
+      "completedAt": "2026-11-15T23:12:58.646Z"
+    },
+    {
+      "name": "QA Engineer (nav)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-console-nav-consolidation",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-15T23:12:51.435Z",
+      "completedAt": "2026-11-15T23:21:07.702Z"
+    },
+    {
+      "name": "Data Dev (cfw)",
+      "type": "data-engineer-agent",
+      "chunk": "build-connector-framework",
+      "presence": "Offline",
+      "status": "Completed (schema 82169a6e)",
+      "startedAt": "2026-11-15T23:13:09.904Z",
+      "completedAt": "2026-11-18T04:40:17.686Z"
+    },
+    {
+      "name": "Backend Architect (wfnames)",
+      "type": "architect",
+      "chunk": "build-workflow-names-per-project",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T04:34:14.323Z",
+      "completedAt": "2026-11-18T12:08:08.720Z"
+    },
+    {
+      "name": "Data Dev (wfnames)",
+      "type": "data-engineer-agent",
+      "chunk": "build-workflow-names-per-project",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T04:34:14.323Z",
+      "completedAt": "2026-11-18T12:08:08.720Z"
+    },
+    {
+      "name": "Backend Dev (wfnames)",
+      "type": "middleware-api-agent",
+      "chunk": "build-workflow-names-per-project",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T04:34:14.323Z",
+      "completedAt": "2026-11-18T12:08:08.720Z"
+    },
+    {
+      "name": "UI Dev (wfnames)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-workflow-names-per-project",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T04:34:14.323Z",
+      "completedAt": "2026-11-18T12:08:08.720Z"
+    },
+    {
+      "name": "Security Engineer (wfnames)",
+      "type": "security-agent",
+      "chunk": "build-workflow-names-per-project",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T04:34:14.323Z",
+      "completedAt": "2026-11-18T12:08:08.720Z"
+    },
+    {
+      "name": "QA Engineer (wfnames)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-workflow-names-per-project",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T04:34:14.323Z",
+      "completedAt": "2026-11-18T12:08:08.720Z"
+    },
+    {
+      "name": "Backend Dev (cfw)",
+      "type": "middleware-api-agent",
+      "chunk": "build-connector-framework",
+      "presence": "Online",
+      "status": "Needs Revision (cycle 1)",
+      "startedAt": "2026-11-18T04:40:17.858Z"
+    },
+    {
+      "name": "UI Dev (cfw)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-connector-framework",
+      "presence": "Offline",
+      "status": "Completed (63b07e57)",
+      "startedAt": "2026-11-18T13:24:01.630Z",
+      "completedAt": "2026-11-18T14:03:17.150Z"
+    },
+    {
+      "name": "Security Engineer (cfw)",
+      "type": "security-agent",
+      "chunk": "build-connector-framework",
+      "presence": "Offline",
+      "status": "Changes required (S1-S18)",
+      "startedAt": "2026-11-18T14:06:42.185Z",
+      "completedAt": "2026-11-18T14:20:50.959Z"
+    },
+    {
+      "name": "QA Engineer (cfw)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-connector-framework",
+      "presence": "Offline",
+      "status": "Changes required (Q1-Q14)",
+      "startedAt": "2026-11-18T14:20:51.101Z",
+      "completedAt": "2026-11-18T14:25:38.014Z"
     }
   ]
 }

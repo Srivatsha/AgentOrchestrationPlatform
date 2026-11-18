@@ -10,6 +10,7 @@ import { Link } from 'react-router-dom';
 import { useClients } from '../../clients/ClientProvider';
 import { ApiError } from '../../api/errors';
 import { Dialog } from '../Dialog';
+import { WorkflowNameWithProject } from '../WorkflowNameWithProject';
 import { EmptyState } from '../ui';
 import { HubLoadNotice } from './HubParts';
 import { useHubLoad } from './useHubLoad';
@@ -63,9 +64,14 @@ export function AgentUsagePanel({ agentId }: { agentId: string }) {
           {state.data.map((u) => (
             <tr key={`${u.workflowVersionId}/${u.agentVersionId}`}>
               <td>
-                <Link className="text-accent hover:underline" to={`/workflow-studio?workflowId=${encodeURIComponent(u.workflowId)}`}>
-                  {u.workflowName}
-                </Link>
+                <WorkflowNameWithProject
+                  name={
+                    <Link className="text-accent hover:underline" to={`/workflow-studio?workflowId=${encodeURIComponent(u.workflowId)}`}>
+                      {u.workflowName}
+                    </Link>
+                  }
+                  projectName={u.projectName}
+                />
               </td>
               <td>{`v${u.workflowVersionNumber} (${u.workflowVersionStatus})`}</td>
               <td>{`v${u.agentVersionNumber}`}</td>

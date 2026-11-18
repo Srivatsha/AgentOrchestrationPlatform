@@ -15,6 +15,8 @@
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar, EmptyState and the shared Button.
  *
  * Updated 2026-11-08 (build-console-permission-gating): New queue shows only when the permission matrix allows `queue.create`; without it the page shows a read-only note.
+ * Updated 2026-11-15 (build-console-nav-consolidation): the page is now the Queues tab of Runs (`/runs?tab=queues`), not its own route. A `sharedOnly`
+ * prop shows only tenant-wide queues (no project), for the "Shared" scope, with no project selector; New queue then creates a shared queue.
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/queues`).
  */
 import { useState } from 'react';
@@ -38,10 +40,15 @@ import { useCanDo, useIsReadOnly } from '../auth/permissionMatrix';
  * 2. Render one expandable row per queue; the open row shows its items panel, which refreshes the counts on change.
  * 3. Offer "New queue" (a dialog that creates through `handleCreate`) only when `queue.create` is allowed; when it is known not to be, show a read-only note instead.
  */
-export function QueuesPage({ projectId: fixedProjectId = null }: { projectId?: string | null } = {}) {
+export function QueuesPage({
+  projectId: fixedProjectId = null,
+  sharedOnly = false,
+}: { projectId?: string | null; sharedOnly?: boolean } = {}) {
   const urlScope = useProjectScope();
-  const projectId = fixedProjectId ?? urlScope.projectId;
-  const { queues, isLoading, error, refresh } = useQueues(projectId);
+  // The Shared view is the tenant-wide queues (no project): the scope is forced to none, and the list is narrowed to project-less rows below.
+  const projectId = sharedOnly ? null : (fixedProjectId ?? urlScope.projectId);
+  const { queues: fetchedQueues, isLoading, error, refresh } = useQueues(projectId);
+  const queues = sharedOnly ? fetchedQueues.filter((q) => q.projectId === null) : fetchedQueues;
   const { queueClient } = useClients();
   const canCreate = useCanDo('queue.create');
   const readOnly = useIsReadOnly(['queue.create']);
@@ -87,7 +94,7 @@ export function QueuesPage({ projectId: fixedProjectId = null }: { projectId?: s
         className="mb-0"
         actions={
           <>
-            {!fixedProjectId && <ProjectDropdown />}
+            {!fixedProjectId && !sharedOnly && <ProjectDropdown />}
             {canCreate && (
               <Toolbar label="Queue actions">
                 <Button variant="primary" onClick={() => setShowCreate(true)}>

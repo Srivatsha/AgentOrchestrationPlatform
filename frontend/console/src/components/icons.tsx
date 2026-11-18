@@ -347,3 +347,24 @@ export function IconAgentHub(props: IconProps) {
     </svg>
   );
 }
+
+/** A box split by a horizontal line: show two panels stacked (the Studio dock's split toggle). */
+export function IconSplit(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x="4" y="4" width="16" height="16" rx="2" />
+      <path d="M4 12h16" />
+    </svg>
+  );
+}
+
+/** A sliders glyph: a selected item's properties (the Studio dock's Properties tab). */
+export function IconProperties(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 7h10M18 7h2M4 17h2M10 17h10" />
+      <circle cx="16" cy="7" r="2" />
+      <circle cx="8" cy="17" r="2" />
+    </svg>
+  );
+}

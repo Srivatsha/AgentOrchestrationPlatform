@@ -70,7 +70,7 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
       navigate(`/workflow-studio?workflowId=${encodeURIComponent(workflowId)}&projectId=${encodeURIComponent(projectId)}`);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
-        setFormError('That name is not available. Choose a different name.');
+        setFormError("That name isn't available here. Choose a different name.");
       } else {
         setFormError(e instanceof ApiError ? e.message : 'Failed to create workflow.');
       }
@@ -98,7 +98,7 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
       refresh();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
-        setEditFormError('That name is not available. Choose a different name.');
+        setEditFormError("That name isn't available here. Choose a different name.");
       } else {
         setEditFormError(e instanceof ApiError ? e.message : 'Failed to update workflow.');
       }

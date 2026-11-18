@@ -27,6 +27,8 @@ export interface ApprovalTaskHttpResponse {
   workflowId: string | null;
   workflowName: string | null;
   workflowVersionNumber: number | null;
+  projectId?: string | null;
+  projectName?: string | null;
   resolvedBy: string | null;
   resolvedByName: string | null;
   decision: string | null;
@@ -72,6 +74,8 @@ export function mapApprovalTask(t: ApprovalTaskHttpResponse): ApprovalTask {
     slaBreached: t.slaBreached,
     workflowId: t.workflowId,
     workflowName: t.workflowName,
+    projectId: t.projectId ?? null,
+    projectName: t.projectName ?? null,
     workflowVersionNumber: t.workflowVersionNumber,
     resolvedBy: t.resolvedBy,
     resolvedByName: t.resolvedByName,

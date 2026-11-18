@@ -15,6 +15,7 @@
 import { useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, PageHeader, Toolbar } from '../components/ui';
+import { workflowOptionLabel } from '../components/WorkflowNameWithProject';
 import { RunTable } from '../components/RunTable';
 import { StartRunDialog } from '../components/StartRunDialog';
 import { IconPlus } from '../components/icons';
@@ -133,7 +134,7 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
             <option value="">All workflows</option>
             {workflows.map((w) => (
               <option key={w.workflowId} value={w.workflowId}>
-                {w.name}
+                {workflowOptionLabel(w.name, w.projectName)}
               </option>
             ))}
           </select>

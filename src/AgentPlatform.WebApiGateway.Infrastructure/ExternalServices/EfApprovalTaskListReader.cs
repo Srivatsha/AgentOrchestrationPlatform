@@ -60,7 +60,7 @@ public sealed class EfApprovalTaskListReader : IApprovalTaskListReader
             SELECT t.ApprovalTaskId, t.RunId, t.NodeId, t.AssigneeRule, t.Status, t.CreatedAt, t.SlaDeadline,
                    t.ResolvedBy, ru.DisplayName, t.Decision, t.Comment, t.ResolvedAt,
                    wd.WorkflowId, wd.Name, wv.VersionNumber, CAST(wv.GraphDocument AS NVARCHAR(MAX)),
-                   au.DisplayName
+                   au.DisplayName, wd.ProjectId
             FROM hitl.ApprovalTasks t
             JOIN execution.RunHistory r ON r.RunId = t.RunId
             LEFT JOIN registry.WorkflowVersions wv ON wv.WorkflowVersionId = r.WorkflowVersionId
@@ -108,7 +108,8 @@ public sealed class EfApprovalTaskListReader : IApprovalTaskListReader
                 reader.IsDBNull(8) ? null : reader.GetString(8),
                 reader.IsDBNull(9) ? null : reader.GetString(9),
                 reader.IsDBNull(10) ? null : reader.GetString(10),
-                reader.IsDBNull(11) ? null : DateTime.SpecifyKind(reader.GetDateTime(11), DateTimeKind.Utc));
+                reader.IsDBNull(11) ? null : DateTime.SpecifyKind(reader.GetDateTime(11), DateTimeKind.Utc),
+                reader.IsDBNull(17) ? null : reader.GetGuid(17));
             byId[view.TaskId] = view;
         }
 

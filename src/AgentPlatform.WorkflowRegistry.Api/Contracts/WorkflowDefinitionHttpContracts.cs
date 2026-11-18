@@ -8,7 +8,7 @@ namespace AgentPlatform.WorkflowRegistry.Api.Contracts;
 /// <summary>Request body for <c>POST /api/v1/workflows</c>.</summary>
 public sealed class CreateWorkflowHttpRequest
 {
-    /// <summary>Display name, unique within the calling tenant.</summary>
+    /// <summary>Display name, unique within its project (or among workflows with no project).</summary>
     public string Name { get; set; } = string.Empty;
 
     /// <summary>Optional description.</summary>
@@ -29,7 +29,7 @@ public sealed record CreateWorkflowHttpResponse(Guid WorkflowId);
 /// <c>PUT /api/v1/workflows/{workflowId}</c>.</summary>
 public sealed class UpdateWorkflowHttpRequest
 {
-    /// <summary>The workflow's new display name, unique within the calling tenant.</summary>
+    /// <summary>The workflow's new display name, unique within its project (or among workflows with no project).</summary>
     public string Name { get; set; } = string.Empty;
 
     /// <summary>The workflow's new optional description.</summary>
@@ -42,4 +42,5 @@ public sealed class UpdateWorkflowHttpRequest
 /// <param name="Description">Optional description.</param>
 /// <param name="ProjectId">The owning project, or null if ungrouped.</param>
 /// <param name="CreatedAtUtc">Creation timestamp, in UTC.</param>
-public sealed record WorkflowSummaryHttpDto(Guid WorkflowId, string Name, string? Description, Guid? ProjectId, DateTime CreatedAtUtc);
+/// <param name="ProjectName">Added by build-workflow-names-per-project: the owning project's name, so a list that spans projects can show it next to a workflow name (names are unique per project, not per tenant). Null when the workflow has no project or the caller cannot reach it.</param>
+public sealed record WorkflowSummaryHttpDto(Guid WorkflowId, string Name, string? Description, Guid? ProjectId, DateTime CreatedAtUtc, string? ProjectName = null);

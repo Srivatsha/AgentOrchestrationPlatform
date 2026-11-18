@@ -13,6 +13,7 @@
 import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { JsonView } from './ui/JsonView';
+import { WorkflowNameWithProject } from './WorkflowNameWithProject';
 import { assigneeLabel, formatDueIn, workflowLabel } from './approvalFormat';
 import { useApprovalTaskDetail } from '../hooks/useApprovalTaskDetail';
 import type { ApprovalDecision, ApprovalTask } from '../api/types';
@@ -98,7 +99,9 @@ export function ApprovalResolveDialog({ task, outcome, onResolve, onClose }: App
         </h2>
         <dl className="mb-4 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm">
           <dt className="text-ink-muted">Workflow</dt>
-          <dd className="text-ink">{workflowLabel(task)}</dd>
+          <dd className="text-ink">
+            <WorkflowNameWithProject name={workflowLabel(task)} projectName={task.projectName} />
+          </dd>
           <dt className="text-ink-muted">Waiting on</dt>
           <dd className="text-ink">{assigneeLabel(task)}</dd>
           <dt className="text-ink-muted">SLA</dt>

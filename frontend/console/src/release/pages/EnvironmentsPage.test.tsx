@@ -190,3 +190,19 @@ describe('EnvironmentsPage project filter', () => {
     expect(getOverview.mock.calls[0][0]).toMatchObject({ projectId: 'p-1' });
   });
 });
+
+describe('EnvironmentsPage same-named workflows', () => {
+  it('shows the server-provided project name beside each workflow in All projects', async () => {
+    renderPage(async () => ({
+      environments: ['Dev'],
+      items: [
+        { ...item('Intake', [live('Dev', 1)], 'p-9'), workflowId: 'wf-a', projectName: 'Underwriting' },
+        { ...item('Intake', [live('Dev', 1)], 'p-1'), workflowId: 'wf-b', projectName: 'Claims' },
+      ],
+      nextCursor: null,
+    }));
+    expect(await screen.findByRole('cell', { name: 'Underwriting' })).toBeTruthy();
+    expect(screen.getByRole('cell', { name: 'Claims' })).toBeTruthy();
+    expect(screen.getAllByRole('link', { name: 'Intake' })).toHaveLength(2);
+  });
+});

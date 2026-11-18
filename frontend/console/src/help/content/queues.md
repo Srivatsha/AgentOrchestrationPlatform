@@ -1,6 +1,6 @@
 # Queues
 
-A **queue** holds work items: small pieces of work, such as one invoice or one customer record, waiting to be processed one by one. Execution > Queues lists the queues in your tenant and the items inside them. Any signed-in user can look at queues.
+A **queue** holds work items: small pieces of work, such as one invoice or one customer record, waiting to be processed one by one. Execution > Runs has two tabs, **Runs** and **Queues**. The **Queues** tab lists the queues in your tenant and the items inside them. Any signed-in user can look at queues. (Queues used to have their own item in the left menu. An old `/queues` link still works: it opens the Queues tab with the same project choice.)
 
 **Important:** today a queue stores items and shows their status, but nothing picks the items up and processes them yet. Items you add stay **New** until a worker that consumes queues is connected. Until then, treat Queues as a place to stage and track work.
 
@@ -17,7 +17,7 @@ If you hold the permission to manage queues, **New queue** is shown.
 3. Enter **Max retries**, the number of times an item may be retried after a failure.
 4. Select **Create queue**.
 
-The main Queues page has a project picker (held in the page address) with an explicit **All projects** choice. Queues created with a project chosen, or on a project's Queues tab, belong to that project. See [Projects](/help/projects).
+The Queues tab has a project picker (held in the page address) with an explicit **All projects** choice. A queue created with a project chosen belongs to that project; one created with **All projects** chosen has no project and is **shared** by the whole tenant. A project's own **Queues** tab on the Projects page links here, filtered to that project. The **Shared** entry on the Projects page links here too, showing only shared queues, with a button to go back to **All projects**. See [Projects](/help/projects).
 
 ## Add items
 

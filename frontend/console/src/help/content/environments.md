@@ -8,7 +8,7 @@ Each row is a workflow, with a column for each environment.
 
 - A cell shows the live version, who promoted it and when. **Not live** means nothing is promoted there.
 - **Newer draft** means a draft was saved after the live version. It is not live and nothing is waiting for approval. It is only a reminder that there is unreleased work.
-- Use the **Project** filter to narrow the list. **All projects** shows every workflow in your tenant. The filter is held in the page address.
+- Use the **Project** filter to narrow the list. **All projects** shows every workflow in your tenant, with its project in the Project column because the same workflow name can exist in two projects. The filter is held in the page address.
 - Select **Load more** to see further workflows.
 - Select a workflow to open its release page.
 

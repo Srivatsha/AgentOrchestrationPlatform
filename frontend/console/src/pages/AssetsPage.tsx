@@ -26,6 +26,8 @@
  *
  * Updated 2026-11-08 (build-console-permission-gating): New asset, Edit and Delete each show only when the permission matrix allows `asset.create` / `asset.edit` / `asset.delete`; the row Actions column disappears when neither row action is allowed, and with none allowed a read-only note shows.
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/assets`).
+ * Updated 2026-11-15 (build-console-nav-consolidation): the standalone `/assets` route is gone (it redirects to Projects); a `sharedOnly` prop
+ * shows only tenant-wide assets (no project) for the Projects page's "Shared" entry, with no project selector.
  * Updated 2026-11-11 (build-asset-secrets): Text assets get a write-only "Secret" checkbox; a secret row shows "Secret value hidden"
  * and the edit form never prefills it (empty value keeps it). There is no reveal or copy-value control anywhere.
  */
@@ -56,10 +58,15 @@ const TYPE_OPTIONS: AssetTypeName[] = ['Text', 'Integer', 'Bool', 'Json', 'Crede
  * 4. Delete opens a confirmation naming the row's scope; confirming deletes with the row's own projectId,
  *    and a failure shows an alert on the page.
  */
-export function AssetsPage({ projectId: fixedProjectId = null }: { projectId?: string | null } = {}) {
+export function AssetsPage({
+  projectId: fixedProjectId = null,
+  sharedOnly = false,
+}: { projectId?: string | null; sharedOnly?: boolean } = {}) {
   const urlScope = useProjectScope();
-  const projectId = fixedProjectId ?? urlScope.projectId;
-  const { assets, isLoading, error, refresh } = useAssets(projectId);
+  // The Shared view is the tenant-wide assets (no project): the scope is forced to none, and the list is narrowed to project-less rows below.
+  const projectId = sharedOnly ? null : (fixedProjectId ?? urlScope.projectId);
+  const { assets: fetchedAssets, isLoading, error, refresh } = useAssets(projectId);
+  const assets = sharedOnly ? fetchedAssets.filter((a) => a.projectId === null) : fetchedAssets;
   const { assetClient } = useClients();
   const canCreate = useCanDo('asset.create');
   const canEdit = useCanDo('asset.edit');
@@ -202,7 +209,7 @@ export function AssetsPage({ projectId: fixedProjectId = null }: { projectId?: s
         className="mb-0"
         actions={
           <>
-            {!fixedProjectId && <ProjectDropdown />}
+            {!fixedProjectId && !sharedOnly && <ProjectDropdown />}
             {canCreate && (
               <Toolbar label="Asset actions">
                 <Button variant="primary" onClick={openCreate}>

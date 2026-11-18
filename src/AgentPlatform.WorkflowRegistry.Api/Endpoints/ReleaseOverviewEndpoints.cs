@@ -32,7 +32,7 @@ public static class ReleaseOverviewEndpoints
     /// <param name="reader">The injected reader.</param>
     /// <returns>200 with the page; 400 if the cursor is not one this endpoint issued.</returns>
     private static async Task<IResult> GetAsync(
-        Guid? projectId, int? pageSize, string? cursor, HttpContext http, IReleaseOverviewReader reader, IProjectAccessPolicy policy, ITenantContextAccessor tenant)
+        Guid? projectId, int? pageSize, string? cursor, HttpContext http, IReleaseOverviewReader reader, IProjectAccessPolicy policy, IProjectReader projects, ITenantContextAccessor tenant)
     {
         if (!CallerIdentity.TryGetUserId(http.User, out var caller))
         {
@@ -44,7 +44,9 @@ public static class ReleaseOverviewEndpoints
             // Project membership: filtered in the query (paging stays correct); a project the caller cannot reach yields an empty page.
             var scope = await policy.GetAccessScopeAsync(tenant.Current.Value, caller.Value, http.RequestAborted).ConfigureAwait(false);
             var page = await reader.GetPageAsync(projectId, pageSize, cursor, scope.Unrestricted ? null : scope.ProjectIds).ConfigureAwait(false);
-            return Results.Ok(ToDto(page));
+            // Names repeat across projects now, so each row names its project (only for a project the caller's scope allows).
+            var names = await ProjectNameResolver.ResolveAsync(projects, scope, page.Items.Select(i => i.ProjectId)).ConfigureAwait(false);
+            return Results.Ok(ToDto(page, names));
         }
         catch (ArgumentException)
         {
@@ -54,13 +56,15 @@ public static class ReleaseOverviewEndpoints
 
     /// <summary>Maps the Application page to its wire DTO.</summary>
     /// <param name="page">The page to map.</param>
-    public static ReleaseOverviewHttpResponse ToDto(ReleaseOverviewPage page) => new(
+    /// <param name="projectNames">Optional map from project id to the name released to this caller; a missing entry leaves ProjectName null.</param>
+    public static ReleaseOverviewHttpResponse ToDto(ReleaseOverviewPage page, IReadOnlyDictionary<Guid, string>? projectNames = null) => new(
         page.Environments,
         page.Items.Select(i => new ReleaseWorkflowHttpDto(
             i.WorkflowId,
             i.Name,
             i.ProjectId,
             i.LatestDraft is null ? null : new ReleaseDraftHttpDto(i.LatestDraft.VersionId, i.LatestDraft.VersionNumber, i.LatestDraft.CreatedAtUtc, i.LatestDraft.AuthorId, i.LatestDraft.AuthorDisplayName),
-            i.Environments.Select(e => new ReleaseEnvironmentHttpDto(e.Environment, e.VersionId, e.VersionNumber, e.PromotedAtUtc, e.PromotedBy, e.PromotedByDisplayName, e.DraftAheadOfLive)).ToList())).ToList(),
+            i.Environments.Select(e => new ReleaseEnvironmentHttpDto(e.Environment, e.VersionId, e.VersionNumber, e.PromotedAtUtc, e.PromotedBy, e.PromotedByDisplayName, e.DraftAheadOfLive)).ToList(),
+            projectNames is null ? null : ProjectNameResolver.NameOf(projectNames, i.ProjectId))).ToList(),
         page.NextCursor);
 }

@@ -21,6 +21,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 using AgentPlatform.IdentityAccess.Application.Models;
+using AgentPlatform.ProjectsService.Application.Interfaces;
 using AgentPlatform.PlatformApi.Security.Authorization;
 
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
@@ -36,6 +37,7 @@ public sealed class ApprovalsController : ControllerBase
     private readonly IApprovalInbox _inbox;
     private readonly CallerProjectAccess _projectAccess;
     private readonly IProjectScopeReader _projectScopes;
+    private readonly IProjectReader _projectReader;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="approvalTaskService">Resolves tasks through the Approvals service, as the caller.</param>
@@ -43,8 +45,10 @@ public sealed class ApprovalsController : ControllerBase
     /// <param name="inbox">Lists and reads the tasks the caller may see.</param>
     /// <param name="projectAccess">Per-request project membership: tasks of workflows in projects the caller is not a member of are hidden.</param>
     /// <param name="projectScopes">Resolves a task's project before it is resolved.</param>
-    public ApprovalsController(IApprovalTaskService approvalTaskService, IValidator<ResolveApprovalHttpRequest> resolveValidator, IApprovalInbox inbox, CallerProjectAccess projectAccess, IProjectScopeReader projectScopes)
+    /// <param name="projectReader">Resolves project names for the project shown beside each task's workflow (required: a missing reader must fail at startup, not silently drop project names).</param>
+    public ApprovalsController(IApprovalTaskService approvalTaskService, IValidator<ResolveApprovalHttpRequest> resolveValidator, IApprovalInbox inbox, CallerProjectAccess projectAccess, IProjectScopeReader projectScopes, IProjectReader projectReader)
     {
+        _projectReader = projectReader ?? throw new ArgumentNullException(nameof(projectReader));
         _approvalTaskService = approvalTaskService;
         _resolveValidator = resolveValidator;
         _inbox = inbox;
@@ -81,7 +85,8 @@ public sealed class ApprovalsController : ControllerBase
         {
             var tasks = await _inbox.ListAsync(ResolveTenantId(), listState, Math.Clamp(limit, 1, 200), cancellationToken,
                 await _projectAccess.GetListFilterAsync(cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
-            return Ok(tasks.Select(ToResponse).ToList());
+            var names = await ResolveProjectNamesAsync(tasks.Select(t => t.ProjectId), cancellationToken).ConfigureAwait(false);
+            return Ok(tasks.Select(t => ToResponse(t, names)).ToList());
         }
         catch (ApprovalsServiceUnavailableException ex)
         {
@@ -106,7 +111,8 @@ public sealed class ApprovalsController : ControllerBase
         {
             var detail = await _inbox.GetAsync(ResolveTenantId(), parsedTaskId.Value, cancellationToken,
                 await _projectAccess.GetListFilterAsync(cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
-            return Ok(new ApprovalTaskDetailHttpResponse(ToResponse(detail.Task), detail.RunInputJson, detail.PrecedingOutputJson, detail.Truncated));
+            var names = await ResolveProjectNamesAsync(new[] { detail.Task.ProjectId }, cancellationToken).ConfigureAwait(false);
+            return Ok(new ApprovalTaskDetailHttpResponse(ToResponse(detail.Task, names), detail.RunInputJson, detail.PrecedingOutputJson, detail.Truncated));
         }
         catch (ApprovalTaskNotFoundException ex)
         {
@@ -177,7 +183,36 @@ public sealed class ApprovalsController : ControllerBase
         }
     }
 
-    private static ApprovalTaskHttpResponse ToResponse(ApprovalTaskView t) => new(
+    /// <summary>Resolves the names of the projects the given tasks belong to, for the caller.</summary>
+    /// <param name="projectIds">The tasks' project ids (nulls ignored).</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>Project id to name, holding only projects the caller may reach (the single access policy decides; tasks of unreachable projects are already excluded from the list).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Take the distinct non-null ids.
+    /// 2. Keep only ids CallerProjectAccess allows, then read each through IProjectReader (ambient tenant filter).
+    /// </remarks>
+    private async Task<IReadOnlyDictionary<Guid, string>> ResolveProjectNamesAsync(IEnumerable<Guid?> projectIds, CancellationToken cancellationToken)
+    {
+        var names = new Dictionary<Guid, string>();
+        foreach (var id in projectIds.Where(p => p.HasValue).Select(p => p!.Value).Distinct())
+        {
+            if (!await _projectAccess.CanAccessAsync(id, cancellationToken).ConfigureAwait(false))
+            {
+                continue;
+            }
+
+            var project = await _projectReader.FindAsync(id).ConfigureAwait(false);
+            if (project is not null)
+            {
+                names[id] = project.Name;
+            }
+        }
+
+        return names;
+    }
+
+    private static ApprovalTaskHttpResponse ToResponse(ApprovalTaskView t, IReadOnlyDictionary<Guid, string> projectNames) => new(
         t.TaskId.ToString(),
         t.RunId.ToString(),
         t.NodeId,
@@ -195,7 +230,9 @@ public sealed class ApprovalsController : ControllerBase
         t.ResolvedByName,
         t.Decision,
         t.Comment,
-        t.ResolvedAt);
+        t.ResolvedAt,
+        t.ProjectId,
+        t.ProjectId is { } pid && projectNames.TryGetValue(pid, out var projectName) ? projectName : null);
 
     private TenantId ResolveTenantId() =>
         new(HttpContext.RequestServices

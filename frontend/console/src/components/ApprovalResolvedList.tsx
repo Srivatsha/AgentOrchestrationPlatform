@@ -6,6 +6,7 @@
  */
 import { Link } from 'react-router-dom';
 import { ApprovalStatusBadge } from './StatusBadge';
+import { WorkflowNameWithProject } from './WorkflowNameWithProject';
 import { outcomeLabel, workflowLabel } from './approvalFormat';
 import type { ApprovalTask } from '../api/types';
 
@@ -42,7 +43,9 @@ export function ApprovalResolvedList({ tasks }: ApprovalResolvedListProps) {
         {tasks.map((task) => (
           <tr key={task.taskId} data-testid={`resolved-row-${task.taskId}`}>
             <td className="text-ink">{task.nodeName}</td>
-            <td className="text-ink-soft">{workflowLabel(task)}</td>
+            <td className="text-ink-soft">
+              <WorkflowNameWithProject name={workflowLabel(task)} projectName={task.projectName} />
+            </td>
             <td>
               <Link to={`/runs/${task.runId}`} className="font-mono text-xs text-accent hover:underline" aria-label={`Open run ${task.runId}`}>
                 {task.runId.slice(0, 8)}

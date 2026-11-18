@@ -60,7 +60,7 @@ export function RunTable({ runs, backTo, hideProject = false }: RunTableProps) {
       </thead>
       <tbody>
         {runs.map((run) => (
-          <tr key={run.runId}>
+          <tr key={run.runId} data-testid={`run-row-${run.runId}`}>
             <td>
               <div className="flex flex-col">
                 <span className="flex items-baseline gap-2">
@@ -80,7 +80,7 @@ export function RunTable({ runs, backTo, hideProject = false }: RunTableProps) {
                 </span>
               </div>
             </td>
-            {!hideProject && <td className="text-ink-soft">{run.projectName ?? '—'}</td>}
+            {!hideProject && <td className="text-ink-soft" data-testid="run-project">{run.projectName ?? '—'}</td>}
             <td className="text-ink-soft">{run.trigger ?? '—'}</td>
             <td>
               <div className="flex flex-col items-start gap-0.5">

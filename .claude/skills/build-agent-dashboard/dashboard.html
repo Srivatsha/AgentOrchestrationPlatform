@@ -1545,6 +1545,7 @@
     <div class="sidebar-group">
       <div class="sidebar-group-label">Insights</div>
       <button role="tab" class="sidebar-link" id="tab-btn-architecture" aria-selected="false" aria-controls="view-architecture"><span class="sidebar-icon" aria-hidden="true">⌂</span>Architecture</button>
+      <button role="tab" class="sidebar-link" id="tab-btn-diagram" aria-selected="false" aria-controls="view-diagram"><span class="sidebar-icon" aria-hidden="true">◫</span>Architecture Diagram</button>
       <button role="tab" class="sidebar-link" id="tab-btn-depgraph" aria-selected="false" aria-controls="view-depgraph"><span class="sidebar-icon" aria-hidden="true">⇄</span>Dependency Map</button>
       <button role="tab" class="sidebar-link" id="tab-btn-risks" aria-selected="false" aria-controls="view-risks"><span class="sidebar-icon" aria-hidden="true">⚠</span>Risks &amp; Blockers</button>
       <button role="tab" class="sidebar-link" id="tab-btn-lessons" aria-selected="false" aria-controls="view-lessons"><span class="sidebar-icon" aria-hidden="true">✎</span>Lessons &amp; Errors</button>
@@ -1630,6 +1631,21 @@
     <ul class="item-list" id="tg-items" style="gap:10px;list-style:none;padding-left:0;"></ul>
     <div class="derivation-note" id="tg-empty" hidden>Could not read <code>.claude/test-guide.json</code> (open this page over http://).</div>
     <div class="derivation-note">Kept current by the PO at each merge, in <code>.claude/test-guide.json</code>. "Branch" items run on side ports (Console http://localhost:5190) until merged.</div>
+  </section>
+
+  <section class="view" id="view-diagram" role="tabpanel" aria-labelledby="tab-btn-diagram">
+    <h2 class="section-title">Architecture diagram</h2>
+    <p class="view-intro">The live <code>docs/architecture/swyft-architecture.drawio</code>, rendered by a bundled draw.io viewer (no network calls). Edit the file in draw.io and press Reload. <a href="../../../docs/architecture/swyft-architecture.drawio" download>Download .drawio</a></p>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0;">
+      <div id="diagram-pages" role="tablist" aria-label="Diagram pages" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+      <span style="flex:1"></span>
+      <button type="button" id="diagram-zoom-out" aria-label="Zoom out" style="padding:4px 10px;border-radius:6px;border:1px solid rgba(127,127,127,0.35);background:transparent;color:inherit;cursor:pointer;">−</button>
+      <button type="button" id="diagram-zoom-in" aria-label="Zoom in" style="padding:4px 10px;border-radius:6px;border:1px solid rgba(127,127,127,0.35);background:transparent;color:inherit;cursor:pointer;">+</button>
+      <button type="button" id="diagram-fit" style="padding:4px 10px;border-radius:6px;border:1px solid rgba(127,127,127,0.35);background:transparent;color:inherit;cursor:pointer;">Fit</button>
+      <button type="button" id="diagram-reload" style="padding:4px 10px;border-radius:6px;border:1px solid rgba(127,127,127,0.35);background:transparent;color:inherit;cursor:pointer;">Reload</button>
+    </div>
+    <div class="derivation-note" id="diagram-status" role="status">Open this tab to load the diagram.</div>
+    <div id="diagram-host" style="background:#ffffff;border-radius:8px;min-height:520px;overflow:auto;"></div>
   </section>
 
   <section class="view" id="view-timeline" role="tabpanel" aria-labelledby="tab-btn-timeline">
@@ -6686,6 +6702,7 @@
     timeline: { tab: document.getElementById('tab-btn-timeline'), view: document.getElementById('view-timeline') },
     slack: { tab: document.getElementById('tab-btn-slack'), view: document.getElementById('view-slack') },
     architecture: { tab: document.getElementById('tab-btn-architecture'), view: document.getElementById('view-architecture') },
+    diagram: { tab: document.getElementById('tab-btn-diagram'), view: document.getElementById('view-diagram') },
     depgraph: { tab: document.getElementById('tab-btn-depgraph'), view: document.getElementById('view-depgraph') },
     risks: { tab: document.getElementById('tab-btn-risks'), view: document.getElementById('view-risks') },
     lessons: { tab: document.getElementById('tab-btn-lessons'), view: document.getElementById('view-lessons') },
@@ -6701,7 +6718,7 @@
     });
   }
   Object.keys(TABS).forEach(function (key) {
-    TABS[key].tab.addEventListener('click', function () { activate(key); });
+    TABS[key].tab.addEventListener('click', function () { activate(key); if (key === 'diagram') initDiagram(); });
   });
 
   // ---------------- Snapshot / live-mode indicator ----------------
@@ -6716,6 +6733,72 @@
     text.textContent = dataMode === 'live' ? 'LIVE' : 'SNAPSHOT';
     document.getElementById('last-checked-time').textContent = lastCheckedAt ? fmtTime(lastCheckedAt.toISOString()) : '—';
   }
+
+  // ---------------- Architecture diagram ----------------
+  // Lazily loads the vendored draw.io viewer (vendor/viewer-static.min.js, pinned v24.7.17) the first time the tab opens,
+  // then renders the live .drawio file. Uses its own page tabs and zoom buttons so the viewer's toolbar (which loads icons
+  // from diagrams.net) is never shown.
+  var DIAGRAM = { started: false, xml: null, pages: [], page: 0, viewer: null };
+  var DIAGRAM_URL = '../../../docs/architecture/swyft-architecture.drawio';
+
+  /** Shows a status line under the diagram toolbar. */
+  function diagramStatus(text) { var el = document.getElementById('diagram-status'); if (el) { el.textContent = text; el.hidden = !text; } }
+
+  /** Loads the viewer script once, then the diagram file. */
+  function initDiagram() {
+    if (DIAGRAM.started) return;
+    DIAGRAM.started = true;
+    diagramStatus('Loading the diagram viewer…');
+    var sc = document.createElement('script');
+    sc.src = 'vendor/viewer-static.min.js';
+    sc.onload = loadDiagramFile;
+    sc.onerror = function () { diagramStatus('Could not load the bundled viewer (vendor/viewer-static.min.js).'); DIAGRAM.started = false; };
+    document.head.appendChild(sc);
+  }
+
+  /** Fetches the .drawio file, lists its pages and shows the current one. */
+  function loadDiagramFile() {
+    fetch(DIAGRAM_URL, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); }).then(function (xml) {
+      DIAGRAM.xml = xml;
+      var doc = new DOMParser().parseFromString(xml, 'text/xml');
+      DIAGRAM.pages = Array.prototype.map.call(doc.getElementsByTagName('diagram'), function (d, i) { return d.getAttribute('name') || ('Page ' + (i + 1)); });
+      if (DIAGRAM.page >= DIAGRAM.pages.length) DIAGRAM.page = 0;
+      renderDiagramPages();
+      showDiagramPage(DIAGRAM.page);
+    }).catch(function () { diagramStatus('Could not read docs/architecture/swyft-architecture.drawio. Open this page over http:// from the repository root.'); });
+  }
+
+  /** Renders the page tabs. */
+  function renderDiagramPages() {
+    var host = document.getElementById('diagram-pages');
+    host.innerHTML = DIAGRAM.pages.map(function (name, i) {
+      var on = i === DIAGRAM.page;
+      return '<button type="button" role="tab" aria-selected="' + on + '" data-page="' + i + '" style="padding:4px 10px;border-radius:999px;border:1px solid ' + (on ? 'var(--accent)' : 'rgba(127,127,127,0.35)') + ';background:transparent;color:inherit;cursor:pointer;">' + esc(name) + '</button>';
+    }).join('');
+    host.querySelectorAll('button[data-page]').forEach(function (b) {
+      b.addEventListener('click', function () { DIAGRAM.page = Number(b.getAttribute('data-page')); renderDiagramPages(); showDiagramPage(DIAGRAM.page); });
+    });
+  }
+
+  /** Renders one page of the diagram with the viewer, without its own toolbar. */
+  function showDiagramPage(i) {
+    var host = document.getElementById('diagram-host');
+    host.innerHTML = '';
+    var el = document.createElement('div');
+    el.className = 'mxgraph';
+    el.setAttribute('data-mxgraph', JSON.stringify({ xml: DIAGRAM.xml, page: i, toolbar: null, nav: false, lightbox: false, resize: true, 'auto-fit': true, edit: null }));
+    host.appendChild(el);
+    try {
+      GraphViewer.createViewerForElement(el, function (viewer) { DIAGRAM.viewer = viewer; diagramStatus(''); });
+    } catch (e) { diagramStatus('The viewer could not render this diagram: ' + (e && e.message ? e.message : e)); }
+  }
+
+  /** Zoom helpers on the current viewer's graph. */
+  function diagramGraph() { return DIAGRAM.viewer && DIAGRAM.viewer.graph ? DIAGRAM.viewer.graph : null; }
+  document.getElementById('diagram-zoom-in').addEventListener('click', function () { var g = diagramGraph(); if (g) g.zoomIn(); });
+  document.getElementById('diagram-zoom-out').addEventListener('click', function () { var g = diagramGraph(); if (g) g.zoomOut(); });
+  document.getElementById('diagram-fit').addEventListener('click', function () { var g = diagramGraph(); if (g) { g.fit(); g.center(); } });
+  document.getElementById('diagram-reload').addEventListener('click', function () { if (!DIAGRAM.started) { initDiagram(); } else if (window.GraphViewer) { loadDiagramFile(); } });
 
   // ---------------- What to test ----------------
   // Renders .claude/test-guide.json: one card per testable feature, with an area filter and a per-browser "tested" tick.

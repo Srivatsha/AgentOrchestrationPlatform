@@ -30,6 +30,8 @@ public sealed record ResolveApprovalHttpRequest(string Decision, string? Comment
 /// <param name="Decision">Approved or Rejected.</param>
 /// <param name="Comment">The resolver's comment.</param>
 /// <param name="ResolvedAt">When it was resolved, or closed by its run being cancelled.</param>
+/// <param name="ProjectId">The workflow's project, or null when it has none (added by build-workflow-names-per-project).</param>
+/// <param name="ProjectName">The project's name, resolved server-side and released only for a project the caller may reach; null otherwise (added by build-workflow-names-per-project).</param>
 public sealed record ApprovalTaskHttpResponse(
     string TaskId,
     string RunId,
@@ -48,7 +50,9 @@ public sealed record ApprovalTaskHttpResponse(
     string? ResolvedByName,
     string? Decision,
     string? Comment,
-    DateTime? ResolvedAt);
+    DateTime? ResolvedAt,
+    Guid? ProjectId = null,
+    string? ProjectName = null);
 
 /// <summary>A task with the context a decision needs.</summary>
 /// <param name="Task">The task.</param>

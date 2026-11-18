@@ -33,6 +33,7 @@ using AgentPlatform.ApprovalsHitl.Application.Interfaces;
 using AgentPlatform.ApprovalsHitl.Infrastructure.DependencyInjection;
 using AgentPlatform.IdentityAccess.Infrastructure.DependencyInjection;
 using AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection;
+using AgentPlatform.ProjectsService.Infrastructure.DependencyInjection;
 using AgentPlatform.PlatformApi.Security.Authentication;
 using AgentPlatform.PlatformApi.Security.Authorization;
 using AgentPlatform.PlatformApi.Security.Principals;
@@ -134,6 +135,13 @@ public sealed class ApprovalsHitlTestHost : IAsyncDisposable
         builder.Services.AddMultiTenancy(SqlTestSupport.ConnectionString);
         builder.Services.AddApprovalsHitl(configuration);
         builder.Services.AddIdentityAccess(SqlTestSupport.ConnectionString);
+
+        // The real project-access wiring, as the merged PlatformApi host composes it: AddApprovalsHitl alone leaves the
+        // fail-closed NoProjectAccess default (no administrator, empty project scope), under which no resolver - Admin
+        // included - could ever resolve a task. The persona-backed permission checker feeds the one shared policy.
+        builder.Services.AddScoped<AgentPlatform.ProjectsService.Application.Interfaces.IPermissionChecker, AgentPlatform.WebApiGateway.Infrastructure.DependencyInjection.ProjectsPermissionCheckerAdapter>();
+        builder.Services.AddProjectAccessPolicy(SqlTestSupport.ConnectionString);
+        builder.Services.AddApprovalsApi();
         builder.Services.AddPlatformAuthentication(configuration);
         builder.Services.AddCallerPrincipals();
         builder.Services.AddSingleton<IAuthorizationPolicyProvider, CallerPolicyProvider>();

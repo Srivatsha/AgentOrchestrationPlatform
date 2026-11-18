@@ -32,6 +32,8 @@
  * Updated 2026-11-08 (build-console-permission-gating): New project, Edit and Archive project each show only when the permission matrix allows `project.create` / `project.edit` / `project.archive`; with none allowed, a read-only note shows.
  * Updated 2026-11-12 (build-llm-provider-settings): two more project tabs, "AI keys" (write-only provider keys, `llm.settings.manage`) and "Usage" (LLM tokens and cost, `usage.view`); each tab hides for a user without its permission.
  * Updated 2026-11-13 (build-admin-users): a Members tab (list, add by name, remove; controls need `project.members.manage`, server errors show as alerts), a "Show archived" panel with Restore (confirmed), and an empty state that explains project access follows membership.
+ * Updated 2026-11-15 (build-console-nav-consolidation): the project list starts with a "Shared" entry (`/projects/shared`, tenant-wide assets and queues),
+ * and a project's Queues tab is a link to Runs > Queues filtered to that project instead of an embedded copy of the page.
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/projects`).
  */
 import { useState } from 'react';
@@ -40,7 +42,7 @@ import { useProjects } from '../hooks/useProjects';
 import { useProjectMetrics } from '../hooks/useProjectMetrics';
 import { useClients } from '../clients/ClientProvider';
 import { ProjectDropdown } from '../components/ProjectDropdown';
-import { Button, EmptyState, PageHeader, ReadOnlyNote, Tabs, Toolbar } from '../components/ui';
+import { Button, EmptyState, PageHeader, ReadOnlyNote, Tabs, Toolbar, buttonClass } from '../components/ui';
 import { Dialog } from '../components/Dialog';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { StatTile } from '../components/StatTile';
@@ -48,7 +50,7 @@ import { IconActivity, IconArchive, IconAssets, IconEdit, IconPlus, IconProjects
 import { ApiError } from '../api/errors';
 import { useCanDo, useIsReadOnly } from '../auth/permissionMatrix';
 import { AssetsPage } from './AssetsPage';
-import { QueuesPage } from './QueuesPage';
+import { queuesTabLink, SHARED_PROJECTS_PATH } from '../projects/queueLinks';
 import { RunListPage } from './RunListPage';
 import { ProjectMembersTab } from '../components/projects/ProjectMembersTab';
 import { ArchivedProjectsPanel } from '../components/projects/ArchivedProjectsPanel';
@@ -261,7 +263,7 @@ export function ProjectsPage() {
         </p>
       )}
 
-      {!isLoading && !error && active.length > 0 && !selectedProjectId && (
+      {!isLoading && !error && !selectedProjectId && (
         <div className="overflow-hidden rounded-md border border-line bg-surface">
           <table className="data-table">
             <caption className="sr-only">All projects</caption>
@@ -272,6 +274,15 @@ export function ProjectsPage() {
               </tr>
             </thead>
             <tbody>
+              {/* "Shared" is not a project: it is the home of tenant-wide assets and queues, so it sits first and is marked as such. */}
+              <tr>
+                <td>
+                  <Link to={SHARED_PROJECTS_PATH} className="font-medium text-accent hover:underline focus-visible:underline">
+                    Shared
+                  </Link>
+                </td>
+                <td className="text-ink-soft">Assets and queues that belong to the whole tenant, not to one project.</td>
+              </tr>
               {active.map((p) => (
                 <tr key={p.projectId}>
                   <td>
@@ -359,7 +370,18 @@ export function ProjectsPage() {
 
           {activeTab === 'workflows' && <ProjectWorkflowsTab projectId={selectedProject.projectId} />}
           {activeTab === 'assets' && <AssetsPage projectId={selectedProject.projectId} />}
-          {activeTab === 'queues' && <QueuesPage projectId={selectedProject.projectId} />}
+          {activeTab === 'queues' && (
+            <EmptyState
+              icon={<IconQueues size={28} />}
+              title="This project's queues live in Runs"
+              description="Queues are managed on the Runs page. Open its Queues tab, filtered to this project."
+              action={
+                <Link to={queuesTabLink(selectedProject.projectId)} className={buttonClass('primary', 'sm')}>
+                  Open project queues
+                </Link>
+              }
+            />
+          )}
           {activeTab === 'runs' && <RunListPage projectId={selectedProject.projectId} />}
           {activeTab === 'members' && <ProjectMembersTab projectId={selectedProject.projectId} />}
           {activeTab === 'ai-keys' && <ProjectAiKeysTab projectId={selectedProject.projectId} />}

@@ -37,6 +37,8 @@ export interface ReleaseOverviewItemDto {
   workflowId: string;
   name: string;
   projectId: string | null;
+  /** Absent or null when the workflow has no project or the caller cannot reach it. */
+  projectName?: string | null;
   latestDraft: LatestDraftDto | null;
   environments: EnvironmentLiveDto[];
 }

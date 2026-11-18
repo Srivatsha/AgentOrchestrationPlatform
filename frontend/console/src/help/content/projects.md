@@ -4,7 +4,7 @@ A **project** groups related workflows, assets, queues and runs, so a team can s
 
 ## The Projects page
 
-With no project chosen the page is **All projects**: it lists your projects, and you open one by selecting its name or by using the project picker at the top right of the page. The picker's address is `/projects/` followed by the project, so a link opens that project. The page then shows the selected project: its name and description, a row of totals, and up to seven tabs. The tab is held in the page address (`?tab=`).
+With no project chosen the page is **All projects**: it lists your projects, starting with a **Shared** entry (see below), and you open one by selecting its name or by using the project picker at the top right of the page. The picker's address is `/projects/` followed by the project, so a link opens that project. The page then shows the selected project: its name and description, a row of totals, and up to seven tabs. The tab is held in the page address (`?tab=`).
 
 ### Totals
 
@@ -17,11 +17,20 @@ With no project chosen the page is **All projects**: it lists your projects, and
 
 - **Workflows:** the project's workflows. **New workflow** (if you may author workflows) creates one. **Open in Studio** takes you to the workflow in [Workflow Studio](/help/workflow-studio). Rows also have Edit and Delete for people who may author workflows.
 - **Assets:** the project's [assets](/help/assets).
-- **Queues:** the project's [queues](/help/queues).
+- **Queues:** a link to the Queues tab of Runs, filtered to this project. Queues are managed there. See [queues](/help/queues).
 - **Runs:** the project's [runs](/help/runs). Back from a run returns to this tab.
 - **Members:** who belongs to the project and with which persona. See below.
 - **AI keys:** the project's own AI provider keys. It shows if you may manage LLM settings. See below.
 - **Usage:** the project's AI tokens and cost. It shows if you may view usage. See below.
+
+## Shared: assets and queues for the whole tenant
+
+The first row of the project list is **Shared**. It is not a project. It is the home of the assets that belong to no project (tenant defaults) and the queues that belong to no project. Open it to see two tabs:
+
+- **Assets:** the tenant-wide [assets](/help/assets), with the same create, edit and delete controls as a project's Assets tab.
+- **Queues:** a link to Execution > Runs > Queues showing only shared queues.
+
+Anyone signed in can look at Shared. Creating, editing and deleting need the same permissions as for a project's own assets.
 
 ## Project members
 
@@ -37,7 +46,7 @@ To remove someone, select **Remove** on their row and confirm. They can no longe
 
 If you are not allowed, the server refuses and the tab shows an error: only an Admin or an owner of the project can change its members. A project must always keep at least one Project Owner, so removing or changing the last owner is refused with a message asking you to make someone else an owner first.
 
-If a project or workflow name you choose is refused with **That name is not available**, pick a different name. For privacy the message never says where the name is already used. The Console never shows a change as done unless the server accepted it.
+Workflow names are unique inside a project. The same workflow name can be used in different projects, and workflows that have no project are unique among themselves. Project names stay unique across the whole organisation. If a project name or a workflow name you choose is refused as not available (for a workflow: **That name isn't available here**), pick a different name. The message is deliberately generic: for privacy it never says whether, or where, the name is already used. Because the same workflow name can appear in more than one project, lists that cover several projects (Runs, Approvals, Environments, an agent's where-used list) show the project next to the workflow name. The Console never shows a change as done unless the server accepted it.
 
 When you create a project, you become its Project Owner.
 
