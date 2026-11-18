@@ -9,6 +9,11 @@ description: The AP milestone — a docker-compose demo lab of simulated systems
 - **The AP milestone's finish line** (owner, 2026-11-18): after email intake, PDF reading, the browser engine, and the narrowed agent contracts and starter agents. Then Keycloak sign-in and one deployment target.
 - Security depth: **threat note** (the demo lab is development-only; nothing in it may weaken production rules). Run by the **Backend Architect**. Builders: **DevOps Dev** (lab), **Backend Dev** and **UI Dev** (workflow assets, metrics view). **QA Engineer**. At most two revision cycles.
 
+## Phases (owner, 2026-11-18)
+- **Phase 1, the lab (runs early, in parallel):** deliverable 1 only, plus its part of the demo script (start the lab, send invoices). It needs no unbuilt platform chunk.
+- **Phase 2, the workflow and metrics (the milestone finish line):** deliverables 2 to 4, after email intake, PDF reading, the relational engine, the browser engine and the narrowed agent contracts.
+- Phase 1 keeps out of shared files: its own compose file `docker-compose.demo-lab.yml`, its own scripts, and its apps under `demo-lab/`, outside the main solution.
+
 ## Source of truth: owner decision, 2026-11-18
 No access to real systems, so: **accounts-payable invoice exception handling** against a realistic simulated lab, as the first end-to-end proof that Swyft processes a real business case, with breadth frozen until it works.
 

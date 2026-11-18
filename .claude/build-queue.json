@@ -81,7 +81,7 @@
       "chunks": [
         "build-ap-demo-lab"
       ],
-      "note": "The finish line: 20 generated invoices run end to end; metrics view."
+      "note": "Phase 1 (the lab) running now in parallel (owner, 2026-11-18). Phase 2: the reference workflow and metrics, after the engines and contracts. The finish line: 20 generated invoices run end to end; metrics view."
     },
     {
       "step": 10,
