@@ -19,30 +19,22 @@
 //
 // Workflows can also be deleted here. Deleting the one currently open clears the canvas (opening the
 // empty id), because leaving it on screen would let autosave write to a workflow that no longer exists.
+// Updated 2026-11-18 (owner): the Assets and Queues tabs are gone; the panel lists workflows only. Authors pick assets in the
+// property editor's binding picker, which already lists the project's and tenant's value assets.
 // Updated 2026-11-08 (build-console-design-system): the resource switch is the shared Tabs and the buttons are the shared Button.
 
 import { useState } from 'react';
-import { useAssets } from '../../hooks/useAssets';
-import { useQueues } from '@/shared/hooks/useQueues';
 import { Dialog } from '@/shared/ui/Dialog';
-import { Button, Tabs } from '@/shared/ui';
+import { Button } from '@/shared/ui';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useCanDo } from '@/features/auth/permissionMatrix';
 import { ApiError } from '@/shared/api/errors';
-import { IconAssets, IconLock, IconPlus, IconProjects, IconQueues, IconStudio, IconTrash } from '@/shared/ui/icons';
+import { IconPlus, IconProjects, IconStudio, IconTrash } from '@/shared/ui/icons';
 import { useWorkflowDefinitions } from '../../state/useWorkflowDefinitions';
 import { HttpWorkflowDefinitionClient, type WorkflowDefinitionSummary } from '../../api/workflowDefinitionClient';
 import { DeleteWorkflowDialog } from '../DeleteWorkflow/DeleteWorkflowDialog';
 
 const client = new HttpWorkflowDefinitionClient();
-
-type ResourceTab = 'workflows' | 'assets' | 'queues';
-
-const TABS: ReadonlyArray<{ key: ResourceTab; label: string }> = [
-  { key: 'workflows', label: 'Workflows' },
-  { key: 'assets', label: 'Assets' },
-  { key: 'queues', label: 'Queues' },
-];
 
 /** Props for the panel. */
 export interface StudioResourcesPanelProps {
@@ -58,7 +50,6 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
   const { session } = useAuth();
   // Creating and deleting workflows need the workflow-author permission (UX only; the Registry re-checks).
   const canAuthor = useCanDo('workflow.author');
-  const [activeTab, setActiveTab] = useState<ResourceTab>('workflows');
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -67,8 +58,6 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
   const [deleteTarget, setDeleteTarget] = useState<WorkflowDefinitionSummary | null>(null);
 
   const { workflows, isLoading: workflowsLoading, refresh: refreshWorkflows } = useWorkflowDefinitions(selectedProjectId);
-  const { assets, isLoading: assetsLoading } = useAssets(selectedProjectId);
-  const { queues, isLoading: queuesLoading } = useQueues(selectedProjectId);
 
   /** Creates the new workflow via the real HttpWorkflowDefinitionClient (same client/flow
    * ProjectWorkflowsTab.tsx's own "New workflow" dialog uses), then - since the author is already
@@ -99,7 +88,7 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
     return (
       <aside className="flex w-64 flex-shrink-0 flex-col items-center justify-center gap-2 border-r border-line bg-surface-2 p-4 text-center">
         <IconProjects size={24} className="text-ink-muted" />
-        <p className="text-xs text-ink-soft">Choose a project in the dropdown above (currently All projects) to see its workflows, assets, and queues here.</p>
+        <p className="text-xs text-ink-soft">Choose a project in the dropdown above (currently All projects) to see its workflows here.</p>
       </aside>
     );
   }
@@ -109,15 +98,9 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
     // flex-grow child needs it explicitly to scroll instead of growing its container (and the
     // whole page) to fit a long list.
     <aside className="flex w-64 flex-shrink-0 flex-col border-r border-line bg-surface-2 min-h-0">
-      <Tabs
-        label="Project resources"
-        className="flex-shrink-0"
-        tabs={TABS.map((t) => ({ id: t.key, label: t.label }))}
-        value={activeTab}
-        onChange={(id) => setActiveTab(id as ResourceTab)}
-      />
+      <h2 className="flex-shrink-0 border-b border-line px-3 py-2 text-sm font-semibold text-ink">Workflows</h2>
 
-      {activeTab === 'workflows' && canAuthor && (
+      {canAuthor && (
         <div className="flex-shrink-0 border-b border-line p-2">
           <Button size="sm" onClick={() => setShowCreate(true)} className="w-full">
             <IconPlus size={14} />
@@ -127,7 +110,7 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
       )}
 
       <div className="flex-1 min-h-0 overflow-y-auto p-2">
-        {activeTab === 'workflows' && (
+        {(
           <div className="flex flex-col gap-1">
             {workflowsLoading && <p className="px-2 text-xs text-ink-soft">Loading…</p>}
             {!workflowsLoading && workflows.length === 0 && <p className="px-2 text-xs text-ink-soft">No workflows yet in this project.</p>}
@@ -157,42 +140,6 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
           </div>
         )}
 
-        {activeTab === 'assets' && (
-          <div className="flex flex-col gap-1">
-            {assetsLoading && <p className="px-2 text-xs text-ink-soft">Loading…</p>}
-            {!assetsLoading && assets.length === 0 && <p className="px-2 text-xs text-ink-soft">No assets yet in this project.</p>}
-            {assets.map((a) => (
-              <div key={a.name} className="flex items-start gap-2 rounded-sm px-2 py-1.5 text-xs text-ink">
-                <IconAssets size={13} className="mt-0.5 flex-shrink-0 text-ink-muted" />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1 truncate font-medium">
-                    {a.name}
-                    {a.assetTypeName === 'Credential' && <IconLock size={10} className="flex-shrink-0 text-ink-muted" />}
-                  </div>
-                  <div className="text-[10px] text-ink-muted">{a.assetTypeName}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {activeTab === 'queues' && (
-          <div className="flex flex-col gap-1">
-            {queuesLoading && <p className="px-2 text-xs text-ink-soft">Loading…</p>}
-            {!queuesLoading && queues.length === 0 && <p className="px-2 text-xs text-ink-soft">No queues yet in this project.</p>}
-            {queues.map((q) => (
-              <div key={q.queueId} className="flex items-start gap-2 rounded-sm px-2 py-1.5 text-xs text-ink">
-                <IconQueues size={13} className="mt-0.5 flex-shrink-0 text-ink-muted" />
-                <div className="min-w-0">
-                  <div className="truncate font-medium">{q.name}</div>
-                  <div className="text-[10px] text-ink-muted">
-                    {q.newCount} new · {q.inProgressCount} in progress
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
       </div>
 
       {deleteTarget && (

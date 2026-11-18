@@ -7,6 +7,7 @@
  *
  * Updated 2026-11-11 (build-project-scoping): the selection moved from React state and `localStorage`
  * to the URL, and "No project selected" became "All projects".
+ * Updated 2026-11-18: the select keeps a readable minimum width, so a crowded toolbar cannot squeeze it to an empty box.
  */
 import { useProjects } from '@/shared/hooks/useProjects';
 import { useProjectScope } from '@/features/projects/useProjectScope';
@@ -40,10 +41,10 @@ export function ProjectDropdown({ value, onChange }: ProjectDropdownProps = {}) 
   }
 
   return (
-    <label className="flex items-center gap-1.5 text-sm">
+    <label className="flex flex-shrink-0 items-center gap-1.5 text-sm">
       <IconProjects size={16} className="text-ink-muted" aria-hidden="true" />
       <span className="sr-only">Current project</span>
-      <select className="field-input py-1 text-sm" value={current ?? ''} onChange={(e) => change(e.target.value || null)}>
+      <select className="field-input min-w-[10rem] max-w-[16rem] py-1 text-sm" value={current ?? ''} onChange={(e) => change(e.target.value || null)}>
         <option value="">All projects</option>
         {projects.map((p) => (
           <option key={p.projectId} value={p.projectId}>

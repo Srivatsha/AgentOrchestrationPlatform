@@ -12,6 +12,7 @@
 // separate Promote flow). Reworked again for build-release-console (the versions, promote, run and
 // triggers drawers moved out); the bar is still a single non-wrapping line.
 // Updated 2026-11-08 (build-console-design-system): the bar is the shared Toolbar with ToolbarGroups and the shared Button; the More menu sits beside it, not inside it.
+// Updated 2026-11-18: the bar wraps onto a second row when the canvas is narrow, instead of widening the page.
 // Updated 2026-11-11 (build-tenant-switcher): an optional `projectSelector` slot leads the bar (the project selector left the application header).
 // Updated 2026-11-11 (build-user-docs): an optional `help` guide location adds a small "?" link at the end of the bar (Studio has no PageHeader to carry one).
 
@@ -220,7 +221,7 @@ export function StudioToolbar({
 
   return (
     <>
-    <Toolbar label="Studio toolbar" className="flex-nowrap gap-1.5 p-2 border-b border-line bg-surface min-w-0">
+    <Toolbar label="Studio toolbar" className="flex-wrap gap-1.5 p-2 border-b border-line bg-surface min-w-0">
       {projectSelector && <ToolbarGroup label="Project">{projectSelector}</ToolbarGroup>}
       <ToolbarGroup label="History">
         <Button size="sm" onClick={onUndo} disabled={!canUndo} className={BAR_BUTTON}>

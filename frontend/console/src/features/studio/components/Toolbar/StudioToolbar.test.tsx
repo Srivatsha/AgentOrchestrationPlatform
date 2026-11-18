@@ -75,11 +75,11 @@ describe('StudioToolbar', () => {
     expect(screen.queryByRole('link', { name: 'Help for this page' })).toBeNull();
   });
 
-  it('calls the save action "Save version", never "Publish", and is one non-wrapping row', () => {
+  it('calls the save action "Save version", never "Publish", and wraps instead of widening the page', () => {
     render(<StudioToolbar {...props()} />);
     expect(screen.getByText('Save version')).toBeTruthy();
     expect(screen.queryByText('Publish')).toBeNull();
-    expect(screen.getByRole('toolbar').className).toContain('flex-nowrap');
+    expect(screen.getByRole('toolbar').className).toContain('flex-wrap');
   });
 
   it('shows only Undo, Redo, Connect, Layout, Test run, Promote..., Save version and More in the bar', () => {
