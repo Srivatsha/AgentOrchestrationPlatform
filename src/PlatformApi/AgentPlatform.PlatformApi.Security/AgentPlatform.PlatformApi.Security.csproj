@@ -34,6 +34,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\IdentityAccess\AgentPlatform.IdentityAccess.Application\AgentPlatform.IdentityAccess.Application.csproj" />
     <ProjectReference Include="..\..\MultiTenancy\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
+    <!-- VS-15: the verification key sets (user-token and service-token) are parsed with the Secrets key-set types; Application layer only. -->
+    <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Application\AgentPlatform.Secrets.Application.csproj" />
   </ItemGroup>
 
   <ItemGroup>

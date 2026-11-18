@@ -50,6 +50,8 @@ import type { IAssetClient } from './IAssetClient';
 import type { IPersonaClient } from './IPersonaClient';
 import { HttpAdminUsersClient } from './HttpAdminUsersClient';
 import type { IAdminUsersClient } from './IAdminUsersClient';
+import { HttpSecretHealthClient } from './HttpSecretHealthClient';
+import type { ISecretHealthClient } from './ISecretHealthClient';
 
 /** Every client interface a data-fetching hook in this app depends on. */
 export interface Clients {
@@ -102,6 +104,8 @@ export interface Clients {
   llmSettingsClient: ILlmSettingsClient;
   /** The LLM usage report (build-llm-provider-settings). */
   usageClient: IUsageClient;
+  /** Admin-only secret health (build-vault-secrets), for the Models page badge. */
+  secretHealthClient: ISecretHealthClient;
 }
 
 const ClientContext = createContext<Clients | null>(null);
@@ -140,6 +144,7 @@ function defaultClients(): Clients {
     triggersClient: new HttpTriggersClient(),
     llmSettingsClient: new HttpLlmSettingsClient(),
     usageClient: new HttpUsageClient(),
+    secretHealthClient: new HttpSecretHealthClient(),
   };
 }
 

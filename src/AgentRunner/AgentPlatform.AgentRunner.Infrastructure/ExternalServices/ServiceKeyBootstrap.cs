@@ -53,6 +53,13 @@ public static class ServiceKeyBootstrap
     public static string? EnsureConfigured<TConfiguration>(TConfiguration configuration, bool isDevelopment, ILogger? logger = null)
         where TConfiguration : IConfigurationBuilder, IConfiguration
     {
+        if (!string.IsNullOrWhiteSpace(configuration["Secrets:Provider"]))
+        {
+            // build-vault-secrets: the private key is read from the secrets provider (service-auth/runner-private-key) by ServiceTokenIssuer;
+            // nothing is generated or read from configuration on this path.
+            return null;
+        }
+
         var pem = configuration["ServiceAuth:PrivateKeyPem"];
         var path = configuration["ServiceAuth:PrivateKeyPath"];
         if (!string.IsNullOrWhiteSpace(pem) || (!string.IsNullOrWhiteSpace(path) && File.Exists(path)))

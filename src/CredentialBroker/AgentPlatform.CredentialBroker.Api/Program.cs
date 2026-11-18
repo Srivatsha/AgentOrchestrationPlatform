@@ -19,6 +19,9 @@
 using AgentPlatform.CredentialBroker.Api.Endpoints;
 using AgentPlatform.CredentialBroker.Infrastructure.DependencyInjection;
 using AgentPlatform.Observability.OpenTelemetry;
+using AgentPlatform.Secrets.Application;
+using AgentPlatform.Secrets.Domain;
+using AgentPlatform.Secrets.Infrastructure;
 
 using NLog.Web;
 
@@ -30,12 +33,25 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Logging.ClearProviders();
 builder.Host.UseNLog();
 
+// VS-04: the vault overlay runs BEFORE AddPlatformTelemetry, which binds Observability:Otlp:Headers while registering; a vault-held
+// OTLP header must already be in configuration by then.
+// Secrets seam (build-vault-secrets): a database connection string that carries credentials comes from the vault; the production guard refuses
+// secrets in configuration; the Broker's secret store (its OWN path prefix, separate from the platform provider) backs the ISecretBackend.
+VaultConfigOverlay.Overlay(builder.Configuration, builder.Configuration, builder.Environment,
+    new Dictionary<string, SecretName>
+    {
+        ["ConnectionStrings:CredentialBrokerDatabase"] = SecretNames.DatabaseConnection("broker"),
+        ["Observability:Otlp:Headers"] = SecretNames.OtlpHeaders,
+    });
+
 // Telemetry (build-opentelemetry): the ONE adapter call. OTLP export only when Observability:Exporter=Otlp and an endpoint is set.
 builder.Services.AddPlatformTelemetry(builder.Configuration);
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
-builder.Services.AddCredentialBroker(builder.Configuration);
+
+builder.Services.AddBrokerSecretStore(builder.Configuration, builder.Environment);
+builder.Services.AddCredentialBroker(builder.Configuration, builder.Environment);
 
 var app = builder.Build();
 

@@ -52,6 +52,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+    <Compile Include="..\Shared\LoopbackVault.cs" Link="TestSupport\LoopbackVault.cs" />
     <Compile Include="..\Shared\MassMembershipSeed.cs" Link="TestSupport\MassMembershipSeed.cs" />
     <Compile Include="..\Shared\ConnectorCatalogTestSeed.cs" Link="TestSupport\ConnectorCatalogTestSeed.cs" />
     <Compile Include="..\Shared\BackgroundServicesOffForTests.cs" Link="TestSupport\BackgroundServicesOffForTests.cs" />

@@ -36,6 +36,10 @@ In the edit dialog, **Add entry** adds a model to the end, **Up** and **Down** c
 - **New route** asks for a type (Alias or Complexity hint), a name (letters, digits, dots, dashes and underscores) and a chain. A name that already exists is refused.
 - **Delete** asks you to confirm. Agents or workflows that use a deleted alias are refused until it exists again, so check first.
 
+## Secret-health badge (Admins)
+
+Admins may see a small badge beside the page title. **Rotation needed** (amber) means a secret key set has one key left or a key past its maximum age. **Key refresh refused** (red) means a refreshed key set was refused and the host kept its last good keys. Select the badge to see the affected secret names and why; values are never shown. Nothing appears when all secrets are healthy. The rotation procedure is in `docs/secrets.md`.
+
 ## Provider keys
 
 A **provider key** is the secret that lets the platform call a provider such as Anthropic or OpenAI. There are two kinds:

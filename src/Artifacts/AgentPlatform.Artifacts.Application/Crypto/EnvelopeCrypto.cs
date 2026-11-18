@@ -15,19 +15,28 @@ namespace AgentPlatform.Artifacts.Application.Crypto;
 /// <summary>The key-encryption keys a host holds and the id of the active one (new writes use it; old ones stay decrypt-only).</summary>
 public sealed class KeyRing
 {
-    private readonly Dictionary<string, byte[]> _keys;
+    /// <summary>One immutable snapshot of the ring; replaced as a whole so a reader never sees a new active id with the old keys.</summary>
+    private sealed record State(Dictionary<string, byte[]> Keys, string ActiveId);
+
+    private volatile State _state;
 
     private KeyRing(Dictionary<string, byte[]> keys, string activeId)
     {
-        _keys = keys;
-        ActiveKekId = activeId;
+        _state = new State(keys, activeId);
     }
 
     /// <summary>The id of the key new writes use.</summary>
-    public string ActiveKekId { get; }
+    public string ActiveKekId => _state.ActiveId;
 
     /// <summary>The ids this host holds (never the keys).</summary>
-    public IReadOnlyCollection<string> KekIds => _keys.Keys;
+    public IReadOnlyCollection<string> KekIds => _state.Keys.Keys;
+
+    /// <summary>
+    /// Atomically replaces this ring's keys and active id with another validated ring's (build-vault-secrets: a rotated key version is
+    /// picked up without a restart; the old ids stay in the new ring so existing ciphertext still decrypts).
+    /// </summary>
+    /// <param name="other">A ring built by <see cref="Create"/>; its snapshot is adopted.</param>
+    public void ReplaceWith(KeyRing other) => _state = other._state;
 
     /// <summary>Builds a validated ring.</summary>
     /// <param name="base64Keys">KEK id to base64 text: each exactly 32 bytes and not all zero.</param>
@@ -84,7 +93,15 @@ public sealed class KeyRing
     /// <summary>Gets a key by id.</summary>
     /// <param name="kekId">The id.</param>
     /// <returns>The 32 key bytes, or null when this host does not hold it.</returns>
-    internal byte[]? Find(string kekId) => _keys.TryGetValue(kekId, out var key) ? key : null;
+    internal byte[]? Find(string kekId) => _state.Keys.TryGetValue(kekId, out var key) ? key : null;
+
+    /// <summary>Gets the active id and its key from ONE snapshot (a concurrent replacement can not pair a new id with an old key).</summary>
+    /// <returns>The active id and its 32 key bytes.</returns>
+    internal (string Id, byte[] Key) Active()
+    {
+        var state = _state;
+        return (state.ActiveId, state.Keys[state.ActiveId]);
+    }
 }
 
 /// <summary>The sealed output of one encryption.</summary>
@@ -131,10 +148,10 @@ public static class EnvelopeCrypto
                 gcm.Encrypt(contentNonce, plaintext, stored.AsSpan(0, plaintext.Length), stored.AsSpan(plaintext.Length, TagSize), aad);
             }
 
-            var kek = ring.Find(ring.ActiveKekId)!;
+            var (activeId, kek) = ring.Active();
             var dekNonce = RandomNumberGenerator.GetBytes(NonceSize);
             var wrapped = Wrap(kek, dekNonce, dek, aad);
-            return new EncryptedArtifact(stored, new ArtifactCrypto(ring.ActiveKekId, wrapped, dekNonce, contentNonce, Sha256Hex(stored)));
+            return new EncryptedArtifact(stored, new ArtifactCrypto(activeId, wrapped, dekNonce, contentNonce, Sha256Hex(stored)));
         }
         finally
         {
@@ -201,7 +218,8 @@ public static class EnvelopeCrypto
         try
         {
             var nonce = RandomNumberGenerator.GetBytes(NonceSize);
-            return crypto with { KekId = ring.ActiveKekId, WrappedDek = Wrap(ring.Find(ring.ActiveKekId)!, nonce, dek, aad), DekNonce = nonce };
+            var (activeId, activeKek) = ring.Active();
+            return crypto with { KekId = activeId, WrappedDek = Wrap(activeKek, nonce, dek, aad), DekNonce = nonce };
         }
         finally
         {

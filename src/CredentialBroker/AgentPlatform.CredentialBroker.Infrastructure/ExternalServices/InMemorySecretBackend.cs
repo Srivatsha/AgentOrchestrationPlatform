@@ -15,10 +15,9 @@
 // provable here without a live Vault: see IsLeaseActive below, and
 // InMemorySecretBackendChaosTests in the test project.
 //
-// A concrete Vault HTTP adapter (VaultHttpSecretBackend, in this same folder) is also
-// provided, built against the shape of Vault's dynamic-secrets HTTP API - but it is unit-tested
-// only, against a mocked HttpMessageHandler, since no live Vault server exists here. It has
-// NOT been integration-tested end to end and must never be reported as such.
+// build-vault-secrets: this backend is registered ONLY in the Development environment. Every other environment uses
+// StoreBackedSecretBackend over the shared secrets adapters (HashiCorp, Azure Key Vault, CyberArk Conjur), chosen by
+// configuration; the old Vault-shaped HTTP backend was folded into the HashiCorp adapter project.
 
 namespace AgentPlatform.CredentialBroker.Infrastructure.ExternalServices;
 

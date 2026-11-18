@@ -35,6 +35,9 @@
     <ProjectReference Include="..\..\IdentityAccess\AgentPlatform.IdentityAccess.Infrastructure\AgentPlatform.IdentityAccess.Infrastructure.csproj" />
     <ProjectReference Include="..\..\ProjectsService\AgentPlatform.ProjectsService.Infrastructure\AgentPlatform.ProjectsService.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Artifacts\AgentPlatform.Artifacts.Infrastructure\AgentPlatform.Artifacts.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Domain\AgentPlatform.Secrets.Domain.csproj" />
+    <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Application\AgentPlatform.Secrets.Application.csproj" />
+    <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Infrastructure\AgentPlatform.Secrets.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

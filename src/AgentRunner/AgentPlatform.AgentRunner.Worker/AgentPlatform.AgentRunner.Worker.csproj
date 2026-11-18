@@ -26,6 +26,9 @@
     <ProjectReference Include="..\..\Observability\AgentPlatform.Observability.OpenTelemetry\AgentPlatform.Observability.OpenTelemetry.csproj" />
     <ProjectReference Include="..\AgentPlatform.AgentRunner.Application\AgentPlatform.AgentRunner.Application.csproj" />
     <ProjectReference Include="..\AgentPlatform.AgentRunner.Infrastructure\AgentPlatform.AgentRunner.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Domain\AgentPlatform.Secrets.Domain.csproj" />
+    <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Application\AgentPlatform.Secrets.Application.csproj" />
+    <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Infrastructure\AgentPlatform.Secrets.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>

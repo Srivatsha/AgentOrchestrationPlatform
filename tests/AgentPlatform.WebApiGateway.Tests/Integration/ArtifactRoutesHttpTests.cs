@@ -66,8 +66,9 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
         Environment.SetEnvironmentVariable("Artifacts__Backend", "Local");
         Environment.SetEnvironmentVariable("Artifacts__Local__Root", Root);
         Environment.SetEnvironmentVariable("Artifacts__Local__AllowInProduction", "true");
-        Environment.SetEnvironmentVariable("Artifacts__Encryption__KeyEncryptionKeys__route-test", KekBase64);
-        Environment.SetEnvironmentVariable("Artifacts__Encryption__ActiveKeyEncryptionKeyId", "route-test");
+        // build-vault-secrets: the key ring comes from the secrets provider (a loopback Vault), never from configuration; outside Development the
+        // host would refuse a key in configuration, and these variables are process-wide.
+        AgentPlatform.Tests.Shared.LoopbackVault.Use(("artifacts/kek-ring", AgentPlatform.Tests.Shared.LoopbackVault.RingJson("route-test", KekBase64)));
     }
 
     /// <summary>Creates the class over the shared real host.</summary>

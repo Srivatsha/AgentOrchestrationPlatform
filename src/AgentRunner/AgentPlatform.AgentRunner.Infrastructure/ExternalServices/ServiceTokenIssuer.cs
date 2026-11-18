@@ -15,6 +15,8 @@
 //  - Tenant-scoped: it carries exactly one acting tenant_id (the run's), never a wildcard; the API confirms every run it
 //    names belongs to that tenant.
 //  - Short-lived (default 2 minutes, capped at 5) and minted per request, so a leaked token is nearly worthless.
+// With the secrets seam the private key is a PEM key set (primary and secondary, VS-15): the active one signs and its id is the token's "kid";
+// a refreshed set the provider refuses (VS-08) leaves the last good key in use.
 // The token and the private key are never logged.
 
 namespace AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
@@ -22,6 +24,9 @@ namespace AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
+
+using AgentPlatform.Secrets.Application;
+using AgentPlatform.Secrets.Domain;
 
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -69,15 +74,40 @@ public sealed class ServiceTokenIssuer
     private readonly ServiceAuthOptions _options;
     private readonly TimeProvider _timeProvider;
     private readonly object _keyLock = new();
+    private readonly IPlatformSecretProvider? _secrets;
     private RsaSecurityKey? _key;
+    private string? _keyVersion;
 
     /// <summary>Creates the issuer.</summary>
     /// <param name="options">Service-auth settings.</param>
     /// <param name="timeProvider">Clock, injectable for tests.</param>
-    public ServiceTokenIssuer(IOptions<ServiceAuthOptions> options, TimeProvider timeProvider)
+    /// <param name="secrets">The secrets provider; present only when the secrets seam is active, in which case the private key comes from it.</param>
+    public ServiceTokenIssuer(IOptions<ServiceAuthOptions> options, TimeProvider timeProvider, IPlatformSecretProvider? secrets = null)
     {
         _options = options.Value;
         _timeProvider = timeProvider;
+        _secrets = secrets;
+
+        // The provider must not accept a private key set this issuer cannot sign with (it keeps the last good set and flags the refusal instead).
+        _secrets?.RegisterKeySetValidator(SecretNames.RunnerPrivateKey, set => set is SecretPemKeySet pem && pem.ToPemMap().Values.All(IsUsablePrivateKey));
+    }
+
+    /// <summary>Tells whether a PEM holds an RSA private key of at least 2048 bits that this issuer can sign with.</summary>
+    /// <param name="pem">The PEM text (never logged).</param>
+    /// <returns>True when usable.</returns>
+    private static bool IsUsablePrivateKey(string pem)
+    {
+        try
+        {
+            using var rsa = RSA.Create();
+            rsa.ImportFromPem(pem);
+            _ = rsa.ExportParameters(includePrivateParameters: true);
+            return rsa.KeySize >= 2048;
+        }
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Mints a service token for one tenant.</summary>
@@ -132,20 +162,33 @@ public sealed class ServiceTokenIssuer
 
     private RsaSecurityKey LoadKey()
     {
-        if (_key is not null)
+        // With the secrets seam the key's version is checked on every mint (a cached lookup), so a rotated private key is used without a restart.
+        // VS-15: the secret is a PEM key set (primary and secondary); the ACTIVE one signs. A plain PEM still works (the one-key set "legacy"). A refused
+        // refresh (VS-08) returns the last accepted set, so the Runner keeps signing with the last good key.
+        SecretPemKeySet? fromProvider;
+        try
+        {
+            fromProvider = _secrets?.GetPemKeySetAsync(SecretNames.RunnerPrivateKey).GetAwaiter().GetResult();
+        }
+        catch (SecretConfigurationException)
+        {
+            throw new InvalidOperationException("ServiceAuth private key is not a valid RSA private key PEM (or key set).");
+        }
+
+        if (_key is not null && (fromProvider is null || fromProvider.Version == _keyVersion))
         {
             return _key;
         }
 
         lock (_keyLock)
         {
-            if (_key is not null)
+            if (_key is not null && (fromProvider is null || fromProvider.Version == _keyVersion))
             {
                 return _key;
             }
 
-            var pem = _options.PrivateKeyPem;
-            if (string.IsNullOrWhiteSpace(pem) && !string.IsNullOrWhiteSpace(_options.PrivateKeyPath) && File.Exists(_options.PrivateKeyPath))
+            var pem = fromProvider is null ? _options.PrivateKeyPem : fromProvider.GetPem(fromProvider.ActiveId);
+            if (fromProvider is null && string.IsNullOrWhiteSpace(pem) && !string.IsNullOrWhiteSpace(_options.PrivateKeyPath) && File.Exists(_options.PrivateKeyPath))
             {
                 pem = File.ReadAllText(_options.PrivateKeyPath);
             }
@@ -166,16 +209,30 @@ public sealed class ServiceTokenIssuer
             catch (Exception ex) when (ex is CryptographicException or ArgumentException)
             {
                 rsa.Dispose();
+                if (_key is not null)
+                {
+                    // A new active key that cannot be imported never replaces a working one: keep signing with the last good key.
+                    _keyVersion = fromProvider?.Version;
+                    return _key;
+                }
+
                 throw new InvalidOperationException("ServiceAuth private key is not a valid RSA private key PEM.", ex);
             }
 
             if (rsa.KeySize < 2048)
             {
                 rsa.Dispose();
+                if (_key is not null)
+                {
+                    _keyVersion = fromProvider?.Version;
+                    return _key;
+                }
+
                 throw new InvalidOperationException("The service RSA private key must be at least 2048 bits.");
             }
 
-            _key = new RsaSecurityKey(rsa);
+            _key = new RsaSecurityKey(rsa) { KeyId = fromProvider?.ActiveId };
+            _keyVersion = fromProvider?.Version;
             return _key;
         }
     }

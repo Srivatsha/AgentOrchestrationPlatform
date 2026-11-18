@@ -33,6 +33,12 @@ public sealed class VaultProviderKeyOptions
     /// </summary>
     public string Token { get; init; } = string.Empty;
 
+    /// <summary>
+    /// Path of a mounted file holding the Vault token (for example a Vault Agent sink). Read on every request so a renewed token is used without
+    /// a restart. The way to supply the token outside Development (a static <see cref="Token"/> is refused by the production secret guard).
+    /// </summary>
+    public string TokenPath { get; init; } = string.Empty;
+
     /// <summary>Whether Vault is configured (an address is present).</summary>
     public bool IsConfigured => !string.IsNullOrWhiteSpace(Address);
 }

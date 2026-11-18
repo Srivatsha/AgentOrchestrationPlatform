@@ -63,6 +63,36 @@ services:
       retries: 10
 
   # ---------------------------------------------------------------------------------------------
+  # Optional `vault` profile (build-vault-secrets): a HashiCorp Vault DEV server for the platform secrets seam
+  # (Secrets:Provider=HashiCorp, docs/secrets.md). OFF by default - a plain `docker compose up` does not start it.
+  #   docker compose --profile vault up -d vault-seam
+  #   scripts/dev-vault-seed.ps1 (or .sh)        writes the dev key rings and the Runner key pair (random values, nothing in git)
+  #   scripts/dev-services-up.ps1 -Vault         starts the hosts against it (see docs/local-development.md)
+  # Why a separate service and not the `vault` service above: that one starts by default, is fixed on host port 8200 (the
+  # Credential Broker's dev Vault, which the owner may already be running), and publishes on every interface. This one is isolated
+  # (its own data, never shared with that one), loopback-only, opt-in, and on a configurable host port.
+  # Host port: AGENTPLATFORM_VAULT_PORT, default 6200 (outside the owner's 8200 and the 5000/8443/5173-5180 service ports).
+  # Dev mode: in-memory (everything is lost on stop, so re-run the seed script), auto-unsealed, KV v2 already mounted at `secret/`,
+  # which is the adapter's default Mount. The root token below is a fixed throwaway for a laptop only and is never a real secret.
+  # ---------------------------------------------------------------------------------------------
+  vault-seam:
+    profiles: ["vault"]
+    image: hashicorp/vault:1.17
+    container_name: agentplatform-vault-seam-dev
+    cap_add:
+      - IPC_LOCK
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: "devonly-seam-root-token"
+      VAULT_DEV_LISTEN_ADDRESS: "0.0.0.0:8200"
+    ports:
+      - "127.0.0.1:${AGENTPLATFORM_VAULT_PORT:-6200}:8200"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8200/v1/sys/health?standbyok=true"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ---------------------------------------------------------------------------------------------
   # Optional `telemetry` profile (build-opentelemetry): a local OTLP backend so a developer can SEE traces and metrics.
   # OFF by default - nothing here starts with a plain `docker compose up`, and the hosts export nothing unless
   # Observability:Exporter=Otlp and an endpoint are set (docs/local-development.md, "Viewing traces and metrics locally").
