@@ -1,4 +1,4 @@
-﻿// File: ArtifactModels.cs
+// File: ArtifactModels.cs
 // Domain types of the artifact store (build-connector-framework D8): the row states, the metadata row, the encryption
 // parameters stored beside it, the stable error codes and the exception that carries a code. No behaviour that needs I/O.
 

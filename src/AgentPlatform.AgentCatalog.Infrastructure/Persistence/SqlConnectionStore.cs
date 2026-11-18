@@ -256,7 +256,9 @@ public sealed class SqlConnectionStore : IConnectionStore
     /// <remarks>
     /// Steps:
     /// 1. Lock the connection (tenant filtered; archived is a conflict). Resolve the revision to test: the one named (Draft or Active only), else the Active one, else the Draft.
-    /// 2. An open (Pending or Running) test of this connection is a conflict (409); more than 10 requests of this tenant in the last minute is rate-limited (429).
+    /// 2. An open (Pending or Running) test of this connection is a conflict (409). Then take a tenant-scoped applock held to commit, so the count below and the insert
+    ///    below are one step per tenant; more than 10 requests of this tenant in the last minute is rate-limited (429) (S12: parallel requests on different connections
+    ///    can no longer all read the same count).
     /// 3. Insert the Pending row: ids and the requester only. The Runner claims it (part 2).
     /// </remarks>
     public Task<ConnectionTestRecord> InsertTestAsync(Guid tenantId, Guid userId, Guid connectionId, Guid? revisionId, CancellationToken cancellationToken) =>
@@ -296,6 +298,14 @@ public sealed class SqlConnectionStore : IConnectionStore
                 {
                     throw new AgentCatalogConflictException("A test of this connection is already waiting or running.");
                 }
+            }
+
+            await using (var applock = SqlCatalogSupport.Command(
+                connection, transaction,
+                "DECLARE @rc int; EXEC @rc = sp_getapplock @Resource = @L, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 30000; IF @rc < 0 THROW 50002, 'Connection test rate lock not acquired.', 1;",
+                ("@L", "connection-test-rate:" + tenantId.ToString("D"))))
+            {
+                await applock.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
             await using (var rate = SqlCatalogSupport.Command(

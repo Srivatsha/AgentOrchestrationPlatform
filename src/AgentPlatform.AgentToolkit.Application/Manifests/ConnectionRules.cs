@@ -297,13 +297,14 @@ public static class DefinitionToolSchemaDeriver
 {
     /// <summary>Builds the JSON Schema the model sees for one operation.</summary>
     /// <param name="operation">The operation of the pinned, validated manifest.</param>
-    /// <returns>A closed object schema: declared parameters only, additionalProperties false.</returns>
+    /// <param name="fixedNames">Names of parameters the tool fixes (S5): they are left out of the schema and of required, so the model neither sees nor sets them.</param>
+    /// <returns>A closed object schema: declared, non-fixed parameters only, additionalProperties false.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. One property per declared parameter with its type, description, enum, maxLength (default 1,024 for strings) and pattern.
+    /// 1. One property per declared, non-fixed parameter with its type, description, enum, maxLength (default 1,024 for strings) and pattern.
     /// 2. required lists the required parameters; additionalProperties is false, so an undeclared key is refused by the argument validator.
     /// </remarks>
-    public static string Derive(ManifestOperation operation)
+    public static string Derive(ManifestOperation operation, IReadOnlySet<string>? fixedNames = null)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
@@ -312,7 +313,7 @@ public static class DefinitionToolSchemaDeriver
             writer.WriteString("type", "object");
             writer.WriteBoolean("additionalProperties", false);
             writer.WriteStartObject("properties");
-            foreach (var parameter in operation.Parameters)
+            foreach (var parameter in operation.Parameters.Where(p => fixedNames is null || !fixedNames.Contains(p.Name)))
             {
                 writer.WriteStartObject(parameter.Name);
                 writer.WriteString("type", parameter.Type);
@@ -347,7 +348,7 @@ public static class DefinitionToolSchemaDeriver
 
             writer.WriteEndObject();
             writer.WriteStartArray("required");
-            foreach (var parameter in operation.Parameters.Where(p => p.Required))
+            foreach (var parameter in operation.Parameters.Where(p => p.Required && (fixedNames is null || !fixedNames.Contains(p.Name))))
             {
                 writer.WriteStringValue(parameter.Name);
             }

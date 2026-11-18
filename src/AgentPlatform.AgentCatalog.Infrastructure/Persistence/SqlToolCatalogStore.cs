@@ -39,7 +39,8 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                     WHEN dr.RevisionId IS NULL THEN N'CONNECTION_NOT_ACTIVE'
                     WHEN ISNULL(dr.CredentialTargetType, N'') COLLATE Latin1_General_BIN2 <> ISNULL(tv.CredentialTargetType, N'') COLLATE Latin1_General_BIN2
                       OR ISNULL(dr.CredentialScopeName, N'') COLLATE Latin1_General_BIN2 <> ISNULL(tv.CredentialScopeName, N'') COLLATE Latin1_General_BIN2 THEN N'CONNECTION_CHANGED'
-                    ELSE NULL END
+                    ELSE NULL END,
+               tv.FixedParametersJson
         FROM agents.ToolVersions tv
         INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId
         LEFT JOIN connectors.ConnectorOperations o ON o.ConnectorType = tv.ConnectorType
@@ -292,12 +293,12 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                     @"UPDATE agents.ToolVersions
                       SET ConnectorType = @C, OperationConfigJson = @O, InputSchemaJson = @I, SideEffect = @S,
                           CredentialTargetType = @CT, CredentialScopeName = @CS, AuthoredBy = @U, ConnectorOperationKey = @K,
-                          ConnectorDefinitionVersionId = @DV, ConnectionId = @CN, DefinitionOperationKey = @DK, MaxRecordsPerCall = @MR
+                          ConnectorDefinitionVersionId = @DV, ConnectionId = @CN, DefinitionOperationKey = @DK, MaxRecordsPerCall = @MR, FixedParametersJson = @FP
                       WHERE ToolVersionId = @V AND Status = 'Draft';",
                     ("@C", draft.ConnectorType), ("@O", draft.OperationConfigJson), ("@I", draft.InputSchemaJson),
                     ("@S", draft.SideEffect.ToString()), ("@CT", draft.CredentialTargetType), ("@CS", draft.CredentialScopeName),
                     ("@U", authorUserId), ("@V", existing), ("@K", draft.ConnectorOperationKey),
-                    ("@DV", draft.Pin?.DefinitionVersionId), ("@CN", draft.Pin?.ConnectionId), ("@DK", draft.Pin?.OperationKey), ("@MR", draft.Pin?.MaxRecordsPerCall));
+                    ("@DV", draft.Pin?.DefinitionVersionId), ("@CN", draft.Pin?.ConnectionId), ("@DK", draft.Pin?.OperationKey), ("@MR", draft.Pin?.MaxRecordsPerCall), ("@FP", draft.Pin?.FixedParametersJson));
                 await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 return existing;
             }
@@ -308,13 +309,13 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                 @"INSERT INTO agents.ToolVersions
                     (ToolVersionId, ToolId, VersionNumber, Status, ConnectorType, OperationConfigJson, InputSchemaJson,
                      SideEffect, CredentialTargetType, CredentialScopeName, AuthoredBy, ConnectorOperationKey,
-                     ConnectorDefinitionVersionId, ConnectionId, DefinitionOperationKey, MaxRecordsPerCall)
-                  SELECT @V, @ToolId, ISNULL(MAX(VersionNumber), 0) + 1, 'Draft', @C, @O, @I, @S, @CT, @CS, @U, @K, @DV, @CN, @DK, @MR
+                     ConnectorDefinitionVersionId, ConnectionId, DefinitionOperationKey, MaxRecordsPerCall, FixedParametersJson)
+                  SELECT @V, @ToolId, ISNULL(MAX(VersionNumber), 0) + 1, 'Draft', @C, @O, @I, @S, @CT, @CS, @U, @K, @DV, @CN, @DK, @MR, @FP
                   FROM agents.ToolVersions WHERE ToolId = @ToolId;",
                 ("@V", newId), ("@ToolId", toolId), ("@C", draft.ConnectorType), ("@O", draft.OperationConfigJson),
                 ("@I", draft.InputSchemaJson), ("@S", draft.SideEffect.ToString()), ("@CT", draft.CredentialTargetType),
                 ("@CS", draft.CredentialScopeName), ("@U", authorUserId), ("@K", draft.ConnectorOperationKey),
-                ("@DV", draft.Pin?.DefinitionVersionId), ("@CN", draft.Pin?.ConnectionId), ("@DK", draft.Pin?.OperationKey), ("@MR", draft.Pin?.MaxRecordsPerCall));
+                ("@DV", draft.Pin?.DefinitionVersionId), ("@CN", draft.Pin?.ConnectionId), ("@DK", draft.Pin?.OperationKey), ("@MR", draft.Pin?.MaxRecordsPerCall), ("@FP", draft.Pin?.FixedParametersJson));
             await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             return newId;
         }, cancellationToken);
@@ -402,8 +403,8 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
     ///    (DEFINITION_VERSION_NOT_PUBLISHED).
     /// 3. Read the connection in the tenant: it must belong to the version's definition (else the PIN message), not be archived (CONNECTION_ARCHIVED) and have an Active
     ///    revision (CONNECTION_NOT_ACTIVE); copy the revision's credential pair.
-    /// 4. Parse the version's manifest with the shared validator, find the operation key and derive the input schema from its declared parameters; the tool cap may not
-    ///    exceed the connection's cap.
+    /// 4. Parse the version's manifest with the shared validator, find the operation key, validate the tool-fixed parameters against the operation's declared
+    ///    parameters (S5) and derive the input schema from the remaining declared parameters; the tool cap may not exceed the connection's cap.
     /// </remarks>
     private static async Task<ToolDraft> ResolvePinAsync(
         SqlConnection connection, SqlTransaction transaction, Guid tenantId, Guid toolId, ToolDraft draft, DefinitionPin pin, CancellationToken cancellationToken)
@@ -510,6 +511,16 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
             throw new AgentCatalogValidationException("MAX_RECORDS_INVALID", "The tool record cap must be from 1 up to the connection's cap (at most 1,000).");
         }
 
+        IReadOnlySet<string> fixedNames = new HashSet<string>(StringComparer.Ordinal);
+        if (pin.FixedParametersJson is { } fixedJson)
+        {
+            var fixedProblem = AgentPlatform.AgentToolkit.Application.Definitions.DefinitionRequestBuilder.ValidateFixedParameters(operation, fixedJson, out fixedNames);
+            if (fixedProblem is not null)
+            {
+                throw new AgentCatalogValidationException("FIXED_PARAMETERS_INVALID", fixedProblem);
+            }
+        }
+
         return draft with
         {
             ConnectorType = ConnectorOperationRule.HttpApiConnectorType,
@@ -518,7 +529,7 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
             OperationConfigJson = "{}",
             CredentialTargetType = targetType,
             CredentialScopeName = scopeName,
-            InputSchemaJson = AgentPlatform.AgentToolkit.Application.Manifests.DefinitionToolSchemaDeriver.Derive(operation),
+            InputSchemaJson = AgentPlatform.AgentToolkit.Application.Manifests.DefinitionToolSchemaDeriver.Derive(operation, fixedNames),
         };
     }
 
@@ -568,7 +579,8 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                 reader.GetInt32(21) == 1,
                 reader.IsDBNull(22) ? null : reader.GetGuid(22), reader.IsDBNull(23) ? null : reader.GetGuid(23),
                 reader.IsDBNull(24) ? null : reader.GetString(24), reader.IsDBNull(25) ? null : reader.GetInt32(25),
-                reader.IsDBNull(26) ? null : reader.GetString(26)));
+                reader.IsDBNull(26) ? null : reader.GetString(26),
+                reader.IsDBNull(27) ? null : reader.GetString(27)));
         }
 
         return list;

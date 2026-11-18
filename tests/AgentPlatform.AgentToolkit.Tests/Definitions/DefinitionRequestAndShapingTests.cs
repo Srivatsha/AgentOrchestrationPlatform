@@ -63,6 +63,12 @@ public sealed class DefinitionRequestAndShapingTests
     [InlineData("../admin")]
     [InlineData("a/b")]
     [InlineData("%2e%2e")]
+    [InlineData("%2E%2E")]
+    [InlineData("%252e%252e")]
+    [InlineData("%2fadmin")]
+    [InlineData("a%2Fb")]
+    [InlineData("%5cadmin")]
+    [InlineData("..%2f..")]
     [InlineData("?x=1")]
     [InlineData("#f")]
     [InlineData("\r\nHost: x")]
@@ -75,6 +81,14 @@ public sealed class DefinitionRequestAndShapingTests
     public void PathTraversalAndHostEscape_AreRefusedOrContained(string value)
     {
         var built = DefinitionRequestBuilder.Build(Base, Operation(parameters: P("id")), Args("{\"id\":" + JsonSerializer.Serialize(value) + "}"));
+        if (value.Contains('/') || value.Contains('\\') || value.Contains("%2f", StringComparison.OrdinalIgnoreCase) || value.Contains("%5c", StringComparison.OrdinalIgnoreCase) || value.Contains("2e", StringComparison.OrdinalIgnoreCase) && value.Contains('%'))
+        {
+            // S10: a slash, a backslash or a dot segment is refused outright after percent-decoding, never merely contained as an encoded segment.
+            Assert.False(built.IsOk);
+            Assert.Equal(DefinitionRunCodes.InvalidRequestTarget, built.ErrorCode);
+            return;
+        }
+
         if (!built.IsOk)
         {
             Assert.Equal(DefinitionRunCodes.InvalidRequestTarget, built.ErrorCode);
@@ -109,12 +123,63 @@ public sealed class DefinitionRequestAndShapingTests
         Assert.NotNull(DefinitionRequestBuilder.OriginCheck(Base, "https://api.example.test/v1/x#f"));
         Assert.NotNull(DefinitionRequestBuilder.OriginCheck(Base, "https://api.example.test/v1/../admin"));
 
+        // S10: a paging link with an encoded dot segment or an encoded slash is refused (the origin check does not rely on the Uri class to normalise it).
+        foreach (var link in new[] { "/v1/%2e%2e/admin", "/v1/%2E./admin", "/v1/.%2e/admin", "/v1/a%2f..%2fb", "/v1/a%5c..%5cb", "/v1/%252e%252e/admin", "/v1/./x" })
+        {
+            Assert.NotNull(DefinitionRequestBuilder.OriginCheck(Base, "https://api.example.test" + link));
+        }
+
+        Assert.Null(DefinitionRequestBuilder.OriginCheck(Base, "https://api.example.test/v1/items?page=2&next=%2e%2e"));
+
         var next = DefinitionRequestBuilder.WithQuery(Base, built.Url!, "page", "3");
         Assert.Equal(Base + "/search?q=a%26b%3Dc%20d&page=3", next.Url);
     }
 
-    private static List<JsonElement> Records(int count, Func<int, string>? make = null)
+    /// <summary>S5 / C30: a model argument that is not declared, or that names a parameter the tool fixes, is refused (a fixed value is never overridden); a fixed value fills a required parameter and appears in the URL; fixed values obey the parameter rules and unknown fixed names are refused.</summary>
+    [Fact]
+    public void UndeclaredAndFixedParametersRefused()
     {
+        var op = Operation("/orgs/{org}/users", P("org", pattern: "^[a-z]+$"), P("limit", "query", "integer", required: false), P("q", "query", required: false));
+        const string fixedOrg = "{\"org\":\"acme\"}";
+
+        var merged = DefinitionRequestBuilder.Build(Base, op, Args("{\"q\":\"x\"}"), fixedOrg);
+        Assert.True(merged.IsOk, merged.ErrorMessage);
+        Assert.Equal(Base + "/orgs/acme/users?q=x", merged.Url);
+
+        var overridden = DefinitionRequestBuilder.Build(Base, op, Args("{\"org\":\"evil\",\"q\":\"x\"}"), fixedOrg);
+        Assert.False(overridden.IsOk);
+        Assert.Equal(DefinitionRunCodes.InvalidArguments, overridden.ErrorCode);
+
+        var undeclared = DefinitionRequestBuilder.Build(Base, op, Args("{\"secret\":\"x\"}"), fixedOrg);
+        Assert.Equal(DefinitionRunCodes.InvalidArguments, undeclared.ErrorCode);
+
+        var unknownFixed = DefinitionRequestBuilder.Build(Base, op, Args("{}"), "{\"nope\":\"x\",\"org\":\"acme\"}");
+        Assert.Equal(DefinitionRunCodes.DefinitionInvalid, unknownFixed.ErrorCode);
+        Assert.Equal(DefinitionRunCodes.DefinitionInvalid, DefinitionRequestBuilder.Build(Base, op, Args("{}"), "[1]").ErrorCode);
+
+        // A fixed value that breaks a rule (pattern, type, path safety) is refused at build time as well as at save time.
+        Assert.Equal(DefinitionRunCodes.InvalidArguments, DefinitionRequestBuilder.Build(Base, op, Args("{}"), "{\"org\":\"ACME\"}").ErrorCode);
+        Assert.Equal(DefinitionRunCodes.InvalidArguments, DefinitionRequestBuilder.Build(Base, op, Args("{}"), "{\"org\":5}").ErrorCode);
+        Assert.Equal(DefinitionRunCodes.InvalidRequestTarget, DefinitionRequestBuilder.Build(Base, Operation("/orgs/{org}/users", P("org")), Args("{}"), "{\"org\":\"a/b\"}").ErrorCode);
+
+        // Save-time validation: unknown names, wrong types, rule violations and oversize are refused; a valid object returns its names.
+        Assert.Null(DefinitionRequestBuilder.ValidateFixedParameters(op, "{\"org\":\"acme\",\"limit\":5}", out var names));
+        Assert.Equal(new[] { "limit", "org" }, names.OrderBy(n => n, StringComparer.Ordinal).ToArray());
+        Assert.NotNull(DefinitionRequestBuilder.ValidateFixedParameters(op, "{\"nope\":1}", out _));
+        Assert.NotNull(DefinitionRequestBuilder.ValidateFixedParameters(op, "{\"org\":\"ACME\"}", out _));
+        Assert.NotNull(DefinitionRequestBuilder.ValidateFixedParameters(op, "{\"limit\":\"five\"}", out _));
+        Assert.NotNull(DefinitionRequestBuilder.ValidateFixedParameters(op, "{\"org\":null}", out _));
+        Assert.NotNull(DefinitionRequestBuilder.ValidateFixedParameters(op, "[]", out _));
+        Assert.NotNull(DefinitionRequestBuilder.ValidateFixedParameters(op, "{\"q\":\"" + new string('a', 9000) + "\"}", out _));
+
+        // The derived schema leaves fixed names out of properties and required.
+        var schema = JsonDocument.Parse(DefinitionToolSchemaDeriver.Derive(op, new HashSet<string>(StringComparer.Ordinal) { "org" })).RootElement;
+        Assert.False(schema.GetProperty("properties").TryGetProperty("org", out _));
+        Assert.True(schema.GetProperty("properties").TryGetProperty("q", out _));
+        Assert.DoesNotContain(schema.GetProperty("required").EnumerateArray(), e => e.GetString() == "org");
+    }
+
+    private static List<JsonElement> Records(int count, Func<int, string>? make = null)    {
         make ??= i => "{\"id\":" + i + ",\"name\":\"row" + i + "\"}";
         return Enumerable.Range(0, count).Select(i => JsonDocument.Parse(make(i)).RootElement.Clone()).ToList();
     }
@@ -200,6 +265,22 @@ public sealed class DefinitionRequestAndShapingTests
         var json = shaped.ToToolJson(Guid.NewGuid(), null);
         Assert.True(Encoding.UTF8.GetByteCount(json) <= ResultLimits.InlineBytes + 1024);
         Assert.Equal(1, JsonDocument.Parse(json).RootElement.GetProperty("sample").GetArrayLength());
+    }
+
+    /// <summary>S14: 200 columns with 128-character names serialize to about 30 KiB; the summary keeps whole columns up to 8 KiB, the whole summary stays within its bound, and the artifact document still holds every column.</summary>
+    [Fact]
+    public void WideColumnList_IsCappedInTheSummary_ButNotInTheDocument()
+    {
+        var wide = ResultShaper.Shape(Records(60, i => "{" + string.Join(",", Enumerable.Range(0, 200).Select(c => "\"" + c.ToString("D3") + new string((char)('a' + c % 26), 125) + "\":" + i)) + "}"), 1000);
+        var json = wide.ToToolJson(Guid.NewGuid(), null);
+        var root = JsonDocument.Parse(json).RootElement;
+        var columns = root.GetProperty("columns");
+        var columnsBytes = Encoding.UTF8.GetByteCount(columns.GetRawText());
+        Assert.InRange(columnsBytes, 1, ResultLimits.MaxSummaryColumnBytes);
+        Assert.InRange(columns.GetArrayLength(), 1, 199);
+        Assert.Equal("000", columns[0].GetProperty("name").GetString()![..3]); // whole columns from the front
+        Assert.True(Encoding.UTF8.GetByteCount(json) <= ResultLimits.InlineBytes + ResultLimits.MaxSummaryColumnBytes + 1024);
+        Assert.Equal(200, JsonDocument.Parse(wide.ArtifactDocument).RootElement.GetProperty("columns").GetArrayLength());
     }
 
     /// <summary>D7: at most 200 columns, names cut to 128 characters, mixed types named mixed, non-object records become one value column.</summary>

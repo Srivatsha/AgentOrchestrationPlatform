@@ -100,11 +100,13 @@ public sealed class ConnectionProbe
         }
     }
 
-    /// <summary>Maps the outbound policy's refusal onto a generic code (the exception text itself is never kept).</summary>
-    private static string Map(UnauthorizedTargetException ex) =>
-        ex.Message.Contains("DNS resolution failed", StringComparison.Ordinal) ? "DNS_FAILED"
-        : ex.Message.Contains("private", StringComparison.Ordinal) ? "PRIVATE_ADDRESS"
-        : "HOST_NOT_ALLOWED";
+    /// <summary>Maps the outbound policy's refusal onto a generic code by its structured reason, never by message text (S7).</summary>
+    private static string Map(UnauthorizedTargetException ex) => ex.Reason switch
+    {
+        TargetRejectionReason.DnsFailed => "DNS_FAILED",
+        TargetRejectionReason.PrivateAddress => "PRIVATE_ADDRESS",
+        _ => "HOST_NOT_ALLOWED",
+    };
 
     /// <summary>Reads and discards at most 64 KiB of the body, then lets the response close.</summary>
     private static async Task DrainAsync(HttpResponseMessage response, CancellationToken token)

@@ -174,7 +174,9 @@ public sealed record ToolDraft(
 /// <param name="ConnectionId">A connection of the caller's tenant whose definition is the version's definition.</param>
 /// <param name="OperationKey">An operation key of that version's manifest.</param>
 /// <param name="MaxRecordsPerCall">An optional tool-level record cap, 1 to 1,000 (never above the connection's).</param>
-public sealed record DefinitionPin(Guid DefinitionVersionId, Guid ConnectionId, string OperationKey, int? MaxRecordsPerCall);
+/// <param name="FixedParametersJson">Tool-fixed parameter values as a JSON object (S5 / C30), or null. Names must be declared by the operation, values obey the parameter rules,
+/// and the model never sees or sets them: they are removed from the derived input schema and merged by the request builder. Frozen at publish.</param>
+public sealed record DefinitionPin(Guid DefinitionVersionId, Guid ConnectionId, string OperationKey, int? MaxRecordsPerCall, string? FixedParametersJson = null);
 
 /// <summary>One tool in a list.</summary>
 public sealed record ToolSummary(
@@ -229,13 +231,14 @@ public sealed record ToolVersionDefinition(
     Guid? ConnectionId = null,
     string? DefinitionOperationKey = null,
     int? MaxRecordsPerCall = null,
-    string? DefinitionRefusalCode = null)
+    string? DefinitionRefusalCode = null,
+    string? FixedParametersJson = null)
 {
     /// <summary>True when any of the three definition pin columns is set: this tool runs a connector definition, never the legacy request path (C25).</summary>
     public bool IsDefinitionBacked => ConnectorDefinitionVersionId is not null || ConnectionId is not null || DefinitionOperationKey is not null;
 
     /// <summary>The pin as a draft pin (for re-validation at publish), or null for a legacy tool.</summary>
-    public DefinitionPin? Pin => ConnectorDefinitionVersionId is { } v && ConnectionId is { } c && DefinitionOperationKey is { } k ? new DefinitionPin(v, c, k, MaxRecordsPerCall) : null;
+    public DefinitionPin? Pin => ConnectorDefinitionVersionId is { } v && ConnectionId is { } c && DefinitionOperationKey is { } k ? new DefinitionPin(v, c, k, MaxRecordsPerCall, FixedParametersJson) : null;
 
     /// <summary>The operation key this version effectively uses: the stored key, else the connector's default ("request" for HttpApi), else null.</summary>
     public string? EffectiveOperationKey => Domain.Rules.ConnectorOperationRule.EffectiveOperationKey(ConnectorType, ConnectorOperationKey);

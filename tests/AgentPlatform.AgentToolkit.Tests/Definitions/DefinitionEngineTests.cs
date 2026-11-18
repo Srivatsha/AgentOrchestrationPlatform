@@ -43,10 +43,10 @@ public sealed class DefinitionEngineTests
         return services.BuildServiceProvider();
     }
 
-    private static HttpEngineRequest Request(LoopbackServer server, string path = "/v1/items", ManifestPaging? paging = null, int cap = 1000, int timeout = 10, int maxBytes = 8 * 1024 * 1024, int? perMinute = null, IReadOnlyDictionary<string, string>? headers = null, string recordsPath = "/items")
+    private static HttpEngineRequest Request(LoopbackServer server, string path = "/v1/items", ManifestPaging? paging = null, int cap = 1000, int timeout = 10, int maxBytes = 8 * 1024 * 1024, int? perMinute = null, IReadOnlyDictionary<string, string>? headers = null, string recordsPath = "/items", string? scope = null)
     {
         var operation = new ManifestOperation("list", "List", "Items", "Lists items.", "GET", "/items", recordsPath, Array.Empty<ManifestParameter>(), null, paging, null, null);
-        return new HttpEngineRequest(server.Origin + "/v1", operation, headers ?? new Dictionary<string, string>(), server.Origin + path, cap, timeout, maxBytes, perMinute);
+        return new HttpEngineRequest(server.Origin + "/v1", operation, headers ?? new Dictionary<string, string>(), server.Origin + path, cap, timeout, maxBytes, perMinute, scope);
     }
 
     private static string Page(int start, int count) => "{\"items\":[" + string.Join(',', Enumerable.Range(start, count).Select(i => "{\"id\":" + i + "}")) + "]}";
@@ -274,6 +274,34 @@ public sealed class DefinitionEngineTests
         Assert.Equal(DefinitionRunCodes.RateLimited, open.ErrorCode);
         Assert.Equal(3, failing.Requests.Count);
         Assert.True((await engine.ExecuteAsync(Request(server), default)).IsOk, "another host's circuit is unaffected");
+    }
+
+    /// <summary>S3: the circuit breaker and the rate window are keyed by tenant plus host and port: tenant A tripping both on a shared host leaves tenant B's calls to the same host untouched.</summary>
+    [Fact]
+    public async Task BreakerAndRateLimit_ArePerTenant()
+    {
+        await using var provider = Provider();
+        var engine = provider.GetRequiredService<IHttpDefinitionEngine>();
+        var tenantA = Guid.NewGuid().ToString("D");
+        var tenantB = Guid.NewGuid().ToString("D");
+
+        await using var shared = LoopbackServer.Json(Page(0, 1));
+        Assert.True((await engine.ExecuteAsync(Request(shared, perMinute: 2, scope: tenantA), default)).IsOk);
+        Assert.True((await engine.ExecuteAsync(Request(shared, perMinute: 2, scope: tenantA), default)).IsOk);
+        Assert.Equal(DefinitionRunCodes.RateLimited, (await engine.ExecuteAsync(Request(shared, perMinute: 2, scope: tenantA), default)).ErrorCode);
+        Assert.True((await engine.ExecuteAsync(Request(shared, perMinute: 2, scope: tenantB), default)).IsOk, "tenant B has its own window for the same host");
+        Assert.Equal(3, shared.Requests.Count);
+
+        await using var failing = LoopbackServer.Start((c, _) => LoopbackServer.WriteAsync(c, 503, "application/json", "{}"));
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(DefinitionRunCodes.UpstreamError, (await engine.ExecuteAsync(Request(failing, scope: tenantA), default)).ErrorCode);
+        }
+
+        Assert.Equal(DefinitionRunCodes.RateLimited, (await engine.ExecuteAsync(Request(failing, scope: tenantA), default)).ErrorCode);
+        Assert.Equal(3, failing.Requests.Count);
+        Assert.Equal(DefinitionRunCodes.UpstreamError, (await engine.ExecuteAsync(Request(failing, scope: tenantB), default)).ErrorCode);
+        Assert.Equal(4, failing.Requests.Count); // tenant B's circuit was closed, so its call reached the upstream
     }
 
     /// <summary>The connect-time check still applies to the definition client: a private address with the production classifier is refused even when the host name is allow-listed.</summary>

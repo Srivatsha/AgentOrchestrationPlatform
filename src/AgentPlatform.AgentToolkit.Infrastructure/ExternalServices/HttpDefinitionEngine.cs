@@ -7,7 +7,8 @@
 //   * a total call budget (the smaller of the manifest timeout and 30 s) across every page: TIMEOUT when it runs out;
 //   * paging exactly as the manifest declares (cursor or offset query parameter, or a Link rel=next header), at most 10 pages, a next URL that
 //     must pass the same origin check as the first (PAGING_ORIGIN_MISMATCH otherwise);
-//   * a per-host circuit breaker and rate limit (Polly and a sliding window) so a degraded upstream cannot cascade.
+//   * a circuit breaker and rate limit per tenant AND host:port (Polly and a sliding window), plus a separate platform-wide ceiling per host:port, so a
+//     degraded upstream cannot cascade and one tenant cannot trip or exhaust another tenant's calls to a shared host (S3).
 // No header comes from model output: the manifest's static headers plus Accept and Accept-Encoding only. Logs hold the host, status, counts and
 // ids only: never a URL, query, header, body or record (C35). The request URLs are built by DefinitionRequestBuilder, never here.
 
@@ -27,11 +28,14 @@ using Polly.CircuitBreaker;
 
 namespace AgentPlatform.AgentToolkit.Infrastructure.ExternalServices;
 
-/// <summary>Per-host circuit breakers and a sliding-window rate limit for the HTTP engine.</summary>
+/// <summary>Circuit breakers and sliding-window rate limits for the HTTP engine, keyed by tenant scope plus host and port, with a platform-wide ceiling per host.</summary>
 public sealed class HttpEngineResilience
 {
     /// <summary>The platform rate limit per host and minute; a manifest may only lower it.</summary>
     public const int PlatformRequestsPerMinute = 600;
+
+    /// <summary>The ceiling on all tenants together per host and minute (S3): no number of tenants can send one upstream more than this.</summary>
+    public const int PlatformWideRequestsPerMinute = 3000;
 
     private readonly ConcurrentDictionary<string, AsyncCircuitBreakerPolicy<HttpResponseMessage>> _breakers = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, Queue<long>> _windows = new(StringComparer.OrdinalIgnoreCase);
@@ -46,22 +50,27 @@ public sealed class HttpEngineResilience
         _breakDuration = TimeSpan.FromSeconds(Math.Max(1, options.Value.CircuitBreakerDurationOfBreakSeconds));
     }
 
-    /// <summary>The circuit breaker of one host and port (one tenant's failing upstream never opens another host's circuit).</summary>
+    /// <summary>The circuit breaker of one tenant scope and one host and port (a failing upstream opens only that tenant's circuit).</summary>
+    /// <param name="scopeKey">The tenant scope, or null for the shared one.</param>
     /// <param name="hostKey">Host and port.</param>
     /// <returns>The breaker policy.</returns>
-    public AsyncCircuitBreakerPolicy<HttpResponseMessage> BreakerFor(string hostKey) =>
-        _breakers.GetOrAdd(hostKey, _ => Policy
+    public AsyncCircuitBreakerPolicy<HttpResponseMessage> BreakerFor(string? scopeKey, string hostKey) =>
+        _breakers.GetOrAdd((scopeKey ?? "-") + "|" + hostKey, _ => Policy
             .HandleResult<HttpResponseMessage>(r => (int)r.StatusCode >= 500)
             .Or<HttpRequestException>()
             .CircuitBreakerAsync(_failureThreshold, _breakDuration));
 
-    /// <summary>Takes one slot of the host's per-minute window.</summary>
+    /// <summary>Takes one slot of the tenant's per-host window and one of the platform-wide per-host window.</summary>
+    /// <param name="scopeKey">The tenant scope, or null for the shared one.</param>
     /// <param name="hostKey">Host and port.</param>
     /// <param name="perMinute">The limit (the manifest's value lowered to the platform's).</param>
-    /// <returns>False when the window is full.</returns>
-    public bool TryAcquire(string hostKey, int perMinute)
+    /// <returns>False when either window is full (the tenant slot is not kept when the platform-wide one is refused).</returns>
+    public bool TryAcquire(string? scopeKey, string hostKey, int perMinute) =>
+        TakeSlot((scopeKey ?? "-") + "|" + hostKey, Math.Min(perMinute, PlatformRequestsPerMinute)) && TakeSlot("*|" + hostKey, PlatformWideRequestsPerMinute);
+
+    private bool TakeSlot(string windowKey, int limit)
     {
-        var window = _windows.GetOrAdd(hostKey, _ => new Queue<long>());
+        var window = _windows.GetOrAdd(windowKey, _ => new Queue<long>());
         var now = Stopwatch.GetTimestamp();
         var span = Stopwatch.Frequency * 60;
         lock (window)
@@ -71,7 +80,7 @@ public sealed class HttpEngineResilience
                 window.Dequeue();
             }
 
-            if (window.Count >= Math.Min(perMinute, PlatformRequestsPerMinute))
+            if (window.Count >= limit)
             {
                 return false;
             }
@@ -115,8 +124,8 @@ public sealed class HttpDefinitionEngine : IHttpDefinitionEngine
     /// <remarks>
     /// Steps:
     /// 1. Start the total call budget (manifest timeout, at most 30 s) and the record sink.
-    /// 2. For each page (at most the configured page limit): pre-flight the URL with the egress policy, take a rate slot, send through the host's
-    ///    circuit breaker with redirects off, check status, content type and encoding, read the body as a stream up to the byte cap, parse JSON
+    /// 2. For each page (at most the configured page limit): pre-flight the URL with the egress policy, take a rate slot, send through the tenant's
+    ///    circuit breaker for the host with redirects off, check status, content type and encoding, read the body as a stream up to the byte cap, parse JSON
     ///    (depth 64) and take records up to cap + 1 in total.
     /// 3. Work out the next page from the manifest's paging block; a Link or cursor URL must pass the origin check. Stop at cap + 1 records, when
     ///    there is no next page, or at the page limit (then MoreAvailable says the result is truncated).
@@ -206,13 +215,13 @@ public sealed class HttpDefinitionEngine : IHttpDefinitionEngine
         var uri = new Uri(url);
         await _policy.ValidateUrlAsync(uri, token).ConfigureAwait(false);
         var hostKey = uri.IdnHost + ":" + uri.Port;
-        if (!_resilience.TryAcquire(hostKey, request.RequestsPerMinute ?? HttpEngineResilience.PlatformRequestsPerMinute))
+        if (!_resilience.TryAcquire(request.ScopeKey, hostKey, request.RequestsPerMinute ?? HttpEngineResilience.PlatformRequestsPerMinute))
         {
             return new PageOutcome((DefinitionRunCodes.RateLimited, "The rate limit for this upstream was reached."), 0, null, null, 0);
         }
 
         var client = _clients.CreateClient(HttpClientName);
-        using var response = await _resilience.BreakerFor(hostKey).ExecuteAsync(async ct =>
+        using var response = await _resilience.BreakerFor(request.ScopeKey, hostKey).ExecuteAsync(async ct =>
         {
             using var message = new HttpRequestMessage(string.Equals(request.Operation.Method, "HEAD", StringComparison.Ordinal) ? HttpMethod.Head : HttpMethod.Get, uri);
             foreach (var (name, value) in request.Headers)

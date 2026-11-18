@@ -82,8 +82,9 @@ DELETE FROM connectors.ConnectionTests WHERE Status IN (N'Completed', N'Expired'
 
     /// <summary>Claims the oldest Pending test with UPDLOCK, READPAST so concurrent Runners never take the same row.</summary>
     /// <param name="cancellationToken">Cancellation.</param>
+    /// <param name="onlyTenantId">Limits the claim to one tenant's rows (tests and diagnostics, so a shared database does not disturb a count); null for every tenant, as the hosted service runs it.</param>
     /// <returns>The claim, or null when nothing is Pending.</returns>
-    public async Task<Claim?> ClaimAsync(CancellationToken cancellationToken)
+    public async Task<Claim?> ClaimAsync(CancellationToken cancellationToken, Guid? onlyTenantId = null)
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -92,10 +93,11 @@ DELETE FROM connectors.ConnectionTests WHERE Status IN (N'Completed', N'Expired'
 ;WITH next AS (
     SELECT TOP (1) TestId, TenantId, ConnectionId, RevisionId, Status, ClaimedAt, ClaimedBy
     FROM connectors.ConnectionTests WITH (UPDLOCK, READPAST, ROWLOCK)
-    WHERE Status = N'Pending' ORDER BY RequestedAt)
+    WHERE Status = N'Pending' AND (@Only IS NULL OR TenantId = @Only) ORDER BY RequestedAt)
 UPDATE next SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = @Who
 OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.RevisionId;";
         command.Parameters.AddWithValue("@Who", _instance);
+        command.Parameters.AddWithValue("@Only", (object?)onlyTenantId ?? DBNull.Value);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? new Claim(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetGuid(3)) : null;
     }

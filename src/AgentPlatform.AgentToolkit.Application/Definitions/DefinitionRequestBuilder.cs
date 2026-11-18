@@ -7,8 +7,10 @@
 //
 // Parameters: only the operation's declared path and query parameters exist. An undeclared key, a missing required one, a wrong type, a value
 // outside the enum, over maxLength (at most 1,024) or failing the NonBacktracking pattern is refused. Each path value is encoded with
-// Uri.EscapeDataString as ONE segment and refused when empty, "." or ".." or holding a control character; query names and values are encoded
-// too. There is no header or body parameter location, so nothing from model output reaches a header (C11).
+// Uri.EscapeDataString as ONE segment and refused when empty, holding a control character, a "/" or "\", or equal to "." or ".." after percent-decoding
+// (S10); the origin check also refuses any dot segment or encoded slash in a candidate URL path (paging links); query names and values are encoded
+// too. Tool-fixed parameters (S5 / C30): values the tool author set at draft time are merged here; the model may not set a fixed name (refused, not overridden),
+// so a fixed value always wins. There is no header or body parameter location, so nothing from model output reaches a header (C11).
 
 using System.Globalization;
 using System.Text;
@@ -76,20 +78,41 @@ public static class DefinitionRequestBuilder
     /// <param name="baseUrl">The connection revision's base URL.</param>
     /// <param name="operation">The operation of the re-validated manifest.</param>
     /// <param name="arguments">The model's arguments (a JSON object; the schema validator has run).</param>
+    /// <param name="fixedParametersJson">The tool's fixed parameter values (a JSON object), or null.</param>
     /// <returns>The URL, or a refusal.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Check the arguments against the declared parameters (C30): no undeclared key, required present, type, enum, maxLength, pattern.
-    /// 2. Expand the path template: each placeholder is a whole segment; its value is refused when empty, ".", ".." or holding a control character,
-    ///    then encoded as one segment.
+    /// 1. Check the arguments against the declared parameters (C30): no undeclared key, no key the tool fixes, required present (a fixed value counts), type, enum,
+    ///    maxLength, pattern. Fixed values are checked by the same rules and take the place of a supplied value.
+    /// 2. Expand the path template: each placeholder is a whole segment; its value is refused when empty, holding a control character, a "/" or a "\",
+    ///    or equal to "." or ".." once percent-decoded (twice, so a double-encoded dot segment fails too), then encoded as one segment (S10).
     /// 3. Append the declared query parameters that were supplied, names and values encoded, in declared order.
     /// 4. Assemble base (trailing slash trimmed) + path + query as text and run the origin check (C31).
     /// </remarks>
-    public static DefinitionRequestBuildResult Build(string baseUrl, Manifests.ManifestOperation operation, JsonElement arguments)
+    public static DefinitionRequestBuildResult Build(string baseUrl, Manifests.ManifestOperation operation, JsonElement arguments, string? fixedParametersJson = null)
     {
         if (arguments.ValueKind != JsonValueKind.Object)
         {
             return Refuse(DefinitionRunCodes.InvalidArguments, "The arguments must be a JSON object.");
+        }
+
+        JsonElement? fixedValues = null;
+        if (fixedParametersJson is not null)
+        {
+            try
+            {
+                using var fixedDocument = JsonDocument.Parse(fixedParametersJson, new JsonDocumentOptions { MaxDepth = 4 });
+                if (fixedDocument.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    return Refuse(DefinitionRunCodes.DefinitionInvalid, "The tool's fixed parameters are not valid.");
+                }
+
+                fixedValues = fixedDocument.RootElement.Clone();
+            }
+            catch (JsonException)
+            {
+                return Refuse(DefinitionRunCodes.DefinitionInvalid, "The tool's fixed parameters are not valid.");
+            }
         }
 
         var declared = operation.Parameters.ToDictionary(p => p.Name, StringComparer.Ordinal);
@@ -99,12 +122,35 @@ public static class DefinitionRequestBuilder
             {
                 return Refuse(DefinitionRunCodes.InvalidArguments, "An argument is not declared by this tool.");
             }
+
+            if (fixedValues is { } fixedObject && fixedObject.TryGetProperty(property.Name, out _))
+            {
+                return Refuse(DefinitionRunCodes.InvalidArguments, "An argument is fixed by the tool and cannot be set.");
+            }
+        }
+
+        if (fixedValues is { } fixedNamesObject && fixedNamesObject.EnumerateObject().Any(p => !declared.ContainsKey(p.Name)))
+        {
+            return Refuse(DefinitionRunCodes.DefinitionInvalid, "The tool's fixed parameters name a parameter the operation does not declare.");
         }
 
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var parameter in operation.Parameters)
         {
-            if (!arguments.TryGetProperty(parameter.Name, out var value) || value.ValueKind == JsonValueKind.Null)
+            JsonElement value = default;
+            var found = false;
+            if (fixedValues is { } fixedSource && fixedSource.TryGetProperty(parameter.Name, out var fixedValue))
+            {
+                value = fixedValue;
+                found = true;
+            }
+            else if (arguments.TryGetProperty(parameter.Name, out var supplied))
+            {
+                value = supplied;
+                found = true;
+            }
+
+            if (!found || value.ValueKind == JsonValueKind.Null)
             {
                 if (parameter.Required)
                 {
@@ -136,7 +182,7 @@ public static class DefinitionRequestBuilder
             if (segment.Length > 2 && segment[0] == '{' && segment[^1] == '}')
             {
                 var name = segment[1..^1];
-                if (!values.TryGetValue(name, out var raw) || raw.Length == 0 || raw == "." || raw == ".." || raw.Any(char.IsControl))
+                if (!values.TryGetValue(name, out var raw) || raw.Length == 0 || raw.Any(char.IsControl) || !IsSafeSegment(raw))
                 {
                     return Refuse(DefinitionRunCodes.InvalidRequestTarget, "A path argument is empty or not a safe path segment.");
                 }
@@ -157,6 +203,75 @@ public static class DefinitionRequestBuilder
 
         var assembled = baseUrl.TrimEnd('/') + path + query;
         return OriginCheck(baseUrl, assembled) is { } error ? Refuse(DefinitionRunCodes.InvalidRequestTarget, error) : new DefinitionRequestBuildResult(assembled, null, null);
+    }
+
+    /// <summary>Checks a tool's fixed parameter values against the operation's declared parameters at draft-save time (S5 / C30).</summary>
+    /// <param name="operation">The operation of the pinned, validated manifest.</param>
+    /// <param name="fixedParametersJson">The fixed values as JSON text.</param>
+    /// <param name="names">The fixed parameter names (empty on a problem).</param>
+    /// <returns>Null when valid; otherwise fixed text saying what is wrong (never the value).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. The text must be a JSON object of at most 8,192 characters and depth 4.
+    /// 2. Every name must be declared by the operation (an unknown name is refused, so a typo cannot silently fix nothing).
+    /// 3. Every value must have the declared type and obey enum, maxLength and pattern, and a path value must be one safe segment.
+    /// </remarks>
+    public static string? ValidateFixedParameters(Manifests.ManifestOperation operation, string fixedParametersJson, out IReadOnlySet<string> names)
+    {
+        names = new HashSet<string>(StringComparer.Ordinal);
+        if (fixedParametersJson.Length > 8192)
+        {
+            return "fixedParameters is longer than 8,192 characters.";
+        }
+
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(fixedParametersJson, new JsonDocumentOptions { MaxDepth = 4 });
+        }
+        catch (JsonException)
+        {
+            return "fixedParameters must be a JSON object.";
+        }
+
+        using (document)
+        {
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return "fixedParameters must be a JSON object.";
+            }
+
+            var declared = operation.Parameters.ToDictionary(p => p.Name, StringComparer.Ordinal);
+            var found = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                if (!declared.TryGetValue(property.Name, out var parameter))
+                {
+                    return "fixedParameters names a parameter the operation does not declare.";
+                }
+
+                var text = property.Value.ValueKind == JsonValueKind.Null ? null : ToText(parameter, property.Value);
+                if (text is null)
+                {
+                    return $"fixedParameters value for '{parameter.Name}' has the wrong type.";
+                }
+
+                if (CheckValue(parameter, text) is { } problem)
+                {
+                    return $"fixedParameters value for '{parameter.Name}': {problem}";
+                }
+
+                if (parameter.In == "path" && (text.Length == 0 || text.Any(char.IsControl) || !IsSafeSegment(text)))
+                {
+                    return $"fixedParameters value for '{parameter.Name}' is not a safe path segment.";
+                }
+
+                found.Add(property.Name);
+            }
+
+            names = found;
+            return null;
+        }
     }
 
     /// <summary>Adds or replaces one query parameter on an already checked URL (paging), then re-runs the origin check.</summary>
@@ -205,6 +320,11 @@ public static class DefinitionRequestBuilder
             return "The request target is not on the connection's origin.";
         }
 
+        if (HasUnsafePathSegment(candidate))
+        {
+            return "The request target holds a dot segment or an encoded slash.";
+        }
+
         var basePath = baseUri.AbsolutePath.TrimEnd('/');
         var targetPath = target.AbsolutePath;
         if (!(targetPath.Equals(basePath, StringComparison.Ordinal) || targetPath.StartsWith(basePath + "/", StringComparison.Ordinal)))
@@ -213,6 +333,59 @@ public static class DefinitionRequestBuilder
         }
 
         return null;
+    }
+
+    /// <summary>True when a path value is one safe segment: no "/" or "\" and not "." or ".." once percent-decoded (decoded twice to catch double encoding).</summary>
+    private static bool IsSafeSegment(string raw)
+    {
+        var once = SafeUnescape(raw);
+        var twice = SafeUnescape(once);
+        foreach (var text in new[] { raw, once, twice })
+        {
+            if (text.Contains('/', StringComparison.Ordinal) || text.Contains('\\', StringComparison.Ordinal) || text is "." or "..")
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>True when the path of a candidate URL has a "." or ".." segment, or a segment holding an encoded "/" or "\", after percent-decoding (twice).</summary>
+    private static bool HasUnsafePathSegment(string candidate)
+    {
+        var start = candidate.IndexOf("://", StringComparison.Ordinal);
+        var pathStart = start < 0 ? -1 : candidate.IndexOf('/', start + 3);
+        if (pathStart < 0)
+        {
+            return false;
+        }
+
+        var end = candidate.IndexOfAny(new[] { '?', '#' }, pathStart);
+        var path = end < 0 ? candidate[pathStart..] : candidate[pathStart..end];
+        foreach (var segment in path.Split('/'))
+        {
+            var once = SafeUnescape(segment);
+            var twice = SafeUnescape(once);
+            if (once is "." or ".." || twice is "." or ".." || once.Contains('/', StringComparison.Ordinal) || once.Contains('\\', StringComparison.Ordinal) || twice.Contains('/', StringComparison.Ordinal) || twice.Contains('\\', StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string SafeUnescape(string text)
+    {
+        try
+        {
+            return Uri.UnescapeDataString(text);
+        }
+        catch (UriFormatException)
+        {
+            return text;
+        }
     }
 
     private static DefinitionRequestBuildResult Refuse(string code, string message) => new(null, code, message);

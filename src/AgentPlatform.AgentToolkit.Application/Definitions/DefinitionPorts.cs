@@ -17,8 +17,9 @@ namespace AgentPlatform.AgentToolkit.Application.Definitions;
 /// <param name="TimeoutSeconds">The call budget across all pages: the smaller of the manifest value and 30 s.</param>
 /// <param name="MaxResponseBytes">The byte cap of one response body (default 8 MiB, at most 32 MiB).</param>
 /// <param name="RequestsPerMinute">The manifest's rate limit per host, or null for the platform default.</param>
+/// <param name="ScopeKey">The tenant (from the run's records) whose breaker and rate window this call uses, so one tenant's failing or busy upstream never trips another tenant's calls to the same host (S3). Null shares one window per host.</param>
 public sealed record HttpEngineRequest(
-    string BaseUrl, ManifestOperation Operation, IReadOnlyDictionary<string, string> Headers, string FirstUrl, int EffectiveCap, int TimeoutSeconds, int MaxResponseBytes, int? RequestsPerMinute);
+    string BaseUrl, ManifestOperation Operation, IReadOnlyDictionary<string, string> Headers, string FirstUrl, int EffectiveCap, int TimeoutSeconds, int MaxResponseBytes, int? RequestsPerMinute, string? ScopeKey = null);
 
 /// <summary>The outcome of one engine call.</summary>
 /// <param name="Records">Up to cap + 1 records (clones). Empty on failure.</param>

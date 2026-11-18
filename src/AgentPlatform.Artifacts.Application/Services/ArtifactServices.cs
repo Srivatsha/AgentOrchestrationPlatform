@@ -1,4 +1,4 @@
-﻿// File: ArtifactServices.cs
+// File: ArtifactServices.cs
 // The application services of the artifact store (build-connector-framework D8): the writer (quotas, row first, encrypt, put,
 // commit), the content reader (committed-only, effective expiry, verify then decrypt), the retention purge and the KEK re-wrap.
 // They depend only on the ports and the key ring, so every backend and every host composes the same behaviour.

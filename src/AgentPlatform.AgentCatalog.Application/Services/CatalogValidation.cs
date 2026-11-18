@@ -210,6 +210,12 @@ public sealed class CatalogValidation
             {
                 errors.Add("maxRecordsPerCall must be from 1 to 1,000.");
             }
+
+            // S5: fixed values reach a URL, so they get the same secret scan as the schema and the config (a masked path only, never the value).
+            if (pin.FixedParametersJson is { } fixedJson)
+            {
+                CheckNoSecrets(fixedJson, "fixedParameters", errors);
+            }
         }
 
         var hasTarget = !string.IsNullOrWhiteSpace(draft.CredentialTargetType);

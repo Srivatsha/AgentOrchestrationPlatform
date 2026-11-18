@@ -1,4 +1,4 @@
-﻿// File: ArtifactStoreTests.cs
+// File: ArtifactStoreTests.cs
 // Tests of the artifact store (build-connector-framework D8; controls C37, C38, C39, C41, C50). Everything that is a claim about data runs
 // against the real SQL Server database named by AGENTPLATFORM_TEST_DATABASE, with the real Local backend and the real encryption: the
 // artifact write order, the committed-only read rule, tenant isolation, envelope encryption (no plaintext on disk, swapped and tampered

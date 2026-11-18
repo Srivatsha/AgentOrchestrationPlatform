@@ -54,6 +54,7 @@ public sealed record CreateToolHttpRequest(Guid? ProjectId, string? Name, string
 /// <param name="ConnectionId">Definition-backed tool: the tenant connection (with an Active revision) to run against.</param>
 /// <param name="DefinitionOperationKey">Definition-backed tool: the operation key within the pinned definition version.</param>
 /// <param name="MaxRecordsPerCall">Definition-backed tool: optional tool-level record cap, 1 to 1,000; never above the connection's cap.</param>
+/// <param name="FixedParameters">Definition-backed tool: optional JSON object of parameter values the tool fixes (S5). Names must be declared by the operation, values obey the parameter rules, no secret-like values; the fixed names leave the model's input schema. Errors: 400 with code FIXED_PARAMETERS_INVALID.</param>
 public sealed record SaveToolDraftHttpRequest(
     string? ConnectorType,
     string? OperationConfigJson,
@@ -65,7 +66,8 @@ public sealed record SaveToolDraftHttpRequest(
     Guid? ConnectorDefinitionVersionId = null,
     Guid? ConnectionId = null,
     string? DefinitionOperationKey = null,
-    int? MaxRecordsPerCall = null);
+    int? MaxRecordsPerCall = null,
+    System.Text.Json.JsonElement? FixedParameters = null);
 
 /// <summary>Response of GET /api/v1/agents/{agentId}/usage: the workflow versions that pin any version of the agent.</summary>
 /// <param name="AgentId">The agent.</param>

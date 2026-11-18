@@ -1,4 +1,4 @@
-﻿-- File: 0045_Connectors_Framework.sql
+-- File: 0045_Connectors_Framework.sql
 -- build-connector-framework (Tier 10). Schema layer of the connector framework: tenant-defined connector definitions and
 -- connections as versioned data, definition-backed tools, the artifact store's metadata, the two N9 restriction roles and
 -- the new permissions. Build spec: docs/architecture/threat-models/connector-framework.md (section 6.2 D1-D13 is the

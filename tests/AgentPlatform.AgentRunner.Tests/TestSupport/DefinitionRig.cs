@@ -182,10 +182,11 @@ internal sealed class DefinitionRig : IAsyncDisposable
     /// <param name="engine">The definition's engine (a fake engine proves the in-process registry is authoritative).</param>
     /// <param name="configure">Extra configuration for the container.</param>
     /// <param name="replace">A hook to override registrations after the real composition.</param>
+    /// <param name="fixedParametersJson">The tool's fixed parameter values (a JSON object), or null.</param>
     /// <returns>The rig.</returns>
     public static async Task<DefinitionRig> CreateAsync(
         Func<HttpListenerContext, SeenRequest, Task> handler, int connectionCap = 1000, int? toolCap = null, string? scope = "invoke", string operationKey = "list",
-        string engine = "HttpApi", Dictionary<string, string?>? configure = null, Action<IServiceCollection>? replace = null)
+        string engine = "HttpApi", Dictionary<string, string?>? configure = null, Action<IServiceCollection>? replace = null, string? fixedParametersJson = null)
     {
         var world = await CreateWorldAsync();
         await EnsureDefinitionOperationAsync();
@@ -207,7 +208,7 @@ internal sealed class DefinitionRig : IAsyncDisposable
             ("@C", connectionId), ("@T", world.TenantId), ("@D", definitionId), ("@N", "conn-" + connectionId.ToString("N")), ("@U", world.Author.UserId));
         await InsertActiveRevisionAsync(world, connectionId, revisionId, 1, $"{server.Origin}/v1", scope is null ? null : "HttpApi", scope, connectionCap, previousRevisionId: null);
 
-        var tool = await CreateToolAsync(world, versionId, connectionId, operationKey, scope, toolCap);
+        var tool = await CreateToolAsync(world, versionId, connectionId, operationKey, scope, toolCap, fixedParametersJson);
         var artifactRoot = Path.Combine(Path.GetTempPath(), "runner-artifacts-" + Guid.NewGuid().ToString("N"));
         var logs = new CollectingLoggerProvider();
         var sessions = new RecordingSessionProvider();
@@ -268,12 +269,12 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         await ExecAsync("UPDATE connectors.Connections SET ActiveRevisionId = @R WHERE ConnectionId = @C;", ("@R", revisionId), ("@C", connectionId));
     }
 
-    private static async Task<(Guid ToolId, ToolVersionDefinition Version)> CreateToolAsync(World world, Guid versionId, Guid connectionId, string operationKey, string? scope, int? toolCap)
+    private static async Task<(Guid ToolId, ToolVersionDefinition Version)> CreateToolAsync(World world, Guid versionId, Guid connectionId, string operationKey, string? scope, int? toolCap, string? fixedParametersJson = null)
     {
         var toolId = await world.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "items_" + Guid.NewGuid().ToString("N")[..8], "Reads items."), default);
         var toolVersionId = await world.Author.Tools.SaveDraftVersionAsync(
             toolId,
-            new ToolDraft("HttpApi", "{}", "{}", AgentPlatform.AgentCatalog.Domain.Enums.ToolSideEffect.ReadOnly, scope is null ? null : "HttpApi", scope, "definition", new DefinitionPin(versionId, connectionId, operationKey, toolCap)),
+            new ToolDraft("HttpApi", "{}", "{}", AgentPlatform.AgentCatalog.Domain.Enums.ToolSideEffect.ReadOnly, scope is null ? null : "HttpApi", scope, "definition", new DefinitionPin(versionId, connectionId, operationKey, toolCap, fixedParametersJson)),
             default);
         var rowVersion = (await world.Approver.ToolReader.GetVersionsAsync(world.TenantId, new[] { toolVersionId }, default)).Single().RowVersion;
         await world.Approver.Tools.PublishToolVersionAsync(toolVersionId, rowVersion);

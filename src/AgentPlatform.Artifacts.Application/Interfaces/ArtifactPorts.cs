@@ -1,4 +1,4 @@
-﻿// File: ArtifactPorts.cs
+// File: ArtifactPorts.cs
 // The ports of the artifact store (build-connector-framework D8, C37-C41, C48-C50). Everything is addressed by ArtifactKey (backend)
 // or by tenant plus artifact id (metadata): there is no overload that takes a path or a free string.
 //

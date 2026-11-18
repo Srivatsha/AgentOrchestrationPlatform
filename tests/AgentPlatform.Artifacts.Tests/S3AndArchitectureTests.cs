@@ -1,4 +1,4 @@
-﻿// File: S3AndArchitectureTests.cs
+// File: S3AndArchitectureTests.cs
 // Tests of the S3 adapter against a FAKE IAmazonS3 (a DispatchProxy that keeps objects in memory; no real S3 or MinIO is used here: the
 // opt-in MinIO test below runs only when AGENTPLATFORM_TEST_S3_ENDPOINT is set), of the S3 credential rules (C52), and the architecture
 // rules of the artifact projects: only the S3 adapter references the AWS SDK, and no appsettings file in the repository carries key

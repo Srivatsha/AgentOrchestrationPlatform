@@ -6,7 +6,8 @@
 //   2. effectiveCap = min(1000, connection revision cap, tool cap if set, operation limit if set). Enumeration stops at cap + 1; the extra record
 //      only sets truncated = true and is discarded, so truncated is true exactly when more records existed.
 //   3. A shaped result of at most 50 records AND at most 64 KiB serialized (UTF-8) is returned inline. Anything bigger becomes an artifact plus a
-//      summary {columns, rowCount, truncated, sample, artifactId}: the model never receives the full result (C36). When the artifact cannot be
+//      summary {columns, rowCount, truncated, sample, artifactId}: the model never receives the full result (C36). The summary's column list is capped at
+//      8 KiB (whole columns from the front, S14) so the summary stays inside its bound; the artifact document keeps every column. When the artifact cannot be
 //      written the summary carries artifactId null and artifactUnavailable with a code, and still never the full result.
 // The artifact document is one canonical JSON object {"columns":[...],"records":[...],"truncated":bool}; no CSV in this release.
 
@@ -29,6 +30,9 @@ public static class ResultLimits
 
     /// <summary>Columns in a summary at most.</summary>
     public const int MaxColumns = 200;
+
+    /// <summary>Serialized bytes of the column list in the model-facing summary at most (8 KiB, S14); the artifact document keeps every column.</summary>
+    public const int MaxSummaryColumnBytes = 8 * 1024;
 
     /// <summary>Characters in a column name at most.</summary>
     public const int MaxColumnNameLength = 128;
@@ -224,6 +228,7 @@ public static class ResultShaper
 
         var columns = DeriveColumns(kept);
         var columnsJson = JsonSerializer.Serialize(columns.Select(c => new { name = c.Name, type = c.Type }));
+        var summaryColumnsJson = BoundColumns(columns, columnsJson);
         var sample = new List<string>();
         var sampleBytes = 0;
         foreach (var text in texts.Take(ResultLimits.InlineRecords))
@@ -238,10 +243,39 @@ public static class ResultShaper
             sampleBytes += size;
         }
 
-        var prefix = "{\"columns\":" + columnsJson + ",\"rowCount\":" + kept.Count + ",\"truncated\":" + (truncated ? "true" : "false")
+        var prefix = "{\"columns\":" + summaryColumnsJson + ",\"rowCount\":" + kept.Count + ",\"truncated\":" + (truncated ? "true" : "false")
             + ",\"sample\":[" + string.Join(',', sample) + "],";
         var document = Encoding.UTF8.GetBytes("{\"columns\":" + columnsJson + ",\"records\":[" + string.Join(',', texts) + "],\"truncated\":" + (truncated ? "true" : "false") + "}");
         return new ShapedResult(false, null, document, prefix, kept.Count, truncated);
+    }
+
+    /// <summary>Keeps the summary's column list within <see cref="ResultLimits.MaxSummaryColumnBytes"/>: whole columns from the front, none cut in half (S14).</summary>
+    /// <param name="columns">Every derived column.</param>
+    /// <param name="fullJson">The serialized full list.</param>
+    /// <returns>The full list when it fits, otherwise the longest leading prefix of columns that fits.</returns>
+    private static string BoundColumns(List<ResultColumn> columns, string fullJson)
+    {
+        if (Encoding.UTF8.GetByteCount(fullJson) <= ResultLimits.MaxSummaryColumnBytes)
+        {
+            return fullJson;
+        }
+
+        var kept = new List<ResultColumn>();
+        var size = 2;
+        foreach (var column in columns)
+        {
+            var piece = JsonSerializer.Serialize(new { name = column.Name, type = column.Type });
+            var next = size + Encoding.UTF8.GetByteCount(piece) + 1;
+            if (next > ResultLimits.MaxSummaryColumnBytes)
+            {
+                break;
+            }
+
+            kept.Add(column);
+            size = next;
+        }
+
+        return JsonSerializer.Serialize(kept.Select(c => new { name = c.Name, type = c.Type }));
     }
 
     /// <summary>Derives the column list from the first 1,000 records.</summary>

@@ -1,4 +1,4 @@
-﻿// File: ArtifactsController.cs
+// File: ArtifactsController.cs
 // The artifact routes of the Platform API (build-connector-framework D10; controls C2, C47, C48, C49). The Platform API only READS artifacts: its
 // dependency graph holds a read-only backend reader, never a writer or deleter.
 //

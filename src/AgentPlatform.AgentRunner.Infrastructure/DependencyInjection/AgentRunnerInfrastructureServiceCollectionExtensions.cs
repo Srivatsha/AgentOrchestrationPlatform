@@ -319,6 +319,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         // Connection tests are claimed here, never in the Platform API; the artifact purge runs under a SQL lease (one instance at a time).
         services.AddHostedService<ConnectionTestHostedService>();
         services.AddHostedService<ArtifactPurgeHostedService>();
+        services.AddHostedService<ArtifactStoreStatusLogger>();
 
         return services;
     }

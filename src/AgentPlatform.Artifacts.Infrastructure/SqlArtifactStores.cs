@@ -1,4 +1,4 @@
-﻿// File: SqlArtifactStores.cs
+// File: SqlArtifactStores.cs
 // SQL implementations of the artifact ports over migration 0045 (artifacts.Artifacts, artifacts.TenantArtifactSettings,
 // artifacts.ArtifactAccessLog), plain parameterised ADO.NET like the catalog stores. Every statement filters by tenant, so a foreign
 // artifact is indistinguishable from a missing one (C2). The triggers of the migration repeat the integrity rules (tenancy, immutable

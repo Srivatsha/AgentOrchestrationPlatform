@@ -126,7 +126,7 @@ public sealed class DefinitionToolRuntime
     /// 2. Load the connection by id and tenant; refuse when archived or without an Active revision; refuse a connection of another definition.
     /// 3. Refuse CONNECTION_CHANGED when the revision's credential pair differs from the tool version's.
     /// 4. Re-validate the manifest, check its hash, require the engine and provider in this process, find the operation.
-    /// 5. Validate the arguments against the tool schema, then build and origin-check the URL.
+    /// 5. Validate the arguments against the tool schema, then merge the tool-fixed parameters (which win; the model cannot set them), build and origin-check the URL.
     /// 6. Open the session with the tool version's scope (when it has one), call the engine, always close the session.
     /// 7. Shape the records; a large result is written as an artifact and only the summary comes back.
     /// </remarks>
@@ -203,7 +203,7 @@ public sealed class DefinitionToolRuntime
             return DefinitionToolOutcome.Refuse(DefinitionRunCodes.InvalidRequestTarget, "This tool's connection no longer passes the platform's address rules, so nothing was run.");
         }
 
-        var built = DefinitionRequestBuilder.Build(revision.BaseUrl, operation, arguments);
+        var built = DefinitionRequestBuilder.Build(revision.BaseUrl, operation, arguments, tool.FixedParametersJson);
         if (!built.IsOk)
         {
             return DefinitionToolOutcome.Refuse(built.ErrorCode!, built.ErrorMessage!);
@@ -216,7 +216,7 @@ public sealed class DefinitionToolRuntime
 
         var cap = ResultLimits.EffectiveCap(revision.MaxRecordsPerCall, tool.MaxRecordsPerCall, operation.Limit);
         var timeout = Math.Min(operation.TimeoutSeconds ?? manifest.TimeoutSeconds ?? ConnectorLimits.PlatformMaxTimeoutSeconds, ConnectorLimits.PlatformMaxTimeoutSeconds);
-        var engineRequest = new HttpEngineRequest(revision.BaseUrl, operation, manifest.Headers, built.Url!, cap, timeout, 8 * 1024 * 1024, manifest.RequestsPerMinute);
+        var engineRequest = new HttpEngineRequest(revision.BaseUrl, operation, manifest.Headers, built.Url!, cap, timeout, 8 * 1024 * 1024, manifest.RequestsPerMinute, call.TenantId.ToString("D"));
 
         IRuntimeSessionHandle? session = null;
         try

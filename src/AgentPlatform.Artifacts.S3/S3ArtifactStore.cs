@@ -1,4 +1,4 @@
-﻿// File: S3ArtifactStore.cs
+// File: S3ArtifactStore.cs
 // The S3 backend of the artifact store (build-connector-framework D8, C38, C49, C52). This is the ONLY project that references the AWS
 // SDK; everything else sees IArtifactStore. It stores ciphertext only, under {prefix}{ArtifactKey.RelativePath}, with the configured
 // server-side encryption header on every put. The Platform API's identity needs s3:GetObject only; the Runner's PutObject, GetObject and
