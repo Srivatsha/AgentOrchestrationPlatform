@@ -61,5 +61,9 @@ description: Tier 10 — one capability catalog answering "what can this project
 - Do not build a second, separate assistant.
 - Do not expose asset or credential values to the catalog, the model or the assistant.
 
+
+## Parked into this chunk (owner, 2026-11-18)
+- **Studio assistant sees project assets.** Studio's Assets and Queues tabs were removed (`b9d93d63`) on the understanding that the assistant discovers them. Today it cannot: asked about an asset binding, it asks the author for the exact name. Give the Studio assistant the selected project's and tenant's asset names and types (and queue names) from the catalog, never values, so it can propose `{{assets.<Name>}}` bindings itself. Covered by a test where the assistant proposes a binding to an existing asset by name.
+
 ## Isolation
 - Branch `feat/capability-catalog`, worktree `C:\wt\capcat`, database `AgentPlatformCapCat`, ports 74xx. Follow `CLAUDE.md` and `.claude/agent-working-rules.md`. Every migration-tool run passes `--connection-string`. Specialists in the foreground. Status docs not edited on the branch.
