@@ -139,7 +139,7 @@ public sealed class ConnectionTestAndPurgeTests
         Assert.Equal(("Completed", "TIMEOUT", null), await TestRowAsync(slowTest));
     }
 
-    /// <summary>C29 (Q2): twelve ClaimAsync calls released together by a barrier against six Pending rows of one tenant claim exactly six distinct rows (the other six calls get nothing), whatever the interleaving; the claims are scoped to the test's own tenant so other rows in the shared database cannot change the count.</summary>
+    /// <summary>C29 (Q2): twelve ClaimAsync calls released together by a barrier against six Pending rows of one tenant never claim a row twice and never throw. A single poll may legitimately return null while Pending rows remain (READPAST skips locked rows), so after the racing round the test drains with a bounded loop of further ClaimAsync calls and asserts all six rows end Running, each claimed exactly once overall; claims are scoped to the test's own tenant so other rows in the shared database cannot change the count.</summary>
     [Fact]
     public async Task ConcurrentWorkers_ClaimEachRowOnce()
     {
@@ -162,10 +162,21 @@ public sealed class ConnectionTestAndPurgeTests
         })));
 
         var claimed = claims.Where(c => c is not null).Select(c => c!.TestId).ToList();
+        Assert.Equal(claimed.Count, claimed.Distinct().Count());
+        Assert.All(claimed, id => Assert.Contains(id, tests));
+
+        for (var attempt = 0; attempt < 20 && claimed.Count < tests.Count; attempt++)
+        {
+            var next = await workers[0].ClaimAsync(default, rig.World.TenantId);
+            if (next is not null)
+            {
+                claimed.Add(next.TestId);
+            }
+        }
+
         Assert.Equal(6, claimed.Count);
         Assert.Equal(6, claimed.Distinct().Count());
         Assert.Equal(tests.OrderBy(i => i), claimed.OrderBy(i => i));
-        Assert.Equal(6, claims.Count(c => c is null) );
         Assert.All(tests, id => Assert.Equal("Running", TestRowAsync(id).GetAwaiter().GetResult().Status));
     }
 
@@ -189,6 +200,7 @@ public sealed class ConnectionTestAndPurgeTests
         Assert.Equal(("Expired", null, null), await TestRowAsync(staleTest));
         Assert.Equal(("Running", null, null), await TestRowAsync(freshTest));
     }
+
     /// <summary>D11 end to end: the real hosted service, running with background services on, claims a row created through the API-side store and completes it without any call from the test.</summary>
     [Fact]
     public async Task HostedService_CompletesARowCreatedThroughTheApiStore()

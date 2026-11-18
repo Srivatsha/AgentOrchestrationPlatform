@@ -38,7 +38,7 @@ public sealed class HttpEngineResilience
     public const int PlatformWideRequestsPerMinute = 3000;
 
     private readonly ConcurrentDictionary<string, AsyncCircuitBreakerPolicy<HttpResponseMessage>> _breakers = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, Queue<long>> _windows = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, LinkedList<long>> _windows = new(StringComparer.OrdinalIgnoreCase);
     private readonly int _failureThreshold;
     private readonly TimeSpan _breakDuration;
 
@@ -65,19 +65,51 @@ public sealed class HttpEngineResilience
     /// <param name="hostKey">Host and port.</param>
     /// <param name="perMinute">The limit (the manifest's value lowered to the platform's).</param>
     /// <returns>False when either window is full (the tenant slot is not kept when the platform-wide one is refused).</returns>
-    public bool TryAcquire(string? scopeKey, string hostKey, int perMinute) =>
-        TakeSlot((scopeKey ?? "-") + "|" + hostKey, Math.Min(perMinute, PlatformRequestsPerMinute)) && TakeSlot("*|" + hostKey, PlatformWideRequestsPerMinute);
+    public bool TryAcquire(string? scopeKey, string hostKey, int perMinute)
+    {
+        var tenantKey = (scopeKey ?? "-") + "|" + hostKey;
+        if (!TakeSlot(tenantKey, Math.Min(perMinute, PlatformRequestsPerMinute)))
+        {
+            return false;
+        }
 
+        if (TakeSlot("*|" + hostKey, PlatformWideRequestsPerMinute))
+        {
+            return true;
+        }
+
+        // Steps: the ceiling refused, so give back the tenant slot just taken; a refused call must not use the tenant's allowance.
+        ReleaseNewest(tenantKey);
+        return false;
+    }
+
+    /// <summary>The number of live (unexpired) slots in one tenant's window for a host; used by tests to prove a refused call kept no slot.</summary>
+    /// <param name="scopeKey">The tenant scope, or null for the shared one.</param>
+    /// <param name="hostKey">Host and port.</param>
+    /// <returns>The slot count.</returns>
+    internal int TenantSlotCount(string? scopeKey, string hostKey)
+    {
+        var window = _windows.GetOrAdd((scopeKey ?? "-") + "|" + hostKey, _ => new LinkedList<long>());
+        lock (window)
+        {
+            return window.Count;
+        }
+    }
+
+    /// <summary>Takes one slot of a window if it has room.</summary>
+    /// <param name="windowKey">The window.</param>
+    /// <param name="limit">The per-minute limit.</param>
+    /// <returns>True when a slot was taken.</returns>
     private bool TakeSlot(string windowKey, int limit)
     {
-        var window = _windows.GetOrAdd(windowKey, _ => new Queue<long>());
+        var window = _windows.GetOrAdd(windowKey, _ => new LinkedList<long>());
         var now = Stopwatch.GetTimestamp();
         var span = Stopwatch.Frequency * 60;
         lock (window)
         {
-            while (window.Count > 0 && now - window.Peek() > span)
+            while (window.Count > 0 && now - window.First!.Value > span)
             {
-                window.Dequeue();
+                window.RemoveFirst();
             }
 
             if (window.Count >= limit)
@@ -85,8 +117,24 @@ public sealed class HttpEngineResilience
                 return false;
             }
 
-            window.Enqueue(now);
+            window.AddLast(now);
             return true;
+        }
+    }
+
+    /// <summary>Removes the most recently taken slot of a window.</summary>
+    /// <param name="windowKey">The window.</param>
+    private void ReleaseNewest(string windowKey)
+    {
+        if (_windows.TryGetValue(windowKey, out var window))
+        {
+            lock (window)
+            {
+                if (window.Count > 0)
+                {
+                    window.RemoveLast();
+                }
+            }
         }
     }
 }

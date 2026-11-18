@@ -185,7 +185,8 @@ public sealed class AgentRunPathArtifactTests
         Assert.True(stub.Requests.Count > requestsBefore);
     }
 
-    private static List<string> ToolResultsOf(string body)    {
+    private static List<string> ToolResultsOf(string body)
+    {
         using var document = JsonDocument.Parse(body);
         return document.RootElement.GetProperty("messages").EnumerateArray()
             .Where(m => m.GetProperty("content").ValueKind == JsonValueKind.Array)

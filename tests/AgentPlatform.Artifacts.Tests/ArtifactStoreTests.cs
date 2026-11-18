@@ -111,7 +111,14 @@ internal sealed class ThrowingReader : IArtifactReader
     public Task<byte[]?> GetAsync(ArtifactKey key, CancellationToken cancellationToken) => throw _failure;
 }
 
+/// <summary>Collection definition that keeps the store tests out of parallel runs (one test shifts the clock and purges shared rows).</summary>
+[CollectionDefinition("ArtifactStoreSerial", DisableParallelization = true)]
+public sealed class ArtifactStoreSerialCollection
+{
+}
+
 /// <summary>Key, containment, write order, encryption, quota and retention tests.</summary>
+[Collection("ArtifactStoreSerial")]
 public sealed class ArtifactStoreTests
 {
     /// <summary>C37: an ArtifactKey has no string constructor and no string factory, empty ids are refused, and the shape is all Guid segments.</summary>
