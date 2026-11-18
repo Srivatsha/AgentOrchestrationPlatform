@@ -160,11 +160,8 @@ public sealed class ConnectionService : IConnectionService
         {
             await _store.ActivateRevisionAsync(tenantId, revisionId, userId, expected, locked =>
             {
-                if (detail.Connection.IsArchived)
-                {
-                    throw new AgentCatalogConflictException("The connection is archived.");
-                }
-
+                // The archived check is NOT repeated here on the connection read before the lock (that copy can be stale): the store locks the connection row
+                // (UPDLOCK, HOLDLOCK) and refuses an archived connection inside that same lock, before this callback runs (S15).
                 var details = CheckContent(
                     schemaVersion.ManifestJson,
                     new ConnectionRevisionContent(locked.BaseUrl, locked.ParametersJson, locked.CredentialTargetType, locked.CredentialScopeName, locked.MaxRecordsPerCall),

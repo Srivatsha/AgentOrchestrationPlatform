@@ -62,7 +62,7 @@ public sealed class AgentRunPathArtifactTests
             return ToolUse("toolu_read" + results.Count, "read_artifact", "{\"artifactId\":\"" + artifactId + "\",\"offset\":" + ((results.Count - 1) * 50) + ",\"limit\":50}");
         });
         await using var rig = await CreateAsync(
-            (c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", Items(800, "RECORD-799", 799)),
+            (c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", Items(800, "RECORD-50-MARK", 50).Replace("\"n700\"", "\"RECORD-700-MARK\"")), // record 50 is the first BEYOND the sample; record 700 is never paged
             configure: new Dictionary<string, string?>
             {
                 ["LlmGateway:ProviderKeys:KeyEncryptionKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
@@ -94,11 +94,22 @@ public sealed class AgentRunPathArtifactTests
         var summary = JsonDocument.Parse(Assert.Single(first)).RootElement;
         Assert.Equal(800, summary.GetProperty("rowCount").GetInt32());
         Assert.Equal(50, summary.GetProperty("sample").GetArrayLength());
+        Assert.Equal(49, summary.GetProperty("sample")[49].GetProperty("id").GetInt32());
         var artifactId = summary.GetProperty("artifactId").GetGuid();
-        foreach (var request in stub.Requests)
+        // Q4: the marker sits at index 50, the first record beyond the sample. It is absent from the summary request and from the page that holds records 0 to 49,
+        // present in the page at offset 50 (the positive control: the artifact does hold it), and never in the node's own output.
+        for (var i = 0; i < 3; i++)
         {
-            Assert.DoesNotContain("RECORD-799", request.Body, StringComparison.Ordinal);
+            Assert.False(stub.Requests[i].Body.Contains("RECORD-50-MARK", StringComparison.Ordinal), "request " + i + " holds the marker; offsets asked: " + string.Join(";", stub.Requests.Select(r => System.Text.RegularExpressions.Regex.Matches(r.Body, "offset[^,]{1,12}").Count)));
         }
+
+        Assert.Contains("RECORD-50-MARK", stub.Requests[3].Body, StringComparison.Ordinal);
+        // The node output holds what the model paged (records 0 to 149 at most) and nothing else: record 700 is in no request and not in the output.
+        Assert.All(stub.Requests, request => Assert.DoesNotContain("RECORD-700-MARK", request.Body, StringComparison.Ordinal));
+        Assert.DoesNotContain("RECORD-700-MARK", result.OutputPayloadJson, StringComparison.Ordinal);
+        // The output grows with the three pages the model chose to read (about 12 KiB for 150 records) but not with the 800-record artifact (over 100 KiB); the
+        // under-8-KiB bound for a run that pages nothing is asserted in ArtifactRefBindingTests.
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(result.OutputPayloadJson!) < 32 * 1024, "output bytes: " + System.Text.Encoding.UTF8.GetByteCount(result.OutputPayloadJson!));
 
         var lastResults = ToolResultsOf(stub.Requests[4].Body);
         Assert.Equal(4, lastResults.Count);
@@ -114,8 +125,67 @@ public sealed class AgentRunPathArtifactTests
         Assert.Equal("invoke", rig.Sessions.Opens[0].ScopeName);
     }
 
-    private static List<string> ToolResultsOf(string body)
+    /// <summary>Q13: the read_artifact budget is per NODE VISIT (one ExecuteAsync of the agent node): at most 200 records and 256 KiB in all, however many calls the model makes. A model that never stops asking for the next page gets exactly 200 records across its calls, then the fixed ARTIFACT_READ_BUDGET_EXHAUSTED answer; a second ExecuteAsync (a new visit) gets a fresh budget.</summary>
+    [Fact]
+    public async Task LoopingModel_StaysWithinTheReadBudgetOfOneExecution()
     {
+        var toolName = string.Empty;
+        await using var stub = await StubProviderServer.StartAsync((_, request) =>
+        {
+            var results = ToolResultsOf(request.Body);
+            if (results.Count == 0)
+            {
+                return ToolUse("toolu_def", toolName, "{}");
+            }
+
+            if (results.Count >= 8)
+            {
+                return (200, "{\"content\":[{\"type\":\"text\",\"text\":\"Enough.\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":70,\"output_tokens\":9}}");
+            }
+
+            var artifactId = Regex.Match(results[0], "\"artifactId\":\"([0-9a-f-]{36})\"").Groups[1].Value;
+            return ToolUse("toolu_loop" + results.Count, "read_artifact", "{\"artifactId\":\"" + artifactId + "\",\"offset\":" + ((results.Count - 1) * 50) + ",\"limit\":50}");
+        });
+        await using var rig = await CreateAsync(
+            (c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", Items(800)),
+            configure: new Dictionary<string, string?>
+            {
+                ["LlmGateway:ProviderKeys:KeyEncryptionKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+                ["LlmGateway:Anthropic:BaseAddress"] = stub.BaseAddress.ToString(),
+                ["LlmRouting:ModelAliases:standard:0:ProviderId"] = "anthropic",
+                ["LlmRouting:ModelAliases:standard:0:ModelId"] = "claude-sonnet-5-5",
+            });
+        toolName = rig.ToolName;
+        await using (var scope = rig.Provider.CreateAsyncScope())
+        {
+            var keys = scope.ServiceProvider.GetRequiredService<IProviderKeyAdminService>();
+            await keys.SetAsync(new ProviderKeyScope(rig.World.TenantId, null), "anthropic", DefaultKey, rig.World.Author.UserId, default);
+            await keys.SetAsync(new ProviderKeyScope(rig.World.TenantId, rig.ProjectId), "anthropic", ProjectKey, rig.World.Author.UserId, default);
+        }
+
+        var (agentId, versionId) = await CreateAgentAsync(rig.World, "Keep reading the artifact page by page.", "standard", 12, 64000, new[] { rig.ToolVersionId });
+        var executor = rig.Provider.GetServices<INodeExecutor>().OfType<AgentInvokeNodeExecutor>().Single();
+
+        var result = await executor.ExecuteAsync(Context(rig.RunId, rig.World.TenantId, agentId, versionId, "Read everything."), CancellationToken.None);
+
+        Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
+        var finalResults = ToolResultsOf(stub.Requests[^1].Body);
+        var pages = finalResults.Skip(1).ToList();
+        var delivered = pages.Where(p => p.Contains("\"records\"", StringComparison.Ordinal)).Select(p => JsonDocument.Parse(p).RootElement.GetProperty("returned").GetInt32()).ToList();
+        Assert.Equal(200, delivered.Sum());
+        Assert.True(delivered.Count < pages.Count, "later calls were refused");
+        Assert.Contains(pages, p => p.Contains("ARTIFACT_READ_BUDGET_EXHAUSTED", StringComparison.Ordinal));
+
+        // A new execution (a new node visit) starts with a fresh budget.
+        var requestsBefore = stub.Requests.Count;
+        var again = await executor.ExecuteAsync(Context(rig.RunId, rig.World.TenantId, agentId, versionId, "Read everything."), CancellationToken.None);
+        Assert.Equal(NodeExecutionStatus.Succeeded, again.Status);
+        var secondPages = ToolResultsOf(stub.Requests[^1].Body).Skip(1).Where(p => p.Contains("\"records\"", StringComparison.Ordinal)).Select(p => JsonDocument.Parse(p).RootElement.GetProperty("returned").GetInt32()).ToList();
+        Assert.Equal(200, secondPages.Sum());
+        Assert.True(stub.Requests.Count > requestsBefore);
+    }
+
+    private static List<string> ToolResultsOf(string body)    {
         using var document = JsonDocument.Parse(body);
         return document.RootElement.GetProperty("messages").EnumerateArray()
             .Where(m => m.GetProperty("content").ValueKind == JsonValueKind.Array)

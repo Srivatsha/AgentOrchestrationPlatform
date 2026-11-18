@@ -172,6 +172,32 @@ public sealed class ConnectorToolArtifactSqlTests
         Assert.Equal(50331, (await FailsAsync("UPDATE agents.ToolVersions SET MaxRecordsPerCall = 3 WHERE ToolVersionId = @V;", ("@V", v1))).Number);
     }
 
+    /// <summary>S5 / C30: FixedParametersJson must be a JSON object (ISJSON, at most 8,192 characters) on a definition-backed tool only; it is frozen at publish (a change in the publishing UPDATE is 50332) and a Published version refuses any change (50331).</summary>
+    [Fact]
+    public async Task S5_FixedParametersJson_IsValidatedAndFrozenAtPublish()
+    {
+        var a = await ArrangeAsync();
+        var v1 = await PinnedAsync(a);
+
+        Assert.Equal(547, (await FailsAsync("UPDATE agents.ToolVersions SET FixedParametersJson = N'not json' WHERE ToolVersionId = @V;", ("@V", v1))).Number);
+        Assert.Equal(547, (await FailsAsync("UPDATE agents.ToolVersions SET FixedParametersJson = N'[1,2]' WHERE ToolVersionId = @V;", ("@V", v1))).Number);
+        Assert.Equal(547, (await FailsAsync("UPDATE agents.ToolVersions SET FixedParametersJson = @J WHERE ToolVersionId = @V;", ("@J", "{\"a\":\"" + new string('x', 9000) + "\"}"), ("@V", v1))).Number);
+        await ExecAsync("UPDATE agents.ToolVersions SET FixedParametersJson = N'{\"verbose\":true}' WHERE ToolVersionId = @V;", ("@V", v1)); // a Draft may change it
+
+        // a legacy tool (no pin) cannot carry fixed parameters
+        var legacy = await InsertToolVersionAsync(await NewToolAsync(a.F.TenantId), a.F.Maker, null, null, null, "request", config: "{\"url\":\"https://example.test/api\"}");
+        Assert.Equal(547, (await FailsAsync("UPDATE agents.ToolVersions SET FixedParametersJson = N'{}' WHERE ToolVersionId = @V;", ("@V", legacy))).Number);
+
+        // the publishing UPDATE may not change it, and after publish nothing may
+        Assert.Equal(50332, (await FailsAsync(
+            "UPDATE tv SET Status = 'Published', PublishedBy = @U, PublishedAt = SYSUTCDATETIME(), CapturedToolName = t.Name, CapturedToolDescription = t.Description, FixedParametersJson = N'{\"verbose\":false}' FROM agents.ToolVersions tv INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId WHERE tv.ToolVersionId = @V;",
+            ("@U", a.F.Checker), ("@V", v1))).Number);
+        await PublishToolVersionAsync(v1, a.F.Checker);
+        Assert.Equal(50331, (await FailsAsync("UPDATE agents.ToolVersions SET FixedParametersJson = N'{\"verbose\":false}' WHERE ToolVersionId = @V;", ("@V", v1))).Number);
+        Assert.Equal(50331, (await FailsAsync("UPDATE agents.ToolVersions SET FixedParametersJson = NULL WHERE ToolVersionId = @V;", ("@V", v1))).Number);
+        Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM agents.ToolVersions WHERE ToolVersionId = @V AND FixedParametersJson = N'{\"verbose\":true}';", ("@V", v1)));
+    }
+
     /// <summary>A Draft tool version can be re-pointed to another connection of the same definition (the maker edits before publishing).</summary>
     [Fact]
     public async Task C25_DraftToolVersion_CanChangeConnection()

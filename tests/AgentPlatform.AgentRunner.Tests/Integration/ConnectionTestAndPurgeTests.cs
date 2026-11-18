@@ -22,7 +22,14 @@ using static AgentPlatform.AgentRunner.Tests.TestSupport.DefinitionRig;
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
-/// <summary>Connection tests and the artifact purge, in the execution zone.</summary>
+/// <summary>Runs the connection-test and purge tests with no other test class in parallel (Q2): they claim and sweep rows of shared tables.</summary>
+[CollectionDefinition("ConnectionTestWorkers", DisableParallelization = true)]
+public sealed class ConnectionTestWorkersCollection
+{
+}
+
+/// <summary>Connection tests and the artifact purge, in the execution zone. The claim and sweep tests act on shared tables (any Runner instance may claim any tenant's Pending row), so this class runs alone: collection ConnectionTestWorkers has parallelisation off.</summary>
+[Collection("ConnectionTestWorkers")]
 public sealed class ConnectionTestAndPurgeTests
 {
     private static SqlConnectionStore Store() => new(SqlTestSupport.ConnectionString);
@@ -132,9 +139,9 @@ public sealed class ConnectionTestAndPurgeTests
         Assert.Equal(("Completed", "TIMEOUT", null), await TestRowAsync(slowTest));
     }
 
-    /// <summary>C29: two Runner workers draining six Pending rows at once probe each upstream exactly once (every row is claimed once); a Running claim older than 2 minutes becomes Expired.</summary>
+    /// <summary>C29 (Q2): twelve ClaimAsync calls released together by a barrier against six Pending rows of one tenant claim exactly six distinct rows (the other six calls get nothing), whatever the interleaving; the claims are scoped to the test's own tenant so other rows in the shared database cannot change the count.</summary>
     [Fact]
-    public async Task ConcurrentWorkers_ClaimEachRowOnce_AndStaleClaimsExpire()
+    public async Task ConcurrentWorkers_ClaimEachRowOnce()
     {
         await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", "{}"));
         var tests = new List<Guid>();
@@ -144,23 +151,44 @@ public sealed class ConnectionTestAndPurgeTests
             tests.Add(await RequestAsync(rig, connection.ConnectionId, connection.RevisionId));
         }
 
-        var first = rig.Provider.GetRequiredService<ConnectionTestWorker>();
-        var second = new ConnectionTestWorker(SqlTestSupport.ConnectionString, rig.Provider.GetRequiredService<IConnectionStore>(), rig.Provider.GetRequiredService<ConnectionProbe>(), NullLogger<ConnectionTestWorker>.Instance);
-        await Task.WhenAll(first.RunOnceAsync(default), second.RunOnceAsync(default));
+        var workers = Enumerable.Range(0, 12)
+            .Select(_ => new ConnectionTestWorker(SqlTestSupport.ConnectionString, rig.Provider.GetRequiredService<IConnectionStore>(), rig.Provider.GetRequiredService<ConnectionProbe>(), NullLogger<ConnectionTestWorker>.Instance))
+            .ToList();
+        using var gate = new Barrier(workers.Count);
+        var claims = await Task.WhenAll(workers.Select(worker => Task.Run(async () =>
+        {
+            gate.SignalAndWait();
+            return await worker.ClaimAsync(default, rig.World.TenantId);
+        })));
 
-        Assert.All(tests, id => Assert.Equal("Completed", TestRowAsync(id).GetAwaiter().GetResult().Status));
-        var codes = string.Join(",", tests.Select(id => TestRowAsync(id).GetAwaiter().GetResult().Code ?? "-"));
-        Assert.True(rig.Server.Requests.Count == 6, "codes: " + codes + "; paths: " + string.Join(",", rig.Server.Requests.Select(r => r.PathAndQuery)));
-        Assert.Equal(6, rig.Server.Requests.Select(r => r.PathAndQuery).Distinct().Count());
-
-        var stale = await AddConnectionAsync(rig, $"{rig.Server.Origin}/stale");
-        var staleTest = Guid.NewGuid();
-        await ExecAsync("INSERT INTO connectors.ConnectionTests (TestId, TenantId, ConnectionId, RevisionId, RequestedBy, Status, ClaimedAt, ClaimedBy) VALUES (@I, @T, @C, @R, @U, N'Running', DATEADD(MINUTE, -3, SYSUTCDATETIME()), N'dead-runner');",
-            ("@I", staleTest), ("@T", rig.World.TenantId), ("@C", stale.ConnectionId), ("@R", stale.RevisionId), ("@U", rig.Checker));
-        await first.SweepAsync(default);
-        Assert.Equal(("Expired", null, null), await TestRowAsync(staleTest));
+        var claimed = claims.Where(c => c is not null).Select(c => c!.TestId).ToList();
+        Assert.Equal(6, claimed.Count);
+        Assert.Equal(6, claimed.Distinct().Count());
+        Assert.Equal(tests.OrderBy(i => i), claimed.OrderBy(i => i));
+        Assert.Equal(6, claims.Count(c => c is null) );
+        Assert.All(tests, id => Assert.Equal("Running", TestRowAsync(id).GetAwaiter().GetResult().Status));
     }
 
+    /// <summary>C29: a Running claim older than 2 minutes becomes Expired by the sweep, and a fresh Running claim does not.</summary>
+    [Fact]
+    public async Task StaleClaims_Expire()
+    {
+        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", "{}"));
+        var worker = rig.Provider.GetRequiredService<ConnectionTestWorker>();
+        var stale = await AddConnectionAsync(rig, $"{rig.Server.Origin}/stale");
+        var fresh = await AddConnectionAsync(rig, $"{rig.Server.Origin}/fresh");
+        var staleTest = Guid.NewGuid();
+        var freshTest = Guid.NewGuid();
+        await ExecAsync("INSERT INTO connectors.ConnectionTests (TestId, TenantId, ConnectionId, RevisionId, RequestedBy, Status, ClaimedAt, ClaimedBy) VALUES (@I, @T, @C, @R, @U, N'Running', DATEADD(MINUTE, -3, SYSUTCDATETIME()), N'dead-runner');",
+            ("@I", staleTest), ("@T", rig.World.TenantId), ("@C", stale.ConnectionId), ("@R", stale.RevisionId), ("@U", rig.Checker));
+        await ExecAsync("INSERT INTO connectors.ConnectionTests (TestId, TenantId, ConnectionId, RevisionId, RequestedBy, Status, ClaimedAt, ClaimedBy) VALUES (@I, @T, @C, @R, @U, N'Running', DATEADD(SECOND, -10, SYSUTCDATETIME()), N'live-runner');",
+            ("@I", freshTest), ("@T", rig.World.TenantId), ("@C", fresh.ConnectionId), ("@R", fresh.RevisionId), ("@U", rig.Checker));
+
+        await worker.SweepAsync(default);
+
+        Assert.Equal(("Expired", null, null), await TestRowAsync(staleTest));
+        Assert.Equal(("Running", null, null), await TestRowAsync(freshTest));
+    }
     /// <summary>D11 end to end: the real hosted service, running with background services on, claims a row created through the API-side store and completes it without any call from the test.</summary>
     [Fact]
     public async Task HostedService_CompletesARowCreatedThroughTheApiStore()

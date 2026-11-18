@@ -41,7 +41,7 @@ public sealed class ArtifactRefBindingTests
     {
         var stub = await StubProviderServer.StartAsync((_, _) => (200, "{\"content\":[{\"type\":\"text\",\"text\":\"Summarised.\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":70,\"output_tokens\":9}}"));
         var rig = await CreateAsync(
-            (c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", Items(800, "RECORD-799", 799)),
+            (c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", Items(800, "RECORD-50-MARK", 50)), // first record beyond the 50-record sample
             configure: new Dictionary<string, string?>
             {
                 ["LlmGateway:ProviderKeys:KeyEncryptionKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
@@ -77,11 +77,20 @@ public sealed class ArtifactRefBindingTests
         Assert.Contains("rowCount", body, StringComparison.Ordinal);
         Assert.Contains("\\u0022sample\\u0022", body.Replace("\\\"", "\\u0022"), StringComparison.Ordinal);
         Assert.Contains(artifactId.ToString(), body, StringComparison.Ordinal);
-        Assert.DoesNotContain("RECORD-799", body, StringComparison.Ordinal);
-        Assert.DoesNotContain("RECORD-799", result.OutputPayloadJson!, StringComparison.Ordinal);
+        Assert.DoesNotContain("RECORD-50-MARK", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("RECORD-50-MARK", result.OutputPayloadJson!, StringComparison.Ordinal);
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(result.OutputPayloadJson!) < 8 * 1024);
+
+        // Q4: parse what the model received: exactly 50 sample records (ids 0 to 49), rowCount 800, and the artifact id; the marker record (id 50) is not among them.
+        var summaryText = System.Text.RegularExpressions.Regex.Match(System.Text.Json.JsonDocument.Parse(body).RootElement.GetProperty("messages")[0].GetProperty("content").ToString(), "\\{\"columns\".*\\}", System.Text.RegularExpressions.RegexOptions.Singleline).Value;
+        var summary = JsonDocument.Parse(summaryText).RootElement;
+        Assert.Equal(800, summary.GetProperty("rowCount").GetInt32());
+        Assert.Equal(50, summary.GetProperty("sample").GetArrayLength());
+        Assert.Equal(49, summary.GetProperty("sample")[49].GetProperty("id").GetInt32());
+        Assert.Equal(artifactId, summary.GetProperty("artifactId").GetGuid());
     }
 
-    /// <summary>C42, C44: another run's artifact, another project's, another tenant's, an expired one and a random id each fail the node with the same fixed message, and the model is never called.</summary>
+    /// <summary>C42, C44: another run's artifact in the same project, another project's in the same tenant, another tenant's, an expired one, a Pending one and a random id each fail the node with the same fixed message, and the model is never called; the run's own artifact still works (positive control).</summary>
     [Fact]
     public async Task AgentInvoke_RefusesAnArtifactThatIsNotThisRuns()
     {
@@ -99,8 +108,14 @@ public sealed class ArtifactRefBindingTests
         var expired = (await writer.WriteAsync(new ArtifactWriteRequest(rig.World.TenantId, rig.ProjectId, rig.RunId, Guid.NewGuid(), null, 1, document), default)).ArtifactId!.Value;
         await ExecAsync("UPDATE artifacts.Artifacts SET ExpiresAt = CreatedAt WHERE ArtifactId = @A;", ("@A", expired));
 
+        var (otherProject, otherProjectRun) = await SeedRunAsync(rig.World, null);
+        var sameTenantOtherProject = (await writer.WriteAsync(new ArtifactWriteRequest(rig.World.TenantId, otherProject, otherProjectRun, Guid.NewGuid(), null, 1, document), default)).ArtifactId!.Value;
+        var pending = Guid.NewGuid();
+        await rig.Provider.GetRequiredService<IArtifactMetadataStore>().InsertPendingAsync(
+            new NewArtifactRow(pending, rig.World.TenantId, rig.ProjectId, rig.RunId, Guid.NewGuid(), null, 10, 1, DateTime.UtcNow.AddDays(1)), default);
+
         var messages = new List<string?>();
-        foreach (var id in new[] { sameProjectOtherRun, foreignArtifact, expired, Guid.NewGuid() })
+        foreach (var id in new[] { sameProjectOtherRun, sameTenantOtherProject, foreignArtifact, expired, pending, Guid.NewGuid() })
         {
             var result = await executor.ExecuteAsync(Context(rig.RunId, rig.World.TenantId, agentId, versionId, "{\"artifactRef\":\"" + id + "\"}"), CancellationToken.None);
             Assert.Equal(NodeExecutionStatus.Failed, result.Status);
@@ -108,8 +123,12 @@ public sealed class ArtifactRefBindingTests
             messages.Add(result.ErrorMessage);
         }
 
+        Assert.Equal(6, messages.Count);
         Assert.Single(messages.Distinct());
         Assert.Empty(stub.Requests);
-        Assert.NotEqual(Guid.Empty, artifactId);
+
+        var own = await executor.ExecuteAsync(Context(rig.RunId, rig.World.TenantId, agentId, versionId, "{\"artifactRef\":\"" + artifactId + "\"}"), CancellationToken.None);
+        Assert.Equal(NodeExecutionStatus.Succeeded, own.Status);
+        Assert.Single(stub.Requests);
     }
 }

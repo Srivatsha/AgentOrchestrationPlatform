@@ -178,6 +178,15 @@ public sealed record ToolDraft(
 /// and the model never sees or sets them: they are removed from the derived input schema and merged by the request builder. Frozen at publish.</param>
 public sealed record DefinitionPin(Guid DefinitionVersionId, Guid ConnectionId, string OperationKey, int? MaxRecordsPerCall, string? FixedParametersJson = null);
 
+/// <summary>A non-blocking finding of an agent publish (S4 / C45): the publish went through, and the reviewer should know.</summary>
+/// <param name="Code">A stable code, for example READ_AND_WRITE_TOOLS_COMBINED.</param>
+/// <param name="Message">A sentence safe to show to a user.</param>
+public sealed record PublishWarning(string Code, string Message);
+
+/// <summary>The outcome of an agent publish: always published when it returns; Warnings may be empty.</summary>
+/// <param name="Warnings">The non-blocking warnings (S4: a definition-backed tool pinned together with a Write tool).</param>
+public sealed record AgentPublishResult(IReadOnlyList<PublishWarning> Warnings);
+
 /// <summary>One tool in a list.</summary>
 public sealed record ToolSummary(
     Guid ToolId,

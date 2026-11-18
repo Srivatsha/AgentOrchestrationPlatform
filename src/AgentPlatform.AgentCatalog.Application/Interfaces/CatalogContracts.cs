@@ -55,7 +55,8 @@ public interface IAgentCatalogWriter
     ///    caller authored any pinned tool version that writes or needs a credential scope.
     /// 5. Set Published; the row's content is immutable from here.
     /// </remarks>
-    Task PublishVersionAsync(Guid agentVersionId, string? expectedRowVersion, CancellationToken cancellationToken);
+    /// <returns>The result: Warnings holds READ_AND_WRITE_TOOLS_COMBINED when the version pins a definition-backed tool and any Write tool (S4 / C45; non-blocking).</returns>
+    Task<AgentPublishResult> PublishVersionAsync(Guid agentVersionId, string? expectedRowVersion, CancellationToken cancellationToken);
 
     /// <summary>Archives an agent (idempotent). Requires agents.manage.</summary>
     Task ArchiveAgentAsync(Guid agentId, CancellationToken cancellationToken);

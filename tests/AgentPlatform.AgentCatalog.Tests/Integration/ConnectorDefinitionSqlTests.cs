@@ -262,7 +262,10 @@ public sealed class ConnectorDefinitionSqlTests
         const string insert = "INSERT INTO connectors.ConnectorDefinitions (TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@T, @K, N'HttpApi', N'generic', N'x', N'globe', @U);";
         await ExecAsync(insert, ("@T", f.TenantId), ("@K", "ab"), ("@U", f.Maker));
         await ExecAsync(insert, ("@T", f.TenantId), ("@K", "a" + new string('b', 60) + "._-"), ("@U", f.Maker));
-        // 65 characters do not fit the NVARCHAR(64) column at all (error 2628), so the CHECK upper bound is the column width
+        // 65 characters do not fit the NVARCHAR(64) column at all: SQL Server raises string-truncation 2628 (8152 on older compatibility levels) before the CHECK can run.
+        var tooLong = await FailsAsync(insert, ("@T", f.TenantId), ("@K", "a" + new string('b', 64)), ("@U", f.Maker));
+        Assert.Contains(tooLong.Number, new[] { 2628, 8152 });
+        Assert.Equal(547, (await FailsAsync(insert, ("@T", f.TenantId), ("@K", "a"), ("@U", f.Maker))).Number); // a single character is under the 2-character minimum
     }
 
     /// <summary>The manifest must be JSON and at most 1,048,576 bytes; a published version needs its hash.</summary>

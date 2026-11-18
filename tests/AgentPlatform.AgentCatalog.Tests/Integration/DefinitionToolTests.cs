@@ -73,6 +73,41 @@ public sealed class DefinitionToolTests
         Assert.Null(listed.MaxRecordsPerCall);
     }
 
+    /// <summary>S5 / C30: tool-fixed parameters are validated at save: an unknown name, a wrong type, a value off the parameter rules, a non-object and a secret-like value are each refused with no row changed; a valid set is stored, its names leave the derived input schema (and required), and re-saving without it clears it.</summary>
+    [Fact]
+    public async Task FixedParameters_AreValidatedAtSave_AndLeaveTheDerivedSchema()
+    {
+        var w = await NewWorldAsync();
+        ToolDraft WithFixed(string json) => new("Whatever", "{}", "{}", ToolSideEffect.ReadOnly, null, null, null, new DefinitionPin(w.DefinitionVersionId, w.ConnectionId, "get_user", null, json));
+        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "fx_" + Guid.NewGuid().ToString("N")[..10], "Fixed parameters."), default);
+
+        async Task<AgentCatalogValidationException> Refused(string json) =>
+            await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Author.Tools.SaveDraftVersionAsync(toolId, WithFixed(json), default));
+
+        Assert.Equal("FIXED_PARAMETERS_INVALID", (await Refused("{\"nope\":1}")).Code);               // not a declared parameter
+        Assert.Equal("FIXED_PARAMETERS_INVALID", (await Refused("{\"verbose\":\"yes\"}")).Code);      // wrong type (boolean expected)
+        Assert.Equal("FIXED_PARAMETERS_INVALID", (await Refused("{\"id\":\"a/b\"}")).Code);          // not one safe path segment
+        Assert.Equal("FIXED_PARAMETERS_INVALID", (await Refused("{\"id\":null}")).Code);
+        Assert.Equal("FIXED_PARAMETERS_INVALID", (await Refused("[\"id\"]")).Code);
+        var secret = await Refused("{\"id\":\"Bearer sk-live-do-not-echo-0123456789\"}");
+        Assert.DoesNotContain("sk-live", secret.Message, StringComparison.Ordinal);
+        Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM agents.ToolVersions WHERE ToolId = @T;", ("@T", toolId)));
+
+        var versionId = await w.Author.Tools.SaveDraftVersionAsync(toolId, WithFixed("{\"verbose\":true}"), default);
+        var saved = await ReadAsync(w, versionId);
+        Assert.Equal("{\"verbose\":true}", saved.FixedParametersJson);
+        var schema = JsonNode.Parse(saved.InputSchemaJson)!;
+        Assert.Equal(new[] { "id" }, schema["properties"]!.AsObject().Select(p => p.Key).ToArray());
+
+        var fixedId = await w.Author.Tools.SaveDraftVersionAsync(toolId, WithFixed("{\"id\":\"u-1\"}"), default);
+        var idFixed = await ReadAsync(w, fixedId);
+        Assert.Equal(new[] { "verbose" }, JsonNode.Parse(idFixed.InputSchemaJson)!["properties"]!.AsObject().Select(p => p.Key).ToArray());
+        Assert.Empty(JsonNode.Parse(idFixed.InputSchemaJson)!["required"]!.AsArray());
+
+        var cleared = await ReadAsync(w, await w.Author.Tools.SaveDraftVersionAsync(toolId, Pin(w.DefinitionVersionId, w.ConnectionId), default));
+        Assert.Null(cleared.FixedParametersJson);
+    }
+
     /// <summary>A connection without a credential scope copies none (both null).</summary>
     [Fact]
     public async Task SavePin_WithAConnectionThatHasNoScope_CopiesNone()
