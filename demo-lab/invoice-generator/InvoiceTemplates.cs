@@ -82,11 +82,12 @@ public sealed class ClassicTemplate : IInvoiceTemplate
         for (var i = 0; i < d.Lines.Count; i++)
         {
             var y = top + 20 + i * 20; var l = d.Lines[i];
-            p.Text(cols[0] + 4, y + 14, 9, PdfFont.Regular, l.ItemCode);
-            p.Text(cols[1] + 4, y + 14, 9, PdfFont.Regular, l.Description);
-            p.Text(cols[3] - 4, y + 14, 9, PdfFont.Regular, Fmt.Q(l.Qty) + " " + l.Uom, Align.Right);
-            p.Text(cols[4] - 4, y + 14, 9, PdfFont.Regular, Fmt.M(l.UnitPrice), Align.Right);
-            p.Text(cols[5] - 4, y + 14, 9, PdfFont.Regular, Fmt.M(l.LineTotal), Align.Right);
+            // One Tj per cell, each shrunk to its column so no cell can touch its neighbour.
+            p.Text(cols[0] + 4, y + 14, 9, PdfFont.Regular, l.ItemCode, maxWidth: cols[1] - cols[0] - 8);
+            p.Text(cols[1] + 4, y + 14, 9, PdfFont.Regular, l.Description, maxWidth: cols[2] - cols[1] - 8);
+            p.Text(cols[3] - 4, y + 14, 9, PdfFont.Regular, Fmt.Q(l.Qty) + " " + l.Uom, Align.Right, maxWidth: cols[3] - cols[2] - 8);
+            p.Text(cols[4] - 4, y + 14, 9, PdfFont.Regular, Fmt.M(l.UnitPrice), Align.Right, maxWidth: cols[4] - cols[3] - 8);
+            p.Text(cols[5] - 4, y + 14, 9, PdfFont.Regular, Fmt.M(l.LineTotal), Align.Right, maxWidth: cols[5] - cols[4] - 8);
         }
         var bottom = top + 20 + d.Lines.Count * 20;
         for (var r = 0; r <= d.Lines.Count + 1; r++) p.Line(40, top + r * 20, 555, top + r * 20);
@@ -98,8 +99,9 @@ public sealed class ClassicTemplate : IInvoiceTemplate
         p.Text(348, ty + 32, 9, PdfFont.Regular, "Tax"); p.Text(548, ty + 32, 9, PdfFont.Regular, d.Currency + " " + Fmt.M(d.Tax), Align.Right);
         p.Text(348, ty + 54, 11, PdfFont.Bold, "TOTAL"); p.Text(548, ty + 54, 11, PdfFont.Bold, d.Currency + " " + Fmt.M(d.Total), Align.Right);
 
-        p.Text(40, ty + 16, 9, PdfFont.Bold, "Payment Terms: " + d.PaymentTerms);
-        var by = ty + 32;
+        // Payment block sits below the totals box so it is read after the totals.
+        p.Text(40, ty + 90, 9, PdfFont.Bold, "Payment Terms: " + d.PaymentTerms);
+        var by = ty + 106;
         foreach (var line in Fmt.Bank(d)) { p.Text(40, by, 9, PdfFont.Regular, line); by += 12; }
         return pdf.Save();
     }
@@ -119,17 +121,19 @@ public sealed class ModernTemplate : IInvoiceTemplate
     public byte[] Render(InvoiceDoc d)
     {
         var pdf = new PdfDocument(); var p = pdf.AddPage();
-        p.Text(40, 70, 26, PdfFont.Bold, d.VendorName, gray: 0.25);
+        p.Text(40, 70, 26, PdfFont.Bold, d.VendorName, gray: 0.25, maxWidth: 515);
         p.Text(40, 90, 9, PdfFont.Regular, d.Address1 + " - " + d.CityLine + ", " + d.Country, gray: 0.35);
         p.Text(40, 102, 9, PdfFont.Regular, "Tax ID " + d.TaxId, gray: 0.35);
         p.Line(40, 118, 555, 118, 1.5, 0.25);
 
+        // Left bill-to lines and right invoice details share the same baselines (150, 164, 178, 192, 206), so each
+        // row reads left block then right block instead of interleaving at slightly different heights.
         p.Text(40, 150, 9, PdfFont.Bold, "Billed to", gray: 0.4);
-        for (var i = 0; i < Fmt.BillTo.Length; i++) p.Text(40, 164 + i * 12, 10, PdfFont.Regular, Fmt.BillTo[i]);
+        for (var i = 0; i < Fmt.BillTo.Length; i++) p.Text(40, 164 + i * 14, 10, PdfFont.Regular, Fmt.BillTo[i]);
         p.Text(555, 150, 9, PdfFont.Bold, "Invoice", Align.Right, 0.4);
-        p.Text(555, 166, 14, PdfFont.Bold, d.InvoiceNumber, Align.Right);
-        p.Text(555, 182, 9, PdfFont.Regular, "Issued " + d.InvoiceDate.ToString("dd MMM yyyy", CultureInfo.InvariantCulture), Align.Right);
-        p.Text(555, 194, 9, PdfFont.Regular, "Due " + d.DueDate.ToString("dd MMM yyyy", CultureInfo.InvariantCulture), Align.Right);
+        p.Text(555, 164, 14, PdfFont.Bold, d.InvoiceNumber, Align.Right);
+        p.Text(555, 178, 9, PdfFont.Regular, "Issued " + d.InvoiceDate.ToString("dd MMM yyyy", CultureInfo.InvariantCulture), Align.Right);
+        p.Text(555, 192, 9, PdfFont.Regular, "Due " + d.DueDate.ToString("dd MMM yyyy", CultureInfo.InvariantCulture), Align.Right);
         p.Text(555, 206, 9, PdfFont.Regular, "Purchase order " + (d.PoNumber ?? "n/a"), Align.Right);
 
         var top = 250.0;
@@ -139,16 +143,18 @@ public sealed class ModernTemplate : IInvoiceTemplate
         p.Line(40, top + 6, 555, top + 6, 0.5, 0.5);
         for (var i = 0; i < d.Lines.Count; i++)
         {
+            // One Tj per cell; cells are shrunk to their column (item 40-110, description 120-315, qty 330-380,
+            // price 390-460, amount 475-555) so a long description or wide number cannot touch its neighbour.
             var y = top + 26 + i * 20; var l = d.Lines[i];
-            p.Text(40, y, 9, PdfFont.Regular, l.ItemCode); p.Text(120, y, 9, PdfFont.Regular, l.Description);
-            p.Text(380, y, 9, PdfFont.Regular, Fmt.Q(l.Qty), Align.Right); p.Text(460, y, 9, PdfFont.Regular, Fmt.M(l.UnitPrice), Align.Right);
-            p.Text(555, y, 9, PdfFont.Regular, Fmt.M(l.LineTotal), Align.Right);
+            p.Text(40, y, 9, PdfFont.Regular, l.ItemCode, maxWidth: 70); p.Text(120, y, 9, PdfFont.Regular, l.Description, maxWidth: 195);
+            p.Text(380, y, 9, PdfFont.Regular, Fmt.Q(l.Qty), Align.Right, maxWidth: 50); p.Text(460, y, 9, PdfFont.Regular, Fmt.M(l.UnitPrice), Align.Right, maxWidth: 70);
+            p.Text(555, y, 9, PdfFont.Regular, Fmt.M(l.LineTotal), Align.Right, maxWidth: 80);
         }
         var ty = top + 26 + d.Lines.Count * 20 + 10;
         p.Line(340, ty - 12, 555, ty - 12, 0.5, 0.5);
-        p.Text(460, ty, 9, PdfFont.Regular, "Subtotal", Align.Right); p.Text(555, ty, 9, PdfFont.Regular, Fmt.M(d.Subtotal), Align.Right);
-        p.Text(460, ty + 14, 9, PdfFont.Regular, "Tax", Align.Right); p.Text(555, ty + 14, 9, PdfFont.Regular, Fmt.M(d.Tax), Align.Right);
-        p.Text(460, ty + 34, 12, PdfFont.Bold, "Total due " + d.Currency, Align.Right); p.Text(555, ty + 34, 12, PdfFont.Bold, Fmt.M(d.Total), Align.Right);
+        p.Text(460, ty, 9, PdfFont.Regular, "Subtotal", Align.Right); p.Text(555, ty, 9, PdfFont.Regular, Fmt.M(d.Subtotal), Align.Right, maxWidth: 80);
+        p.Text(460, ty + 14, 9, PdfFont.Regular, "Tax", Align.Right); p.Text(555, ty + 14, 9, PdfFont.Regular, Fmt.M(d.Tax), Align.Right, maxWidth: 80);
+        p.Text(460, ty + 34, 12, PdfFont.Bold, "Total due " + d.Currency, Align.Right, maxWidth: 100); p.Text(555, ty + 34, 12, PdfFont.Bold, Fmt.M(d.Total), Align.Right, maxWidth: 80);
 
         p.Line(40, 740, 555, 740, 0.5, 0.5);
         p.Text(40, 756, 8, PdfFont.Regular, "Payment terms: " + d.PaymentTerms, gray: 0.3);
@@ -168,6 +174,9 @@ public sealed class TwoColumnTemplate : IInvoiceTemplate
     /// Draws the compact layout.
     /// Steps: left column vendor and bill-to, right column invoice details, compact monospaced-number table, totals, then
     /// a dashed cut line and a remittance slip repeating invoice number, amount and bank details.
+    /// Reading order: the PDF writer emits text row by row (top to bottom, left to right), so the FROM/TO block on the left
+    /// and the invoice details on the right interleave per row; the line table is always one row at a time; totals follow
+    /// the table, and the remittance slip (with the bank details) comes last.
     /// </summary>
     public byte[] Render(InvoiceDoc d)
     {
@@ -193,15 +202,16 @@ public sealed class TwoColumnTemplate : IInvoiceTemplate
         for (var i = 0; i < d.Lines.Count; i++)
         {
             var y = top + 28 + i * 14; var l = d.Lines[i];
-            p.Text(40, y, 8, PdfFont.Mono, l.ItemCode); p.Text(110, y, 8, PdfFont.Regular, l.Description);
-            p.Text(370, y, 8, PdfFont.Mono, Fmt.Q(l.Qty), Align.Right); p.Text(450, y, 8, PdfFont.Mono, Fmt.M(l.UnitPrice), Align.Right);
-            p.Text(555, y, 8, PdfFont.Mono, Fmt.M(l.LineTotal), Align.Right);
+            // One Tj per cell, shrunk to its column (code 40-102, description 110-325, qty 330-370, unit 380-450, total 475-555).
+            p.Text(40, y, 8, PdfFont.Mono, l.ItemCode, maxWidth: 62); p.Text(110, y, 8, PdfFont.Regular, l.Description, maxWidth: 215);
+            p.Text(370, y, 8, PdfFont.Mono, Fmt.Q(l.Qty), Align.Right, maxWidth: 40); p.Text(450, y, 8, PdfFont.Mono, Fmt.M(l.UnitPrice), Align.Right, maxWidth: 70);
+            p.Text(555, y, 8, PdfFont.Mono, Fmt.M(l.LineTotal), Align.Right, maxWidth: 80);
         }
         var ty = top + 28 + d.Lines.Count * 14 + 8;
         p.Line(40, ty - 10, 555, ty - 10, 0.5);
-        p.Text(450, ty, 8, PdfFont.Regular, "Subtotal", Align.Right); p.Text(555, ty, 8, PdfFont.Mono, Fmt.M(d.Subtotal), Align.Right);
-        p.Text(450, ty + 11, 8, PdfFont.Regular, "Tax", Align.Right); p.Text(555, ty + 11, 8, PdfFont.Mono, Fmt.M(d.Tax), Align.Right);
-        p.Text(450, ty + 26, 10, PdfFont.Bold, "TOTAL", Align.Right); p.Text(555, ty + 26, 10, PdfFont.Bold, Fmt.M(d.Total), Align.Right);
+        p.Text(450, ty, 8, PdfFont.Regular, "Subtotal", Align.Right); p.Text(555, ty, 8, PdfFont.Mono, Fmt.M(d.Subtotal), Align.Right, maxWidth: 80);
+        p.Text(450, ty + 11, 8, PdfFont.Regular, "Tax", Align.Right); p.Text(555, ty + 11, 8, PdfFont.Mono, Fmt.M(d.Tax), Align.Right, maxWidth: 80);
+        p.Text(450, ty + 26, 10, PdfFont.Bold, "TOTAL", Align.Right); p.Text(555, ty + 26, 10, PdfFont.Bold, Fmt.M(d.Total), Align.Right, maxWidth: 80);
 
         p.Line(40, 600, 555, 600, 0.7, 0.3, dashed: true);
         p.Text(40, 614, 8, PdfFont.Regular, "Remittance slip - detach and return with payment", gray: 0.4);

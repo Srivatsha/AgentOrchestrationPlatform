@@ -45,21 +45,39 @@ public sealed class PdfPage
     public const double Width = 595;
     /// <summary>Page height in points.</summary>
     public const double Height = 842;
+    // Graphics (fills, rules, boxes) in call order. Drawn first so text always sits on top of fills.
     internal StringBuilder Content { get; } = new();
+    // Text operations, collected and written in visual reading order by RenderContent.
+    private readonly List<(double Y, double X, int Seq, string Op)> _texts = new();
 
     private static string F(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// Draws one string with its baseline at y.
-    /// Steps: compute the left x from the alignment and approximate width, emit a BT/ET block with the font, size and
-    /// grey level, and write the string escaped for a PDF literal string.
+    /// Draws one string with its baseline at y, as a single text operation (one Tj per cell or phrase).
+    /// Steps: shrink the font size when maxWidth is given and the text would be wider (never clip or change the text),
+    /// compute the left x from the alignment and approximate width, build a BT/ET block with the font, size and grey
+    /// level and the string escaped for a PDF literal, and queue it. Queued text is emitted later, sorted top to bottom
+    /// then left to right, so the extraction order equals the visual reading order whatever order the template calls in.
     /// </summary>
-    public void Text(double x, double y, double size, PdfFont font, string text, Align align = Align.Left, double gray = 0)
+    public void Text(double x, double y, double size, PdfFont font, string text, Align align = Align.Left, double gray = 0, double maxWidth = 0)
     {
         var w = PdfMetrics.Width(font, text, size);
+        if (maxWidth > 0 && w > maxWidth) { size = Math.Round(size * maxWidth / w, 2); w = PdfMetrics.Width(font, text, size); }
         var left = align == Align.Left ? x : align == Align.Right ? x - w : x - w / 2;
-        Content.Append(F(gray)).Append(" g BT /F").Append((int)font).Append(' ').Append(F(size)).Append(" Tf ")
-               .Append(F(left)).Append(' ').Append(F(Height - y)).Append(" Td (").Append(Escape(text)).Append(") Tj ET\n");
+        var op = new StringBuilder().Append(F(gray)).Append(" g BT /F").Append((int)font).Append(' ').Append(F(size)).Append(" Tf ")
+               .Append(F(left)).Append(' ').Append(F(Height - y)).Append(" Td (").Append(Escape(text)).Append(") Tj ET\n").ToString();
+        _texts.Add((Math.Round(y, 1), left, _texts.Count, op));
+    }
+
+    /// <summary>
+    /// Returns the page content stream: graphics first, then every text operation in reading order.
+    /// Steps: order the queued text by baseline (top first), then left x, then call order, and append it to the graphics.
+    /// </summary>
+    internal string RenderContent()
+    {
+        var sb = new StringBuilder(Content.ToString());
+        foreach (var t in _texts.OrderBy(t => t.Y).ThenBy(t => t.X).ThenBy(t => t.Seq)) sb.Append(t.Op);
+        return sb.ToString();
     }
 
     /// <summary>Draws a straight line with the given width and grey level.</summary>
@@ -127,7 +145,7 @@ public sealed class PdfDocument
         for (var i = 0; i < _pages.Count; i++)
         {
             Obj($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents {7 + i * 2} 0 R >>");
-            var content = _pages[i].Content.ToString();
+            var content = _pages[i].RenderContent();
             Obj($"<< /Length {latin1.GetByteCount(content)} >>\nstream\n{content}endstream");
         }
         var xref = ms.Position;
