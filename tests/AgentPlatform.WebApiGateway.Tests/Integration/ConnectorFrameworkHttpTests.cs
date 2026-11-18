@@ -434,6 +434,42 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
         }
     }
 
+    /// <summary>Part 2 item 0: PUT /api/v1/tools/{id}/draft accepts connectorDefinitionVersionId, connectionId, definitionOperationKey and maxRecordsPerCall and the saved version row holds the pin; a partial pin is a 400; a foreign pin is a 400.</summary>
+    [Fact]
+    public async Task ToolDraft_PinFields_AreMappedToThePin()
+    {
+        var second = await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin");
+        using var maker = await ClientForAsync(_tenant, _tenant.Users["Admin"]);
+        using var checker = await ClientForAsync(_tenant, second);
+        var created = await JsonAsync(await maker.PostAsJsonAsync("/api/v1/connector-definitions", new { key = Key(), engine = "HttpApi", provider = "generic", displayName = "Pin API", iconKey = "http", manifest = JsonDocument.Parse(Manifest()).RootElement }));
+        var definitionId = created.GetProperty("definitionId").GetGuid();
+        var versionId = created.GetProperty("definitionVersionId").GetGuid();
+        var etag = (await checker.GetAsync($"/api/v1/connector-definitions/versions/{versionId}")).Headers.ETag!.Tag;
+        Assert.Equal(HttpStatusCode.NoContent, (await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connector-definitions/versions/{versionId}/publish", etag))).StatusCode);
+        var connection = await JsonAsync(await maker.PostAsJsonAsync("/api/v1/connections", new { definitionId, name = "p-" + Key(), baseUrl = $"https://{AllowedHost}/v1", parameters = new { region = "eu" }, credentialTargetType = "HttpApi", credentialScopeName = "invoke", maxRecordsPerCall = 200 }));
+        var connectionId = connection.GetProperty("connectionId").GetGuid();
+        var revisionId = connection.GetProperty("revisionId").GetGuid();
+        var revisionTag = (await checker.GetAsync($"/api/v1/connections/revisions/{revisionId}")).Headers.ETag!.Tag;
+        Assert.Equal(HttpStatusCode.NoContent, (await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/revisions/{revisionId}/activate", revisionTag))).StatusCode);
+
+        var tool = await JsonAsync(await maker.PostAsJsonAsync("/api/v1/tools", new { name = "pin_" + Key(), description = "Reads a user." }));
+        var toolId = tool.GetProperty("toolId").GetGuid();
+
+        var partial = await maker.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", new { connectorType = "HttpApi", operationConfigJson = "{}", inputSchemaJson = "{}", sideEffect = "ReadOnly", connectionId });
+        Assert.Equal(HttpStatusCode.BadRequest, partial.StatusCode);
+
+        var foreign = await maker.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", new { connectorType = "HttpApi", operationConfigJson = "{}", inputSchemaJson = "{}", sideEffect = "ReadOnly", connectorDefinitionVersionId = Guid.NewGuid(), connectionId, definitionOperationKey = "get_user" });
+        Assert.Equal(HttpStatusCode.BadRequest, foreign.StatusCode);
+
+        var saved = await maker.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", new { connectorType = "HttpApi", operationConfigJson = "{}", inputSchemaJson = "{}", sideEffect = "ReadOnly", connectorDefinitionVersionId = versionId, connectionId, definitionOperationKey = "get_user", maxRecordsPerCall = 5 });
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        var toolVersionId = (await JsonAsync(saved)).GetProperty("toolVersionId").GetGuid();
+        Assert.Equal(versionId.ToString(), await ScalarTextAsync("SELECT CONVERT(NVARCHAR(40), ConnectorDefinitionVersionId) FROM agents.ToolVersions WHERE ToolVersionId = @I", toolVersionId), ignoreCase: true);
+        Assert.Equal(connectionId.ToString(), await ScalarTextAsync("SELECT CONVERT(NVARCHAR(40), ConnectionId) FROM agents.ToolVersions WHERE ToolVersionId = @I", toolVersionId), ignoreCase: true);
+        Assert.Equal("get_user", await ScalarTextAsync("SELECT DefinitionOperationKey FROM agents.ToolVersions WHERE ToolVersionId = @I", toolVersionId));
+        Assert.Equal("5", await ScalarTextAsync("SELECT CONVERT(NVARCHAR(10), MaxRecordsPerCall) FROM agents.ToolVersions WHERE ToolVersionId = @I", toolVersionId));
+    }
+
     private static async Task<string> ScalarTextAsync(string sql, Guid id)
     {
         await using var connection = new Microsoft.Data.SqlClient.SqlConnection(TestSupport.ConnectionString);

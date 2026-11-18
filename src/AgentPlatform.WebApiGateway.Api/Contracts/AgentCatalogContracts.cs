@@ -50,6 +50,10 @@ public sealed record CreateToolHttpRequest(Guid? ProjectId, string? Name, string
 /// <param name="CredentialTargetType">Credential target type, or null with a null scope.</param>
 /// <param name="CredentialScopeName">Credential scope name, or null with a null target type.</param>
 /// <param name="ConnectorOperationKey">The connector operation the tool performs, or null for the connector's default ("request" for HttpApi). A Planned operation is refused with code OPERATION_NOT_AVAILABLE.</param>
+/// <param name="ConnectorDefinitionVersionId">Definition-backed tool: the Published connector definition version to pin (the three pin ids are given together, or none).</param>
+/// <param name="ConnectionId">Definition-backed tool: the tenant connection (with an Active revision) to run against.</param>
+/// <param name="DefinitionOperationKey">Definition-backed tool: the operation key within the pinned definition version.</param>
+/// <param name="MaxRecordsPerCall">Definition-backed tool: optional tool-level record cap, 1 to 1,000; never above the connection's cap.</param>
 public sealed record SaveToolDraftHttpRequest(
     string? ConnectorType,
     string? OperationConfigJson,
@@ -57,7 +61,11 @@ public sealed record SaveToolDraftHttpRequest(
     string? SideEffect,
     string? CredentialTargetType,
     string? CredentialScopeName,
-    string? ConnectorOperationKey = null);
+    string? ConnectorOperationKey = null,
+    Guid? ConnectorDefinitionVersionId = null,
+    Guid? ConnectionId = null,
+    string? DefinitionOperationKey = null,
+    int? MaxRecordsPerCall = null);
 
 /// <summary>Response of GET /api/v1/agents/{agentId}/usage: the workflow versions that pin any version of the agent.</summary>
 /// <param name="AgentId">The agent.</param>
