@@ -1,0 +1,110 @@
+// File: Ports.cs
+// The ports of the secrets seam.
+//   ISecretStore            low level, one per vault adapter: read a named secret (current or a specific version) and list versions.
+//   ISecretLeaseStore       optional capability of a backend that can issue and revoke dynamic, short-lived credentials (used only by the Broker).
+//   IPlatformSecretProvider what platform code uses: cached, refreshed, rotation-aware, fails closed past a maximum staleness.
+// Platform code depends on IPlatformSecretProvider only. Only an adapter project knows a vault's REST shape.
+
+using AgentPlatform.Secrets.Domain;
+
+namespace AgentPlatform.Secrets.Application;
+
+/// <summary>Metadata of one version of a secret (never the value).</summary>
+/// <param name="Version">The vault's version label.</param>
+/// <param name="CreatedAt">When the version was created, when known.</param>
+/// <param name="Disabled">True when the vault marks the version destroyed or disabled.</param>
+public sealed record SecretVersionInfo(string Version, DateTimeOffset? CreatedAt, bool Disabled);
+
+/// <summary>The low-level port every vault adapter implements.</summary>
+public interface ISecretStore
+{
+    /// <summary>Reads the current version of a secret.</summary>
+    /// <param name="name">The logical name.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>The value with its version metadata.</returns>
+    /// <exception cref="SecretNotFoundException">No such secret.</exception>
+    /// <exception cref="SecretAccessDeniedException">The vault denied the read.</exception>
+    /// <exception cref="SecretProviderUnavailableException">The vault timed out, errored or answered unusably.</exception>
+    Task<SecretValue> GetAsync(SecretName name, CancellationToken ct);
+
+    /// <summary>Reads one specific version of a secret.</summary>
+    /// <param name="name">The logical name.</param>
+    /// <param name="version">The vault's version label.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>The value of that version.</returns>
+    /// <exception cref="SecretNotFoundException">No such secret or version.</exception>
+    /// <exception cref="SecretAccessDeniedException">The vault denied the read.</exception>
+    /// <exception cref="SecretProviderUnavailableException">The vault timed out, errored or answered unusably.</exception>
+    Task<SecretValue> GetVersionAsync(SecretName name, string version, CancellationToken ct);
+
+    /// <summary>Lists the versions of a secret, newest first (empty when the vault keeps no history).</summary>
+    /// <param name="name">The logical name.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>Version metadata only.</returns>
+    Task<IReadOnlyList<SecretVersionInfo>> ListVersionsAsync(SecretName name, CancellationToken ct);
+}
+
+/// <summary>A dynamic credential issued by a backend.</summary>
+/// <param name="LeaseId">The backend's lease id (used to revoke).</param>
+/// <param name="Lifetime">The lifetime the backend granted.</param>
+public sealed record SecretLeaseGrant(string LeaseId, TimeSpan Lifetime);
+
+/// <summary>Optional capability of a store that can issue and revoke dynamic leases (HashiCorp database/cloud secret engines).</summary>
+public interface ISecretLeaseStore
+{
+    /// <summary>Issues a dynamic credential for a role.</summary>
+    /// <param name="target">The target type (selects the backend engine mount).</param>
+    /// <param name="role">The role or scope name.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>The lease id and lifetime. The credential itself is never returned to a log.</returns>
+    Task<SecretLeaseGrant> IssueLeaseAsync(string target, string role, CancellationToken ct);
+
+    /// <summary>Revokes a lease immediately.</summary>
+    /// <param name="leaseId">The backend lease id.</param>
+    /// <param name="ct">Cancellation.</param>
+    Task RevokeLeaseAsync(string leaseId, CancellationToken ct);
+}
+
+/// <summary>Raised when a refresh observes a new version of a secret.</summary>
+/// <param name="Name">The logical name that rotated.</param>
+/// <param name="Version">The new version label.</param>
+public sealed record SecretRotatedEventArgs(SecretName Name, string Version);
+
+/// <summary>What platform code uses to read secrets.</summary>
+public interface IPlatformSecretProvider
+{
+    /// <summary>Raised (on the refresh thread) when a refresh observes a new version. Consumers re-resolve rather than restart.</summary>
+    event Action<SecretRotatedEventArgs>? Rotated;
+
+    /// <summary>Gets the current value (cached; refreshed when older than the refresh interval).</summary>
+    /// <param name="name">The logical name.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>The value.</returns>
+    Task<SecretValue> GetAsync(SecretName name, CancellationToken ct = default);
+
+    /// <summary>Gets one specific (older) version, for example to decrypt old data.</summary>
+    /// <param name="name">The logical name.</param>
+    /// <param name="version">The version label.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>The value of that version.</returns>
+    Task<SecretValue> GetVersionAsync(SecretName name, string version, CancellationToken ct = default);
+
+    /// <summary>Gets a key ring stored under <paramref name="name"/> (all key versions plus the active id).</summary>
+    /// <param name="name">The logical name.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>The parsed, validated ring.</returns>
+    Task<SecretKeyRing> GetKeyRingAsync(SecretName name, CancellationToken ct = default);
+
+    /// <summary>Refreshes every cached secret now (a failed refresh keeps the last good value until the maximum staleness).</summary>
+    /// <param name="ct">Cancellation.</param>
+    Task RefreshAsync(CancellationToken ct = default);
+
+    /// <summary>Reads the given secrets now and throws on the first failure (the host start-up warm-up).</summary>
+    /// <param name="names">The logical names the host needs.</param>
+    /// <param name="ct">Cancellation.</param>
+    Task WarmUpAsync(IEnumerable<SecretName> names, CancellationToken ct = default);
+}
+
+/// <summary>A logical secret name a component needs at host start (the warm-up fails fast when it can not be read).</summary>
+/// <param name="Name">The logical name.</param>
+public sealed record SecretRequirement(SecretName Name);
