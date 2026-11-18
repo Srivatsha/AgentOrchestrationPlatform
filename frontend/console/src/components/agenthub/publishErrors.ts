@@ -7,6 +7,7 @@
  * publish). They share a status, so the 409's own message decides which. No message here contains request content.
  */
 import { ApiError } from '../../api/errors';
+import { definitionRefusalMessage, isDefinitionCode } from './connectors/definitionRefusal';
 
 /** What kind of failure it was, which decides the follow-up. */
 export type CatalogFailureKind = 'stale' | 'maker-checker' | 'precondition' | 'forbidden' | 'not-found' | 'conflict' | 'validation' | 'network' | 'unknown';
@@ -47,6 +48,9 @@ export function describeCatalogFailure(error: unknown, action: string): CatalogF
       message: `The connector this tool uses has no Available operation yet: it is described only and the platform cannot run it, so nothing was done. Choose a connector that has an Available operation, then try to ${action} again.`,
       reload: false,
     };
+  }
+  if (isDefinitionCode(error.code)) {
+    return { kind: 'validation', message: `${definitionRefusalMessage(error.code)} Nothing was done.`, reload: false };
   }
   if (error.status === 428) {
     return { kind: 'precondition', message: 'The page did not send the version it was showing, so nothing was changed. Reload and try again.', reload: true };

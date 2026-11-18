@@ -31,6 +31,9 @@ export const PERMISSIONS = {
   toolsManage: 'tools.manage',
   toolsPublish: 'tools.publish',
   toolsArchive: 'tools.archive',
+  connectorsManage: 'connectors.manage',
+  connectorsPublish: 'connectors.publish',
+  artifactsDownload: 'artifacts.download',
 } as const;
 
 /** The outcome of asking "does the user hold this code": still loading, yes, no, or the lookup failed. */

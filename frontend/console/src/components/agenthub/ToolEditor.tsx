@@ -14,6 +14,10 @@
  * Updated 2026-11-15 (owner): users never set the side effect. There is no field for it; the value sent to the API is
  * derived from the chosen (or default) operation, and falls back to the stored value when the connector has no
  * catalog operation. Write tools show "Changes data" and a publish line saying a second person must publish.
+ * Updated 2026-11-18 (build-connector-framework): a second path, "Connection from a definition": connection, then an operation of its
+ * published definition version, then an optional lower record cap. Saving sends the pin fields (definition version, connection,
+ * operation key, cap) with the connection's credential NAMES and no operation key of the built-in path. Versions that cannot
+ * run say why in plain words (`definitionRefusalCode`). The built-in connector path is unchanged.
  */
 import { useMemo, useState } from 'react';
 import { useClients } from '../../clients/ClientProvider';
@@ -26,6 +30,8 @@ import { ConfirmDialog } from '../ConfirmDialog';
 import { HubLoadNotice, ProjectCell, StatusPill, hubStatusOf } from './HubParts';
 import { ToolArchiveControls } from './ToolArchiveControls';
 import { ToolUsagePanel } from './UsagePanels';
+import { definitionRefusalMessage } from './connectors/definitionRefusal';
+import { DefinitionToolSection, validatePin, type PinValues } from './connectors/DefinitionToolSection';
 import { DiffText, FieldChangeList, VersionCompare } from './VersionCompare';
 import { diffLines, toolFieldChanges } from './versionDiff';
 import { describeCatalogFailure, type CatalogFailure } from './publishErrors';
@@ -34,6 +40,9 @@ import { useHubLoad } from './useHubLoad';
 
 /** The editable form of a tool's working copy. */
 interface ToolForm {
+  /** `builtin` picks a connector and operation from the platform catalog; `definition` pins a connection and a definition operation. */
+  mode: 'builtin' | 'definition';
+  pin: PinValues;
   connectorType: string;
   /** The chosen operation key; empty means the connector's default (the server treats a missing key that way). */
   connectorOperationKey: string;
@@ -45,7 +54,11 @@ interface ToolForm {
 }
 
 /** Starting values for a tool with no version yet. */
+const EMPTY_PIN: PinValues = { connectionId: '', definitionVersionId: '', operationKey: '', maxRecords: '', credentialTargetType: '', credentialScopeName: '' };
+
 const DEFAULT_FORM: ToolForm = {
+  mode: 'builtin',
+  pin: EMPTY_PIN,
   connectorType: '',
   connectorOperationKey: '',
   operationConfigJson: '{}',
@@ -75,6 +88,15 @@ function defaultOperationKey(connectorType: string): string {
 function formFrom(v: ToolVersionDefinition | undefined): ToolForm {
   if (!v) return DEFAULT_FORM;
   return {
+    mode: v.isDefinitionBacked ? 'definition' : 'builtin',
+    pin: {
+      connectionId: v.connectionId ?? '',
+      definitionVersionId: v.connectorDefinitionVersionId ?? '',
+      operationKey: v.definitionOperationKey ?? '',
+      maxRecords: v.maxRecordsPerCall != null ? String(v.maxRecordsPerCall) : '',
+      credentialTargetType: v.credentialTargetType ?? '',
+      credentialScopeName: v.credentialScopeName ?? '',
+    },
     connectorType: v.connectorType,
     connectorOperationKey: v.connectorOperationKey ?? v.effectiveOperationKey ?? '',
     operationConfigJson: v.operationConfigJson,
@@ -107,6 +129,11 @@ export function isJsonObject(text: string): boolean {
  */
 function validateForm(f: ToolForm, operation?: ConnectorOperation): string[] {
   const problems: string[] = [];
+  if (f.mode === 'definition') {
+    problems.push(...validatePin(f.pin));
+    if (!isJsonObject(f.inputSchemaJson)) problems.push('Input schema must be valid JSON describing an object.');
+    return problems;
+  }
   if (f.connectorType.trim() === '') problems.push('Choose a connector.');
   if (operation?.status === 'Planned') problems.push(`The operation "${operation.displayName}" is Planned: it is described only and cannot run yet. Choose an Available operation.`);
   if (!isJsonObject(f.operationConfigJson)) problems.push('Operation settings must be valid JSON describing an object, for example {}.');
@@ -126,6 +153,21 @@ function validateForm(f: ToolForm, operation?: ConnectorOperation): string[] {
  * @returns The draft input; empty credential names become null.
  */
 function toDraft(f: ToolForm): ToolDraftInput {
+  if (f.mode === 'definition') {
+    // The definition path: exactly the pin fields, the connection's credential names and fixed built-in fields. No operation key, no side effect choice.
+    return {
+      connectorType: 'HttpApi',
+      operationConfigJson: '{}',
+      inputSchemaJson: f.inputSchemaJson,
+      sideEffect: 'ReadOnly',
+      credentialTargetType: f.pin.credentialTargetType === '' ? null : f.pin.credentialTargetType,
+      credentialScopeName: f.pin.credentialScopeName === '' ? null : f.pin.credentialScopeName,
+      connectorDefinitionVersionId: f.pin.definitionVersionId,
+      connectionId: f.pin.connectionId,
+      definitionOperationKey: f.pin.operationKey,
+      ...(f.pin.maxRecords.trim() === '' ? {} : { maxRecordsPerCall: Number(f.pin.maxRecords) }),
+    };
+  }
   return {
     connectorType: f.connectorType.trim(),
     operationConfigJson: f.operationConfigJson,
@@ -235,8 +277,9 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
   const problems = validateForm(form, selectedOperation);
   // The side effect is never typed: it comes from the chosen (or default) operation. Without a catalog entry the stored value is kept.
-  const effectiveSideEffect: ToolSideEffect = selectedOperation ? (selectedOperation.sideEffect === 'Write' ? 'Write' : 'ReadOnly') : form.sideEffect;
-  const needsChecker = effectiveSideEffect === 'Write' || form.credentialScopeName.trim() !== '';
+  const defMode = form.mode === 'definition';
+  const effectiveSideEffect: ToolSideEffect = defMode ? 'ReadOnly' : selectedOperation ? (selectedOperation.sideEffect === 'Write' ? 'Write' : 'ReadOnly') : form.sideEffect;
+  const needsChecker = effectiveSideEffect === 'Write' || (defMode ? form.pin.credentialScopeName !== '' : form.credentialScopeName.trim() !== '');
   const connectorOptions = connectors.state.status === 'ready' ? connectors.state.data : null;
 
   /** Saves the draft; reports success or the failure to the page. */
@@ -321,6 +364,24 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
         <h3 className="font-display text-lg font-semibold text-ink">{draft ? `Draft version ${draft.versionNumber}` : working ? `Next draft (copy of version ${working.versionNumber})` : 'First draft'}</h3>
         {!draft && working && !readOnly && <p className="text-sm text-ink-soft">Version {working.versionNumber} is {working.status}. Saving starts a new draft from these values.</p>}
 
+        {(!readOnly || defMode) && (
+          <fieldset className="flex flex-wrap gap-4" disabled={readOnly}>
+            <legend className="field-label">Connector source</legend>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="radio" name="tool-mode" checked={!defMode} onChange={() => setForm((f) => ({ ...f, mode: 'builtin' }))} />
+              Built-in connector
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="radio" name="tool-mode" checked={defMode} onChange={() => setForm((f) => ({ ...f, mode: 'definition' }))} />
+              Connection from a definition
+            </label>
+          </fieldset>
+        )}
+
+        {defMode ? (
+          <DefinitionToolSection values={form.pin} readOnly={readOnly} onChange={(patch) => setForm((f) => ({ ...f, pin: { ...f.pin, ...patch } }))} />
+        ) : (
+          <>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label className="field-label" htmlFor="tool-connector">
@@ -399,6 +460,9 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
           </div>
         )}
 
+          </>
+        )}
+
         <div>
           <label className="field-label" htmlFor="tool-schema">
             Input schema (JSON)
@@ -407,6 +471,8 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
           {!isJsonObject(form.inputSchemaJson) && <p className="mt-1 text-xs text-danger">This is not valid JSON for an object.</p>}
           <p className="mt-1 text-xs text-ink-muted">A JSON Schema describing the arguments the model may supply.</p>
         </div>
+        {!defMode && (
+          <>
         <div>
           <label className="field-label" htmlFor="tool-config">
             Operation settings (JSON)
@@ -454,6 +520,9 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
           </div>
           <p className="text-xs text-ink-muted">These name a credential the Credential Broker holds. The secret itself is never shown or entered here. Leave both empty if the tool needs no credential.</p>
         </fieldset>
+
+          </>
+        )}
 
         {needsChecker && (
           <ReadOnlyNote>This tool writes or uses a credential scope, so the person who authored it cannot publish it: a different person must publish it.</ReadOnlyNote>
@@ -515,7 +584,8 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
                     </td>
                     <td>{v.connectorType}</td>
                     <td className="font-mono">
-                      {v.effectiveOperationKey ?? v.connectorOperationKey ?? <span className="text-ink-muted">None</span>}
+                      {v.isDefinitionBacked ? v.definitionOperationKey ?? <span className="text-ink-muted">None</span> : v.effectiveOperationKey ?? v.connectorOperationKey ?? <span className="text-ink-muted">None</span>}
+                      {v.isDefinitionBacked && <span className="ml-1 font-sans text-xs text-ink-muted">(connection)</span>}
                       {v.operationStatus === 'Planned' && <span className="ml-1 font-sans text-xs text-ink-muted">(Planned)</span>}
                       {v.sideEffect === 'Write' && (
                         <span className="ml-2 font-sans">
@@ -532,6 +602,11 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
             </table>
           </div>
         )}
+        {versions.filter((v) => v.isDefinitionBacked && v.definitionRefusalCode).map((v) => (
+          <Alert key={v.toolVersionId} tone="warning" title={`Version ${v.versionNumber} cannot run`}>
+            {definitionRefusalMessage(v.definitionRefusalCode)}
+          </Alert>
+        ))}
       </section>
 
       <section aria-label="Compare versions" className="flex flex-col gap-3">

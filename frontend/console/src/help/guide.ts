@@ -21,6 +21,10 @@ import users from './content/users.md?raw';
 import models from './content/models.md?raw';
 import glossary from './content/glossary.md?raw';
 import extending from './content/extending-node-types-and-connectors.md?raw';
+import connectorDefs from './content/connectors.md?raw';
+import connections from './content/connections.md?raw';
+import importConnector from './content/import-connector.md?raw';
+import connectorResults from './content/connector-results.md?raw';
 import updatingTheDocs from './content/updating-the-docs.md?raw';
 import { extractHeadings, extractTitle, type GuideHeading } from './slug';
 
@@ -44,6 +48,10 @@ const PAGE_DEFS: ReadonlyArray<{ slug: string; group: string; markdown: string }
   { slug: 'dashboard', group: 'Overview', markdown: dashboard },
   { slug: 'workflow-studio', group: 'Build', markdown: workflowStudio },
   { slug: 'agent-hub', group: 'Build', markdown: agentHub },
+  { slug: 'connectors', group: 'Build', markdown: connectorDefs },
+  { slug: 'connections', group: 'Build', markdown: connections },
+  { slug: 'import-connector', group: 'Build', markdown: importConnector },
+  { slug: 'connector-results', group: 'Build', markdown: connectorResults },
   { slug: 'environments', group: 'Release', markdown: environments },
   { slug: 'runs', group: 'Execution', markdown: runs },
   { slug: 'approvals', group: 'Execution', markdown: approvals },

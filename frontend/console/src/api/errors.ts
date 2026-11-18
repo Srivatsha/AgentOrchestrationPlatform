@@ -15,6 +15,13 @@ export type ApiErrorKind =
   | 'network' // fetch itself failed (offline, DNS, CORS, etc.)
   | 'unknown';
 
+/** One validation problem the server listed on a 400 (code, JSON path and a masked message). */
+export interface ApiErrorItem {
+  code: string;
+  path: string;
+  message: string;
+}
+
 /**
  * Thrown by every `IWorkflowRunReadClient`/`IApprovalClient` implementation on failure. Carries
  * enough structure that a component can render "already handled" for a 409 without the client
@@ -29,6 +36,8 @@ export class ApiError extends Error {
   public readonly category: string | null;
   /** The ProblemDetails `detail` text when the server sent one (for a 400 it lists what was invalid), else null. */
   public detail: string | null = null;
+  /** Per-path validation problems of a 400 that carries an `errors` list (a connector manifest or import), else empty. Texts are server-worded and never hold a secret value. */
+  public errors: ApiErrorItem[] = [];
 
   /**
    * Builds a typed API error from an HTTP response (or a network-level failure).
@@ -63,12 +72,18 @@ export class ApiError extends Error {
     let code: string | null = null;
     let category: string | null = null;
     let detail: string | null = null;
+    let errors: ApiErrorItem[] = [];
     try {
-      const body = (await response.clone().json()) as { title?: string; code?: string; category?: string; detail?: string };
+      const body = (await response.clone().json()) as { title?: string; code?: string; category?: string; detail?: string; errors?: unknown };
       title = body?.title ?? null;
       detail = typeof body?.detail === 'string' ? body.detail : null;
       code = typeof body?.code === 'string' ? body.code : null;
       category = typeof body?.category === 'string' ? body.category : null;
+      if (Array.isArray(body?.errors)) {
+        errors = (body.errors as Array<Partial<ApiErrorItem>>)
+          .filter((e) => e && typeof e.message === 'string')
+          .map((e) => ({ code: String(e.code ?? ''), path: String(e.path ?? ''), message: String(e.message) }));
+      }
     } catch {
       // Not a JSON/ProblemDetails body -- fall through to the generic message below.
     }
@@ -76,6 +91,7 @@ export class ApiError extends Error {
     const kind = ApiError.kindForStatus(response.status);
     const error = new ApiError(title ?? response.statusText ?? `Request failed (${response.status})`, response.status, kind, code, category);
     error.detail = detail;
+    error.errors = errors;
     return error;
   }
 

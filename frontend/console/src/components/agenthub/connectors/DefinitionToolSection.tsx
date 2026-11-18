@@ -1,0 +1,168 @@
+/**
+ * File: DefinitionToolSection.tsx
+ * Added 2026-11-18 (build-connector-framework). The tool editor's definition-backed path: pick a CONNECTION (only ones with
+ * an Active revision, since a tool cannot run against any other), then an OPERATION of that connection's definition, then
+ * optionally a lower record cap (1 to 1,000, never above the connection's). Choosing a connection pins the definition's
+ * latest published version and copies the connection's credential target and scope NAMES onto the tool (the platform
+ * refuses a tool whose credential no longer matches its connection); both are shown read-only. The operations come from
+ * the pinned version's manifest, so a tool never offers an operation its version does not have. Operations here only
+ * read data: no side effect control appears.
+ */
+import { useState } from 'react';
+import { useClients } from '../../../clients/ClientProvider';
+import { Alert } from '../../ui';
+import { HubLoadNotice } from '../HubParts';
+import { useHubLoad } from '../useHubLoad';
+import { MAX_RECORDS_LIMIT } from './connectionForm';
+import { readOperationChoices } from './manifestForm';
+
+/** The tool-form values this section owns. */
+export interface PinValues {
+  connectionId: string;
+  /** The pinned Published definition version ("" until a connection is chosen). */
+  definitionVersionId: string;
+  operationKey: string;
+  /** Optional tool-level cap as text ("" means the connection's cap applies). */
+  maxRecords: string;
+  /** Copied from the connection's Active revision (names only). */
+  credentialTargetType: string;
+  credentialScopeName: string;
+}
+
+/**
+ * Checks the pin values.
+ * @param p The values.
+ * @returns Plain-language problems; empty when the pin can be saved.
+ */
+export function validatePin(p: PinValues): string[] {
+  const problems: string[] = [];
+  if (p.connectionId === '') problems.push('Choose a connection.');
+  else if (p.definitionVersionId === '') problems.push("The connection's definition has no published version, so it cannot be used by a tool yet.");
+  if (p.connectionId !== '' && p.operationKey === '') problems.push('Choose an operation.');
+  if (p.maxRecords.trim() !== '') {
+    const n = Number(p.maxRecords);
+    if (!/^\d+$/.test(p.maxRecords.trim()) || n < 1 || n > MAX_RECORDS_LIMIT) problems.push(`Max records per call must be a whole number from 1 to ${MAX_RECORDS_LIMIT.toLocaleString()}.`);
+  }
+  return problems;
+}
+
+/**
+ * The definition-backed fields of the tool editor.
+ * @param props The current pin values, a change callback and whether the editor is read-only.
+ * @returns The connection select, the operation select, the cap field and the read-only credential names.
+ * @remarks
+ * Steps:
+ * 1. List connections and offer those that are not archived and have an Active revision.
+ * 2. Choosing one reads its detail (the Active revision's credential names and cap) and its definition (the latest published version id), then replaces the pin: version, connection, cleared operation, copied credential names.
+ * 3. Read the pinned version's manifest for the operation choices; an unreadable version shows a notice.
+ * 4. The tool-level cap is optional; the connection's cap is shown as the ceiling.
+ */
+export function DefinitionToolSection({ values, onChange, readOnly }: { values: PinValues; onChange(patch: Partial<PinValues>): void; readOnly: boolean }) {
+  const { connectionsClient, connectorDefinitionsClient } = useClients();
+  const connections = useHubLoad(() => connectionsClient.listConnections(), [connectionsClient]);
+  const [resolving, setResolving] = useState(false);
+  const [resolveError, setResolveError] = useState<string | null>(null);
+  const [ceiling, setCeiling] = useState<number | null>(null);
+  const pinned = values.definitionVersionId;
+  const version = useHubLoad(() => (pinned ? connectorDefinitionsClient.getVersion(pinned) : Promise.resolve(null)), [connectorDefinitionsClient, pinned]);
+  const operations = version.state.status === 'ready' && version.state.data ? readOperationChoices(version.state.data.manifestJson) : [];
+  const usable = connections.state.status === 'ready' ? connections.state.data.filter((c) => !c.isArchived && c.activeRevisionId) : [];
+  const stored = connections.state.status === 'ready' ? connections.state.data.find((c) => c.connectionId === values.connectionId) : undefined;
+
+  /** Pins the chosen connection. */
+  async function chooseConnection(id: string) {
+    setResolveError(null);
+    if (id === '') {
+      onChange({ connectionId: '', definitionVersionId: '', operationKey: '', credentialTargetType: '', credentialScopeName: '' });
+      return;
+    }
+    setResolving(true);
+    try {
+      const detail = await connectionsClient.getConnection(id);
+      const active = detail.revisions.find((r) => r.status === 'Active');
+      const def = await connectorDefinitionsClient.getDefinition(detail.connection.definitionId);
+      setCeiling(active?.maxRecordsPerCall ?? null);
+      onChange({
+        connectionId: id,
+        definitionVersionId: def.definition.latestPublishedVersionId ?? '',
+        operationKey: '',
+        credentialTargetType: active?.credentialTargetType ?? '',
+        credentialScopeName: active?.credentialScopeName ?? '',
+      });
+    } catch {
+      setResolveError('Could not read that connection, so nothing was changed. Try again.');
+    } finally {
+      setResolving(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-4" data-testid="definition-tool-section">
+      <div>
+        <label className="field-label" htmlFor="tool-connection">
+          Connection
+        </label>
+        {connections.state.status === 'loading' ? (
+          <select id="tool-connection" className="field-input" disabled value="">
+            <option value="">Loading connections…</option>
+          </select>
+        ) : (
+          <select id="tool-connection" className="field-input" value={values.connectionId} disabled={readOnly || resolving} onChange={(e) => void chooseConnection(e.target.value)}>
+            <option value="">Choose a connection</option>
+            {values.connectionId !== '' && !usable.some((c) => c.connectionId === values.connectionId) && <option value={values.connectionId}>{stored ? `${stored.name} (not usable now)` : 'The connection this tool uses'}</option>}
+            {usable.map((c) => (
+              <option key={c.connectionId} value={c.connectionId}>{`${c.name} (${c.definitionKey})`}</option>
+            ))}
+          </select>
+        )}
+        <HubLoadNotice loading={false} error={connections.state.status === 'error' ? connections.state.error : null} noun="connections" onRetry={connections.reload} />
+        {connections.state.status === 'ready' && usable.length === 0 && <p className="mt-1 text-xs text-ink-muted">No connection has an Active revision yet. Create one in Connectors, then have a second person activate it.</p>}
+        <p className="mt-1 text-xs text-ink-muted">Only connections with an Active revision are listed: a tool cannot run against any other.</p>
+        {resolveError && <p className="mt-1 text-xs text-danger">{resolveError}</p>}
+      </div>
+
+      {values.connectionId !== '' && values.definitionVersionId === '' && !resolving && (
+        <Alert tone="warning">The definition of this connection has no published version, so a tool cannot pin it yet.</Alert>
+      )}
+
+      {values.connectionId !== '' && values.definitionVersionId !== '' && (
+        <div>
+          <label className="field-label" htmlFor="tool-def-operation">
+            Operation
+          </label>
+          {version.state.status === 'loading' ? (
+            <select id="tool-def-operation" className="field-input" disabled value="">
+              <option value="">Loading operations…</option>
+            </select>
+          ) : (
+            <select id="tool-def-operation" className="field-input" value={values.operationKey} disabled={readOnly} onChange={(e) => onChange({ operationKey: e.target.value })}>
+              <option value="">Choose an operation</option>
+              {values.operationKey !== '' && !operations.some((o) => o.key === values.operationKey) && <option value={values.operationKey}>{`${values.operationKey} (not in this version)`}</option>}
+              {operations.map((o) => (
+                <option key={o.key} value={o.key}>{`${o.displayName} (${o.key})`}</option>
+              ))}
+            </select>
+          )}
+          <HubLoadNotice loading={false} error={version.state.status === 'error' ? version.state.error : null} noun="the definition version" onRetry={version.reload} />
+          <p className="mt-1 text-xs text-ink-muted">The operations of the pinned, published definition version. They only read data.</p>
+        </div>
+      )}
+
+      <div className="max-w-xs">
+        <label className="field-label" htmlFor="tool-max-records">
+          Max records per call (optional, 1 to 1,000)
+        </label>
+        <input id="tool-max-records" className="field-input" inputMode="numeric" value={values.maxRecords} disabled={readOnly} onChange={(e) => onChange({ maxRecords: e.target.value })} />
+        <p className="mt-1 text-xs text-ink-muted">{`Empty means the connection's cap${ceiling !== null ? ` (${ceiling.toLocaleString()})` : ''}. A tool can lower the cap, never raise it above the connection's.`}</p>
+      </div>
+
+      {values.connectionId !== '' && (
+        <p className="text-xs text-ink-soft" data-testid="pin-credential">
+          {values.credentialScopeName !== ''
+            ? `Credential scope copied from the connection: ${values.credentialTargetType}/${values.credentialScopeName}. It is a name only; the secret is never shown here.`
+            : 'The connection names no credential scope, so this tool uses none.'}
+        </p>
+      )}
+    </div>
+  );
+}

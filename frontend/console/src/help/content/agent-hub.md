@@ -7,7 +7,7 @@ You need permission to view agents to open the page. What you can change depends
 The page has four tabs, kept in the address so you can link to one:
 - **Agents**: the agents in your tenant. You can create, edit, publish and archive them.
 - **Tools**: the tools agents can call. You can create, edit and publish them; only Admins can archive them.
-- **Connectors**: the connectors the platform knows and the operations each offers. See [Connectors and operations](#connectors-and-operations). Nothing here can be edited.
+- **Connectors**: three sections. **Built-in catalog** lists the connectors the platform knows and their operations (see [Connectors and operations](#connectors-and-operations); read only). **Definitions** and **Connections** let you describe your own HTTP APIs and bind them to a service: see [Connector definitions](/help/connectors), [Connections](/help/connections), [Import an API description](/help/import-connector) and [Results and artifacts](/help/connector-results).
 - **Node types**: the steps Workflow Studio can place on a canvas, with their properties, outputs and limits. See [Node types](#node-types). Nothing here can be edited.
 
 Use the project selector at the top right to show one project's agents and tools, or **All projects**.
@@ -63,6 +63,7 @@ Under **Compare versions**, choose two versions. Instructions are shown line by 
 
 A tool is something an agent can call. Open the **Tools** tab and select **New tool**; the name must be unique in your tenant. In the editor you set:
 - **Connector**: chosen from the connectors the platform has registered.
+- **Connector source**: **Built-in connector** (below) or **Connection from a definition**. The second picks a connection that has an Active revision, then an operation of its definition's published version, and optionally a lower **Max records per call** (1 to 1,000). The credential names come from the connection. If a version cannot run, a notice says why in plain words (for example, the connection has no Active revision).
 - **Operation**: after you choose a connector, pick the operation the tool performs. Choosing one fills in the input schema for you, and you can then edit it. Whether the tool changes data comes from the operation: you never set it. **Planned** operations are listed but cannot be chosen: they are described only and cannot run yet. A tool saved without an operation on the HTTP connector shows the default, equest.
 - **Input schema**: JSON describing the arguments the model may supply. The editor checks that it is valid JSON before you save.
 - **Operation settings**: connector-specific settings, also JSON. Never put a secret here; the server refuses content that looks like one.
