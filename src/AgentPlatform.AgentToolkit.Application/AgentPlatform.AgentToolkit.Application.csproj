@@ -10,6 +10,8 @@
   <ItemGroup>
     <!-- Per the Project structure convention: Application references Domain only. -->
     <ProjectReference Include="..\AgentPlatform.AgentToolkit.Domain\AgentPlatform.AgentToolkit.Domain.csproj" />
+    <!-- The manifest validator reuses the platform SecretLikeContent rule (a pure Domain class). -->
+    <ProjectReference Include="..\AgentPlatform.AgentCatalog.Domain\AgentPlatform.AgentCatalog.Domain.csproj" />
   </ItemGroup>
 
   <ItemGroup>

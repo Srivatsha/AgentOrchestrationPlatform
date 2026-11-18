@@ -59,7 +59,7 @@ public sealed class ToolkitActionNodeOptions
         properties.TryGetValue("Url", out var url);
 
         var effective = ConnectorOperationRule.EffectiveOperationKey(connectorType, operationKey);
-        var isHttpApiRequest = ConnectorOperationRule.HasRuntime(connectorType, effective);
+        var isHttpApiRequest = ConnectorOperationRule.IsLegacyRequest(connectorType, effective);
         if (isHttpApiRequest && string.IsNullOrWhiteSpace(url))
         {
             throw new InvalidOperationException("A 'toolkit.http' node must configure a non-empty 'Url' property.");

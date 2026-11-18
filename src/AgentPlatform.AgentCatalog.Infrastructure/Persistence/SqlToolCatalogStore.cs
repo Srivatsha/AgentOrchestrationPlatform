@@ -31,12 +31,23 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                tv.ConnectorOperationKey, o.Status,
                CASE WHEN EXISTS (SELECT 1 FROM connectors.ConnectorOperations a
                               INNER JOIN connectors.ConnectorRegistry ar ON ar.ConnectorType = a.ConnectorType AND ar.TenantId IS NULL
-                              WHERE a.ConnectorType = tv.ConnectorType AND a.Status = N'Available') THEN 1 ELSE 0 END
+                              WHERE a.ConnectorType = tv.ConnectorType AND a.Status = N'Available') THEN 1 ELSE 0 END,
+               tv.ConnectorDefinitionVersionId, tv.ConnectionId, tv.DefinitionOperationKey, tv.MaxRecordsPerCall,
+               CASE WHEN tv.ConnectionId IS NULL THEN NULL
+                    WHEN dv.Status IN (N'Draft', N'Archived') THEN N'DEFINITION_VERSION_NOT_PUBLISHED'
+                    WHEN dc.ArchivedAt IS NOT NULL THEN N'CONNECTION_ARCHIVED'
+                    WHEN dr.RevisionId IS NULL THEN N'CONNECTION_NOT_ACTIVE'
+                    WHEN ISNULL(dr.CredentialTargetType, N'') COLLATE Latin1_General_BIN2 <> ISNULL(tv.CredentialTargetType, N'') COLLATE Latin1_General_BIN2
+                      OR ISNULL(dr.CredentialScopeName, N'') COLLATE Latin1_General_BIN2 <> ISNULL(tv.CredentialScopeName, N'') COLLATE Latin1_General_BIN2 THEN N'CONNECTION_CHANGED'
+                    ELSE NULL END
         FROM agents.ToolVersions tv
         INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId
         LEFT JOIN connectors.ConnectorOperations o ON o.ConnectorType = tv.ConnectorType
             AND EXISTS (SELECT 1 FROM connectors.ConnectorRegistry r WHERE r.ConnectorType = tv.ConnectorType AND r.TenantId IS NULL)
-            AND o.OperationKey = COALESCE(tv.ConnectorOperationKey, CASE WHEN tv.ConnectorType = N'" + ConnectorOperationRule.HttpApiConnectorType + "' THEN N'" + ConnectorOperationRule.HttpApiDefaultOperationKey + "' END)";
+            AND o.OperationKey = COALESCE(tv.ConnectorOperationKey, CASE WHEN tv.ConnectorType = N'" + ConnectorOperationRule.HttpApiConnectorType + "' THEN N'" + ConnectorOperationRule.HttpApiDefaultOperationKey + "' END)" + @"
+        LEFT JOIN connectors.ConnectorDefinitionVersions dv ON dv.DefinitionVersionId = tv.ConnectorDefinitionVersionId
+        LEFT JOIN connectors.Connections dc ON dc.ConnectionId = tv.ConnectionId
+        LEFT JOIN connectors.ConnectionRevisions dr ON dr.RevisionId = dc.ActiveRevisionId";
 
     private readonly string _connectionString;
 
@@ -202,6 +213,11 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                 }
             }
 
+            if (draft.Pin is { } pin)
+            {
+                draft = await ResolvePinAsync(connection, transaction, tenantId, toolId, draft, pin, cancellationToken).ConfigureAwait(false);
+            }
+
             await using (var connectorCommand = SqlCatalogSupport.Command(
                 connection, transaction,
                 // Platform built-ins only (TenantId IS NULL, fail closed); a later tenant-custom connector will use TenantId IS NULL OR TenantId = the principal's tenant
@@ -275,11 +291,13 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                     connection, transaction,
                     @"UPDATE agents.ToolVersions
                       SET ConnectorType = @C, OperationConfigJson = @O, InputSchemaJson = @I, SideEffect = @S,
-                          CredentialTargetType = @CT, CredentialScopeName = @CS, AuthoredBy = @U, ConnectorOperationKey = @K
+                          CredentialTargetType = @CT, CredentialScopeName = @CS, AuthoredBy = @U, ConnectorOperationKey = @K,
+                          ConnectorDefinitionVersionId = @DV, ConnectionId = @CN, DefinitionOperationKey = @DK, MaxRecordsPerCall = @MR
                       WHERE ToolVersionId = @V AND Status = 'Draft';",
                     ("@C", draft.ConnectorType), ("@O", draft.OperationConfigJson), ("@I", draft.InputSchemaJson),
                     ("@S", draft.SideEffect.ToString()), ("@CT", draft.CredentialTargetType), ("@CS", draft.CredentialScopeName),
-                    ("@U", authorUserId), ("@V", existing), ("@K", draft.ConnectorOperationKey));
+                    ("@U", authorUserId), ("@V", existing), ("@K", draft.ConnectorOperationKey),
+                    ("@DV", draft.Pin?.DefinitionVersionId), ("@CN", draft.Pin?.ConnectionId), ("@DK", draft.Pin?.OperationKey), ("@MR", draft.Pin?.MaxRecordsPerCall));
                 await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 return existing;
             }
@@ -289,12 +307,14 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                 connection, transaction,
                 @"INSERT INTO agents.ToolVersions
                     (ToolVersionId, ToolId, VersionNumber, Status, ConnectorType, OperationConfigJson, InputSchemaJson,
-                     SideEffect, CredentialTargetType, CredentialScopeName, AuthoredBy, ConnectorOperationKey)
-                  SELECT @V, @ToolId, ISNULL(MAX(VersionNumber), 0) + 1, 'Draft', @C, @O, @I, @S, @CT, @CS, @U, @K
+                     SideEffect, CredentialTargetType, CredentialScopeName, AuthoredBy, ConnectorOperationKey,
+                     ConnectorDefinitionVersionId, ConnectionId, DefinitionOperationKey, MaxRecordsPerCall)
+                  SELECT @V, @ToolId, ISNULL(MAX(VersionNumber), 0) + 1, 'Draft', @C, @O, @I, @S, @CT, @CS, @U, @K, @DV, @CN, @DK, @MR
                   FROM agents.ToolVersions WHERE ToolId = @ToolId;",
                 ("@V", newId), ("@ToolId", toolId), ("@C", draft.ConnectorType), ("@O", draft.OperationConfigJson),
                 ("@I", draft.InputSchemaJson), ("@S", draft.SideEffect.ToString()), ("@CT", draft.CredentialTargetType),
-                ("@CS", draft.CredentialScopeName), ("@U", authorUserId), ("@K", draft.ConnectorOperationKey));
+                ("@CS", draft.CredentialScopeName), ("@U", authorUserId), ("@K", draft.ConnectorOperationKey),
+                ("@DV", draft.Pin?.DefinitionVersionId), ("@CN", draft.Pin?.ConnectionId), ("@DK", draft.Pin?.OperationKey), ("@MR", draft.Pin?.MaxRecordsPerCall));
             await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             return newId;
         }, cancellationToken);
@@ -362,6 +382,146 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
             return true;
         }, cancellationToken);
 
+    /// <summary>The one message for every unusable pin: a foreign, missing or mismatched definition version, connection or operation (C24).</summary>
+    private const string PinInvalidMessage = "The definition version, connection or operation was not found, or does not match each other.";
+
+    /// <summary>Resolves a definition pin inside the save transaction: tenant-filtered reads of the version, the connection and its active revision,
+    /// then the forced content of a definition tool (C24, C25, C26, C30).</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The save transaction (the tool row is locked).</param>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="toolId">The tool being saved.</param>
+    /// <param name="draft">The submitted draft; its connector fields are overridden.</param>
+    /// <param name="pin">The pin.</param>
+    /// <param name="cancellationToken">Cancels the reads.</param>
+    /// <returns>The draft with HttpApi, key definition, ReadOnly, an empty config, the connection's credential pair and the derived input schema.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the definition version in the caller's tenant; missing or foreign gives the one PIN message (same for a missing connection or operation).
+    /// 2. Published is required for a new pin; Deprecated is kept only when the tool's current draft already pins exactly this; Draft and Archived are refused
+    ///    (DEFINITION_VERSION_NOT_PUBLISHED).
+    /// 3. Read the connection in the tenant: it must belong to the version's definition (else the PIN message), not be archived (CONNECTION_ARCHIVED) and have an Active
+    ///    revision (CONNECTION_NOT_ACTIVE); copy the revision's credential pair.
+    /// 4. Parse the version's manifest with the shared validator, find the operation key and derive the input schema from its declared parameters; the tool cap may not
+    ///    exceed the connection's cap.
+    /// </remarks>
+    private static async Task<ToolDraft> ResolvePinAsync(
+        SqlConnection connection, SqlTransaction transaction, Guid tenantId, Guid toolId, ToolDraft draft, DefinitionPin pin, CancellationToken cancellationToken)
+    {
+        string versionStatus;
+        string manifestJson;
+        Guid definitionId;
+        await using (var versionCommand = SqlCatalogSupport.Command(
+            connection, transaction,
+            "SELECT Status, ManifestJson, DefinitionId FROM connectors.ConnectorDefinitionVersions WHERE DefinitionVersionId = @V AND TenantId = @T;",
+            ("@V", pin.DefinitionVersionId), ("@T", tenantId)))
+        await using (var reader = await versionCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                throw new AgentCatalogValidationException("DEFINITION_PIN_INVALID", PinInvalidMessage);
+            }
+
+            versionStatus = reader.GetString(0);
+            manifestJson = reader.GetString(1);
+            definitionId = reader.GetGuid(2);
+        }
+
+        if (versionStatus == "Deprecated")
+        {
+            await using var current = SqlCatalogSupport.Command(
+                connection, transaction,
+                @"SELECT 1 FROM agents.ToolVersions WHERE ToolId = @ToolId AND Status = 'Draft' AND ConnectorDefinitionVersionId = @V AND ConnectionId = @C AND DefinitionOperationKey = @K;",
+                ("@ToolId", toolId), ("@V", pin.DefinitionVersionId), ("@C", pin.ConnectionId), ("@K", pin.OperationKey));
+            if (await current.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is null)
+            {
+                throw new AgentCatalogValidationException("DEFINITION_VERSION_NOT_PUBLISHED", "A new tool pin needs a Published definition version; this one is deprecated.");
+            }
+        }
+        else if (versionStatus != "Published")
+        {
+            throw new AgentCatalogValidationException("DEFINITION_VERSION_NOT_PUBLISHED", "A tool can only pin a Published definition version.");
+        }
+
+        Guid connectionDefinitionId;
+        bool archived;
+        Guid? activeRevisionId;
+        await using (var connectionCommand = SqlCatalogSupport.Command(
+            connection, transaction,
+            "SELECT DefinitionId, CASE WHEN ArchivedAt IS NULL THEN 0 ELSE 1 END, ActiveRevisionId FROM connectors.Connections WHERE ConnectionId = @C AND TenantId = @T;",
+            ("@C", pin.ConnectionId), ("@T", tenantId)))
+        await using (var reader = await connectionCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                throw new AgentCatalogValidationException("DEFINITION_PIN_INVALID", PinInvalidMessage);
+            }
+
+            connectionDefinitionId = reader.GetGuid(0);
+            archived = reader.GetInt32(1) == 1;
+            activeRevisionId = reader.IsDBNull(2) ? null : reader.GetGuid(2);
+        }
+
+        if (connectionDefinitionId != definitionId)
+        {
+            throw new AgentCatalogValidationException("DEFINITION_PIN_INVALID", PinInvalidMessage);
+        }
+
+        if (archived)
+        {
+            throw new AgentCatalogValidationException("CONNECTION_ARCHIVED", "The connection is archived.");
+        }
+
+        if (activeRevisionId is null)
+        {
+            throw new AgentCatalogValidationException("CONNECTION_NOT_ACTIVE", "The connection has no active revision yet; a second person must activate one.");
+        }
+
+        string? targetType;
+        string? scopeName;
+        int connectionCap;
+        await using (var revisionCommand = SqlCatalogSupport.Command(
+            connection, transaction,
+            "SELECT CredentialTargetType, CredentialScopeName, MaxRecordsPerCall FROM connectors.ConnectionRevisions WHERE RevisionId = @R AND TenantId = @T;",
+            ("@R", activeRevisionId), ("@T", tenantId)))
+        await using (var reader = await revisionCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                throw new AgentCatalogValidationException("CONNECTION_NOT_ACTIVE", "The connection has no active revision yet; a second person must activate one.");
+            }
+
+            targetType = reader.IsDBNull(0) ? null : reader.GetString(0);
+            scopeName = reader.IsDBNull(1) ? null : reader.GetString(1);
+            connectionCap = reader.GetInt32(2);
+        }
+
+        var parsed = new AgentPlatform.AgentToolkit.Application.Manifests.ConnectorManifestValidator()
+            .Validate(manifestJson, AgentPlatform.AgentToolkit.Application.Manifests.RegisteredEngines.HttpApiOnly);
+        if (!parsed.IsValid)
+        {
+            throw new AgentCatalogValidationException("DEFINITION_INVALID", "The pinned definition version no longer validates.");
+        }
+
+        var operation = parsed.Manifest!.Operations.FirstOrDefault(o => string.Equals(o.Key, pin.OperationKey, StringComparison.Ordinal))
+            ?? throw new AgentCatalogValidationException("DEFINITION_PIN_INVALID", PinInvalidMessage);
+        if (pin.MaxRecordsPerCall is { } cap && (cap < 1 || cap > connectionCap))
+        {
+            throw new AgentCatalogValidationException("MAX_RECORDS_INVALID", "The tool record cap must be from 1 up to the connection's cap (at most 1,000).");
+        }
+
+        return draft with
+        {
+            ConnectorType = ConnectorOperationRule.HttpApiConnectorType,
+            ConnectorOperationKey = ConnectorOperationRule.HttpApiDefinitionOperationKey,
+            SideEffect = ToolSideEffect.ReadOnly,
+            OperationConfigJson = "{}",
+            CredentialTargetType = targetType,
+            CredentialScopeName = scopeName,
+            InputSchemaJson = AgentPlatform.AgentToolkit.Application.Manifests.DefinitionToolSchemaDeriver.Derive(operation),
+        };
+    }
+
     /// <summary>Reads tool versions by id, tenant-filtered, on an existing connection (and transaction, when given).</summary>
     /// <param name="connection">The open connection.</param>
     /// <param name="transaction">The current transaction, or null.</param>
@@ -405,7 +565,10 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                 reader.GetInt32(18) == 1,
                 reader.IsDBNull(19) ? null : reader.GetString(19),
                 reader.IsDBNull(20) ? null : reader.GetString(20),
-                reader.GetInt32(21) == 1));
+                reader.GetInt32(21) == 1,
+                reader.IsDBNull(22) ? null : reader.GetGuid(22), reader.IsDBNull(23) ? null : reader.GetGuid(23),
+                reader.IsDBNull(24) ? null : reader.GetString(24), reader.IsDBNull(25) ? null : reader.GetInt32(25),
+                reader.IsDBNull(26) ? null : reader.GetString(26)));
         }
 
         return list;

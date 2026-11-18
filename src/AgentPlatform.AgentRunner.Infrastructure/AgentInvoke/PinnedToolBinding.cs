@@ -102,6 +102,13 @@ public sealed class PinnedToolBinding : IToolBinding
                     : "This tool's connector operation is not available (planned, or not found in the catalog), so it cannot run.");
         }
 
+        if (definition.IsDefinitionBacked || ConnectorOperationRule.IsDefinition(definition.ConnectorType, definition.EffectiveOperationKey))
+        {
+            // C25: a definition tool never takes the legacy request path. Until the Runner's definition engine path is wired
+            // (build-connector-framework part 2) it is refused with a clear code, whatever its columns hold.
+            return Refused(request, ConnectorOperationRule.DefinitionRuntimeUnavailableCode, "This tool runs a connector definition, which this runner cannot execute yet, so nothing was run.");
+        }
+
         if (!ToolArgumentValidator.TryValidate(request.ArgumentsJson, definition.InputSchemaJson, out var arguments, out var argumentError))
         {
             return Refused(request, "invalid_arguments", argumentError);
@@ -112,7 +119,7 @@ public sealed class PinnedToolBinding : IToolBinding
             return Refused(request, "unsupported_connector", "This tool's connector type has no argument mapping on this platform yet.");
         }
 
-        if (!ConnectorOperationRule.HasRuntime(definition.ConnectorType, definition.EffectiveOperationKey))
+        if (!ConnectorOperationRule.IsLegacyRequest(definition.ConnectorType, definition.EffectiveOperationKey))
         {
             return Refused(request, ConnectorOperationRule.NotAvailableCode, "This tool's connector operation has no runtime on this platform.");
         }

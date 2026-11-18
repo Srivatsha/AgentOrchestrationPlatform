@@ -53,7 +53,7 @@ public sealed class AgentPinResolver : IAgentPinResolver
                 cache[(connectorType, key)] = availability;
             }
 
-            var isRequest = ConnectorOperationRule.HasRuntime(connectorType, availability.EffectiveOperationKey);
+            var isRequest = ConnectorOperationRule.IsLegacyRequest(connectorType, availability.EffectiveOperationKey);
             result[node.NodeId] = new ToolkitNodeAvailability(node.NodeId, connectorType, availability.EffectiveOperationKey, availability.RefusalCode, isRequest);
         }
 
@@ -105,7 +105,8 @@ public sealed class AgentPinResolver : IAgentPinResolver
                     t.IsArchived,
                     t.AvailabilityRefusalCode is not null,
                     t.EffectiveOperationKey,
-                    t.AvailabilityRefusalCode))
+                    t.AvailabilityRefusalCode,
+                    t.DefinitionRefusalCode))
                 .ToList();
 
             result[version.AgentVersionId] = new ResolvedAgentPin(

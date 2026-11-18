@@ -164,7 +164,17 @@ public sealed record ToolDraft(
     ToolSideEffect SideEffect,
     string? CredentialTargetType,
     string? CredentialScopeName,
-    string? ConnectorOperationKey = null);
+    string? ConnectorOperationKey = null,
+    DefinitionPin? Pin = null);
+
+/// <summary>The pin of a definition-backed tool (build-connector-framework, D5): the definition version, the connection and the operation of that
+/// version. When set, the store forces ConnectorType HttpApi, operation key definition, side effect ReadOnly and an empty operation config, copies the
+/// connection's active revision's credential pair and derives the input schema (C24, C25, C30).</summary>
+/// <param name="DefinitionVersionId">A Published definition version of the caller's tenant.</param>
+/// <param name="ConnectionId">A connection of the caller's tenant whose definition is the version's definition.</param>
+/// <param name="OperationKey">An operation key of that version's manifest.</param>
+/// <param name="MaxRecordsPerCall">An optional tool-level record cap, 1 to 1,000 (never above the connection's).</param>
+public sealed record DefinitionPin(Guid DefinitionVersionId, Guid ConnectionId, string OperationKey, int? MaxRecordsPerCall);
 
 /// <summary>One tool in a list.</summary>
 public sealed record ToolSummary(
@@ -214,8 +224,19 @@ public sealed record ToolVersionDefinition(
     bool IsArchived = false,
     string? ConnectorOperationKey = null,
     string? OperationStatus = null,
-    bool ConnectorHasAvailableOperation = false)
+    bool ConnectorHasAvailableOperation = false,
+    Guid? ConnectorDefinitionVersionId = null,
+    Guid? ConnectionId = null,
+    string? DefinitionOperationKey = null,
+    int? MaxRecordsPerCall = null,
+    string? DefinitionRefusalCode = null)
 {
+    /// <summary>True when any of the three definition pin columns is set: this tool runs a connector definition, never the legacy request path (C25).</summary>
+    public bool IsDefinitionBacked => ConnectorDefinitionVersionId is not null || ConnectionId is not null || DefinitionOperationKey is not null;
+
+    /// <summary>The pin as a draft pin (for re-validation at publish), or null for a legacy tool.</summary>
+    public DefinitionPin? Pin => ConnectorDefinitionVersionId is { } v && ConnectionId is { } c && DefinitionOperationKey is { } k ? new DefinitionPin(v, c, k, MaxRecordsPerCall) : null;
+
     /// <summary>The operation key this version effectively uses: the stored key, else the connector's default ("request" for HttpApi), else null.</summary>
     public string? EffectiveOperationKey => Domain.Rules.ConnectorOperationRule.EffectiveOperationKey(ConnectorType, ConnectorOperationKey);
 

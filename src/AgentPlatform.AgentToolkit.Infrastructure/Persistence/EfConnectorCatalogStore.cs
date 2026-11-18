@@ -88,9 +88,8 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
     ///    or, when the existing row is Builtin, copy the descriptive fields and Status and bump SchemaVersion by exactly 1 when
     ///    the input schema or the output schema differs as JSON (the operation binding lives inside the input schema as
     ///    x-operationConfigSchema, so a binding change is a schema change). A row with another Source is left alone.
-    /// 5. A Builtin operation the definition no longer declares is counted and logged at Warning, and left exactly as it is: the row
-    ///    is never deleted (tool versions may reference it) and its Status is not changed by a registration that merely omitted it.
-    ///    Retiring an operation is a deliberate act (a migration or a later definition lifecycle), not a side effect of a manifest edit.
+    /// 5. A Builtin operation the definition no longer declares is counted, logged at Warning and demoted to Planned (N3, C51); the row
+    ///    is never deleted (tool versions may reference it).
     /// 6. Save and commit. When nothing differed, EF writes nothing and the outcome is Unchanged.
     /// </remarks>
     private async Task<ConnectorRegistrationResult> UpsertOnceAsync(ConnectorDefinition definition, CancellationToken ct)
@@ -221,9 +220,13 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
                      && string.Equals(r.Source, BuiltinSource, StringComparison.Ordinal)))
         {
             notDeclared++;
+            // N3 (build-connector-framework, C51): an operation the embedded manifest no longer declares is demoted to Planned, never deleted
+            // (tool versions may reference the row), so a run on it is refused OPERATION_NOT_AVAILABLE instead of still running.
+            var wasAvailable = !string.Equals(record.Status, "Planned", StringComparison.Ordinal);
+            record.Status = "Planned";
             _logger?.LogWarning(
-                "Operation {OperationKey} of connector {ConnectorType} is in the catalog but no longer declared by its definition; the row is left unchanged.",
-                record.OperationKey, record.ConnectorType);
+                "Operation {OperationKey} of connector {ConnectorType} is in the catalog but no longer declared by its definition; demoted to Planned (was available: {WasAvailable}), row kept.",
+                record.OperationKey, record.ConnectorType, wasAvailable);
         }
 
         var operationsChanged = _dbContext.ChangeTracker.HasChanges();

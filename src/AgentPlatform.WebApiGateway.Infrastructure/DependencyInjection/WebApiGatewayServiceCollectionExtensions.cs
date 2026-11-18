@@ -229,6 +229,8 @@ public static class WebApiGatewayServiceCollectionExtensions
         // build-agent-catalog (Tier 10): reusable Agent and Tool definitions. IPermissionChecker and
         // IProjectValidator are the host-owned ports, bridged to the canonical implementations here.
         services.AddAgentCatalog(connectionString, configuration);
+        // build-connector-framework: the offline OpenAPI/Postman parsers (no HttpClient, no network: C14, C27). AddAgentToolkit is not used here.
+        services.AddSingleton<AgentPlatform.AgentToolkit.Application.Manifests.IConnectorImporter, AgentPlatform.AgentToolkit.Infrastructure.Import.ConnectorImporter>();
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Interfaces.IPermissionChecker, AgentCatalogPermissionCheckerAdapter>();
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Interfaces.IProjectValidator, AgentCatalogProjectValidatorAdapter>();
 

@@ -82,6 +82,7 @@ public static class AgentToolkitServiceCollectionExtensions
         services.AddSingleton<IConnectorDefinitionSource, Manifests.EmbeddedConnectorDefinitionSource>();
         services.AddSingleton<IOutboundUrlAllowlistPolicy, Security.OutboundUrlAllowlistPolicy>();
         services.AddSingleton<IOutputSummarizer, DefaultOutputSummarizer>();
+        services.AddSingleton<AgentPlatform.AgentToolkit.Application.Manifests.IConnectorImporter, Import.ConnectorImporter>();
 
         services.AddTransient<HttpApiConnector>();
         services.AddTransient<SimulatedHttpApiConnector>();

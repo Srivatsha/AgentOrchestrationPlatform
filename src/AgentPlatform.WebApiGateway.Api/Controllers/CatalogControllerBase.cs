@@ -73,6 +73,17 @@ public abstract class CatalogControllerBase : ControllerBase
         {
             return Problem(statusCode: StatusCodes.Status403Forbidden, title: ex.Message);
         }
+        catch (ConnectorMakerCheckerException ex)
+        {
+            // build-connector-framework (C4, C18): the author cannot publish or activate their own content: 403 with code MAKER_CHECKER.
+            var problem = ProblemDetailsFactory.CreateProblemDetails(HttpContext, statusCode: StatusCodes.Status403Forbidden, title: ex.Message);
+            problem.Extensions["code"] = "MAKER_CHECKER";
+            return new ObjectResult(problem) { StatusCode = StatusCodes.Status403Forbidden };
+        }
+        catch (ConnectorRateLimitedException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status429TooManyRequests, title: ex.Message);
+        }
         catch (AgentCatalogValidationException ex)
         {
             var problem = ProblemDetailsFactory.CreateProblemDetails(
@@ -80,6 +91,12 @@ public abstract class CatalogControllerBase : ControllerBase
             if (ex.Code is not null)
             {
                 problem.Extensions["code"] = ex.Code;
+            }
+
+            if (ex.Details is not null)
+            {
+                // Coded problems with masked JSON paths (connector manifests and connections); never a submitted value.
+                problem.Extensions["errors"] = ex.Details.Select(d => new { code = d.Code, path = d.Path, message = d.Message }).ToList();
             }
 
             return new ObjectResult(problem) { StatusCode = StatusCodes.Status400BadRequest };

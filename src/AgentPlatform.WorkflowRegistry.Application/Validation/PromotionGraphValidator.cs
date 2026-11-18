@@ -225,6 +225,14 @@ public static class PromotionGraphValidator
                 }
             }
 
+            foreach (var tool in pin.Tools.Where(t => t.DefinitionRefusalCode is not null))
+            {
+                // build-connector-framework (C19, C20, C26): a definition tool's definition version must be usable and its connection present,
+                // not archived, active and unchanged (same credential pair). DEFINITION_VERSION_NOT_PUBLISHED, CONNECTION_ARCHIVED,
+                // CONNECTION_NOT_ACTIVE or CONNECTION_CHANGED, resolved by the Catalog read the resolver already makes.
+                yield return new PromotionIssue(tool.DefinitionRefusalCode!, $"{Name(node)} uses tool '{tool.ToolName}', whose connector definition or connection is not usable ({tool.DefinitionRefusalCode}).", node.NodeId);
+            }
+
             foreach (var tool in pin.Tools.Where(t => t.IsArchived))
             {
                 yield return new PromotionIssue("TOOL_ARCHIVED", $"{Name(node)} uses tool '{tool.ToolName}', which has been archived. Pin an agent version that uses a current tool.", node.NodeId);

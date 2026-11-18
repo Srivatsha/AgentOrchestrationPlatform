@@ -25,7 +25,8 @@ public sealed record ResolvedToolPin(
     bool IsArchived = false,
     bool IsOperationPlanned = false,
     string? OperationKey = null,
-    string? OperationRefusalCode = null);
+    string? OperationRefusalCode = null,
+    string? DefinitionRefusalCode = null);
 
 /// <summary>What the operations catalog says about the connector operation one toolkit.http node names (build-connector-operations-catalog).</summary>
 /// <param name="NodeId">The graph node.</param>

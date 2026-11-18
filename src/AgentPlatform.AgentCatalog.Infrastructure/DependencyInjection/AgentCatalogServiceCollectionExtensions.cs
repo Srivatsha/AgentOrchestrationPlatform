@@ -4,10 +4,12 @@
 // (bridged to the platform's canonical implementations in the Gateway) and ITenantContextAccessor (the
 // Multi-Tenancy library). A host that forgets one fails at first resolution rather than skipping a check.
 
+using AgentPlatform.AgentCatalog.Application.Connectors;
 using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.AgentCatalog.Infrastructure.Context;
 using AgentPlatform.AgentCatalog.Infrastructure.Persistence;
+using AgentPlatform.AgentToolkit.Application.Manifests;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -54,6 +56,42 @@ public static class AgentCatalogServiceCollectionExtensions
         services.AddScoped<IAgentCatalogWriter, AgentCatalogWriter>();
         services.AddScoped<IToolCatalogReader, ToolCatalogReader>();
         services.AddScoped<IToolCatalogWriter, ToolCatalogWriter>();
+
+        // Connector authoring (build-connector-framework part 1). IConnectorImporter is registered by AddAgentToolkit (it needs a YAML parser).
+        services.AddScoped<IConnectorDefinitionStore>(_ => new SqlConnectorDefinitionStore(connectionString));
+        services.AddScoped<IConnectionStore>(_ => new SqlConnectionStore(connectionString));
+        services.AddScoped<IRegisteredEngineSource>(_ => new SqlRegisteredEngineSource(connectionString));
+        services.AddSingleton<ConnectorManifestValidator>();
+        services.AddSingleton(BuildBaseUrlPolicy(configuration));
+        services.AddScoped<IConnectorDefinitionService, ConnectorDefinitionService>();
+        services.AddScoped<IConnectionService, ConnectionService>();
         return services;
+    }
+
+    /// <summary>Builds the base URL policy (C21) from configuration: Connectors:AllowInsecureHttp (default false, never in Production),
+    /// Connectors:AllowedPorts (default 443, plus 80 when http is allowed) and the platform host allow-list AgentToolkit:AllowedHosts.</summary>
+    /// <param name="configuration">The host configuration.</param>
+    /// <returns>The policy.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the flag; force it false when the environment is Production.
+    /// 2. Read the allowed ports, defaulting to 443 (and 80 when http is allowed).
+    /// 3. Match hosts the way the outbound policy does: exact name, or a leading-dot entry as a subdomain suffix, case-insensitive.
+    /// </remarks>
+    internal static BaseUrlPolicy BuildBaseUrlPolicy(IConfiguration configuration)
+    {
+        var environment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") ?? "Production";
+        var allowHttp = configuration.GetValue<bool>("Connectors:AllowInsecureHttp")
+            && !string.Equals(environment, "Production", StringComparison.OrdinalIgnoreCase);
+        var ports = configuration.GetSection("Connectors:AllowedPorts").Get<int[]>() is { Length: > 0 } configured
+            ? configured.ToHashSet()
+            : (allowHttp ? new HashSet<int> { 443, 80 } : new HashSet<int> { 443 });
+        var hosts = configuration.GetSection("AgentToolkit:AllowedHosts").Get<string[]>() ?? Array.Empty<string>();
+        return new BaseUrlPolicy(
+            allowHttp,
+            ports,
+            host => hosts.Any(entry => entry.StartsWith('.')
+                ? host.EndsWith(entry, StringComparison.OrdinalIgnoreCase)
+                : string.Equals(entry, host, StringComparison.OrdinalIgnoreCase)));
     }
 }

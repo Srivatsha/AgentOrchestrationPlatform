@@ -47,9 +47,16 @@ public static class ConnectorOperationRule
     public static string? EffectiveOperationKey(string connectorType, string? storedKey) =>
         string.IsNullOrWhiteSpace(storedKey) ? DefaultOperationKey(connectorType) : storedKey;
 
+    /// <summary>The key of the HttpApi operation that runs a published connector definition (build-connector-framework, D5).</summary>
+    public const string HttpApiDefinitionOperationKey = "definition";
+
+    /// <summary>The machine-readable code a run path returns for a definition-backed tool whose engine path is not wired in this host.</summary>
+    public const string DefinitionRuntimeUnavailableCode = "DEFINITION_RUNTIME_UNAVAILABLE";
+
     /// <summary>
-    /// The ONE rule for "has a runtime today": only the HttpApi connector's <c>request</c> operation does. Run paths
-    /// (ToolkitActionNodeExecutor, ToolkitInvokerAdapter, PinnedToolBinding) and promotion all call this.
+    /// The ONE rule for "has a runtime today": exactly the HttpApi connector's <c>request</c> and <c>definition</c> operations do.
+    /// Run paths (ToolkitActionNodeExecutor, ToolkitInvokerAdapter, PinnedToolBinding) and promotion all call this. Which of the two
+    /// runs is decided by <see cref="IsLegacyRequest"/> and <see cref="IsDefinition"/>, and for a tool by its three definition columns.
     /// </summary>
     /// <param name="connectorType">The connector type exactly as stored (not trimmed or case-folded).</param>
     /// <param name="effectiveOperationKey">The effective key from <see cref="EffectiveOperationKey"/> (not trimmed or case-folded).</param>
@@ -59,8 +66,23 @@ public static class ConnectorOperationRule
     /// "Request" or " request ". Those must not run or promote, so this comparison is deliberately ordinal and untrimmed.
     /// </remarks>
     public static bool HasRuntime(string? connectorType, string? effectiveOperationKey) =>
+        IsLegacyRequest(connectorType, effectiveOperationKey) || IsDefinition(connectorType, effectiveOperationKey);
+
+    /// <summary>True only for the exact, ordinal pair HttpApi + request (the legacy free-URL path, which a definition tool never takes, C25).</summary>
+    /// <param name="connectorType">The connector type exactly as stored.</param>
+    /// <param name="effectiveOperationKey">The effective key, not trimmed or case-folded.</param>
+    /// <returns>True for HttpApi + request.</returns>
+    public static bool IsLegacyRequest(string? connectorType, string? effectiveOperationKey) =>
         string.Equals(connectorType, HttpApiConnectorType, StringComparison.Ordinal)
         && string.Equals(effectiveOperationKey, HttpApiDefaultOperationKey, StringComparison.Ordinal);
+
+    /// <summary>True only for the exact, ordinal pair HttpApi + definition (a definition-backed tool; needs its three pin columns).</summary>
+    /// <param name="connectorType">The connector type exactly as stored.</param>
+    /// <param name="effectiveOperationKey">The effective key, not trimmed or case-folded.</param>
+    /// <returns>True for HttpApi + definition.</returns>
+    public static bool IsDefinition(string? connectorType, string? effectiveOperationKey) =>
+        string.Equals(connectorType, HttpApiConnectorType, StringComparison.Ordinal)
+        && string.Equals(effectiveOperationKey, HttpApiDefinitionOperationKey, StringComparison.Ordinal);
 
     /// <summary>Gets whether a resolved catalog status means the operation is described only (Planned).</summary>
     /// <param name="operationStatus">The resolved status text, or null when none was resolved.</param>

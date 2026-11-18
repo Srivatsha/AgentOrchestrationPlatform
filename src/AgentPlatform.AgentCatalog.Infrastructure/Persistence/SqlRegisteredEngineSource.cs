@@ -1,0 +1,52 @@
+// File: SqlRegisteredEngineSource.cs
+// IRegisteredEngineSource over the Runner-written connector catalog (build-connector-framework, C7). An engine is registered when a
+// platform-owned (Source Builtin, TenantId NULL) connector with that EngineType has at least one Available operation: the Runner wrote
+// those rows at start and N3 demotes what it no longer declares. The provider list per engine is the engine's own manifest data, kept
+// here as the one map until a second engine ships its provider list in its manifest: HttpApi runs the generic provider.
+
+using AgentPlatform.AgentCatalog.Application.Connectors;
+using AgentPlatform.AgentToolkit.Application.Manifests;
+
+namespace AgentPlatform.AgentCatalog.Infrastructure.Persistence;
+
+/// <summary>Reads the registered engines from the catalog.</summary>
+public sealed class SqlRegisteredEngineSource : IRegisteredEngineSource
+{
+    private static readonly IReadOnlyDictionary<string, string[]> ProvidersByEngine = new Dictionary<string, string[]>(StringComparer.Ordinal)
+    {
+        ["HttpApi"] = new[] { "generic" },
+    };
+
+    private readonly string _connectionString;
+
+    /// <summary>Creates the source.</summary>
+    /// <param name="connectionString">The platform database.</param>
+    public SqlRegisteredEngineSource(string connectionString) => _connectionString = connectionString;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Select the distinct EngineType of platform-owned connectors that have an Available operation.
+    /// 2. Keep the engines the code knows providers for (an engine without a provider list registers no provider).
+    /// </remarks>
+    public async Task<RegisteredEngines> GetAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = SqlCatalogSupport.Command(
+            connection, null,
+            @"SELECT DISTINCT r.EngineType FROM connectors.ConnectorRegistry r
+              WHERE r.Source = N'Builtin' AND r.TenantId IS NULL
+                AND EXISTS (SELECT 1 FROM connectors.ConnectorOperations o WHERE o.ConnectorType = r.ConnectorType AND o.Status = N'Available');");
+        var engines = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var engine = reader.GetString(0);
+            engines[engine] = ProvidersByEngine.TryGetValue(engine, out var providers)
+                ? new HashSet<string>(providers, StringComparer.Ordinal)
+                : new HashSet<string>(StringComparer.Ordinal);
+        }
+
+        return new RegisteredEngines(engines);
+    }
+}

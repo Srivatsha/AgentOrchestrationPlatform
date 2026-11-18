@@ -191,6 +191,27 @@ public sealed class CatalogValidation
             errors.Add("ConnectorOperationKey must be at most 100 characters of lower-case letters, digits and underscores.");
         }
 
+        // C25: the 'definition' operation exists only with its pin (definition version, connection, operation key); without it the draft
+        // would fall back to the legacy request path. Compared case-insensitively because the catalog lookup is.
+        if (draft.Pin is null && string.Equals(draft.ConnectorOperationKey?.Trim(), ConnectorOperationRule.HttpApiDefinitionOperationKey, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new AgentCatalogValidationException("DEFINITION_PIN_REQUIRED", "The 'definition' operation needs connectorDefinitionVersionId, connectionId and definitionOperationKey.");
+        }
+
+        if (draft.Pin is { } pin)
+        {
+            if (pin.DefinitionVersionId == Guid.Empty || pin.ConnectionId == Guid.Empty
+                || string.IsNullOrWhiteSpace(pin.OperationKey) || pin.OperationKey.Length > 64 || !OperationKeyPattern.IsMatch(pin.OperationKey))
+            {
+                errors.Add("The definition pin needs a definition version id, a connection id and an operation key (lower-case letters, digits and underscores).");
+            }
+
+            if (pin.MaxRecordsPerCall is { } cap && (cap < 1 || cap > 1000))
+            {
+                errors.Add("maxRecordsPerCall must be from 1 to 1,000.");
+            }
+        }
+
         var hasTarget = !string.IsNullOrWhiteSpace(draft.CredentialTargetType);
         var hasScope = !string.IsNullOrWhiteSpace(draft.CredentialScopeName);
         if (hasTarget != hasScope)
