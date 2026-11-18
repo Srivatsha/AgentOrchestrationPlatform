@@ -37,6 +37,14 @@
     },
     {
       "step": 5,
+      "label": "Repository restructure (nothing in parallel)",
+      "chunks": [
+        "build-repo-restructure"
+      ],
+      "note": "Owner, 2026-11-17: src grouped into one folder per component (option A), tests flat, Skeleton kept. Only after the connector framework and workflow names merge, with no other branch open."
+    },
+    {
+      "step": 6,
       "label": "Data and MCP engines",
       "chunks": [
         "build-data-engine-relational",
@@ -46,7 +54,7 @@
       "note": "Can run in parallel, two at a time. SQL Server, PostgreSQL, Oracle; MongoDB, CSV, Excel, S3, Azure Blob; MCP."
     },
     {
-      "step": 6,
+      "step": 7,
       "label": "Browser engine",
       "chunks": [
         "build-browser-engine"
@@ -54,7 +62,7 @@
       "note": "Playwright for .NET."
     },
     {
-      "step": 7,
+      "step": 8,
       "label": "Agent contracts",
       "chunks": [
         "build-agent-contracts"
@@ -62,7 +70,7 @@
       "note": "ADR 0002: typed input and output, envelope, submit_result, transform node."
     },
     {
-      "step": 8,
+      "step": 9,
       "label": "Starter agents",
       "chunks": [
         "build-starter-agents"
@@ -70,7 +78,7 @@
       "note": "Six templates, each with only its minimum tools, generated from the tenant's connections (\"Generate tools\" from a connection, plus a template wizard); no pre-created tools for every combination."
     },
     {
-      "step": 9,
+      "step": 10,
       "label": "Agent scope",
       "chunks": [
         "build-agent-sharing"
@@ -78,7 +86,7 @@
       "note": "Tenant or project scope, Promote to Tenant, Scope filter in Agent Hub."
     },
     {
-      "step": 10,
+      "step": 11,
       "label": "Capability catalog",
       "chunks": [
         "build-capability-catalog-and-assistant"
@@ -86,7 +94,7 @@
       "note": "One catalog for Studio and Agent Hub, one platform assistant."
     },
     {
-      "step": 11,
+      "step": 12,
       "label": "Prompt library",
       "chunks": [
         "build-prompt-library"
@@ -94,7 +102,7 @@
       "note": ""
     },
     {
-      "step": 12,
+      "step": 13,
       "label": "Administration (Tier 9)",
       "chunks": [
         "build-tenant-settings",
@@ -105,7 +113,7 @@
       "note": "Approval routing also fixes SLA escalations not notifying Admins."
     },
     {
-      "step": 13,
+      "step": 14,
       "label": "Operate and report (Tier 11)",
       "chunks": [
         "build-operations-console",
@@ -117,7 +125,7 @@
       "note": ""
     },
     {
-      "step": 14,
+      "step": 15,
       "label": "Natural-language queries",
       "chunks": [
         "build-nl-data-query"
@@ -125,7 +133,7 @@
       "note": "Owner: last stage of the connector work."
     },
     {
-      "step": 15,
+      "step": 16,
       "label": "Network boundaries (last)",
       "chunks": [
         "build-network-boundaries"
