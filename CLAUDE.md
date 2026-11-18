@@ -16,7 +16,7 @@ Every agent and session reads this file first. Keep it short and true; the detai
 - `planning/`: the target design. `component-technical-specification.md` (§§1–23) and `data-model-specification.md` describe what should exist; `docs/platform-status.md` describes what does.
 
 ## Layout
-- `src/<Component>/AgentPlatform.<Component>.{Domain,Application,Infrastructure,Api|Worker}`: one folder per component (21 of them, e.g. `src/PlatformApi`, `src/Artifacts`), Clean Architecture inside. Project, assembly and namespace names carry no folder prefix.
+- `src/<Component>/AgentPlatform.<Component>.{Domain,Application,Infrastructure,Api|Worker}`: one folder per component (22 of them, e.g. `src/PlatformApi`, `src/Artifacts`, `src/Secrets`), Clean Architecture inside. Project, assembly and namespace names carry no folder prefix.
   - Domain references nothing.
   - Application references only Domain.
   - Only `Program.cs` imports Infrastructure.
@@ -62,6 +62,7 @@ cd frontend/console; npm run build; npx vitest run
 - **Callers:** every request is a user principal (personas) or a service principal (service account plus `svc.*` permission set in `tenancy.ServiceAccounts`/`ServicePermissions`/`ServiceAccountPermissions`). User routes refuse service principals; `/internal/v1` refuses users. Never give a service account a persona or a user a `svc.*` code.
 - **Service tokens:** RS256/ES256. The Runner holds the private key; the Platform API holds only the public key. Dev keys are generated into git-ignored folders; never commit key material.
 - **Lease tests:** any test that queries `sys.dm_exec_sessions`/`dm_tran_locks` or KILLs a session must filter on `DB_ID()`; the owner's Platform API holds a lease session on the same SQL instance.
+- **Secrets:** every platform secret (keys, signing keys, connection-string passwords, Broker credentials) comes through `IPlatformSecretProvider`; production refuses secrets from configuration or the environment; no vault SDK or vault HTTP code outside `src/Secrets/*Adapters*`; never log a secret name or value. See `docs/secrets.md`.
 - **Connectors:** operations are data in `connectors.ConnectorOperations`; only Available operations may be used, and today only HttpApi `request` has a runtime (`ConnectorOperationRule.HasRuntime`). Node types come from `NodeTypeDescriptorCatalog`, which Studio must match exactly.
 - **Tool archive:** `tools.archive` (Admin only) gates archive, unarchive and `?includeArchived=true`. Tool publish stays maker-checker (`tools.publish`).
 - **Telemetry:** only `AgentPlatform.Observability.OpenTelemetry` and the hosts reference `OpenTelemetry.*` (architecture test). Component code uses `ILlmSpanEmitter`, `ILlmCallTelemetryPublisher` and System.Diagnostics, with names from `TelemetryAttributeNames` and `TelemetryNames`. Never put secrets, key ids, prompts or run ids in span attributes or metric labels.
