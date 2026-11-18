@@ -98,7 +98,7 @@ public interface IWorkflowDefinitionStore : IWorkflowVersionReader
     /// <paramref name="workflowId"/> does not resolve to a workflow visible to the current tenant.</exception>
     /// <exception cref="Domain.Exceptions.WorkflowNameAlreadyExistsException">Thrown when
     /// <paramref name="name"/> is already taken by a different workflow within the calling tenant
-    /// - the real <c>UQ_WorkflowDefinitions_TenantName</c> constraint is the actual backstop here
+    /// - the real <c>UQ_WorkflowDefinitions_ProjectName / _NoProjectName</c> constraint is the actual backstop here
     /// too, exactly like <see cref="CreateAsync"/>'s own translation.</exception>
     Task UpdateAsync(WorkflowId workflowId, string name, string? description);
 

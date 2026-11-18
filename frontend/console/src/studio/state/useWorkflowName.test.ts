@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { mockServer } from '../../api/mocks/server';
-import { useWorkflowName } from './useWorkflowName';
+import { useWorkflowIdentity, useWorkflowName } from './useWorkflowName';
 import { API_BASE_URL } from '../api/config';
 
 describe('useWorkflowName', () => {
@@ -55,5 +55,30 @@ describe('useWorkflowName', () => {
     const { result } = renderHook(() => useWorkflowName('ghost', null));
 
     await waitFor(() => expect(result.current).toBeNull());
+  });
+});
+
+describe('useWorkflowIdentity', () => {
+  it('returns the project name from the selected project\'s list hit', async () => {
+    mockServer.use(
+      http.get(`${API_BASE_URL}/api/v1/workflows`, () =>
+        HttpResponse.json([
+          { workflowId: 'wf-1', name: 'Intake', description: null, projectId: 'proj-1', projectName: 'Claims', createdAtUtc: '2026-01-01T00:00:00Z' },
+        ]),
+      ),
+    );
+    const { result } = renderHook(() => useWorkflowIdentity('wf-1', 'proj-1'));
+    await waitFor(() => expect(result.current).toEqual({ name: 'Intake', projectName: 'Claims' }));
+  });
+
+  it('returns the project name from the fallback summary when there is no list hit', async () => {
+    mockServer.use(
+      http.get(`${API_BASE_URL}/api/v1/workflows`, () => HttpResponse.json([])),
+      http.get(`${API_BASE_URL}/api/v1/workflows/:workflowId`, () =>
+        HttpResponse.json({ workflowId: 'wf-2', name: 'Intake', description: null, projectId: 'proj-2', projectName: 'Underwriting', createdAtUtc: '2026-01-01T00:00:00Z' }),
+      ),
+    );
+    const { result } = renderHook(() => useWorkflowIdentity('wf-2', null));
+    await waitFor(() => expect(result.current).toEqual({ name: 'Intake', projectName: 'Underwriting' }));
   });
 });

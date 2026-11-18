@@ -56,7 +56,7 @@ public static class WorkflowDefinitionEndpoints
     /// body-supplied creator would let any caller attribute a workflow to someone else.</param>
     /// <param name="http">The request context, for the validated caller identity.</param>
     /// <param name="store">The injected <see cref="IWorkflowDefinitionStore"/>.</param>
-    /// <returns>201 with the new workflow's id; 401 with no valid caller; 409 if the name is already taken in this tenant.</returns>
+    /// <returns>201 with the new workflow's id; 401 with no valid caller; 409 if the name is already taken in this project (or among workflows with no project).</returns>
     private static async Task<IResult> CreateAsync(
         CreateWorkflowHttpRequest request, HttpContext http, IWorkflowDefinitionStore store, IProjectAccessPolicy policy, ITenantContextAccessor tenant)
     {
@@ -80,7 +80,8 @@ public static class WorkflowDefinitionEndpoints
         }
         catch (WorkflowNameAlreadyExistsException)
         {
-            // Generic on purpose: names are unique per tenant, so a precise message could reveal a name used in a hidden project.
+            // Generic on purpose (unchanged wording and code): the clash can only be inside the caller's own project (or among
+            // workflows with no project), but the answer stays fixed so it never echoes the name or any id.
             return Results.Conflict(new { error = WorkflowNameAlreadyExistsException.PublicMessage, code = WorkflowNameAlreadyExistsException.ErrorCode });
         }
     }
@@ -95,7 +96,14 @@ public static class WorkflowDefinitionEndpoints
     /// <param name="workflowId">The workflow, from the route.</param>
     /// <param name="store">The injected <see cref="IWorkflowDefinitionStore"/>.</param>
     /// <returns>200 with the summary; 404 if the workflow isn't visible to this tenant.</returns>
-    private static async Task<IResult> GetAsync(Guid workflowId, IWorkflowDefinitionStore store)
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the summary through the tenant-filtered store (a miss is 404; RequireProjectAccess already gated the route).
+    /// 2. Resolve the project's name through IProjectReader, released only if the caller's scope allows the project.
+    /// 3. Return the summary with ProjectName (null for a workflow with no project).
+    /// </remarks>
+    private static async Task<IResult> GetAsync(
+        Guid workflowId, HttpContext http, IWorkflowDefinitionStore store, IProjectAccessPolicy policy, IProjectReader projects, ITenantContextAccessor tenant)
     {
         var summary = await store.GetAsync(new WorkflowId(workflowId)).ConfigureAwait(false);
         if (summary is null)
@@ -103,7 +111,30 @@ public static class WorkflowDefinitionEndpoints
             return Results.NotFound();
         }
 
-        return Results.Ok(new WorkflowSummaryHttpDto(summary.WorkflowId, summary.Name, summary.Description, summary.ProjectId, summary.CreatedAtUtc));
+        var names = await ResolveNamesAsync(http, policy, projects, tenant, new Guid?[] { summary.ProjectId }).ConfigureAwait(false);
+        return Results.Ok(new WorkflowSummaryHttpDto(summary.WorkflowId, summary.Name, summary.Description, summary.ProjectId, summary.CreatedAtUtc, ProjectNameResolver.NameOf(names, summary.ProjectId)));
+    }
+
+    /// <summary>
+    /// Resolves the display names of the given projects for the calling user, releasing only the names of projects
+    /// the caller's access scope allows (an unresolvable caller gets none).
+    /// </summary>
+    /// <param name="http">The request, for the validated caller.</param>
+    /// <param name="policy">The single project-access policy.</param>
+    /// <param name="projects">The project reader.</param>
+    /// <param name="tenant">The validated tenant context.</param>
+    /// <param name="projectIds">The project ids to name.</param>
+    /// <returns>A map from project id to name.</returns>
+    private static async Task<IReadOnlyDictionary<Guid, string>> ResolveNamesAsync(
+        HttpContext http, IProjectAccessPolicy policy, IProjectReader projects, ITenantContextAccessor tenant, IEnumerable<Guid?> projectIds)
+    {
+        if (!CallerIdentity.TryGetUserId(http.User, out var caller))
+        {
+            return new Dictionary<Guid, string>();
+        }
+
+        var scope = await policy.GetAccessScopeAsync(tenant.Current.Value, caller.Value, http.RequestAborted).ConfigureAwait(false);
+        return await ProjectNameResolver.ResolveAsync(projects, scope, projectIds).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -115,7 +146,7 @@ public static class WorkflowDefinitionEndpoints
     /// <param name="request">The new name/description.</param>
     /// <param name="store">The injected <see cref="IWorkflowDefinitionStore"/>.</param>
     /// <returns>204 on success; 404 if the workflow isn't visible to this tenant; 409 if the new
-    /// name is already taken by a different workflow in this tenant.</returns>
+    /// name is already taken by a different workflow in the same project (or among workflows with no project).</returns>
     private static async Task<IResult> UpdateAsync(Guid workflowId, UpdateWorkflowHttpRequest request, IWorkflowDefinitionStore store)
     {
         try
@@ -129,7 +160,7 @@ public static class WorkflowDefinitionEndpoints
         }
         catch (WorkflowNameAlreadyExistsException)
         {
-            // Generic on purpose: names are unique per tenant, so a precise message could reveal a name used in a hidden project.
+            // Generic on purpose (unchanged wording and code); the rename never moves the workflow, so the clash is inside its own project.
             return Results.Conflict(new { error = WorkflowNameAlreadyExistsException.PublicMessage, code = WorkflowNameAlreadyExistsException.ErrorCode });
         }
     }
@@ -169,7 +200,7 @@ public static class WorkflowDefinitionEndpoints
     /// <param name="projectId">Optional project filter, from the query string.</param>
     /// <param name="store">The injected <see cref="IWorkflowDefinitionStore"/>.</param>
     private static async Task<IResult> ListAsync(
-        Guid? projectId, HttpContext http, IWorkflowDefinitionStore store, IProjectAccessPolicy policy, ITenantContextAccessor tenant)
+        Guid? projectId, HttpContext http, IWorkflowDefinitionStore store, IProjectAccessPolicy policy, IProjectReader projects, ITenantContextAccessor tenant)
     {
         if (!CallerIdentity.TryGetUserId(http.User, out var caller))
         {
@@ -177,9 +208,11 @@ public static class WorkflowDefinitionEndpoints
         }
 
         // Project membership: filtered in the query; a project filter the caller cannot reach yields an empty list, like an unknown project.
+        // Names repeat across projects now, so each row also carries its project's name (only for a project the scope allows).
         var scope = await policy.GetAccessScopeAsync(tenant.Current.Value, caller.Value, http.RequestAborted).ConfigureAwait(false);
         var summaries = await store.ListAsync(projectId, scope.Unrestricted ? null : scope.ProjectIds).ConfigureAwait(false);
-        var response = summaries.Select(s => new WorkflowSummaryHttpDto(s.WorkflowId, s.Name, s.Description, s.ProjectId, s.CreatedAtUtc)).ToList();
+        var names = await ProjectNameResolver.ResolveAsync(projects, scope, summaries.Select(s => s.ProjectId)).ConfigureAwait(false);
+        var response = summaries.Select(s => new WorkflowSummaryHttpDto(s.WorkflowId, s.Name, s.Description, s.ProjectId, s.CreatedAtUtc, ProjectNameResolver.NameOf(names, s.ProjectId))).ToList();
         return Results.Ok(response);
     }
 

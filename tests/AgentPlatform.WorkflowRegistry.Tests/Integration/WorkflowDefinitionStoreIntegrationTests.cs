@@ -189,7 +189,7 @@ public class WorkflowDefinitionStoreIntegrationTests : IAsyncLifetime
         Assert.Equal("A real updated description", record.Description);
     }
 
-    /// <summary>Added 2026-11-01 (Edit Workflow UX gap). Renaming to a name already taken by a DIFFERENT workflow in the same tenant genuinely raises WorkflowNameAlreadyExistsException from the real UQ_WorkflowDefinitions_TenantName constraint, not a pre-check - and the target workflow's own row is left untouched.</summary>
+    /// <summary>Added 2026-11-01 (Edit Workflow UX gap). Renaming to a name already taken by a DIFFERENT workflow in the same scope (here both have no project; since build-workflow-names-per-project names are unique per project) genuinely raises WorkflowNameAlreadyExistsException from the real UQ_WorkflowDefinitions_NoProjectName index, not a pre-check - and the target workflow's own row is left untouched.</summary>
     [Fact]
     public async Task UpdateAsync_RenameToNameAlreadyTakenInSameTenant_ThrowsWorkflowNameAlreadyExistsException_FromTheRealUniqueConstraint()
     {

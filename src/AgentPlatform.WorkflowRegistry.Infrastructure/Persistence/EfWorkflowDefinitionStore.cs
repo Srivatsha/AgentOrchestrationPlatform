@@ -49,7 +49,7 @@ public sealed class EfWorkflowDefinitionStore : IWorkflowDefinitionStore
     /// 1. Resolve the ambient tenant from the DbContext's own IHasTenantContextAccessor -
     ///    identical source the global query filter itself resolves from, so a newly inserted row
     ///    is immediately visible to this same tenant's subsequent reads.
-    /// 2. Insert, letting the real UQ_WorkflowDefinitions_TenantName constraint be the actual
+    /// 2. Insert, letting the real per-project unique indexes (UQ_WorkflowDefinitions_ProjectName / _NoProjectName, 0046) be the actual
     ///    backstop for name collisions (never a check-then-insert race) - matching
     ///    EfProjectStore.InsertAsync's identical precedent.
     /// </remarks>
@@ -276,7 +276,7 @@ public sealed class EfWorkflowDefinitionStore : IWorkflowDefinitionStore
     ///    belongs to a different tenant, both throwing the same WorkflowNotFoundException, exactly
     ///    like SaveDraftAsync's own resolution order.
     /// 2. Mutate Name/Description on the tracked entity and SaveChangesAsync - a UNIQUE
-    ///    (TenantId, Name) violation surfaces as SqlException 2627/2601 and is translated to
+    ///    (TenantId, ProjectId, Name) violation (the workflow's own, unchanged project; UpdateAsync never moves a workflow) surfaces as SqlException 2627/2601 and is translated to
     ///    WorkflowNameAlreadyExistsException, exactly like CreateAsync's own identical translation.
     /// </remarks>
     public async Task UpdateAsync(WorkflowId workflowId, string name, string? description)

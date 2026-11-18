@@ -139,6 +139,9 @@ export interface ApprovalTask {
   workflowId: string | null;
   workflowName: string | null;
   workflowVersionNumber: number | null;
+  /** The workflow's project; absent or null when it has none or the caller cannot reach it. */
+  projectId?: string | null;
+  projectName?: string | null;
   resolvedBy: string | null;
   resolvedByName: string | null;
   /** "Approved" or "Rejected" once decided; null while pending or when closed by cancellation. */

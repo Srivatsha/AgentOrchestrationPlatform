@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react';
 import { Dialog } from './Dialog';
 import { useClients } from '../clients/ClientProvider';
 import { ApiError } from '../api/errors';
+import { workflowOptionLabel } from './WorkflowNameWithProject';
 import { useWorkflowOptions } from '../hooks/useWorkflowOptions';
 import { RUN_ENVIRONMENT, parseRunInput, resolveRunTarget, type RunTarget } from '../studio/domain/runs/runView';
 
@@ -115,7 +116,7 @@ export function StartRunDialog({ projectId, onClose, onStarted }: StartRunDialog
               <option value="">Choose a workflow…</option>
               {workflows.map((w) => (
                 <option key={w.workflowId} value={w.workflowId}>
-                  {w.name}
+                  {workflowOptionLabel(w.name, w.projectName)}
                 </option>
               ))}
             </select>

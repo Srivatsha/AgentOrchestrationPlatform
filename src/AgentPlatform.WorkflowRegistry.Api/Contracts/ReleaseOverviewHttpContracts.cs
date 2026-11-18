@@ -17,13 +17,14 @@ public sealed record ReleaseEnvironmentHttpDto(
     string? PromotedByDisplayName,
     bool DraftAheadOfLive);
 
-/// <summary>One workflow's row.</summary>
+/// <summary>One workflow's row. ProjectName (added by build-workflow-names-per-project) is the owning project's name, resolved server-side for a project the caller may reach; null for no project.</summary>
 public sealed record ReleaseWorkflowHttpDto(
     Guid WorkflowId,
     string Name,
     Guid? ProjectId,
     ReleaseDraftHttpDto? LatestDraft,
-    IReadOnlyList<ReleaseEnvironmentHttpDto> Environments);
+    IReadOnlyList<ReleaseEnvironmentHttpDto> Environments,
+    string? ProjectName = null);
 
 /// <summary>One page of the overview.</summary>
 public sealed record ReleaseOverviewHttpResponse(

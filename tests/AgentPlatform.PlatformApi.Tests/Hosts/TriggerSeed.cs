@@ -71,19 +71,34 @@ public sealed class TriggerSeed
     /// <param name="userId">The author.</param>
     /// <param name="promoted">Whether to promote the version.</param>
     /// <param name="deleted">Whether the workflow is soft-deleted.</param>
+    /// <param name="name">The workflow name; defaults to a unique one. Pass the same name for two workflows in different projects.</param>
+    /// <param name="projectId">The workflow's project, or null for none.</param>
     /// <returns>The workflow id and the version id.</returns>
-    public async Task<(Guid WorkflowId, Guid VersionId)> CreateWorkflowAsync(Guid tenantId, Guid userId, bool promoted = true, bool deleted = false)
+    public async Task<(Guid WorkflowId, Guid VersionId)> CreateWorkflowAsync(Guid tenantId, Guid userId, bool promoted = true, bool deleted = false, string? name = null, Guid? projectId = null)
     {
         var workflowId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         await ExecAsync(@"
-            INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, Description, CreatedBy, CreatedAt, DeletedAt)
-            VALUES (@W, @T, @N, 'trigger test', @U, SYSUTCDATETIME(), CASE WHEN @D = 1 THEN SYSUTCDATETIME() END);
+            INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, Description, CreatedBy, CreatedAt, DeletedAt, ProjectId)
+            VALUES (@W, @T, @N, 'trigger test', @U, SYSUTCDATETIME(), CASE WHEN @D = 1 THEN SYSUTCDATETIME() END, @Proj);
             INSERT INTO registry.WorkflowVersions (WorkflowVersionId, WorkflowId, VersionNumber, GraphDocument, ContentHash, Status, AuthorId, CreatedAt)
             VALUES (@V, @W, 1, @G, HASHBYTES('SHA2_256', @G), 'Draft', @U, SYSUTCDATETIME());
             IF @P = 1 INSERT INTO registry.WorkflowPromotions (WorkflowId, Environment, PromotedVersionId) VALUES (@W, 'Dev', @V);",
-            ("@W", workflowId), ("@T", tenantId), ("@N", $"PlatformApiTests {workflowId:N}"), ("@U", userId), ("@V", versionId), ("@P", promoted), ("@D", deleted), ("@G", GraphJson));
+            ("@W", workflowId), ("@T", tenantId), ("@N", name ?? $"PlatformApiTests {workflowId:N}"), ("@U", userId), ("@V", versionId), ("@P", promoted), ("@D", deleted), ("@G", GraphJson), ("@Proj", (object?)projectId ?? DBNull.Value));
         return (workflowId, versionId);
+    }
+
+    /// <summary>Creates an active project of the tenant.</summary>
+    /// <param name="tenantId">The owning tenant.</param>
+    /// <param name="userId">The creating user.</param>
+    /// <param name="name">The project name.</param>
+    /// <returns>The project id.</returns>
+    public async Task<Guid> CreateProjectAsync(Guid tenantId, Guid userId, string name)
+    {
+        var projectId = Guid.NewGuid();
+        await ExecAsync("INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy, CreatedAt) VALUES (@P, @T, @N, 1, @U, SYSUTCDATETIME());",
+            ("@P", projectId), ("@T", tenantId), ("@N", name), ("@U", userId));
+        return projectId;
     }
 
     /// <summary>Inserts a trigger row directly (used for disabled or foreign triggers the admin service would not create).</summary>
