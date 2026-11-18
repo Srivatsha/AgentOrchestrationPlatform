@@ -33,6 +33,7 @@ using AgentPlatform.AgentRuntime.Infrastructure.SessionManagement;
 using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.AgentToolkit.Infrastructure.DependencyInjection;
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;
+using AgentPlatform.Artifacts.Infrastructure;
 using AgentPlatform.LlmGateway.Application.Interfaces;
 using AgentPlatform.LlmGateway.Infrastructure.DependencyInjection;
 using AgentPlatform.LlmGateway.Infrastructure.ExternalServices;
@@ -83,8 +84,9 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
     ///    component's own DurableTaskWorkflowEventPublisher.
     /// 9. Register every real INodeExecutor and INodeExecutorRegistry.
     /// </remarks>
-    public static IServiceCollection AddAgentRunnerInfrastructureCore(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddAgentRunnerInfrastructureCore(this IServiceCollection services, IConfiguration configuration, string? environmentName = null)
     {
+        environmentName ??= Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") ?? Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? "Production";
         var connectionString = configuration.GetConnectionString("AgentRunner")
             ?? @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;";
 
@@ -203,6 +205,26 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Interfaces.ITenantAgentSettingsStore>(_ => new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlTenantAgentSettingsStore(connectionString));
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Interfaces.ITenantAgentSettingsService, AgentPlatform.AgentCatalog.Application.Services.TenantAgentSettingsService>();
         services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.PinnedAgentLoader>();
+
+        // build-connector-framework: the definition path. Definition versions, connections and revisions are read by id and tenant; the manifest is
+        // re-validated by the one shared validator; the HTTP engine and the artifact store (encrypted, Runner only) complete the path.
+        services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.IConnectorDefinitionStore>(_ => new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlConnectorDefinitionStore(connectionString));
+        services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.IConnectionStore>(_ => new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlConnectionStore(connectionString));
+        services.AddSingleton<AgentPlatform.AgentToolkit.Application.Manifests.ConnectorManifestValidator>();
+        services.AddArtifactsForRunner(configuration, connectionString, environmentName);
+        services.AddSingleton<AgentPlatform.AgentToolkit.Application.Definitions.IResultArtifactSink, RunnerArtifactSink>();
+        services.AddSingleton(AgentPlatform.AgentToolkit.Infrastructure.Security.ConnectorEgressPolicy.Build(configuration, environmentName));
+        services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.DefinitionToolRuntime>();
+
+        // Test connection (D11), in the execution zone: the probe, the claim worker and the artifact purge's lease.
+        services.AddSingleton<AgentPlatform.AgentToolkit.Infrastructure.ExternalServices.ConnectionProbe>();
+        services.AddSingleton(sp => new ConnectionTestWorker(
+            connectionString,
+            sp.GetRequiredService<AgentPlatform.AgentCatalog.Application.Connectors.IConnectionStore>(),
+            sp.GetRequiredService<AgentPlatform.AgentToolkit.Infrastructure.ExternalServices.ConnectionProbe>(),
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ConnectionTestWorker>>()));
+        AgentPlatform.Coordination.Infrastructure.CoordinationServiceCollectionExtensions.AddCoordinationLeaseTiming(services, configuration);
+        services.AddSingleton<AgentPlatform.Coordination.Application.IDistributedLeaseFactory>(_ => new AgentPlatform.Coordination.Infrastructure.SqlDistributedLeaseFactory(connectionString));
         services.AddSingleton<INodeExecutor, AgentInvokeNodeExecutor>();
         services.AddSingleton<INodeExecutor, DecisionNodeExecutor>();
         services.AddSingleton<INodeExecutor, HumanApprovalNodeExecutor>();
@@ -293,6 +315,11 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<ConnectorCatalogRegistrationHostedService>();
         services.AddHostedService(sp => sp.GetRequiredService<ConnectorCatalogRegistrationHostedService>());
         services.AddHostedService<AgentRunnerWorkerHostedService>();
+
+        // Connection tests are claimed here, never in the Platform API; the artifact purge runs under a SQL lease (one instance at a time).
+        services.AddHostedService<ConnectionTestHostedService>();
+        services.AddHostedService<ArtifactPurgeHostedService>();
+        services.AddHostedService<ArtifactStoreStatusLogger>();
 
         return services;
     }

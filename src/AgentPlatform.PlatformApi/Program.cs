@@ -18,6 +18,7 @@
 using AgentPlatform.ApprovalsHitl.Api.Auth;
 using AgentPlatform.ApprovalsHitl.Api.Endpoints;
 using AgentPlatform.ApprovalsHitl.Infrastructure.DependencyInjection;
+using AgentPlatform.Artifacts.Infrastructure;
 using AgentPlatform.IdentityAccess.Application.Models;
 using AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection;
 using AgentPlatform.Observability.OpenTelemetry;
@@ -98,6 +99,14 @@ builder.Services.AddCors(options =>
 builder.Services.AddApprovalsHitl(builder.Configuration);
 builder.Services.AddApprovalsHitlDurableTaskPublisher(builder.Configuration);
 builder.Services.AddWebApiGatewayCore(builder.Configuration);
+
+// The artifact store, READ-ONLY (build-connector-framework C49): a read-only backend reader, the metadata reader, the content reader, the audit log and
+// the retention setting. No writer, deleter or purge exists in this host's provider. A configured backend with a missing or invalid active key stops
+// the host here.
+builder.Services.AddArtifactsReadOnly(
+    builder.Configuration,
+    primaryConnection ?? @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;",
+    builder.Environment.EnvironmentName);
 
 // Api-layer registrations of each component (Application contracts only).
 builder.Services.AddApprovalsApi();

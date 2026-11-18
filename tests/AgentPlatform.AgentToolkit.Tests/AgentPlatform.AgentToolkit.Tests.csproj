@@ -30,7 +30,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Small committed import fixtures (an OpenAPI in JSON and YAML, a Postman collection), copied next to the test assembly. -->
+    <Content Include="Fixtures\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+    <Compile Include="..\Shared\LoopbackServer.cs" Link="TestSupport\LoopbackServer.cs" />
     <Compile Include="..\Shared\ConnectorCatalogTestSeed.cs" Link="TestSupport\ConnectorCatalogTestSeed.cs" />
   </ItemGroup>
 

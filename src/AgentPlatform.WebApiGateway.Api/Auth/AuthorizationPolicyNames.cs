@@ -58,6 +58,15 @@ public static class AuthorizationPolicyNames
     /// <summary>Archiving and unarchiving a tool (section 21, owner decision 2026-11-13): <c>tools.archive</c>.</summary>
     public const string CanArchiveTool = User + PermissionCodes.ToolsArchive;
 
+    /// <summary>Connector definitions and connections: create, edit, import, deprecate, archive, test request (build-connector-framework): <c>connectors.manage</c>.</summary>
+    public const string CanManageConnectors = User + PermissionCodes.ConnectorsManage;
+
+    /// <summary>Publishing a connector definition version and activating a connection revision: <c>connectors.publish</c>.</summary>
+    public const string CanPublishConnectors = User + PermissionCodes.ConnectorsPublish;
+
+    /// <summary>Downloading the raw content of a result artifact (build-connector-framework, D10): <c>artifacts.download</c>; project access is checked inside the controller.</summary>
+    public const string CanDownloadArtifact = User + PermissionCodes.ArtifactsDownload;
+
     /// <summary>Tenant routing, require-project-keys and provider keys: <c>llm.settings.manage</c>.</summary>
     public const string CanManageLlmSettings = User + PermissionCodes.LlmSettingsManage;
 

@@ -40,6 +40,7 @@ public sealed record ConnectorSummaryHttpDto(
 /// <param name="Risk">Normal or High.</param>
 /// <param name="Status">Available or Planned.</param>
 /// <param name="MinConnectorVersion">The minimum connector version.</param>
+/// <param name="IsInternal">Always false on this route: internal engine entries are never listed. Kept for the Console contract (pickableOperation.ts).</param>
 public sealed record ConnectorOperationHttpDto(
     string ConnectorType,
     string OperationKey,
@@ -52,7 +53,8 @@ public sealed record ConnectorOperationHttpDto(
     string? CredentialScopeHint,
     string Risk,
     string Status,
-    string MinConnectorVersion);
+    string MinConnectorVersion,
+    bool IsInternal = false);
 
 /// <summary>Response of GET /api/v1/connectors/{type}/operations.</summary>
 /// <param name="ConnectorType">The connector type key asked for.</param>

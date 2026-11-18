@@ -34,7 +34,14 @@ public sealed class ConnectorManifestParserTests
         Assert.Equal("1.0.0", definition.Version);
         Assert.Equal("HttpApi", definition.EngineType);
         Assert.Empty(definition.Capabilities);
-        var request = Assert.Single(definition.Operations);
+        // build-connector-framework: the Builtin 'definition' operation (Read) sits beside the legacy 'request' operation.
+        Assert.Equal(new[] { "request", "definition" }, definition.Operations.Select(o => o.OperationKey).ToArray());
+        var definitionOperation = definition.Operations.Single(o => o.OperationKey == "definition");
+        Assert.Equal(ConnectorOperationStatus.Available, definitionOperation.Status);
+        Assert.Equal(ConnectorOperationSideEffect.Read, definitionOperation.SideEffect);
+        Assert.True(definitionOperation.IsInternal);
+        Assert.False(definition.Operations.Single(o => o.OperationKey == "request").IsInternal);
+        var request = definition.Operations.Single(o => o.OperationKey == "request");
         Assert.Equal("request", request.OperationKey);
         Assert.Equal(ConnectorOperationStatus.Available, request.Status);
         Assert.Equal(ConnectorOperationSideEffect.Write, request.SideEffect);
@@ -90,6 +97,23 @@ public sealed class ConnectorManifestParserTests
 
         Assert.Contains(expected, string.Join(" | ", error.Errors));
         Assert.Contains("test.connector.json", error.Message);
+    }
+
+    /// <summary>The optional "internal" flag defaults to false, reads true, and a non-boolean is refused.</summary>
+    [Fact]
+    public void InternalFlag_DefaultsFalse_ReadsTrue_AndMustBeABoolean()
+    {
+        var text = HttpApiManifestText().Replace("\r\n", "\n");
+        var withoutFlag = text.Replace("      \"internal\": true,\n", string.Empty, StringComparison.Ordinal);
+        Assert.NotEqual(text, withoutFlag);
+        Assert.All(ConnectorManifestParser.Parse(withoutFlag, "a.connector.json").Operations, o => Assert.False(o.IsInternal));
+
+        var flagged = ConnectorManifestParser.Parse(text.Replace("\"sortOrder\": 10,", "\"sortOrder\": 10, \"internal\": true,", StringComparison.Ordinal), "b.connector.json");
+        Assert.True(flagged.Operations.Single(o => o.OperationKey == "request").IsInternal);
+
+        var bad = Assert.Throws<ConnectorManifestException>(() =>
+            ConnectorManifestParser.Parse(text.Replace("\"sortOrder\": 10,", "\"sortOrder\": 10, \"internal\": \"yes\",", StringComparison.Ordinal), "c.connector.json"));
+        Assert.Contains("internal of operation 'request' must be true or false", string.Join(" | ", bad.Errors));
     }
 
     /// <summary>Text that is not JSON, not an object, or has no operations array is refused.</summary>

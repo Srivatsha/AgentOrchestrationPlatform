@@ -1,0 +1,27 @@
+{
+  "info": { "name": "Users API", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json" },
+  "variable": [ { "key": "baseUrl", "value": "https://users.example.test/api" } ],
+  "auth": { "type": "basic", "basic": [ { "key": "username", "value": "USERNAME_MARKER_c41" }, { "key": "password", "value": "PASSWORD_MARKER_c41" } ] },
+  "event": [ { "listen": "prerequest", "script": { "exec": [ "pm.environment.set('x', 'PRESCRIPT_MARKER_9');" ] } } ],
+  "item": [
+    {
+      "name": "Get user",
+      "event": [ { "listen": "test", "script": { "exec": [ "pm.test('TEST_SCRIPT_MARKER_7');" ] } } ],
+      "request": {
+        "method": "GET",
+        "header": [ { "key": "Authorization", "value": "Bearer HEADER_TOKEN_MARKER_c41" } ],
+        "auth": { "type": "apikey", "apikey": [ { "key": "key", "value": "X-Api-Key" }, { "key": "value", "value": "APIKEY_VALUE_MARKER_5" }, { "key": "in", "value": "header" } ] },
+        "url": { "raw": "{{baseUrl}}/users/:id?verbose=true", "host": [ "{{baseUrl}}" ], "path": [ "users", ":id" ], "query": [ { "key": "verbose", "value": "true" } ], "variable": [ { "key": "id", "value": "PATH_VAR_MARKER_c41" } ] },
+        "description": "DESCRIPTION_MARKER_c41"
+      },
+      "response": [ { "name": "ok", "body": "{\"access_token\":\"RESPONSE_TOKEN_MARKER_c41\"}" } ]
+    },
+    {
+      "name": "Folder",
+      "item": [
+        { "name": "List users", "request": { "method": "GET", "url": "{{baseUrl}}/users?page=1" } },
+        { "name": "Create user", "request": { "method": "POST", "url": "{{baseUrl}}/users", "body": { "mode": "raw", "raw": "{}" } } }
+      ]
+    }
+  ]
+}

@@ -47,6 +47,19 @@ public sealed class AgentCatalogValidationException : Exception
     /// <param name="error">The problem.</param>
     public AgentCatalogValidationException(string code, string error) : this(new[] { error }) => Code = code;
 
+    /// <summary>Creates the exception for a list of coded problems with masked JSON paths (connector manifests, connections; never values).</summary>
+    /// <param name="code">The overall code, for example MANIFEST_INVALID.</param>
+    /// <param name="details">The problems found; at least one.</param>
+    public AgentCatalogValidationException(string code, IReadOnlyList<ValidationDetail> details)
+        : this(details.Select(d => $"{d.Code} at {d.Path}: {d.Message}").ToList())
+    {
+        Code = code;
+        Details = details;
+    }
+
+    /// <summary>The coded problems with masked paths, or null when the exception carries plain messages only.</summary>
+    public IReadOnlyList<ValidationDetail>? Details { get; }
+
     /// <summary>A machine-readable error code (for example OPERATION_NOT_AVAILABLE), or null for an ordinary validation problem.</summary>
     public string? Code { get; }
 }
@@ -77,4 +90,25 @@ public sealed class AgentCatalogPreconditionRequiredException : Exception
     /// <summary>Creates the exception.</summary>
     public AgentCatalogPreconditionRequiredException()
         : base("Publishing requires an If-Match header carrying the version's row version, so that exactly the content that was reviewed is published.") { }
+}
+
+/// <summary>One coded validation problem: a stable code, a masked JSON path and fixed text. Never a submitted value.</summary>
+/// <param name="Code">Stable machine-readable code.</param>
+/// <param name="Path">Masked JSON path.</param>
+/// <param name="Message">Fixed explanatory text.</param>
+public sealed record ValidationDetail(string Code, string Path, string Message);
+
+/// <summary>Maker-checker refusal for connector definitions and connection revisions (build-connector-framework, C4, C18): HTTP 403 with code MAKER_CHECKER.</summary>
+public sealed class ConnectorMakerCheckerException : Exception
+{
+    /// <summary>Creates the exception.</summary>
+    /// <param name="message">Why a different person must act; contains no request content.</param>
+    public ConnectorMakerCheckerException(string message) : base(message) { }
+}
+
+/// <summary>A per-tenant rate limit was hit (test connection, C29): HTTP 429.</summary>
+public sealed class ConnectorRateLimitedException : Exception
+{
+    /// <summary>Creates the exception.</summary>
+    public ConnectorRateLimitedException() : base("Too many requests; try again in a minute.") { }
 }

@@ -24,6 +24,8 @@ import { HttpConnectorCatalogClient } from '../api/HttpConnectorCatalogClient';
 import type { IConnectorCatalogClient } from '../api/IConnectorCatalogClient';
 import { HttpConnectorOperationsClient } from '../api/HttpConnectorOperationsClient';
 import type { IConnectorOperationsClient } from '../api/IConnectorOperationsClient';
+import { HttpArtifactClient, HttpConnectionsClient, HttpConnectorDefinitionsClient } from '../api/HttpConnectorFrameworkClients';
+import type { IArtifactClient, IConnectionsClient, IConnectorDefinitionsClient } from '../api/IConnectorFrameworkClient';
 import { HttpNodeTypeReferenceClient } from '../api/HttpNodeTypeReferenceClient';
 import type { INodeTypeReferenceClient } from '../api/INodeTypeReferenceClient';
 import { HttpRunStepDetailsClient } from '../api/HttpRunStepDetailsClient';
@@ -70,6 +72,12 @@ export interface Clients {
   connectorCatalogClient: IConnectorCatalogClient;
   /** Agent Hub and the tool editor: the connector operations catalog (counts, operations, Available or Planned). */
   connectorOperationsClient: IConnectorOperationsClient;
+  /** Agent Hub: tenant connector definitions, versions, import and export (build-connector-framework). */
+  connectorDefinitionsClient: IConnectorDefinitionsClient;
+  /** Agent Hub: tenant connections, revisions and test connection (build-connector-framework). */
+  connectionsClient: IConnectionsClient;
+  /** Artifact metadata, download and the retention setting (build-connector-framework). */
+  artifactClient: IArtifactClient;
   /** Agent Hub and Workflow Studio: the server's node type descriptors (`GET /api/v1/node-types`). */
   nodeTypeReferenceClient: INodeTypeReferenceClient;
   /** Write operations on runs (start, cancel, run again). Only the views that act on runs read this one (ISP). */
@@ -117,6 +125,9 @@ function defaultClients(): Clients {
     toolCatalogClient: new HttpToolCatalogClient(),
     connectorCatalogClient: new HttpConnectorCatalogClient(),
     connectorOperationsClient: new HttpConnectorOperationsClient(),
+    connectorDefinitionsClient: new HttpConnectorDefinitionsClient(),
+    connectionsClient: new HttpConnectionsClient(),
+    artifactClient: new HttpArtifactClient(),
     nodeTypeReferenceClient: new HttpNodeTypeReferenceClient(),
     runControlClient: runsClient,
     runTimelineClient: runsClient,

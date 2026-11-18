@@ -86,7 +86,7 @@ public sealed class ToolkitInvokerAdapter : HarnessInterfaces.IToolInvoker
             return Refusal(request, refusal, "This connector operation is not available on this platform, so nothing was run.", HarnessModels.ToolInvocationErrorKind.Refused);
         }
 
-        if (!ConnectorOperationRule.HasRuntime(connectorType, availability.EffectiveOperationKey))
+        if (!ConnectorOperationRule.IsLegacyRequest(connectorType, availability.EffectiveOperationKey))
         {
             return Refusal(request, ConnectorOperationRule.NotAvailableCode, "This connector operation has no runtime on this path, so nothing was run.", HarnessModels.ToolInvocationErrorKind.Refused);
         }

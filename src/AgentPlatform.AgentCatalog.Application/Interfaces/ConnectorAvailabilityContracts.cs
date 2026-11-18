@@ -14,14 +14,16 @@ namespace AgentPlatform.AgentCatalog.Application.Interfaces;
 /// <param name="EffectiveOperationKey">The operation key that was judged: the stored key, else the connector's default (HttpApi: request), else null.</param>
 /// <param name="OperationStatus">The catalog Status of that operation, or null when it does not resolve (no row, no effective key, or not a platform built-in).</param>
 /// <param name="ConnectorHasAvailableOperation">Whether the connector has at least one Available operation. False when it has none or is not a platform built-in.</param>
+/// <param name="OperationIsInternal">Whether the catalog flags the operation internal (the HttpApi 'definition' engine entry). Callers of this reader hold no tool pin, so a flagged operation is always a direct pick and is refused with OPERATION_NOT_AVAILABLE.</param>
 public sealed record ConnectorAvailability(
     string ConnectorType,
     string? EffectiveOperationKey,
     string? OperationStatus,
-    bool ConnectorHasAvailableOperation)
+    bool ConnectorHasAvailableOperation,
+    bool OperationIsInternal = false)
 {
     /// <summary>Gets CONNECTOR_NOT_AVAILABLE, OPERATION_NOT_AVAILABLE, or null when the operation may run.</summary>
-    public string? RefusalCode => ConnectorOperationRule.RefusalCode(OperationStatus, ConnectorHasAvailableOperation);
+    public string? RefusalCode => ConnectorOperationRule.RefusalCode(OperationStatus, ConnectorHasAvailableOperation, OperationIsInternal);
 }
 
 /// <summary>Reads connector and operation availability from the operations catalog.</summary>

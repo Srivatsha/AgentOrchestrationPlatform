@@ -45,7 +45,15 @@ public sealed class ConnectorRegistrationRealDatabaseTests
     /// <param name="mutate">An optional change to the manifest text, applied before parsing.</param>
     private static ConnectorDefinition DefinitionFor(string type, Func<string, string>? mutate = null)
     {
-        var text = Manifests.ConnectorManifestParserTests.HttpApiManifestText().Replace("\"connectorType\": \"HttpApi\"", $"\"connectorType\": \"{type}\"", StringComparison.Ordinal);
+        // These tests are about one operation's registration behaviour: use the request operation only (the 'definition' operation has its own tests).
+        var node = System.Text.Json.Nodes.JsonNode.Parse(Manifests.ConnectorManifestParserTests.HttpApiManifestText())!.AsObject();
+        var operations = node["operations"]!.AsArray();
+        foreach (var extra in operations.Where(o => o!["key"]!.GetValue<string>() != "request").ToList())
+        {
+            operations.Remove(extra);
+        }
+
+        var text = node.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }).Replace("\"connectorType\": \"HttpApi\"", $"\"connectorType\": \"{type}\"", StringComparison.Ordinal);
         return ConnectorManifestParser.Parse(mutate is null ? text : mutate(text), $"{type}.connector.json");
     }
 
@@ -327,9 +335,9 @@ public sealed class ConnectorRegistrationRealDatabaseTests
         }
     }
 
-    /// <summary>An operation the definition no longer declares is not deleted and not changed by the registration.</summary>
+    /// <summary>N3 (C51): an operation the definition no longer declares is not deleted but demoted to Planned, and counted.</summary>
     [Fact]
-    public async Task OperationNoLongerDeclared_IsKeptUnchanged_AndCounted()
+    public async Task UndeclaredBuiltinOperationDemoted()
     {
         var type = NewType();
         try
@@ -343,12 +351,44 @@ public sealed class ConnectorRegistrationRealDatabaseTests
             var result = await RegisterAsync(DefinitionFor(type), type);
 
             Assert.Equal(1, result.OperationsNotDeclared);
-            Assert.Equal(("Available", 1), ((await OperationAsync(type, "old_op")).Status, (await OperationAsync(type, "old_op")).SchemaVersion));
+            Assert.Equal(("Planned", 1), ((await OperationAsync(type, "old_op")).Status, (await OperationAsync(type, "old_op")).SchemaVersion));
         }
         finally
         {
             await CleanupAsync(type);
         }
+    }
+
+    /// <summary>Migration 0047: the registrar writes IsInternal from the manifest on insert and converges it on a later start (a row flagged wrongly is corrected).</summary>
+    [Fact]
+    public async Task Registration_WritesIsInternal_OnInsertAndOnConvergence()
+    {
+        var type = NewType();
+        try
+        {
+            var internalDefinition = DefinitionFor(type, text => text.Replace("\"sortOrder\": 10,", "\"sortOrder\": 10, \"internal\": true,", StringComparison.Ordinal));
+            await RegisterAsync(internalDefinition, type);
+            Assert.Equal("1", await ScalarAsync("SELECT CAST(IsInternal AS NVARCHAR(5)) FROM connectors.ConnectorOperations WHERE ConnectorType = @T AND OperationKey = N'request';", ("@T", type)));
+
+            await RegisterAsync(DefinitionFor(type), type);
+            Assert.Equal("0", await ScalarAsync("SELECT CAST(IsInternal AS NVARCHAR(5)) FROM connectors.ConnectorOperations WHERE ConnectorType = @T AND OperationKey = N'request';", ("@T", type)));
+        }
+        finally
+        {
+            await CleanupAsync(type);
+        }
+    }
+
+    /// <summary>Migration 0047: the real HttpApi manifest registers 'definition' as internal and 'request' as not.</summary>
+    [Fact]
+    public async Task RealHttpApiDefinition_RegistersTheDefinitionOperationAsInternal()
+    {
+        var definition = Assert.Single(new EmbeddedConnectorDefinitionSource().GetDefinitions());
+
+        await RegisterAsync(definition, "HttpApi");
+
+        Assert.Equal("1", await ScalarAsync("SELECT CAST(IsInternal AS NVARCHAR(5)) FROM connectors.ConnectorOperations WHERE ConnectorType = N'HttpApi' AND OperationKey = N'definition';"));
+        Assert.Equal("0", await ScalarAsync("SELECT CAST(IsInternal AS NVARCHAR(5)) FROM connectors.ConnectorOperations WHERE ConnectorType = N'HttpApi' AND OperationKey = N'request';"));
     }
 
     /// <summary>Two registrations of a new type racing each other both succeed and leave exactly one connector row and one operation.</summary>

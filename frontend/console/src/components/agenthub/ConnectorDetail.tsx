@@ -15,6 +15,7 @@
 import { useMemo, useState } from 'react';
 import { useClients } from '../../clients/ClientProvider';
 import type { ConnectorOperation, OperationStatus } from '../../api/IConnectorOperationsClient';
+import { pickableOperations } from '../../api/pickableOperation';
 import { Button, CodeBlock, EmptyState, ReadOnlyNote } from '../ui';
 import { IconModels } from '../icons';
 import { ChipFilterBar, ALL_CHIPS, type ChipOption } from '../catalog/ChipFilterBar';
@@ -80,7 +81,8 @@ export function ConnectorDetail({ connectorType, onBack }: { connectorType: stri
 
   const query = values.q;
   const status: StatusFilter = values.status === 'Available' || values.status === 'Planned' ? values.status : 'all';
-  const all = ops.state.status === 'ready' ? ops.state.data : [];
+  const allRaw = ops.state.status === 'ready' ? ops.state.data : null;
+  const all = useMemo(() => (allRaw ? pickableOperations(allRaw) : []), [allRaw]);
   const chips = useMemo(() => operationChips(all), [all]);
   const chip = chips.some((c) => c.id === values.cat) ? values.cat : ALL_CHIPS;
 

@@ -12,6 +12,15 @@ namespace AgentPlatform.AgentCatalog.Domain.Rules;
 /// <summary>The provider-safe tool-name rule.</summary>
 public static class ToolNameRule
 {
+    /// <summary>The built-in tool name no tenant tool may take (build-connector-framework, C46): the model's artifact-reading tool.</summary>
+    public const string ReservedArtifactToolName = "read_artifact";
+
+    /// <summary>True when the name is reserved for a built-in tool (compared case-insensitively, after trimming).</summary>
+    /// <param name="name">The tool name.</param>
+    /// <returns>True when reserved.</returns>
+    public static bool IsReserved(string? name) =>
+        string.Equals(name?.Trim(), ReservedArtifactToolName, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The pattern, as documented in spec section 21.</summary>
     public const string Pattern = "^[A-Za-z0-9_-]{1,64}$";
 

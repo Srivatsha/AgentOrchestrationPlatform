@@ -15,6 +15,7 @@
 import type { ChangeEvent } from 'react';
 import { useClients } from '../../../clients/ClientProvider';
 import type { ConnectorOperation, ConnectorSummary } from '../../../api/IConnectorOperationsClient';
+import { pickableOperations } from '../../../api/pickableOperation';
 import { ChangesDataBadge, OperationRiskBadge, OperationStatusBadge } from '../../../components/agenthub/OperationBadges';
 import { HubLoadNotice } from '../../../components/agenthub/HubParts';
 import { prettySchema } from '../../../components/agenthub/operationSchema';
@@ -54,7 +55,7 @@ export function ConnectorOperationPicker({ node, onPropertyChange }: ConnectorOp
   const id = (suffix: string) => `toolkit-${node.nodeId}-${suffix}`;
 
   const connectorList: ConnectorSummary[] = connectors.state.status === 'ready' ? connectors.state.data : [];
-  const operationList: ConnectorOperation[] = operations.state.status === 'ready' ? operations.state.data : [];
+  const operationList: ConnectorOperation[] = operations.state.status === 'ready' ? pickableOperations(operations.state.data) : [];
   const selectedConnector = connectorList.find((c) => c.connectorType === connector);
   const selectedOperation = operationList.find((o) => o.operationKey === operation);
   const connectorPlanned = selectedConnector !== undefined && selectedConnector.availableOperations === 0;

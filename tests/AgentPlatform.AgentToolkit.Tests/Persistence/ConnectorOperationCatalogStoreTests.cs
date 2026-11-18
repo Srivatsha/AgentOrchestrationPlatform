@@ -36,7 +36,7 @@ public sealed class ConnectorOperationCatalogStoreTests
         var summaries = await store.ListSummariesAsync(CancellationToken.None);
 
         var http = summaries.Single(s => s.ConnectorType == "HttpApi");
-        Assert.Equal((1, 1, 0), (http.TotalOperations, http.AvailableOperations, http.PlannedOperations));
+        Assert.Equal((1, 1, 0), (http.TotalOperations, http.AvailableOperations, http.PlannedOperations)); // request only: the internal 'definition' entry is not counted
         var browser = summaries.Single(s => s.ConnectorType == "BrowserAutomation");
         Assert.Equal((34, 0, 34), (browser.TotalOperations, browser.AvailableOperations, browser.PlannedOperations));
         Assert.Equal(new[] { "FileUpload", "ScreenRecording", "Screenshot" }, browser.PlatformFeatures.ToArray());
@@ -69,7 +69,10 @@ public sealed class ConnectorOperationCatalogStoreTests
         var combined = (await store.GetOperationsAsync("BrowserAutomation", new ConnectorOperationFilter("High risk", ConnectorOperationStatus.Planned, "javascript"), CancellationToken.None))!;
         Assert.Equal("inject_javascript", Assert.Single(combined).OperationKey);
 
-        var request = Assert.Single((await store.GetOperationsAsync("HttpApi", none, CancellationToken.None))!);
+        var httpOperations = (await store.GetOperationsAsync("HttpApi", none, CancellationToken.None))!;
+        Assert.Equal(new[] { "request" }, httpOperations.Select(o => o.OperationKey).ToArray()); // the internal 'definition' entry is never listed
+        Assert.All(httpOperations, o => Assert.False(o.IsInternal));
+        var request = httpOperations[0];
         Assert.Equal(ConnectorOperationStatus.Available, request.Status);
         Assert.Equal("request", request.OperationKey);
         Assert.Equal(ConnectorOperationSideEffect.Write, request.SideEffect);

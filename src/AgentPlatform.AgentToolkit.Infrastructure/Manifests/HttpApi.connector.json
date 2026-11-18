@@ -43,6 +43,31 @@
         },
         "required": [ "statusCode", "body" ]
       }
+    },
+    {
+      "key": "definition",
+      "displayName": "Definition operation",
+      "category": "Definitions",
+      "internal": true,
+      "description": "Runs one read-only operation of a published, tenant-defined connector definition over a tenant connection. The tool pins the definition version, the connection and the operation key; no URL, method or header comes from the tool or the model, only the operation's declared parameters.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "credentialScopeHint": "Copied from the connection's active revision when the tool is saved.",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 20,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Tool input: derived from the pinned operation's declared parameters when the tool is saved."
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": true,
+        "description": "Shaped result: records, columns, row count, truncated flag and, for large results, an artifact reference."
+      }
     }
   ]
 }

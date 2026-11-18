@@ -56,7 +56,7 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
         var list = (await JsonAsync(response)).EnumerateArray().ToList();
         JsonElement Find(string type) => list.Single(c => c.GetProperty("connectorType").GetString() == type);
         var http = Find("HttpApi");
-        Assert.Equal(1, http.GetProperty("totalOperations").GetInt32());
+        Assert.Equal(1, http.GetProperty("totalOperations").GetInt32()); // request only: the internal 'definition' entry is not counted
         Assert.Equal(1, http.GetProperty("availableOperations").GetInt32());
         Assert.Equal(0, http.GetProperty("plannedOperations").GetInt32());
         var browser = Find("BrowserAutomation");
@@ -113,7 +113,9 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
 
         var operations = (await OperationsAsync(client, "HttpApi")).EnumerateArray().ToList();
 
-        var request = Assert.Single(operations);
+        Assert.Equal(new[] { "request" }, operations.Select(o => o.GetProperty("operationKey").GetString()).ToArray()); // never the internal 'definition' entry
+        Assert.All(operations, o => Assert.False(o.GetProperty("isInternal").GetBoolean())); // the Console contract (pickableOperation.ts)
+        var request = operations[0];
         Assert.Equal("request", request.GetProperty("operationKey").GetString());
         Assert.Equal("Available", request.GetProperty("status").GetString());
         using var schema = JsonDocument.Parse(request.GetProperty("inputSchemaJson").GetString()!);
@@ -132,6 +134,7 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
         Assert.Equal(34, (await OperationsAsync(client, "BrowserAutomation", "?status=planned")).GetArrayLength());
         Assert.Equal(0, (await OperationsAsync(client, "BrowserAutomation", "?status=Available")).GetArrayLength());
         Assert.Equal(1, (await OperationsAsync(client, "HttpApi", "?status=Available")).GetArrayLength());
+        Assert.DoesNotContain((await OperationsAsync(client, "HttpApi", "?search=definition")).EnumerateArray(), o => o.GetProperty("operationKey").GetString() == "definition"); // an internal entry is not found by search either
         Assert.Equal(0, (await OperationsAsync(client, "HttpApi", "?status=Planned")).GetArrayLength());
 
         var click = (await OperationsAsync(client, "BrowserAutomation", "?search=CLICK")).EnumerateArray().Select(o => o.GetProperty("operationKey").GetString()).ToList();

@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- build-connector-framework: tests of the artifact store (keys, Local backend, encryption, write order, quotas, purge, S3 adapter
+       against a fake client, architecture rules). Database tests link the shared TestDatabase helper. -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>AgentPlatform.Artifacts.Tests</RootNamespace>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\AgentPlatform.Artifacts.Domain\AgentPlatform.Artifacts.Domain.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.Artifacts.Application\AgentPlatform.Artifacts.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.Artifacts.Infrastructure\AgentPlatform.Artifacts.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.Artifacts.S3\AgentPlatform.Artifacts.S3.csproj" />
+    <ProjectReference Include="..\..\src\AgentPlatform.LlmGateway.Domain\AgentPlatform.LlmGateway.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
+    <PackageReference Include="Microsoft.Extensions.Configuration" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+  </ItemGroup>
+
+</Project>

@@ -124,7 +124,7 @@ public sealed class PlatformRouteEnumerationTests : IClassFixture<AuthAndHealthI
             .Where(r => !r.Anonymous && !r.AuthenticatedOnly && IsGatewayFamily(r.Key))
             .Select(r => r.Key).Distinct().OrderBy(k => k, StringComparer.Ordinal).ToList();
 
-        var covered = RunOperationsPermissionTests.Routes().Concat(StudioRoutePermissionTests.Routes()).Concat(AgentCatalogRoutePermissionTests.Routes()).Concat(LlmSettingsHttpTests.Routes()).Concat(AdminUsersHttpTests.Routes()).Concat(ServiceGatedWritePermissionTests.CoveredRoutes.Select(k => new object[] { k[..k.IndexOf(' ')], k[(k.IndexOf(' ') + 1)..] }))
+        var covered = RunOperationsPermissionTests.Routes().Concat(StudioRoutePermissionTests.Routes()).Concat(AgentCatalogRoutePermissionTests.Routes()).Concat(LlmSettingsHttpTests.Routes()).Concat(ConnectorFrameworkHttpTests.Routes()).Concat(ArtifactRoutesHttpTests.Routes()).Concat(AdminUsersHttpTests.Routes()).Concat(ServiceGatedWritePermissionTests.CoveredRoutes.Select(k => new object[] { k[..k.IndexOf(' ')], k[(k.IndexOf(' ') + 1)..] }))
             .Select(r => PlatformRoutes.Normalize((string)r[0], (string)r[1]))
             .Where(key => !AuthenticatedOnlyAllowList.ContainsKey(key) && !AnonymousAllowList.ContainsKey(key))
             .Distinct().OrderBy(k => k, StringComparer.Ordinal).ToList();
@@ -205,6 +205,8 @@ public sealed class PlatformRouteEnumerationTests : IClassFixture<AuthAndHealthI
             (r.Key.StartsWith("POST ", StringComparison.Ordinal) || r.Key.StartsWith("PUT ", StringComparison.Ordinal)
                 || r.Key.StartsWith("PATCH ", StringComparison.Ordinal) || r.Key.StartsWith("DELETE ", StringComparison.Ordinal)
                 || r.Key.StartsWith("ANY ", StringComparison.Ordinal))
-            && r.Key.Contains("connector", StringComparison.OrdinalIgnoreCase));
+            && r.Key.Contains("connector", StringComparison.OrdinalIgnoreCase)
+            // build-connector-framework: tenant-defined connector DEFINITIONS are authored through the API (maker-checker); the built-in CATALOG stays read-only.
+            && !r.Key.Contains(" api/v1/connector-definitions", StringComparison.Ordinal));
     }
 }

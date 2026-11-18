@@ -32,6 +32,12 @@ public sealed class CatalogCallerGuard
     /// <summary>Permission code: archive and unarchive a tool (Admin only; migration 0042).</summary>
     public const string ToolsArchive = "tools.archive";
 
+    /// <summary>Permission code: create, edit, import, deprecate and archive connector definitions and connections; request a connection test (migration 0045).</summary>
+    public const string ConnectorsManage = "connectors.manage";
+
+    /// <summary>Permission code: publish a connector definition version and activate a connection revision (migration 0045).</summary>
+    public const string ConnectorsPublish = "connectors.publish";
+
     private readonly ITenantContextAccessor _tenant;
     private readonly ICallerContextAccessor _caller;
     private readonly IPermissionChecker _permissions;

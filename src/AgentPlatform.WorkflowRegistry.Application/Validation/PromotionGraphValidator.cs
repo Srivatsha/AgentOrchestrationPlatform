@@ -92,6 +92,14 @@ public static class PromotionGraphValidator
         issues.AddRange(CheckAgentPins(graph, agentPins));
         issues.AddRange(CheckToolkitNodes(graph, toolkitNodes));
 
+        foreach (var node in graph.Nodes)
+        {
+            foreach (var key in ArtifactBindingRule.Refused(node.NodeType, node.Properties))
+            {
+                issues.Add(new PromotionIssue(ArtifactBindingRule.NotSupportedCode, $"{Name(node)} uses an artifact reference in '{key}', which this node type does not accept.", node.NodeId));
+            }
+        }
+
         foreach (var (targetType, scopeName) in CredentialScopeDeriver.Derive(graph, agentPins))
         {
             if (!allowedScopes.Contains((targetType, scopeName)))
@@ -126,7 +134,7 @@ public static class PromotionGraphValidator
             {
                 yield return code == "CONNECTOR_NOT_AVAILABLE"
                     ? new PromotionIssue(code, $"{Name(node)} uses connector '{facts.ConnectorType}', which has no available operation: no runtime has registered it on this platform.", node.NodeId)
-                    : new PromotionIssue("OPERATION_NOT_AVAILABLE", $"{Name(node)} uses operation '{facts.EffectiveOperationKey ?? "(none chosen)"}' of connector '{facts.ConnectorType}', which is planned or unknown and has no runtime yet.", node.NodeId);
+                    : new PromotionIssue("OPERATION_NOT_AVAILABLE", $"{Name(node)} uses operation '{facts.EffectiveOperationKey ?? "(none chosen)"}' of connector '{facts.ConnectorType}', which is planned, unknown or an internal engine entry that cannot be chosen directly, and has no runtime for this node.", node.NodeId);
                 continue;
             }
 
@@ -223,6 +231,14 @@ public static class PromotionGraphValidator
                 {
                     yield return new PromotionIssue("OPERATION_NOT_AVAILABLE", $"{Name(node)} uses tool '{tool.ToolName}', whose connector operation '{tool.OperationKey}' is planned and has no runtime yet.", node.NodeId);
                 }
+            }
+
+            foreach (var tool in pin.Tools.Where(t => t.DefinitionRefusalCode is not null))
+            {
+                // build-connector-framework (C19, C20, C26): a definition tool's definition version must be usable and its connection present,
+                // not archived, active and unchanged (same credential pair). DEFINITION_VERSION_NOT_PUBLISHED, CONNECTION_ARCHIVED,
+                // CONNECTION_NOT_ACTIVE or CONNECTION_CHANGED, resolved by the Catalog read the resolver already makes.
+                yield return new PromotionIssue(tool.DefinitionRefusalCode!, $"{Name(node)} uses tool '{tool.ToolName}', whose connector definition or connection is not usable ({tool.DefinitionRefusalCode}).", node.NodeId);
             }
 
             foreach (var tool in pin.Tools.Where(t => t.IsArchived))

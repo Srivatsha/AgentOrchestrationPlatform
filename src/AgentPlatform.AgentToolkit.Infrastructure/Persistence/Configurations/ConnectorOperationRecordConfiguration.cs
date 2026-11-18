@@ -30,6 +30,7 @@ public sealed class ConnectorOperationRecordConfiguration : IEntityTypeConfigura
         builder.Property(o => o.Status).HasMaxLength(10).IsRequired();
         builder.Property(o => o.MinConnectorVersion).HasMaxLength(50).IsRequired();
         builder.Property(o => o.SortOrder);
+        builder.Property(o => o.IsInternal).IsRequired();
         builder.Property(o => o.SchemaVersion).IsRequired();
         builder.Property(o => o.Source).HasMaxLength(20).IsRequired();
         builder.HasIndex(o => new { o.ConnectorType, o.OperationKey }).IsUnique();

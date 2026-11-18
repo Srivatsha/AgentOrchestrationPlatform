@@ -164,7 +164,28 @@ public sealed record ToolDraft(
     ToolSideEffect SideEffect,
     string? CredentialTargetType,
     string? CredentialScopeName,
-    string? ConnectorOperationKey = null);
+    string? ConnectorOperationKey = null,
+    DefinitionPin? Pin = null);
+
+/// <summary>The pin of a definition-backed tool (build-connector-framework, D5): the definition version, the connection and the operation of that
+/// version. When set, the store forces ConnectorType HttpApi, operation key definition, side effect ReadOnly and an empty operation config, copies the
+/// connection's active revision's credential pair and derives the input schema (C24, C25, C30).</summary>
+/// <param name="DefinitionVersionId">A Published definition version of the caller's tenant.</param>
+/// <param name="ConnectionId">A connection of the caller's tenant whose definition is the version's definition.</param>
+/// <param name="OperationKey">An operation key of that version's manifest.</param>
+/// <param name="MaxRecordsPerCall">An optional tool-level record cap, 1 to 1,000 (never above the connection's).</param>
+/// <param name="FixedParametersJson">Tool-fixed parameter values as a JSON object (S5 / C30), or null. Names must be declared by the operation, values obey the parameter rules,
+/// and the model never sees or sets them: they are removed from the derived input schema and merged by the request builder. Frozen at publish.</param>
+public sealed record DefinitionPin(Guid DefinitionVersionId, Guid ConnectionId, string OperationKey, int? MaxRecordsPerCall, string? FixedParametersJson = null);
+
+/// <summary>A non-blocking finding of an agent publish (S4 / C45): the publish went through, and the reviewer should know.</summary>
+/// <param name="Code">A stable code, for example READ_AND_WRITE_TOOLS_COMBINED.</param>
+/// <param name="Message">A sentence safe to show to a user.</param>
+public sealed record PublishWarning(string Code, string Message);
+
+/// <summary>The outcome of an agent publish: always published when it returns; Warnings may be empty.</summary>
+/// <param name="Warnings">The non-blocking warnings (S4: a definition-backed tool pinned together with a Write tool).</param>
+public sealed record AgentPublishResult(IReadOnlyList<PublishWarning> Warnings);
 
 /// <summary>One tool in a list.</summary>
 public sealed record ToolSummary(
@@ -214,8 +235,21 @@ public sealed record ToolVersionDefinition(
     bool IsArchived = false,
     string? ConnectorOperationKey = null,
     string? OperationStatus = null,
-    bool ConnectorHasAvailableOperation = false)
+    bool ConnectorHasAvailableOperation = false,
+    Guid? ConnectorDefinitionVersionId = null,
+    Guid? ConnectionId = null,
+    string? DefinitionOperationKey = null,
+    int? MaxRecordsPerCall = null,
+    string? DefinitionRefusalCode = null,
+    string? FixedParametersJson = null,
+    bool OperationIsInternal = false)
 {
+    /// <summary>True when any of the three definition pin columns is set: this tool runs a connector definition, never the legacy request path (C25).</summary>
+    public bool IsDefinitionBacked => ConnectorDefinitionVersionId is not null || ConnectionId is not null || DefinitionOperationKey is not null;
+
+    /// <summary>The pin as a draft pin (for re-validation at publish), or null for a legacy tool.</summary>
+    public DefinitionPin? Pin => ConnectorDefinitionVersionId is { } v && ConnectionId is { } c && DefinitionOperationKey is { } k ? new DefinitionPin(v, c, k, MaxRecordsPerCall, FixedParametersJson) : null;
+
     /// <summary>The operation key this version effectively uses: the stored key, else the connector's default ("request" for HttpApi), else null.</summary>
     public string? EffectiveOperationKey => Domain.Rules.ConnectorOperationRule.EffectiveOperationKey(ConnectorType, ConnectorOperationKey);
 
@@ -224,7 +258,8 @@ public sealed record ToolVersionDefinition(
     /// connector has no Available operation, else OPERATION_NOT_AVAILABLE for a Planned operation), or null when neither applies.
     /// ConnectorHasAvailableOperation is resolved by the store with OperationStatus (false when unresolved: the rule fails closed).
     /// </summary>
-    public string? AvailabilityRefusalCode => Domain.Rules.ConnectorOperationRule.RefusalCode(OperationStatus, ConnectorHasAvailableOperation);
+    public string? AvailabilityRefusalCode =>
+        Domain.Rules.ConnectorOperationRule.RefusalCode(OperationStatus, ConnectorHasAvailableOperation, OperationIsInternal && !IsDefinitionBacked);
 
     /// <summary>A sentence explaining the availability refusal, safe to show to a user; empty when there is none.</summary>
     public string AvailabilityRefusalMessage => AvailabilityRefusalCode switch
@@ -232,7 +267,9 @@ public sealed record ToolVersionDefinition(
         Domain.Rules.ConnectorOperationRule.ConnectorNotAvailableCode =>
             $"Connector '{ConnectorType}' has no available operation: no runtime has registered it on this platform, so its tools cannot be used yet.",
         Domain.Rules.ConnectorOperationRule.NotAvailableCode =>
-            $"The operation '{EffectiveOperationKey}' of connector '{ConnectorType}' is planned and has no runtime yet.",
+            OperationIsInternal && !IsDefinitionBacked
+                ? $"The operation '{EffectiveOperationKey}' of connector '{ConnectorType}' is an internal engine entry and cannot be chosen directly."
+                : $"The operation '{EffectiveOperationKey}' of connector '{ConnectorType}' is planned and has no runtime yet.",
         _ => string.Empty
     };
 }

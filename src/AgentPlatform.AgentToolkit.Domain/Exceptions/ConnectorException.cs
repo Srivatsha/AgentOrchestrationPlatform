@@ -74,6 +74,19 @@ public sealed class SessionNotUsableException : ConnectorException
     }
 }
 
+/// <summary>Why the outbound policy refused a target (S7): consumers map on this, never on message text.</summary>
+public enum TargetRejectionReason
+{
+    /// <summary>The scheme, userinfo or host is not allowed (not on the allow-list).</summary>
+    HostNotAllowed,
+
+    /// <summary>The host did not resolve.</summary>
+    DnsFailed,
+
+    /// <summary>Every resolved address is private, loopback, link-local or reserved.</summary>
+    PrivateAddress,
+}
+
 /// <summary>
 /// Thrown by the outbound-target validation step (SSRF defense) when a requested target URL is
 /// not on the configured allowlist, resolves to a disallowed (private/loopback/link-local) IP
@@ -91,13 +104,18 @@ public sealed class UnauthorizedTargetException : ConnectorException
     /// </summary>
     public string RequestedUrl { get; }
 
+    /// <summary>The structured reason (S7); the message text is for logs only.</summary>
+    public TargetRejectionReason Reason { get; }
+
     /// <summary>Initializes the exception with the rejected target and the specific policy reason.</summary>
     /// <param name="requestedUrl">A sanitized target identifier (the bare host) — never a full URL with userinfo/query content; see <see cref="RequestedUrl"/>.</param>
     /// <param name="reason">Which allowlist/IP-range rule rejected it, safe to log.</param>
-    public UnauthorizedTargetException(string requestedUrl, string reason)
+    /// <param name="kind">The structured reason; defaults to HostNotAllowed.</param>
+    public UnauthorizedTargetException(string requestedUrl, string reason, TargetRejectionReason kind = TargetRejectionReason.HostNotAllowed)
         : base($"Target '{requestedUrl}' is not an authorized outbound destination: {reason}")
     {
         RequestedUrl = requestedUrl;
+        Reason = kind;
     }
 }
 

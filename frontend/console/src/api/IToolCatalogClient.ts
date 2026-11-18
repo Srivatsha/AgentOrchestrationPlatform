@@ -62,6 +62,20 @@ export interface ToolVersionDefinition {
   effectiveOperationKey?: string | null;
   /** Catalog status of the effective operation (Available or Planned), or null when none is resolved. */
   operationStatus?: string | null;
+  /** Definition-backed tool (build-connector-framework): the pinned Published definition version, or null for a built-in tool. */
+  connectorDefinitionVersionId?: string | null;
+  /** Definition-backed tool: the tenant connection the tool runs against. */
+  connectionId?: string | null;
+  /** Definition-backed tool: the operation key inside the pinned definition version. */
+  definitionOperationKey?: string | null;
+  /** Definition-backed tool: the tool-level record cap (1 to 1,000), or null for the connection's. */
+  maxRecordsPerCall?: number | null;
+  /** Definition-backed tool: the parameter values the tool fixes, as JSON object text (frozen at publish), or null. */
+  fixedParametersJson?: string | null;
+  /** True when the version runs a connector definition (never the legacy request path). */
+  isDefinitionBacked?: boolean;
+  /** Why a definition-backed version cannot run now (for example DEFINITION_VERSION_NOT_PUBLISHED), or null. */
+  definitionRefusalCode?: string | null;
 }
 
 /** One tool with all of its versions. */
@@ -80,6 +94,14 @@ export interface ToolDraftInput {
   credentialScopeName: string | null;
   /** The connector operation this tool performs; omitted or null means the connector's default. A Planned operation is refused (OPERATION_NOT_AVAILABLE). */
   connectorOperationKey?: string | null;
+  /** Definition-backed tool: the three pin fields go together or not at all. */
+  connectorDefinitionVersionId?: string;
+  connectionId?: string;
+  definitionOperationKey?: string;
+  /** Definition-backed tool: optional tool-level record cap, 1 to 1,000. */
+  maxRecordsPerCall?: number;
+  /** Definition-backed tool: parameter values the tool fixes (a JSON object; omitted when none). The model is never offered these. */
+  fixedParameters?: Record<string, string | number | boolean>;
 }
 
 /** One agent version that pins a version of a tool (a row of `GET /tools/{id}/usage`). */

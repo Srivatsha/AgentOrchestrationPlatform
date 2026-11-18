@@ -185,10 +185,42 @@ public sealed class ToolsController : CatalogControllerBase
             toolId,
             new ToolDraft(
                 request.ConnectorType ?? string.Empty, request.OperationConfigJson ?? string.Empty, request.InputSchemaJson ?? string.Empty,
-                sideEffect, request.CredentialTargetType, request.CredentialScopeName, request.ConnectorOperationKey),
+                sideEffect, request.CredentialTargetType, request.CredentialScopeName, request.ConnectorOperationKey,
+                BuildPin(request)),
             cancellationToken).ConfigureAwait(false);
         return Ok(new { toolVersionId });
     });
+
+    /// <summary>Builds the definition pin from the optional request fields: all of the three ids together, or none.</summary>
+    /// <param name="request">The save request.</param>
+    /// <returns>The pin, or null for a legacy tool.</returns>
+    /// <exception cref="AgentCatalogValidationException">When only some of the three pin fields are set.</exception>
+    private static DefinitionPin? BuildPin(SaveToolDraftHttpRequest request)
+    {
+        var any = request.ConnectorDefinitionVersionId is not null || request.ConnectionId is not null || request.DefinitionOperationKey is not null || request.MaxRecordsPerCall is not null || request.FixedParameters is not null;
+        if (!any)
+        {
+            return null;
+        }
+
+        if (request.ConnectorDefinitionVersionId is not { } versionId || request.ConnectionId is not { } connectionId || string.IsNullOrWhiteSpace(request.DefinitionOperationKey))
+        {
+            throw new AgentCatalogValidationException("A definition-backed tool needs connectorDefinitionVersionId, connectionId and definitionOperationKey together.");
+        }
+
+        string? fixedJson = null;
+        if (request.FixedParameters is { } fixedParameters && fixedParameters.ValueKind != System.Text.Json.JsonValueKind.Null)
+        {
+            if (fixedParameters.ValueKind != System.Text.Json.JsonValueKind.Object)
+            {
+                throw new AgentCatalogValidationException("FIXED_PARAMETERS_INVALID", "fixedParameters must be a JSON object.");
+            }
+
+            fixedJson = fixedParameters.EnumerateObject().Any() ? fixedParameters.GetRawText() : null;
+        }
+
+        return new DefinitionPin(versionId, connectionId, request.DefinitionOperationKey, request.MaxRecordsPerCall, fixedJson);
+    }
 
     /// <summary>Archives a tool (idempotent). It disappears from lists and cannot be added to an agent; an agent version that already
     /// pins one of its versions is refused at publish, at promotion and at run time. Nothing is deleted.</summary>

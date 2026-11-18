@@ -1,0 +1,42 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Petstore", "version": "1.0.0" },
+  "servers": [ { "url": "https://petstore.example.test/v1" } ],
+  "components": {
+    "securitySchemes": { "apiKeyAuth": { "type": "apiKey", "in": "header", "name": "X-API-Key" } },
+    "parameters": {
+      "PetId": { "name": "petId", "in": "path", "required": true, "description": "The id of the pet", "schema": { "type": "string", "maxLength": 40 } }
+    },
+    "schemas": { "Pet": { "type": "object", "properties": { "id": { "type": "string" } } } }
+  },
+  "paths": {
+    "/pets": {
+      "get": {
+        "operationId": "listPets",
+        "summary": "List all pets",
+        "tags": [ "pets" ],
+        "parameters": [
+          { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer" } },
+          { "name": "status", "in": "query", "schema": { "type": "string", "enum": [ "available", "sold" ] } },
+          { "name": "X-Trace", "in": "header", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "A list",
+            "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Pet" } } } }, "example": { "token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln" } } }
+          }
+        }
+      },
+      "post": { "operationId": "createPets", "summary": "Create a pet", "responses": { "201": { "description": "ok" } } }
+    },
+    "/pets/{petId}": {
+      "get": {
+        "operationId": "showPetById",
+        "summary": "Info for a pet",
+        "parameters": [ { "$ref": "#/components/parameters/PetId" } ],
+        "responses": { "200": { "description": "ok" } }
+      },
+      "delete": { "operationId": "deletePet", "responses": { "204": { "description": "gone" } } }
+    }
+  }
+}

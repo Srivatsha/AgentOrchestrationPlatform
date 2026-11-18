@@ -233,15 +233,17 @@ public sealed class AgentsController : CatalogControllerBase
 
     /// <summary>Publishes a draft version. The author cannot publish a version whose tools write or need a credential scope,
     /// and nobody can publish one that pins a tool version they authored that writes or needs a credential scope.</summary>
-    /// <remarks>Requires an If-Match header with the version's ETag: missing is 428, malformed 400, stale 409 (nothing changes).</remarks>
+    /// <remarks>Requires an If-Match header with the version's ETag: missing is 428, malformed 400, stale 409 (nothing changes).
+    /// Answers 204 when published with nothing to flag, or 200 with <c>{ "warnings": [ { "code", "message" } ] }</c> when published with a non-blocking
+    /// warning (READ_AND_WRITE_TOOLS_COMBINED: a definition-backed tool is pinned together with a Write tool; S4 / C45).</remarks>
     /// <param name="agentVersionId">The draft version id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
     [HttpPost("versions/{agentVersionId:guid}/publish")]
     [Authorize(Policy = AuthorizationPolicyNames.CanPublishAgent)]
     public Task<IActionResult> Publish(Guid agentVersionId, CancellationToken cancellationToken) => RunAsync(async () =>
     {
-        await _writer.PublishVersionAsync(agentVersionId, ReadIfMatchToken(), cancellationToken).ConfigureAwait(false);
-        return NoContent();
+        var result = await _writer.PublishVersionAsync(agentVersionId, ReadIfMatchToken(), cancellationToken).ConfigureAwait(false);
+        return result.Warnings.Count == 0 ? NoContent() : Ok(new { warnings = result.Warnings.Select(w => new { code = w.Code, message = w.Message }) });
     });
 
     /// <summary>Reads the tenant's tool-call maximum (the platform default when the tenant never set one).</summary>

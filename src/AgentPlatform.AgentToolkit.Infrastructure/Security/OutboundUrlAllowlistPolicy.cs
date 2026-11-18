@@ -26,14 +26,17 @@ public sealed class OutboundUrlAllowlistPolicy : IOutboundUrlAllowlistPolicy
 
     private readonly AgentToolkitOptions _options;
     private readonly ILogger<OutboundUrlAllowlistPolicy> _logger;
+    private readonly INetworkAddressClassifier? _classifier;
 
     /// <summary>Constructs the policy with its configured allowlist and a logger.</summary>
     /// <param name="options">The bound <see cref="AgentToolkitOptions"/>, whose <see cref="AgentToolkitOptions.AllowedHosts"/> defines the deny-by-default host allowlist.</param>
     /// <param name="logger">Logger for rejection events (host/reason only — never full URLs with query strings, which may carry sensitive parameters).</param>
-    public OutboundUrlAllowlistPolicy(IOptions<AgentToolkitOptions> options, ILogger<OutboundUrlAllowlistPolicy> logger)
+    /// <param name="classifier">The address classifier; null (and the default registration) means the built-in <see cref="PrivateNetworkClassifier"/>. Only tests replace it, to reach a loopback listener.</param>
+    public OutboundUrlAllowlistPolicy(IOptions<AgentToolkitOptions> options, ILogger<OutboundUrlAllowlistPolicy> logger, INetworkAddressClassifier? classifier = null)
     {
         _options = options.Value;
         _logger = logger;
+        _classifier = classifier;
     }
 
     /// <summary>
@@ -127,13 +130,13 @@ public sealed class OutboundUrlAllowlistPolicy : IOutboundUrlAllowlistPolicy
         }
         catch (Exception ex) when (ex is SocketException or ArgumentException)
         {
-            throw new UnauthorizedTargetException(host, $"DNS resolution failed: {ex.Message}");
+            throw new UnauthorizedTargetException(host, $"DNS resolution failed: {ex.Message}", TargetRejectionReason.DnsFailed);
         }
 
-        var allowed = resolved.FirstOrDefault(ip => !PrivateNetworkClassifier.IsPrivateOrReserved(ip));
+        var allowed = resolved.FirstOrDefault(ip => !(_classifier?.IsPrivateOrReserved(ip) ?? PrivateNetworkClassifier.IsPrivateOrReserved(ip)));
         if (allowed is null)
         {
-            Reject(host, "every resolved address is private, loopback, link-local, or otherwise reserved.");
+            Reject(host, "every resolved address is private, loopback, link-local, or otherwise reserved.", TargetRejectionReason.PrivateAddress);
         }
 
         return allowed!;
@@ -171,9 +174,10 @@ public sealed class OutboundUrlAllowlistPolicy : IOutboundUrlAllowlistPolicy
     /// </param>
     /// <param name="reason">Why the target was rejected.</param>
     /// <exception cref="UnauthorizedTargetException">Always thrown.</exception>
-    private void Reject(string target, string reason)
+    /// <param name="kind">The structured reason carried by the exception (S7).</param>
+    private void Reject(string target, string reason, TargetRejectionReason kind = TargetRejectionReason.HostNotAllowed)
     {
         _logger.LogWarning("Rejected outbound target {Target}: {Reason}", target, reason);
-        throw new UnauthorizedTargetException(target, reason);
+        throw new UnauthorizedTargetException(target, reason, kind);
     }
 }

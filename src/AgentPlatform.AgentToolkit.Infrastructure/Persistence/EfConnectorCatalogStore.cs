@@ -88,9 +88,8 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
     ///    or, when the existing row is Builtin, copy the descriptive fields and Status and bump SchemaVersion by exactly 1 when
     ///    the input schema or the output schema differs as JSON (the operation binding lives inside the input schema as
     ///    x-operationConfigSchema, so a binding change is a schema change). A row with another Source is left alone.
-    /// 5. A Builtin operation the definition no longer declares is counted and logged at Warning, and left exactly as it is: the row
-    ///    is never deleted (tool versions may reference it) and its Status is not changed by a registration that merely omitted it.
-    ///    Retiring an operation is a deliberate act (a migration or a later definition lifecycle), not a side effect of a manifest edit.
+    /// 5. A Builtin operation the definition no longer declares is counted, logged at Warning and demoted to Planned (N3, C51); the row
+    ///    is never deleted (tool versions may reference it).
     /// 6. Save and commit. When nothing differed, EF writes nothing and the outcome is Unchanged.
     /// </remarks>
     private async Task<ConnectorRegistrationResult> UpsertOnceAsync(ConnectorDefinition definition, CancellationToken ct)
@@ -179,6 +178,7 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
                     Status = operation.Status.ToString(),
                     MinConnectorVersion = operation.MinConnectorVersion,
                     SortOrder = operation.SortOrder,
+                    IsInternal = operation.IsInternal,
                     SchemaVersion = 1,
                     Source = BuiltinSource
                 });
@@ -210,6 +210,7 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
             record.Status = operation.Status.ToString();
             record.MinConnectorVersion = operation.MinConnectorVersion;
             record.SortOrder = operation.SortOrder;
+            record.IsInternal = operation.IsInternal;
             if (_dbContext.Entry(record).State == EntityState.Modified)
             {
                 operationsUpdated++;
@@ -221,9 +222,13 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
                      && string.Equals(r.Source, BuiltinSource, StringComparison.Ordinal)))
         {
             notDeclared++;
+            // N3 (build-connector-framework, C51): an operation the embedded manifest no longer declares is demoted to Planned, never deleted
+            // (tool versions may reference the row), so a run on it is refused OPERATION_NOT_AVAILABLE instead of still running.
+            var wasAvailable = !string.Equals(record.Status, "Planned", StringComparison.Ordinal);
+            record.Status = "Planned";
             _logger?.LogWarning(
-                "Operation {OperationKey} of connector {ConnectorType} is in the catalog but no longer declared by its definition; the row is left unchanged.",
-                record.OperationKey, record.ConnectorType);
+                "Operation {OperationKey} of connector {ConnectorType} is in the catalog but no longer declared by its definition; demoted to Planned (was available: {WasAvailable}), row kept.",
+                record.OperationKey, record.ConnectorType, wasAvailable);
         }
 
         var operationsChanged = _dbContext.ChangeTracker.HasChanges();
@@ -289,7 +294,7 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
     ///    fails closed. A later tenant-custom connector will read TenantId IS NULL OR TenantId = the caller's tenant, taking the
     ///    tenant from the authenticated principal, never from a request parameter.
     /// 1. Read the registry rows with their platform-feature (capability) rows.
-    /// 2. Read the Status of every operation (one grouped query, no per-connector round-trips).
+    /// 2. Read the Status of every non-internal operation (one grouped query, no per-connector round-trips).
     /// 3. Combine into one summary per connector with total, available and planned counts, ordered by display name.
     /// </remarks>
     public async Task<IReadOnlyList<ConnectorCatalogSummary>> ListSummariesAsync(CancellationToken ct)
@@ -304,7 +309,7 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
 
         var counts = await _dbContext.ConnectorOperations
             .AsNoTracking()
-            .Where(o => _dbContext.ConnectorRegistry.Any(c => c.ConnectorType == o.ConnectorType && c.TenantId == null))
+            .Where(o => !o.IsInternal && _dbContext.ConnectorRegistry.Any(c => c.ConnectorType == o.ConnectorType && c.TenantId == null))
             .GroupBy(o => new { o.ConnectorType, o.Status })
             .Select(g => new { g.Key.ConnectorType, g.Key.Status, Count = g.Count() })
             .ToListAsync(ct)
@@ -327,6 +332,7 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
     /// Steps:
     /// 1. An unregistered connector type, or one owned by a tenant (TenantId not NULL), returns null (the endpoint answers 404). Platform
     ///    built-ins only, failing closed; a later tenant-custom connector will use TenantId IS NULL OR TenantId = the principal's tenant.
+    /// 1b. Internal operations (IsInternal, for example the HttpApi 'definition' engine entry) are never returned.
     /// 2. Apply the filters in SQL: exact category, exact status, and a LIKE search over key, name, category and description
     ///    with the user text escaped so %, _ and [ match literally. Every value is a parameter; nothing is concatenated into SQL.
     /// 3. Order by SortOrder then key and map the text columns to the Domain enums.
@@ -340,7 +346,7 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
             return null;
         }
 
-        var query = _dbContext.ConnectorOperations.AsNoTracking().Where(o => o.ConnectorType == connectorType);
+        var query = _dbContext.ConnectorOperations.AsNoTracking().Where(o => o.ConnectorType == connectorType && !o.IsInternal);
         if (filter.Category is { } category)
         {
             query = query.Where(o => o.Category == category);
@@ -367,7 +373,7 @@ public sealed class EfConnectorCatalogStore : IConnectorCatalogStore
             o.ConnectorType, o.OperationKey, o.DisplayName, o.Category, o.Description, o.InputSchema, o.OutputSchema,
             Enum.Parse<ConnectorOperationSideEffect>(o.SideEffect), o.CredentialScopeHint,
             Enum.Parse<ConnectorOperationRisk>(o.Risk), Enum.Parse<ConnectorOperationStatus>(o.Status),
-            o.MinConnectorVersion, o.SortOrder)).ToArray();
+            o.MinConnectorVersion, o.SortOrder, o.IsInternal)).ToArray();
     }
 
     /// <summary>Escapes the LIKE wildcards in user text, using backslash as the escape character.</summary>

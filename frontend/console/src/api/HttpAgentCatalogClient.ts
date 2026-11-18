@@ -8,6 +8,8 @@
  */
 import { apiFetch } from './httpClient';
 import type {
+  AgentPublishResult,
+  AgentPublishWarning,
   AgentCatalogDetail,
   AgentCatalogSummary,
   AgentDetail,
@@ -92,13 +94,18 @@ export class HttpAgentCatalogClient implements IAgentAuthoringClient {
    * Publishes a draft version.
    * @param agentVersionId The draft version id.
    * @param rowVersion The row version the reviewer saw, sent quoted as `If-Match`.
-   * @remarks Steps: POST the publish route with `If-Match: "<rowVersion>"`; the server answers 428/400/409 when the token is missing, malformed or stale.
+   * @returns The non-blocking warnings; empty when the server answered 204.
+   * @remarks
+   * Steps:
+   * 1. POST the publish route with `If-Match: "<rowVersion>"`; the server answers 428/400/409 when the token is missing, malformed or stale.
+   * 2. A 204 has no body (apiFetch gives undefined): no warnings. A 200 carries `{ warnings: [{ code, message }] }`.
    */
-  async publishAgentVersion(agentVersionId: string, rowVersion: string): Promise<void> {
-    await apiFetch<void>(`/api/v1/agents/versions/${encodeURIComponent(agentVersionId)}/publish`, {
+  async publishAgentVersion(agentVersionId: string, rowVersion: string): Promise<AgentPublishResult> {
+    const body = await apiFetch<{ warnings?: AgentPublishWarning[] } | undefined>(`/api/v1/agents/versions/${encodeURIComponent(agentVersionId)}/publish`, {
       method: 'POST',
       headers: { 'If-Match': `"${rowVersion}"` },
     });
+    return { warnings: Array.isArray(body?.warnings) ? body.warnings : [] };
   }
 
   /**

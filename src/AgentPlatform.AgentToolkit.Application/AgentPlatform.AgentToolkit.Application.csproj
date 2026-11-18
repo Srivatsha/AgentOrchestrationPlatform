@@ -10,6 +10,13 @@
   <ItemGroup>
     <!-- Per the Project structure convention: Application references Domain only. -->
     <ProjectReference Include="..\AgentPlatform.AgentToolkit.Domain\AgentPlatform.AgentToolkit.Domain.csproj" />
+    <!-- The manifest validator reuses the platform SecretLikeContent rule (a pure Domain class). -->
+    <ProjectReference Include="..\AgentPlatform.AgentCatalog.Domain\AgentPlatform.AgentCatalog.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The published manifest schema, embedded so a host (the Platform API and, in part 2, the Runner) can serve and check against the same text. -->
+    <EmbeddedResource Include="..\..\docs\connectors\connector-manifest.schema.json" LogicalName="connector-manifest.schema.json" />
   </ItemGroup>
 
   <ItemGroup>

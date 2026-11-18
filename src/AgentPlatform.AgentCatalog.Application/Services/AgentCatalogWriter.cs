@@ -113,9 +113,11 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
     ///    needs a credential scope (maker-checker), and refuse the publisher when they authored any pinned tool version that
     ///    writes or needs a credential scope.
     /// 4. The store sets Published, PublishedBy and PublishedAt; a SQL trigger repeats these rules.
+    /// 5. When the version pins a definition-backed tool AND any Write tool, add the non-blocking warning READ_AND_WRITE_TOOLS_COMBINED, log it, and return it (S4 / C45).
     /// </remarks>
-    public async Task PublishVersionAsync(Guid agentVersionId, string? expectedRowVersion, CancellationToken cancellationToken)
+    public async Task<AgentPublishResult> PublishVersionAsync(Guid agentVersionId, string? expectedRowVersion, CancellationToken cancellationToken)
     {
+        var warnings = new List<PublishWarning>();
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.AgentsPublish).ConfigureAwait(false);
         var expected = RowVersionToken.Parse(expectedRowVersion);
         var tenantMaximum = (await _settings.GetAsync(tenantId, cancellationToken).ConfigureAwait(false)).ToLimits();
@@ -165,6 +167,14 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
                     throw new AgentCatalogMakerCheckerException(
                         "You authored a pinned tool version that writes or needs a credential scope, so a different person must publish this agent version.");
                 }
+
+                warnings.Clear();
+                if (tools.Any(t => t.IsDefinitionBacked) && tools.Any(t => t.SideEffect == ToolSideEffect.Write))
+                {
+                    warnings.Add(new PublishWarning(
+                        ReadAndWriteToolsCombinedCode,
+                        "This agent reads connector data through a definition-backed tool and also has a tool that writes. Data read by the first can reach the second through the model. Check that this combination is intended."));
+                }
             }, cancellationToken).ConfigureAwait(false);
         }
         catch (AgentCatalogConflictException ex)
@@ -185,7 +195,18 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
         _logger.LogInformation(
             "Agent catalog: agent version {AgentVersionId} published by {UserId} in tenant {TenantId}.",
             agentVersionId, userId, tenantId);
+        foreach (var warning in warnings)
+        {
+            _logger.LogWarning(
+                "Agent catalog: agent version {AgentVersionId} published by {UserId} in tenant {TenantId} with warning {WarningCode}: a definition-backed tool and a Write tool are pinned together.",
+                agentVersionId, userId, tenantId, warning.Code);
+        }
+
+        return new AgentPublishResult(warnings.ToArray());
     }
+
+    /// <summary>The warning code returned when an agent version pins a definition-backed tool and a Write tool (S4 / C45).</summary>
+    public const string ReadAndWriteToolsCombinedCode = "READ_AND_WRITE_TOOLS_COMBINED";
 
     /// <inheritdoc />
     public async Task ArchiveAgentAsync(Guid agentId, CancellationToken cancellationToken)

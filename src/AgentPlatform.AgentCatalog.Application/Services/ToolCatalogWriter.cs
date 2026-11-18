@@ -57,6 +57,11 @@ public sealed class ToolCatalogWriter : IToolCatalogWriter
     {
         var (tenantId, _) = await _guard.RequireAsync(CatalogCallerGuard.ToolsManage).ConfigureAwait(false);
         _validation.ValidateCreateTool(request);
+        if (ToolNameRule.IsReserved(request.Name))
+        {
+            throw new AgentCatalogValidationException("TOOL_NAME_RESERVED", "The name read_artifact is reserved for a built-in tool.");
+        }
+
         if (request.ProjectId is { } projectId && !await _projects.ProjectExistsAsync(projectId).ConfigureAwait(false))
         {
             throw new AgentCatalogNotFoundException();
@@ -112,7 +117,23 @@ public sealed class ToolCatalogWriter : IToolCatalogWriter
             {
                 _validation.ValidateToolDraft(new ToolDraft(
                     version.ConnectorType, version.OperationConfigJson, version.InputSchemaJson,
-                    version.SideEffect, version.CredentialTargetType, version.CredentialScopeName, version.ConnectorOperationKey));
+                    version.SideEffect, version.CredentialTargetType, version.CredentialScopeName, version.ConnectorOperationKey, version.Pin));
+
+                if (ToolNameRule.IsReserved(version.ToolName))
+                {
+                    throw new AgentCatalogValidationException("TOOL_NAME_RESERVED", "The name read_artifact is reserved for a built-in tool; rename the tool, then publish.");
+                }
+
+                // C25, C26: a definition tool is published only while its definition version is usable and its connection is unchanged.
+                if (version.IsDefinitionBacked && (version.Pin is null || !string.Equals(version.ConnectorOperationKey, ConnectorOperationRule.HttpApiDefinitionOperationKey, StringComparison.Ordinal)))
+                {
+                    throw new AgentCatalogValidationException("DEFINITION_PIN_REQUIRED", "A definition tool needs all three pin columns and the 'definition' operation.");
+                }
+
+                if (version.DefinitionRefusalCode is { } definitionRefusal)
+                {
+                    throw new AgentCatalogValidationException(definitionRefusal, "The tool cannot be published: its definition version or connection is not usable (" + definitionRefusal + ").");
+                }
 
                 if (version.AvailabilityRefusalCode is ConnectorOperationRule.ConnectorNotAvailableCode)
                 {

@@ -7,6 +7,7 @@
  * publish). They share a status, so the 409's own message decides which. No message here contains request content.
  */
 import { ApiError } from '../../api/errors';
+import { definitionRefusalMessage, isDefinitionCode } from './connectors/definitionRefusal';
 
 /** What kind of failure it was, which decides the follow-up. */
 export type CatalogFailureKind = 'stale' | 'maker-checker' | 'precondition' | 'forbidden' | 'not-found' | 'conflict' | 'validation' | 'network' | 'unknown';
@@ -48,6 +49,16 @@ export function describeCatalogFailure(error: unknown, action: string): CatalogF
       reload: false,
     };
   }
+  if (error.code === 'FIXED_PARAMETERS_INVALID') {
+    const why = error.detail ?? error.message;
+    return { kind: 'validation', message: `A fixed parameter was not accepted, so nothing was saved. ${why} Change or remove it, then try to ${action} again.`, reload: false };
+  }
+  if (error.kind === 'validation' && /fixedParameters must not contain secrets/i.test(`${error.detail ?? ''} ${error.message}`)) {
+    return { kind: 'validation', message: `A fixed parameter value looks like a secret, so nothing was saved. Fixed values are stored in plain text and are visible to everyone who can read the tool. Remove it and name a credential scope on the connection instead, then try to ${action} again.`, reload: false };
+  }
+  if (isDefinitionCode(error.code)) {
+    return { kind: 'validation', message: `${definitionRefusalMessage(error.code)} Nothing was done.`, reload: false };
+  }
   if (error.status === 428) {
     return { kind: 'precondition', message: 'The page did not send the version it was showing, so nothing was changed. Reload and try again.', reload: true };
   }
@@ -70,4 +81,16 @@ export function describeCatalogFailure(error: unknown, action: string): CatalogF
   if (error.kind === 'not-found') return { kind: 'not-found', message: 'That item was not found. It may have been removed or you may not have access to it.', reload: false };
   if (error.kind === 'network') return { kind: 'network', message: error.message, reload: false };
   return { kind: 'unknown', message: `Could not ${action}: ${error.message}`, reload: false };
+}
+
+/**
+ * Words one non-blocking warning returned with a successful agent publish.
+ * @param warning The warning from the server (code and message).
+ * @returns Plain-language text; the server's own message for a code this screen does not know.
+ */
+export function publishWarningText(warning: { code: string; message: string }): string {
+  if (warning.code === 'READ_AND_WRITE_TOOLS_COMBINED') {
+    return 'This agent can read connector data and also change data with another tool. Check that its instructions cannot be used to copy data out.';
+  }
+  return warning.message;
 }

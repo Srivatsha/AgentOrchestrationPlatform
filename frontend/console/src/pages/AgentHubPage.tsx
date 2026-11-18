@@ -3,6 +3,8 @@
  * Added 2026-11-13 (build-library-console). Build > Agent Hub: where agents, tools, connectors and node types
  * live. Four tabs held in the URL (`?tab=agents|tools|connectors|node-types`); opening an agent, a tool or a connector
  * puts its id in the URL too (`?agent=`, `?tool=` or `?connector=`), so it can be linked to and survives a reload.
+ * Updated 2026-11-18 (build-connector-framework): the Connectors tab is `ConnectorsHub`: the built-in catalog plus tenant
+ * connector definitions and connections (`?section=definitions|connections`, with `?definition=` and `?connection=`).
  * Updated 2026-11-14 (build-connector-operations-catalog): the Connectors tab opens a connector's operations catalog
  * and the Node types tab shows the server's node type reference. Agents and tools
  * are editable by those with the matching permissions; Connectors and Node types are read-only views. The route
@@ -14,8 +16,7 @@ import { ProjectDropdown } from '../components/ProjectDropdown';
 import { PageHeader, Tabs, type TabDef } from '../components/ui';
 import { AgentEditor } from '../components/agenthub/AgentEditor';
 import { AgentsTab } from '../components/agenthub/AgentsTab';
-import { ConnectorDetail } from '../components/agenthub/ConnectorDetail';
-import { ConnectorsTab } from '../components/agenthub/ConnectorsTab';
+import { ConnectorsHub } from '../components/agenthub/connectors/ConnectorsHub';
 import { NodeTypesTab } from '../components/agenthub/NodeTypesTab';
 import { ToolEditor } from '../components/agenthub/ToolEditor';
 import { ToolsTab } from '../components/agenthub/ToolsTab';
@@ -56,7 +57,6 @@ export function AgentHubPage() {
 
   const agentId = params.get('agent');
   const toolId = params.get('tool');
-  const connectorType = params.get('connector');
 
   return (
     <div className="flex flex-col gap-4">
@@ -73,8 +73,7 @@ export function AgentHubPage() {
               (agentId ? <AgentEditor agentId={agentId} onBack={() => setParam('agent', null)} /> : <AgentsTab projectId={projectId} onOpen={(id) => setParam('agent', id)} />)}
             {active === 'tools' &&
               (toolId ? <ToolEditor toolId={toolId} onBack={() => setParam('tool', null)} /> : <ToolsTab projectId={projectId} onOpen={(id) => setParam('tool', id)} />)}
-            {active === 'connectors' &&
-              (connectorType ? <ConnectorDetail connectorType={connectorType} onBack={() => setParam('connector', null)} /> : <ConnectorsTab onOpen={(type) => setParam('connector', type)} />)}
+            {active === 'connectors' && <ConnectorsHub />}
             {active === 'node-types' && <NodeTypesTab />}
           </>
         )}

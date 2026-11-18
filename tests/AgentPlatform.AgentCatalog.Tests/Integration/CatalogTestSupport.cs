@@ -187,6 +187,14 @@ internal static class CatalogTestSupport
             new ToolCatalogReader(toolStore));
     }
 
+    /// <summary>Builds a real caller guard for a caller holding <paramref name="codes"/> (used by the connector service tests).</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="userId">The caller's user id.</param>
+    /// <param name="codes">The permission codes the caller holds.</param>
+    /// <returns>The guard.</returns>
+    public static CatalogCallerGuard GuardFor(Guid tenantId, Guid userId, IEnumerable<string> codes) =>
+        new(new FixedTenant(tenantId), new FixedCaller(userId), new FixedPermissions(codes), NullLogger<CatalogCallerGuard>.Instance);
+
     /// <summary>Builds the real tenant tool-call settings service over the test database.</summary>
     /// <param name="limits">The catalog limits that carry the platform defaults.</param>
     /// <returns>The service.</returns>

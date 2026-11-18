@@ -586,6 +586,47 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
         }
     }
 
+    /// <summary>
+    /// Migration 0047: a toolkit node that names an internal (engine-only) operation is refused by promotion with OPERATION_NOT_AVAILABLE,
+    /// and the same refusal appears in the draft readiness check, even though the catalog calls the operation Available.
+    /// </summary>
+    [Fact]
+    public async Task PromoteAsync_RefusesAnInternalOperation_AndReadinessReportsIt()
+    {
+        await using var context = TestSupport.BuildContext();
+        var store = new EfWorkflowDefinitionStore(context, new DefaultGraphStructuralValidator(), TimeProvider.System);
+        var customConnector = "IntOp" + Guid.NewGuid().ToString("N")[..8];
+        await using var seedContext = TestSupport.BuildContext();
+        await seedContext.Database.ExecuteSqlRawAsync(
+            @"INSERT INTO connectors.ConnectorRegistry (ConnectorId, ConnectorType, DisplayName, Version, EngineType, Source)
+              VALUES (NEWID(), {0}, N'Internal demo', N'1.0.0', N'Test', N'Builtin');
+              INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, Status, Source, IsInternal)
+              VALUES ({0}, N'engine_op', N'Engine', N'Test', N'Internal.', N'{{""type"":""object""}}', N'{{""type"":""object""}}', N'Read', N'Available', N'Builtin', 1);",
+            customConnector);
+        try
+        {
+            var graph = new WorkflowGraphDocument(
+                "custom",
+                new[]
+                {
+                    new GraphNode("custom", "toolkit.http", null, new Dictionary<string, string> { ["ConnectorType"] = customConnector, ["ConnectorOperationKey"] = "engine_op" }),
+                    new GraphNode("end", "terminal", null, new Dictionary<string, string>()),
+                },
+                new[] { new GraphEdge("e1", "custom", "end", AgentPlatform.WorkflowRegistry.Domain.Enums.EdgeConditionType.Always) });
+            var versionId = await store.SaveDraftAsync(new WorkflowId(_workflowId), graph, new UserId(TestSupport.DevUserId));
+
+            var refused = await Assert.ThrowsAsync<WorkflowVersionNotPromotableException>(() =>
+                BuildService(context).PromoteAsync(versionId, EnvironmentName.Dev, new UserId(_secondUserId)));
+
+            Assert.Contains(refused.Issues, i => i.Code == "OPERATION_NOT_AVAILABLE" && i.NodeId == "custom");
+        }
+        finally
+        {
+            await seedContext.Database.ExecuteSqlRawAsync(
+                "DELETE FROM connectors.ConnectorOperations WHERE ConnectorType = {0}; DELETE FROM connectors.ConnectorRegistry WHERE ConnectorType = {0};", customConnector);
+        }
+    }
+
     /// <summary>Fixed-tenant <see cref="ITenantContextAccessor"/> double for these tests.</summary>
     private sealed class FixedAccessor : AgentPlatform.MultiTenancy.Application.Interfaces.ITenantContextAccessor
     {

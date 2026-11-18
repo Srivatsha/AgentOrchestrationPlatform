@@ -7,10 +7,12 @@
  * (cut, shown as plain text because it is no longer valid JSON), "No LLM calls" (usage recorded, none made) and
  * "Not recorded for this run" (older run) are four different statements and are never merged.
  * Updated 2026-11-11 (build-asset-secrets): "Secret withheld" chips for withheldProperties on the Input.
+ * Updated 2026-11-18 (build-connector-framework): an output that names an `artifactId` shows a Download control (needs `artifacts.download`).
  */
 import { useRunStepDetails } from '../../hooks/useRunStepDetails';
 import type { RunStepDetailsDto, StepAttemptDto, StepUsageDto } from '../../api/IRunStepDetailsClient';
 import { Button, CodeBlock, JsonView } from '../ui';
+import { ArtifactLinks } from '../agenthub/connectors/ArtifactParts';
 
 /** Gateway cut length, named in the shortened notice. */
 const CUT_CHARS = '8,000';
@@ -233,6 +235,7 @@ export function StepDetailsSections({ runId, nodeId, visit }: StepDetailsSection
     <>
       <Payload title="Input" testId="drawer-step-input" text={d.input} truncated={d.inputTruncated} withheld={d.inputWithheld} withheldProperties={d.withheldProperties ?? []} />
       <Payload title="Output" testId="drawer-step-output" text={d.output} truncated={d.outputTruncated} withheld={d.outputWithheld} />
+      {!d.outputWithheld && <ArtifactLinks text={d.output} />}
       <Attempts attempts={d.attempts} />
       <Usage recorded={d.usageRecorded} usage={d.usage} />
     </>

@@ -24,8 +24,17 @@ AgentPlatform.AgentRunner.Infrastructure.ExternalServices.ServiceKeyBootstrap.En
 // Telemetry (build-opentelemetry): the ONE adapter call. OTLP export only when Observability:Exporter=Otlp and an endpoint is set.
 builder.Services.AddPlatformTelemetry(builder.Configuration);
 
-builder.Services.AddAgentRunnerInfrastructureCore(builder.Configuration);
+builder.Services.AddAgentRunnerInfrastructureCore(builder.Configuration, builder.Environment.EnvironmentName);
 builder.Services.AddAgentRunnerWorkerHost();
 
 var host = builder.Build();
+
+// Operator maintenance mode (build-connector-framework): --artifact-kek-counts and --rewrap-artifact-keys run against the same configuration the
+// Runner uses and exit; the worker loops do not start (no host.Run()).
+if (AgentPlatform.AgentRunner.Infrastructure.Orchestration.ArtifactKeyMaintenanceCommand.IsRequested(args))
+{
+    Environment.ExitCode = await AgentPlatform.AgentRunner.Infrastructure.Orchestration.ArtifactKeyMaintenanceCommand.RunAsync(host.Services, args);
+    return;
+}
+
 host.Run();
