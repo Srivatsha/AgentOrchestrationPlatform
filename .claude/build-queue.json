@@ -42,7 +42,7 @@
         "build-console-pagination",
         "build-run-tool-step"
       ],
-      "note": "Pagination: hand-built pager, no new library. Run tool step (owner, option A): a Studio step that runs a published tool with no model. Both lean."
+      "note": "Run tool step merged (cc6d847c). Pagination: revision in progress (real server-side paging)."
     },
     {
       "step": 6,

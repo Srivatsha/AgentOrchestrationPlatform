@@ -1,16 +1,16 @@
 {
   "_about": "What the owner can test in the running Console, derived from docs/implementation-log.md and kept current by the PO at each merge. The agent dashboard's 'What to Test' tab renders it. 'where' paths are relative to the Console (main services: http://localhost:5174). 'status' is 'master' (merged) or 'branch' (on a branch being tested, run on side ports, Console http://localhost:5190).",
   "updated": "2026-11-18",
-  "console": "http://localhost:5174",
+  "console": "http://localhost:5174 (main); branches are tested on http://localhost:5190 against the persistent database AgentPlatformOwnerTest",
   "signIn": "Dev sign-in: choose a tenant and a user by name. Seeded users cover Admin, Project Owner, Author, Approver and Viewer; switch users from the header to test permissions.",
   "items": [
     {
       "id": "run-tool-step",
       "area": "Workflow Studio",
-      "status": "branch",
-      "since": "feat/run-tool-step",
+      "status": "master",
+      "since": "cc6d847c",
       "title": "Run tool step (a tool as a workflow step, no model)",
-      "where": "Side-port Console http://localhost:5190 (Dev Tenant; Admins Dev User and Alice Admin)",
+      "where": "Console http://localhost:5174 (needs migrations 0045 and 0047 and Artifacts settings on the main services)",
       "as": "Dev User, Alice Admin for the second-person steps",
       "steps": [
         "Set up once: import the jsonplaceholder OpenAPI definition, publish it as the other Admin, create and activate a connection to https://jsonplaceholder.typicode.com, then create a tool on GET /comments (Connection from a definition) and publish it as the other Admin.",

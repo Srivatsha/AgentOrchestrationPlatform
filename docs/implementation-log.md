@@ -10,6 +10,13 @@ A running record of what landed on `master`, newest first. It covers what was ac
 ---
 
 
+## 2026-11-18: Run tool step
+`cc6d847c` merges `feat/run-tool-step` (chunk `build-run-tool-step`, lean; Backend Architect (runtool), built by Backend Dev and UI Dev (runtool), Security Engineer threat note; 1 revision cycle; owner tested on side ports).
+- **A "Run tool" step** (`tool.run`) in Studio runs a published tool directly with no model, through the same governed path as agent tool calls (owner option A), so mechanical work no longer needs an agent.
+- **Review fixes:** a legacy HttpApi write tool is never auto-retried; promotion refuses mismatched or missing tool pins; fixed-parameter name tricks tested.
+- **Tests:** Agent Runner 565, Registry 251, Console 1,510. No migration.
+- **Process:** branch testing now uses one persistent database, `AgentPlatformOwnerTest` (owner, 2026-11-18), so test setup carries over between branches.
+
 ## 2026-11-18: Connector framework
 `36206dfd` merges `feat/connector-framework` (chunk `build-connector-framework`; Backend Architect on Opus, built by Data Dev, Backend Dev and UI Dev (cfw), Security Architect full threat model and sign-off, Security Engineer and QA Engineer (cfw); 2 revision cycles; owner tested on side ports).
 - **Connectors as data** (ADR 0001): tenant-level definitions with versions and maker-checker publish; connections with second-person activation; OpenAPI, Postman and manifest import; definition-backed tools with fixed parameters; the HTTP definition engine with server-side request forgery guards.
