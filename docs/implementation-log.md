@@ -10,6 +10,15 @@ A running record of what landed on `master`, newest first. It covers what was ac
 ---
 
 
+## 2026-11-18: Connector framework
+`36206dfd` merges `feat/connector-framework` (chunk `build-connector-framework`; Backend Architect on Opus, built by Data Dev, Backend Dev and UI Dev (cfw), Security Architect full threat model and sign-off, Security Engineer and QA Engineer (cfw); 2 revision cycles; owner tested on side ports).
+- **Connectors as data** (ADR 0001): tenant-level definitions with versions and maker-checker publish; connections with second-person activation; OpenAPI, Postman and manifest import; definition-backed tools with fixed parameters; the HTTP definition engine with server-side request forgery guards.
+- **Results and artifacts:** a 1,000-record cap with model summaries; an encrypted artifact store (Local and S3) with quotas, retention purge and audited downloads; `read_artifact`; Test connection from the Runner.
+- **Owner fixes while testing:** internal operations (the engine's `definition` entry) are never listed or directly pickable (migration 0047).
+- **Owner decisions:** E1 and E2 (credentials) after vault-backed secrets; E3 every platform secret from the approved vault through one seam (`build-vault-secrets`); E4 and E6 accepted; E5 runs never deleted, only purged by retention. Follow-ups queued: Run tool step, connection wizard, vault-backed secrets, connector credentials.
+- **Tests:** Agent Runner 517, Gateway 1,008, Agent Catalog 404, Registry 250, Agent Toolkit 312, Platform API 44, Artifacts 27, Console 1,458.
+- **Apply:** `--seed` (0045, 0047), then restart. Artifacts stay off until `Artifacts:*` is configured.
+
 ## 2026-11-18: Workflow names unique per project
 `4abd9823` merges `feat/workflow-names` (chunk `build-workflow-names-per-project`; Backend Architect (wfnames), built by Data Dev, Backend Dev and UI Dev (wfnames), reviewed by Security Engineer (threat note) and QA Engineer (wfnames); 1 revision cycle; owner tested on side ports).
 - **Workflow names are unique inside a project** (migration 0046), not across the tenant, which removes the cross-project name oracle. No code resolves a workflow by name.

@@ -33,15 +33,16 @@
       "chunks": [
         "build-connector-framework"
       ],
-      "note": "Running now (Backend Architect on Opus, full threat model). Connectors as data, tenant connections, OpenAPI import, artifact store, 1,000-record cap."
+      "note": "Merged (36206dfd)."
     },
     {
       "step": 5,
-      "label": "Pagination (lean)",
+      "label": "Pagination and Run tool step (in parallel)",
       "chunks": [
-        "build-console-pagination"
+        "build-console-pagination",
+        "build-run-tool-step"
       ],
-      "note": "Owner, 2026-11-18: mixed paging (server-side for growing lists, client-side for small ones), one shared pager; lean mode to save tokens. After workflow names and the connector framework merge. Hand-built pager, no new library. Sort, filter and hide columns are parked (owner)."
+      "note": "Pagination: hand-built pager, no new library. Run tool step (owner, option A): a Studio step that runs a published tool with no model. Both lean."
     },
     {
       "step": 6,

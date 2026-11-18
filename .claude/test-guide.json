@@ -7,10 +7,10 @@
     {
       "id": "connector-framework",
       "area": "Agent Hub",
-      "status": "branch",
-      "since": "feat/connector-framework",
+      "status": "master",
+      "since": "36206dfd",
       "title": "Connector definitions, connections, definition-backed tools and artifacts",
-      "where": "Side-port Console http://localhost:5190 (Dev Tenant; two Admins: Dev User and Alice Admin)",
+      "where": "Console http://localhost:5174 (needs Artifacts settings for large results; two Admins for publish)",
       "as": "Dev User, then Alice Admin for the second-person steps",
       "steps": [
         "Agent Hub > Connectors > Definitions > Import: paste a small OpenAPI JSON for https://jsonplaceholder.typicode.com with a GET /users, a GET /comments, a GET /photos and a POST /posts.",
