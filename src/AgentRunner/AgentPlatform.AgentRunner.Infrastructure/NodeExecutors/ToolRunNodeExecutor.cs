@@ -25,7 +25,9 @@
 //   timeout, connection refused, rate limit ................................ Transient (retried per the node's retry settings)
 //   upstream error status ................................................... ToolFailure
 //
-// NODE OUTPUT (the result envelope): { summary: { rowCount, columns?, artifactUnavailable? }, sample: [...], artifactRef: "<id>"|null, truncated, rowCount }.
+// NODE OUTPUT (the result envelope): { summary: { rowCount, columns?, artifactUnavailable?, document? }, sample: [...], artifactRef: "<id>"|null, truncated, rowCount }.
+// A Documents read_document result carries its document-level facts (status OK or NEEDS_OCR, pageCount, pagesRead, truncated, metadata, message) as
+// summary.document, passed through unchanged from the tool result; every other tool's envelope is exactly as before.
 // It holds records and fixed codes only: never a URL, a header, a session handle or a credential.
 //
 // IDEMPOTENCY: not idempotent, for the same reason toolkit.http and agent.invoke are not: a crash before DTF records this activity's result
@@ -63,6 +65,7 @@ public sealed class ToolRunNodeExecutor : INodeExecutor
     private readonly ISessionProvider _sessionProvider;
     private readonly ILogger<ToolRunNodeExecutor> _logger;
     private readonly DefinitionToolRuntime? _definitionRuntime;
+    private readonly ReadDocumentRuntime? _documentRuntime;
 
     /// <summary>Creates the executor.</summary>
     /// <param name="loader">Loads the pinned tool version through the catalog read contract.</param>
@@ -70,13 +73,16 @@ public sealed class ToolRunNodeExecutor : INodeExecutor
     /// <param name="sessionProvider">Opens credential-backed sessions, for the tool binding.</param>
     /// <param name="logger">Logger (NLog behind ILogger).</param>
     /// <param name="definitionRuntime">The definition path (null: a definition-backed tool is refused with DEFINITION_RUNTIME_UNAVAILABLE).</param>
+    /// <param name="documentRuntime">The built-in document reader (null: a Documents tool is refused with DOCUMENT_RUNTIME_UNAVAILABLE).</param>
     public ToolRunNodeExecutor(
         PinnedToolLoader loader,
         IConnectorRegistry connectorRegistry,
         ISessionProvider sessionProvider,
         ILogger<ToolRunNodeExecutor> logger,
-        DefinitionToolRuntime? definitionRuntime = null)
+        DefinitionToolRuntime? definitionRuntime = null,
+        ReadDocumentRuntime? documentRuntime = null)
     {
+        _documentRuntime = documentRuntime;
         _loader = loader;
         _connectorRegistry = connectorRegistry;
         _sessionProvider = sessionProvider;
@@ -133,7 +139,8 @@ public sealed class ToolRunNodeExecutor : INodeExecutor
         }
 
         var definitionContext = _definitionRuntime is null ? null : new DefinitionRunContext(context.TenantId, _definitionRuntime, null);
-        var binding = new PinnedToolBinding(new[] { new PinnedTool(tool) }, context.NodeId, _connectorRegistry, _sessionProvider, _logger, definitionContext);
+        var documentContext = _documentRuntime is null ? null : new DocumentRunContext(context.TenantId, _documentRuntime);
+        var binding = new PinnedToolBinding(new[] { new PinnedTool(tool) }, context.NodeId, _connectorRegistry, _sessionProvider, _logger, definitionContext, documentContext);
 
         ToolInvocationResult result;
         try
@@ -258,6 +265,18 @@ public sealed class ToolRunNodeExecutor : INodeExecutor
         }
     }
 
+    /// <summary>Copies the read_document facts object, when the tool result has one, into the summary being written.</summary>
+    /// <param name="writer">The writer, positioned inside the summary object.</param>
+    /// <param name="root">The tool result.</param>
+    private static void WriteDocumentFacts(Utf8JsonWriter writer, JsonElement root)
+    {
+        if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("document", out var document) && document.ValueKind == JsonValueKind.Object)
+        {
+            writer.WritePropertyName("document");
+            document.WriteTo(writer);
+        }
+    }
+
     /// <summary>Shapes the tool's result JSON into the node's result envelope.</summary>
     /// <param name="resultJson">What the tool path returned: inline {rowCount, truncated, records}, a summary {columns, rowCount, truncated, sample, artifactId}, or a connector's own output.</param>
     /// <returns>The envelope text, the row count, whether it was truncated and whether the full result is in the artifact store.</returns>
@@ -267,6 +286,7 @@ public sealed class ToolRunNodeExecutor : INodeExecutor
     /// 1. An inline definition result: its records are the sample, there is no artifact.
     /// 2. A summary result: its sample is the sample, its artifactId (or null, with artifactUnavailable) is the artifactRef, its columns go in the summary.
     /// 3. Anything else is a legacy connector's output: one record, and refused when over the inline byte limit (it has no artifact path).
+    /// 4. In forms 1 and 2, a "document" object on the tool result (read_document) is copied into the summary unchanged.
     /// </remarks>
     private static (string Envelope, int RowCount, bool Truncated, bool Stored) BuildEnvelope(string resultJson)
     {
@@ -285,6 +305,7 @@ public sealed class ToolRunNodeExecutor : INodeExecutor
                 truncated = root.TryGetProperty("truncated", out var flag) && flag.ValueKind == JsonValueKind.True;
                 writer.WriteStartObject("summary");
                 writer.WriteNumber("rowCount", rowCount);
+                WriteDocumentFacts(writer, root);
                 writer.WriteEndObject();
                 writer.WritePropertyName("sample");
                 records.WriteTo(writer);
@@ -307,6 +328,7 @@ public sealed class ToolRunNodeExecutor : INodeExecutor
                     writer.WriteString("artifactUnavailable", unavailable.GetString());
                 }
 
+                WriteDocumentFacts(writer, root);
                 writer.WriteEndObject();
                 writer.WritePropertyName("sample");
                 sample.WriteTo(writer);

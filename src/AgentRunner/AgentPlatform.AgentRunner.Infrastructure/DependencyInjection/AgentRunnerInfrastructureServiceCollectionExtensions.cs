@@ -137,6 +137,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<ISessionProvider>(sp => sp.GetRequiredService<HttpApiSessionProvider>());
 
         services.AddAgentToolkit(configuration, connectionString);
+        services.AddDocumentReading(configuration); // build-pdf-document-reading: the Documents/read_document runtime (its own extension).
 
         services.AddObservability(configuration);
         var tenancyConnectionString = configuration.GetConnectionString("Tenancy") ?? connectionString;

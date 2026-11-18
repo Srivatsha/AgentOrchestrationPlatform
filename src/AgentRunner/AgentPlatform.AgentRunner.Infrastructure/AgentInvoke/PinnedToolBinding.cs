@@ -17,6 +17,8 @@
 //     connector or session is created; failures are returned as a Refused result.
 //   * A tool with no credential pointer, or whose credential target type is not the one this Runner's
 //     session provider serves, is refused rather than defaulted to some scope.
+//   * A Documents tool with operation read_document (build-pdf-document-reading) never opens a session or a connector: it runs ReadDocumentRuntime, which
+//     reads an artifact of this run with the run's tenant, after the availability refusal and before any argument mapping. No credential pointer is needed.
 // The result handed back to the model is structured JSON data and never contains session handles,
 // credential material, resolved headers or a full URL.
 
@@ -31,6 +33,7 @@ using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.AgentToolkit.Domain.Enums;
 using Microsoft.Extensions.Logging;
 using ToolkitDtos = AgentPlatform.AgentToolkit.Application.Dtos;
+using CatalogModels = AgentPlatform.AgentCatalog.Application.Models;
 using ISessionProvider = AgentPlatform.AgentRuntime.Application.Interfaces.ISessionProvider;
 using IRuntimeSessionHandle = AgentPlatform.AgentRuntime.Application.Interfaces.ISessionHandle;
 
@@ -47,6 +50,10 @@ public sealed class PinnedToolBinding : IToolBinding
     private readonly ISessionProvider _sessionProvider;
     private readonly ILogger _logger;
     private readonly DefinitionRunContext? _definition;
+    private readonly DocumentRunContext? _documents;
+
+    /// <summary>Code: this binding was built without the document runtime.</summary>
+    public const string DocumentRuntimeUnavailableCode = "DOCUMENT_RUNTIME_UNAVAILABLE";
 
     /// <summary>Creates a binding over a pinned tool set.</summary>
     /// <param name="tools">The pinned tools; the only names the model may call.</param>
@@ -55,14 +62,17 @@ public sealed class PinnedToolBinding : IToolBinding
     /// <param name="sessionProvider">Opens the credential-backed session, with the pinned scope only.</param>
     /// <param name="logger">Logger (NLog behind ILogger).</param>
     /// <param name="definition">The definition path (build-connector-framework): the runtime for definition-backed tools and the read_artifact tool of this node visit. Null means definition tools are refused with DEFINITION_RUNTIME_UNAVAILABLE.</param>
+    /// <param name="documents">The document path (build-pdf-document-reading): the runtime for Documents/read_document tools and the run's tenant. Null means such tools are refused with DOCUMENT_RUNTIME_UNAVAILABLE.</param>
     public PinnedToolBinding(
         IReadOnlyList<PinnedTool> tools,
         string nodeId,
         IConnectorRegistry connectorRegistry,
         ISessionProvider sessionProvider,
         ILogger logger,
-        DefinitionRunContext? definition = null)
+        DefinitionRunContext? definition = null,
+        DocumentRunContext? documents = null)
     {
+        _documents = documents;
         _tools = tools.ToDictionary(t => t.Name, StringComparer.Ordinal);
         _nodeId = nodeId;
         _connectorRegistry = connectorRegistry;
@@ -112,6 +122,13 @@ public sealed class PinnedToolBinding : IToolBinding
                 availabilityCode == ConnectorOperationRule.ConnectorNotAvailableCode
                     ? "This tool's connector has no available operation on this platform, so it cannot run."
                     : "This tool's connector operation is not available (planned, internal, or not found in the catalog), so it cannot run.");
+        }
+
+        if (ConnectorOperationRule.IsReadDocument(definition.ConnectorType, definition.EffectiveOperationKey))
+        {
+            // build-pdf-document-reading: the built-in Documents/read_document operation. No connector, no session, no credential: it reads an artifact
+            // of this run through ReadDocumentRuntime, with the run's tenant, and never takes the HttpApi paths below.
+            return await InvokeReadDocumentAsync(request, definition, ct).ConfigureAwait(false);
         }
 
         if (definition.IsDefinitionBacked || ConnectorOperationRule.IsDefinition(definition.ConnectorType, definition.EffectiveOperationKey))
@@ -238,6 +255,44 @@ public sealed class PinnedToolBinding : IToolBinding
                 await _sessionProvider.CloseAsync(runtimeSession).ConfigureAwait(false);
             }
         }
+    }
+
+    /// <summary>Runs the built-in read_document operation for a pinned Documents tool.</summary>
+    /// <param name="request">The call.</param>
+    /// <param name="definition">The pinned tool version (already known to be Documents + read_document and Available).</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>The result JSON, or a refused or failed result with a stable code.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Refuse with DOCUMENT_RUNTIME_UNAVAILABLE when this binding was built without the document runtime.
+    /// 2. Validate the arguments against the pinned input schema (bounded JSON object, declared keys only); refuse on failure.
+    /// 3. Run the runtime with the run's tenant from the run context (never from the arguments).
+    /// 4. Map the outcome: success as is; a refusal as Refused (never retried); a timeout or storage failure as a failed result (TargetRejected, or Transient for a momentary store outage).
+    /// </remarks>
+    private async Task<ToolInvocationResult> InvokeReadDocumentAsync(ToolInvocationRequest request, CatalogModels.ToolVersionDefinition definition, CancellationToken ct)
+    {
+        if (_documents is null)
+        {
+            return Refused(request, DocumentRuntimeUnavailableCode, "This runner cannot read documents, so nothing was run.");
+        }
+
+        if (!ToolArgumentValidator.TryValidate(request.ArgumentsJson, definition.InputSchemaJson, out _, out var argumentError))
+        {
+            return Refused(request, "invalid_arguments", argumentError);
+        }
+
+        var outcome = await _documents.Runtime.ReadAsync(new ReadDocumentCall(_documents.TenantId, request.RunId, _nodeId, definition.ToolVersionId, request.ArgumentsJson), ct).ConfigureAwait(false);
+        if (outcome.IsOk)
+        {
+            return new ToolInvocationResult(request.ToolCallId, true, outcome.ResultJson!, ToolInvocationErrorKind.None);
+        }
+
+        return outcome.Kind switch
+        {
+            ReadDocumentFailureKind.Transient => Failed(request, outcome.ErrorCode!, "Transient", outcome.ErrorMessage!, ToolInvocationErrorKind.Transient),
+            ReadDocumentFailureKind.Failed => Failed(request, outcome.ErrorCode!, "ToolFailure", outcome.ErrorMessage!, ToolInvocationErrorKind.TargetRejected),
+            _ => Refused(request, outcome.ErrorCode!, outcome.ErrorMessage!)
+        };
     }
 
     /// <summary>Builds a refused result: nothing was sent to any connector.</summary>
