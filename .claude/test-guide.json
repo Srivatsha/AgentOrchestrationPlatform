@@ -5,6 +5,25 @@
   "signIn": "Dev sign-in: choose a tenant and a user by name. Seeded users cover Admin, Project Owner, Author, Approver and Viewer; switch users from the header to test permissions.",
   "items": [
     {
+      "id": "connector-framework",
+      "area": "Agent Hub",
+      "status": "branch",
+      "since": "feat/connector-framework",
+      "title": "Connector definitions, connections, definition-backed tools and artifacts",
+      "where": "Side-port Console http://localhost:5190 (Dev Tenant; two Admins: Dev User and Alice Admin)",
+      "as": "Dev User, then Alice Admin for the second-person steps",
+      "steps": [
+        "Agent Hub > Connectors > Definitions > Import: paste a small OpenAPI JSON for https://jsonplaceholder.typicode.com with a GET /users, a GET /comments, a GET /photos and a POST /posts.",
+        "As Dev User try Publish (refused: another person must publish); sign in as Alice Admin and publish.",
+        "Connections: as Dev User create one with base URL https://jsonplaceholder.typicode.com; as Alice Admin activate it; click Test connection.",
+        "Tools > New tool > Connection from a definition: pick the connection and GET /comments; save, then publish as the other Admin.",
+        "Pin the tool in an agent, run it from a Studio test run, open the step: summary (500 rows), sample and Download full result.",
+        "Repeat with GET /photos: truncated at 1,000.",
+        "Connectors tab bottom: set artifact retention to 400 (refused) and 7 (saved)."
+      ],
+      "expect": "Only GET operations imported (POST listed as skipped); every publish and activation needs the second Admin; Test connection reports OK; large results come back as a summary plus a downloadable artifact; results over 1,000 are marked truncated."
+    },
+    {
       "id": "workflow-names",
       "area": "Workflow Studio",
       "status": "master",

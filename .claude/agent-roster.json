@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-18T14:25:38.152Z",
+  "lastUpdated": "2026-11-18T15:51:27.539Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -435,7 +435,7 @@
     {
       "id": "build-connector-framework",
       "tier": "10",
-      "status": "In Progress",
+      "status": "Completed",
       "assignedAgent": "Backend Architect"
     }
   ],
@@ -2102,18 +2102,19 @@
       "name": "Backend Architect",
       "type": "architect",
       "chunk": "build-connector-framework",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-15T21:35:04.750Z"
+      "presence": "Offline",
+      "status": "Completed (Approved 38d3d528)",
+      "startedAt": "2026-11-15T21:35:04.750Z",
+      "completedAt": "2026-11-18T15:51:18.909Z"
     },
     {
       "name": "Security Architect",
       "type": "security-agent",
       "chunk": "build-connector-framework",
       "presence": "Offline",
-      "status": "Threat model done (1a6e3173); final sign-off pending",
+      "status": "Sign-off (38d3d528)",
       "startedAt": "2026-11-15T21:36:50.448Z",
-      "completedAt": "2026-11-15T23:12:58.646Z"
+      "completedAt": "2026-11-18T15:43:57.046Z"
     },
     {
       "name": "QA Engineer (nav)",
@@ -2191,36 +2192,37 @@
       "name": "Backend Dev (cfw)",
       "type": "middleware-api-agent",
       "chunk": "build-connector-framework",
-      "presence": "Online",
-      "status": "Needs Revision (cycle 1)",
-      "startedAt": "2026-11-18T04:40:17.858Z"
+      "presence": "Offline",
+      "status": "Completed revision cycle 2 (dd061dc2)",
+      "startedAt": "2026-11-18T04:40:17.858Z",
+      "completedAt": "2026-11-18T15:38:14.426Z"
     },
     {
       "name": "UI Dev (cfw)",
       "type": "ui-ux-ax-agent",
       "chunk": "build-connector-framework",
       "presence": "Offline",
-      "status": "Completed (63b07e57)",
+      "status": "Completed revision cycle 1 (ccb3c7b1)",
       "startedAt": "2026-11-18T13:24:01.630Z",
-      "completedAt": "2026-11-18T14:03:17.150Z"
+      "completedAt": "2026-11-18T15:20:38.734Z"
     },
     {
       "name": "Security Engineer (cfw)",
       "type": "security-agent",
       "chunk": "build-connector-framework",
       "presence": "Offline",
-      "status": "Changes required (S1-S18)",
+      "status": "Sign-off (ccb3c7b1; N1-N4 follow-ups)",
       "startedAt": "2026-11-18T14:06:42.185Z",
-      "completedAt": "2026-11-18T14:20:50.959Z"
+      "completedAt": "2026-11-18T15:26:40.296Z"
     },
     {
       "name": "QA Engineer (cfw)",
       "type": "qa-test-engineer-agent",
       "chunk": "build-connector-framework",
       "presence": "Offline",
-      "status": "Changes required (Q1-Q14)",
+      "status": "Completed (Q1-Q14 closed; flake fixed in dd061dc2, 30 of 30)",
       "startedAt": "2026-11-18T14:20:51.101Z",
-      "completedAt": "2026-11-18T14:25:38.014Z"
+      "completedAt": "2026-11-18T15:51:27.539Z"
     }
   ]
 }
