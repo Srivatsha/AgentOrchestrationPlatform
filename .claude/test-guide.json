@@ -5,6 +5,24 @@
   "signIn": "Dev sign-in: choose a tenant and a user by name. Seeded users cover Admin, Project Owner, Author, Approver and Viewer; switch users from the header to test permissions.",
   "items": [
     {
+      "id": "run-tool-step",
+      "area": "Workflow Studio",
+      "status": "branch",
+      "since": "feat/run-tool-step",
+      "title": "Run tool step (a tool as a workflow step, no model)",
+      "where": "Side-port Console http://localhost:5190 (Dev Tenant; Admins Dev User and Alice Admin)",
+      "as": "Dev User, Alice Admin for the second-person steps",
+      "steps": [
+        "Set up once: import the jsonplaceholder OpenAPI definition, publish it as the other Admin, create and activate a connection to https://jsonplaceholder.typicode.com, then create a tool on GET /comments (Connection from a definition) and publish it as the other Admin.",
+        "In Studio add a \"Run tool\" step: the picker lists only Published tools, no \"latest\".",
+        "Pick the /comments tool: one field per input (postId), fixed parameters not offered, Insert binding works.",
+        "Test-run the workflow: the step shows a summary (500 rows), a sample and Download full result.",
+        "Set Max records to 10 and run again: the result shrinks; try 2000: refused.",
+        "Add an OnFailure edge, archive the tool or deactivate the connection, promote or run: the Promote panel or the failed step shows the code, and the run follows OnFailure without retrying."
+      ],
+      "expect": "A published tool runs as a plain step with no model, with the same rules as agent tool calls (fixed parameters, 1,000 cap, artifacts); unpublished or archived tools are refused at promotion; failures are not retried."
+    },
+    {
       "id": "connector-framework",
       "area": "Agent Hub",
       "status": "master",
