@@ -368,6 +368,26 @@
         "Open the dashboard; switch project and time window."
       ],
       "expect": "Run counts follow the project filter; approval median and queue figures appear."
+    },
+    {
+      "id": "ap-demo-lab",
+      "area": "Demo lab",
+      "status": "branch",
+      "since": "feat/ap-demo-lab",
+      "title": "AP demo lab, phase 1: simulated ERP, mail inbox, supplier portal and generated invoices",
+      "where": "Not the Console. Run from the branch worktree (C:\\wt\\aplab): scripts\\demo-lab-up.ps1. Mail UI http://127.0.0.1:6627, portal http://127.0.0.1:6620, ERP API http://127.0.0.1:6610. Ports 66xx only; needs Docker Desktop running and the local .\\SRI SQL instance.",
+      "as": "Local developer (no Console sign-in; lab accounts are in demo-lab\\README.md and demo-lab\\.local\\demolab.env)",
+      "steps": [
+        "Start the lab: powershell -File scripts\\demo-lab-up.ps1 (first run publishes the apps, creates the DemoLabErp database and a mail container; later runs take seconds). It prints the URLs and where the secrets live.",
+        "Check the ERP API: open http://127.0.0.1:6610/api/v1/health (no key) and http://127.0.0.1:6610/openapi.json; vendors need the X-Api-Key header from demo-lab\\.local\\demolab.env (scripts\\demo-lab-up.ps1 -ShowSecrets prints it).",
+        "Send mail: powershell -File scripts\\demo-lab-send-invoices.ps1 -Count 20. It prints counts per case type and the manifest path (the expected-outcome answer key).",
+        "Open http://127.0.0.1:6627, pick the ap-invoices mailbox: 20 messages, each with a PDF attached. IMAP is on 127.0.0.1:6626 (user ap-invoices@demo.local, password in demolab.env as DEMOLAB_MAIL_PASSWORD).",
+        "Portal: powershell -File scripts\\demo-lab-portal-drop.ps1 -Count 12, then open http://127.0.0.1:6620 and sign in as supplier1 (password DEMOLAB_PORTAL_PASSWORD in demolab.env). Open the invoice list and download a PDF. Try a wrong password and another supplier (supplier2 sees only its own vendor).",
+        "Optional self-check of everything above: powershell -File scripts\\demo-lab-smoke.ps1 (expect SMOKE PASSED).",
+        "Reset: powershell -File scripts\\demo-lab-reset.ps1 empties the inbox and portal folders and reseeds the ERP data, leaving the lab running.",
+        "Stop: powershell -File scripts\\demo-lab-down.ps1 stops the two apps and the container and keeps the database; add -DropDatabase to remove DemoLabErp."
+      ],
+      "expect": "One command starts the lab and one stops it; 20 generated invoices of mixed types (clean, price mismatch, quantity mismatch, missing PO, duplicate, unknown vendor) arrive in the mail inbox and over IMAP; the portal login and PDF download work and each supplier sees only its own invoices; nothing listens outside 127.0.0.1; the apps refuse to start outside Development. Phase 2 (the reference workflow and metrics) is not built yet."
     }
   ]
 }
