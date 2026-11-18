@@ -1,6 +1,6 @@
 ---
 name: build-repo-restructure
-description: Housekeeping — group the src project folders into one folder per component (option A), keep tests flat, keep the Skeleton projects; a mechanical move with no code changes, done only when no chunk branch is open.
+description: Housekeeping — group the src project folders into one folder per component (option A), keep tests flat, keep the Skeleton projects; and reorganise the Console into feature folders (F1) with an @/ import alias. Mechanical moves with no behaviour change, done only when no chunk branch is open.
 ---
 
 # Build: Group src Projects by Component
@@ -29,6 +29,32 @@ description: Housekeeping — group the src project folders into one folder per 
    - Console or test files that reference project paths;
    - `CLAUDE.md` (Layout section and any path), `docs/*`, `planning/*` path mentions, the `.claude/skills/*` briefs and agent definitions, and `.claude/agent-working-rules.md`.
 3. **Verify nothing points at the old layout:** a grep for `src/AgentPlatform.` and `src\AgentPlatform.` (old one-level paths) returns only intentional history mentions, such as the implementation log.
+
+## Part 2: Console feature folders (owner decisions, 2026-11-18)
+1. **F1, one feature folder per Console area, like `studio/` and `release/` already are:**
+
+   | Folder | Contents |
+   |---|---|
+   | `src/app/` | App.tsx, router.tsx, AppShell, navConfig, navVisibility, header and footer (`components/chrome`) |
+   | `src/features/dashboard/` | DashboardPage, StatTile |
+   | `src/features/studio/` | unchanged |
+   | `src/features/agent-hub/` | AgentHubPage, `components/agenthub`, `components/nodetypes`, `components/catalog` (shared with Studio's node reference) |
+   | `src/features/release/` | unchanged |
+   | `src/features/runs/` | RunsPage, RunListPage, RunDetailPage, RunTable, RunNodeSteps, StartRunDialog, runFilters, `components/run`, plus `queues/` (QueuesPage, QueueItemsPanel) |
+   | `src/features/approvals/` | ApprovalInboxPage, ApprovalTaskList, ApprovalResolveDialog, ApprovalResolvedList, HitlWaitingBanner, approvalFormat |
+   | `src/features/projects/` | ProjectsPage, SharedItemsPage, AssetsPage, assetValidation, `components/projects` and today's top-level `projects/` |
+   | `src/features/admin/` | UsersPage, PersonasPage, `components/admin` |
+   | `src/features/models/` | ModelsPage, `components/llm` |
+   | `src/features/help/` | today's `help/` |
+   | `src/features/auth/` | LoginPage, ForbiddenPage, today's `auth/` |
+   | `src/shared/ui/` | `components/ui`, Dialog, ConfirmDialog, StatusBadge and StatusBadgeRegistry, icons, ErrorBoundary, ProjectDropdown |
+   | `src/shared/api/` | today's `api/`; clients serve several features, so they stay shared |
+   | `src/shared/hooks/` | only hooks used by more than one feature; single-feature hooks move into their feature |
+   | `src/shared/theme/`, `src/shared/test/` | today's `theme/` and `test/` |
+
+   `main.tsx` and `index.css` stay at `src/`. Tests move with the file they test (they are co-located).
+2. **The `@/` import alias:** `@/` points at `src/` (tsconfig `paths` plus Vite `resolve.alias` plus the vitest config). Imports that cross a feature boundary use `@/…`; imports within a folder may stay relative.
+3. **Moves and import rewrites are done by script** (for example `git mv` plus a TypeScript-aware rewrite such as ts-morph), never by hand. Then `tsc -b`, the full vitest (upper-case `C:\` path), `npm run build` and the e2e specs' imports must all pass. Update `CLAUDE.md` (Layout: the Console is now `src/app`, `src/features/*`, `src/shared/*`) and any brief or doc that names a Console path.
 
 ## Definition of done
 - `dotnet build AgentOrchestrationPlatform.sln` clean.
