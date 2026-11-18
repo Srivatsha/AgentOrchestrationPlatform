@@ -40,7 +40,7 @@ public static class NodeBindings
     /// <summary>Most argument lines one tool.run node may define.</summary>
     public const int MaxToolArguments = 50;
 
-    private static readonly IReadOnlyDictionary<string, string[]> Bindable =new Dictionary<string, string[]>(StringComparer.Ordinal)
+    private static readonly IReadOnlyDictionary<string, string[]> Bindable = new Dictionary<string, string[]>(StringComparer.Ordinal)
     {
         ["toolkit.http"] = new[] { "Url", "Body" },
         ["notify.webhook"] = new[] { "Message", "Title" },

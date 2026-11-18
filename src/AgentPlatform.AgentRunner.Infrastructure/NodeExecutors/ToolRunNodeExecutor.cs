@@ -29,7 +29,10 @@
 // It holds records and fixed codes only: never a URL, a header, a session handle or a credential.
 //
 // IDEMPOTENCY: not idempotent, for the same reason toolkit.http and agent.invoke are not: a crash before DTF records this activity's result
-// re-runs the call on replay. A published tool backed by a connector definition is read-only (GET and HEAD only), so the repeat is harmless.
+// re-runs the call on replay. A tool backed by a connector definition is read-only (GET and HEAD only, enforced by the engine), so a retry or
+// a replay repeat is harmless. A LEGACY HttpApi tool may be POST, PUT, PATCH or DELETE: for it a would-be Transient failure (timeout, connect
+// failure after send, rate limit) is mapped to ToolFailure, so the node's retry policy never repeats a write automatically. A crash replay
+// can still re-run it once, which is the same disclosed limit as toolkit.http.
 namespace AgentPlatform.AgentRunner.Infrastructure.NodeExecutors;
 
 using System.Text;
@@ -149,7 +152,7 @@ public sealed class ToolRunNodeExecutor : INodeExecutor
 
         if (!result.Succeeded)
         {
-            return MapFailure(context.NodeId, result);
+            return MapFailure(context.NodeId, result, IsLegacyWrite(tool));
         }
 
         string envelope;
@@ -186,14 +189,16 @@ public sealed class ToolRunNodeExecutor : INodeExecutor
     /// <summary>Maps a failed tool result onto a node failure category.</summary>
     /// <param name="nodeId">The node.</param>
     /// <param name="result">The failed tool result (its body is {error, message}).</param>
+    /// <param name="legacyWrite">True for a legacy HttpApi tool whose method is not GET or HEAD: it may have changed something upstream, so it is never retried.</param>
     /// <returns>The failed node result.</returns>
     /// <remarks>
     /// Steps:
     /// 1. Read the stable code and the fixed message from the body.
     /// 2. Refused (nothing was sent) is Validation and never retried; credential_unavailable is CredentialFailure.
-    /// 3. A timeout, TIMEOUT, CONNECT_FAILED or RATE_LIMITED is Transient; every other failure is ToolFailure.
+    /// 3. A timeout, TIMEOUT, CONNECT_FAILED or RATE_LIMITED is Transient, except for a legacy write tool, where it is ToolFailure so a write is never repeated
+    ///    automatically; every other failure is ToolFailure.
     /// </remarks>
-    private static NodeResult MapFailure(string nodeId, ToolInvocationResult result)
+    private static NodeResult MapFailure(string nodeId, ToolInvocationResult result, bool legacyWrite)
     {
         string code = "tool_failed";
         string message = "The tool call failed.";
@@ -219,10 +224,38 @@ public sealed class ToolRunNodeExecutor : INodeExecutor
             ? NodeErrorCategory.Validation
             : code == "credential_unavailable"
                 ? NodeErrorCategory.CredentialFailure
-                : result.ErrorKind is ToolInvocationErrorKind.Timeout or ToolInvocationErrorKind.Transient || code is "TIMEOUT" or "CONNECT_FAILED" or "RATE_LIMITED"
+                : !legacyWrite && (result.ErrorKind is ToolInvocationErrorKind.Timeout or ToolInvocationErrorKind.Transient || code is "TIMEOUT" or "CONNECT_FAILED" or "RATE_LIMITED")
                     ? NodeErrorCategory.Transient
                     : NodeErrorCategory.ToolFailure;
         return NodeResult.Failed(nodeId, category, $"{code}: {message}", JsonSerializer.Serialize(new { errorCode = code }));
+    }
+
+    /// <summary>Tells whether a tool is a legacy HttpApi tool whose configured method can change data upstream (anything but GET or HEAD).</summary>
+    /// <param name="tool">The loaded tool.</param>
+    /// <returns>True for a legacy HttpApi tool with a non-GET/HEAD method, or whose method cannot be read (treated as a write, the safe side).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. A definition-backed tool is read-only (GET and HEAD, enforced by the engine): false.
+    /// 2. A connector type other than HttpApi is not a request tool: false.
+    /// 3. Read "method" from the operation config; GET or HEAD is false, anything else (or unreadable) is true.
+    /// </remarks>
+    private static bool IsLegacyWrite(ToolVersionDefinition tool)
+    {
+        if (tool.IsDefinitionBacked || !string.Equals(tool.ConnectorType, "HttpApi", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var config = JsonDocument.Parse(tool.OperationConfigJson);
+            var method = config.RootElement.TryGetProperty("method", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;
+            return !string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase) && !string.Equals(method, "HEAD", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (JsonException)
+        {
+            return true;
+        }
     }
 
     /// <summary>Shapes the tool's result JSON into the node's result envelope.</summary>

@@ -209,7 +209,7 @@ public static class PromotionGraphValidator
                 continue;
             }
 
-            if (!string.IsNullOrWhiteSpace(toolText) && Guid.TryParse(toolText, out var toolId) && pin.ToolId is { } actualTool && toolId != actualTool)
+            if (!string.IsNullOrWhiteSpace(toolText) && Guid.TryParse(toolText, out var toolId) && (pin.ToolId is not { } actualTool || toolId != actualTool))
             {
                 yield return new PromotionIssue("TOOL_PIN_INVALID", $"{Name(node)} names a tool that the pinned version does not belong to.", node.NodeId);
             }

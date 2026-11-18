@@ -165,6 +165,48 @@ public sealed class ToolRunNodeTests
         Assert.Equal("/v1/items?q=fixed-value", Assert.Single(rig.Server.Requests).PathAndQuery);
     }
 
+    /// <summary>Name tricks against a fixed parameter (case variant, padded name, duplicate name, object or array value) are all refused before any socket, and the fixed value is never replaced.</summary>
+    [Theory]
+    [InlineData("{\"Q\":\"attacker\"}")]
+    [InlineData("{\" q\":\"attacker\"}")]
+    [InlineData("{\"q \":\"attacker\"}")]
+    [InlineData("{\"q\":\"attacker\",\"q\":\"attacker2\"}")]
+    [InlineData("{\"q\":{\"x\":\"attacker\"}}")]
+    [InlineData("{\"q\":[\"attacker\"]}")]
+    public async Task FixedParameters_NameTricksAndNonScalarValues_AreRefused(string arguments)
+    {
+        await using var rig = await CreateAsync((c, _) => Json(c, Items(1)), fixedParametersJson: "{\"q\":\"fixed-value\"}");
+
+        var tricked = await ExecutorOf(rig).ExecuteAsync(Ctx(rig, arguments), default);
+
+        Assert.Equal(NodeExecutionStatus.Failed, tricked.Status);
+        Assert.Equal(NodeErrorCategory.Validation, tricked.ErrorCategory);
+        Assert.Empty(rig.Server.Requests);
+        Assert.Empty(rig.Sessions.Opens);
+
+        var clean = await ExecutorOf(rig).ExecuteAsync(Ctx(rig), default);
+        Assert.Equal(NodeExecutionStatus.Succeeded, clean.Status);
+        Assert.Equal("/v1/items?q=fixed-value", Assert.Single(rig.Server.Requests).PathAndQuery);
+    }
+
+    /// <summary>A rate-limited legacy GET tool is Transient (retried); the same failure on a legacy POST tool is a ToolFailure so a write is never repeated automatically.</summary>
+    [Fact]
+    public async Task LegacyWriteTool_NeverMapsToTransient_ButLegacyGetStill_Does()
+    {
+        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 429, "application/json", "{}"));
+        var url = $"{rig.Server.Origin}/v1/items";
+        var schema = "{\"type\":\"object\",\"properties\":{}}";
+        var (getTool, getVersion) = await CreateToolAsync(rig.World, "lget_" + Guid.NewGuid().ToString("N")[..8], "{\"method\":\"GET\",\"url\":\"" + url + "\"}", schema);
+        var (postTool, postVersion) = await CreateToolAsync(rig.World, "lpost_" + Guid.NewGuid().ToString("N")[..8], "{\"method\":\"POST\",\"url\":\"" + url + "\"}", schema);
+
+        var read = await ExecutorOf(rig).ExecuteAsync(Ctx(rig, toolVersionId: getVersion, toolId: getTool), default);
+        var write = await ExecutorOf(rig).ExecuteAsync(Ctx(rig, toolVersionId: postVersion, toolId: postTool), default);
+
+        Assert.Equal(NodeErrorCategory.Transient, read.ErrorCategory);
+        Assert.Equal(NodeExecutionStatus.Failed, write.Status);
+        Assert.Equal(NodeErrorCategory.ToolFailure, write.ErrorCategory);
+    }
+
     /// <summary>Arguments the tool does not declare (including tenant, run and project look-alikes) are refused and nothing is sent.</summary>
     [Fact]
     public async Task UndeclaredArguments_AreRefused_AndNothingIsSent()
