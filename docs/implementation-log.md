@@ -10,6 +10,11 @@ A running record of what landed on `master`, newest first. It covers what was ac
 ---
 
 
+## 2026-11-18: Pagination
+`158478c2` merges `feat/pagination` (chunk `build-console-pagination`, lean; Frontend Architect (paging), built by UI Dev (paging); 1 revision cycle, which made server paging real; owner tested on side ports).
+- **One hand-built Pager** on every grid (no new library); **query-level paging** on approvals, users, assets, project members, agents and tools, with filters applied before the count; the grids request one server page at a time.
+- **Tests:** Console 1,480, Gateway 1,017, Approvals 91, Agent Runner 517; per-route tests with 150 rows. No migration.
+
 ## 2026-11-18: Run tool step
 `cc6d847c` merges `feat/run-tool-step` (chunk `build-run-tool-step`, lean; Backend Architect (runtool), built by Backend Dev and UI Dev (runtool), Security Engineer threat note; 1 revision cycle; owner tested on side ports).
 - **A "Run tool" step** (`tool.run`) in Studio runs a published tool directly with no model, through the same governed path as agent tool calls (owner option A), so mechanical work no longer needs an agent.

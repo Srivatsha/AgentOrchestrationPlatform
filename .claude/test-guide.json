@@ -7,10 +7,10 @@
     {
       "id": "pagination",
       "area": "Navigation",
-      "status": "branch",
-      "since": "feat/pagination",
+      "status": "master",
+      "since": "158478c2",
       "title": "Pagination on every grid",
-      "where": "Side-port Console http://localhost:5190 (persistent test database)",
+      "where": "Console http://localhost:5174",
       "as": "Admin",
       "steps": [
         "Open Users, Assets, Approvals and Agent Hub Agents or Tools: the Pager shows \"Showing 1-N of M\" with 25/50/100.",
