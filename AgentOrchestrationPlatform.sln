@@ -243,6 +243,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Secrets.Domai
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Secrets.Infrastructure", "src\Secrets\AgentPlatform.Secrets.Infrastructure\AgentPlatform.Secrets.Infrastructure.csproj", "{30275C12-4CCA-4942-84B7-B5D7F4811216}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Secrets.Tests", "tests\AgentPlatform.Secrets.Tests\AgentPlatform.Secrets.Tests.csproj", "{A09B61EC-4CC7-40BA-A330-65A5F64D533F}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -636,6 +638,10 @@ Global
 		{30275C12-4CCA-4942-84B7-B5D7F4811216}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{30275C12-4CCA-4942-84B7-B5D7F4811216}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{30275C12-4CCA-4942-84B7-B5D7F4811216}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A09B61EC-4CC7-40BA-A330-65A5F64D533F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A09B61EC-4CC7-40BA-A330-65A5F64D533F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A09B61EC-4CC7-40BA-A330-65A5F64D533F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A09B61EC-4CC7-40BA-A330-65A5F64D533F}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{7221462B-3316-0759-4B16-26DCA46C912E} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
@@ -755,5 +761,6 @@ Global
 		{2CBACC57-6A48-435F-A422-06CDF65151B7} = {F4E7D173-8529-46C4-B5A9-E4EF33116CD1}
 		{F5EC33DF-22E3-4E28-B928-C598FC50D146} = {F4E7D173-8529-46C4-B5A9-E4EF33116CD1}
 		{30275C12-4CCA-4942-84B7-B5D7F4811216} = {F4E7D173-8529-46C4-B5A9-E4EF33116CD1}
+		{A09B61EC-4CC7-40BA-A330-65A5F64D533F} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
 	EndGlobalSection
 EndGlobal
