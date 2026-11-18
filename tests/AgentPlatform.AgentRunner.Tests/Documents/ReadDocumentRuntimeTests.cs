@@ -67,11 +67,33 @@ public sealed class ReadDocumentRuntimeTests
         public Task<ReadDocumentOutcome> ReadAsync(Guid artifactId, string extra = "") => ReadAsync("{\"artifactId\":\"" + artifactId + "\"" + extra + "}");
     }
 
+    private static readonly SemaphoreSlim CatalogGate = new(1, 1);
+    private static bool _catalogRegistered;
+
+    /// <summary>
+    /// Registers the Documents catalog entry through the real registration service, as the Runner does at start. It is done once per test process: the entry is
+    /// idempotent, and repeating its catalog transaction in every test would only add lock traffic against other tests that write the connectors tables.
+    /// </summary>
+    /// <param name="provider">The composed container.</param>
     internal static async Task RegisterDocumentsCatalogAsync(IServiceProvider provider)
     {
-        await using var scope = provider.CreateAsyncScope();
-        var definition = scope.ServiceProvider.GetRequiredService<IConnectorDefinitionSource>().GetDefinitions().Single(d => d.ConnectorType == "Documents");
-        await scope.ServiceProvider.GetRequiredService<IConnectorRegistrationService>().RegisterAsync(definition, default);
+        await CatalogGate.WaitAsync();
+        try
+        {
+            if (_catalogRegistered)
+            {
+                return;
+            }
+
+            await using var scope = provider.CreateAsyncScope();
+            var definition = scope.ServiceProvider.GetRequiredService<IConnectorDefinitionSource>().GetDefinitions().Single(d => d.ConnectorType == "Documents");
+            await scope.ServiceProvider.GetRequiredService<IConnectorRegistrationService>().RegisterAsync(definition, default);
+            _catalogRegistered = true;
+        }
+        finally
+        {
+            CatalogGate.Release();
+        }
     }
 
     internal static async Task<(Guid ToolId, Guid VersionId, ToolVersionDefinition Tool)> CreateDocumentToolAsync(World world, IServiceProvider provider, string connectorType = "Documents", string? name = null)
