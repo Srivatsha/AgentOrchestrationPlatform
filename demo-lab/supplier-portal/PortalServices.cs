@@ -50,6 +50,9 @@ public sealed class InvoiceCatalog
     private static readonly Regex FileName = new(@"^(?<v>[A-Za-z0-9]+)_(?<n>[A-Za-z0-9][A-Za-z0-9._-]*)\.pdf$", RegexOptions.Compiled);
     private static readonly string[] Statuses = { "Submitted", "Approved", "Paid" };
 
+    /// <summary>The vendor code of a buyer-side account (the AP team), which sees every vendor's invoices.</summary>
+    public const string AllVendors = "*";
+
     /// <summary>The invoice root folder (absolute).</summary>
     public string Root { get; }
 
@@ -63,14 +66,23 @@ public sealed class InvoiceCatalog
     /// <summary>True when the vendor code is a safe single path segment.</summary>
     public static bool IsSafeSegment(string s) => Regex.IsMatch(s, "^[A-Za-z0-9]+$");
 
+    /// <summary>True when the value is a vendor code an account may hold: a safe segment, or <see cref="AllVendors"/>.</summary>
+    public static bool IsAccountVendor(string s) => s == AllVendors || IsSafeSegment(s);
+
     /// <summary>
-    /// Lists a vendor's invoices.
-    /// Steps: scan the vendor folder for files matching the naming pattern; read dates and totals from manifest.json
+    /// Lists a vendor's invoices, or every vendor's for <see cref="AllVendors"/>.
+    /// Steps: for AllVendors, combine the listing of every safe vendor folder; otherwise scan the vendor folder for files matching the naming pattern; read dates and totals from manifest.json
     /// when present (matched by file name) else use the file's write date; derive a fake status from a hash of the
     /// invoice number; order by date descending then number. Folder scanning happens on every call so drops show up.
     /// </summary>
     public List<PortalInvoice> List(string vendorCode)
     {
+        if (vendorCode == AllVendors)
+        {
+            return Directory.EnumerateDirectories(Root).Select(Path.GetFileName).Where(d => d is not null && IsSafeSegment(d))
+                .SelectMany(d => List(d!))
+                .OrderByDescending(i => i.Date).ThenBy(i => i.InvoiceNumber, StringComparer.Ordinal).ToList();
+        }
         if (!IsSafeSegment(vendorCode)) return new();
         var dir = Path.Combine(Root, vendorCode);
         if (!Directory.Exists(dir)) return new();
@@ -93,10 +105,16 @@ public sealed class InvoiceCatalog
     /// <summary>
     /// Resolves a requested file name to a full path, or null.
     /// Steps: the name must match the naming pattern (so contains no separators or dots-only segments), must belong to
-    /// the vendor's current listing, and the resolved path must still lie under the vendor folder.
+    /// the vendor's current listing, and the resolved path must still lie under the vendor folder. For AllVendors the
+    /// vendor is taken from the file name's prefix and the same checks apply.
     /// </summary>
     public string? Resolve(string vendorCode, string? file)
     {
+        if (vendorCode == AllVendors)
+        {
+            var fm = string.IsNullOrEmpty(file) ? null : FileName.Match(file);
+            return fm is { Success: true } ? Resolve(fm.Groups["v"].Value, file) : null;
+        }
         if (string.IsNullOrEmpty(file) || !IsSafeSegment(vendorCode) || !FileName.IsMatch(file)) return null;
         if (!List(vendorCode).Any(i => i.File == file)) return null;
         var vendorDir = Path.GetFullPath(Path.Combine(Root, vendorCode)) + Path.DirectorySeparatorChar;

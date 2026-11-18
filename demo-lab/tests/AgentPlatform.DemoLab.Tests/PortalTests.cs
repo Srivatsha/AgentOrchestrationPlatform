@@ -171,6 +171,27 @@ public class PortalTests : IDisposable
             Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync("/download?file=" + bad)).StatusCode);
     }
 
+    /// <summary>
+    /// The buyer-side ap-clerk account sees every vendor's invoices with a Vendor column and can download any of them,
+    /// and traversal attempts are still refused.
+    /// </summary>
+    [Fact]
+    public async Task ApClerk_SeesAllVendors_AndDownloads()
+    {
+        var c = Client();
+        await Login(c, "ap-clerk", _password);
+        var p1 = await c.GetStringAsync("/invoices");
+        Assert.Contains("(all vendors)", p1);
+        Assert.Contains("<th>Vendor</th>", p1);
+        Assert.Contains("Page 1 of 3 (26 invoices)", p1);
+        var all = p1 + await c.GetStringAsync("/invoices?page=2") + await c.GetStringAsync("/invoices?page=3");
+        Assert.Contains("row-INV-OTHER-0001", all);
+        Assert.Equal(HttpStatusCode.OK, (await c.GetAsync("/download?file=V1002_INV-OTHER-0001.pdf")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await c.GetAsync("/download?file=V1001_INV-T-0001.pdf")).StatusCode);
+        foreach (var bad in new[] { "..%2Fsecret.pdf", "V9999_INV-NONE-0001.pdf", "V1001_..%2F..%2Fsecret.pdf", "" })
+            Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync("/download?file=" + bad)).StatusCode);
+    }
+
     /// <summary>Logout (with its token) ends the session.</summary>
     [Fact]
     public async Task Logout_EndsSession()

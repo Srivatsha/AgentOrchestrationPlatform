@@ -42,7 +42,7 @@ scripts never print secrets unless you pass `demo-lab-up.ps1 -ShowSecrets`.
 | --- | --- | --- |
 | ERP API | none; header `X-Api-Key` | `DEMOLAB_ERP_API_KEY` |
 | Read-only SQL login (used by the API and the generator) | `demolab_reader` | `DEMOLAB_READER_PASSWORD` |
-| Supplier portal | `supplier1` to `supplier4` (map to vendors `V1001` to `V1004`) | `DEMOLAB_PORTAL_PASSWORD` (same for all four) |
+| Supplier portal | `ap-clerk` (buyer side: every vendor's invoices, as an AP team sees them on a supplier network); `supplier1` to `supplier4` (vendors `V1001` to `V1004` only) | `DEMOLAB_PORTAL_PASSWORD` (same for all four) |
 | AP mailbox (IMAP) | `ap-invoices@demo.local` | `DEMOLAB_MAIL_PASSWORD` |
 | Optional SQL container `sa` | `sa` | `MSSQL_SA_PASSWORD` (generated when `-UseContainerSql` is used) |
 
@@ -86,8 +86,8 @@ scripts\demo-lab-reset.ps1                       # empty inbox and portal, resee
 
 Every send uses a new batch token (so invoice numbers never collide with earlier sends) and writes the PDFs and `manifest.json` to
 `demo-lab/.local/sent/<batch>/`. Both scripts print counts per case type and the manifest path. `-Seed N` makes a run repeatable.
-Vendors are picked from the whole ERP, so a portal drop spreads invoices across many vendor folders; a portal user only sees the vendor behind their account
-(supplier1 to supplier4 are `V1001` to `V1004`). Drops accumulate until `demo-lab-reset.ps1` (or a delete of `demo-lab/.local/portal/invoices`).
+Vendors are picked from the whole ERP, so a portal drop spreads invoices across many vendor folders; a supplier account only sees the vendor behind it
+(supplier1 to supplier4 are `V1001` to `V1004`), so sign in as `ap-clerk` to see every dropped invoice. Drops accumulate until `demo-lab-reset.ps1` (or a delete of `demo-lab/.local/portal/invoices`).
 
 ### Where to see them
 
@@ -95,7 +95,7 @@ Vendors are picked from the whole ERP, so a portal drop spreads invoices across 
   The REST API is on the same port (`/api/messages?mailboxName=ap-invoices`).
 - **IMAP** 127.0.0.1:6626, plain text (no TLS), user `ap-invoices@demo.local`, password from `demolab.env`, folder `INBOX`.
   `scripts/demo-lab-smoke.ps1` logs in this way and counts `EXISTS`.
-- **Portal** http://127.0.0.1:6620: sign in as `supplier1` to `supplier4`; the list is paged and filterable, each row has a download link.
+- **Portal** http://127.0.0.1:6620: sign in as `ap-clerk` (all vendors, with a Vendor column) or `supplier1` to `supplier4`; the list is paged and filterable, each row has a download link.
 
 ## Case types and expected outcomes (the answer key)
 

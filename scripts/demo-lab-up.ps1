@@ -106,7 +106,7 @@ if (-not (Wait-Http -Url "$script:PortalUrl/login" -TimeoutSec 60)) { throw "Por
 Write-Host ''
 Write-Host '==== AP demo lab is up (development only) ===='
 Write-Host "ERP API       $script:ErpUrl   (health: /api/v1/health, OpenAPI: /openapi.json, header X-Api-Key)"
-Write-Host "Supplier portal $script:PortalUrl   (users supplier1..supplier4)"
+Write-Host "Supplier portal $script:PortalUrl   (ap-clerk sees every vendor; supplier1..supplier4 see V1001..V1004)"
 Write-Host "Mail UI       $script:MailApi   (mailbox ap-invoices)"
 Write-Host "SMTP          127.0.0.1:6625   IMAP 127.0.0.1:6626   user $script:MailUser"
 Write-Host "SQL           $(if ($UseContainerSql) { '127.0.0.1,6633 (container)' } else { '.\SRI' }) database $script:DatabaseName, read-only login demolab_reader"

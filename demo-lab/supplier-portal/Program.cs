@@ -2,7 +2,8 @@
 // token, session cookie (HttpOnly, SameSite=Strict), paged and filterable invoice list, PDF download.
 // Config (environment variables or user secrets): DEMOLAB_PORTAL_PASSWORD (required), DEMOLAB_PORTAL_INVOICE_DIR (required),
 // DEMOLAB_PORTAL_URL (default http://127.0.0.1:6620), DEMOLAB_PORTAL_ACCOUNTS (optional "user=V1001,user2=V1002";
-// default supplier1..supplier4 mapped to V1001..V1004). Development only.
+// default supplier1..supplier4 mapped to V1001..V1004, plus the buyer-side account ap-clerk, which sees every vendor's
+// invoices the way an AP team does on a supplier network). Development only.
 using System.Net;
 using System.Security.Cryptography;
 using AgentPlatform.DemoLab.Shared;
@@ -20,9 +21,9 @@ var invoiceDir = app.Configuration["DEMOLAB_PORTAL_INVOICE_DIR"];
 if (string.IsNullOrWhiteSpace(password)) throw new InvalidOperationException("DEMOLAB_PORTAL_PASSWORD is required (environment variable or user secrets).");
 if (string.IsNullOrWhiteSpace(invoiceDir)) throw new InvalidOperationException("DEMOLAB_PORTAL_INVOICE_DIR is required.");
 
-var accounts = (app.Configuration["DEMOLAB_PORTAL_ACCOUNTS"] ?? "supplier1=V1001,supplier2=V1002,supplier3=V1003,supplier4=V1004")
+var accounts = (app.Configuration["DEMOLAB_PORTAL_ACCOUNTS"] ?? "supplier1=V1001,supplier2=V1002,supplier3=V1003,supplier4=V1004,ap-clerk=*")
     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-    .Select(s => s.Split('=', 2)).Where(p => p.Length == 2 && InvoiceCatalog.IsSafeSegment(p[1]))
+    .Select(s => s.Split('=', 2)).Where(p => p.Length == 2 && InvoiceCatalog.IsAccountVendor(p[1]))
     .Select(p => new PortalAccount(p[0], p[1])).ToList();
 var catalog = new InvoiceCatalog(invoiceDir);
 var sessions = new SessionStore();
@@ -156,7 +157,8 @@ namespace AgentPlatform.DemoLab.SupplierPortal
         public static string InvoiceList(PortalSession s, List<PortalInvoice> rows, int page, int pages, int total, string status, string from, string to)
         {
             var sb = new System.Text.StringBuilder();
-            sb.Append("<h1>Invoices</h1><p>Signed in as ").Append(E(s.Username)).Append(" (").Append(E(s.VendorCode)).Append(")</p>");
+            var allVendors = s.VendorCode == InvoiceCatalog.AllVendors;
+            sb.Append("<h1>Invoices</h1><p>Signed in as ").Append(E(s.Username)).Append(" (").Append(allVendors ? "all vendors" : E(s.VendorCode)).Append(")</p>");
             sb.Append("<form method=\"post\" action=\"/logout\"><input type=\"hidden\" name=\"csrf\" value=\"").Append(E(s.CsrfToken))
               .Append("\"><button id=\"logout-button\" type=\"submit\">Sign out</button></form>");
             sb.Append("<form method=\"get\" action=\"/invoices\"><label>Status <select id=\"filter-status\" name=\"status\">");
@@ -165,9 +167,9 @@ namespace AgentPlatform.DemoLab.SupplierPortal
             sb.Append("</select></label> <label>From <input id=\"filter-from\" name=\"from\" type=\"date\" value=\"").Append(E(from))
               .Append("\"></label> <label>To <input id=\"filter-to\" name=\"to\" type=\"date\" value=\"").Append(E(to))
               .Append("\"></label> <button id=\"filter-apply\" type=\"submit\">Apply</button></form>");
-            sb.Append("<table id=\"invoice-table\"><thead><tr><th>Invoice</th><th>Date</th><th>Total</th><th>Status</th><th>PDF</th></tr></thead><tbody>");
+            sb.Append("<table id=\"invoice-table\"><thead><tr>").Append(allVendors ? "<th>Vendor</th>" : "").Append("<th>Invoice</th><th>Date</th><th>Total</th><th>Status</th><th>PDF</th></tr></thead><tbody>");
             foreach (var r in rows)
-                sb.Append("<tr id=\"row-").Append(E(r.InvoiceNumber)).Append("\"><td>").Append(E(r.InvoiceNumber)).Append("</td><td>")
+                sb.Append("<tr id=\"row-").Append(E(r.InvoiceNumber)).Append("\">").Append(allVendors ? "<td>" + E(r.File.Split('_')[0]) + "</td>" : "").Append("<td>").Append(E(r.InvoiceNumber)).Append("</td><td>")
                   .Append(r.Date.ToString("yyyy-MM-dd")).Append("</td><td>").Append(E(r.Total ?? "-")).Append("</td><td>").Append(E(r.Status))
                   .Append("</td><td><a class=\"download-link\" href=\"/download?file=").Append(Uri.EscapeDataString(r.File)).Append("\">Download</a></td></tr>");
             sb.Append("</tbody></table>");
