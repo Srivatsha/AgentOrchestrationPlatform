@@ -20,6 +20,7 @@ public sealed class ConnectorImporter : IConnectorImporter
 {
     private const int RefBudget = 10_000;
     private const int MaxOperations = 200;
+    private const int MaxSkippedListed = 1000; // a very wide document must not return a skipped list of tens of thousands of entries (Q9)
     private static readonly string[] OpenApiMethods = { "get", "put", "post", "delete", "options", "head", "patch", "trace" };
     private static readonly Regex ParameterName = new("^[A-Za-z_][A-Za-z0-9_]{0,63}$", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     private static readonly Regex HeaderName = new("^[A-Za-z0-9-]{1,64}$", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
@@ -78,7 +79,10 @@ public sealed class ConnectorImporter : IConnectorImporter
 
                     if (operations.Count >= MaxOperations)
                     {
+                        if (skipped.Count < MaxSkippedListed)
+                    {
                         skipped.Add((label, "Too many operations; only the first 200 are imported."));
+                    }
                         continue;
                     }
 
@@ -198,7 +202,10 @@ public sealed class ConnectorImporter : IConnectorImporter
 
             if (operations.Count >= MaxOperations)
             {
-                skipped.Add((label, "Too many operations; only the first 200 are imported."));
+                if (skipped.Count < MaxSkippedListed)
+                    {
+                        skipped.Add((label, "Too many operations; only the first 200 are imported."));
+                    }
                 continue;
             }
 

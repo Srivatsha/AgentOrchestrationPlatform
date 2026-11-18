@@ -35,6 +35,9 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
     static ConnectorFrameworkHttpTests()
     {
         // The host reads its allow-list while it registers services, before test configuration applies; an environment variable is read then.
+        // Q12: this process-wide variable is set once and deliberately NOT restored. The shared GatewayFactory host is built lazily, by whichever test class
+        // first needs it, and reads the value at that moment, so a per-class restore would race with the host that is still running. The value is a fixed
+        // reserved test host name (api.example.test), harmless to every other class in this project.
         Environment.SetEnvironmentVariable("AgentToolkit__AllowedHosts__0", AllowedHost);
     }
 
@@ -385,6 +388,31 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
         var inside = new StringContent(JsonSerializer.Serialize(new { content = "not an openapi document", key = Key() }), Encoding.UTF8, "application/json");
         var response = await admin.PostAsync("/api/v1/connector-definitions/import/openapi", inside);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    /// <summary>C14 (Q9): the limit is exact at the route: a body of exactly 2 MiB (2,097,152 bytes) is read and refused on its content (400), one byte more is 413; the same for each of the three import routes.</summary>
+    [Fact]
+    public async Task ImportBodyLimit_IsExactAt2MiB()
+    {
+        using var admin = await ClientForAsync(_tenant, _tenant.Users["Admin"]);
+        const int Limit = 2 * 1024 * 1024;
+        foreach (var route in new[] { "openapi", "postman", "manifest" })
+        {
+            string Body(int total)
+            {
+                var shell = JsonSerializer.Serialize(new { content = string.Empty, key = Key() });
+                return JsonSerializer.Serialize(new { content = new string('x', total - Encoding.UTF8.GetByteCount(shell)), key = Key() });
+            }
+
+            var exact = Body(Limit);
+            Assert.Equal(Limit, Encoding.UTF8.GetByteCount(exact));
+            var accepted = await admin.PostAsync($"/api/v1/connector-definitions/import/{route}", new StringContent(exact, Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.BadRequest, accepted.StatusCode); // read and refused on its content, not on its size
+
+            var over = Body(Limit + 1);
+            Assert.Equal(Limit + 1, Encoding.UTF8.GetByteCount(over));
+            Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await admin.PostAsync($"/api/v1/connector-definitions/import/{route}", new StringContent(over, Encoding.UTF8, "application/json"))).StatusCode);
+        }
     }
 
     /// <summary>C14, C15: an OpenAPI import over HTTP returns the draft ids, the connection hint and the skipped operations; an alias bomb is a 400 with its code.</summary>

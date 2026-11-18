@@ -12,7 +12,8 @@ using Xunit;
 
 namespace AgentPlatform.AgentToolkit.Tests.Manifests;
 
-/// <summary>OpenAPI 3 and Postman v2.1 import.</summary>
+/// <summary>OpenAPI 3 and Postman v2.1 import. Collection "alloc": the YAML bomb test reads process-wide allocation, so nothing runs beside it.</summary>
+[Collection("alloc")]
 public sealed class ConnectorImportTests
 {
     private static readonly ConnectorImporter Importer = new();
@@ -137,6 +138,7 @@ public sealed class ConnectorImportTests
         Assert.Equal(new[] { "get_user", "list_users" }, manifest.Operations.Select(o => o.Key).ToArray());
         Assert.Equal("/users/{id}", manifest.Operations[0].Path);
         Assert.Equal("/users", manifest.Operations[1].Path);
+        Assert.Contains("DESCRIPTION_MARKER_c41", manifest.Operations[0].Description, StringComparison.Ordinal); // the one fixture text the importer keeps on purpose
         Assert.Contains(manifest.Operations[0].Parameters, p => p is { Name: "id", In: "path", Required: true });
         Assert.Contains(manifest.Operations[0].Parameters, p => p is { Name: "verbose", In: "query" });
         Assert.Contains(manifest.Operations[1].Parameters, p => p is { Name: "page", In: "query" });
@@ -144,12 +146,52 @@ public sealed class ConnectorImportTests
         Assert.Equal("https://users.example.test/api", conversion.ServerUrl);
         Assert.Equal("basic", conversion.AuthType);
 
-        foreach (var marker in new[] { "PRESCRIPT_MARKER", "TEST_SCRIPT_MARKER", "hunter2", "APIKEY_VALUE_MARKER", "ABCDEF-header-token", "eyJ", "admin", "users.example.test", "Authorization", "42" })
+        // Q8: every marker is a unique string that appears once in the fixture, so a hit can only come from the importer copying that fixture text.
+        foreach (var marker in new[]
+        {
+            "PRESCRIPT_MARKER_9", "TEST_SCRIPT_MARKER_7", "PASSWORD_MARKER_c41", "USERNAME_MARKER_c41", "APIKEY_VALUE_MARKER_5", "HEADER_TOKEN_MARKER_c41",
+            "RESPONSE_TOKEN_MARKER_c41", "PATH_VAR_MARKER_c41", "users.example.test",
+        })
         {
             Assert.DoesNotContain(marker, conversion.ManifestJson, StringComparison.Ordinal);
         }
 
         Assert.Contains(conversion.Warnings, w => w.Contains("scripts", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>C14 (Q9): import bombs of SHAPE rather than aliases are refused with a stable code in under a second each: deeply nested JSON, deeply nested Postman folders and a very wide OpenAPI document (tens of thousands of paths).</summary>
+    [Fact]
+    public void ShapeBombs_AreRefusedQuickly()
+    {
+        var nestedJson = "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"x\"},\"paths\":{},\"x\":" + new string('[', 5000) + new string(']', 5000) + "}";
+        var folders = "{\"info\":{\"name\":\"x\",\"schema\":\"https://schema.getpostman.com/json/collection/v2.1.0/collection.json\"},\"item\":"
+            + string.Concat(Enumerable.Repeat("[{\"name\":\"f\",\"item\":", 3000)) + "[]" + string.Concat(Enumerable.Repeat("}]", 3000)) + "}";
+        var wide = "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"x\"},\"paths\":{" + string.Join(',', Enumerable.Range(0, 120000).Select(i => "\"/p" + i + "\":{\"get\":{\"responses\":{}}}")) + "}}"; // over the 200,000-node budget
+
+        foreach (var (name, run) in new (string, Func<ImportConversion>)[]
+        {
+            ("nested json", () => Importer.FromOpenApi(nestedJson)),
+            ("nested postman folders", () => Importer.FromPostman(folders)),
+            ("wide openapi", () => Importer.FromOpenApi(wide)),
+        })
+        {
+            var clock = Stopwatch.StartNew();
+            var error = Assert.Throws<ImportRefusedException>(run);
+            clock.Stop();
+            Assert.False(string.IsNullOrEmpty(error.Code), name);
+            Assert.StartsWith("IMPORT_", error.Code, StringComparison.Ordinal);
+            Assert.True(clock.ElapsedMilliseconds < 1000, $"{name} took {clock.ElapsedMilliseconds} ms");
+        }
+    }
+
+    /// <summary>Q9: a wide document inside the node budget imports its first 200 operations and the skipped list is bounded (about 1,000 entries), not tens of thousands.</summary>
+    [Fact]
+    public void WideDocumentInsideTheBudget_BoundsTheSkippedList()
+    {
+        var wide = "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"x\"},\"paths\":{" + string.Join(',', Enumerable.Range(0, 20000).Select(i => "\"/p" + i + "\":{\"get\":{\"responses\":{}}}")) + "}}";
+        var conversion = Importer.FromOpenApi(wide);
+        Assert.Equal(200, Validated(conversion).Operations.Count);
+        Assert.InRange(conversion.Skipped.Count, 1, 1001);
     }
 
     /// <summary>A collection or document with nothing but write operations converts to a manifest the validator refuses (no operations), so nothing would be saved.</summary>

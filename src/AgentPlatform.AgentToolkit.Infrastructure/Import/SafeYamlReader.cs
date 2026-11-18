@@ -33,7 +33,7 @@ internal static class SafeYamlReader
     /// <exception cref="ImportRefusedException">When the text is not valid, too deep, too large or uses aliases or tags.</exception>
     /// <remarks>
     /// Steps:
-    /// 1. A leading { or [ means JSON: parse with MaxDepth 64.
+    /// 1. A leading { or [ means JSON: parse with MaxDepth 64, then count the nodes and refuse more than 200,000 (IMPORT_TOO_COMPLEX), as for YAML (Q9).
     /// 2. Otherwise parse YAML events: refuse any alias, anchor or non-default tag, count nodes, track depth, read the first document only.
     /// </remarks>
     public static JsonNode Read(string content)
@@ -43,8 +43,11 @@ internal static class SafeYamlReader
         {
             try
             {
-                return JsonNode.Parse(content, null, new JsonDocumentOptions { MaxDepth = MaxDepth })
+                var parsed = JsonNode.Parse(content, null, new JsonDocumentOptions { MaxDepth = MaxDepth })
                     ?? throw new ImportRefusedException("IMPORT_NOT_PARSEABLE", "The file is empty.");
+                var counted = 0;
+                CountNodes(parsed, ref counted);
+                return parsed;
             }
             catch (JsonException)
             {
@@ -74,6 +77,36 @@ internal static class SafeYamlReader
         catch (YamlException)
         {
             throw new ImportRefusedException("IMPORT_NOT_PARSEABLE", "The file is not valid YAML.");
+        }
+    }
+
+    /// <summary>Counts the nodes of a parsed JSON tree and refuses a tree over the node budget.</summary>
+    /// <param name="node">The node (the depth is already bounded by the parser).</param>
+    /// <param name="count">The running count.</param>
+    /// <exception cref="ImportRefusedException">IMPORT_TOO_COMPLEX when the count passes the budget.</exception>
+    private static void CountNodes(JsonNode? node, ref int count)
+    {
+        if (++count > MaxNodes)
+        {
+            throw new ImportRefusedException("IMPORT_TOO_COMPLEX", "The file is nested too deeply or has too many nodes.");
+        }
+
+        switch (node)
+        {
+            case JsonObject obj:
+                foreach (var pair in obj)
+                {
+                    CountNodes(pair.Value, ref count);
+                }
+
+                break;
+            case JsonArray array:
+                foreach (var item in array)
+                {
+                    CountNodes(item, ref count);
+                }
+
+                break;
         }
     }
 

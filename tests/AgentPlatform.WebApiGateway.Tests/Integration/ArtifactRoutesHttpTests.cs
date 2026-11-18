@@ -14,6 +14,7 @@ using AgentPlatform.Artifacts.Application;
 using AgentPlatform.Artifacts.Application.Crypto;
 using AgentPlatform.Artifacts.Application.Interfaces;
 using AgentPlatform.Artifacts.Application.Services;
+using AgentPlatform.Artifacts.Domain;
 using AgentPlatform.Artifacts.Infrastructure;
 using AgentPlatform.WebApiGateway.Api.Contracts;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -31,6 +32,14 @@ internal sealed class FailingAccessLog : IArtifactAccessLog
     /// <inheritdoc/>
     public Task AppendAsync(Guid tenantId, Guid artifactId, Guid userId, string outcome, CancellationToken cancellationToken) =>
         throw new InvalidOperationException("injected audit failure");
+}
+
+/// <summary>A read-only backend that always fails as a denied S3 read would (S2 fault injection).</summary>
+internal sealed class DeniedArtifactReader : IArtifactReader
+{
+    /// <inheritdoc/>
+    public Task<byte[]?> GetAsync(ArtifactKey key, CancellationToken cancellationToken) =>
+        throw new IOException("injected backend failure");
 }
 
 /// <summary>Download, metadata and settings routes of artifacts, and the read-only rule of the Platform API.</summary>
@@ -51,6 +60,9 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
     static ArtifactRoutesHttpTests()
     {
         // The host reads its artifact configuration while it registers services (before test configuration applies): environment variables are read then.
+        // Q12: these process-wide variables are set once and deliberately NOT restored. The shared GatewayFactory host is built lazily by whichever test class
+        // first needs it and reads them then, so a per-class restore would race with the host that is still running. The values are random per test process
+        // (a temp folder and a fresh random key) and committed nowhere; no other class in this project depends on the artifact store being disabled.
         Environment.SetEnvironmentVariable("Artifacts__Backend", "Local");
         Environment.SetEnvironmentVariable("Artifacts__Local__Root", Root);
         Environment.SetEnvironmentVariable("Artifacts__Local__AllowInProduction", "true");
@@ -269,6 +281,25 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         Assert.Empty(await response.Content.ReadAsByteArrayAsync());
         Assert.Equal("IntegrityFailed", await ScalarAsync("SELECT TOP 1 Outcome FROM artifacts.ArtifactAccessLog WHERE ArtifactId = @A ORDER BY LogId DESC", ("@A", id)));
+    }
+
+    /// <summary>S2: a backend that fails (not a missing object) is a 500 with no body, never the common 404; the audit row says Unavailable (not IntegrityFailed); with the backend healthy again the same artifact downloads.</summary>
+    [Fact]
+    public async Task Download_WhenTheBackendFails_Is500_WithNoBody_AndAnUnavailableAuditRow()
+    {
+        var seeded = await SeedProjectAndRunAsync(_tenant);
+        var id = await WriteArtifactAsync(_tenant, seeded, seeded.ProjectId, "BACKEND-MARKER");
+        using var failing = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IArtifactReader, DeniedArtifactReader>()));
+        using var failingAdmin = await _tenant.ClientAsync(failing, "Admin");
+
+        var response = await failingAdmin.GetAsync($"/api/v1/artifacts/{id}/content");
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Empty(await response.Content.ReadAsByteArrayAsync());
+        Assert.Equal("Unavailable", await ScalarAsync("SELECT TOP 1 Outcome FROM artifacts.ArtifactAccessLog WHERE ArtifactId = @A ORDER BY LogId DESC", ("@A", id)));
+
+        using var admin = await _tenant.ClientAsync(_factory, "Admin");
+        Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync($"/api/v1/artifacts/{id}/content")).StatusCode);
     }
 
     /// <summary>C48: when the audit row cannot be written no content is sent (500, empty body).</summary>

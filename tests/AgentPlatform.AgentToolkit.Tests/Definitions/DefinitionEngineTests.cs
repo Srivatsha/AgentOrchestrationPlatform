@@ -25,7 +25,14 @@ internal sealed class AllowLoopbackClassifier : INetworkAddressClassifier
     public bool IsPrivateOrReserved(IPAddress address) => !IPAddress.IsLoopback(address);
 }
 
-/// <summary>The real engine against real loopback servers.</summary>
+/// <summary>Runs the allocation-measuring tests of this assembly one at a time and alone (Q5): they read process-wide allocation counters.</summary>
+[CollectionDefinition("alloc", DisableParallelization = true)]
+public sealed class AllocationCollection
+{
+}
+
+/// <summary>The real engine against real loopback servers. Collection "alloc": one test here measures process-wide allocation, so nothing runs beside it.</summary>
+[Collection("alloc")]
 public sealed class DefinitionEngineTests
 {
     private static ServiceProvider Provider(string allowedHost = "localhost", int maxPages = 10)
@@ -170,7 +177,7 @@ public sealed class DefinitionEngineTests
         Assert.Empty(other.Requests);
     }
 
-    /// <summary>C33: a 9 MiB streamed body is refused as RESPONSE_TOO_LARGE with the engine's allocation well under 32 MiB (the body is read as a capped stream, never buffered whole); a declared length over the cap is refused before any byte is read.</summary>
+    /// <summary>C33 (Q5): an upstream that would stream at least 256 MiB (the server is ready to send 288 MiB) is cut off at the 8 MiB cap as RESPONSE_TOO_LARGE, within a time bound and with the engine's allocation well under 32 MiB (the body is read as a capped stream, never buffered whole); a declared length over the cap is refused before any byte is read. Runs in the non-parallel "alloc" collection because it measures process-wide allocation.</summary>
     [Fact]
     public async Task OversizedBody_IsRefused_WithBoundedAllocation()
     {
@@ -180,9 +187,16 @@ public sealed class DefinitionEngineTests
         {
             context.Response.ContentType = "application/json";
             context.Response.SendChunked = true;
-            for (var i = 0; i < 144; i++)
+            try
             {
-                await context.Response.OutputStream.WriteAsync(chunk);
+                for (var i = 0; i < 4608; i++) // 4,608 chunks of 64 KiB = 288 MiB; the engine stops reading long before the end
+                {
+                    await context.Response.OutputStream.WriteAsync(chunk);
+                }
+            }
+            catch (Exception ex) when (ex is System.Net.HttpListenerException or IOException or ObjectDisposedException)
+            {
+                // The client closed the connection at the cap: exactly what the test expects.
             }
         });
         await using var declared = LoopbackServer.Start(async (context, _) =>
@@ -197,10 +211,13 @@ public sealed class DefinitionEngineTests
         GC.Collect();
         var before = GC.GetTotalAllocatedBytes(precise: true);
 
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         var streamed = await engine.ExecuteAsync(Request(chunked), default);
+        clock.Stop();
         var allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
 
         Assert.Equal(DefinitionRunCodes.ResponseTooLarge, streamed.ErrorCode);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(8), $"took {clock.ElapsedMilliseconds} ms: the read must stop at the cap, not drain the stream");
         Assert.True(allocated < 32L * 1024 * 1024, $"allocated {allocated} bytes");
         Assert.Equal(DefinitionRunCodes.ResponseTooLarge, (await engine.ExecuteAsync(Request(declared), default)).ErrorCode);
     }

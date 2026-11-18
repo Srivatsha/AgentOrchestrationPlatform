@@ -55,6 +55,13 @@ internal sealed class RefusingPolicy : IOutboundUrlAllowlistPolicy
         throw new UnauthorizedTargetException(_host, "text that mentions private, DNS resolution failed and the allowlist all at once", _reason);
 }
 
+/// <summary>A read-only backend whose read fails the way a denied or unreachable bucket does (S2).</summary>
+internal sealed class DeniedBackendReader : IArtifactReader
+{
+    /// <inheritdoc/>
+    public Task<byte[]?> GetAsync(AgentPlatform.Artifacts.Domain.ArtifactKey key, CancellationToken cancellationToken) => throw new IOException("injected backend failure");
+}
+
 /// <summary>Review tests of the connector framework's Runner side.</summary>
 public sealed class ConnectorFrameworkReviewTests
 {
@@ -284,6 +291,61 @@ public sealed class ConnectorFrameworkReviewTests
             {
             }
         }
+    }
+
+    /// <summary>S2: when the backend FAILS (not when an object is missing), read_artifact answers artifact_unavailable, never artifact_not_found; the artifactRef resolver returns null (the node fails its normal way); a truly missing object is still artifact_not_found.</summary>
+    [Fact]
+    public async Task BackendFailure_IsUnavailable_NotNotFound_ForReadArtifactAndArtifactRef()
+    {
+        await using var rig = await CreateAsync((c, _) => Json(c, Items(300)), replace: services => services.AddSingleton<IArtifactReader>(new DeniedBackendReader()));
+        var written = JsonDocument.Parse((await rig.CallAsync()).ResultJson!).RootElement.GetProperty("artifactId").GetGuid();
+        var reader = rig.Provider.GetRequiredService<IArtifactContentReader>();
+        var attribution = rig.Provider.GetRequiredService<AgentPlatform.AgentRunner.Application.Interfaces.IRunAttributionReader>();
+        var tool = new AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.ReadArtifactTool(reader, attribution, NullLogger.Instance);
+
+        var failed = await tool.ReadAsync(rig.World.TenantId, rig.RunId, "{\"artifactId\":\"" + written + "\"}", default);
+        Assert.False(failed.Succeeded);
+        Assert.Equal("artifact_unavailable", JsonDocument.Parse(failed.Json).RootElement.GetProperty("error").GetString());
+
+        Assert.Null(await AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.ArtifactRefResolver.ResolveSummaryAsync(reader, attribution, rig.World.TenantId, rig.RunId, written, default));
+
+        var missing = await tool.ReadAsync(rig.World.TenantId, rig.RunId, "{\"artifactId\":\"" + Guid.NewGuid() + "\"}", default);
+        Assert.Equal("artifact_not_found", JsonDocument.Parse(missing.Json).RootElement.GetProperty("error").GetString());
+    }
+
+    /// <summary>S9 / C28: the Runner's real provider resolves the address classifier to the DEFAULT one (loopback, link-local and private ranges refused), and no file under src registers an INetworkAddressClassifier except the Toolkit's composition: a test-only classifier cannot reach a production host by accident.</summary>
+    [Fact]
+    public void RunnerProvider_UsesTheDefaultAddressClassifier_AndNoOtherSourceFileRegistersOne()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddConfiguration(AgentInvokeTestSupport.BuildConfiguration("http://localhost:1", allowedHost: "localhost"))
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Artifacts:Backend"] = string.Empty })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddAgentRunnerInfrastructureCore(configuration, "Production");
+        using var provider = services.BuildServiceProvider();
+
+        var classifier = provider.GetRequiredService<INetworkAddressClassifier>();
+        Assert.Equal("DefaultNetworkAddressClassifier", classifier.GetType().Name);
+        Assert.True(classifier.IsPrivateOrReserved(IPAddress.Loopback));
+        Assert.True(classifier.IsPrivateOrReserved(IPAddress.Parse("10.1.2.3")));
+        Assert.True(classifier.IsPrivateOrReserved(IPAddress.Parse("169.254.169.254")));
+        Assert.False(classifier.IsPrivateOrReserved(IPAddress.Parse("93.184.216.34")));
+
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "AgentOrchestrationPlatform.sln")))
+        {
+            root = root.Parent;
+        }
+
+        Assert.NotNull(root);
+        var registrars = Directory.EnumerateFiles(Path.Combine(root!.FullName, "src"), "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+            .Where(f => System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(f), @"(AddSingleton|AddScoped|AddTransient|TryAddSingleton|Replace)\s*(<\s*INetworkAddressClassifier|\(\s*ServiceDescriptor[^;]*INetworkAddressClassifier)"))
+            .Select(Path.GetFileName)
+            .ToList();
+        Assert.Equal(new[] { "AgentToolkitServiceCollectionExtensions.cs" }, registrars);
     }
 
     private static async Task<(Guid ConnectionId, Guid RevisionId)> AddConnectionAsync(DefinitionRig rig, string baseUrl)
