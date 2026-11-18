@@ -14,7 +14,7 @@
 //
 // SAFETY: refused unless the host environment is Development (exit code 2); refuses a run that does not exist; writes only into that run's own scope;
 // has no network access and opens no path other than the one file. Output goes through NLog. Exit code: 0 the document was read, 1 it was refused or failed
-// (the code is logged), 2 bad arguments, not Development, no artifact backend, or no run.
+// (the code is logged), 2 bad arguments, not Development, no artifact backend, no configured connection string (there is NO default database), or no run.
 
 using AgentPlatform.AgentRunner.Application.Documents;
 using AgentPlatform.AgentRunner.Application.Interfaces;
@@ -96,8 +96,13 @@ public static class DevDocumentReadCommand
             return 2;
         }
 
-        var connectionString = services.GetRequiredService<IConfiguration>().GetConnectionString("AgentRunner")
-            ?? @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;";
+        var connectionString = services.GetRequiredService<IConfiguration>().GetConnectionString("AgentRunner");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            logger.LogError("No connection string ConnectionStrings:AgentRunner is configured; this switch never falls back to a default database.");
+            return 2;
+        }
+
         var tenantId = await FindTenantAsync(connectionString, runId).ConfigureAwait(false);
         if (tenantId is null)
         {

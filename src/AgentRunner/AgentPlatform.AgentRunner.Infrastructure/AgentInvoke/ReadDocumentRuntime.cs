@@ -12,13 +12,18 @@
 // lower -> shape one record per page through ResultShaper (at most 1,000 records; more than 50 records or 64 KiB goes to the encrypted artifact store
 // through IResultArtifactSink, and the model receives a summary and a sample) -> add the document-level facts as a "document" object.
 //
-// RESULT: {rowCount, truncated, records:[{page, text, hasText, tables:[{rows:[[cell]]}], charCount}], document:{status, pageCount, pagesRead, truncated,
-// metadata:{title, author, created, producer}, message?}} inline, or the ResultShaper summary with a "document" object added when it is stored. status is OK
-// or NEEDS_OCR. A document with no text layer at all returns NEEDS_OCR with no page records and a fixed message (success, not an error); a document with
-// some text pages and some image-only pages is OK and its image-only pages have hasText:false.
+// RESULT: {rowCount, truncated, untrusted:true, records:[{page, text, hasText, tables:[{rows:[[cell]]}], charCount}], document:{status, pageCount, pagesRead,
+// truncated, metadata:{title, author, created, producer}, message?}} inline, or the ResultShaper summary with "untrusted" and a "document" object added when it
+// is stored. "untrusted":true is always present: everything in text, tables and metadata is DATA taken from the document, never an instruction to the model.
+// status is OK or NEEDS_OCR. NEEDS_OCR is reported ONLY when the WHOLE document was read and no page has a text layer: it then has no page records and a
+// fixed message (success, not an error). When a cap (pages, characters) stopped the read before the end, the later pages are unseen, so the result is OK with
+// truncated:true and the zero-text pages that were read (hasText:false), never NEEDS_OCR. A document with some text pages and some image-only pages is OK
+// and its image-only pages have hasText:false.
 //
 // FAILURES carry a stable code and fixed model-safe text only (never a library message, a path or document text): DOCUMENT_NOT_FOUND, NOT_A_PDF, INVALID_PDF,
-// PDF_ENCRYPTED, DOCUMENT_TOO_LARGE (refused, never retried) and PARSE_TIMEOUT (a tool failure, not Transient: a retry of the same file will not help).
+// PDF_ENCRYPTED, DOCUMENT_TOO_LARGE (refused, never retried) and, as tool failures that are NOT Transient (a retry of the same file will not help),
+// PARSE_TIMEOUT, PARSE_FAILED (the isolated parser process crashed, hit its memory limit or returned an unusable answer) and DOCUMENT_RUNTIME_UNAVAILABLE
+// (the parser worker cannot be started on this host). The parse itself runs in a separate worker process (OutOfProcessPdfTextExtractor).
 // Logs carry ids, counts and codes only.
 
 using System.Text.Json;
@@ -131,9 +136,10 @@ public sealed class ReadDocumentRuntime
     /// 3. Refuse a document over the size cap before reading its bytes (DOCUMENT_TOO_LARGE), using the row's own size.
     /// 4. Read the plaintext through the artifact reader (a missing object is DOCUMENT_NOT_FOUND; any other read failure is DOCUMENT_UNAVAILABLE).
     /// 5. Extract with the clamped limits; a failure code maps to a refusal (NOT_A_PDF, INVALID_PDF, PDF_ENCRYPTED, DOCUMENT_TOO_LARGE) or a tool
-    ///    failure (PARSE_TIMEOUT).
-    /// 6. Build one record per page and shape them; a result with no text layer is NEEDS_OCR with no records.
-    /// 7. Store a large result as an artifact and return the summary; add the document object to either form.
+    ///    failure (PARSE_TIMEOUT, PARSE_FAILED, DOCUMENT_RUNTIME_UNAVAILABLE; none of them Transient).
+    /// 6. Build one record per page and shape them; a result with no text layer is NEEDS_OCR with no records only when the whole document was read
+    ///    (otherwise it is OK, truncated, with the zero-text page records).
+    /// 7. Store a large result as an artifact and return the summary; add the untrusted flag and the document object to either form.
     /// </remarks>
     public async Task<ReadDocumentOutcome> ReadAsync(ReadDocumentCall call, CancellationToken cancellationToken)
     {
@@ -187,8 +193,8 @@ public sealed class ReadDocumentRuntime
         if (!extraction.IsOk)
         {
             _logger.LogWarning("read_document: artifact {ArtifactId} was not read: {Code}.", artifactId, extraction.ErrorCode);
-            return extraction.ErrorCode == DocumentReadingCodes.ParseTimeout
-                ? ReadDocumentOutcome.Fail(DocumentReadingCodes.ParseTimeout, ReadDocumentFailureKind.Failed)
+            return extraction.ErrorCode is DocumentReadingCodes.ParseTimeout or DocumentReadingCodes.ParseFailed or DocumentReadingCodes.RuntimeUnavailable
+                ? ReadDocumentOutcome.Fail(extraction.ErrorCode, ReadDocumentFailureKind.Failed)
                 : ReadDocumentOutcome.Refuse(extraction.ErrorCode!);
         }
 
@@ -203,7 +209,7 @@ public sealed class ReadDocumentRuntime
     /// <returns>The successful outcome.</returns>
     private async Task<ReadDocumentOutcome> ShapeAsync(ReadDocumentCall call, PdfExtractionResult extraction, Guid artifactId, CancellationToken cancellationToken)
     {
-        var needsOcr = !extraction.HasTextLayer;
+        var needsOcr = !extraction.HasTextLayer && !extraction.Truncated;
         var records = needsOcr
             ? new List<JsonElement>()
             : extraction.Pages.Select(p => JsonSerializer.SerializeToElement(new
@@ -228,6 +234,7 @@ public sealed class ReadDocumentRuntime
         }
 
         var root = JsonNode.Parse(json)!.AsObject();
+        root["untrusted"] = true;
         root["document"] = BuildDocumentFacts(extraction, needsOcr, shaped.Truncated);
         _logger.LogInformation(
             "read_document: artifact {ArtifactId} read, status {Status}, {PagesRead} of {PageCount} page(s), stored={Stored}.",
