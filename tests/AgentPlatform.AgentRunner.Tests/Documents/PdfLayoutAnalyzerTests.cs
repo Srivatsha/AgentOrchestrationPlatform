@@ -88,6 +88,69 @@ public sealed class PdfLayoutAnalyzerTests
         Assert.Equal(2, tables.Count);
     }
 
+    /// <summary>An airy table (row pitch about three box heights, box 6.5 pt for 9 pt text, pitch 20 pt) keeps its header and every row; the old three-box-height test ended it after the header.</summary>
+    [Fact]
+    public void AiryTable_KeepsHeaderAndAllRows()
+    {
+        var words = new List<WordBox> { Word("Item", 40, 600, 25, 6.5), Word("Total", 500, 600, 30, 6.5) };
+        for (var i = 0; i < 5; i++)
+        {
+            words.Add(Word("row" + i, 40, 580 - (i * 20.05), 30, 6.5));
+            words.Add(Word("1,234,567.89", 450, 580 - (i * 20.05), 80, 6.5));
+        }
+
+        var table = Assert.Single(Tables(words.ToArray()));
+
+        Assert.Equal(6, table.Rows.Count);
+        Assert.Equal(new[] { "Item", "Total" }, table.Rows[0]);
+        Assert.Equal(new[] { "row4", "1,234,567.89" }, table.Rows[5]);
+    }
+
+    /// <summary>A block more than one and a third row pitches below an airy table (totals) is a separate table, and a gap of a paragraph ends a table.</summary>
+    [Fact]
+    public void AiryTable_DoesNotMergeWithBlocksAboveOrBelow()
+    {
+        var tables = Tables(
+            Word("Bill", 40, 700, 25, 6.5), Word("Date", 500, 700, 30, 6.5), Word("To", 40, 686, 25, 6.5), Word("Today", 500, 686, 30, 6.5),
+            Word("Item", 40, 600, 25, 6.5), Word("Total", 500, 600, 30, 6.5),
+            Word("a", 40, 580, 25, 6.5), Word("1.00", 500, 580, 30, 6.5),
+            Word("b", 40, 560, 25, 6.5), Word("2.00", 500, 560, 30, 6.5),
+            Word("c", 40, 540, 25, 6.5), Word("3.00", 500, 540, 30, 6.5),
+            Word("Subtotal", 40, 510, 40, 6.5), Word("6.00", 500, 510, 30, 6.5),
+            Word("Tax", 40, 496, 25, 6.5), Word("0.50", 500, 496, 30, 6.5));
+
+        Assert.Equal(3, tables.Count);
+        Assert.Equal(new[] { "Bill", "Date" }, tables[0].Rows[0]);
+        Assert.Equal(4, tables[1].Rows.Count);
+        Assert.Equal(new[] { "c", "3.00" }, tables[1].Rows[3]);
+        Assert.Equal(new[] { "Subtotal", "6.00" }, tables[2].Rows[0]);
+    }
+
+    /// <summary>A key/value box printed beside another block on baselines a few points apart keeps its first row: the leading cell of the neighbour is dropped and its lone lines are skipped.</summary>
+    [Fact]
+    public void SideBySideBox_KeepsItsFirstRow()
+    {
+        var table = Assert.Single(Tables(
+            Word("Address", 40, 700, 50, 6.5), Word("Invoice No.", 340, 700, 50, 6.5), Word("INV-1", 500, 700, 40, 6.5),
+            Word("Tax ID", 40, 688, 40, 6.5),
+            Word("Invoice Date", 340, 684, 55, 6.5), Word("2026-10-02", 500, 684, 40, 6.5),
+            Word("Due Date", 340, 668, 50, 6.5), Word("2026-11-01", 500, 668, 40, 6.5)));
+
+        Assert.Equal(3, table.Rows.Count);
+        Assert.Equal(new[] { "Invoice No.", "INV-1" }, table.Rows[0]);
+        Assert.Equal(new[] { "Due Date", "2026-11-01" }, table.Rows[2]);
+    }
+
+    /// <summary>A long text shrunk to fit its column (tiny box, centre lower than its neighbours' on the same baseline) stays on its line.</summary>
+    [Fact]
+    public void ShrunkText_StaysOnItsLine()
+    {
+        var lines = PdfLayoutAnalyzer.BuildLines(new[] { Word("SKU", 40, 500, 25, 6.5), Word("very long shrunk description", 120, 497.8, 190, 2.6), Word("5.00", 500, 500, 30, 6.5) });
+
+        var line = Assert.Single(lines);
+        Assert.Equal(3, line.Cells.Count);
+    }
+
     /// <summary>No words, NaN, infinity, zero heights and negative widths never throw and never produce a table from nothing.</summary>
     [Fact]
     public void HostileGeometry_NeverThrows()

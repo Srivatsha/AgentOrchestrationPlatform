@@ -51,7 +51,9 @@ In a **Run tool** step the records are the step's `sample` and the document fact
 
 Tables are found by position, not by lines drawn on the page. Words in a row that are far apart become cells. Two or more consecutive rows whose cells line up in columns (by their left or right edge) form a table.
 
-- It finds tables with aligned columns, such as invoice line items.
+- It finds tables with aligned columns, such as invoice line items, and keeps the header row as the first row when it lines up with the columns.
+- A table ends where the spacing between rows grows clearly larger than the table's own row spacing, so a totals block below a line table is a separate table. A table with only one body row can merge with a totals line right below it.
+- A small box printed beside another block (such as an invoice details box next to the vendor address) is found without the neighbouring text.
 - It does not find a table without aligned columns, and it cannot see ruling lines.
 - A cell with text on two lines becomes two rows, and a page set in two text columns can look like a two-column table.
 
