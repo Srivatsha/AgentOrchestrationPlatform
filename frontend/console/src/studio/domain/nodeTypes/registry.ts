@@ -18,6 +18,7 @@ import { parallelForkNodeType } from './parallelForkNodeType';
 import { parallelJoinNodeType } from './parallelJoinNodeType';
 import { subWorkflowNodeType } from './subWorkflowNodeType';
 import { terminalNodeType } from './terminalNodeType';
+import { toolRunNodeType } from './toolRunNodeType';
 import { transformSetNodeType } from './transformSetNodeType';
 import type { OperationAvailability } from './operationFields';
 import { buildToolkitHttpNodeType } from './toolkitHttpNodeType';
@@ -46,6 +47,7 @@ export function buildNodeTypeRegistry(catalogConnectorTypes: readonly string[], 
     buildToolkitHttpNodeType(catalogConnectorTypes, availability),
     harnessTurnNodeType,
     agentInvokeNodeType,
+    toolRunNodeType,
     notifyWebhookNodeType,
     decisionNodeType,
     approvalHumanNodeType,

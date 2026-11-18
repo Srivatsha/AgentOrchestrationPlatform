@@ -55,7 +55,7 @@ export interface JsonSchemaProperty {
    * agent chooser (it also renders the version chooser), 'agentVersion' is the version property that
    * chooser owns. The editor switches on this generic hint, never on a node type.
    */
-  readonly picker?: 'agent' | 'agentVersion' | 'connector' | 'connectorOperation';
+  readonly picker?: 'agent' | 'agentVersion' | 'connector' | 'connectorOperation' | 'tool' | 'toolVersion' | 'toolArguments';
 }
 
 /** A node type's full property schema: one entry per property key. */

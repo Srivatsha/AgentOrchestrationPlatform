@@ -13,14 +13,14 @@ import { useProjectScope } from '../../../projects/useProjectScope';
 import { NodePropertyEditor, type NodePropertyEditorProps } from './NodePropertyEditor';
 
 /** Same props as {@link NodePropertyEditor}; assets are supplied here. */
-export type BoundNodePropertyEditorProps = Omit<NodePropertyEditorProps, 'assets' | 'agentCatalog'>;
+export type BoundNodePropertyEditorProps = Omit<NodePropertyEditorProps, 'assets' | 'agentCatalog' | 'toolCatalog' | 'projectId'>;
 
 /** The property editor wired to the live asset list. */
 export function BoundNodePropertyEditor(props: BoundNodePropertyEditorProps) {
   const { projectId: selectedProjectId } = useProjectScope();
   const { assets, isLoading, error } = useAssets(null);
-  const { agentCatalogClient } = useClients();
+  const { agentCatalogClient, toolCatalogClient } = useClients();
 
   const visible = isLoading || error ? undefined : assets.filter((a) => a.projectId === null || a.projectId === selectedProjectId);
-  return <NodePropertyEditor {...props} assets={visible} agentCatalog={agentCatalogClient} />;
+  return <NodePropertyEditor {...props} assets={visible} agentCatalog={agentCatalogClient} toolCatalog={toolCatalogClient} projectId={selectedProjectId} />;
 }

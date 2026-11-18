@@ -17,8 +17,8 @@ import { useHubLoad } from '../useHubLoad';
 import { saveBlob } from './saveFile';
 import { useConnectorAccess } from './useConnectorAccess';
 
-/** Matches `"artifactId": "<guid>"` in a step output, including text cut short by the Gateway. */
-const ARTIFACT_ID = /"artifactId"\s*:\s*"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"/g;
+/** Matches `"artifactId": "<guid>"` (an agent step's tool result) or `"artifactRef": "<guid>"` (a Run tool step's result envelope) in a step output, including text cut short by the Gateway. */
+const ARTIFACT_ID = /"artifact(?:Id|Ref)"\s*:\s*"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"/g;
 
 /**
  * Finds the artifact ids named in a step's output.
