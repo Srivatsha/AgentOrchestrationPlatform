@@ -39,6 +39,19 @@ if [ -n "$CONNECTION_STRING" ]; then
         export "ConnectionStrings__$name=$CONNECTION_STRING"
     done
 fi
+# Optional dev vault (build-vault-secrets), same as the PowerShell -Vault: VAULT=true runs the .NET hosts against the HashiCorp dev
+# container (docker compose --profile vault up -d vault-seam, then scripts/dev-vault-seed.sh). The settings are exported only for the
+# child processes started below. Unset = no vault, Development user secrets, exactly as before.
+VAULT="${VAULT:-false}"
+VAULT_ADDRESS="${VAULT_ADDRESS:-http://127.0.0.1:${AGENTPLATFORM_VAULT_PORT:-6200}}"
+VAULT_DEV_TOKEN="${VAULT_DEV_TOKEN:-devonly-seam-root-token}"
+if [ "$VAULT" = "true" ]; then
+    if ! curl -fsS -o /dev/null "$VAULT_ADDRESS/v1/sys/health?standbyok=true"; then
+        echo "VAULT=true needs the dev vault at $VAULT_ADDRESS. Start it: docker compose --profile vault up -d vault-seam ; then scripts/dev-vault-seed.sh" >&2
+        exit 1
+    fi
+    export Secrets__Provider=HashiCorp Secrets__HashiCorp__Address="$VAULT_ADDRESS" Secrets__HashiCorp__AuthMethod=Token Secrets__HashiCorp__Token="$VAULT_DEV_TOKEN"
+fi
 SKIP_BUILD="${SKIP_BUILD:-false}"
 LOG_DIR="$REPO_ROOT/scripts/.logs"
 mkdir -p "$LOG_DIR"
@@ -131,16 +144,21 @@ step "Starting the Agent Runner Worker (no HTTP port)"
 
 step "Waiting for the Runner to provide its service public key ($PUBLIC_KEY)"
 # Only the PATH of the public key goes to the Platform API; no private or symmetric service key is placed in its environment.
-waited=0
-while [ ! -f "$PUBLIC_KEY" ] && [ "$waited" -lt 180 ]; do
-    sleep 1
-    waited=$((waited + 1))
-done
-if [ ! -f "$PUBLIC_KEY" ]; then
-    echo "The Runner did not create $PUBLIC_KEY within 180 seconds - check $LOG_DIR/runner.log." >&2
-    exit 1
+if [ "$VAULT" = "true" ]; then
+    # The pair lives in the vault: the Platform API gets the public half from it, so there is no file to wait for.
+    echo "    Skipped (VAULT=true): the Runner key pair comes from the vault."
+else
+    waited=0
+    while [ ! -f "$PUBLIC_KEY" ] && [ "$waited" -lt 180 ]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+    if [ ! -f "$PUBLIC_KEY" ]; then
+        echo "The Runner did not create $PUBLIC_KEY within 180 seconds - check $LOG_DIR/runner.log." >&2
+        exit 1
+    fi
+    echo "    Public key present."
 fi
-echo "    Public key present."
 
 step "Starting the Platform API (http://localhost:$API_PORT): Gateway + Registry + Approvals routes, trigger scheduler, SLA escalations"
 # The configuration-key override, not --urls: the Platform API's appsettings.json sets the Kestrel endpoint.

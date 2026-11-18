@@ -5,6 +5,24 @@
   "signIn": "Dev sign-in: choose a tenant and a user by name. Seeded users cover Admin, Project Owner, Author, Approver and Viewer; switch users from the header to test permissions.",
   "items": [
     {
+      "id": "build-vault-secrets",
+      "area": "Configuration",
+      "status": "branch",
+      "since": "feat/vault-secrets",
+      "title": "Vault-backed secrets (one seam, optional dev vault)",
+      "where": "Side ports from the branch worktree: Console http://localhost:5190, Platform API 8800, Broker 8844, against AgentPlatformOwnerTest",
+      "as": "Admin (for the Console checks); the rest is host start-up and logs",
+      "steps": [
+        "Env vars (PowerShell, in the branch worktree): $env:AGENTPLATFORM_TEST_DATABASE = \"AgentPlatformOwnerTest\"; $env:AGENTPLATFORM_VAULT_PORT = \"6200\" (only for the vault steps); $env:MSBUILDDISABLENODEREUSE = \"1\". Run npm ci once in frontend/console if node_modules is missing. Use -ConnectionString \"Server=.\\SRI;Database=AgentPlatformOwnerTest;Trusted_Connection=True;TrustServerCertificate=True;\" for the start scripts.",
+        "1. No-vault default start: run scripts\\dev-services-up.ps1 -ApiPort 8800 -CredentialBrokerPort 8844 -ConsolePort 5190 -ConnectionString <above>, with no -Vault. The Platform API (/health), the Broker and the Console answer; sign in and open Runs and Approvals. Nothing about a vault appears: Development user secrets work as before.",
+        "2. Optional vault start: docker compose --profile vault up -d vault-seam, then scripts\\dev-vault-seed.ps1, then the same start command plus -Vault. The hosts start and /health is Healthy. To see the seam in use: docker exec -e VAULT_ADDR=http://127.0.0.1:8200 -e VAULT_TOKEN=devonly-seam-root-token agentplatform-vault-seam-dev vault audit enable file file_path=stdout, restart with -Vault, then docker logs agentplatform-vault-seam-dev shows reads of secret/data/agentplatform/llm/provider-kek-ring and service-auth/runner-public-key (names only, no values).",
+        "3. Rotation check (vault running, hosts started with $env:Secrets__RefreshInterval = \"00:00:10\" set before the start script): write a new version of llm/provider-kek-ring with a second key id added and made active (see docs/secrets.md, \"Rotating a key ring\"). Within about 10 seconds the hosts keep working with no restart; set a provider key in Models before and after and both still decrypt. docs/secrets.md describes the ring format.",
+        "4. Production-refusal check: start the Platform API with ASPNETCORE_ENVIRONMENT=Production and no Secrets__Provider (dotnet run --project src/PlatformApi/AgentPlatform.PlatformApi --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:8801). It refuses to start with a message naming the setting keys only, never a value. Repeat with Secrets__Provider=HashiCorp and Artifacts__Encryption__KeyEncryptionKeys__x set: it refuses again.",
+        "Clean up: stop only the windows the script opened (re-run it, or close them), then docker compose --profile vault rm -sf vault-seam."
+      ],
+      "expect": "Both start modes bring up the Platform API, Broker, Runner and Console on side ports. With the vault the hosts read their key rings and the Runner public key from it. A rotated ring is picked up without a restart. A Production start without a vault provider, or with a secret in configuration, refuses with a message that names keys only."
+    },
+    {
       "id": "pagination",
       "area": "Navigation",
       "status": "master",

@@ -73,6 +73,8 @@
 # so a worktree can run beside the owner's services, e.g.
 #   scripts\dev-services-up.ps1 -ApiPort 8800 -CredentialBrokerPort 8844 -ConsolePort 5190 `
 #       -ConnectionString "Server=.\SRI;Database=AgentPlatformRestructure;Trusted_Connection=True;TrustServerCertificate=True;"
+# Added with build-vault-secrets: optional -Vault (with -VaultAddress, -VaultToken) runs the three .NET hosts against the HashiCorp dev vault
+# container instead of Development user secrets; see docs/local-development.md. Without it nothing changes.
 # The window-state file and key folder live under this checkout's own scripts\ folder, so a worktree run only ever closes
 # the windows that worktree started.
 
@@ -106,7 +108,16 @@ param(
     # ConnectionStrings__<Name> environment variables in each window (Gateway, WorkflowRegistry, ApprovalsHitl, Tenancy,
     # AgentRunner, DurableTaskSqlServer, CredentialBrokerDatabase, AgentRuntimeDatabase, AgentToolkitDatabase, AssetsDatabase).
     # Without it every host keeps the appsettings default (.\SRI / AgentPlatformDev), exactly as before.
-    [string]$ConnectionString = ""
+    [string]$ConnectionString = "",
+
+    # Optional (build-vault-secrets): read platform secrets (artifact and LLM key rings, the Runner key pair) from the HashiCorp Vault dev
+    # container (docker compose --profile vault up -d vault-seam, then scripts\dev-vault-seed.ps1) instead of Development user secrets.
+    # Sets Secrets__Provider=HashiCorp and the address and token in the three .NET hosts' windows ONLY; nothing leaks into this shell.
+    # Without the switch no vault is configured and user secrets work exactly as before.
+    [switch]$Vault,
+    # The dev vault address and token used with -Vault (defaults match docker-compose.yml: host port AGENTPLATFORM_VAULT_PORT or 6200).
+    [string]$VaultAddress = $(if ($env:AGENTPLATFORM_VAULT_PORT) { "http://127.0.0.1:$($env:AGENTPLATFORM_VAULT_PORT)" } else { "http://127.0.0.1:6200" }),
+    [string]$VaultToken = "devonly-seam-root-token"
 )
 
 $ErrorActionPreference = "Stop"
@@ -294,6 +305,17 @@ if ($ConnectionString) {
         $telemetryEnv += "`$env:ConnectionStrings__$name = '$escaped'; "
     }
 }
+# Optional dev vault (-Vault): the seam settings go into each .NET host's window environment only. The Development static token is
+# accepted only in the Development environment, which these windows set.
+if ($Vault) {
+    Write-Step "Using the HashiCorp dev vault at $VaultAddress (Secrets:Provider=HashiCorp)"
+    try {
+        Invoke-WebRequest -Uri "$VaultAddress/v1/sys/health?standbyok=true" -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop | Out-Null
+    } catch {
+        throw "-Vault needs the dev vault at $VaultAddress. Start it: docker compose --profile vault up -d vault-seam ; then scripts\dev-vault-seed.ps1"
+    }
+    $telemetryEnv += "`$env:Secrets__Provider = 'HashiCorp'; `$env:Secrets__HashiCorp__Address = '$($VaultAddress.Replace("'", "''"))'; `$env:Secrets__HashiCorp__AuthMethod = 'Token'; `$env:Secrets__HashiCorp__Token = '$($VaultToken.Replace("'", "''"))'; "
+}
 if ($Telemetry) {
     Write-Step "Starting the telemetry dashboard (.NET Aspire, http://localhost:18888)"
     & docker info *> $null
@@ -323,19 +345,25 @@ Write-Step "Waiting for the Runner to provide its service public key ($publicKey
 # The Runner (Development only) writes private.pem and then public.pem on first start; the Platform API refuses to start
 # without the public key. Only the public half is handed to the Platform API (by path); no private or symmetric service
 # key is ever placed in its environment.
-$keyDeadline = (Get-Date).AddSeconds(180)
-while (-not (Test-Path $publicKeyPath) -and (Get-Date) -lt $keyDeadline) {
-    Start-Sleep -Seconds 1
+if ($Vault) {
+    # With the vault the pair lives in it (service-auth/runner-*-key): the Platform API gets the public half from the vault, so there is no file to wait for.
+    Write-Host "    Skipped (-Vault): the Runner key pair comes from the vault." -ForegroundColor Yellow
+} else {
+    $keyDeadline = (Get-Date).AddSeconds(180)
+    while (-not (Test-Path $publicKeyPath) -and (Get-Date) -lt $keyDeadline) {
+        Start-Sleep -Seconds 1
+    }
+    if (-not (Test-Path $publicKeyPath)) {
+        throw "The Runner did not create $publicKeyPath within 180 seconds - check the Agent Runner Worker window for the real error."
+    }
+    Write-Host "    Public key present." -ForegroundColor Green
 }
-if (-not (Test-Path $publicKeyPath)) {
-    throw "The Runner did not create $publicKeyPath within 180 seconds - check the Agent Runner Worker window for the real error."
-}
-Write-Host "    Public key present." -ForegroundColor Green
+$publicKeyEnv = if ($Vault) { "" } else { "`$env:ServiceAuth__PublicKeyPath = '$publicKeyPath'; " }
 
 Write-Step "Starting the Platform API (http://localhost:$ApiPort): Gateway + Registry + Approvals routes, trigger scheduler, SLA escalations"
 # The configuration-key override, not --urls: the Platform API's appsettings.json sets the Kestrel endpoint, and --urls
 # has no effect against that.
-$apiWindow = Start-ServiceWindow -Title "Platform API :$ApiPort" -Command "cd '$repoRoot'; $telemetryEnv`$env:ASPNETCORE_ENVIRONMENT = 'Development'; `$env:ServiceAuth__PublicKeyPath = '$publicKeyPath'; dotnet run --project src/PlatformApi/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$ApiPort"
+$apiWindow = Start-ServiceWindow -Title "Platform API :$ApiPort" -Command "cd '$repoRoot'; $telemetryEnv`$env:ASPNETCORE_ENVIRONMENT = 'Development'; ${publicKeyEnv}dotnet run --project src/PlatformApi/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$ApiPort"
 
 Write-Step "Starting the Console (Studio UI) dev server"
 # Runs Vite directly rather than `npm run dev`: npm overwrites the window title with its own command

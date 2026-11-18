@@ -122,6 +122,43 @@ name - and the script reports that it cannot probe it; look for
 "Application started" in its own window/log. Pass `-SkipBuild`
 (PowerShell) / `SKIP_BUILD=true` (Bash) to restart without rebuilding.
 
+### Secrets: no vault (the default) or the optional dev vault
+
+Every key and secret reaches the hosts through one seam (`docs/secrets.md`). On a dev machine you choose one of two ways, and the services script does the rest.
+
+**1. No vault (the default).** Run `dev-services-up` exactly as above. `Secrets:Provider` is unset, which is allowed in `Development`: the seam is off and every setting
+comes from user secrets, `appsettings` and the generated Runner key, as before this chunk. Nothing to install, no Docker.
+
+**2. The optional HashiCorp Vault dev container (off by default, needs Docker).** Use it to exercise the seam: key rings read from a vault, rotation without a restart.
+
+```powershell
+docker compose --profile vault up -d vault-seam      # host port AGENTPLATFORM_VAULT_PORT, default 6200 (127.0.0.1 only)
+.\scripts\dev-vault-seed.ps1                         # writes the dev values; Bash: ./scripts/dev-vault-seed.sh
+.\scripts\dev-services-up.ps1 -Vault                 # Bash: VAULT=true ./scripts/dev-services-up.sh
+```
+
+- `vault-seam` is separate from the `vault` service (the Credential Broker's dev Vault on 8200, which starts by default). It is a Vault dev server: in memory, auto-unsealed,
+  KV v2 already mounted at `secret/` (the adapter's default), fixed throwaway root token `devonly-seam-root-token`. It loses everything when stopped, so re-run the seed script after a restart.
+- The seed script writes, with random values generated at run time (nothing goes to disk or git): `artifacts/kek-ring` and `llm/provider-kek-ring` (key rings in the wire format of
+  `docs/secrets.md`) and a fresh RSA 2048 pair as `service-auth/runner-private-key` and `runner-public-key`. An existing secret is kept, so data encrypted earlier still decrypts; `-Force`
+  (Bash: `FORCE=true`) replaces it. It needs `openssl` (Git for Windows' copy is found automatically) and, for Bash, `curl`.
+- `-Vault` (Bash: `VAULT=true`) sets `Secrets__Provider=HashiCorp`, `Secrets__HashiCorp__Address`, `__AuthMethod=Token` and `__Token` in the three .NET hosts' windows only (nothing leaks into
+  your shell). It first checks the vault answers and stops with the exact start command if not. With the vault the Runner key pair comes from the vault, so the script does not wait for
+  `scripts/.logs/service-keys/public.pem` and the Platform API gets its public key from the vault instead. Other overrides: `-VaultAddress` / `VAULT_ADDRESS`, `-VaultToken` / `VAULT_DEV_TOKEN`.
+- The static token is allowed only because the windows set `ASPNETCORE_ENVIRONMENT=Development`; outside Development the host refuses it and any secret in configuration (see `docs/secrets.md`, "What production refuses").
+- Rotate a ring by writing a new version of `artifacts/kek-ring` with a second key added and made active, then watch the hosts pick it up within `Secrets:RefreshInterval` (set `Secrets__RefreshInterval=00:00:10` for a quick check).
+- Stop it with `docker compose --profile vault rm -sf vault-seam`.
+
+**Side-port runs.** A worktree beside the owner's services combines the options above, for example (own database, ports 8800, 8844 and 5190, dev vault on 6200):
+
+```powershell
+$env:AGENTPLATFORM_VAULT_PORT = '6200'
+.\scripts\dev-services-up.ps1 -Vault -ApiPort 8800 -CredentialBrokerPort 8844 -ConsolePort 5190 `
+    -ConnectionString "Server=.\SRI;Database=AgentPlatformVault;Trusted_Connection=True;TrustServerCertificate=True;"
+```
+
+A fresh worktree has no `frontend/console/node_modules`: run `npm ci` in `frontend/console` once, or the Console window starts and exits (the script then reports the Console did not respond).
+
 ### The development service key (nothing is committed)
 
 The Runner signs its service tokens (RS256) with a private key that only it

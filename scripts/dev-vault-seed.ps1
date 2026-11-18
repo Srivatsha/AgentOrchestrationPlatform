@@ -1,0 +1,93 @@
+# dev-vault-seed.ps1: writes DEV-ONLY secrets into the optional HashiCorp Vault dev container
+# (docker compose --profile vault up -d vault-seam) so the platform secrets seam (Secrets:Provider=HashiCorp) has something to read.
+# PowerShell twin of dev-vault-seed.sh.
+#
+# Writes, under secret/data/agentplatform/ (KV v2, key "value"; names are docs/secrets.md "Logical names"):
+#   artifacts/kek-ring, llm/provider-kek-ring        key rings in the wire format {"active":"<id>","keys":{"<id>":"<base64 of 32 bytes>"}}
+#   service-auth/runner-private-key, runner-public-key   a freshly generated RSA 2048 pair (PEM)
+# Every value is random, generated at run time, and written ONLY to the vault: nothing is written to disk or git. An existing secret is
+# kept (so data encrypted earlier still decrypts) unless -Force. The dev vault is in memory, so re-run this after a container restart.
+# Needs openssl for the RSA pair (on PATH, or Git for Windows' usr\bin\openssl.exe, which is found automatically).
+
+[CmdletBinding()]
+param(
+    [string]$VaultAddr = $(if ($env:VAULT_ADDR) { $env:VAULT_ADDR } else { "http://127.0.0.1:$(if ($env:AGENTPLATFORM_VAULT_PORT) { $env:AGENTPLATFORM_VAULT_PORT } else { '6200' })" }),
+    [string]$VaultToken = $(if ($env:VAULT_TOKEN) { $env:VAULT_TOKEN } else { "devonly-seam-root-token" }),
+    [string]$Mount = "secret",
+    [string]$PathPrefix = "agentplatform",
+    [switch]$Force
+)
+
+$ErrorActionPreference = "Stop"
+$headers = @{ "X-Vault-Token" = $VaultToken }
+
+# Finds openssl on PATH or in a standard Git for Windows location.
+function Get-OpenSsl {
+    $cmd = Get-Command openssl -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    foreach ($p in @("C:\Program Files\Git\usr\bin\openssl.exe", "C:\Program Files (x86)\Git\usr\bin\openssl.exe")) {
+        if (Test-Path $p) { return $p }
+    }
+    throw "openssl was not found (needed to generate the Runner RSA key pair). Install Git for Windows or OpenSSL."
+}
+
+# True when the logical name already holds a value.
+function Test-Secret {
+    param([string]$Name)
+    try {
+        Invoke-RestMethod -Uri "$VaultAddr/v1/$Mount/data/$PathPrefix/$Name" -Headers $headers -Method Get | Out-Null
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+# Writes one KV v2 secret under the key "value".
+function Set-Secret {
+    param([string]$Name, [string]$Value)
+    $body = @{ data = @{ value = $Value } } | ConvertTo-Json -Compress
+    Invoke-RestMethod -Uri "$VaultAddr/v1/$Mount/data/$PathPrefix/$Name" -Headers $headers -Method Post -ContentType "application/json" -Body $body | Out-Null
+    Write-Host "    wrote $Name"
+}
+
+# A key ring with one random 32 byte key, in the wire format.
+function New-Ring {
+    $bytes = New-Object byte[] 32
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $rng.GetBytes($bytes)
+    $rng.Dispose()
+    $key = [Convert]::ToBase64String($bytes)
+    return '{"active":"dev-1","keys":{"dev-1":"' + $key + '"}}'
+}
+
+Write-Host "==> Seeding dev secrets into $VaultAddr (mount $Mount, prefix $PathPrefix)" -ForegroundColor Cyan
+try {
+    Invoke-RestMethod -Uri "$VaultAddr/v1/sys/health?standbyok=true" -Headers $headers -Method Get | Out-Null
+} catch {
+    throw "Cannot reach the dev vault at $VaultAddr. Start it: docker compose --profile vault up -d vault-seam"
+}
+
+foreach ($name in @("artifacts/kek-ring", "llm/provider-kek-ring")) {
+    if (-not $Force -and (Test-Secret $name)) {
+        Write-Host "    kept  $name (already present; -Force replaces it)"
+    } else {
+        Set-Secret $name (New-Ring)
+    }
+}
+
+# The Runner private and public key are one pair: write both or neither.
+if ($Force -or -not (Test-Secret "service-auth/runner-private-key") -or -not (Test-Secret "service-auth/runner-public-key")) {
+    $openssl = Get-OpenSsl
+    # openssl prints key generation progress on stderr; in Windows PowerShell 5.1 that would stop the script under "Stop", so relax it here.
+    $ErrorActionPreference = "Continue"
+    $privatePem = (& $openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>$null) -join "`n"
+    $publicPem = ($privatePem | & $openssl rsa -pubout 2>$null) -join "`n"
+    $ErrorActionPreference = "Stop"
+    if (-not $privatePem -or -not $publicPem) { throw "openssl did not produce a key pair." }
+    Set-Secret "service-auth/runner-private-key" ($privatePem + "`n")
+    Set-Secret "service-auth/runner-public-key" ($publicPem + "`n")
+    $privatePem = $null
+} else {
+    Write-Host "    kept  service-auth/runner-private-key and runner-public-key (already present)"
+}
+Write-Host "Done." -ForegroundColor Green
