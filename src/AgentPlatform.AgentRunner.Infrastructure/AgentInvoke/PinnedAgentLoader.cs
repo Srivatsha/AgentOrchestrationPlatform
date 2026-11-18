@@ -90,6 +90,11 @@ public sealed class PinnedAgentLoader
             return PinnedAgentLoadResult.Fail($"A tool pinned by the agent version has a name that does not match {ToolNameRule.Pattern}, so no model provider would accept it.");
         }
 
+        if (definitions.Any(d => string.Equals(d.ToolName, ToolNameRule.ReservedArtifactToolName, StringComparison.OrdinalIgnoreCase)))
+        {
+            return PinnedAgentLoadResult.Fail($"A tool pinned by the agent version is named '{ToolNameRule.ReservedArtifactToolName}', a name reserved for a built-in tool (C46).");
+        }
+
         var duplicate = definitions.GroupBy(d => d.ToolName, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1);
         if (duplicate is not null)
         {

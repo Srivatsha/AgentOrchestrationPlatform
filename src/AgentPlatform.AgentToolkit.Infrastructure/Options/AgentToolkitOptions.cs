@@ -35,4 +35,10 @@ public sealed class AgentToolkitOptions
 
     /// <summary>How long the circuit stays open before allowing a trial request, in seconds. Default 30.</summary>
     public int CircuitBreakerDurationOfBreakSeconds { get; init; } = 30;
+
+    /// <summary>Largest response body the HTTP engine's definition path reads, in bytes (build-connector-framework C33). Default 8 MiB; values above 32 MiB are lowered to 32 MiB.</summary>
+    public int HttpEngineMaxResponseBytes { get; init; } = 8 * 1024 * 1024;
+
+    /// <summary>Most pages one definition call fetches. Default 10 (C33).</summary>
+    public int HttpEngineMaxPages { get; init; } = 10;
 }

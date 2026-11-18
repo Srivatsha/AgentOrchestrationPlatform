@@ -54,6 +54,9 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     private readonly ISessionProvider _sessionProvider;
     private readonly IRedactionFilter _redaction;
     private readonly ILogger<AgentInvokeNodeExecutor> _logger;
+    private readonly DefinitionToolRuntime? _definitionRuntime;
+    private readonly AgentPlatform.Artifacts.Application.Interfaces.IArtifactContentReader? _artifactReader;
+    private readonly IRunAttributionReader? _runAttribution;
 
     /// <summary>Creates the executor.</summary>
     /// <param name="loader">Loads the pinned agent version through the catalog read contracts.</param>
@@ -62,14 +65,23 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     /// <param name="sessionProvider">Opens credential-backed sessions, for the tool binding.</param>
     /// <param name="redaction">Redacts recorded tool arguments and results.</param>
     /// <param name="logger">Logger (NLog behind ILogger).</param>
+    /// <param name="definitionRuntime">The definition path for definition-backed tools (null: such tools are refused with DEFINITION_RUNTIME_UNAVAILABLE).</param>
+    /// <param name="artifactReader">Reads artifacts for read_artifact (null: read_artifact is never offered).</param>
+    /// <param name="runAttribution">The run's own project, for read_artifact's same-project rule.</param>
     public AgentInvokeNodeExecutor(
         PinnedAgentLoader loader,
         IAgentHarness harness,
         IConnectorRegistry connectorRegistry,
         ISessionProvider sessionProvider,
         IRedactionFilter redaction,
-        ILogger<AgentInvokeNodeExecutor> logger)
+        ILogger<AgentInvokeNodeExecutor> logger,
+        DefinitionToolRuntime? definitionRuntime = null,
+        AgentPlatform.Artifacts.Application.Interfaces.IArtifactContentReader? artifactReader = null,
+        IRunAttributionReader? runAttribution = null)
     {
+        _definitionRuntime = definitionRuntime;
+        _artifactReader = artifactReader;
+        _runAttribution = runAttribution;
         _loader = loader;
         _harness = harness;
         _connectorRegistry = connectorRegistry;
@@ -127,7 +139,28 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
         var reserved = Math.Clamp(version.MaxContextTokens / 4, 1, 1000);
         var budget = TokenBudget.Create(version.MaxContextTokens, reserved);
         var schemas = agent.Tools.Select(BuildSchema).ToList();
-        var binding = new PinnedToolBinding(agent.Tools, context.NodeId, _connectorRegistry, _sessionProvider, _logger);
+
+        // build-connector-framework (D9): read_artifact is offered ONLY when the agent pins at least one definition-backed tool, with a budget that
+        // lives for this node visit (one binding per execution). The tenant is the run's.
+        DefinitionRunContext? definitionContext = null;
+        if (_definitionRuntime is not null)
+        {
+            var readArtifact = _artifactReader is not null && _runAttribution is not null && agent.Tools.Any(t => t.Definition.IsDefinitionBacked)
+                ? new ReadArtifactTool(_artifactReader, _runAttribution, _logger)
+                : null;
+            definitionContext = new DefinitionRunContext(context.TenantId, _definitionRuntime, readArtifact);
+            if (readArtifact is not null)
+            {
+                schemas.Add(JsonSerializer.Serialize(new
+                {
+                    name = ReadArtifactTool.ToolName,
+                    description = ReadArtifactTool.Description,
+                    input_schema = JsonDocument.Parse(ReadArtifactTool.InputSchemaJson).RootElement
+                }));
+            }
+        }
+
+        var binding = new PinnedToolBinding(agent.Tools, context.NodeId, _connectorRegistry, _sessionProvider, _logger, definitionContext);
         var taskInput = options.TaskInput ?? context.PreviousOutputPayloadJson ?? string.Empty;
 
         var request = new HarnessRequest(

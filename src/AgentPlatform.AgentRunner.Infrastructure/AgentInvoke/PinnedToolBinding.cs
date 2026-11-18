@@ -46,6 +46,7 @@ public sealed class PinnedToolBinding : IToolBinding
     private readonly IConnectorRegistry _connectorRegistry;
     private readonly ISessionProvider _sessionProvider;
     private readonly ILogger _logger;
+    private readonly DefinitionRunContext? _definition;
 
     /// <summary>Creates a binding over a pinned tool set.</summary>
     /// <param name="tools">The pinned tools; the only names the model may call.</param>
@@ -53,22 +54,26 @@ public sealed class PinnedToolBinding : IToolBinding
     /// <param name="connectorRegistry">Creates a fresh connector per call, by the pinned connector type only.</param>
     /// <param name="sessionProvider">Opens the credential-backed session, with the pinned scope only.</param>
     /// <param name="logger">Logger (NLog behind ILogger).</param>
+    /// <param name="definition">The definition path (build-connector-framework): the runtime for definition-backed tools and the read_artifact tool of this node visit. Null means definition tools are refused with DEFINITION_RUNTIME_UNAVAILABLE.</param>
     public PinnedToolBinding(
         IReadOnlyList<PinnedTool> tools,
         string nodeId,
         IConnectorRegistry connectorRegistry,
         ISessionProvider sessionProvider,
-        ILogger logger)
+        ILogger logger,
+        DefinitionRunContext? definition = null)
     {
         _tools = tools.ToDictionary(t => t.Name, StringComparer.Ordinal);
         _nodeId = nodeId;
         _connectorRegistry = connectorRegistry;
         _sessionProvider = sessionProvider;
         _logger = logger;
+        _definition = definition;
     }
 
     /// <inheritdoc/>
-    public IReadOnlyCollection<string> AllowedToolNames => _tools.Keys.ToArray();
+    public IReadOnlyCollection<string> AllowedToolNames =>
+        _definition?.ReadArtifact is null ? _tools.Keys.ToArray() : _tools.Keys.Append(ReadArtifactTool.ToolName).ToArray();
 
     /// <inheritdoc/>
     /// <remarks>
@@ -83,6 +88,13 @@ public sealed class PinnedToolBinding : IToolBinding
     /// </remarks>
     public async Task<ToolInvocationResult> InvokeAsync(ToolInvocationRequest request, CancellationToken ct)
     {
+        if (_definition?.ReadArtifact is { } readArtifact && string.Equals(request.ToolName, ReadArtifactTool.ToolName, StringComparison.Ordinal))
+        {
+            // The built-in tool (C42, C43): offered only when the agent pins a definition-backed tool; same tenant, project and run only.
+            var read = await readArtifact.ReadAsync(_definition.TenantId, request.RunId, request.ArgumentsJson, ct).ConfigureAwait(false);
+            return new ToolInvocationResult(request.ToolCallId, read.Succeeded, read.Json, read.Succeeded ? ToolInvocationErrorKind.None : ToolInvocationErrorKind.Refused);
+        }
+
         if (!_tools.TryGetValue(request.ToolName, out var tool))
         {
             return Refused(request, "tool_not_allowed", "This tool is not available to this agent.");
@@ -104,9 +116,27 @@ public sealed class PinnedToolBinding : IToolBinding
 
         if (definition.IsDefinitionBacked || ConnectorOperationRule.IsDefinition(definition.ConnectorType, definition.EffectiveOperationKey))
         {
-            // C25: a definition tool never takes the legacy request path. Until the Runner's definition engine path is wired
-            // (build-connector-framework part 2) it is refused with a clear code, whatever its columns hold.
-            return Refused(request, ConnectorOperationRule.DefinitionRuntimeUnavailableCode, "This tool runs a connector definition, which this runner cannot execute yet, so nothing was run.");
+            // C25: a definition tool never takes the legacy request path; the three pin columns choose the definition path and nothing else does.
+            if (_definition is null)
+            {
+                return Refused(request, ConnectorOperationRule.DefinitionRuntimeUnavailableCode, "This tool runs a connector definition, which this runner cannot execute yet, so nothing was run.");
+            }
+
+            if (definition.Pin is null || !ConnectorOperationRule.IsDefinition(definition.ConnectorType, definition.EffectiveOperationKey))
+            {
+                // A 'definition' key without its three columns, or columns without the 'definition' key: never run as anything else.
+                return Refused(request, DefinitionToolRuntime.DefinitionInvalidCode, "This tool's definition pin is incomplete, so nothing was run.");
+            }
+
+            var outcome = await _definition.Runtime.RunAsync(new DefinitionToolCall(_definition.TenantId, request.RunId, _nodeId, definition, request.ArgumentsJson), ct).ConfigureAwait(false);
+            if (outcome.IsOk)
+            {
+                return new ToolInvocationResult(request.ToolCallId, true, outcome.ResultJson!, ToolInvocationErrorKind.None);
+            }
+
+            return outcome.Refused
+                ? Refused(request, outcome.ErrorCode!, outcome.ErrorMessage!)
+                : Failed(request, outcome.ErrorCode!, outcome.ErrorCode is "TIMEOUT" ? "Timeout" : "TargetRejected", outcome.ErrorMessage!, outcome.ErrorCode is "TIMEOUT" ? ToolInvocationErrorKind.Timeout : ToolInvocationErrorKind.TargetRejected);
         }
 
         if (!ToolArgumentValidator.TryValidate(request.ArgumentsJson, definition.InputSchemaJson, out var arguments, out var argumentError))

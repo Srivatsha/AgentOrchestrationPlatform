@@ -11,6 +11,7 @@ namespace AgentPlatform.AgentToolkit.Infrastructure.DependencyInjection;
 
 using System.Net;
 using System.Net.Sockets;
+using AgentPlatform.AgentToolkit.Application.Definitions;
 using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.AgentToolkit.Application.Services;
 using AgentPlatform.AgentToolkit.Infrastructure.ExternalServices;
@@ -102,6 +103,20 @@ public static class AgentToolkitServiceCollectionExtensions
             .AddPolicyHandler((sp, _) => BuildRetryPolicy(sp.GetRequiredService<IOptions<AgentToolkitOptions>>().Value))
             .AddPolicyHandler((sp, _) => BuildCircuitBreakerPolicy(sp.GetRequiredService<IOptions<AgentToolkitOptions>>().Value));
 
+        // The definition path's engine (build-connector-framework D6): its OWN named client sharing the allowlist policy and the SSRF-safe connect
+        // callback, with redirects, decompression, proxy and cookies off. Per-host circuit breakers and rate limits live in HttpEngineResilience.
+        // Registered only in hosts that call AddAgentToolkit (the Runner); the Platform API has no such client (C27).
+        services.AddSingleton<INetworkAddressClassifier, Security.DefaultNetworkAddressClassifier>();
+        services.AddSingleton<HttpEngineResilience>();
+        services.AddSingleton<IHttpDefinitionEngine, HttpDefinitionEngine>();
+        services.AddHttpClient(HttpDefinitionEngine.HttpClientName, client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(30);
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("AgentOrchestrationPlatform-AgentToolkit/1.0");
+            })
+            .RemoveAllLoggers()
+            .ConfigurePrimaryHttpMessageHandler(sp => BuildEngineHandler(sp.GetRequiredService<IOutboundUrlAllowlistPolicy>()));
+
         // Every connector handed out is wrapped so each call is a "tool.call" span (build-opentelemetry).
         services.AddSingleton<IConnectorRegistry>(sp => new TracingConnectorRegistry(new InMemoryConnectorRegistry(
             new Dictionary<string, Func<IToolConnector>>(StringComparer.Ordinal)
@@ -130,6 +145,32 @@ public static class AgentToolkitServiceCollectionExtensions
     /// <returns>A configured <see cref="SocketsHttpHandler"/>.</returns>
     private static SocketsHttpHandler BuildSsrfSafeHandler(IOutboundUrlAllowlistPolicy allowlistPolicy)
     {
+        return BuildEngineHandler(allowlistPolicy, legacy: true);
+    }
+
+    /// <summary>
+    /// Builds the definition engine's handler: the same SSRF-safe connect callback, plus no redirects, no automatic decompression, no proxy,
+    /// no cookies and a small response-header limit (build-connector-framework C31, C33).
+    /// </summary>
+    /// <param name="allowlistPolicy">The shared SSRF validation policy.</param>
+    /// <param name="legacy">True to keep the legacy connector's handler exactly as it was (connect callback only).</param>
+    /// <returns>A configured <see cref="SocketsHttpHandler"/>.</returns>
+    private static SocketsHttpHandler BuildEngineHandler(IOutboundUrlAllowlistPolicy allowlistPolicy, bool legacy = false)
+    {
+        if (!legacy)
+        {
+            return new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                AutomaticDecompression = DecompressionMethods.None,
+                UseProxy = false,
+                UseCookies = false,
+                MaxResponseHeadersLength = 64,
+                ConnectCallback = (context, ct) =>
+                    new ValueTask<Stream>(ConnectToValidatedAddressAsync(allowlistPolicy, context.DnsEndPoint.Host, context.DnsEndPoint.Port, ct))
+            };
+        }
+
         return new SocketsHttpHandler
         {
             ConnectCallback = (context, ct) =>
