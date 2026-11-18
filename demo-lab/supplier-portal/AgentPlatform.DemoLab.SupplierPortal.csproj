@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- File: AgentPlatform.DemoLab.SupplierPortal.csproj. Fake supplier portal for the AP demo lab: plain HTML, login,
+       invoice list and PDF download. Development only; no packages beyond ASP.NET Core. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>AgentPlatform.DemoLab.SupplierPortal</RootNamespace>
+    <UserSecretsId>agentplatform-demolab-supplier-portal</UserSecretsId>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\shared\HostGuard.cs" Link="HostGuard.cs" />
+  </ItemGroup>
+</Project>

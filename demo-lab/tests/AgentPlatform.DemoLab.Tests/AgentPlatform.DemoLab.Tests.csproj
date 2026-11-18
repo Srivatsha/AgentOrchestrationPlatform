@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- File: AgentPlatform.DemoLab.Tests.csproj. xUnit tests for the demo lab (ERP seed, API, invoice generator, portal).
+       SQL-backed tests create and drop their own DemoLabErpTest_* database; they skip when SQL Server is unreachable. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <PackageReference Include="Xunit.SkippableFact" Version="1.4.13" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.10" />
+    <PackageReference Include="PdfPig" Version="0.1.16" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\erp-db\AgentPlatform.DemoLab.ErpDb.csproj" />
+    <ProjectReference Include="..\..\erp-api\AgentPlatform.DemoLab.ErpApi.csproj" />
+    <ProjectReference Include="..\..\supplier-portal\AgentPlatform.DemoLab.SupplierPortal.csproj" />
+    <ProjectReference Include="..\..\invoice-generator\AgentPlatform.DemoLab.InvoiceGenerator.csproj" />
+  </ItemGroup>
+</Project>

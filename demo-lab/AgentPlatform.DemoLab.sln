@@ -1,0 +1,51 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.DemoLab.ErpDb", "erp-db\AgentPlatform.DemoLab.ErpDb.csproj", "{5B3A6758-F504-4786-9BAC-B91A6F541CA8}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.DemoLab.ErpApi", "erp-api\AgentPlatform.DemoLab.ErpApi.csproj", "{4848C91E-7254-4F6E-94F3-160C995B29DE}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.DemoLab.SupplierPortal", "supplier-portal\AgentPlatform.DemoLab.SupplierPortal.csproj", "{415E7903-6936-44FC-9C3C-71E36B00249A}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.DemoLab.InvoiceGenerator", "invoice-generator\AgentPlatform.DemoLab.InvoiceGenerator.csproj", "{DE9B503E-0429-480B-B834-79DFB8C49953}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{5666C8F0-CD47-4B60-95CE-1D37E4FE9C5E}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.DemoLab.Tests", "tests\AgentPlatform.DemoLab.Tests\AgentPlatform.DemoLab.Tests.csproj", "{58E8B3D4-FD76-4B19-B4AE-5E06D33C0175}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{5B3A6758-F504-4786-9BAC-B91A6F541CA8}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5B3A6758-F504-4786-9BAC-B91A6F541CA8}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5B3A6758-F504-4786-9BAC-B91A6F541CA8}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5B3A6758-F504-4786-9BAC-B91A6F541CA8}.Release|Any CPU.Build.0 = Release|Any CPU
+		{4848C91E-7254-4F6E-94F3-160C995B29DE}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{4848C91E-7254-4F6E-94F3-160C995B29DE}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{4848C91E-7254-4F6E-94F3-160C995B29DE}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{4848C91E-7254-4F6E-94F3-160C995B29DE}.Release|Any CPU.Build.0 = Release|Any CPU
+		{415E7903-6936-44FC-9C3C-71E36B00249A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{415E7903-6936-44FC-9C3C-71E36B00249A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{415E7903-6936-44FC-9C3C-71E36B00249A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{415E7903-6936-44FC-9C3C-71E36B00249A}.Release|Any CPU.Build.0 = Release|Any CPU
+		{DE9B503E-0429-480B-B834-79DFB8C49953}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{DE9B503E-0429-480B-B834-79DFB8C49953}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{DE9B503E-0429-480B-B834-79DFB8C49953}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{DE9B503E-0429-480B-B834-79DFB8C49953}.Release|Any CPU.Build.0 = Release|Any CPU
+		{58E8B3D4-FD76-4B19-B4AE-5E06D33C0175}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{58E8B3D4-FD76-4B19-B4AE-5E06D33C0175}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{58E8B3D4-FD76-4B19-B4AE-5E06D33C0175}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{58E8B3D4-FD76-4B19-B4AE-5E06D33C0175}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{58E8B3D4-FD76-4B19-B4AE-5E06D33C0175} = {5666C8F0-CD47-4B60-95CE-1D37E4FE9C5E}
+	EndGlobalSection
+EndGlobal

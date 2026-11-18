@@ -1,0 +1,60 @@
+# File: docker-compose.demo-lab.yml. Containers of the AP demo lab (phase 1). DEVELOPMENT ONLY.
+#
+# Everything here carries a profile, so a plain `docker compose up` starts nothing. Use the scripts in scripts/demo-lab-*.ps1
+# (they pass the env file demo-lab/.local/demolab.env), or by hand:
+#   docker compose -f docker-compose.demo-lab.yml --profile demo-lab up -d                          mail server only
+#   docker compose -f docker-compose.demo-lab.yml --profile demo-lab --profile demo-lab-mssql up -d  plus the optional SQL container
+# Ports are bound to 127.0.0.1 only. No secrets are committed: the mail password and the SQL sa password come from the
+# environment (the scripts generate them into the git-ignored demo-lab/.local/demolab.env).
+# The ERP API, the supplier portal and the tools run as local dotnet processes (see scripts/demo-lab-up.ps1), not here.
+
+name: demolab
+
+services:
+  # Test mail server: SMTP in (6625), IMAP out (6626), web UI (6627). Messages live in memory, so a restart empties it.
+  # smtp4dev, BSD-3-Clause licence. Pinned by tag and digest.
+  demolab-mail:
+    image: rnwood/smtp4dev:3.16.1@sha256:211a60c1a4f51ff7ace4a35de055797348994b0e84ab36734991235f90f9ac75
+    profiles: ["demo-lab"]
+    restart: "no"
+    ports:
+      - "127.0.0.1:6625:25"
+      - "127.0.0.1:6626:143"
+      - "127.0.0.1:6627:80"
+    environment:
+      ServerOptions__Port: "25"
+      ServerOptions__ImapPort: "143"
+      ServerOptions__Database: ""              # empty means in-memory: reset is a restart or the delete-all API
+      ServerOptions__AuthenticationRequired: "false"
+      ServerOptions__SecureConnectionRequired: "false"
+      ServerOptions__DisableMessageSanitisation: "true"
+      # One mailbox for the AP inbox: mail to ap-invoices@demo.local lands there, and the IMAP user below reads it as INBOX.
+      ServerOptions__Mailboxes__0__Name: "ap-invoices"
+      ServerOptions__Mailboxes__0__Recipients: "ap-invoices@demo.local"
+      ServerOptions__Users__0__Username: "ap-invoices@demo.local"
+      ServerOptions__Users__0__Password: "${DEMOLAB_MAIL_PASSWORD:-}"
+      ServerOptions__Users__0__DefaultMailbox: "ap-invoices"
+    mem_limit: 256m
+
+  # Optional SQL Server for the ERP database (use instead of the local .\SRI instance). Needs MSSQL_SA_PASSWORD.
+  # Second profile on purpose: `--profile demo-lab` alone does not start it. Microsoft licence terms apply (Developer edition).
+  demolab-mssql:
+    image: mcr.microsoft.com/mssql/server:2022-CU20-ubuntu-22.04@sha256:da69f9801a5309e41f4d53a5bb62138d2464b41986b96cb9d2b6f40136b20e19
+    profiles: ["demo-lab-mssql"]
+    restart: "no"
+    ports:
+      - "127.0.0.1:6633:1433"
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Developer"
+      # Compose interpolates every service even when its profile is off, so `:?` would break plain `config`. An empty
+      # value makes SQL Server refuse to start (it enforces a strong password), and demo-lab-up.ps1 checks it first.
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:-}"
+      MSSQL_MEMORY_LIMIT_MB: "1536"
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" -b -o /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
