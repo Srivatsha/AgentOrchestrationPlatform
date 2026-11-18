@@ -81,13 +81,23 @@ export function buildToolkitHttpNodeType(_catalogConnectorTypes: readonly string
     if (!availability) return [];
     const { connector, operation } = effectiveOperation(node.properties);
     const operations = availability.get(connector);
-    const anyAvailable = operations ? [...operations.values()].some((o) => o.status === 'Available') : false;
+    const anyAvailable = operations ? [...operations.values()].some((o) => o.status === 'Available' && !o.isInternal) : false;
     if (!anyAvailable) {
       return [
         {
           severity: 'blocking',
           code: 'CONNECTOR_NOT_AVAILABLE',
           message: `${TOOLKIT_HTTP_TYPE_ID} node "${node.nodeId}" uses connector "${connector}", which has no Available operation: it is described only and the platform cannot run it yet. Choose a connector that has an Available operation.`,
+          nodeId: node.nodeId,
+        },
+      ];
+    }
+    if (operations?.get(operation)?.isInternal === true || (connector === 'HttpApi' && operation === 'definition')) {
+      return [
+        {
+          severity: 'blocking',
+          code: 'OPERATION_NOT_AVAILABLE',
+          message: `${TOOLKIT_HTTP_TYPE_ID} node "${node.nodeId}" names operation "${operation}" of connector "${connector}", which is internal (used by the platform engine) and cannot be chosen directly. Choose another operation.`,
           nodeId: node.nodeId,
         },
       ];

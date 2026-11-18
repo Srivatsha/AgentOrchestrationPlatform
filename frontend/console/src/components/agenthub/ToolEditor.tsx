@@ -22,6 +22,7 @@
 import { useMemo, useState } from 'react';
 import { useClients } from '../../clients/ClientProvider';
 import type { ConnectorOperation } from '../../api/IConnectorOperationsClient';
+import { pickableOperations } from '../../api/pickableOperation';
 import { ChangesDataBadge, OperationRiskBadge, OperationStatusBadge } from './OperationBadges';
 import { configHintOf, prefillInputSchema } from './operationSchema';
 import type { ToolDetail, ToolDraftInput, ToolSideEffect, ToolVersionDefinition } from '../../api/IToolCatalogClient';
@@ -271,7 +272,7 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
 
   const connectorForOps = form.connectorType.trim();
   const operations = useHubLoad(() => (connectorForOps === '' ? Promise.resolve<ConnectorOperation[]>([]) : connectorOperationsClient.listOperations(connectorForOps)), [connectorOperationsClient, connectorForOps]);
-  const operationList = operations.state.status === 'ready' ? operations.state.data : [];
+  const operationList = operations.state.status === 'ready' ? pickableOperations(operations.state.data) : [];
   const selectedOperationKey = form.connectorOperationKey || defaultOperationKey(form.connectorType);
   const selectedOperation = operationList.find((o) => o.operationKey === selectedOperationKey);
   const configHint = selectedOperation ? configHintOf(selectedOperation.inputSchemaJson) : null;

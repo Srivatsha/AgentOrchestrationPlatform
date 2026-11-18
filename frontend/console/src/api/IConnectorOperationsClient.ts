@@ -50,6 +50,8 @@ export interface ConnectorOperation {
   risk: OperationRisk;
   status: OperationStatus;
   minConnectorVersion: string;
+  /** True for an engine-only entry (for example HttpApi `definition`) that must never be offered for picking. The server omits these; the Console also filters (see pickableOperation.ts). */
+  isInternal?: boolean;
 }
 
 /** Read-only operations catalog access. Rejects with an `ApiError` (a 403 has kind `forbidden`, an unknown connector `not-found`). */

@@ -7,6 +7,7 @@
  * unsupported so the editor can show the schema read-only instead of guessing. No I/O, no React.
  */
 import type { ConnectorOperation, OperationStatus } from '../../../api/IConnectorOperationsClient';
+import { isInternalOperation } from '../../../api/pickableOperation';
 import { parseSchema } from '../../../components/agenthub/operationSchema';
 
 /** The connector that has a default operation, and the key of that operation. */
@@ -17,6 +18,8 @@ export const HTTP_REQUEST_OPERATION = 'request';
 export interface OperationInfo {
   readonly status: OperationStatus;
   readonly inputSchemaJson: string;
+  /** True for an engine-only operation (never pickable); Studio validation refuses a node that names it. */
+  readonly isInternal?: boolean;
 }
 
 /** Connector type -> operation key -> info; a connector with no entry, or no Available operation, cannot be used. */
@@ -29,7 +32,7 @@ export type OperationAvailability = ReadonlyMap<string, ReadonlyMap<string, Oper
  */
 export function buildOperationAvailability(operationsByConnector: Readonly<Record<string, readonly ConnectorOperation[]>>): OperationAvailability {
   return new Map(
-    Object.entries(operationsByConnector).map(([type, ops]) => [type, new Map(ops.map((o) => [o.operationKey, { status: o.status, inputSchemaJson: o.inputSchemaJson } as OperationInfo]))]),
+    Object.entries(operationsByConnector).map(([type, ops]) => [type, new Map(ops.map((o) => [o.operationKey, { status: o.status, inputSchemaJson: o.inputSchemaJson, isInternal: isInternalOperation({ ...o, connectorType: type }) } as OperationInfo]))]),
   );
 }
 
