@@ -16,6 +16,7 @@ description: Tier 10 — the relational database engine (ADR 0001) with SQL Serv
 `docs/architecture/decisions/0001-connector-framework.md` (accepted), section 6 first.
 
 ## Deliverables
+- **Plugs into the connection wizard** (`build-connection-wizard`, owner 2026-11-18): register this engine's Details form schema, Test behaviour and Discover provider; no separate connection screens.
 1. **Engine** `Relational` registered at Runner start, with **providers** `SqlServer` (Microsoft.Data.SqlClient), `PostgreSql` (Npgsql) and `Oracle` (Oracle.ManagedDataAccess.Core). Exact pinned package versions; only the provider adapters reference the drivers.
 2. **Operations:**
    - **approved query:** a SQL template whose values are always bound parameters, typed by the operation's input schema;

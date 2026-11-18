@@ -16,6 +16,7 @@ description: Tier 10 — the MongoDB document engine, the tabular-file engine (C
 `docs/architecture/decisions/0001-connector-framework.md` (accepted), section 6 first.
 
 ## Deliverables
+- **Plugs into the connection wizard** (`build-connection-wizard`, owner 2026-11-18): register this engine's Details form schema, Test behaviour and Discover provider; no separate connection screens.
 1. **Document engine, provider `MongoDb`** (official driver, pinned):
    - operations: find (typed filter template, projection, sort, paging), approved aggregation pipeline (template with typed values only), describe collections (sampled schema);
    - read-only.

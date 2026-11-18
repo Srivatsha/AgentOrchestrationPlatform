@@ -16,6 +16,7 @@ description: Tier 10 — the MCP client engine from ADR 0001: register an MCP se
 `docs/architecture/decisions/0001-connector-framework.md` (accepted), section 6 first.
 
 ## Deliverables
+- **Plugs into the connection wizard** (`build-connection-wizard`, owner 2026-11-18): register this engine's Details form schema, Test behaviour and Discover provider; no separate connection screens.
 1. **Engine `Mcp`:**
    - an MCP client, using the official .NET SDK if stable, pinned;
    - supports the streamable HTTP transport, plus SSE if the SDK supports it;
