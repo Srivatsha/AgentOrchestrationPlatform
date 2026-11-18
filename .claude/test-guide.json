@@ -1,16 +1,16 @@
 {
   "_about": "What the owner can test in the running Console, derived from docs/implementation-log.md and kept current by the PO at each merge. The agent dashboard's 'What to Test' tab renders it. 'where' paths are relative to the Console (main services: http://localhost:5174). 'status' is 'master' (merged) or 'branch' (on a branch being tested, run on side ports, Console http://localhost:5190).",
-  "updated": "2026-11-15",
+  "updated": "2026-11-17",
   "console": "http://localhost:5174",
   "signIn": "Dev sign-in: choose a tenant and a user by name. Seeded users cover Admin, Project Owner, Author, Approver and Viewer; switch users from the header to test permissions.",
   "items": [
     {
       "id": "nav-consolidation",
       "area": "Navigation",
-      "status": "branch",
-      "since": "feat/nav-consolidation",
+      "status": "master",
+      "since": "613ac8a1",
       "title": "Queues in Runs, Assets in Projects, Studio right dock",
-      "where": "Branch Console http://localhost:5190 (uses your real data on the main Platform API)",
+      "where": "Console http://localhost:5174",
       "as": "Admin, then a Viewer",
       "steps": [
         "Left nav: Execution shows Runs and Approvals; Configure shows Projects, Users, Personas, Models.",
@@ -245,7 +245,7 @@
       "status": "master",
       "since": "510cc84",
       "title": "Queue operations",
-      "where": "/queues (moving into Runs > Queues later)",
+      "where": "/runs?tab=queues",
       "as": "Admin or Project Owner",
       "steps": [
         "Add an item to a queue.",
@@ -260,7 +260,7 @@
       "status": "master",
       "since": "c448d26",
       "title": "Assets and secret text",
-      "where": "/assets (moving into Projects later)",
+      "where": "/projects (Assets tab) or /projects/shared",
       "as": "Admin",
       "steps": [
         "Create a Text asset marked secret; reopen it.",

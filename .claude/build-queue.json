@@ -1,6 +1,6 @@
 {
   "_about": "The order chunks run in, kept current by the PO whenever the owner changes the order. The agent dashboard's Build Queue tab reads this file live and takes each chunk's status from .claude/build-status.md. Steps run top to bottom; chunks in one step can run together (at most two at a time, never two that share files).",
-  "updated": "2026-11-15",
+  "updated": "2026-11-17",
   "steps": [
     {
       "step": 1,
@@ -17,7 +17,7 @@
       "chunks": [
         "build-console-nav-consolidation"
       ],
-      "note": "Running now, in parallel with the connector framework. Queues into Runs, Assets into Projects with a Shared entry, Studio right dock (no floating windows)."
+      "note": "Merged (613ac8a1)."
     },
     {
       "step": 3,
@@ -25,7 +25,7 @@
       "chunks": [
         "build-workflow-names-per-project"
       ],
-      "note": "Starts when the navigation chunk finishes (both change the cross-project lists)."
+      "note": "Running now, in parallel with the connector framework."
     },
     {
       "step": 4,

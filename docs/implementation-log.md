@@ -10,6 +10,13 @@ A running record of what landed on `master`, newest first. It covers what was ac
 ---
 
 
+## 2026-11-17: Console navigation consolidation and Studio right dock
+`613ac8a1` merges `feat/nav-consolidation` (chunk `build-console-nav-consolidation`; Frontend Architect, built by UI Dev (nav), reviewed by QA Engineer (nav); approved with no revision cycle; owner tested on the branch Console).
+- **Navigation:** Queues and Assets left the left nav. Queues are a tab of Runs; project assets are under Projects, with a Shared entry for tenant-wide assets and queues; old links redirect with the scope kept.
+- **Studio right dock:** Properties and Assistant share one full-height dock (tabs, optional split, resize, collapse, remembered layout, drawer on narrow screens); no floating windows (owner).
+- **Tests:** Console 1,318 (150 files); build passes. Playwright spec `e2e/nav-consolidation.spec.ts` added, not run (needs the real stack).
+- **Follow-ups:** a nav route to Queues for users without `runs.view` (owner: keep as is for now); dock drawer focus trap; pointer events for touch resize; a viewport-relative maximum dock width.
+
 ## 2026-11-15: Membership hardening
 `0e2b03a6` merges `feat/membership-hardening` (chunk `build-membership-hardening`; Backend Architect, built by Data Dev (memb) and Backend Dev (memb), reviewed by Security Engineer (memb) with a threat note and QA Engineer (memb); 1 revision cycle; owner tested the last-owner guard on side ports).
 - **Last-owner guard:** removing or demoting the last Project Owner is refused (409 `last_project_owner`), race-safe, for Admins too.
