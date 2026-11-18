@@ -3,7 +3,7 @@
     Smoke test of the running AP demo lab. DEVELOPMENT ONLY.
 .DESCRIPTION
     File: demo-lab-smoke.ps1. Checks: ERP API health, vendors call with the API key (200) and without it (401), the
-    OpenAPI document, portal login and one PDF download (dropping a few invoices first when the portal is empty), then
+    OpenAPI document, portal login and one PDF download (dropping 12 invoices, repeated up to 8 times, until one of supplier1..4 has a PDF, then logging in as that account), then
     sends N invoices by email and confirms N new messages through the mail server API and through an IMAP login
     (LOGIN, SELECT INBOX, EXISTS count). Exits non-zero on the first failed check. The lab must be up.
 .PARAMETER Count
@@ -42,15 +42,24 @@ Test-Check 'vendors without key refused' ((Get-Status "$script:ErpUrl/api/v1/ven
 $oa = Invoke-RestMethod "$script:ErpUrl/openapi.json" -TimeoutSec 15
 Test-Check 'OpenAPI document' ($null -ne $oa.openapi -and @($oa.paths.PSObject.Properties).Count -gt 0) "openapi=$($oa.openapi) paths=$(@($oa.paths.PSObject.Properties).Count)"
 
-# Portal: make sure supplier1 (V1001) has at least one invoice, then log in and download one PDF.
-$invoiceDir = Join-Path $script:LocalDir 'portal\invoices\V1001'
-if (-not (Test-Path $invoiceDir) -or @(Get-ChildItem $invoiceDir -Filter *.pdf).Count -eq 0) {
-    Write-Step 'portal is empty: dropping 12 invoices first'
+# Portal: make sure at least one portal account (supplier1..supplier4 = V1001..V1004) has an invoice, then log in as
+# that account and download one PDF. The drop picks vendors at random, so drop again (up to 8 attempts, pausing 2 s so
+# each gets a new batch token and seed) until one of the four vendor folders holds a PDF; any account is a valid test.
+$portalUser = ''
+for ($attempt = 1; $attempt -le 8; $attempt++) {
+    foreach ($n in 1..4) {
+        $dir = Join-Path $script:LocalDir "portal\invoices\V100$n"
+        if ((Test-Path $dir) -and @(Get-ChildItem $dir -Filter *.pdf).Count -gt 0) { $portalUser = "supplier$n"; break }
+    }
+    if ($portalUser) { break }
+    Write-Step "no portal account (supplier1..4) has an invoice: dropping 12 invoices (attempt $attempt of 8)"
     & (Join-Path $PSScriptRoot 'demo-lab-portal-drop.ps1') -Count 12 -UseContainerSql:$UseContainerSql | Out-Null
+    Start-Sleep -Seconds 2
 }
+if (-not $portalUser) { Write-Host 'FAIL  no portal account received an invoice after 8 drops'; exit 1 }
 $login = Invoke-WebRequest "$script:PortalUrl/login" -SessionVariable web -UseBasicParsing -TimeoutSec 15
 $csrf = [regex]::Match($login.Content, 'name="csrf" value="([^"]+)"').Groups[1].Value
-$body = @{ csrf = $csrf; username = 'supplier1'; password = $secrets['DEMOLAB_PORTAL_PASSWORD'] }
+$body = @{ csrf = $csrf; username = $portalUser; password = $secrets['DEMOLAB_PORTAL_PASSWORD'] }
 $list = Invoke-WebRequest "$script:PortalUrl/login" -Method Post -Body $body -WebSession $web -UseBasicParsing -TimeoutSec 15
 Test-Check 'portal login' ($list.BaseResponse.ResponseUri.AbsolutePath -eq '/invoices') "landed on $($list.BaseResponse.ResponseUri.AbsolutePath)"
 $link = [regex]::Match($list.Content, 'href="(/download\?file=[^"]+)"').Groups[1].Value
