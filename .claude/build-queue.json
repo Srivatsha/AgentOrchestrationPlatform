@@ -12,28 +12,21 @@
         "build-workflow-names-per-project",
         "build-connector-framework",
         "build-run-tool-step",
-        "build-console-pagination"
+        "build-console-pagination",
+        "build-repo-restructure"
       ],
       "note": "All merged. MILESTONE: AP invoice exceptions running end to end on the demo lab (email or portal in, PDF read, ERP lookup, 3-way match, exceptions to a person, metrics), then Keycloak sign-in and one deployment target."
     },
     {
       "step": 2,
-      "label": "Repository restructure (nothing in parallel)",
-      "chunks": [
-        "build-repo-restructure"
-      ],
-      "note": "Running now (nothing in parallel): src by component, tests flat, Console feature folders with the @/ alias."
-    },
-    {
-      "step": 3,
       "label": "Vault-backed secrets",
       "chunks": [
         "build-vault-secrets"
       ],
-      "note": "Every key and secret from the approved vault through one seam (E3)."
+      "note": "Running now: Every key and secret from the approved vault through one seam (E3)."
     },
     {
-      "step": 4,
+      "step": 3,
       "label": "Connector credentials",
       "chunks": [
         "build-connector-credentials"
@@ -41,7 +34,7 @@
       "note": "Tenant-bound scopes and secret delivery (E1, E2)."
     },
     {
-      "step": 5,
+      "step": 4,
       "label": "Connection wizard",
       "chunks": [
         "build-connection-wizard"
@@ -49,7 +42,7 @@
       "note": "One Add connection flow with product icons; REST and database first (owner: keep)."
     },
     {
-      "step": 6,
+      "step": 5,
       "label": "Relational engine (SQL Server first)",
       "chunks": [
         "build-data-engine-relational"
@@ -57,7 +50,7 @@
       "note": "AP milestone: SQL Server first, then PostgreSQL and Oracle."
     },
     {
-      "step": 7,
+      "step": 6,
       "label": "Email intake + PDF reading",
       "chunks": [
         "build-email-intake",
@@ -66,7 +59,7 @@
       "note": "AP milestone: invoices arrive by email; the Document Extractor reads PDFs."
     },
     {
-      "step": 8,
+      "step": 7,
       "label": "Browser engine",
       "chunks": [
         "build-browser-engine"
@@ -74,7 +67,7 @@
       "note": "AP milestone: supplier portal downloads (owner: keep)."
     },
     {
-      "step": 9,
+      "step": 8,
       "label": "Agent contracts + starter agents (narrowed)",
       "chunks": [
         "build-agent-contracts",
@@ -83,7 +76,7 @@
       "note": "AP milestone: typed outputs; starter agents narrowed to Document Extractor, Validator, Summarizer first."
     },
     {
-      "step": 10,
+      "step": 9,
       "label": "AP demo lab, reference workflow and metrics (MILESTONE)",
       "chunks": [
         "build-ap-demo-lab"
@@ -91,7 +84,7 @@
       "note": "The finish line: 20 generated invoices run end to end; metrics view."
     },
     {
-      "step": 11,
+      "step": 10,
       "label": "Sign-in and deployment",
       "chunks": [
         "build-identity-provider",
@@ -101,7 +94,7 @@
       "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it."
     },
     {
-      "step": 12,
+      "step": 11,
       "label": "Network boundaries (last)",
       "chunks": [
         "build-network-boundaries"

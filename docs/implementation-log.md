@@ -10,6 +10,13 @@ A running record of what landed on `master`, newest first. It covers what was ac
 ---
 
 
+## 2026-11-18: Repository restructure
+`83895cdf` merges `chore/repo-restructure` (chunk `build-repo-restructure`; Backend Architect (restructure), DevOps Dev, UI Dev, QA Engineer; no revision cycles). No behaviour change, no migration.
+- **Backend:** 69 projects moved with `git mv` into 21 component folders, `src/<Component>/AgentPlatform.<Component>.<Layer>/`; names and namespaces unchanged; tests flat; the solution has component folders.
+- **Console:** `src/app`, `src/features/*`, `src/shared/*`, with the `@/` alias.
+- `dev-services-up` gains optional `-ConsolePort` and `-ConnectionString`; `.gitignore` exceptions keep `src/Artifacts/` and `src/features/release/` tracked; the node type list test now expects 14 types (`tool.run`), which had left master red.
+- **Tests:** every backend suite green (AgentRunner 565, Gateway 1,017), Console 1,532. After merging, stop services, clean build, restart.
+
 ## 2026-11-18: Pagination
 `158478c2` merges `feat/pagination` (chunk `build-console-pagination`, lean; Frontend Architect (paging), built by UI Dev (paging); 1 revision cycle, which made server paging real; owner tested on side ports).
 - **One hand-built Pager** on every grid (no new library); **query-level paging** on approvals, users, assets, project members, agents and tools, with filters applied before the count; the grids request one server page at a time.
