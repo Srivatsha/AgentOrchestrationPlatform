@@ -22,6 +22,7 @@
     <ProjectReference Include="..\..\src\AgentRunner\AgentPlatform.AgentRunner.Domain\AgentPlatform.AgentRunner.Domain.csproj" />
     <ProjectReference Include="..\..\src\AgentRunner\AgentPlatform.AgentRunner.Application\AgentPlatform.AgentRunner.Application.csproj" />
     <ProjectReference Include="..\..\src\AgentRunner\AgentPlatform.AgentRunner.Infrastructure\AgentPlatform.AgentRunner.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentRunner\AgentPlatform.AgentRunner.Pdf.PdfPig\AgentPlatform.AgentRunner.Pdf.PdfPig.csproj" />
     <ProjectReference Include="..\..\src\AgentRunner\AgentPlatform.AgentRunner.Worker\AgentPlatform.AgentRunner.Worker.csproj" />
     <ProjectReference Include="..\..\src\Observability\AgentPlatform.Observability.OpenTelemetry\AgentPlatform.Observability.OpenTelemetry.csproj" />
 

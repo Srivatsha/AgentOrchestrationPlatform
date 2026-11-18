@@ -10,6 +10,9 @@
 //       - CONNECTOR_NOT_AVAILABLE: the connector's registry row exists but the connector has NO Available operation at all
 //         (no runtime registered it). This is the more specific, connector-wide refusal and wins when both apply.
 //     Both are refused at draft save, publish, promotion and run, always with the same machine-readable codes.
+//   * "Has a runtime" (HasRuntime) is true for exactly three ordinal pairs: HttpApi request, HttpApi definition, and (build-pdf-document-reading)
+//     Documents read_document. The toolkit.http node still runs only HttpApi request (IsLegacyRequest); read_document runs through the Runner's
+//     tool binding (agent tools and the tool.run step) and needs no credential.
 
 namespace AgentPlatform.AgentCatalog.Domain.Rules;
 
@@ -54,7 +57,8 @@ public static class ConnectorOperationRule
     public const string DefinitionRuntimeUnavailableCode = "DEFINITION_RUNTIME_UNAVAILABLE";
 
     /// <summary>
-    /// The ONE rule for "has a runtime today": exactly the HttpApi connector's <c>request</c> and <c>definition</c> operations do.
+    /// The ONE rule for "has a runtime today": exactly the HttpApi connector's <c>request</c> and <c>definition</c> operations do,
+    /// and the Documents connector's <c>read_document</c> operation.
     /// Run paths (ToolkitActionNodeExecutor, ToolkitInvokerAdapter, PinnedToolBinding) and promotion all call this. Which of the two
     /// runs is decided by <see cref="IsLegacyRequest"/> and <see cref="IsDefinition"/>, and for a tool by its three definition columns.
     /// </summary>
@@ -66,7 +70,21 @@ public static class ConnectorOperationRule
     /// "Request" or " request ". Those must not run or promote, so this comparison is deliberately ordinal and untrimmed.
     /// </remarks>
     public static bool HasRuntime(string? connectorType, string? effectiveOperationKey) =>
-        IsLegacyRequest(connectorType, effectiveOperationKey) || IsDefinition(connectorType, effectiveOperationKey);
+        IsLegacyRequest(connectorType, effectiveOperationKey) || IsDefinition(connectorType, effectiveOperationKey) || IsReadDocument(connectorType, effectiveOperationKey);
+
+    /// <summary>The connector type of the built-in document reader (build-pdf-document-reading).</summary>
+    public const string DocumentsConnectorType = "Documents";
+
+    /// <summary>The key of the Documents connector's read operation.</summary>
+    public const string ReadDocumentOperationKey = "read_document";
+
+    /// <summary>True only for the exact, ordinal pair Documents + read_document (the built-in PDF reader, which runs in the Runner with no credential).</summary>
+    /// <param name="connectorType">The connector type exactly as stored.</param>
+    /// <param name="effectiveOperationKey">The effective key, not trimmed or case-folded.</param>
+    /// <returns>True for Documents + read_document.</returns>
+    public static bool IsReadDocument(string? connectorType, string? effectiveOperationKey) =>
+        string.Equals(connectorType, DocumentsConnectorType, StringComparison.Ordinal)
+        && string.Equals(effectiveOperationKey, ReadDocumentOperationKey, StringComparison.Ordinal);
 
     /// <summary>True only for the exact, ordinal pair HttpApi + request (the legacy free-URL path, which a definition tool never takes, C25).</summary>
     /// <param name="connectorType">The connector type exactly as stored.</param>

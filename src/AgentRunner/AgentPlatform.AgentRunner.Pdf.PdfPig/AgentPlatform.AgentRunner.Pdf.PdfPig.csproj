@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.AgentRunner.Pdf.PdfPig</RootNamespace>
+    <!-- Doc comments are required on every member (CLAUDE.md); missing ones are reported as warnings (CS1591). -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.AgentRunner.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Implements the IPdfTextExtractor seam declared in the Application project. -->
+    <ProjectReference Include="..\AgentPlatform.AgentRunner.Application\AgentPlatform.AgentRunner.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      THE one place the PDF parsing library is referenced (build-pdf-document-reading; an architecture test asserts it).
+      PdfPig: Apache-2.0, pure managed code, no native binaries. NuGet id is "PdfPig" (the namespace is UglyToad.PdfPig); the
+      similarly named "UglyToad.PdfPig" id on nuget.org is an unrelated custom upload and is not used. Pinned to an exact version, never a range.
+    -->
+    <PackageReference Include="PdfPig" Version="0.1.16" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+</Project>
