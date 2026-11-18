@@ -1,201 +1,213 @@
 {
-  "_about": "The order chunks run in, kept current by the PO whenever the owner changes the order. The agent dashboard's Build Queue tab reads this file live and takes each chunk's status from .claude/build-status.md. Steps run top to bottom; chunks in one step can run together (at most two at a time, never two that share files).",
+  "_about": "The order chunks run in, kept current by the PO. Re-planned 2026-11-18 around one end-to-end milestone: accounts-payable invoice exception handling on a simulated demo lab. Breadth not needed for it is frozen. The dashboard Build Queue tab reads this file; status comes from .claude/build-status.md.",
   "updated": "2026-11-18",
   "steps": [
     {
       "step": 1,
-      "label": "In progress",
+      "label": "Done recently",
       "chunks": [
         "build-connector-operations-catalog",
-        "build-membership-hardening"
+        "build-membership-hardening",
+        "build-console-nav-consolidation",
+        "build-workflow-names-per-project",
+        "build-connector-framework",
+        "build-run-tool-step"
       ],
-      "note": "Both merged: connector catalog (5bc8b596) and membership hardening (0e2b03a6)."
+      "note": "All merged. MILESTONE: AP invoice exceptions running end to end on the demo lab (email or portal in, PDF read, ERP lookup, 3-way match, exceptions to a person, metrics), then Keycloak sign-in and one deployment target."
     },
     {
       "step": 2,
-      "label": "Console layout",
+      "label": "In progress",
       "chunks": [
-        "build-console-nav-consolidation"
+        "build-console-pagination"
       ],
-      "note": "Merged (613ac8a1)."
+      "note": "Revision: real server-side paging. Owner tests, then runs migrations 0045 and 0047 on the main database."
     },
     {
       "step": 3,
-      "label": "Names",
-      "chunks": [
-        "build-workflow-names-per-project"
-      ],
-      "note": "Merged (4abd9823)."
-    },
-    {
-      "step": 4,
-      "label": "Connector framework",
-      "chunks": [
-        "build-connector-framework"
-      ],
-      "note": "Merged (36206dfd)."
-    },
-    {
-      "step": 5,
-      "label": "Pagination and Run tool step (in parallel)",
-      "chunks": [
-        "build-console-pagination",
-        "build-run-tool-step"
-      ],
-      "note": "Run tool step merged (cc6d847c). Pagination: revision in progress (real server-side paging)."
-    },
-    {
-      "step": 6,
       "label": "Repository restructure (nothing in parallel)",
       "chunks": [
         "build-repo-restructure"
       ],
-      "note": "Owner, 2026-11-17: src grouped into one folder per component (option A), tests flat, Skeleton kept. Only after the connector framework and workflow names merge, with no other branch open."
+      "note": "src by component, tests flat, Console feature folders with the @/ alias."
     },
     {
-      "step": 7,
+      "step": 4,
       "label": "Vault-backed secrets",
       "chunks": [
         "build-vault-secrets"
       ],
-      "note": "Owner, 2026-11-18 (E3): every key and secret from the approved vault through one seam; replacing the vault is configuration only. Broker real vault backends plus a platform secrets provider; workload identity first."
+      "note": "Every key and secret from the approved vault through one seam (E3)."
     },
     {
-      "step": 8,
+      "step": 5,
       "label": "Connector credentials",
       "chunks": [
         "build-connector-credentials"
       ],
-      "note": "E1 tenant-bound credential scopes and E2 secret delivery to connectors, after vault-backed secrets; before the data engines."
+      "note": "Tenant-bound scopes and secret delivery (E1, E2)."
     },
     {
-      "step": 9,
+      "step": 6,
       "label": "Connection wizard",
       "chunks": [
         "build-connection-wizard"
       ],
-      "note": "Owner, 2026-11-18: one Add connection flow for every type (Type, Details, Test, Discover, Review); definitions generated behind the scenes; one approval; REST from a sample request or import by URL. Data engines plug in."
+      "note": "One Add connection flow with product icons; REST and database first (owner: keep)."
     },
     {
-      "step": 10,
-      "label": "Data and MCP engines",
+      "step": 7,
+      "label": "Relational engine (SQL Server first)",
       "chunks": [
-        "build-data-engine-relational",
-        "build-data-engine-documents-files",
-        "build-mcp-connector"
+        "build-data-engine-relational"
       ],
-      "note": "Can run in parallel, two at a time. SQL Server, PostgreSQL, Oracle; MongoDB, CSV, Excel, S3, Azure Blob; MCP."
+      "note": "AP milestone: SQL Server first, then PostgreSQL and Oracle."
     },
     {
-      "step": 11,
+      "step": 8,
+      "label": "Email intake + PDF reading",
+      "chunks": [
+        "build-email-intake",
+        "build-pdf-document-reading"
+      ],
+      "note": "AP milestone: invoices arrive by email; the Document Extractor reads PDFs."
+    },
+    {
+      "step": 9,
       "label": "Browser engine",
       "chunks": [
         "build-browser-engine"
       ],
-      "note": "Playwright for .NET."
+      "note": "AP milestone: supplier portal downloads (owner: keep)."
+    },
+    {
+      "step": 10,
+      "label": "Agent contracts + starter agents (narrowed)",
+      "chunks": [
+        "build-agent-contracts",
+        "build-starter-agents"
+      ],
+      "note": "AP milestone: typed outputs; starter agents narrowed to Document Extractor, Validator, Summarizer first."
+    },
+    {
+      "step": 11,
+      "label": "AP demo lab, reference workflow and metrics (MILESTONE)",
+      "chunks": [
+        "build-ap-demo-lab"
+      ],
+      "note": "The finish line: 20 generated invoices run end to end; metrics view."
     },
     {
       "step": 12,
-      "label": "Agent contracts",
+      "label": "Sign-in and deployment",
       "chunks": [
-        "build-agent-contracts"
+        "build-identity-provider",
+        "build-console-sign-in",
+        "build-deployment-target"
       ],
-      "note": "ADR 0002: typed input and output, envelope, submit_result, transform node."
+      "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it."
     },
     {
       "step": 13,
-      "label": "Starter agents",
-      "chunks": [
-        "build-starter-agents"
-      ],
-      "note": "Six templates, each with only its minimum tools, generated from the tenant's connections (\"Generate tools\" from a connection, plus a template wizard); no pre-created tools for every combination."
-    },
-    {
-      "step": 14,
-      "label": "Agent scope",
-      "chunks": [
-        "build-agent-sharing"
-      ],
-      "note": "Tenant or project scope, Promote to Tenant, Scope filter in Agent Hub."
-    },
-    {
-      "step": 15,
-      "label": "Capability catalog",
-      "chunks": [
-        "build-capability-catalog-and-assistant"
-      ],
-      "note": "One catalog for Studio and Agent Hub, one platform assistant."
-    },
-    {
-      "step": 16,
-      "label": "Prompt library",
-      "chunks": [
-        "build-prompt-library"
-      ],
-      "note": ""
-    },
-    {
-      "step": 17,
-      "label": "Administration (Tier 9)",
-      "chunks": [
-        "build-tenant-settings",
-        "build-promotion-review",
-        "build-approval-routing",
-        "build-audit-viewer"
-      ],
-      "note": "Approval routing also fixes SLA escalations not notifying Admins."
-    },
-    {
-      "step": 18,
-      "label": "Operate and report (Tier 11)",
-      "chunks": [
-        "build-operations-console",
-        "build-reporting",
-        "build-workflow-insights",
-        "build-queue-consumer",
-        "build-notifications"
-      ],
-      "note": ""
-    },
-    {
-      "step": 19,
-      "label": "Natural-language queries",
-      "chunks": [
-        "build-nl-data-query"
-      ],
-      "note": "Owner: last stage of the connector work."
-    },
-    {
-      "step": 20,
       "label": "Network boundaries (last)",
       "chunks": [
         "build-network-boundaries"
       ],
-      "note": "Owner: last, enterprises bring their own network policies."
+      "note": "Owner: last."
     }
   ],
   "notScheduled": [
     {
-      "chunk": "build-identity-provider",
-      "note": "Was blocked on Docker; Docker Desktop is now installed. Not yet placed in the order."
+      "chunk": "build-prompt-library",
+      "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
     },
     {
-      "chunk": "build-console-sign-in",
-      "note": "Follows build-identity-provider."
+      "chunk": "build-nl-data-query",
+      "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
+    },
+    {
+      "chunk": "build-capability-catalog-and-assistant",
+      "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
+    },
+    {
+      "chunk": "build-agent-sharing",
+      "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
+    },
+    {
+      "chunk": "build-mcp-connector",
+      "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
+    },
+    {
+      "chunk": "build-data-engine-documents-files",
+      "note": "Frozen until the AP milestone is done (owner, 2026-11-18) (beyond PDF and CSV)"
     },
     {
       "chunk": "build-console-soft-style",
-      "note": "Staged: owner go-ahead needed."
+      "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
+    },
+    {
+      "chunk": "build-tenant-settings",
+      "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
+    },
+    {
+      "chunk": "build-promotion-review",
+      "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
+    },
+    {
+      "chunk": "build-approval-routing",
+      "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
+    },
+    {
+      "chunk": "build-audit-viewer",
+      "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
+    },
+    {
+      "chunk": "build-operations-console",
+      "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
+    },
+    {
+      "chunk": "build-reporting",
+      "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
+    },
+    {
+      "chunk": "build-workflow-insights",
+      "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
+    },
+    {
+      "chunk": "build-queue-consumer",
+      "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
+    },
+    {
+      "chunk": "build-notifications",
+      "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
     }
   ],
   "ownerDiscussions": [
     "Knowledge store (document search, run artifacts)",
-    "Deployment target",
     "Tenant and environment migration of definitions",
     "Human-in-the-loop forms (approval forms, inputs, outputs, routing)",
     "A2A interop (when the system matures)",
     "Mainframe engine (skipped: no mainframe to validate against)",
     "Grid sort, filter and hide columns (parked 2026-11-18: avoid adding a grid library; revisit later, hand-built or behind one component)",
     "Run retention: runs never deleted, only purged or archived by date (owner E5, later)"
+  ],
+  "milestone": "AP invoice exceptions running end to end on the demo lab (email or portal in, PDF read, ERP lookup, 3-way match, exceptions to a person, metrics), then Keycloak sign-in and one deployment target.",
+  "frozen": [
+    "build-prompt-library",
+    "build-nl-data-query",
+    "build-capability-catalog-and-assistant",
+    "build-agent-sharing",
+    "build-mcp-connector",
+    "build-data-engine-documents-files (beyond PDF and CSV)",
+    "build-console-soft-style",
+    "build-tenant-settings",
+    "build-promotion-review",
+    "build-approval-routing",
+    "build-audit-viewer",
+    "build-operations-console",
+    "build-reporting",
+    "build-workflow-insights",
+    "build-queue-consumer",
+    "build-notifications"
   ]
 }
