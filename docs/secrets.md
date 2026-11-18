@@ -100,6 +100,10 @@ Values the host itself read from the vault at start (connection strings, the sig
 
 Related rules: the Runner never generates a service key outside Development; a static HashiCorp token, a Conjur API key and the Development adapter are refused outside Development; the in-memory Broker backend runs only in Development; every vault address must be https (loopback http only for a dev container); there is no option to skip TLS validation.
 
+## Required secrets by host
+
+With a provider configured, a host reads these at start and does not start if one is missing or invalid: any host that registers the artifact store with a backend needs `artifacts/kek-ring`; any host that composes the LLM Gateway (the Platform API, the Runner) needs `llm/provider-kek-ring`; the Runner needs `service-auth/runner-private-key` when it first signs. Everything else (connection strings, the signing key, the Runner public key, OTLP headers, S3 keys) is optional: when the vault holds none, the host keeps its integrated, file or workload identity setting.
+
 ## When the vault is down
 
 Hosts keep serving the last good value for up to `Secrets:MaxStaleness`, logging a warning with no secret names or values, then calls fail. A host that cannot read a required secret at start does not start.
