@@ -170,6 +170,9 @@
     "Human-in-the-loop forms (approval forms, inputs, outputs, routing)",
     "A2A interop (when the system matures)",
     "Mainframe engine (skipped: no mainframe to validate against)",
-    "Grid sort, filter and hide columns (parked 2026-11-18: avoid adding a grid library; revisit later, hand-built or behind one component)"
+    "Grid sort, filter and hide columns (parked 2026-11-18: avoid adding a grid library; revisit later, hand-built or behind one component)",
+    "Vault-backed secrets: the Credential Broker's real vault backend plus a platform secrets provider for S3 keys, encryption keys, the service-token key and DB credentials (owner E3, debate pending)",
+    "Connector credentials: tenant-bound credential scopes (E1) and secret delivery to connectors (E2), after vault-backed secrets",
+    "Run retention: runs never deleted, only purged or archived by date (owner E5, later)"
   ]
 }
