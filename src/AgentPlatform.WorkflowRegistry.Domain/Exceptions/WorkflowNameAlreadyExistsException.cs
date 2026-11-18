@@ -1,13 +1,13 @@
 // File: WorkflowNameAlreadyExistsException.cs
 // Added 2026-10-30 (flat project scoping, CreateAsync). Mirrors
 // AgentPlatform.ProjectsService.Domain.Exceptions.ProjectNameAlreadyExistsException's precedent:
-// the real UQ_WorkflowDefinitions_TenantName constraint is the actual backstop (never a
+// the real per-project unique indexes (UQ_WorkflowDefinitions_ProjectName / _NoProjectName) are the actual backstop (never a
 // check-then-insert race), and EfWorkflowDefinitionStore.CreateAsync translates the SqlException
 // it raises into this.
 
 namespace AgentPlatform.WorkflowRegistry.Domain.Exceptions;
 
-/// <summary>Thrown when a workflow name is already taken within the calling tenant.</summary>
+/// <summary>Thrown when a workflow name is already taken within the target project (or among workflows with no project).</summary>
 public sealed class WorkflowNameAlreadyExistsException : Exception
 {
     /// <summary>The machine-readable code every name-collision response carries (the same for projects and workflows).</summary>
