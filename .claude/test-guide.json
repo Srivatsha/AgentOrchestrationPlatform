@@ -372,10 +372,10 @@
     {
       "id": "ap-demo-lab",
       "area": "Demo lab",
-      "status": "branch",
-      "since": "feat/ap-demo-lab",
+      "status": "master",
+      "since": "951687ff",
       "title": "AP demo lab, phase 1: simulated ERP, mail inbox, supplier portal and generated invoices",
-      "where": "Not the Console. Run from the branch worktree (C:\\wt\\aplab): scripts\\demo-lab-up.ps1. Mail UI http://127.0.0.1:6627, portal http://127.0.0.1:6620, ERP API http://127.0.0.1:6610. Ports 66xx only; needs Docker Desktop running and the local .\\SRI SQL instance.",
+      "where": "Main folder: scriptsdemo-lab-up.ps1 (Docker Desktop running)",
       "as": "Local developer (no Console sign-in; lab accounts are in demo-lab\\README.md and demo-lab\\.local\\demolab.env)",
       "steps": [
         "Start the lab: powershell -File scripts\\demo-lab-up.ps1 (first run publishes the apps, creates the DemoLabErp database and a mail container; later runs take seconds). It prints the URLs and where the secrets live.",

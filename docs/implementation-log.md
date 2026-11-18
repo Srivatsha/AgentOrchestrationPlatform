@@ -10,6 +10,12 @@ A running record of what landed on `master`, newest first. It covers what was ac
 ---
 
 
+## 2026-11-18: AP demo lab, phase 1
+`951687ff` merges `feat/ap-demo-lab` phase 1 (chunk `build-ap-demo-lab`, still open for phase 2; Backend Architect (aplab), DevOps Dev, Backend Dev, Security Engineer, QA Engineer; 2 revision cycles: a flaky smoke script, then invoice text in reading order).
+- **Lab:** ERP database and read-only ERP API, supplier portal, smtp4dev mail server, invoice generator with an answer-key manifest, and start, stop, reset, smoke, send and drop scripts. New files only; nothing in `src/`, `tests/` or the main solution.
+- **Invoice PDFs** come from a small hand-written PDF writer (no PDF library); text is emitted in reading order and checked with PdfPig. The PO checked one sample of each layout visually.
+- **Tests:** 43 lab tests; end-to-end run of up, smoke, 20 invoices over IMAP, portal drop, reset and down. Security fixed a seeder database guard, portal stack traces and a command-line connection string.
+
 ## 2026-11-18: Repository restructure
 `83895cdf` merges `chore/repo-restructure` (chunk `build-repo-restructure`; Backend Architect (restructure), DevOps Dev, UI Dev, QA Engineer; no revision cycles). No behaviour change, no migration.
 - **Backend:** 69 projects moved with `git mv` into 21 component folders, `src/<Component>/AgentPlatform.<Component>.<Layer>/`; names and namespaces unchanged; tests flat; the solution has component folders.

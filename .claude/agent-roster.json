@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-18T19:21:49.868Z",
+  "lastUpdated": "2026-11-18T22:00:00.077Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -443,9 +443,72 @@
       "tier": "10",
       "status": "Completed",
       "assignedAgent": "Backend Dev (runtool)"
+    },
+    {
+      "id": "build-vault-secrets",
+      "tier": "10",
+      "status": "Completed",
+      "assignedAgent": "Security Architect (vault)"
+    },
+    {
+      "id": "build-pdf-document-reading",
+      "tier": "10",
+      "status": "Completed",
+      "assignedAgent": "Backend Architect (pdf)"
+    },
+    {
+      "id": "build-ap-demo-lab",
+      "tier": "10",
+      "status": "Phase 1 Completed",
+      "assignedAgent": "Backend Architect (aplab)"
     }
   ],
   "agents": [
+    {
+      "name": "QA Engineer (aplab)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-ap-demo-lab",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T21:15:10.965Z",
+      "completedAt": "2026-11-18T21:21:41.702Z"
+    },
+    {
+      "name": "Security Engineer (aplab)",
+      "type": "security-agent",
+      "chunk": "build-ap-demo-lab",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T21:09:48.675Z",
+      "completedAt": "2026-11-18T21:15:10.957Z"
+    },
+    {
+      "name": "DevOps Dev (aplab)",
+      "type": "devops-agent",
+      "chunk": "build-ap-demo-lab",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T20:40:47.095Z",
+      "completedAt": "2026-11-18T21:09:48.661Z"
+    },
+    {
+      "name": "Backend Dev (aplab)",
+      "type": "middleware-api-agent",
+      "chunk": "build-ap-demo-lab",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T20:22:34.272Z",
+      "completedAt": "2026-11-18T22:06:47.851Z"
+    },
+    {
+      "name": "Backend Architect (aplab)",
+      "type": "architect",
+      "chunk": "build-ap-demo-lab",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T20:22:23.022Z",
+      "completedAt": "2026-11-18T21:21:41.702Z"
+    },
     {
       "name": "Architect-MTests",
       "type": "architect",
@@ -2319,6 +2382,60 @@
       "status": "Completed",
       "startedAt": "2026-11-18T18:45:17.510Z",
       "completedAt": "2026-11-18T19:21:49.868Z"
+    },
+    {
+      "name": "Security Architect (vault)",
+      "type": "architect",
+      "chunk": "build-vault-secrets",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-18T19:29:03.121Z",
+      "completedAt": "2026-11-18T21:16:26.341Z"
+    },
+    {
+      "name": "Backend Dev (vault)",
+      "type": "middleware-api-agent",
+      "chunk": "build-vault-secrets",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-18T19:31:20.518Z",
+      "completedAt": "2026-11-18T21:13:52.664Z"
+    },
+    {
+      "name": "Backend Architect (pdf)",
+      "type": "architect",
+      "chunk": "build-pdf-document-reading",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T19:52:16.278Z",
+      "completedAt": "2026-11-18T21:44:57.786Z"
+    },
+    {
+      "name": "DevOps Dev (vault)",
+      "type": "devops-agent",
+      "chunk": "build-vault-secrets",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T20:30:40.080Z",
+      "completedAt": "2026-11-18T20:41:17.939Z"
+    },
+    {
+      "name": "Security Engineer (vault)",
+      "type": "security-agent",
+      "chunk": "build-vault-secrets",
+      "presence": "Offline",
+      "status": "Needs Revision",
+      "startedAt": "2026-11-18T20:41:18.082Z",
+      "completedAt": "2026-11-18T20:53:28.941Z"
+    },
+    {
+      "name": "QA Engineer (vault)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-vault-secrets",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T21:13:52.945Z",
+      "completedAt": "2026-11-18T21:16:26.469Z"
     }
   ]
 }
