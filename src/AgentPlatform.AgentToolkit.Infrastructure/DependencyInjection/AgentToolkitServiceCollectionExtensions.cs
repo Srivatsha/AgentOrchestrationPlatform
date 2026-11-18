@@ -166,6 +166,9 @@ public static class AgentToolkitServiceCollectionExtensions
                 UseProxy = false,
                 UseCookies = false,
                 MaxResponseHeadersLength = 64,
+                // No traceparent, tracestate or baggage goes to a tenant-defined endpoint: the platform's trace ids stay inside the platform (the manifest
+                // validator already forbids those names as static headers).
+                ActivityHeadersPropagator = null,
                 ConnectCallback = (context, ct) =>
                     new ValueTask<Stream>(ConnectToValidatedAddressAsync(allowlistPolicy, context.DnsEndPoint.Host, context.DnsEndPoint.Port, ct))
             };

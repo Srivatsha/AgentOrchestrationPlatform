@@ -149,7 +149,8 @@ public sealed class ConnectionTestAndPurgeTests
         await Task.WhenAll(first.RunOnceAsync(default), second.RunOnceAsync(default));
 
         Assert.All(tests, id => Assert.Equal("Completed", TestRowAsync(id).GetAwaiter().GetResult().Status));
-        Assert.Equal(6, rig.Server.Requests.Count);
+        var codes = string.Join(",", tests.Select(id => TestRowAsync(id).GetAwaiter().GetResult().Code ?? "-"));
+        Assert.True(rig.Server.Requests.Count == 6, "codes: " + codes + "; paths: " + string.Join(",", rig.Server.Requests.Select(r => r.PathAndQuery)));
         Assert.Equal(6, rig.Server.Requests.Select(r => r.PathAndQuery).Distinct().Count());
 
         var stale = await AddConnectionAsync(rig, $"{rig.Server.Origin}/stale");

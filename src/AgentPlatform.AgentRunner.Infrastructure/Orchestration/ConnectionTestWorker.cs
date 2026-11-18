@@ -175,7 +175,8 @@ public sealed class ConnectionTestHostedService : BackgroundService
     /// <inheritdoc/>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!_configuration.AreBackgroundServicesEnabled())
+        // ConnectionTests:WorkerEnabled (default true) lets a host or a test process switch this one job off without touching the other background services.
+        if (!_configuration.AreBackgroundServicesEnabled() || !_configuration.GetValue("ConnectionTests:WorkerEnabled", true))
         {
             return;
         }

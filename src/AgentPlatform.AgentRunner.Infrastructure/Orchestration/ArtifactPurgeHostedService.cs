@@ -57,7 +57,7 @@ public sealed class ArtifactPurgeHostedService : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var purge = _services.GetService<ArtifactPurgeService>();
-        if (!_configuration.AreBackgroundServicesEnabled() || purge is null)
+        if (!_configuration.AreBackgroundServicesEnabled() || !_configuration.GetValue("Artifacts:PurgeEnabled", true) || purge is null)
         {
             return;
         }
