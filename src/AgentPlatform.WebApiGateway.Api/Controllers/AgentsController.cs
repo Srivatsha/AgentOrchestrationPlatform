@@ -49,7 +49,7 @@ public sealed class AgentsController : CatalogControllerBase
     private readonly AgentPlatform.ProjectsService.Application.Interfaces.IProjectAccessPolicy _access;
     private readonly IAgentUsageReader _usage;
     private readonly CallerProjectAccess _projectAccess;
-    private readonly AgentPlatform.ProjectsService.Application.Interfaces.IProjectReader? _projectReader;
+    private readonly AgentPlatform.ProjectsService.Application.Interfaces.IProjectReader _projectReader;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="reader">Catalog reads.</param>
@@ -60,7 +60,7 @@ public sealed class AgentsController : CatalogControllerBase
     /// <param name="access">Answers whether the caller is a tenant administrator (the settings routes' extra rule).</param>
     /// <param name="usage">Finds the workflow versions that pin an agent version (the "where used" read).</param>
     /// <param name="projectAccess">The caller's project access, used to omit workflows in projects the caller cannot reach.</param>
-    /// <param name="projectReader">Resolves the project name shown beside each workflow in the usage list (optional so existing callers compile; with none, ProjectName stays null).</param>
+    /// <param name="projectReader">Resolves the project name shown beside each workflow in the usage list (required: a missing reader must fail at startup, not silently drop project names).</param>
     public AgentsController(
         IAgentCatalogReader reader,
         IAgentCatalogWriter writer,
@@ -70,9 +70,9 @@ public sealed class AgentsController : CatalogControllerBase
         AgentPlatform.ProjectsService.Application.Interfaces.IProjectAccessPolicy access,
         IAgentUsageReader usage,
         CallerProjectAccess projectAccess,
-        AgentPlatform.ProjectsService.Application.Interfaces.IProjectReader? projectReader = null)
+        AgentPlatform.ProjectsService.Application.Interfaces.IProjectReader projectReader)
     {
-        _projectReader = projectReader;
+        _projectReader = projectReader ?? throw new ArgumentNullException(nameof(projectReader));
         _usage = usage;
         _projectAccess = projectAccess;
         _reader = reader;
@@ -164,7 +164,7 @@ public sealed class AgentsController : CatalogControllerBase
             // Workflow names repeat across projects, so each row names its project; the row passed the access check above,
             // so releasing the name of this (reachable) project is safe. Names are looked up once per project.
             string? projectName = null;
-            if (row.ProjectId is { } rowProject && _projectReader is not null)
+            if (row.ProjectId is { } rowProject)
             {
                 if (!projectNames.TryGetValue(rowProject, out projectName))
                 {

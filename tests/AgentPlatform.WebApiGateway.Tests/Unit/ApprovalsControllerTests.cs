@@ -31,7 +31,7 @@ public sealed class ApprovalsControllerTests
         var tenant = new FakeTenantContextAccessor();
         var http = new DeferredHttpContextAccessor();
         var controller = new ApprovalsController(service, new ResolveApprovalHttpRequestValidator(), inbox ?? new FakeApprovalInbox(),
-            ProjectAccessTestHelpers.AllowAll(tenant, http), new FakeProjectScopeReader());
+            ProjectAccessTestHelpers.AllowAll(tenant, http), new FakeProjectScopeReader(), new NoProjectReader());
         controller.ControllerContext = ControllerTestHelpers.BuildContext(
             tenant,
             new Claim(JwtRegisteredClaimNames.Sub, userId.ToString()));
@@ -180,5 +180,18 @@ public sealed class ApprovalsControllerTests
         var result = await controller.Get(Guid.NewGuid().ToString(), CancellationToken.None);
 
         Assert.Equal(StatusCodes.Status404NotFound, Assert.IsType<ObjectResult>(result).StatusCode);
+    }
+
+    /// <summary>A project reader that finds nothing (these tests do not exercise project names).</summary>
+    private sealed class NoProjectReader : AgentPlatform.ProjectsService.Application.Interfaces.IProjectReader
+    {
+        /// <summary>Always null.</summary>
+        public Task<AgentPlatform.ProjectsService.Application.Models.ProjectSummary?> FindAsync(Guid projectId) => Task.FromResult<AgentPlatform.ProjectsService.Application.Models.ProjectSummary?>(null);
+
+        /// <summary>Always empty.</summary>
+        public Task<IReadOnlyList<AgentPlatform.ProjectsService.Application.Models.ProjectSummary>> ListForTenantAsync() => Task.FromResult<IReadOnlyList<AgentPlatform.ProjectsService.Application.Models.ProjectSummary>>(Array.Empty<AgentPlatform.ProjectsService.Application.Models.ProjectSummary>());
+
+        /// <summary>Always empty.</summary>
+        public Task<IReadOnlyList<AgentPlatform.ProjectsService.Application.Models.ProjectSummary>> ListAsync(AgentPlatform.ProjectsService.Application.Models.ProjectAccessScope scope, bool archived) => Task.FromResult<IReadOnlyList<AgentPlatform.ProjectsService.Application.Models.ProjectSummary>>(Array.Empty<AgentPlatform.ProjectsService.Application.Models.ProjectSummary>());
     }
 }

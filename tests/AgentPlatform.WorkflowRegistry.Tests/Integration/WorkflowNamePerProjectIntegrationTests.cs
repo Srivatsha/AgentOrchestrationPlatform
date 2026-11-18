@@ -173,6 +173,69 @@ public sealed class WorkflowNamePerProjectIntegrationTests : IAsyncLifetime
         await CreateAsync(name, mine);
         await CreateAsync(name, null);
     }
+    /// <summary>
+    /// Runs n creates of (name, projectId) released together, each on its own DbContext and real store.
+    /// Returns the outcomes (an id, or the exception thrown) after tracking successes for cleanup.
+    /// </summary>
+    private async Task<List<object>> RaceAsync(int n, Func<int, (string Name, Guid? ProjectId)> arg)
+    {
+        using var barrier = new Barrier(n);
+        var tasks = Enumerable.Range(0, n).Select(i => Task.Run(async () =>
+        {
+            var (name, projectId) = arg(i);
+            await using var db = TestSupport.BuildContext();
+            barrier.SignalAndWait();
+            try { return (object)await Store(db).CreateAsync(name, null, projectId, Caller); }
+            catch (Exception ex) { return ex; }
+        })).ToArray();
+        var results = await Task.WhenAll(tasks);
+        foreach (var r in results.OfType<WorkflowId>()) _workflows.Add(r.Value);
+        return results.ToList();
+    }
+
+    /// <summary>Counts live rows with a name in a project (or with no project).</summary>
+    private static async Task<int> LiveRowsAsync(string name, Guid? projectId)
+    {
+        await using var db = TestSupport.BuildContext();
+        return await db.WorkflowDefinitions.CountAsync(d => d.Name == name && d.ProjectId == projectId && d.DeletedAt == null);
+    }
+
+    /// <summary>Eight simultaneous creates of one name in one project: exactly one wins, the rest get the name-exists error.</summary>
+    [Fact]
+    public async Task Create_SameNameSameProject_ConcurrentCalls_ExactlyOneWins()
+    {
+        var a = await NewProjectAsync();
+        var name = $"Race-{_suffix}";
+        var results = await RaceAsync(8, _ => (name, a));
+        Assert.Equal(1, results.OfType<WorkflowId>().Count());
+        Assert.Equal(7, results.OfType<WorkflowNameAlreadyExistsException>().Count());
+        Assert.Equal(1, await LiveRowsAsync(name, a));
+    }
+
+    /// <summary>Same race with no project (the NoProjectName index).</summary>
+    [Fact]
+    public async Task Create_SameNameNoProject_ConcurrentCalls_ExactlyOneWins()
+    {
+        var name = $"RaceNone-{_suffix}";
+        var results = await RaceAsync(8, _ => (name, null));
+        Assert.Equal(1, results.OfType<WorkflowId>().Count());
+        Assert.Equal(7, results.OfType<WorkflowNameAlreadyExistsException>().Count());
+        Assert.Equal(1, await LiveRowsAsync(name, null));
+    }
+
+    /// <summary>Parallel creates of one name in two projects both succeed.</summary>
+    [Fact]
+    public async Task Create_SameNameTwoProjects_ConcurrentCalls_BothSucceed()
+    {
+        var a = await NewProjectAsync();
+        var b = await NewProjectAsync();
+        var name = $"RaceTwo-{_suffix}";
+        var results = await RaceAsync(2, i => (name, i == 0 ? a : b));
+        Assert.Equal(2, results.OfType<WorkflowId>().Count());
+        Assert.Equal(1, await LiveRowsAsync(name, a));
+        Assert.Equal(1, await LiveRowsAsync(name, b));
+    }
+
 
     /// <summary>Running the whole script body a second time changes nothing and does not fail.</summary>
     [Fact]

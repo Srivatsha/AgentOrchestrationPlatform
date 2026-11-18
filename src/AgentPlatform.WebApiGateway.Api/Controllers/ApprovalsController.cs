@@ -37,7 +37,7 @@ public sealed class ApprovalsController : ControllerBase
     private readonly IApprovalInbox _inbox;
     private readonly CallerProjectAccess _projectAccess;
     private readonly IProjectScopeReader _projectScopes;
-    private readonly IProjectReader? _projectReader;
+    private readonly IProjectReader _projectReader;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="approvalTaskService">Resolves tasks through the Approvals service, as the caller.</param>
@@ -45,10 +45,10 @@ public sealed class ApprovalsController : ControllerBase
     /// <param name="inbox">Lists and reads the tasks the caller may see.</param>
     /// <param name="projectAccess">Per-request project membership: tasks of workflows in projects the caller is not a member of are hidden.</param>
     /// <param name="projectScopes">Resolves a task's project before it is resolved.</param>
-    /// <param name="projectReader">Resolves project names for the project shown beside each task's workflow (optional so existing callers compile; with none, ProjectName stays null).</param>
-    public ApprovalsController(IApprovalTaskService approvalTaskService, IValidator<ResolveApprovalHttpRequest> resolveValidator, IApprovalInbox inbox, CallerProjectAccess projectAccess, IProjectScopeReader projectScopes, IProjectReader? projectReader = null)
+    /// <param name="projectReader">Resolves project names for the project shown beside each task's workflow (required: a missing reader must fail at startup, not silently drop project names).</param>
+    public ApprovalsController(IApprovalTaskService approvalTaskService, IValidator<ResolveApprovalHttpRequest> resolveValidator, IApprovalInbox inbox, CallerProjectAccess projectAccess, IProjectScopeReader projectScopes, IProjectReader projectReader)
     {
-        _projectReader = projectReader;
+        _projectReader = projectReader ?? throw new ArgumentNullException(nameof(projectReader));
         _approvalTaskService = approvalTaskService;
         _resolveValidator = resolveValidator;
         _inbox = inbox;
@@ -189,17 +189,12 @@ public sealed class ApprovalsController : ControllerBase
     /// <returns>Project id to name, holding only projects the caller may reach (the single access policy decides; tasks of unreachable projects are already excluded from the list).</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Take the distinct non-null ids; with no reader configured return none.
+    /// 1. Take the distinct non-null ids.
     /// 2. Keep only ids CallerProjectAccess allows, then read each through IProjectReader (ambient tenant filter).
     /// </remarks>
     private async Task<IReadOnlyDictionary<Guid, string>> ResolveProjectNamesAsync(IEnumerable<Guid?> projectIds, CancellationToken cancellationToken)
     {
         var names = new Dictionary<Guid, string>();
-        if (_projectReader is null)
-        {
-            return names;
-        }
-
         foreach (var id in projectIds.Where(p => p.HasValue).Select(p => p!.Value).Distinct())
         {
             if (!await _projectAccess.CanAccessAsync(id, cancellationToken).ConfigureAwait(false))
