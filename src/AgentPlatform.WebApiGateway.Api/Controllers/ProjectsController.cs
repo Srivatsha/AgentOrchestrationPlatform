@@ -196,13 +196,16 @@ public sealed class ProjectsController : ControllerBase
         return Ok(summary);
     }
 
-    /// <summary>Lists a project's members. Read-only, not gated behind <c>projects.manage</c>.</summary>
+    /// <summary>Lists a project's members as <c>{ items, totalCount, page, pageSize }</c> (<c>pageSize</c> 1 to 100, default 25), oldest member first.
+    /// Read-only, not gated behind <c>projects.manage</c>; the service's project-access check runs before anything is counted.</summary>
     [HttpGet("{projectId:guid}/members")]
-    public async Task<IActionResult> ListMembers(Guid projectId)
+    public async Task<IActionResult> ListMembers(Guid projectId, [FromQuery] int? page = null, [FromQuery] int? pageSize = null)
     {
         try
         {
-            return Ok(await _membership.ListMembersAsync(projectId).ConfigureAwait(false));
+            var (number, size) = AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse.Normalize(page, pageSize);
+            var result = await _membership.ListMembersPageAsync(projectId, number, size).ConfigureAwait(false);
+            return Ok(AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse.From(result.Items, result.TotalCount, number, size));
         }
         catch (ProjectNotFoundException ex)
         {

@@ -10,6 +10,8 @@
  */
 
 /** Lifecycle state of an agent version, as the Gateway serialises it. Only Published can be pinned. */
+import type { Paged } from './types';
+
 export type AgentVersionStatus = 'Draft' | 'Published';
 
 /** One agent in the list (the fields the picker uses from the Gateway's AgentSummary). */
@@ -153,6 +155,9 @@ export interface AgentPublishResult {
 export interface IAgentAuthoringClient extends IAgentCatalogClient {
   /** Lists agents with owner, project name and status fields (the same route the picker reads). */
   listAgentSummaries(projectId?: string | null): Promise<AgentSummary[]>;
+
+  /** Lists ONE page of agent summaries (the server pages and counts them); `projectId` narrows as in `listAgentSummaries`. */
+  listAgentSummariesPage(projectId: string | null | undefined, page: number, pageSize: number): Promise<Paged<AgentSummary>>;
 
   /** Reads one agent with every version in full, drafts included (404 `not-found` when missing or foreign). */
   getAgentDetail(agentId: string): Promise<AgentDetail>;

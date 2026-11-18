@@ -7,9 +7,9 @@
  * the Console's `ApprovalTask`. A failed call is thrown as an `ApiError` and never replaced with
  * mock data. Access (the approval-resolve permission) is decided by the server; this client only reports it.
  */
-import { apiFetch } from './httpClient';
+import { apiFetch, fetchAllPages, fetchPage } from './httpClient';
 import { ApiError } from './errors';
-import type { ApprovalDecision, ApprovalTask, ApprovalTaskDetail, ApprovalTaskStatus } from './types';
+import type { ApprovalDecision, ApprovalTask, ApprovalTaskDetail, ApprovalTaskStatus, Paged } from './types';
 import type { IApprovalClient } from './IApprovalClient';
 
 /** Wire shape of one task: the Gateway's `ApprovalTaskHttpResponse`. */
@@ -97,7 +97,7 @@ export class HttpApprovalClient implements IApprovalClient {
    */
   async listPendingTasks(assignee: string): Promise<ApprovalTask[]> {
     void assignee; // The server scopes the list to the caller; the parameter exists for spec section 1's signature.
-    const rows = await apiFetch<ApprovalTaskHttpResponse[]>('/api/v1/approvals?state=pending');
+    const rows = await fetchAllPages<ApprovalTaskHttpResponse>('/api/v1/approvals?state=pending');
     return rows.map(mapApprovalTask);
   }
 
@@ -109,9 +109,26 @@ export class HttpApprovalClient implements IApprovalClient {
    * 2. Map each row with `mapApprovalTask`.
    */
   async listResolvedTasks(limit = 50): Promise<ApprovalTask[]> {
-    const params = new URLSearchParams({ state: 'resolved', limit: String(limit) });
-    const rows = await apiFetch<ApprovalTaskHttpResponse[]>(`/api/v1/approvals?${params.toString()}`);
+    const rows = await fetchAllPages<ApprovalTaskHttpResponse>('/api/v1/approvals?state=resolved', limit);
     return rows.map(mapApprovalTask);
+  }
+
+  /**
+   * @inheritdoc
+   * @remarks Steps: GET one page of `/api/v1/approvals?state=pending` and map its rows.
+   */
+  async listPendingTasksPage(page: number, pageSize: number): Promise<Paged<ApprovalTask>> {
+    const result = await fetchPage<ApprovalTaskHttpResponse>('/api/v1/approvals?state=pending', page, pageSize);
+    return { items: result.items.map(mapApprovalTask), totalCount: result.totalCount };
+  }
+
+  /**
+   * @inheritdoc
+   * @remarks Steps: GET one page of `/api/v1/approvals?state=resolved` and map its rows.
+   */
+  async listResolvedTasksPage(page: number, pageSize: number): Promise<Paged<ApprovalTask>> {
+    const result = await fetchPage<ApprovalTaskHttpResponse>('/api/v1/approvals?state=resolved', page, pageSize);
+    return { items: result.items.map(mapApprovalTask), totalCount: result.totalCount };
   }
 
   /**

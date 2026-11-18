@@ -191,8 +191,8 @@ describe('QueueItemsPanel filter and paging', () => {
     renderPanel({ listItems });
     await screen.findByText('page-0');
     expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     await screen.findByText('page-1');
     expect(listItems).toHaveBeenLastCalledWith('q1', 1, 25, null);
     expect(screen.getByText('Page 2 of 3')).toBeInTheDocument();
@@ -204,7 +204,7 @@ describe('QueueItemsPanel filter and paging', () => {
     );
     renderPanel({ listItems });
     await screen.findByText('page-0');
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     await screen.findByText('page-1');
     fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'Failed' } });
     await screen.findByText('No Failed items in this queue.');
@@ -245,7 +245,7 @@ describe('QueueItemsPanel stale responses', () => {
     await act(async () => { setHidden(false); });
     expect(later).toHaveLength(1);
     // The user moves to page 1; that request is newer.
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     await waitFor(() => expect(later).toHaveLength(2));
     await act(async () => { later[1].resolve(pageOf([item({ itemId: 'p1', reference: 'page-1-row' })], 60, 1)); });
     expect(await screen.findByText('page-1-row')).toBeInTheDocument();
@@ -298,7 +298,7 @@ describe('QueueItemsPanel polling', () => {
 
     fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'Failed' } });
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(screen.getByText('page-1')).toBeInTheDocument();
 

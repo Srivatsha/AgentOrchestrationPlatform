@@ -57,3 +57,7 @@ If the delete fails, an error is shown above the list.
 ## If you cannot see New asset, Edit or Delete
 
 Your personas do not include the permission to manage assets. See [Getting started](/help/getting-started#personas-and-what-each-can-do).
+
+## Long lists
+
+Lists show 25 rows at a time. Under the table, choose 25, 50 or 100 rows per page, or use the first, previous, next and last buttons. The page is kept in the address, so Back returns you to it.

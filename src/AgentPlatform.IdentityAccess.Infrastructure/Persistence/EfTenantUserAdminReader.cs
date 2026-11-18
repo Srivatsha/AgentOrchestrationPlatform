@@ -14,7 +14,7 @@ using AgentPlatform.IdentityAccess.Application.Models;
 /// <summary>EF Core-backed <see cref="ITenantUserAdminReader"/>.</summary>
 public sealed class EfTenantUserAdminReader : ITenantUserAdminReader
 {
-    private const int MaxUsers = 500;
+    private const int MaxPageSize = 100;
     private const int MaxSearchLength = 100;
 
     private readonly IdentityAccessDbContext _db;
@@ -62,12 +62,16 @@ public sealed class EfTenantUserAdminReader : ITenantUserAdminReader
     /// <remarks>
     /// Steps:
     /// 1. Turn the search text into an escaped contains-pattern (or none).
-    /// 2. Read the tenant's members, optionally matching display name or email, capped at 500.
-    /// 3. Read the tenant's persona assignments and attach each user's personas.
-    /// 4. Derive the status: Active with at least one persona, NoPersona otherwise.
+    /// 2. Count the tenant's members matching the search (display name or email) with the same WHERE clause.
+    /// 3. Read one page of them with ORDER BY display name, id and OFFSET/FETCH.
+    /// 4. Read the persona assignments of only that page's users and attach each user's personas.
+    /// 5. Derive the status: Active with at least one persona, NoPersona otherwise.
     /// </remarks>
-    public async Task<IReadOnlyList<TenantUserAdminView>> ListUsersAsync(Guid tenantId, string? search, CancellationToken cancellationToken = default)
+    public async Task<PagedResult<TenantUserAdminView>> ListUsersAsync(Guid tenantId, string? search, int page, int pageSize, CancellationToken cancellationToken = default)
     {
+        var size = Math.Clamp(pageSize, 1, MaxPageSize);
+        var offset = (long)(Math.Max(page, 1) - 1) * size;
+        offset = Math.Min(offset, int.MaxValue);
         var trimmed = string.IsNullOrWhiteSpace(search) ? null : search.Trim();
         if (trimmed is { Length: > MaxSearchLength })
         {
@@ -77,31 +81,44 @@ public sealed class EfTenantUserAdminReader : ITenantUserAdminReader
         var hasSearch = trimmed is not null;
         var pattern = hasSearch ? "%" + EscapeLike(trimmed!) + "%" : "%";
 
+        var total = await _db.Database.SqlQuery<int>($@"
+            SELECT COUNT(*) AS [Value]
+            FROM tenancy.TenantUsers tu
+            JOIN tenancy.Users u ON u.UserId = tu.UserId
+            WHERE tu.TenantId = {tenantId}
+              AND ({hasSearch} = 0 OR u.DisplayName LIKE {pattern} ESCAPE '!' OR u.Email LIKE {pattern} ESCAPE '!')")
+            .SingleAsync(cancellationToken).ConfigureAwait(false);
+
         var users = await _db.Database.SqlQuery<UserRow>($@"
-            SELECT TOP ({MaxUsers}) u.UserId, u.DisplayName, u.Email
+            SELECT u.UserId, u.DisplayName, u.Email
             FROM tenancy.TenantUsers tu
             JOIN tenancy.Users u ON u.UserId = tu.UserId
             WHERE tu.TenantId = {tenantId}
               AND ({hasSearch} = 0 OR u.DisplayName LIKE {pattern} ESCAPE '!' OR u.Email LIKE {pattern} ESCAPE '!')
-            ORDER BY u.DisplayName, u.UserId").ToListAsync(cancellationToken).ConfigureAwait(false);
+            ORDER BY u.DisplayName, u.UserId
+            OFFSET {(int)offset} ROWS FETCH NEXT {size} ROWS ONLY").ToListAsync(cancellationToken).ConfigureAwait(false);
 
+        var pageIds = string.Join(',', users.Select(u => u.UserId));
         var assignments = await _db.Database.SqlQuery<AssignmentRow>($@"
             SELECT tur.UserId, r.RoleId, r.Name AS RoleName
             FROM tenancy.TenantUserRoles tur
             JOIN tenancy.Roles r ON r.RoleId = tur.RoleId
-            WHERE tur.TenantId = {tenantId}").ToListAsync(cancellationToken).ConfigureAwait(false);
+            WHERE tur.TenantId = {tenantId}
+              AND tur.UserId IN (SELECT TRY_CAST(s.value AS uniqueidentifier) FROM STRING_SPLIT({pageIds}, ',') s)")
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
 
         var byUser = assignments
             .GroupBy(a => a.UserId)
             .ToDictionary(g => g.Key, g => (IReadOnlyList<PersonaRef>)g.OrderBy(a => a.RoleName).Select(a => new PersonaRef(a.RoleId, a.RoleName)).ToList());
 
-        return users
+        var items = users
             .Select(u =>
             {
                 var personas = byUser.TryGetValue(u.UserId, out var held) ? held : Array.Empty<PersonaRef>();
                 return new TenantUserAdminView(u.UserId, u.DisplayName, u.Email, personas, personas.Count > 0 ? "Active" : "NoPersona");
             })
             .ToList();
+        return new PagedResult<TenantUserAdminView>(items, total);
     }
 
     /// <inheritdoc />

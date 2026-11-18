@@ -241,6 +241,40 @@ public sealed class EfProjectMemberStore : IProjectMemberStore
         return records.Select(r => ToDomain(r) with { DisplayName = nameByUser.TryGetValue(r.UserId, out var name) ? name : null }).ToList();
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Scope the members to the project AND the tenant-filtered Projects set (as <see cref="ListAsync"/> does).
+    /// 2. Count them, then take the page with ORDER BY AddedAt, UserId and Skip/Take (OFFSET/FETCH).
+    /// 3. Read display names for only that page's users, through the explicit ambient tenant's TenantUsers rows.
+    /// </remarks>
+    public async Task<ProjectMemberPage> ListPageAsync(Guid projectId, int page, int pageSize)
+    {
+        var size = Math.Clamp(pageSize, 1, 100);
+        var skip = (int)Math.Min((long)(Math.Max(page, 1) - 1) * size, int.MaxValue);
+        var scoped = _db.ProjectMembers.Where(m => m.ProjectId == projectId && _db.Projects.Any(p => p.ProjectId == m.ProjectId));
+        var total = await scoped.CountAsync().ConfigureAwait(false);
+        var records = await scoped.OrderBy(m => m.AddedAt).ThenBy(m => m.UserId).Skip(skip).Take(size).ToListAsync().ConfigureAwait(false);
+        if (records.Count == 0)
+        {
+            return new ProjectMemberPage(Array.Empty<ProjectMember>(), total);
+        }
+
+        var tenantId = _db.TenantContextAccessor.Current.Value;
+        var pageIds = string.Join(',', records.Select(r => r.UserId));
+        var names = await _db.Database
+            .SqlQuery<MemberNameRow>($@"SELECT u.UserId AS UserId, u.DisplayName AS DisplayName
+                                        FROM tenancy.TenantUsers tu
+                                        JOIN tenancy.Users u ON u.UserId = tu.UserId
+                                        WHERE tu.TenantId = {tenantId}
+                                          AND tu.UserId IN (SELECT TRY_CAST(s.value AS uniqueidentifier) FROM STRING_SPLIT({pageIds}, ',') s)")
+            .ToListAsync()
+            .ConfigureAwait(false);
+        var nameByUser = names.ToDictionary(n => n.UserId, n => n.DisplayName);
+        var items = records.Select(r => ToDomain(r) with { DisplayName = nameByUser.TryGetValue(r.UserId, out var name) ? name : null }).ToList();
+        return new ProjectMemberPage(items, total);
+    }
+
     /// <summary>One (user, display name) row of the member-name read.</summary>
     /// <param name="UserId">The user.</param>
     /// <param name="DisplayName">Their display name.</param>

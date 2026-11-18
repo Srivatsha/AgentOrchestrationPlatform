@@ -7,6 +7,8 @@
  * Updated 2026-11-11 (build-asset-secrets): isSecret, valueWithheld and the null-value Text upsert.
  */
 
+import type { Paged } from './types';
+
 export type AssetTypeName = 'Text' | 'Integer' | 'Bool' | 'Json' | 'Credential';
 
 /** One asset, matching `AssetSummary` on the Gateway. */
@@ -35,6 +37,12 @@ export interface IAssetClient {
   /** Lists assets visible to the ambient tenant. Added 2026-10-30 (flat project scoping): with
    * `projectId` given, narrowed to that project's own assets; with it omitted/null, unfiltered. */
   listAssets(projectId?: string | null): Promise<AssetSummary[]>;
+
+  /**
+   * Lists ONE page of assets (the server pages and counts after its project-access filter); `projectId` narrows as in `listAssets`.
+   * `sharedOnly` asks for tenant-wide assets only (no project), the Shared view, so the total and pages stay correct.
+   */
+  listAssetsPage(projectId: string | null | undefined, sharedOnly: boolean, page: number, pageSize: number): Promise<Paged<AssetSummary>>;
 
   /**
    * Creates (`createOnly`) or updates a non-Credential asset. Rejects with a 'validation' ApiError, sending nothing, for an Integer that is not a whole number.

@@ -14,7 +14,7 @@
  */
 import { useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Button, PageHeader, Toolbar } from '../components/ui';
+import { Button, LoadMoreBar, PageHeader, Toolbar } from '../components/ui';
 import { workflowOptionLabel } from '../components/WorkflowNameWithProject';
 import { RunTable } from '../components/RunTable';
 import { StartRunDialog } from '../components/StartRunDialog';
@@ -188,12 +188,8 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
           <RunTable runs={runs} backTo={backTo} hideProject={Boolean(projectId)} />
         </div>
       )}
-      {!rangeProblem && !isLoading && hasMore && (
-        <div>
-          <Button onClick={loadMore} disabled={isLoadingMore}>
-            {isLoadingMore ? 'Loading…' : 'Load more'}
-          </Button>
-        </div>
+      {!rangeProblem && !isLoading && runs.length > 0 && (
+        <LoadMoreBar label="Runs pages" loaded={runs.length} hasMore={hasMore} loading={isLoadingMore} onLoadMore={loadMore} />
       )}
 
       {showStart && (

@@ -15,7 +15,7 @@
 import { useState } from 'react';
 import { usePersonas } from '../hooks/usePersonas';
 import { usePersonaHolders } from '../hooks/usePersonaHolders';
-import { Button, PageHeader, ReadOnlyNote, Toolbar } from '../components/ui';
+import { Button, PageHeader, Pager, ReadOnlyNote, Toolbar, usePaging } from '../components/ui';
 import { PersonaGrantDialog } from '../components/admin/PersonaGrantDialog';
 import { IconLock, IconPersonas } from '../components/icons';
 import { useCanDo, useIsReadOnly } from '../auth/permissionMatrix';
@@ -37,6 +37,8 @@ export function PersonasPage() {
   const canSeeHolders = useCanDo('users.view');
   const { holders, error: holdersError, refresh: refreshHolders } = usePersonaHolders(canSeeHolders);
   const [mode, setMode] = useState<'assign' | 'revoke' | null>(null);
+  // The persona cards (each with its holders) are a small, fully loaded list: paged client-side with the shared Pager.
+  const paging = usePaging(personas.length);
 
   return (
     <div className="flex flex-col gap-4">
@@ -81,7 +83,7 @@ export function PersonasPage() {
 
       {!isLoading && !error && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {personas.map((p) => {
+          {paging.slice(personas).map((p) => {
             const held = holders.find((h) => h.personaRoleId === p.roleId)?.holders ?? [];
             return (
               <div key={p.roleId} className="card">
@@ -107,6 +109,7 @@ export function PersonasPage() {
           })}
         </div>
       )}
+      {!isLoading && !error && <Pager paging={paging} label="Personas pages" />}
 
       {mode && <PersonaGrantDialog mode={mode} personas={personas} onClose={() => setMode(null)} onChanged={refreshHolders} />}
     </div>

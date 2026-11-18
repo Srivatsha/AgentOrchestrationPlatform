@@ -17,7 +17,7 @@ import type { IPersonaClient, Persona } from '../api/IPersonaClient';
 import type { AdminUser, DirectoryMember, IAdminUsersClient, PersonaHolders } from '../api/IAdminUsersClient';
 import type { DashboardSummary, IDashboardClient, ProjectMetricsSummary } from '../api/IDashboardClient';
 import type { IWorkflowRunReadClient } from '../api/IWorkflowRunReadClient';
-import type { ApprovalDecision, ApprovalTask, ApprovalTaskDetail, RunDetail, RunSummaryPage } from '../api/types';
+import type { ApprovalDecision, ApprovalTask, ApprovalTaskDetail, RunDetail, RunSummaryPage, Paged } from '../api/types';
 
 /** A configurable fake `IWorkflowRunReadClient` for tests. */
 export class FakeWorkflowRunReadClient implements IWorkflowRunReadClient {
@@ -103,6 +103,24 @@ export class FakeApprovalClient implements IApprovalClient {
   async listResolvedTasks(): Promise<ApprovalTask[]> {
     if (this.options.resolvedError) throw this.options.resolvedError;
     return this.options.resolved ?? [];
+  }
+
+  /** Every page the grids asked for, in call order: which list, the page and the page size. */
+  public readonly pageCalls: { list: 'pending' | 'resolved'; page: number; pageSize: number }[] = [];
+
+  /** @returns One slice of the pending `tasks` (page and size as asked) and the full count; throws `options.pendingError` when set. */
+  async listPendingTasksPage(page: number, pageSize: number): Promise<Paged<ApprovalTask>> {
+    this.pageCalls.push({ list: 'pending', page, pageSize });
+    if (this.options.pendingError) throw this.options.pendingError;
+    return { items: this.tasks.slice((page - 1) * pageSize, page * pageSize), totalCount: this.tasks.length };
+  }
+
+  /** @returns One slice of `options.resolved` (page and size as asked) and the full count; throws `options.resolvedError` when set. */
+  async listResolvedTasksPage(page: number, pageSize: number): Promise<Paged<ApprovalTask>> {
+    this.pageCalls.push({ list: 'resolved', page, pageSize });
+    if (this.options.resolvedError) throw this.options.resolvedError;
+    const all = this.options.resolved ?? [];
+    return { items: all.slice((page - 1) * pageSize, page * pageSize), totalCount: all.length };
   }
 
   /**
@@ -225,6 +243,12 @@ export class FakeProjectClient extends RecordingFake implements IProjectClient {
     return this.members;
   }
 
+  /** Records the page request and returns one slice of the configured members with the full count. */
+  async listMembersPage(projectId: string, page: number, pageSize: number): Promise<Paged<ProjectMember>> {
+    this.record('listMembersPage', [projectId, page, pageSize]);
+    return { items: this.members.slice((page - 1) * pageSize, page * pageSize), totalCount: this.members.length };
+  }
+
   /** Records the member add. */
   async addMember(projectId: string, userId: string, personaRoleId: string): Promise<void> {
     this.record('addMember', [projectId, userId, personaRoleId]);
@@ -295,6 +319,13 @@ export class FakeAssetClient extends RecordingFake implements IAssetClient {
   async listAssets(projectId?: string | null): Promise<AssetSummary[]> {
     this.record('listAssets', [projectId]);
     return this.assets;
+  }
+
+  /** Records the page request and returns one slice of the rows (the Shared view keeps project-less rows only) with the count after that filter. */
+  async listAssetsPage(projectId: string | null | undefined, sharedOnly: boolean, page: number, pageSize: number): Promise<Paged<AssetSummary>> {
+    this.record('listAssetsPage', [projectId, sharedOnly, page, pageSize]);
+    const rows = this.assets.filter((a) => (projectId ? a.projectId === projectId : sharedOnly ? a.projectId === null : true));
+    return { items: rows.slice((page - 1) * pageSize, page * pageSize), totalCount: rows.length };
   }
 
   /** Records the value write exactly as the page sent it. */
@@ -374,6 +405,14 @@ export class FakeAdminUsersClient extends RecordingFake implements IAdminUsersCl
     this.record('listUsers', [search]);
     const q = (search ?? '').trim().toLowerCase();
     return q ? this.users.filter((u) => u.displayName.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)) : this.users;
+  }
+
+  /** Records the page request and returns one slice of the users matching the search, with the count of all matches. */
+  async listUsersPage(search: string | undefined, page: number, pageSize: number): Promise<Paged<AdminUser>> {
+    this.record('listUsersPage', [search, page, pageSize]);
+    const q = (search ?? '').trim().toLowerCase();
+    const rows = q ? this.users.filter((u) => u.displayName.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)) : this.users;
+    return { items: rows.slice((page - 1) * pageSize, page * pageSize), totalCount: rows.length };
   }
 
   /** @returns The configured persona holders. */

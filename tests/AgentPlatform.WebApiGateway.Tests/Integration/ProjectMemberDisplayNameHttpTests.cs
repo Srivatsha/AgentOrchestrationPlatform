@@ -55,7 +55,7 @@ public sealed class ProjectMemberDisplayNameHttpTests : IClassFixture<AuthAndHea
         var text = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var rows = JsonDocument.Parse(text).RootElement.EnumerateArray().ToDictionary(r => r.GetProperty("userId").GetGuid());
+        var rows = JsonDocument.Parse(text).RootElement.GetProperty("items").EnumerateArray().ToDictionary(r => r.GetProperty("userId").GetGuid());
         Assert.Equal("Alice Author", rows[_author].GetProperty("displayName").GetString());
         Assert.Equal("Oscar Owner", rows[_owner].GetProperty("displayName").GetString());
         Assert.DoesNotContain("@webapigateway.tests.local", text);

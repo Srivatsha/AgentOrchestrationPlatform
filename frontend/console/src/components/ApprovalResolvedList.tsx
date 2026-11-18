@@ -9,23 +9,28 @@ import { ApprovalStatusBadge } from './StatusBadge';
 import { WorkflowNameWithProject } from './WorkflowNameWithProject';
 import { outcomeLabel, workflowLabel } from './approvalFormat';
 import type { ApprovalTask } from '../api/types';
+import { Pager, type Paging } from './ui/Pager';
 
 /** Props for the resolved list. */
 export interface ApprovalResolvedListProps {
+  /** The rows of the current server page. */
   tasks: ApprovalTask[];
+  /** The Pager state of the server-paged list (page, size and the server's total). */
+  paging: Paging;
 }
 
 /**
  * Renders the resolved-approvals table.
- * @param props The closed tasks, newest first.
+ * @param props The closed tasks of the current page, newest first, and the Pager state.
  * @returns The table, or "No resolved approvals yet." when there are none.
  */
-export function ApprovalResolvedList({ tasks }: ApprovalResolvedListProps) {
+export function ApprovalResolvedList({ tasks, paging }: ApprovalResolvedListProps) {
   if (tasks.length === 0) {
     return <p className="text-ink-soft text-sm p-4">No resolved approvals yet.</p>;
   }
 
   return (
+    <>
     <table className="data-table">
       <caption className="sr-only">Resolved approval tasks</caption>
       <thead>
@@ -64,5 +69,7 @@ export function ApprovalResolvedList({ tasks }: ApprovalResolvedListProps) {
         ))}
       </tbody>
     </table>
+    <Pager paging={paging} label="Resolved approvals pages" />
+    </>
   );
 }

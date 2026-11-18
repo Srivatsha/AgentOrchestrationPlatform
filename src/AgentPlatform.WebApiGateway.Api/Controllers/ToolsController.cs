@@ -61,16 +61,19 @@ public sealed class ToolsController : CatalogControllerBase
     /// <param name="projectId">Optional project filter; an unknown or foreign project is 404.</param>
     /// <param name="includeArchived">True to also list archived tools (each carries archivedAt and isArchived). Only a caller holding
     /// tools.archive (Admin only) may ask; anyone else gets 403 rather than a silently shorter list.</param>
+    /// <param name="page">1-based page (default 1).</param>
+    /// <param name="pageSize">Rows per page, 1 to 100 (default 25).</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>200 with <c>{ items, totalCount, page, pageSize }</c>, ordered by name then id.</returns>
     /// <remarks>
     /// Steps:
     /// 1. When includeArchived is true, require tools.archive through the catalog guard (403 otherwise, logged).
     /// 2. An unknown or foreign project filter is 404.
-    /// 3. List the caller's tenant's tools, with archived ones only when allowed and asked for.
+    /// 3. List the caller's tenant's tools, with archived ones only when allowed and asked for, then cut the page.
     /// </remarks>
     [HttpGet]
     [Authorize(Policy = AuthorizationPolicyNames.CanViewAgent)]
-    public Task<IActionResult> List([FromQuery] Guid? projectId, [FromQuery] bool includeArchived, CancellationToken cancellationToken) => RunAsync(async () =>
+    public Task<IActionResult> List([FromQuery] Guid? projectId, [FromQuery] bool includeArchived, [FromQuery] int? page, [FromQuery] int? pageSize, CancellationToken cancellationToken) => RunAsync(async () =>
     {
         if (includeArchived)
         {
@@ -82,14 +85,16 @@ public sealed class ToolsController : CatalogControllerBase
             return NotFoundProblem();
         }
 
-        var list = await _reader.ListAsync(_tenant.Current.Value, projectId, includeArchived, cancellationToken).ConfigureAwait(false);
-        var shown = new List<ToolSummary>(list.Count);
-        foreach (var tool in list)
+        // The page is cut in the data query (count + OFFSET/FETCH); only that page's project names are masked.
+        var (number, size) = AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse.Normalize(page, pageSize);
+        var result = await _reader.ListPageAsync(_tenant.Current.Value, projectId, includeArchived, number, size, cancellationToken).ConfigureAwait(false);
+        var shown = new List<ToolSummary>(result.Items.Count);
+        foreach (var tool in result.Items)
         {
             shown.Add(await MaskProjectNameAsync(tool, cancellationToken).ConfigureAwait(false));
         }
 
-        return Ok(shown);
+        return Ok(AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse.From(shown, result.TotalCount, number, size));
     });
 
     /// <summary>Hides the project NAME of a tool whose project the caller cannot reach (security review, build-library-console).</summary>

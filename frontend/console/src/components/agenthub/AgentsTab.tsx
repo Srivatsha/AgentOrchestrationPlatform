@@ -7,14 +7,16 @@
  * across projects is a later chunk (build-agent-sharing); the owning project is shown and nothing more.
  */
 import { useState } from 'react';
+import { Pager } from '../ui/Pager';
 import { useClients } from '../../clients/ClientProvider';
+import { usePagedQuery } from '../../hooks/usePagedQuery';
+import type { AgentSummary } from '../../api/IAgentCatalogClient';
 import { Button, EmptyState } from '../ui';
 import { IconAgentHub, IconPlus } from '../icons';
 import { CreateItemDialog } from './CreateItemDialog';
 import { HubLoadNotice, ProjectCell, StatusPill, hubStatusOf, latestVersionLabel } from './HubParts';
 import { UsageDialog } from './UsagePanels';
 import { useAgentHubAccess } from './useAgentHubAccess';
-import { useHubLoad } from './useHubLoad';
 
 /**
  * The Agents tab.
@@ -22,7 +24,7 @@ import { useHubLoad } from './useHubLoad';
  * @returns The agents table with its states, the create dialog and the usage dialog.
  * @remarks
  * Steps:
- * 1. Load the agents (for the project filter, when one is chosen).
+ * 1. Load ONE server page of agents (for the project filter, when one is chosen); the page and page size come from the URL.
  * 2. Show loading, then a 403 note or an error with Retry, then an empty state, then the table.
  * 3. New agent creates through the client and opens the editor on the new id.
  * 4. Where used opens a dialog that reads the usage route on demand.
@@ -30,7 +32,16 @@ import { useHubLoad } from './useHubLoad';
 export function AgentsTab({ projectId, onOpen }: { projectId: string | null; onOpen(agentId: string): void }) {
   const { agentAuthoringClient } = useClients();
   const { canCreateAgent } = useAgentHubAccess();
-  const { state, reload } = useHubLoad(() => agentAuthoringClient.listAgentSummaries(projectId), [agentAuthoringClient, projectId]);
+  const {
+    items: agents,
+    paging,
+    isLoading,
+    error,
+    refresh: reload,
+  } = usePagedQuery<AgentSummary>((page, pageSize) => agentAuthoringClient.listAgentSummariesPage(projectId, page, pageSize), [agentAuthoringClient, projectId], {
+    resetKey: projectId ?? '',
+    failureMessage: 'Could not load this.',
+  });
   const [creating, setCreating] = useState(false);
   const [usageFor, setUsageFor] = useState<{ id: string; name: string } | null>(null);
 
@@ -45,15 +56,15 @@ export function AgentsTab({ projectId, onOpen }: { projectId: string | null; onO
           </Button>
         )}
       </div>
-      <HubLoadNotice loading={state.status === 'loading'} error={state.status === 'error' ? state.error : null} noun="agents" onRetry={reload} />
-      {state.status === 'ready' && state.data.length === 0 && (
+      <HubLoadNotice loading={isLoading} error={error} noun="agents" onRetry={reload} />
+      {!isLoading && !error && agents.length === 0 && (
         <EmptyState
           icon={<IconAgentHub size={28} />}
           title="No agents yet"
           description={canCreateAgent ? 'Create an agent, give it instructions and tools, then publish a version to use it in a workflow.' : 'No agents have been created yet.'}
         />
       )}
-      {state.status === 'ready' && state.data.length > 0 && (
+      {!error && agents.length > 0 && (
         <div className="overflow-x-auto rounded-md border border-line bg-surface">
           <table className="data-table">
             <caption className="sr-only">Agents</caption>
@@ -68,7 +79,7 @@ export function AgentsTab({ projectId, onOpen }: { projectId: string | null; onO
               </tr>
             </thead>
             <tbody>
-              {state.data.map((a) => (
+              {agents.map((a) => (
                 <tr key={a.agentId}>
                   <td>
                     <button type="button" className="text-left font-medium text-accent hover:underline focus-visible:underline" onClick={() => onOpen(a.agentId)}>
@@ -93,6 +104,7 @@ export function AgentsTab({ projectId, onOpen }: { projectId: string | null; onO
               ))}
             </tbody>
           </table>
+          <Pager paging={paging} label="Agents pages" className="border-t border-line px-3" />
         </div>
       )}
       {creating && (

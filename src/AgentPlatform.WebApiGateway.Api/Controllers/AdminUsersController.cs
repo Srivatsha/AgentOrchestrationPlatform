@@ -14,6 +14,7 @@ using AgentPlatform.IdentityAccess.Application.Interfaces;
 using AgentPlatform.IdentityAccess.Domain.Exceptions;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Api.Auth;
+using AgentPlatform.WebApiGateway.Api.Contracts;
 
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -38,20 +39,25 @@ public sealed class AdminUsersController : ControllerBase
 
     /// <summary>Lists the tenant's users with email, personas and status.</summary>
     /// <param name="search">Optional text matched against display name and email.</param>
+    /// <param name="page">1-based page (default 1).</param>
+    /// <param name="pageSize">Rows per page, 1 to 100 (default 25).</param>
     /// <param name="cancellationToken">Cancellation.</param>
-    /// <returns>200 with the users; 403 for a caller without personas.manage.</returns>
+    /// <returns>200 with <c>{ items, totalCount, page, pageSize }</c>; 403 for a caller without personas.manage.</returns>
     /// <remarks>
     /// Steps:
     /// 1. The policy has already required personas.manage.
-    /// 2. Call the service with the token's tenant only (never a request parameter).
-    /// 3. Map a defense-in-depth denial from the service to the same 403.
+    /// 2. Call the service with the token's tenant only (never a request parameter); the search filter applies before the count.
+    /// 3. The page (ordered by name then id) is cut in the database query; the controller only wraps it in the envelope.
+    /// 4. Map a defense-in-depth denial from the service to the same 403.
     /// </remarks>
     [HttpGet("users")]
-    public async Task<IActionResult> ListUsers([FromQuery] string? search = null, CancellationToken cancellationToken = default)
+    public async Task<IActionResult> ListUsers([FromQuery] string? search = null, [FromQuery] int? page = null, [FromQuery] int? pageSize = null, CancellationToken cancellationToken = default)
     {
         try
         {
-            return Ok(await _service.ListUsersAsync(_tenantContext.Current.Value, search, cancellationToken).ConfigureAwait(false));
+            var (number, size) = PagedResponse.Normalize(page, pageSize);
+            var result = await _service.ListUsersAsync(_tenantContext.Current.Value, search, number, size, cancellationToken).ConfigureAwait(false);
+            return Ok(PagedResponse.From(result.Items, result.TotalCount, number, size));
         }
         catch (PersonaAuthorizationException ex)
         {

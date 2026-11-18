@@ -132,4 +132,59 @@ public sealed class AssetManagementReaderIntegrationTests
         Assert.Empty(await BuildReader(otherTenantId).ListAssetsAsync(projectId));
         Assert.Equal(2, (await BuildReader(tenantId).ListAssetsAsync()).Count);
     }
+
+    /// <summary>Query-level paging: page 2 of size 25 is 25 rows of the total, the access filter applies before the count, the size is capped at 100.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Seed 150 assets in project A, 40 in project B and 10 tenant-wide, with spread-out UpdatedAt, in set-based statements.
+    /// 2. A caller who may reach only project A: total 160 (A plus tenant-wide), page 2 is 25 rows, newest first and without overlap.
+    /// 3. An unrestricted caller (null filter): total 200. The size 1000 is capped at 100 rows.
+    /// 4. A project filter combined with the access filter: project B for the A-only caller is empty with total 0.
+    /// </remarks>
+    [Fact]
+    public async Task ListAssetsPageAsync_Page2Size25_Returns25Rows_AccessFilterBeforeCount_CapsAt100()
+    {
+        var (connection, tenantId, userId, projectA) = await SeedAsync("Paging");
+        await using var conn = connection;
+        var projectB = await TestSupport.SeedProjectAsync(connection, tenantId, userId, $"Project B {Guid.NewGuid():N}");
+        await SeedBulkAsync(connection, tenantId, projectA, 150, "a");
+        await SeedBulkAsync(connection, tenantId, projectB, 40, "b");
+        await SeedBulkAsync(connection, tenantId, null, 10, "t");
+        var reader = BuildReader(tenantId);
+        var onlyA = new[] { projectA };
+
+        var page1 = await reader.ListAssetsPageAsync(null, false, onlyA, 1, 25);
+        var page2 = await reader.ListAssetsPageAsync(null, false, onlyA, 2, 25);
+        var unrestricted = await reader.ListAssetsPageAsync(null, false, null, 1, 1000);
+        var wrongProject = await reader.ListAssetsPageAsync(projectB, false, onlyA, 1, 25);
+        var sharedOnly = await reader.ListAssetsPageAsync(null, true, onlyA, 1, 25);
+
+        Assert.Equal(25, page2.Items.Count);
+        Assert.Equal(160, page2.TotalCount);
+        Assert.Equal(160, page1.TotalCount);
+        Assert.Empty(page1.Items.Select(a => (a.Name, a.ProjectId)).Intersect(page2.Items.Select(a => (a.Name, a.ProjectId))));
+        Assert.True(page1.Items[^1].UpdatedAt >= page2.Items[0].UpdatedAt, "newest-updated first across pages");
+        Assert.DoesNotContain(page1.Items.Concat(page2.Items), a => a.ProjectId == projectB);
+        Assert.Equal(200, unrestricted.TotalCount);
+        Assert.Equal(100, unrestricted.Items.Count);
+        Assert.Empty(wrongProject.Items);
+        Assert.Equal(0, wrongProject.TotalCount);
+        Assert.Equal(10, sharedOnly.TotalCount);
+        Assert.All(sharedOnly.Items, a => Assert.Null(a.ProjectId));
+    }
+
+    /// <summary>Inserts <paramref name="count"/> text assets in one set-based statement with spread-out UpdatedAt.</summary>
+    private static async Task SeedBulkAsync(SqlConnection connection, Guid tenantId, Guid? projectId, int count, string prefix)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = @"
+            INSERT INTO assets.Assets (AssetId, TenantId, ProjectId, Name, AssetTypeId, TextValue, CreatedAt, UpdatedAt)
+            SELECT NEWID(), @T, @P, CONCAT(@Prefix, '-', n), 1, 'v', SYSUTCDATETIME(), DATEADD(second, -n, SYSUTCDATETIME())
+            FROM (SELECT TOP (@Count) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b) nums;";
+        command.Parameters.AddWithValue("@T", tenantId);
+        command.Parameters.AddWithValue("@P", (object?)projectId ?? DBNull.Value);
+        command.Parameters.AddWithValue("@Prefix", prefix);
+        command.Parameters.AddWithValue("@Count", count);
+        await command.ExecuteNonQueryAsync();
+    }
 }

@@ -25,6 +25,11 @@ public enum ApprovalListState
     Closed,
 }
 
+/// <summary>One page of visible task ids plus the total the caller may see in that list (build-console-pagination).</summary>
+/// <param name="Ids">The ids of the requested page, in list order.</param>
+/// <param name="TotalCount">How many tasks the caller may see in this list across all pages.</param>
+public sealed record ApprovalTaskIdPage(IReadOnlyList<Guid> Ids, int TotalCount);
+
 /// <summary>Resolves and lists approval tasks through the Approvals service, as the caller.</summary>
 public interface IApprovalTaskService
 {
@@ -46,4 +51,14 @@ public interface IApprovalTaskService
     /// <returns>Task ids the caller may resolve (pending) or may see (closed).</returns>
     /// <exception cref="Domain.Exceptions.ApprovalsServiceUnavailableException">The Approvals API could not be reached or failed.</exception>
     Task<IReadOnlyList<Guid>> ListVisibleTaskIdsAsync(ApprovalListState state, int limit, CancellationToken cancellationToken = default);
+
+    /// <summary>Lists ONE page of the ids of tasks the caller may see, cut inside the Approvals data query (project scope and
+    /// assignee rules are applied before the count and the page).</summary>
+    /// <param name="state">Pending or closed.</param>
+    /// <param name="page">The 1-based page (already normalised).</param>
+    /// <param name="pageSize">Rows per page (already normalised to 1..100).</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The page's ids and the total the caller may see.</returns>
+    /// <exception cref="Domain.Exceptions.ApprovalsServiceUnavailableException">The Approvals API could not be reached or failed.</exception>
+    Task<ApprovalTaskIdPage> ListVisibleTaskIdsPageAsync(ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default);
 }

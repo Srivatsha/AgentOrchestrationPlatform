@@ -5,7 +5,8 @@
  * same-origin `/api` proxy are the same as every other Console client. Request bodies carry content only and a
  * credential POINTER (target type and scope name); there is no field that could carry a secret.
  */
-import { apiFetch } from './httpClient';
+import { apiFetch, fetchAllPages, fetchPage } from './httpClient';
+import type { Paged } from './types';
 import type { IToolCatalogClient, ToolAgentUsage, ToolDetail, ToolDraftInput, ToolSummary, ToolVersionDefinition } from './IToolCatalogClient';
 
 /** HTTP-backed `IToolCatalogClient`. */
@@ -21,7 +22,22 @@ export class HttpToolCatalogClient implements IToolCatalogClient {
     if (options.projectId) params.set('projectId', options.projectId);
     if (options.includeArchived) params.set('includeArchived', 'true');
     const qs = params.toString();
-    return apiFetch<ToolSummary[]>(`/api/v1/tools${qs ? `?${qs}` : ''}`);
+    return fetchAllPages<ToolSummary>(`/api/v1/tools${qs ? `?${qs}` : ''}`);
+  }
+
+  /**
+   * Lists ONE page of tools.
+   * @param options Optional project filter and the archived toggle.
+   * @param page The 1-based page.
+   * @param pageSize Rows per page.
+   * @returns The page and the server's total.
+   */
+  listToolsPage(options: { projectId?: string | null; includeArchived?: boolean } = {}, page: number, pageSize: number): Promise<Paged<ToolSummary>> {
+    const params = new URLSearchParams();
+    if (options.projectId) params.set('projectId', options.projectId);
+    if (options.includeArchived) params.set('includeArchived', 'true');
+    const qs = params.toString();
+    return fetchPage<ToolSummary>(`/api/v1/tools${qs ? `?${qs}` : ''}`, page, pageSize);
   }
 
   /**

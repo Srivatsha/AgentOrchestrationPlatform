@@ -7,6 +7,8 @@
  */
 
 /** A persona reference on a user row. */
+import type { Paged } from './types';
+
 export interface UserPersonaRef {
   personaRoleId: string;
   name: string;
@@ -45,6 +47,9 @@ export interface DirectoryMember {
 export interface IAdminUsersClient {
   /** Lists the tenant's users with email and personas; `search` filters by name or email. Admin only. */
   listUsers(search?: string): Promise<AdminUser[]>;
+
+  /** Lists ONE page of the tenant's users (the server pages and counts after applying `search`). Admin only. */
+  listUsersPage(search: string | undefined, page: number, pageSize: number): Promise<Paged<AdminUser>>;
 
   /** Lists who holds each persona. Admin only. */
   listPersonaHolders(): Promise<PersonaHolders[]>;

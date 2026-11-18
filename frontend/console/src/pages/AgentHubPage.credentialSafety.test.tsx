@@ -44,6 +44,7 @@ function leakyClient() {
   const summary = leaky({ ...TOOL_SUMMARY, draftVersionId: TOOL_V2, latestVersionNumber: 2 });
   return fakeToolClient({
     listTools: vi.fn().mockResolvedValue([summary]),
+    listToolsPage: vi.fn().mockResolvedValue({ items: [summary], totalCount: 1 }),
     getTool: vi.fn().mockResolvedValue({ tool: summary, versions: [leaky(credentialed), leaky(draft)] }),
   });
 }

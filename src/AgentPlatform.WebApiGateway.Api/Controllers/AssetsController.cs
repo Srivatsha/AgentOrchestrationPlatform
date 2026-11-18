@@ -46,15 +46,17 @@ public sealed class AssetsController : ControllerBase
 
     /// <summary>Lists assets visible to the ambient tenant, optionally narrowed to one project via
     /// <c>?projectId=</c> (added 2026-10-30, flat project scoping). Credential-type rows never
-    /// carry a value.</summary>
+    /// carry a value. Returns <c>{ items, totalCount, page, pageSize }</c> (<c>page</c> default 1, <c>pageSize</c> 1 to 100, default 25),
+    /// newest-updated first, counted after the project-membership filter. <c>?sharedOnly=true</c> lists only tenant-wide assets (the Shared view).</summary>
     [HttpGet]
-    public async Task<IActionResult> List([FromQuery] Guid? projectId)
+    public async Task<IActionResult> List([FromQuery] Guid? projectId, [FromQuery] int? page = null, [FromQuery] int? pageSize = null, [FromQuery] bool sharedOnly = false)
     {
-        // Project membership: narrowed to the caller's projects (plus assets with no project) before it leaves the
-        // controller; a project filter the caller cannot reach yields an empty list, like an unknown project.
-        var assets = await _reader.ListAssetsAsync(projectId).ConfigureAwait(false);
-        var scope = await _projectAccess.GetScopeAsync(HttpContext.RequestAborted).ConfigureAwait(false);
-        return Ok(assets.Where(a => scope.AllowsOrUnassigned(a.ProjectId)).ToList());
+        // Project membership is passed INTO the data query (null = tenant Admin, unrestricted), so the count and the page
+        // both exclude projects the caller cannot reach; a project filter the caller cannot reach yields an empty page.
+        var (number, size) = AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse.Normalize(page, pageSize);
+        var filter = await _projectAccess.GetListFilterAsync(HttpContext.RequestAborted).ConfigureAwait(false);
+        var result = await _reader.ListAssetsPageAsync(projectId, sharedOnly, filter, number, size).ConfigureAwait(false);
+        return Ok(AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse.From(result.Items, result.TotalCount, number, size));
     }
 
     /// <summary>Creates or updates one asset. Requires <c>assets.manage</c>; dispatches to the one

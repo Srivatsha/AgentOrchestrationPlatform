@@ -177,6 +177,36 @@ public sealed class ProjectMembershipServiceTests
         Assert.Empty(_store.Upserted);
     }
 
+    /// <summary>ListMembersPageAsync asks the store for exactly one page (page 2 of 25 over 150 members), never the full list.</summary>
+    [Fact]
+    public async Task ListMembersPageAsync_Page2Size25_Of150_UsesThePagedStoreCall_NeverTheFullList()
+    {
+        _store.MembersToReturn = Enumerable.Range(0, 150).Select(i => new AgentPlatform.ProjectsService.Application.Models.ProjectMember(_projectId, Guid.NewGuid(), _personaRoleId, DateTimeOffset.UtcNow.AddSeconds(i))).ToList();
+        var sut = CreateSut();
+
+        var page = await sut.ListMembersPageAsync(_projectId, 2, 25);
+
+        Assert.Equal(25, page.Items.Count);
+        Assert.Equal(150, page.TotalCount);
+        Assert.Equal(_store.MembersToReturn[25].UserId, page.Items[0].UserId);
+        Assert.Equal(new[] { (2, 25) }, _store.PageRequests.ToArray());
+        Assert.Equal(0, _store.FullListCalls);
+    }
+
+    /// <summary>A caller with no access to the project gets the not-found answer BEFORE the store counts or reads anything.</summary>
+    [Fact]
+    public async Task ListMembersPageAsync_CallerWithoutProjectAccess_IsNotFound_BeforeAnyCountOrRead()
+    {
+        _access.IsAdmin = false;
+        _store.MembersToReturn = Enumerable.Range(0, 150).Select(i => new AgentPlatform.ProjectsService.Application.Models.ProjectMember(_projectId, Guid.NewGuid(), _personaRoleId, DateTimeOffset.UtcNow)).ToList();
+        var sut = CreateSut();
+
+        await Assert.ThrowsAsync<ProjectNotFoundException>(() => sut.ListMembersPageAsync(_projectId, 1, 25));
+
+        Assert.Empty(_store.PageRequests);
+        Assert.Equal(0, _store.FullListCalls);
+    }
+
     /// <summary>ListMembersAsync throws ProjectNotFoundException when the target project is not visible to the ambient tenant (nonexistent or belonging to a different tenant).</summary>
     [Fact]
     public async Task ListMembersAsync_ProjectNotVisibleToTenant_ThrowsProjectNotFoundException()

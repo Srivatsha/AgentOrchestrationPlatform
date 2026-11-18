@@ -85,24 +85,29 @@ public sealed class AgentsController : CatalogControllerBase
 
     /// <summary>Lists the tenant's non-archived agents, optionally those of one project plus tenant-wide ones.</summary>
     /// <param name="projectId">Optional project filter; an unknown or foreign project is 404.</param>
+    /// <param name="page">1-based page (default 1).</param>
+    /// <param name="pageSize">Rows per page, 1 to 100 (default 25).</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>200 with <c>{ items, totalCount, page, pageSize }</c>, ordered by name then id.</returns>
     [HttpGet]
     [Authorize(Policy = AuthorizationPolicyNames.CanViewAgent)]
-    public Task<IActionResult> List([FromQuery] Guid? projectId, CancellationToken cancellationToken) => RunAsync(async () =>
+    public Task<IActionResult> List([FromQuery] Guid? projectId, [FromQuery] int? page, [FromQuery] int? pageSize, CancellationToken cancellationToken) => RunAsync(async () =>
     {
         if (projectId is { } id && !await _projects.ProjectExistsAsync(id).ConfigureAwait(false))
         {
             return NotFoundProblem();
         }
 
-        var list = await _reader.ListAsync(_tenant.Current.Value, projectId, cancellationToken).ConfigureAwait(false);
-        var shown = new List<AgentSummary>(list.Count);
-        foreach (var agent in list)
+        // The page is cut in the data query (count + OFFSET/FETCH); only that page's project names are masked.
+        var (number, size) = AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse.Normalize(page, pageSize);
+        var result = await _reader.ListPageAsync(_tenant.Current.Value, projectId, number, size, cancellationToken).ConfigureAwait(false);
+        var shown = new List<AgentSummary>(result.Items.Count);
+        foreach (var agent in result.Items)
         {
             shown.Add(await MaskProjectNameAsync(agent, cancellationToken).ConfigureAwait(false));
         }
 
-        return Ok(shown);
+        return Ok(AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse.From(shown, result.TotalCount, number, size));
     });
 
     /// <summary>Gets one agent with all of its versions.</summary>

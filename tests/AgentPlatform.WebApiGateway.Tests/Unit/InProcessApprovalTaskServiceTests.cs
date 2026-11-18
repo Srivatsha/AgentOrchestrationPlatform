@@ -66,6 +66,7 @@ public sealed class InProcessApprovalTaskServiceTests
 
         public Task<IReadOnlyList<HitlModels.ApprovalTaskSummary>> GetPendingForAssigneeAsync(HitlIds.UserId userId)
         {
+            Calls.Add("PendingFull");
             PendingFor = userId;
             IReadOnlyList<HitlModels.ApprovalTaskSummary> rows = Pending
                 .Select(id => new HitlModels.ApprovalTaskSummary(new HitlIds.ApprovalTaskId(id), new HitlIds.RunId(Guid.NewGuid()), "Gate", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow))
@@ -73,8 +74,34 @@ public sealed class InProcessApprovalTaskServiceTests
             return Task.FromResult(rows);
         }
 
+        public List<string> Calls { get; } = new();
+
+        public Task<HitlModels.ApprovalTaskPage<HitlModels.ApprovalTaskSummary>> GetPendingForAssigneePageAsync(HitlIds.UserId userId, int page, int pageSize)
+        {
+            Calls.Add("PendingPage");
+            PendingFor = userId;
+            var rows = Pending
+                .Skip((page - 1) * pageSize).Take(pageSize)
+                .Select(id => new HitlModels.ApprovalTaskSummary(new HitlIds.ApprovalTaskId(id), new HitlIds.RunId(Guid.NewGuid()), "Gate", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow))
+                .ToList();
+            return Task.FromResult(new HitlModels.ApprovalTaskPage<HitlModels.ApprovalTaskSummary>(rows, Pending.Count));
+        }
+
+        public Task<HitlModels.ApprovalTaskPage<HitlModels.ApprovalTaskDetail>> GetClosedVisibleToPageAsync(HitlIds.UserId userId, int page, int pageSize)
+        {
+            Calls.Add("ClosedPage");
+            var rows = Closed
+                .Skip((page - 1) * pageSize).Take(pageSize)
+                .Select(id => new HitlModels.ApprovalTaskDetail(
+                    new HitlIds.ApprovalTaskId(id), new HitlIds.RunId(Guid.NewGuid()), "Gate", "role:Approver",
+                    AgentPlatform.ApprovalsHitl.Domain.Enums.ApprovalTaskStatus.Resolved, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null, null, null, null))
+                .ToList();
+            return Task.FromResult(new HitlModels.ApprovalTaskPage<HitlModels.ApprovalTaskDetail>(rows, Closed.Count));
+        }
+
         public Task<IReadOnlyList<HitlModels.ApprovalTaskDetail>> GetClosedVisibleToAsync(HitlIds.UserId userId, int limit)
         {
+            Calls.Add("ClosedFull");
             ClosedFor = (userId, limit);
             IReadOnlyList<HitlModels.ApprovalTaskDetail> rows = Closed
                 .Select(id => new HitlModels.ApprovalTaskDetail(

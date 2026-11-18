@@ -16,4 +16,12 @@ public interface IProjectMembershipService
     Task RemoveMemberAsync(Guid projectId, Guid userId);
 
     Task<IReadOnlyList<ProjectMember>> ListMembersAsync(Guid projectId);
+
+    /// <summary>One page of the project's members (build-console-pagination). The same existence and project-access checks as
+    /// <see cref="ListMembersAsync"/> run first (a caller without access gets <c>ProjectNotFoundException</c> before any count), then the page is cut in the data query.</summary>
+    /// <param name="projectId">The project.</param>
+    /// <param name="page">The 1-based page.</param>
+    /// <param name="pageSize">Rows per page (1 to 100).</param>
+    /// <returns>The page and the total member count.</returns>
+    Task<ProjectMemberPage> ListMembersPageAsync(Guid projectId, int page, int pageSize);
 }

@@ -102,3 +102,7 @@ Run again is refused if the workflow has been deleted.
 
 - Runs started on an older build of the platform (from before cancellation reached sub-workflows) may be unable to cancel their sub-workflows.
 - When a run has several approvals open at once, it can show **Running** after the first is decided, even though others are still waiting.
+
+## Long lists
+
+The run list loads a batch at a time. The bar under the table shows how many runs are loaded; select **Load more** to fetch older ones.

@@ -33,3 +33,7 @@ If the server refuses a change, the dialog shows an error. It never shows succes
 ## Access to projects is separate
 
 A persona says what a person may do. Being a **member of a project** says which projects they can see. A person with no project membership sees no projects, except Admins, who see all. Add people to a project on its [Members tab](/help/projects#project-members).
+
+## Long lists
+
+Lists show 25 rows at a time. Under the table, choose 25, 50 or 100 rows per page, or use the first, previous, next and last buttons. The page is kept in the address, so Back returns you to it.

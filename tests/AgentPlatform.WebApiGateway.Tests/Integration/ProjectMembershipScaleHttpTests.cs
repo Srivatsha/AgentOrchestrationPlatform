@@ -68,6 +68,13 @@ public sealed class ProjectMembershipScaleHttpTests : IClassFixture<AuthAndHealt
         /// <inheritdoc />
         public Task<IReadOnlyList<Guid>> ListVisibleTaskIdsAsync(ApprovalListState state, int limit, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<Guid>>(state == ApprovalListState.Pending ? Pending.ToList() : Array.Empty<Guid>());
+
+        /// <inheritdoc />
+        public Task<ApprovalTaskIdPage> ListVisibleTaskIdsPageAsync(ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default)
+        {
+            var all = state == ApprovalListState.Pending ? Pending : new List<Guid>();
+            return Task.FromResult(new ApprovalTaskIdPage(all.Skip((page - 1) * pageSize).Take(pageSize).ToList(), all.Count));
+        }
     }
 
     /// <summary>Engine history double: no history.</summary>
@@ -190,7 +197,7 @@ public sealed class ProjectMembershipScaleHttpTests : IClassFixture<AuthAndHealt
     {
         var reply = await GetAsync("Approver", "/api/v1/approvals");
         Assert.Equal(HttpStatusCode.OK, reply.Status);
-        var ids = reply.Json.EnumerateArray().Select(t => t.GetProperty("taskId").GetGuid()).ToList();
+        var ids = reply.Json.GetProperty("items").EnumerateArray().Select(t => t.GetProperty("taskId").GetGuid()).ToList();
         Assert.Contains(_taskMember, ids);
         Assert.DoesNotContain(_taskHidden, ids);
     }

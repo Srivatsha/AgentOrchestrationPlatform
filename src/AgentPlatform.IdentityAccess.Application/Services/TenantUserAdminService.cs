@@ -44,10 +44,10 @@ public sealed class TenantUserAdminService : ITenantUserAdminService
     /// 1. Require personas.manage for the ambient caller in this tenant.
     /// 2. Read the tenant's users (the reader filters on the explicit tenant).
     /// </remarks>
-    public async Task<IReadOnlyList<TenantUserAdminView>> ListUsersAsync(Guid tenantId, string? search, CancellationToken cancellationToken = default)
+    public async Task<PagedResult<TenantUserAdminView>> ListUsersAsync(Guid tenantId, string? search, int page, int pageSize, CancellationToken cancellationToken = default)
     {
         await EnsureCallerCanManagePersonasAsync(tenantId).ConfigureAwait(false);
-        return await _reader.ListUsersAsync(tenantId, search, cancellationToken).ConfigureAwait(false);
+        return await _reader.ListUsersAsync(tenantId, search, page, pageSize, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />

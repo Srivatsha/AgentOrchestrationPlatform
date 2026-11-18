@@ -1,63 +1,45 @@
 /**
  * File: useResolvedApprovals.ts
- * Lists the approval history (tasks already decided, or closed with a cancelled run) for the inbox's
- * Resolved view. Read-only and separate from `useApprovalTasks` so a pending-only screen never loads it.
+ * Lists ONE server page of the approval history (tasks already decided, or closed with a cancelled run) for the inbox's
+ * Resolved view (build-console-pagination). The page and page size live in the URL (`resolved-page`, `resolved-pageSize`); each
+ * change asks the Gateway for exactly that page. Read-only and separate from `useApprovalTasks` so a pending-only screen never loads it.
  */
-import { useCallback, useEffect, useState } from 'react';
 import { useClients } from '../clients/ClientProvider';
 import { ApiError } from '../api/errors';
 import type { ApprovalTask } from '../api/types';
+import type { Paging } from '../components/ui/Pager';
+import { usePagedQuery } from './usePagedQuery';
 
 /** What `useResolvedApprovals` exposes to the Resolved view. */
 export interface UseResolvedApprovalsResult {
+  /** The tasks of the current page, newest first. */
   tasks: ApprovalTask[];
+  /** Closed tasks across all pages, as the server counted them for this caller. */
+  totalCount: number;
+  /** The state the shared Pager renders and controls. */
+  paging: Paging;
   isLoading: boolean;
   error: ApiError | null;
   refresh(): void;
 }
 
 /**
- * Loads the resolved approval tasks, newest first.
+ * Loads one page of the resolved approval tasks, newest first.
  * @param enabled When false nothing is fetched (the Resolved tab is not open), so the Gateway is
  * only asked for history when a person looks at it.
- * @returns The tasks, loading and error state, and a manual refresh.
+ * @returns The page's tasks, the total, the Pager state, loading and error state, and a manual refresh.
  * @remarks
  * Steps:
- * 1. When enabled, call `listResolvedTasks` and keep the rows.
- * 2. Turn any failure into an `ApiError` so the view can tell 403 from a generic error.
- * 3. Ignore a response that arrives after the view changed or unmounted.
+ * 1. When enabled, call `listResolvedTasksPage(page, pageSize)` through `usePagedQuery` (`resolved-` URL prefix).
+ * 2. Any failure becomes an `ApiError` so the view can tell 403 from a generic error.
+ * 3. A response that arrives after the view changed or unmounted is ignored.
  */
 export function useResolvedApprovals(enabled: boolean): UseResolvedApprovalsResult {
   const { approvalClient } = useClients();
-  const [tasks, setTasks] = useState<ApprovalTask[]>([]);
-  const [isLoading, setIsLoading] = useState(enabled);
-  const [error, setError] = useState<ApiError | null>(null);
-  const [refreshToken, setRefreshToken] = useState(0);
-
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-    let cancelled = false;
-    setIsLoading(true);
-    setError(null);
-    approvalClient
-      .listResolvedTasks()
-      .then((result) => {
-        if (!cancelled) setTasks(result);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof ApiError ? err : new ApiError('Failed to load resolved approvals.', null, 'unknown'));
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [approvalClient, enabled, refreshToken]);
-
-  const refresh = useCallback(() => setRefreshToken((t) => t + 1), []);
-
-  return { tasks, isLoading, error, refresh };
+  const query = usePagedQuery<ApprovalTask>((page, pageSize) => approvalClient.listResolvedTasksPage(page, pageSize), [approvalClient], {
+    enabled,
+    paramPrefix: 'resolved-',
+    failureMessage: 'Failed to load resolved approvals.',
+  });
+  return { tasks: query.items, totalCount: query.totalCount, paging: query.paging, isLoading: query.isLoading, error: query.error, refresh: query.refresh };
 }

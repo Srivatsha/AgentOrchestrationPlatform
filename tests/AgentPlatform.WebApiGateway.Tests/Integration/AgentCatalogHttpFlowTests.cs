@@ -158,7 +158,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
         Assert.Equal("You help.", again.GetProperty("systemInstructions").GetString());
         Assert.Equal("Published", again.GetProperty("status").GetString());
 
-        var list = await JsonAsync(await admin.GetAsync("/api/v1/agents"));
+        var list = (await JsonAsync(await admin.GetAsync("/api/v1/agents"))).GetProperty("items");
         Assert.Contains(list.EnumerateArray(), a => a.GetProperty("agentId").GetGuid() == agentId);
     }
 
@@ -302,7 +302,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
         using var strangerAdmin = await stranger.ClientAsync(_factory, "Admin");
         var toolVersion = await CreateToolVersionAsync(ownerAdmin, write: false, scope: null, publish: true);
         var (agentId, versionId) = await CreateAgentDraftAsync(ownerAdmin, toolVersion);
-        var toolId = (await JsonAsync(await ownerAdmin.GetAsync("/api/v1/tools"))).EnumerateArray().First().GetProperty("toolId").GetGuid();
+        var toolId = ((await JsonAsync(await ownerAdmin.GetAsync("/api/v1/tools"))).GetProperty("items")).EnumerateArray().First().GetProperty("toolId").GetGuid();
         var missing = Guid.NewGuid();
 
         async Task<(HttpStatusCode Status, string Title)> Probe(Func<Guid, Guid, Guid, Task<HttpResponseMessage>> call, bool foreign)
@@ -337,8 +337,8 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
 
         var stillThere = await ownerAdmin.GetAsync($"/api/v1/agents/versions/{versionId}");
         Assert.Equal(HttpStatusCode.OK, stillThere.StatusCode);
-        Assert.Equal("[]", (await strangerAdmin.GetStringAsync("/api/v1/agents")).Trim());
-        Assert.Equal("[]", (await strangerAdmin.GetStringAsync("/api/v1/tools")).Trim());
+        Assert.Contains("\"totalCount\":0", await strangerAdmin.GetStringAsync("/api/v1/agents"));
+        Assert.Contains("\"totalCount\":0", await strangerAdmin.GetStringAsync("/api/v1/tools"));
     }
 
     /// <summary>A pinned tool version from another tenant is refused at draft time (400), exactly like a nonexistent one.</summary>
@@ -416,7 +416,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
         var version = await CreateToolVersionAsync(admin, write: true, scope: "crm-write", publish: true, publisher: checker);
         var detailText = await admin.GetStringAsync("/api/v1/tools");
         Assert.DoesNotContain("secret", detailText, StringComparison.OrdinalIgnoreCase);
-        var tools = await JsonAsync(await admin.GetAsync("/api/v1/tools"));
+        var tools = (await JsonAsync(await admin.GetAsync("/api/v1/tools"))).GetProperty("items");
         var latestTool = tools.EnumerateArray().First(t => t.GetProperty("latestPublishedVersionId").ValueKind != JsonValueKind.Null).GetProperty("toolId").GetGuid();
         var detail = await JsonAsync(await admin.GetAsync($"/api/v1/tools/{latestTool}"));
         var first = detail.GetProperty("versions")[0];
@@ -464,7 +464,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
 
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/agents/{agentId}/archive", null)).StatusCode);
 
-        var list = await JsonAsync(await admin.GetAsync("/api/v1/agents"));
+        var list = (await JsonAsync(await admin.GetAsync("/api/v1/agents"))).GetProperty("items");
         Assert.DoesNotContain(list.EnumerateArray(), a => a.GetProperty("agentId").GetGuid() == agentId);
         Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync($"/api/v1/agents/versions/{version}")).StatusCode);
     }

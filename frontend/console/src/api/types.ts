@@ -26,6 +26,17 @@ export type RunStatus =
 /** The states an approval task can be in: open, decided, or closed together with its cancelled run. */
 export type ApprovalTaskStatus = 'Pending' | 'Resolved' | 'Cancelled';
 
+/**
+ * One server page of a list and the total across all pages (build-console-pagination). The `list...Page` client methods
+ * return it: they request exactly one page from the Gateway and never load the rest.
+ */
+export interface Paged<T> {
+  /** The rows of the requested page. */
+  items: T[];
+  /** Rows across all pages, counted by the server after its filters and access rules. */
+  totalCount: number;
+}
+
 /** The decision a resolver records against a pending approval task. */
 export type ApprovalDecision = 'approved' | 'rejected';
 

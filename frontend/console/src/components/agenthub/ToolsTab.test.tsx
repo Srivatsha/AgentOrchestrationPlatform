@@ -17,7 +17,7 @@ function mount() {
   const reader = { ...TOOL_SUMMARY, toolId: TOOL_ID, name: 'lookup_order' };
   const writer = { ...TOOL_SUMMARY, toolId: OTHER_ID, name: 'update_order' };
   const client = fakeToolClient({
-    listTools: vi.fn().mockResolvedValue([reader, writer]),
+    listToolsPage: vi.fn().mockResolvedValue({ items: [reader, writer], totalCount: 2 }),
     getTool: vi.fn().mockImplementation(async (id: string) =>
       id === OTHER_ID
         ? { tool: writer, versions: [toolVersion({ toolVersionId: TOOL_V1, toolId: OTHER_ID, sideEffect: 'Write' })] }

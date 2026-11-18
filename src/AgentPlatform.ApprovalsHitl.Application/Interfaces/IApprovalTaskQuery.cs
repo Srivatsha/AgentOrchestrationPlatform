@@ -50,4 +50,25 @@ public interface IApprovalTaskQuery
     /// <param name="limit">Most rows to return (clamped to 1..200).</param>
     /// <returns>Newest-closed first.</returns>
     Task<IReadOnlyList<ApprovalTaskDetail>> GetClosedVisibleToAsync(UserId userId, int limit);
+
+    /// <summary>
+    /// One page of the Pending tasks <see cref="GetPendingForAssigneeAsync"/> would list, cut inside the database query
+    /// (build-console-pagination): project scope and the assignee rule are part of the query, then the count and the
+    /// OFFSET/FETCH page are taken over the same rows.
+    /// </summary>
+    /// <param name="userId">The candidate assignee.</param>
+    /// <param name="page">The 1-based page (already normalised).</param>
+    /// <param name="pageSize">Rows per page (already normalised to 1..100).</param>
+    /// <returns>The page, newest-created first (task id as the tiebreaker), and the total the caller may resolve.</returns>
+    Task<ApprovalTaskPage<ApprovalTaskSummary>> GetPendingForAssigneePageAsync(UserId userId, int page, int pageSize);
+
+    /// <summary>
+    /// One page of the closed tasks <see cref="GetClosedVisibleToAsync"/> would list, without its window limit: the
+    /// visibility rules are part of the query, then the count and the OFFSET/FETCH page are taken over the same rows.
+    /// </summary>
+    /// <param name="userId">The caller.</param>
+    /// <param name="page">The 1-based page (already normalised).</param>
+    /// <param name="pageSize">Rows per page (already normalised to 1..100).</param>
+    /// <returns>The page, newest-closed first (task id as the tiebreaker), and the total the caller may see.</returns>
+    Task<ApprovalTaskPage<ApprovalTaskDetail>> GetClosedVisibleToPageAsync(UserId userId, int page, int pageSize);
 }

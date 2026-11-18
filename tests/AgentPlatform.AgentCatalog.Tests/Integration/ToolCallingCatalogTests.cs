@@ -413,6 +413,8 @@ public sealed class ToolCallingCatalogTests
 
         public Task<IReadOnlyList<AgentSummary>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
+        public Task<CatalogPage<AgentSummary>> ListPageAsync(Guid tenantId, Guid? projectId, int page, int pageSize, CancellationToken cancellationToken) => throw new NotSupportedException();
+
         public Task<AgentDetail?> FindAgentAsync(Guid tenantId, Guid agentId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<Guid> InsertAgentAsync(Guid tenantId, Guid ownerUserId, CreateAgentRequest request, CancellationToken cancellationToken) => throw new NotSupportedException();

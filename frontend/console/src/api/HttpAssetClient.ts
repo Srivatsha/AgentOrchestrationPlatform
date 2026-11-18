@@ -6,7 +6,8 @@
  * string from its form fields; this is the one place that gets parsed into the right wire shape.
  * Updated 2026-11-11 (build-asset-secrets): a Text upsert may carry isSecret and may omit textValue (null) to keep a stored secret.
  */
-import { apiFetch } from './httpClient';
+import { apiFetch, fetchAllPages, fetchPage } from './httpClient';
+import type { Paged } from './types';
 import type { AssetSummary, IAssetClient } from './IAssetClient';
 import { ApiError } from './errors';
 
@@ -30,7 +31,13 @@ export class HttpAssetClient implements IAssetClient {
   /** @inheritdoc */
   listAssets(projectId?: string | null): Promise<AssetSummary[]> {
     const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
-    return apiFetch<AssetSummary[]>(`/api/v1/assets${qs}`);
+    return fetchAllPages<AssetSummary>(`/api/v1/assets${qs}`);
+  }
+
+  /** @inheritdoc */
+  listAssetsPage(projectId: string | null | undefined, sharedOnly: boolean, page: number, pageSize: number): Promise<Paged<AssetSummary>> {
+    const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : sharedOnly ? '?sharedOnly=true' : '';
+    return fetchPage<AssetSummary>(`/api/v1/assets${qs}`, page, pageSize);
   }
 
   /** @inheritdoc */

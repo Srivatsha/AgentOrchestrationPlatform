@@ -133,7 +133,7 @@ public sealed class WorkflowNameScopeGatewayHttpTests : IClassFixture<AuthAndHea
         var member = await GetAsync("Approver", "/api/v1/approvals");
 
         Assert.Equal(HttpStatusCode.OK, admin.Status);
-        var adminRows = admin.Json.EnumerateArray().ToList();
+        var adminRows = admin.Json.GetProperty("items").EnumerateArray().ToList();
         var taskA = adminRows.Single(r => r.GetProperty("taskId").GetString() == _taskA.ToString());
         var taskB = adminRows.Single(r => r.GetProperty("taskId").GetString() == _taskB.ToString());
         Assert.Equal(_wfA, taskA.GetProperty("workflowId").GetGuid());
@@ -145,7 +145,7 @@ public sealed class WorkflowNameScopeGatewayHttpTests : IClassFixture<AuthAndHea
         Assert.Equal(_projectBName, taskB.GetProperty("projectName").GetString());
 
         Assert.Equal(HttpStatusCode.OK, member.Status);
-        var memberIds = member.Json.EnumerateArray().Select(r => r.GetProperty("taskId").GetString()).ToList();
+        var memberIds = member.Json.GetProperty("items").EnumerateArray().Select(r => r.GetProperty("taskId").GetString()).ToList();
         Assert.Contains(_taskA.ToString(), memberIds);
         Assert.DoesNotContain(_taskB.ToString(), memberIds);
         Assert.DoesNotContain(_projectBName, member.Body);

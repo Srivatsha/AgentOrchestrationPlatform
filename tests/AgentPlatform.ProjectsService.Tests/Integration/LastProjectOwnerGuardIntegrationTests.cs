@@ -434,6 +434,9 @@ public sealed class LastProjectOwnerGuardIntegrationTests
         public Task<IReadOnlyList<AgentPlatform.ProjectsService.Application.Models.ProjectMember>> ListAsync(Guid projectId) => _inner.ListAsync(projectId);
 
         /// <inheritdoc />
+        public Task<AgentPlatform.ProjectsService.Application.Models.ProjectMemberPage> ListPageAsync(Guid projectId, int page, int pageSize) => _inner.ListPageAsync(projectId, page, pageSize);
+
+        /// <inheritdoc />
         public Task<bool> IsAssignableMemberPersonaAsync(Guid personaRoleId) => _inner.IsAssignableMemberPersonaAsync(personaRoleId);
     }
 

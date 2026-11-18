@@ -73,3 +73,54 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
 
   return (await response.json()) as T;
 }
+
+/** The page envelope the Gateway's paged lists return: `{ items, totalCount, page, pageSize }`. */
+export interface PageEnvelope<T> {
+  items: T[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+}
+
+/** The largest page the Gateway serves; the client asks for it when it wants a whole list. */
+export const MAX_PAGE_SIZE = 100;
+
+/**
+ * Reads ONE server page of a paged list (build-console-pagination); this is what the Console grids use.
+ * @param path The route, with or without a query string (filters and search are part of it).
+ * @param page The 1-based page to request.
+ * @param pageSize The rows per page (25, 50 or 100).
+ * @returns The page's rows and the server's total. A route that still answers a bare array is treated as one page.
+ * @remarks
+ * Steps:
+ * 1. Add `page` and `pageSize` to the query string.
+ * 2. GET it once; return `{ items, totalCount }`.
+ */
+export async function fetchPage<T>(path: string, page: number, pageSize: number): Promise<{ items: T[]; totalCount: number }> {
+  const sep = path.includes('?') ? '&' : '?';
+  const body = await apiFetch<PageEnvelope<T> | T[]>(`${path}${sep}page=${page}&pageSize=${pageSize}`);
+  return Array.isArray(body) ? { items: body, totalCount: body.length } : { items: body.items, totalCount: body.totalCount };
+}
+
+/**
+ * Reads a bounded set of rows from a server-paged list by following its pages. Used only by lookups that need a whole
+ * list or a recent window and are not grids (pickers, the step-approval scan); grids use {@link fetchPage}.
+ * @param path The route, with or without a query string; `page` and `pageSize` are added here.
+ * @param maxRows Stop once this many rows are collected (default: no limit, every row).
+ * @returns The rows, in server order. A route that still answers a bare array is returned as is.
+ * @remarks
+ * Steps:
+ * 1. Request page 1 at the largest page size.
+ * 2. If the body is an array (an unpaged route), return it.
+ * 3. Otherwise keep requesting the next page until the rows collected reach `totalCount` or `maxRows`, or a page comes back empty.
+ */
+export async function fetchAllPages<T>(path: string, maxRows = Number.POSITIVE_INFINITY): Promise<T[]> {
+  const sep = path.includes('?') ? '&' : '?';
+  const rows: T[] = [];
+  for (let page = 1; ; page++) {
+    const body = await apiFetch<PageEnvelope<T> | T[]>(`${path}${sep}page=${page}&pageSize=${MAX_PAGE_SIZE}`);
+    if (Array.isArray(body)) return body;
+    rows.push(...body.items);
+    if (body.items.length === 0 || rows.length >= body.totalCount || rows.length >= maxRows) return rows.slice(0, maxRows);
+  }
+}

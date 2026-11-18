@@ -49,6 +49,23 @@ public sealed class FakeProjectMemberStore : IProjectMemberStore
     }
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<ProjectMember>> ListAsync(Guid projectId) =>
-        Task.FromResult<IReadOnlyList<ProjectMember>>(MembersToReturn);
+    public Task<IReadOnlyList<ProjectMember>> ListAsync(Guid projectId)
+    {
+        FullListCalls++;
+        return Task.FromResult<IReadOnlyList<ProjectMember>>(MembersToReturn);
+    }
+
+    /// <summary>How many times the full-list <see cref="ListAsync"/> was called (the paged route must leave this at zero).</summary>
+    public int FullListCalls { get; private set; }
+
+    /// <summary>Every (page, pageSize) pair passed to <see cref="ListPageAsync"/>, in call order.</summary>
+    public List<(int Page, int PageSize)> PageRequests { get; } = new();
+
+    /// <inheritdoc />
+    public Task<ProjectMemberPage> ListPageAsync(Guid projectId, int page, int pageSize)
+    {
+        PageRequests.Add((page, pageSize));
+        var items = MembersToReturn.Skip((page - 1) * pageSize).Take(pageSize).ToList();
+        return Task.FromResult(new ProjectMemberPage(items, MembersToReturn.Count));
+    }
 }

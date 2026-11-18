@@ -65,3 +65,7 @@ Each firing runs the version promoted to Dev, with an empty input. A webhook's r
 ## Running a workflow
 
 A promotion does not start a run. Start one from [Runs](/help/runs), from a trigger, or with Test run in [Workflow Studio](/help/workflow-studio).
+
+## Long lists
+
+Lists show 25 rows at a time. Under the table, choose 25, 50 or 100 rows per page, or use the first, previous, next and last buttons. The page is kept in the address, so Back returns you to it.

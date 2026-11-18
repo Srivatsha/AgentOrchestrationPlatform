@@ -5,6 +5,8 @@
  */
 
 /** One project, matching `ProjectSummary` on the Gateway. */
+import type { Paged } from './types';
+
 export interface ProjectSummary {
   projectId: string;
   tenantId: string;
@@ -49,6 +51,9 @@ export interface IProjectClient {
 
   /** Lists a project's members. */
   listMembers(projectId: string): Promise<ProjectMember[]>;
+
+  /** Lists ONE page of a project's members (the server pages and counts them). */
+  listMembersPage(projectId: string, page: number, pageSize: number): Promise<Paged<ProjectMember>>;
 
   /** Grants a persona to a user on a project. */
   addMember(projectId: string, userId: string, personaRoleId: string): Promise<void>;

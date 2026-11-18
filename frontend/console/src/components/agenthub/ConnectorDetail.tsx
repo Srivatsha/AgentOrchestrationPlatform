@@ -13,6 +13,7 @@
  * Updated 2026-11-15 (owner): no Side effect column; the drawer shows a "Changes data" note for Write operations only.
  */
 import { useMemo, useState } from 'react';
+import { Pager, usePaging } from '../ui/Pager';
 import { useClients } from '../../clients/ClientProvider';
 import type { ConnectorOperation, OperationStatus } from '../../api/IConnectorOperationsClient';
 import { pickableOperations } from '../../api/pickableOperation';
@@ -94,6 +95,7 @@ export function ConnectorDetail({ connectorType, onBack }: { connectorType: stri
       ),
     [all, chip, status, query],
   );
+  const paging = usePaging(visible.length, { resetKey: `${connectorType}|${chip}|${status}|${query}` });
   const opened = openKey ? all.find((o) => o.operationKey === openKey) : undefined;
   const notFound = ops.state.status === 'error' && ops.state.error.kind === 'not-found';
   const filtered = chip !== ALL_CHIPS || status !== 'all' || query.trim() !== '';
@@ -205,7 +207,7 @@ export function ConnectorDetail({ connectorType, onBack }: { connectorType: stri
                       </tr>
                     </thead>
                     <tbody>
-                      {visible.map((op) => (
+                      {paging.slice(visible).map((op) => (
                         <tr key={op.operationKey} data-testid={`operation-${op.operationKey}`}>
                           <td>
                             <span className="block font-medium text-ink">{op.displayName}</span>
@@ -228,6 +230,7 @@ export function ConnectorDetail({ connectorType, onBack }: { connectorType: stri
                       ))}
                     </tbody>
                   </table>
+                  <Pager paging={paging} label="Operations pages" className="border-t border-line px-3" />
                 </div>
               )}
             </>

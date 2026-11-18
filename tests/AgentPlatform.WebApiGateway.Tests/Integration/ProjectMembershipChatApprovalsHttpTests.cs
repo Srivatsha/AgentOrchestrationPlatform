@@ -98,6 +98,13 @@ public sealed class ProjectMembershipChatApprovalsHttpTests : IClassFixture<Auth
         /// <inheritdoc />
         public Task<IReadOnlyList<Guid>> ListVisibleTaskIdsAsync(ApprovalListState state, int limit, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<Guid>>(state == ApprovalListState.Pending ? Pending.ToList() : Array.Empty<Guid>());
+
+        /// <inheritdoc />
+        public Task<ApprovalTaskIdPage> ListVisibleTaskIdsPageAsync(ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default)
+        {
+            var all = state == ApprovalListState.Pending ? Pending : new List<Guid>();
+            return Task.FromResult(new ApprovalTaskIdPage(all.Skip((page - 1) * pageSize).Take(pageSize).ToList(), all.Count));
+        }
     }
 
     /// <summary>Engine history double: no history.</summary>
@@ -186,11 +193,13 @@ public sealed class ProjectMembershipChatApprovalsHttpTests : IClassFixture<Auth
     [Fact]
     public async Task ApprovalList_HiddenTaskAbsent_AdminSeesIt()
     {
-        var member = (await SendAsync("Approver", HttpMethod.Get, "/api/v1/approvals", null)).Json.EnumerateArray().Select(t => TaskId(t)).ToList();
+        var memberReply = (await SendAsync("Approver", HttpMethod.Get, "/api/v1/approvals", null)).Json;
+        var member = memberReply.GetProperty("items").EnumerateArray().Select(t => TaskId(t)).ToList();
+        Assert.Equal(member.Count, memberReply.GetProperty("totalCount").GetInt32());
         Assert.Contains(_taskA, member);
         Assert.DoesNotContain(_taskB, member);
 
-        var admin = (await SendAsync("Admin", HttpMethod.Get, "/api/v1/approvals", null)).Json.EnumerateArray().Select(t => TaskId(t)).ToList();
+        var admin = (await SendAsync("Admin", HttpMethod.Get, "/api/v1/approvals", null)).Json.GetProperty("items").EnumerateArray().Select(t => TaskId(t)).ToList();
         Assert.Contains(_taskA, admin);
         Assert.Contains(_taskB, admin);
     }

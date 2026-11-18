@@ -89,12 +89,12 @@ export function ApprovalInboxPage() {
           {listErrorText(active.error)}
         </p>
       )}
-      {!active.isLoading && !active.error && (
+      {!active.error && (!active.isLoading || active.tasks.length > 0) && (
         <div className="rounded-md border border-line bg-surface overflow-hidden">
           {view === 'pending' ? (
-            <ApprovalTaskList tasks={pending.tasks} outcomes={outcomes} onResolve={resolve} onDecided={pending.refresh} />
+            <ApprovalTaskList tasks={pending.tasks} paging={pending.paging} outcomes={outcomes} onResolve={resolve} onDecided={pending.refresh} />
           ) : (
-            <ApprovalResolvedList tasks={resolved.tasks} />
+            <ApprovalResolvedList tasks={resolved.tasks} paging={resolved.paging} />
           )}
         </div>
       )}

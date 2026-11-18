@@ -125,27 +125,30 @@ describe('project scope in the URL', () => {
   });
 
   it('re-scopes the Assets server query and sends All projects unscoped', async () => {
-    const listAssets = vi.fn(async (projectId?: string | null) => (projectId === 'p-1' ? [asset('claims-key', 'p-1')] : [asset('claims-key', 'p-1'), asset('tenant-key', null)]));
-    renderAt('/assets?projectId=p-1', '/assets', <AssetsPage />, { assetClient: { listAssets } as unknown as IAssetClient });
+    const listAssets = vi.fn(async (projectId: string | null | undefined, _sharedOnly: boolean, _page: number, _pageSize: number) => {
+      const items = projectId === 'p-1' ? [asset('claims-key', 'p-1')] : [asset('claims-key', 'p-1'), asset('tenant-key', null)];
+      return { items, totalCount: items.length };
+    });
+    renderAt('/assets?projectId=p-1', '/assets', <AssetsPage />, { assetClient: { listAssetsPage: listAssets } as unknown as IAssetClient });
     const select = await projectSelect();
     expect(select.value).toBe('p-1');
-    await waitFor(() => expect(listAssets).toHaveBeenLastCalledWith('p-1'));
+    await waitFor(() => expect(listAssets).toHaveBeenLastCalledWith('p-1', false, 1, 25));
     expect(screen.queryByText('tenant-key')).toBeNull();
 
     fireEvent.change(select, { target: { value: '' } });
-    await waitFor(() => expect(listAssets).toHaveBeenLastCalledWith(null));
+    await waitFor(() => expect(listAssets).toHaveBeenLastCalledWith(null, false, 1, 25));
     expect(await screen.findByText('tenant-key')).toBeInTheDocument();
     expect(screen.getByTestId('url').textContent).toBe('/assets');
   });
 
   it('a project tab on the Projects page fixes its list to that project and shows no selector of its own', async () => {
     // Queues moved to Runs > Queues (build-console-nav-consolidation), so the Assets tab stands in for "a project tab"; the Queues tab is a link.
-    const listAssets = vi.fn(async () => [asset('claims-key', 'p-1')]);
+    const listAssets = vi.fn(async () => ({ items: [asset('claims-key', 'p-1')], totalCount: 1 }));
     renderAt('/projects/p-1?tab=assets', '/projects/:projectId', <ProjectsPage />, {
-      assetClient: { listAssets } as unknown as IAssetClient,
+      assetClient: { listAssetsPage: listAssets } as unknown as IAssetClient,
       dashboardClient: { getProjectMetrics: vi.fn(() => new Promise(() => undefined)) } as unknown as IDashboardClient,
     });
-    await waitFor(() => expect(listAssets).toHaveBeenCalledWith('p-1'));
+    await waitFor(() => expect(listAssets).toHaveBeenCalledWith('p-1', false, 1, 25));
     // One selector only (the Projects page header's), not a second one inside the tab.
     expect(await screen.findAllByRole('combobox', { name: 'Current project' })).toHaveLength(1);
   });

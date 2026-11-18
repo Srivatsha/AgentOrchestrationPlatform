@@ -7,7 +7,8 @@
  * Email appears only here and on no other page.
  */
 import { useEffect, useState } from 'react';
-import { useAdminUsers } from '../hooks/useAdminUsers';
+import { Pager } from '../components/ui/Pager';
+import { usePagedAdminUsers } from '../hooks/usePagedAdminUsers';
 import { usePersonas } from '../hooks/usePersonas';
 import { Button, EmptyState, PageHeader } from '../components/ui';
 import { PersonaGrantDialog } from '../components/admin/PersonaGrantDialog';
@@ -24,15 +25,15 @@ interface PendingAction {
  * The Users page.
  * @remarks
  * Steps:
- * 1. Keep the typed search and apply it (after a short pause) as the query sent to the server.
- * 2. Load users and personas; show loading, the server's error, an empty state or the table.
+ * 1. Keep the typed search and apply it (after a short pause) as the query sent to the server (a new search returns to page 1).
+ * 2. Load ONE server page of users (page and page size from the URL) and the personas; show loading, the server's error, an empty state or the table with the Pager.
  * 3. Per row, offer Assign and Revoke when the matrix allows them; both open the shared dialog for that row's user.
  * 4. After an accepted change the list reloads; the dialog reads the refreshed user so its choices stay current.
  */
 export function UsersPage() {
   const [searchText, setSearchText] = useState('');
   const [search, setSearch] = useState('');
-  const { users, isLoading, error, refresh } = useAdminUsers(search);
+  const { users, paging, isLoading, error, refresh } = usePagedAdminUsers(search);
   const { personas } = usePersonas();
   const canAssign = useCanDo('persona.assign');
   const canRevoke = useCanDo('persona.revoke');
@@ -79,7 +80,7 @@ export function UsersPage() {
         />
       )}
 
-      {!isLoading && !error && users.length > 0 && (
+      {!error && users.length > 0 && (
         <div className="overflow-x-auto rounded-md border border-line bg-surface">
           <table className="data-table">
             <caption className="sr-only">Tenant users</caption>
@@ -133,6 +134,7 @@ export function UsersPage() {
               ))}
             </tbody>
           </table>
+          <Pager paging={paging} label="Users pages" className="border-t border-line px-3" />
         </div>
       )}
 

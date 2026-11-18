@@ -35,10 +35,10 @@ describe('AgentHubPage tabs', () => {
 describe('Agents tab', () => {
   it('shows loading, then a dense table with name, project, owner, latest version, status and where used', async () => {
     let resolve!: (v: unknown) => void;
-    const client = fakeAgentClient({ listAgentSummaries: vi.fn().mockReturnValue(new Promise((r) => (resolve = r))) });
+    const client = fakeAgentClient({ listAgentSummariesPage: vi.fn().mockReturnValue(new Promise((r) => (resolve = r))) });
     renderHub(<AgentHubPage />, { codes: VIEW, clients: { agentAuthoringClient: client } });
     expect(screen.getByText('Loading agents…')).toBeInTheDocument();
-    resolve([AGENT_SUMMARY]);
+    resolve({ items: [AGENT_SUMMARY], totalCount: 1 });
     const table = await screen.findByRole('table', { name: 'Agents' });
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Name', 'Project', 'Owner', 'Latest version', 'Status', 'Where used']);
     const row = within(table).getByRole('row', { name: /Triage agent/ });
@@ -49,20 +49,20 @@ describe('Agents tab', () => {
   });
 
   it('shows an empty state', async () => {
-    renderHub(<AgentHubPage />, { codes: VIEW, clients: { agentAuthoringClient: fakeAgentClient({ listAgentSummaries: vi.fn().mockResolvedValue([]) }) } });
+    renderHub(<AgentHubPage />, { codes: VIEW, clients: { agentAuthoringClient: fakeAgentClient({ listAgentSummariesPage: vi.fn().mockResolvedValue({ items: [], totalCount: 0 }) }) } });
     expect(await screen.findByText('No agents yet')).toBeInTheDocument();
   });
 
   it('shows an error with Retry that reloads', async () => {
-    const listAgentSummaries = vi.fn().mockRejectedValueOnce(new ApiError('boom', 500, 'unknown')).mockResolvedValue([AGENT_SUMMARY]);
-    renderHub(<AgentHubPage />, { codes: VIEW, clients: { agentAuthoringClient: fakeAgentClient({ listAgentSummaries }) } });
+    const listAgentSummariesPage = vi.fn().mockRejectedValueOnce(new ApiError('boom', 500, 'unknown')).mockResolvedValue({ items: [AGENT_SUMMARY], totalCount: 1 });
+    renderHub(<AgentHubPage />, { codes: VIEW, clients: { agentAuthoringClient: fakeAgentClient({ listAgentSummariesPage }) } });
     expect(await screen.findByText('boom')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('table', { name: 'Agents' })).toBeInTheDocument();
   });
 
   it('shows a permission note for a 403, with no Retry', async () => {
-    renderHub(<AgentHubPage />, { codes: VIEW, clients: { agentAuthoringClient: fakeAgentClient({ listAgentSummaries: vi.fn().mockImplementation(FORBIDDEN) }) } });
+    renderHub(<AgentHubPage />, { codes: VIEW, clients: { agentAuthoringClient: fakeAgentClient({ listAgentSummariesPage: vi.fn().mockImplementation(FORBIDDEN) }) } });
     expect(await screen.findByText(/do not have permission to view agents/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   });
@@ -137,18 +137,18 @@ describe('Tools tab', () => {
 
   it('shows loading, empty, error and 403 states', async () => {
     let resolve!: (v: unknown) => void;
-    const slow = fakeToolClient({ listTools: vi.fn().mockReturnValue(new Promise((r) => (resolve = r))) });
+    const slow = fakeToolClient({ listToolsPage: vi.fn().mockReturnValue(new Promise((r) => (resolve = r))) });
     const first = renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { toolCatalogClient: slow } });
     expect(screen.getByText('Loading tools…')).toBeInTheDocument();
-    resolve([]);
+    resolve({ items: [], totalCount: 0 });
     expect(await screen.findByText('No tools yet')).toBeInTheDocument();
     first.unmount();
 
-    const failing = renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { toolCatalogClient: fakeToolClient({ listTools: vi.fn().mockRejectedValue(new ApiError('tools broke', 500, 'unknown')) }) } });
+    const failing = renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { toolCatalogClient: fakeToolClient({ listToolsPage: vi.fn().mockRejectedValue(new ApiError('tools broke', 500, 'unknown')) }) } });
     expect(await screen.findByText('tools broke')).toBeInTheDocument();
     failing.unmount();
 
-    renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { toolCatalogClient: fakeToolClient({ listTools: vi.fn().mockImplementation(FORBIDDEN) }) } });
+    renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { toolCatalogClient: fakeToolClient({ listToolsPage: vi.fn().mockImplementation(FORBIDDEN) }) } });
     expect(await screen.findByText(/do not have permission to view tools/)).toBeInTheDocument();
   });
 
@@ -158,20 +158,20 @@ describe('Tools tab', () => {
     await screen.findByRole('table', { name: 'Tools' });
     expect(screen.queryByLabelText('Show archived')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /archive/i })).not.toBeInTheDocument();
-    expect(client.listTools).toHaveBeenCalledWith({ projectId: null, includeArchived: false });
+    expect(client.listToolsPage).toHaveBeenCalledWith({ projectId: null, includeArchived: false }, 1, 25);
   });
 
   it('with tools.archive: Show archived reloads with includeArchived, an archived tool offers Unarchive, and Archive asks to confirm', async () => {
     const archived = { ...TOOL_SUMMARY, toolId: 't2', name: 'old_tool', isArchived: true, archivedAt: '2026-11-10T00:00:00Z' };
     const client = fakeToolClient({
-      listTools: vi.fn().mockImplementation(async (o: { includeArchived?: boolean }) => (o?.includeArchived ? [TOOL_SUMMARY, archived] : [TOOL_SUMMARY])),
+      listToolsPage: vi.fn().mockImplementation(async (o: { includeArchived?: boolean }) => (o?.includeArchived ? { items: [TOOL_SUMMARY, archived], totalCount: 2 } : { items: [TOOL_SUMMARY], totalCount: 1 })),
     });
     renderHub(<AgentHubPage />, { codes: [...VIEW, PERMISSIONS.toolsArchive], url, clients: { toolCatalogClient: client } });
     await screen.findByRole('table', { name: 'Tools' });
     expect(screen.queryByText('old_tool')).not.toBeInTheDocument();
     fireEvent.click(screen.getByLabelText('Show archived'));
     expect(await screen.findByText('old_tool')).toBeInTheDocument();
-    expect(client.listTools).toHaveBeenLastCalledWith({ projectId: null, includeArchived: true });
+    expect(client.listToolsPage).toHaveBeenLastCalledWith({ projectId: null, includeArchived: true }, 1, 25);
 
     fireEvent.click(screen.getByRole('button', { name: 'Unarchive old_tool' }));
     await waitFor(() => expect(client.unarchiveTool).toHaveBeenCalledWith('t2'));

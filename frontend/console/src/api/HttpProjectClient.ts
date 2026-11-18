@@ -2,7 +2,8 @@
  * File: HttpProjectClient.ts
  * The real `IProjectClient` implementation, against the real Gateway routes in `ProjectsController.cs`.
  */
-import { apiFetch } from './httpClient';
+import { apiFetch, fetchAllPages, fetchPage } from './httpClient';
+import type { Paged } from './types';
 import type { IProjectClient, ProjectMember, ProjectSummary } from './IProjectClient';
 
 /** HTTP-backed `IProjectClient`. */
@@ -39,7 +40,12 @@ export class HttpProjectClient implements IProjectClient {
 
   /** @inheritdoc */
   listMembers(projectId: string): Promise<ProjectMember[]> {
-    return apiFetch<ProjectMember[]>(`/api/v1/projects/${encodeURIComponent(projectId)}/members`);
+    return fetchAllPages<ProjectMember>(`/api/v1/projects/${encodeURIComponent(projectId)}/members`);
+  }
+
+  /** @inheritdoc */
+  listMembersPage(projectId: string, page: number, pageSize: number): Promise<Paged<ProjectMember>> {
+    return fetchPage<ProjectMember>(`/api/v1/projects/${encodeURIComponent(projectId)}/members`, page, pageSize);
   }
 
   /** @inheritdoc */

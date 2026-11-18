@@ -53,6 +53,23 @@ public sealed class ApprovalInbox : IApprovalInbox
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
+    /// 1. Ask the Approvals service for one page of ids (the project scope and assignee rules are applied in its query,
+    ///    before the count and the page, so the total never counts a task the caller cannot see).
+    /// 2. Enrich only that page's ids; rows the enrichment's project filter drops (defense in depth) also leave the total.
+    /// </remarks>
+    public async Task<ApprovalTaskViewPage> ListPageAsync(TenantId tenantId, ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null)
+    {
+        var ids = await _approvals.ListVisibleTaskIdsPageAsync(state, page, pageSize, cancellationToken).ConfigureAwait(false);
+        var items = ids.Ids.Count == 0 ? Array.Empty<ApprovalTaskView>() : await _reader.GetAsync(tenantId, ids.Ids, cancellationToken, accessibleProjectIds).ConfigureAwait(false);
+        // Defense in depth: if the enrichment's own project filter dropped rows of this page (normally none, because the
+        // Approvals query already filtered), take them off the total too so it never counts a task the caller cannot see.
+        var dropped = ids.Ids.Count - items.Count;
+        return new ApprovalTaskViewPage(items, Math.Max(0, ids.TotalCount - dropped));
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
     /// 1. Ask the Approvals service for the tasks the caller may see (pending and recently closed);
     ///    a task outside both is "not found", the same answer as another tenant's task.
     /// 2. Enrich it, then mask secret asset values (build-asset-secrets) in, and add, the run's input and the preceding node's output: redacted first, then

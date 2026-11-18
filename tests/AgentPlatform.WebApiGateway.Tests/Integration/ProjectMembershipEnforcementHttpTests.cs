@@ -231,7 +231,7 @@ public sealed class ProjectMembershipEnforcementHttpTests : IClassFixture<AuthAn
         Assert.Equal(HttpStatusCode.NoContent, (await AssetAsync("Author", null)).Status);
         Assert.Equal(HttpStatusCode.NoContent, (await AssetAsync("Admin", _projectB)).Status);
 
-        var listed = (await GetAsync("Author", "/api/v1/assets")).Json.EnumerateArray()
+        var listed = (await GetAsync("Author", "/api/v1/assets")).Json.GetProperty("items").EnumerateArray()
             .Select(x => x.GetProperty("projectId").ValueKind == JsonValueKind.Null ? Guid.Empty : x.GetProperty("projectId").GetGuid()).ToList();
         Assert.Contains(_projectA, listed);
         Assert.Contains(Guid.Empty, listed);
