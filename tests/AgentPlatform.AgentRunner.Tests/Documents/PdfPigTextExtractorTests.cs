@@ -1,31 +1,36 @@
 // File: PdfPigTextExtractorTests.cs
-// The REAL PdfPig adapter (PdfPigTextExtractor) against documents written by the independent TestPdfBuilder (bytes the adapter did not produce), with no
-// database and no artifact store. Covered: text, a table found by column alignment, several pages, a scanned (image-only) page, mixed text and scanned
+// The REAL PDF reading path against documents written by the independent TestPdfBuilder (bytes the adapter did not produce), with no database and no
+// artifact store. The fixture tests run through the REAL WORKER PROCESS (OutOfProcessPdfTextExtractor starting AgentPlatform.AgentRunner.Pdf.Worker), exactly as
+// the Runner does; a few rules that need no process (the in-worker extractor's own refusals, the character filter, the options) call PdfPigTextExtractor
+// directly. Covered: text, a table found by column alignment, several pages, a scanned (image-only) page, mixed text and scanned
 // pages, metadata (short and control-character-stripped), and every failure code (NOT_A_PDF, INVALID_PDF for garbage and for a truncated file,
 // DOCUMENT_TOO_LARGE for a file over the cap and for a decompression bomb, PDF_ENCRYPTED, PARSE_TIMEOUT), the page cap with the truncated flag, the
-// per-page character cap, a hostile file (JavaScript action, embedded file, launch action and a link to a loopback listener) that is parsed with no
-// execution, no file access and no network traffic, and the parse-slot bound that keeps a stuck parse from taking more than its slot.
+// per-page character cap, the total character cap, the letters cap, WinAnsi characters, a hostile file (JavaScript action, embedded file, launch action and a link to a loopback listener) that is parsed with no
+// execution, no file access and no network traffic (with a positive control that the listener would see a connection). The process boundary itself
+// (crash, kill, memory, slots, cancellation, contract hygiene) is proved in PdfWorkerIsolationTests.
 // No test fixture is committed: every document is generated in memory.
 
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using AgentPlatform.AgentRunner.Application.Documents;
 using AgentPlatform.AgentRunner.Pdf.PdfPig;
-using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace AgentPlatform.AgentRunner.Tests.Documents;
 
-/// <summary>Tests of the PdfPig adapter.</summary>
+/// <summary>Tests of the PDF reading path through the worker process.</summary>
+[Collection(PdfWorkerCollection.Name)]
 public sealed class PdfPigTextExtractorTests
 {
-    private static PdfPigTextExtractor Extractor(int slots = 2) => new(slots, NullLogger<PdfPigTextExtractor>.Instance);
-
     private static PdfExtractionLimits Limits(int? maxPages = null, bool tables = true) => new DocumentReadingOptions().ToLimits(maxPages, tables);
 
-    private static Task<PdfExtractionResult> ReadAsync(byte[] bytes, PdfExtractionLimits? limits = null) =>
-        Extractor().ExtractAsync(bytes, limits ?? Limits(), CancellationToken.None);
+    private static async Task<PdfExtractionResult> ReadAsync(byte[] bytes, PdfExtractionLimits? limits = null, CancellationToken cancellationToken = default)
+    {
+        using var extractor = WorkerTestKit.Create();
+        return await extractor.ExtractAsync(bytes, limits ?? Limits(), cancellationToken);
+    }
 
     /// <summary>An invoice-like page returns its text in reading order, with the right page count.</summary>
     [Fact]
@@ -176,18 +181,41 @@ public sealed class PdfPigTextExtractorTests
         Assert.Equal(DocumentReadingCodes.DocumentTooLarge, result.ErrorCode);
     }
 
-    /// <summary>A small file that inflates far beyond the per-stream cap is refused as DOCUMENT_TOO_LARGE, without holding the inflated bytes.</summary>
+    /// <summary>A small file that inflates far beyond the per-stream cap is refused as DOCUMENT_TOO_LARGE (the memory side is measured, outside this process, in PdfWorkerIsolationTests; this test asserts no process-global counter).</summary>
     [Fact]
     public async Task DecompressionBomb_IsRefused()
     {
         var bomb = TestPdfBuilder.Bomb(200L * 1024 * 1024);
         Assert.True(bomb.Length < 1024 * 1024, "the bomb itself is small: " + bomb.Length);
-        var before = GC.GetTotalMemory(forceFullCollection: true);
 
         var result = await ReadAsync(bomb);
 
         Assert.Equal(DocumentReadingCodes.DocumentTooLarge, result.ErrorCode);
-        Assert.True(GC.GetTotalMemory(forceFullCollection: true) - before < 64L * 1024 * 1024, "the inflated bytes were not kept");
+        Assert.Empty(result.Pages);
+    }
+
+    /// <summary>A content stream that inflates to more than the 4 MiB per-page content budget (still far below the 16 MiB per-stream cap) is refused before a page is built.</summary>
+    [Fact]
+    public async Task PageContentBudget_RefusesAnOversizedContentStream()
+    {
+        var result = await ReadAsync(TestPdfBuilder.Bomb(6L * 1024 * 1024));
+
+        Assert.Equal(DocumentReadingCodes.DocumentTooLarge, result.ErrorCode);
+    }
+
+    /// <summary>The in-worker extractor, called directly, refuses a size-cap breach and a non-PDF before parsing, never throws on garbage, and honours the caller's cancellation (no process involved).</summary>
+    [Fact]
+    public async Task InWorkerExtractor_RefusesWithoutParsing_AndNeverThrowsOnGarbage()
+    {
+        var direct = new PdfPigTextExtractor();
+
+        Assert.Equal(DocumentReadingCodes.NotAPdf, (await direct.ExtractAsync(Encoding.ASCII.GetBytes("<html/>"), Limits(), CancellationToken.None)).ErrorCode);
+        Assert.Equal(DocumentReadingCodes.DocumentTooLarge, (await direct.ExtractAsync(TestPdfBuilder.Invoice(), Limits() with { MaxInputBytes = 100 }, CancellationToken.None)).ErrorCode);
+        Assert.Equal(DocumentReadingCodes.InvalidPdf, (await direct.ExtractAsync(Encoding.ASCII.GetBytes("%PDF-1.4\n" + new string('Z', 4000)), Limits(), CancellationToken.None)).ErrorCode);
+        Assert.True((await direct.ExtractAsync(TestPdfBuilder.Invoice(), Limits(), CancellationToken.None)).IsOk);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => direct.ExtractAsync(TestPdfBuilder.Invoice(), Limits(), cancelled.Token));
     }
 
     /// <summary>A document that needs a password is PDF_ENCRYPTED and no password is tried.</summary>
@@ -262,12 +290,18 @@ public sealed class PdfPigTextExtractorTests
         Assert.Equal(TimeSpan.FromSeconds(DocumentReadingLimits.MaxTotalSeconds), limits.TotalTimeout);
         Assert.Equal(TimeSpan.FromSeconds(DocumentReadingLimits.MaxPageSeconds), limits.PageTimeout);
         Assert.Equal(DocumentReadingLimits.MaxConcurrentParses, raised.EffectiveConcurrency());
+        Assert.Equal(DocumentReadingLimits.DefaultConcurrentParses, new DocumentReadingOptions().EffectiveConcurrency());
+        Assert.Equal(DocumentReadingLimits.DefaultConcurrentParses, new DocumentReadingOptions { MaxConcurrentParses = 0 }.EffectiveConcurrency());
+        Assert.Equal(DocumentReadingLimits.MaxWorkerMemoryMiB * 1024L * 1024L, new DocumentReadingOptions { WorkerMemoryLimitMiB = 999999 }.EffectiveWorkerMemoryBytes());
+        Assert.Equal(DocumentReadingLimits.DefaultWorkerMemoryMiB * 1024L * 1024L, new DocumentReadingOptions().EffectiveWorkerMemoryBytes());
+        Assert.Equal(512L * 1024 * 1024, new DocumentReadingOptions { WorkerMemoryLimitMiB = 512 }.EffectiveWorkerMemoryBytes());
+        Assert.Equal(128L * 1024 * 1024, new DocumentReadingOptions { WorkerMemoryLimitMiB = 1 }.EffectiveWorkerMemoryBytes());
         Assert.Equal(7, new DocumentReadingOptions { MaxPages = 7 }.ToLimits(null, true).MaxPages);
         Assert.Equal(3, new DocumentReadingOptions { MaxPages = 7 }.ToLimits(3, true).MaxPages);
         Assert.Equal(DocumentReadingLimits.MaxPages, new DocumentReadingOptions { MaxPages = 0 }.ToLimits(null, true).MaxPages);
     }
 
-    /// <summary>A parse that cannot finish inside its deadline returns PARSE_TIMEOUT (a 1 ms deadline over a 200-page document).</summary>
+    /// <summary>A parse that cannot finish inside its deadline returns PARSE_TIMEOUT (a 1 ms deadline over a 200-page document: the worker is killed or stops itself).</summary>
     [Fact]
     public async Task TightDeadline_IsParseTimeout()
     {
@@ -279,36 +313,6 @@ public sealed class PdfPigTextExtractorTests
         Assert.Equal(DocumentReadingCodes.ParseTimeout, result.ErrorCode);
     }
 
-    /// <summary>A stuck parse keeps its one parse slot: later calls wait for a slot and time out instead of starting more threads, and once the stuck parse ends the extractor works again.</summary>
-    [Fact]
-    public async Task StuckParse_CannotTakeMoreThanItsSlot()
-    {
-        using var release = new ManualResetEventSlim(false);
-        var started = 0;
-        var extractor = new PdfPigTextExtractor(1, NullLogger<PdfPigTextExtractor>.Instance, (content, limits, token) =>
-        {
-            Interlocked.Increment(ref started);
-            release.Wait(); // ignores the deadline on purpose: a parse stuck inside one page
-            return new PdfExtractionResult(null, 1, new[] { new PdfPageResult(1, "done", Array.Empty<PdfTable>(), 4, false) }, PdfMetadata.Empty, false);
-        });
-        var pdf = TestPdfBuilder.Invoice();
-        var tight = Limits() with { TotalTimeout = TimeSpan.FromMilliseconds(200) };
-
-        var first = await extractor.ExtractAsync(pdf, tight, CancellationToken.None);
-        var second = await extractor.ExtractAsync(pdf, tight, CancellationToken.None);
-        var third = await extractor.ExtractAsync(pdf, tight, CancellationToken.None);
-
-        Assert.Equal(DocumentReadingCodes.ParseTimeout, first.ErrorCode);
-        Assert.Equal(DocumentReadingCodes.ParseTimeout, second.ErrorCode);
-        Assert.Equal(DocumentReadingCodes.ParseTimeout, third.ErrorCode);
-        Assert.Equal(1, Volatile.Read(ref started)); // only the first call ever got a thread
-
-        release.Set();
-        var recovered = await extractor.ExtractAsync(pdf, Limits(), CancellationToken.None);
-        Assert.True(recovered.IsOk, recovered.ErrorCode);
-        Assert.Equal(2, Volatile.Read(ref started));
-    }
-
     /// <summary>The caller's own cancellation is not turned into a PARSE_TIMEOUT answer.</summary>
     [Fact]
     public async Task CallerCancellation_IsRethrown()
@@ -316,10 +320,15 @@ public sealed class PdfPigTextExtractorTests
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Extractor().ExtractAsync(TestPdfBuilder.Invoice(), Limits(), cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ReadAsync(TestPdfBuilder.Invoice(), Limits(), cts.Token));
     }
 
-    /// <summary>A hostile document (JavaScript open action, an embedded file whose name is a path, a launch action and a link to a loopback listener) is parsed as plain content: the text is read, no file is created, and no network connection is made.</summary>
+    /// <summary>
+    /// A hostile document (JavaScript open action, an embedded file whose name is a path, a launch action and a link to a loopback listener) is parsed as plain
+    /// content: the text is read, no file is created, and no connection reaches the listener. This guards FILE and NETWORK side effects only (it does not prove
+    /// anything about CPU or memory use). A positive control first: one deliberate client connection must be counted, so a listener that could not see a
+    /// connection would fail the test instead of passing it.
+    /// </summary>
     [Fact]
     public async Task HostileContent_IsParsedWithoutExecutionFileAccessOrNetwork()
     {
@@ -344,6 +353,15 @@ public sealed class PdfPigTextExtractorTests
             }
         });
 
+        using (var control = new TcpClient())
+        {
+            await control.ConnectAsync(IPAddress.Loopback, port);
+            await WaitForAsync(() => Volatile.Read(ref connections) == 1, "the listener did not see the positive-control connection");
+        }
+
+        Assert.Equal(1, Volatile.Read(ref connections));
+        Interlocked.Exchange(ref connections, 0);
+
         var escapedMarker = marker.Replace("\\", "\\\\", StringComparison.Ordinal);
         var extra = new Dictionary<int, (string, byte[]?)>
         {
@@ -360,14 +378,83 @@ public sealed class PdfPigTextExtractorTests
         };
 
         var result = await ReadAsync(TestPdfBuilder.Build(new[] { TestPdfBuilder.TextPage("Harmless visible text") }, options));
-        await Task.Delay(300);
         listener.Stop();
         await accept;
 
         Assert.True(result.IsOk, result.ErrorCode);
         Assert.Contains("Harmless visible text", result.Pages[0].Text, StringComparison.Ordinal);
         Assert.False(File.Exists(marker), "the embedded file or launch target was touched");
-        Assert.Equal(0, connections);
+        Assert.Equal(0, Volatile.Read(ref connections));
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition, string failure)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!condition())
+        {
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), failure);
+            await Task.Delay(10);
+        }
+    }
+
+    // ---- caps: total characters, letters, WinAnsi ----
+
+    /// <summary>The total character cap stops reading after the page that reaches it, keeps the earlier pages and sets truncated.</summary>
+    [Fact]
+    public async Task TotalCharacterCap_StopsReading_AndFlagsTruncated()
+    {
+        var pages = Enumerable.Range(1, 6).Select(i => TestPdfBuilder.TextPage("Page " + i + " " + new string('x', 60))).ToList();
+        var limits = new DocumentReadingOptions { MaxTotalChars = 150 }.ToLimits(null, true);
+
+        var result = await ReadAsync(TestPdfBuilder.Build(pages), limits);
+
+        Assert.True(result.IsOk, result.ErrorCode);
+        Assert.Equal(6, result.PageCount);
+        Assert.True(result.Truncated);
+        Assert.InRange(result.Pages.Count, 2, 3);
+        Assert.True(result.Pages.Sum(p => p.Text.Length) <= 150);
+        Assert.True(result.Pages[^1].TextCut || result.Pages.Count < 6);
+    }
+
+    /// <summary>A page with more letters than the per-page cap takes the letters-capped path: only the first letters are laid out, the text is cut, the count says "more than the cap", and the result is truncated.</summary>
+    [Fact]
+    public async Task LettersCap_IsHit_ByAPageWithMoreLettersThanTheCap()
+    {
+        var limits = new DocumentReadingOptions { MaxCharsPerPage = 50 }.ToLimits(null, true);
+        var page = new PageSpec(new[] { new TextItem(72, 700, new string('q', 400)) });
+
+        var result = await ReadAsync(TestPdfBuilder.Build(new[] { page }), limits);
+
+        var read = Assert.Single(result.Pages);
+        Assert.True(read.TextCut);
+        Assert.Equal(50, read.Text.Length);
+        Assert.Equal(51, read.CharCount);
+        Assert.True(result.Truncated);
+    }
+
+    /// <summary>WinAnsi characters (an accented letter and the euro sign) written by the builder come back as the right Unicode characters.</summary>
+    [Fact]
+    public async Task WinAnsiCharacters_AreDecoded()
+    {
+        var result = await ReadAsync(TestPdfBuilder.Build(new[] { TestPdfBuilder.TextPage("Café Crème 12€") }));
+
+        Assert.True(result.IsOk, result.ErrorCode);
+        Assert.Contains("Café Crème 12€", result.Pages[0].Text, StringComparison.Ordinal);
+    }
+
+    /// <summary>NEEDS_OCR logic at the extractor: a document that opens with no text on the pages read, when the page cap hid the rest, is flagged truncated (the runtime must then not call it a scan).</summary>
+    [Fact]
+    public async Task ScannedPagesThenText_WithTheCapHidingTheText_IsTruncatedWithNoTextLayer()
+    {
+        var pages = Enumerable.Range(1, 200).Select(_ => TestPdfBuilder.ScannedPage()).Append(TestPdfBuilder.TextPage("Invoice total 5")).ToList();
+
+        var result = await ReadAsync(TestPdfBuilder.Build(pages));
+
+        Assert.True(result.IsOk, result.ErrorCode);
+        Assert.Equal(201, result.PageCount);
+        Assert.Equal(200, result.Pages.Count);
+        Assert.False(result.HasTextLayer);
+        Assert.True(result.Truncated);
     }
 
     /// <summary>The metadata cleaner strips control characters and cuts long values.</summary>

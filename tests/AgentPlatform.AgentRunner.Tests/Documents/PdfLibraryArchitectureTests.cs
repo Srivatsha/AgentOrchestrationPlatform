@@ -7,6 +7,8 @@
 //   * the adapter's PackageReference to the library is pinned to one exact version (no range, no wildcard);
 //   * the seam lives in the Application project, which still references only Domain and holds no package, and the adapter references nothing but the Application project;
 //   * the Infrastructure project reaches the adapter only by project reference, and no host Program.cs mentions the library;
+//   * the PDF worker executable (AgentPlatform.AgentRunner.Pdf.Worker) references only the adapter project and no package, is shipped by the Runner host's
+//     project reference, and talks only through the raw standard streams (never Console.Write, never a console logger);
 //   * no code in the chunk writes to the console.
 
 using System.Text.RegularExpressions;
@@ -19,6 +21,7 @@ namespace AgentPlatform.AgentRunner.Tests.Documents;
 public sealed class PdfLibraryArchitectureTests
 {
     private const string Adapter = "AgentPlatform.AgentRunner.Pdf.PdfPig";
+    private const string WorkerProject = "AgentPlatform.AgentRunner.Pdf.Worker";
 
     private static string RepositoryRoot()
     {
@@ -110,8 +113,35 @@ public sealed class PdfLibraryArchitectureTests
         foreach (var program in Files("Program.cs"))
         {
             Assert.DoesNotContain("UglyToad", File.ReadAllText(program), StringComparison.Ordinal);
-            Assert.DoesNotContain("PdfPig", File.ReadAllText(program), StringComparison.Ordinal);
+            // The worker executable is the one program that names the ADAPTER's namespace (it calls the adapter's worker host); it still never names the library.
+            var text = File.ReadAllText(program).Replace(Adapter, string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain("PdfPig", text, StringComparison.Ordinal);
         }
+    }
+
+    /// <summary>The worker executable is a thin program: it references only the adapter, no package; it uses the raw standard streams; the Runner host references it so it ships beside the Runner; no other executable project references the adapter's parser.</summary>
+    [Fact]
+    public void Worker_IsAThinExe_ThatShipsBesideTheRunner()
+    {
+        var project = Files("*.csproj").Single(p => Path.GetFileNameWithoutExtension(p) == WorkerProject);
+        var document = XDocument.Load(project);
+        Assert.Empty(document.Descendants("PackageReference"));
+        Assert.Equal(new[] { Adapter }, document.Descendants("ProjectReference").Select(e => Path.GetFileNameWithoutExtension(((string?)e.Attribute("Include") ?? string.Empty).Replace('\\', '/'))).ToArray());
+        Assert.Equal("Exe", document.Descendants("OutputType").Single().Value);
+
+        var program = File.ReadAllText(Path.Combine(Path.GetDirectoryName(project)!, "Program.cs"));
+        Assert.Contains("Console.OpenStandardInput", program, StringComparison.Ordinal);
+        Assert.Contains("Console.OpenStandardOutput", program, StringComparison.Ordinal);
+
+        var runner = Files("*.csproj").Single(p => Path.GetFileNameWithoutExtension(p) == "AgentPlatform.AgentRunner.Worker");
+        Assert.Contains(XDocument.Load(runner).Descendants("ProjectReference"), e => ((string?)e.Attribute("Include") ?? string.Empty).Contains(WorkerProject, StringComparison.Ordinal));
+
+        var referencingAdapter = Files("*.csproj")
+            .Where(p => XDocument.Load(p).Descendants("ProjectReference").Any(e => ((string?)e.Attribute("Include") ?? string.Empty).Contains(Adapter, StringComparison.Ordinal)))
+            .Select(p => Path.GetFileNameWithoutExtension(p))
+            .OrderBy(n => n, StringComparer.Ordinal)
+            .ToList();
+        Assert.Equal(new[] { "AgentPlatform.AgentRunner.Infrastructure", "AgentPlatform.AgentRunner.Pdf.Worker", "AgentPlatform.AgentRunner.Tests" }, referencingAdapter);
     }
 
     /// <summary>None of the chunk's source files writes to the console or adds the console logger.</summary>
@@ -122,12 +152,13 @@ public sealed class PdfLibraryArchitectureTests
         {
             Path.Combine("src", "AgentRunner", Adapter),
             Path.Combine("src", "AgentRunner", "AgentPlatform.AgentRunner.Application", "Documents"),
+            Path.Combine("src", "AgentRunner", WorkerProject),
         }.Select(p => Path.Combine(RepositoryRoot(), p)).SelectMany(d => Directory.EnumerateFiles(d, "*.cs", SearchOption.AllDirectories)).Where(p => !IsBuildOutput(p))
             .Concat(new[] { "ReadDocumentRuntime.cs", "DocumentsAwareConnectorRegistry.cs" }.SelectMany(n => Files(n)))
             .Concat(Files("DocumentReadingServiceCollectionExtensions.cs"))
             .ToList();
 
-        Assert.True(chunkFiles.Count >= 7, "found " + chunkFiles.Count);
+        Assert.True(chunkFiles.Count >= 13, "found " + chunkFiles.Count);
         foreach (var file in chunkFiles)
         {
             var code = string.Join('\n', File.ReadAllLines(file).Where(l => !l.TrimStart().StartsWith("//", StringComparison.Ordinal)));

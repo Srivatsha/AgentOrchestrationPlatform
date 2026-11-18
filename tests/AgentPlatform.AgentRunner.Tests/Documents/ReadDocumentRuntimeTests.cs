@@ -1,6 +1,6 @@
 // File: ReadDocumentRuntimeTests.cs
 // The built-in read_document operation (build-pdf-document-reading) over the REAL implementations: a real SQL Server database (AGENTPLATFORM_TEST_DATABASE),
-// the real composed Runner container (AddAgentRunnerInfrastructureCore, which composes the real PdfPig adapter, ReadDocumentRuntime, the real artifact
+// the real composed Runner container (AddAgentRunnerInfrastructureCore, which composes the real out-of-process PDF extractor and its worker executable, ReadDocumentRuntime, the real artifact
 // writer and reader with encryption over the Local store, the real catalog writer and reader, and the real tool binding), documents produced by the
 // independent TestPdfBuilder, and the real ToolRunNodeExecutor and AgentInvokeNodeExecutor (the latter against an in-process stub provider that speaks the
 // Anthropic wire format). The recording session provider is the only double: it lets a test prove that no credential session is ever opened.
@@ -24,6 +24,7 @@ using AgentPlatform.AgentRunner.Domain.Enums;
 using AgentPlatform.AgentRunner.Infrastructure.AgentInvoke;
 using AgentPlatform.AgentRunner.Infrastructure.NodeExecutors;
 using AgentPlatform.AgentRunner.Tests.TestSupport;
+using AgentPlatform.AgentToolkit.Application.Definitions;
 using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.AgentToolkit.Application.Services;
 using AgentPlatform.AgentToolkit.Infrastructure.Registry;
@@ -41,15 +42,46 @@ using static AgentPlatform.AgentRunner.Tests.TestSupport.DefinitionRig;
 
 namespace AgentPlatform.AgentRunner.Tests.Documents;
 
-/// <summary>A PDF extractor that never returns in time, to prove the timeout mapping.</summary>
-internal sealed class TimeoutExtractor : IPdfTextExtractor
+/// <summary>A PDF extractor that always answers one failure code, to prove how the runtime maps each code (the extraction itself is proved elsewhere).</summary>
+internal sealed class FixedCodeExtractor : IPdfTextExtractor
 {
+    private readonly string _code;
+
+    /// <summary>Creates the extractor.</summary>
+    /// <param name="code">The code every call returns.</param>
+    public FixedCodeExtractor(string code) => _code = code;
+
     /// <inheritdoc/>
     public Task<PdfExtractionResult> ExtractAsync(ReadOnlyMemory<byte> content, PdfExtractionLimits limits, CancellationToken cancellationToken) =>
-        Task.FromResult(PdfExtractionResult.Fail(DocumentReadingCodes.ParseTimeout));
+        Task.FromResult(PdfExtractionResult.Fail(_code));
+}
+
+/// <summary>An artifact reader that counts how many times the plaintext of a document was read (the bytes are never read for a refused document).</summary>
+internal sealed class RecordingContentReader : IArtifactContentReader
+{
+    private readonly IArtifactContentReader _inner;
+    private int _plaintextReads;
+
+    /// <summary>Creates the recorder.</summary>
+    /// <param name="inner">The real reader.</param>
+    public RecordingContentReader(IArtifactContentReader inner) => _inner = inner;
+
+    /// <summary>How many times ReadPlaintextAsync was called.</summary>
+    public int PlaintextReads => Volatile.Read(ref _plaintextReads);
+
+    /// <inheritdoc/>
+    public Task<ArtifactMetadata?> FindReadableAsync(Guid tenantId, Guid artifactId, CancellationToken cancellationToken) => _inner.FindReadableAsync(tenantId, artifactId, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<byte[]> ReadPlaintextAsync(ArtifactMetadata metadata, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref _plaintextReads);
+        return _inner.ReadPlaintextAsync(metadata, cancellationToken);
+    }
 }
 
 /// <summary>read_document through the runtime, the tool.run step, the agent path, promotion and catalog registration.</summary>
+[Collection(PdfWorkerCollection.Name)]
 public sealed class ReadDocumentRuntimeTests
 {
     private const string ProjectKey = "sk-test-document-project-0123456789";
@@ -143,6 +175,7 @@ public sealed class ReadDocumentRuntimeTests
         var result = Parse(await world.ReadAsync(id));
 
         Assert.Equal(1, result.GetProperty("rowCount").GetInt32());
+        Assert.True(result.GetProperty("untrusted").GetBoolean());
         var page = result.GetProperty("records")[0];
         Assert.Equal(1, page.GetProperty("page").GetInt32());
         Assert.True(page.GetProperty("hasText").GetBoolean());
@@ -373,11 +406,15 @@ public sealed class ReadDocumentRuntimeTests
         Assert.True((await raised.ReadAsync(await StoreAsync(raised.Rig, bigPdf))).IsOk);
     }
 
-    /// <summary>A parse that times out is PARSE_TIMEOUT, a tool failure that is not Transient (a retry of the same file would not help).</summary>
+    /// <summary>
+    /// A parse that times out is PARSE_TIMEOUT, a tool failure that is not Transient (a retry of the same file would not help). The extractor here is a
+    /// DELIBERATE fake that answers PARSE_TIMEOUT at once: this test is about how the runtime, the binding and tool.run MAP the code. The real timeout (a
+    /// killed worker process) is proved in PdfWorkerIsolationTests.
+    /// </summary>
     [Fact]
     public async Task ParseTimeout_IsAToolFailure_NotTransient()
     {
-        await using var world = await CreateAsync(replace: services => services.AddSingleton<IPdfTextExtractor, TimeoutExtractor>());
+        await using var world = await CreateAsync(replace: services => services.AddSingleton<IPdfTextExtractor>(new FixedCodeExtractor(DocumentReadingCodes.ParseTimeout)));
         var id = await StoreAsync(world.Rig, InvoicePdf());
 
         var outcome = await world.ReadAsync(id);
@@ -391,6 +428,113 @@ public sealed class ReadDocumentRuntimeTests
         Assert.Equal(NodeExecutionStatus.Failed, run.Status);
         Assert.Equal(NodeErrorCategory.ToolFailure, run.ErrorCategory);
         Assert.StartsWith("PARSE_TIMEOUT:", run.ErrorMessage);
+    }
+
+    /// <summary>PARSE_FAILED (the isolated parser crashed or hit its memory limit) and DOCUMENT_RUNTIME_UNAVAILABLE (no worker on this host) are tool failures with fixed text, never Transient; the tool.run step is a ToolFailure. The extractor is a deliberate fake: the real crash is the next test.</summary>
+    [Fact]
+    public async Task ParseFailed_AndRuntimeUnavailable_AreToolFailures_NotTransient()
+    {
+        foreach (var code in new[] { DocumentReadingCodes.ParseFailed, DocumentReadingCodes.RuntimeUnavailable })
+        {
+            await using var world = await CreateAsync(replace: services => services.AddSingleton<IPdfTextExtractor>(new FixedCodeExtractor(code)));
+            var id = await StoreAsync(world.Rig, InvoicePdf());
+
+            var outcome = await world.ReadAsync(id);
+
+            Assert.Equal(code, outcome.ErrorCode);
+            Assert.Equal(DocumentReadingCodes.MessageFor(code), outcome.ErrorMessage);
+            Assert.Equal(ReadDocumentFailureKind.Failed, outcome.Kind);
+            var call = await BindingFor(world).InvokeAsync(new ToolInvocationRequest(world.Rig.RunId, "c", world.Tool.ToolName, "{\"artifactId\":\"" + id + "\"}"), default);
+            Assert.False(call.Succeeded);
+            Assert.Equal(ToolInvocationErrorKind.TargetRejected, call.ErrorKind);
+            var run = await ExecutorOf(world.Rig).ExecuteAsync(Ctx(world, "{\"artifactId\":\"" + id + "\"}"), default);
+            Assert.Equal(NodeExecutionStatus.Failed, run.Status);
+            Assert.Equal(NodeErrorCategory.ToolFailure, run.ErrorCategory);
+            Assert.StartsWith(code + ":", run.ErrorMessage);
+        }
+    }
+
+    /// <summary>A real stack-overflow document (a page tree 100,000 levels deep) read through the real runtime and the real worker: a non-Transient failure with fixed text, no worker text in the logs, and a valid document read right after.</summary>
+    [WorkerFact]
+    public async Task HostileDocument_EndToEnd_IsAFixedFailure_AndTheNextReadWorks()
+    {
+        await using var world = await CreateAsync();
+        var hostile = await StoreAsync(world.Rig, HostilePdfs.Build("pagetree-deep", 100000));
+
+        var outcome = await world.ReadAsync(hostile);
+
+        Assert.False(outcome.IsOk);
+        Assert.Contains(outcome.ErrorCode, new[] { DocumentReadingCodes.ParseFailed, DocumentReadingCodes.InvalidPdf, DocumentReadingCodes.ParseTimeout });
+        Assert.NotEqual(ReadDocumentFailureKind.Transient, outcome.Kind);
+        Assert.Equal(DocumentReadingCodes.MessageFor(outcome.ErrorCode!), outcome.ErrorMessage);
+        var logs = string.Join('\n', world.Rig.Logs.Lines);
+        Assert.DoesNotContain("Stack overflow", logs, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Ugly" + "Toad", logs, StringComparison.Ordinal);
+        Assert.True((await world.ReadAsync(await StoreAsync(world.Rig, InvoicePdf()))).IsOk);
+    }
+
+    /// <summary>The size check happens BEFORE the bytes are read: for an over-cap document the artifact's plaintext is never requested (a recording reader proves it); for an in-cap document it is requested exactly once.</summary>
+    [Fact]
+    public async Task OversizedDocument_IsRefusedBeforeItsBytesAreRead()
+    {
+        await using var world = await CreateAsync(new Dictionary<string, string?> { ["DocumentReading:MaxInputBytes"] = "2048" });
+        var bigPdf = TestPdfBuilder.Build(Enumerable.Range(1, 40).Select(i => TestPdfBuilder.TextPage("Padding text for page number " + i + new string('.', 200))).ToList());
+        Assert.True(bigPdf.Length > 2048);
+        var smallPdf = TestPdfBuilder.Build(new[] { TestPdfBuilder.TextPage("tiny") });
+        Assert.True(smallPdf.Length < 2048, "the small document must be under the cap: " + smallPdf.Length);
+        var big = await StoreAsync(world.Rig, bigPdf);
+        var small = await StoreAsync(world.Rig, smallPdf);
+        var reader = new RecordingContentReader(world.Rig.Provider.GetRequiredService<IArtifactContentReader>());
+        var runtime = new ReadDocumentRuntime(
+            reader, world.Rig.Provider.GetRequiredService<IRunAttributionReader>(), world.Rig.Provider.GetRequiredService<IPdfTextExtractor>(),
+            world.Rig.Provider.GetRequiredService<IResultArtifactSink>(), world.Rig.Provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<DocumentReadingOptions>>(),
+            world.Rig.Provider.GetRequiredService<ILogger<ReadDocumentRuntime>>());
+
+        var refused = await runtime.ReadAsync(new ReadDocumentCall(world.Rig.World.TenantId, world.Rig.RunId, "n", world.ToolVersionId, "{\"artifactId\":\"" + big + "\"}"), default);
+
+        Assert.Equal(DocumentReadingCodes.DocumentTooLarge, refused.ErrorCode);
+        Assert.Equal(0, reader.PlaintextReads);
+        var accepted = await runtime.ReadAsync(new ReadDocumentCall(world.Rig.World.TenantId, world.Rig.RunId, "n", world.ToolVersionId, "{\"artifactId\":\"" + small + "\"}"), default);
+        Assert.True(accepted.IsOk, accepted.ErrorCode);
+        Assert.Equal(1, reader.PlaintextReads);
+    }
+
+    /// <summary>Concurrent reads through the runtime on a two-slot extractor, released together by a barrier: the number of workers alive at once never passes two (by the extractor's own record and by counting real processes), and every call completes with a result.</summary>
+    [WorkerFact]
+    public async Task ConcurrentReads_NeverExceedTheWorkerLimit_AndAllComplete()
+    {
+        var recorder = new WorkerRecorder();
+        await using var world = await CreateAsync(replace: services => services.AddSingleton<IPdfTextExtractor>(WorkerTestKit.Create(slots: 2, recorder: recorder, slotWait: TimeSpan.FromSeconds(20))));
+        var ids = new List<Guid>();
+        for (var i = 0; i < 5; i++)
+        {
+            ids.Add(await StoreAsync(world.Rig, TestPdfBuilder.Invoice()));
+        }
+
+        using var barrier = new Barrier(ids.Count);
+        var peakProcesses = 0;
+        using var stop = new CancellationTokenSource();
+        var sampler = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                peakProcesses = Math.Max(peakProcesses, WorkerTestKit.RunningWorkers());
+                await Task.Delay(10);
+            }
+        });
+
+        var outcomes = await Task.WhenAll(ids.Select(id => Task.Run(() =>
+        {
+            barrier.SignalAndWait();
+            return world.ReadAsync(id);
+        })));
+        stop.Cancel();
+        await sampler;
+
+        Assert.All(outcomes, o => Assert.True(o.IsOk, o.ErrorCode));
+        Assert.Equal(5, recorder.Started.Count);
+        Assert.True(recorder.MaxAlive <= 2, "alive at once: " + recorder.MaxAlive);
+        Assert.True(peakProcesses <= 2, "real worker processes at once: " + peakProcesses);
     }
 
     /// <summary>The binding of a runner built without the document runtime refuses the tool with a fixed code and runs nothing.</summary>
@@ -586,6 +730,156 @@ public sealed class ReadDocumentRuntimeTests
         Assert.Equal("OK", delivered.GetProperty("document").GetProperty("status").GetString());
         Assert.Contains("Invoice INV-1001", delivered.GetProperty("records")[0].GetProperty("text").GetString(), StringComparison.Ordinal);
         Assert.Empty(world.Rig.Sessions.Opens);
+    }
+
+    /// <summary>The agent path with a document of more than 50 pages: the first tool result is the summary with an artifact id, the stub's SECOND turn calls read_artifact with that id and gets page 60, and the model's third turn ends the run.</summary>
+    [Fact]
+    public async Task AgentPath_LargeDocument_IsPagedThroughReadArtifact_ToPage60()
+    {
+        var toolName = string.Empty;
+        var artifactText = string.Empty;
+        await using var stub = await StubProviderServer.StartAsync((_, request) =>
+        {
+            var results = ToolResultsOf(request.Body);
+            if (results.Count == 0)
+            {
+                return (200, "{\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_doc\",\"name\":\"" + toolName + "\",\"input\":{\"artifactId\":\"" + artifactText + "\"}}],\"stop_reason\":\"tool_use\",\"usage\":{\"input_tokens\":50,\"output_tokens\":20}}");
+            }
+
+            if (results.Count == 1)
+            {
+                var stored = JsonDocument.Parse(results[0]).RootElement.GetProperty("artifactId").GetString();
+                return (200, "{\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_page\",\"name\":\"read_artifact\",\"input\":{\"artifactId\":\"" + stored + "\",\"offset\":50,\"limit\":10}}],\"stop_reason\":\"tool_use\",\"usage\":{\"input_tokens\":60,\"output_tokens\":20}}");
+            }
+
+            return (200, "{\"content\":[{\"type\":\"text\",\"text\":\"Done.\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":70,\"output_tokens\":9}}");
+        });
+        await using var world = await CreateAsync(new Dictionary<string, string?>
+        {
+            ["LlmGateway:ProviderKeys:KeyEncryptionKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+            ["LlmGateway:Anthropic:BaseAddress"] = stub.BaseAddress.ToString(),
+            ["LlmRouting:ModelAliases:standard:0:ProviderId"] = "anthropic",
+            ["LlmRouting:ModelAliases:standard:0:ModelId"] = "claude-sonnet-5-5",
+        });
+        toolName = world.Tool.ToolName;
+        artifactText = (await StoreAsync(world.Rig, TestPdfBuilder.Build(Enumerable.Range(1, 60).Select(i => TestPdfBuilder.TextPage("Page " + i + " PAGE-MARK-" + i)).ToList()))).ToString();
+        await using (var scope = world.Rig.Provider.CreateAsyncScope())
+        {
+            var keys = scope.ServiceProvider.GetRequiredService<IProviderKeyAdminService>();
+            await keys.SetAsync(new ProviderKeyScope(world.Rig.World.TenantId, null), "anthropic", DefaultKey, world.Rig.World.Author.UserId, default);
+            await keys.SetAsync(new ProviderKeyScope(world.Rig.World.TenantId, world.Rig.ProjectId), "anthropic", ProjectKey, world.Rig.World.Author.UserId, default);
+        }
+
+        var (agentId, versionId) = await CreateAgentAsync(world.Rig.World, "You read documents with the tools.", "standard", 8, 16000, new[] { world.ToolVersionId });
+        var executor = world.Rig.Provider.GetServices<INodeExecutor>().OfType<AgentInvokeNodeExecutor>().Single();
+
+        var result = await executor.ExecuteAsync(Context(world.Rig.RunId, world.Rig.World.TenantId, agentId, versionId, "Read page 60."), CancellationToken.None);
+
+        Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
+        Assert.Equal(3, stub.Requests.Count);
+        var results = ToolResultsOf(stub.Requests[2].Body);
+        Assert.Equal(2, results.Count);
+        var summary = JsonDocument.Parse(results[0]).RootElement;
+        Assert.Equal(60, summary.GetProperty("rowCount").GetInt32());
+        Assert.Equal(50, summary.GetProperty("sample").GetArrayLength());
+        Assert.DoesNotContain("PAGE-MARK-60", results[0], StringComparison.Ordinal);
+        var paged = JsonDocument.Parse(results[1]).RootElement;
+        Assert.Equal(10, paged.GetProperty("returned").GetInt32());
+        Assert.Contains("PAGE-MARK-60", results[1], StringComparison.Ordinal);
+        Assert.Equal(60, paged.GetProperty("records")[9].GetProperty("page").GetInt32());
+        Assert.Empty(world.Rig.Sessions.Opens);
+    }
+
+    // ---- NEEDS_OCR only when the whole document was read ----
+
+    /// <summary>200 scanned pages followed by a text page: the page cap hides the text page, so the result is OK with truncated:true and zero-text page records, never NEEDS_OCR (the document is not known to be a scan).</summary>
+    [Fact]
+    public async Task ScannedPagesThenText_BeyondThePageCap_IsOkAndTruncated_NotNeedsOcr()
+    {
+        await using var world = await CreateAsync();
+        var pages = Enumerable.Range(1, 200).Select(_ => TestPdfBuilder.ScannedPage()).Append(TestPdfBuilder.TextPage("Invoice total 5")).ToList();
+        var id = await StoreAsync(world.Rig, TestPdfBuilder.Build(pages));
+
+        var result = Parse(await world.ReadAsync(id));
+
+        var document = result.GetProperty("document");
+        Assert.Equal("OK", document.GetProperty("status").GetString());
+        Assert.True(document.GetProperty("truncated").GetBoolean());
+        Assert.Equal(201, document.GetProperty("pageCount").GetInt32());
+        Assert.Equal(200, document.GetProperty("pagesRead").GetInt32());
+        Assert.False(document.TryGetProperty("message", out _));
+        Assert.Equal(200, result.GetProperty("rowCount").GetInt32());
+        Assert.All(result.GetProperty("sample").EnumerateArray(), r => Assert.False(r.GetProperty("hasText").GetBoolean()));
+    }
+
+    /// <summary>maxPages:1 over a document whose first page is a scan and whose second page has text: OK, truncated:true, the scanned page is listed with hasText:false; the same document read in full has a text layer.</summary>
+    [Fact]
+    public async Task MaxPagesOne_OverAMixedDocument_IsOkAndTruncated_NotNeedsOcr()
+    {
+        await using var world = await CreateAsync();
+        var id = await StoreAsync(world.Rig, TestPdfBuilder.Build(new[] { TestPdfBuilder.ScannedPage(), TestPdfBuilder.TextPage("Real text on page two") }));
+
+        var limited = Parse(await world.ReadAsync(id, ",\"maxPages\":1"));
+        var full = Parse(await world.ReadAsync(id));
+
+        Assert.Equal("OK", limited.GetProperty("document").GetProperty("status").GetString());
+        Assert.True(limited.GetProperty("document").GetProperty("truncated").GetBoolean());
+        Assert.Equal(1, limited.GetProperty("rowCount").GetInt32());
+        Assert.False(limited.GetProperty("records")[0].GetProperty("hasText").GetBoolean());
+        Assert.Equal("OK", full.GetProperty("document").GetProperty("status").GetString());
+        Assert.True(full.GetProperty("records")[1].GetProperty("hasText").GetBoolean());
+    }
+
+    /// <summary>A document with only a few pages but more than 64 KiB of text goes to the artifact store (the size rule, not the 50-record rule): the model gets the summary and an artifact id, and the stored artifact holds both pages.</summary>
+    [Fact]
+    public async Task FewPages_OverSixtyFourKiB_AreStoredAsAnArtifact()
+    {
+        await using var world = await CreateAsync();
+        var line = string.Join(' ', Enumerable.Repeat("lorem", 330));
+        var pages = Enumerable.Range(1, 2).Select(p => new PageSpec(Enumerable.Range(0, 20).Select(i => new TextItem(10, 780 - (i * 15), line + " p" + p)).ToList())).ToList();
+        var id = await StoreAsync(world.Rig, TestPdfBuilder.Build(pages));
+
+        var result = Parse(await world.ReadAsync(id));
+
+        Assert.Equal(2, result.GetProperty("rowCount").GetInt32());
+        Assert.False(result.TryGetProperty("records", out _));
+        var artifactId = result.GetProperty("artifactId").GetGuid();
+        var reader = world.Rig.Provider.GetRequiredService<IArtifactContentReader>();
+        var stored = await reader.FindReadableAsync(world.Rig.World.TenantId, artifactId, default);
+        Assert.NotNull(stored);
+        var bytes = await reader.ReadPlaintextAsync(stored!, default);
+        Assert.True(bytes.Length > 64 * 1024, "stored document is " + bytes.Length + " bytes");
+        using var document = JsonDocument.Parse(bytes);
+        Assert.Equal(2, document.RootElement.GetProperty("records").GetArrayLength());
+        Assert.True(result.GetProperty("untrusted").GetBoolean());
+    }
+
+    // ---- who may publish ----
+
+    /// <summary>
+    /// The help page and test guide say no second person is needed to publish a Documents tool, and that the publisher still needs the tools.publish
+    /// permission. Proved both ways: a person who holds tools.publish creates, saves and publishes THEIR OWN Documents tool version (the maker-checker rule applies
+    /// only to tools that write or hold a credential scope) and uses it at once; a person without tools.publish is refused by permission, not by maker-checker.
+    /// </summary>
+    [Fact]
+    public async Task OnePerson_WithPublishPermission_CanPublishTheirOwnDocumentsTool()
+    {
+        await using var world = await CreateAsync();
+        // One person with both permissions (what the Admin and Project Owner roles hold): the Author persona alone cannot publish, the Approver alone cannot create.
+        var publisher = AgentInvokeTestSupport.ActAs(world.Rig.World.TenantId, world.Rig.World.Author.UserId, AgentInvokeTestSupport.AuthorCodes.Append("tools.publish").ToArray());
+        var schema = world.Rig.Provider.GetRequiredService<IConnectorDefinitionSource>().GetDefinitions().Single(d => d.ConnectorType == "Documents").Operations.Single().InputSchemaJson;
+        var toolId = await publisher.Tools.CreateToolAsync(new CreateToolRequest(null, "own_pdf_" + Guid.NewGuid().ToString("N")[..8], "Reads a PDF document."), default);
+        var versionId = await publisher.Tools.SaveDraftVersionAsync(toolId, new ToolDraft("Documents", "{}", schema, ToolSideEffect.ReadOnly, null, null, "read_document", null), default);
+        var rowVersion = (await publisher.ToolReader.GetVersionsAsync(world.Rig.World.TenantId, new[] { versionId }, default)).Single().RowVersion;
+
+        await Assert.ThrowsAsync<AgentPlatform.AgentCatalog.Domain.Exceptions.AgentCatalogAuthorizationException>(() => world.Rig.World.Author.Tools.PublishToolVersionAsync(versionId, rowVersion));
+        await publisher.Tools.PublishToolVersionAsync(versionId, rowVersion);
+
+        var tool = (await publisher.ToolReader.GetVersionsAsync(world.Rig.World.TenantId, new[] { versionId }, default)).Single();
+        var own = world with { ToolId = toolId, ToolVersionId = versionId, Tool = tool };
+        var artifact = await StoreAsync(world.Rig, InvoicePdf());
+        var run = await ExecutorOf(world.Rig).ExecuteAsync(Ctx(own, "{\"artifactId\":\"" + artifact + "\"}"), default);
+        Assert.Equal(NodeExecutionStatus.Succeeded, run.Status);
     }
 
     // ---- promotion and the catalog ----

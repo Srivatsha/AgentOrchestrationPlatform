@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    TEST-ONLY stand-in for the PDF worker (build-pdf-document-reading). It speaks the worker's wire contract badly on purpose, in modes chosen by its last
+    command-line argument, so the Runner-side checks (oversized or malformed reply, a bogus OK, no ambient environment, a worker killed by its OS memory limit)
+    can be tested against a real process. It references nothing and ships nowhere.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+</Project>

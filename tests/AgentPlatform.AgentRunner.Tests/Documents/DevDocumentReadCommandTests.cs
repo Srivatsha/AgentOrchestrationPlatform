@@ -30,9 +30,9 @@ public sealed class DevDocumentReadCommandTests
         public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } = new Microsoft.Extensions.FileProviders.NullFileProvider();
     }
 
-    private static async Task<DefinitionRig> RigAsync(string environment)
+    private static async Task<DefinitionRig> RigAsync(string environment, bool withConnectionString = true)
     {
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:AgentRunner"] = TestDatabase.ConnectionString() }).Build();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(withConnectionString ? new Dictionary<string, string?> { ["ConnectionStrings:AgentRunner"] = TestDatabase.ConnectionString() } : new Dictionary<string, string?>()).Build();
         var rig = await DefinitionRig.CreateAsync(
             (c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", "{}"),
             replace: services =>
@@ -106,6 +106,29 @@ public sealed class DevDocumentReadCommandTests
         {
             File.Delete(pdf);
             File.Delete(html);
+        }
+    }
+
+    /// <summary>With no ConnectionStrings:AgentRunner configured the switch has no default database to fall back to: it logs an error, exits with code 2 and stores nothing (it never reaches for AgentPlatformDev).</summary>
+    [Fact]
+    public async Task NoConnectionString_ExitsWithTwo_AndNeverFallsBackToADefaultDatabase()
+    {
+        await using var rig = await RigAsync("Development", withConnectionString: false);
+        await ReadDocumentRuntimeTests.CreateDocumentToolAsync(rig.World, rig.Provider);
+        var path = WriteTemp(TestPdfBuilder.Invoice());
+        try
+        {
+            var exit = await DevDocumentReadCommand.RunAsync(rig.Provider, new[] { DevDocumentReadCommand.FileSwitch + path, "--run=" + rig.RunId });
+
+            Assert.Equal(2, exit);
+            var logs = string.Join('\n', rig.Logs.Lines);
+            Assert.Contains("never falls back to a default database", logs, StringComparison.Ordinal);
+            Assert.DoesNotContain("AgentPlatformDev", logs, StringComparison.Ordinal);
+            Assert.Equal("0", await ScalarAsync("SELECT COUNT(*) FROM artifacts.Artifacts WHERE RunId = @R", ("@R", rig.RunId)));
+        }
+        finally
+        {
+            File.Delete(path);
         }
     }
 }

@@ -144,4 +144,46 @@ public sealed class PdfLayoutAnalyzerTests
 
         Assert.Null(exception);
     }
+
+    /// <summary>Hebrew and Arabic words, and words with surrogate pairs (emoji, a rare CJK character), are kept intact in the text and in table cells: the analyzer lays out geometry and never splits a character.</summary>
+    [Fact]
+    public void RightToLeftAndSurrogatePairText_IsKeptIntact()
+    {
+        const string hebrew = "\u05e9\u05dc\u05d5\u05dd";
+        const string arabic = "\u0645\u0631\u062d\u0628\u0627";
+        var emoji = char.ConvertFromUtf32(0x1F4B6);
+        var rare = char.ConvertFromUtf32(0x20BB7);
+        var words = new[]
+        {
+            Word(hebrew, 72, 700), Word(arabic, 400, 700),
+            Word("Price" + emoji, 72, 680), Word(rare + "10", 400, 680),
+        };
+
+        var lines = PdfLayoutAnalyzer.BuildLines(words);
+        var text = PdfLayoutAnalyzer.RenderText(lines);
+        var table = Assert.Single(PdfLayoutAnalyzer.DetectTables(lines, Limits));
+
+        Assert.Equal(hebrew + "\t" + arabic + "\nPrice" + emoji + "\t" + rare + "10", text);
+        Assert.Equal(new[] { hebrew, arabic }, table.Rows[0]);
+        Assert.Equal(new[] { "Price" + emoji, rare + "10" }, table.Rows[1]);
+    }
+
+    /// <summary>Invisible and control characters in a word (zero-width space, bidi override, tag characters, a NUL) are stripped from page text and from table cells; a word that is only such characters disappears.</summary>
+    [Fact]
+    public void InvisibleCharacters_AreStripped_FromTextAndCells()
+    {
+        var tag = char.ConvertFromUtf32(0xE0049);
+        var words = new[]
+        {
+            Word("It\u200Bem\u202E", 72, 700), Word("Qty", 300, 700),
+            Word("Wid\u0000get" + tag, 72, 680), Word("\u2066\u200B", 200, 680), Word("1\u200D0", 300, 680),
+        };
+
+        var lines = PdfLayoutAnalyzer.BuildLines(words);
+        var table = Assert.Single(PdfLayoutAnalyzer.DetectTables(lines, Limits));
+
+        Assert.Equal("Item\tQty\nWidget\t10", PdfLayoutAnalyzer.RenderText(lines));
+        Assert.Equal(new[] { "Item", "Qty" }, table.Rows[0]);
+        Assert.Equal(new[] { "Widget", "10" }, table.Rows[1]);
+    }
 }

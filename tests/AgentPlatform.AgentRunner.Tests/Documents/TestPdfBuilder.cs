@@ -15,7 +15,7 @@ namespace AgentPlatform.AgentRunner.Tests.Documents;
 /// <summary>One positioned run of text.</summary>
 /// <param name="X">Left position in points.</param>
 /// <param name="Y">Baseline position in points (larger is higher).</param>
-/// <param name="Text">The text (ASCII only).</param>
+/// <param name="Text">The text: ASCII, plus Latin-1 letters and the euro sign (written as WinAnsi bytes, so a Helvetica font shows them).</param>
 /// <param name="Size">Font size in points.</param>
 internal sealed record TextItem(double X, double Y, string Text, double Size = 12);
 
@@ -116,7 +116,7 @@ internal static class TestPdfBuilder
             var pageNumber = 5 + (i * 3);
             kids.Append(pageNumber).Append(" 0 R ");
             var content = ContentOf(pages[i]);
-            var contentBytes = pages[i].RawContent ?? Encoding.ASCII.GetBytes(content);
+            var contentBytes = pages[i].RawContent ?? WinAnsi(content);
             var filter = pages[i].RawContent is null ? string.Empty : " /Filter /FlateDecode";
             if (options.Compress && pages[i].RawContent is null)
             {
@@ -266,6 +266,11 @@ internal static class TestPdfBuilder
 
         return builder.ToString();
     }
+
+    /// <summary>Encodes text as WinAnsi (Latin-1 plus the euro sign at 0x80); anything else becomes a question mark.</summary>
+    /// <param name="text">The text.</param>
+    /// <returns>The bytes.</returns>
+    private static byte[] WinAnsi(string text) => text.Select(c => c == '€' ? (byte)0x80 : c < 256 ? (byte)c : (byte)'?').ToArray();
 
     private static void Write(Stream stream, string text) => stream.Write(Encoding.Latin1.GetBytes(text));
 
