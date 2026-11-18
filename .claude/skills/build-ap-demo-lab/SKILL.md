@@ -41,6 +41,14 @@ No access to real systems, so: **accounts-payable invoice exception handling** a
    - time to the first working workflow.
 4. **Demo script and help:** a 10-minute walkthrough (start the lab, configure connections, run 20 invoices, review exceptions, read the metrics). The test guide entry is updated.
 
+## Phase 2 lab additions (owner, 2026-11-18)
+Phase 1 built the simulated systems. Phase 2 adds the lab-side pieces the reference workflow needs. Items 1 to 3 are required; 4 and 5 are optional. Items 1 and 2 may start early, once `build-connector-credentials` and `build-connection-wizard` have merged.
+1. **Platform bootstrap script** (`scripts/demo-lab-bootstrap.ps1`): in one tenant and project, create the lab connections (the ERP database through the read-only `demolab_reader` login, the ERP API by importing its `/openapi.json` as a connector, the AP mailbox over IMAP, the supplier portal login), publish the tools the workflow uses, and create the assets. It goes through the platform's own APIs and permissions (maker-checker publish included, using two seeded people), stores secrets only in the vault, and can run again without creating duplicates.
+2. **Result sinks:** an approved-payments table in `DemoLabErp` (or a file drop) for the workflow's final record, written by a governed tool, plus a notifications mailbox in the mail server for "invoice approved" and "exception raised" messages. The ERP's own tables stay read-only.
+3. **Scoring script** (`scripts/demo-lab-score.ps1`): compares each run's outcome with the generator's `manifest.json` (expected route against actual route, extracted fields against the true values) and prints accuracy per case type, plus touchless rate and override rate. It feeds the metrics view and the demo script.
+4. **More realistic cases (optional):** partial deliveries across several receipts, tax and rounding errors, credit notes, a second currency, multi-page invoices, and one scanned (image-only) invoice that exercises `NEEDS_OCR`. Every new case gets its manifest entry and expected outcome.
+5. **Volume (optional):** `send-invoices -Count 500` with paced delivery, for throughput and cost-per-invoice numbers.
+
 ## Definition of done
 - One command starts the lab.
 - 20 generated invoices of mixed types run end to end: correct routing for each type, approvals work, metrics show sensible numbers, and the audit trail is complete.
