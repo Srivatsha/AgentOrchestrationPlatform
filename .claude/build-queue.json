@@ -1,6 +1,6 @@
 {
   "_about": "The order chunks run in, kept current by the PO whenever the owner changes the order. The agent dashboard's Build Queue tab reads this file live and takes each chunk's status from .claude/build-status.md. Steps run top to bottom; chunks in one step can run together (at most two at a time, never two that share files).",
-  "updated": "2026-11-17",
+  "updated": "2026-11-18",
   "steps": [
     {
       "step": 1,
@@ -37,6 +37,14 @@
     },
     {
       "step": 5,
+      "label": "Pagination (lean)",
+      "chunks": [
+        "build-console-pagination"
+      ],
+      "note": "Owner, 2026-11-18: mixed paging (server-side for growing lists, client-side for small ones), one shared pager; lean mode to save tokens. After workflow names and the connector framework merge."
+    },
+    {
+      "step": 6,
       "label": "Repository restructure (nothing in parallel)",
       "chunks": [
         "build-repo-restructure"
@@ -44,7 +52,7 @@
       "note": "Owner, 2026-11-17: src grouped into one folder per component (option A), tests flat, Skeleton kept. Only after the connector framework and workflow names merge, with no other branch open."
     },
     {
-      "step": 6,
+      "step": 7,
       "label": "Data and MCP engines",
       "chunks": [
         "build-data-engine-relational",
@@ -54,7 +62,7 @@
       "note": "Can run in parallel, two at a time. SQL Server, PostgreSQL, Oracle; MongoDB, CSV, Excel, S3, Azure Blob; MCP."
     },
     {
-      "step": 7,
+      "step": 8,
       "label": "Browser engine",
       "chunks": [
         "build-browser-engine"
@@ -62,7 +70,7 @@
       "note": "Playwright for .NET."
     },
     {
-      "step": 8,
+      "step": 9,
       "label": "Agent contracts",
       "chunks": [
         "build-agent-contracts"
@@ -70,7 +78,7 @@
       "note": "ADR 0002: typed input and output, envelope, submit_result, transform node."
     },
     {
-      "step": 9,
+      "step": 10,
       "label": "Starter agents",
       "chunks": [
         "build-starter-agents"
@@ -78,7 +86,7 @@
       "note": "Six templates, each with only its minimum tools, generated from the tenant's connections (\"Generate tools\" from a connection, plus a template wizard); no pre-created tools for every combination."
     },
     {
-      "step": 10,
+      "step": 11,
       "label": "Agent scope",
       "chunks": [
         "build-agent-sharing"
@@ -86,7 +94,7 @@
       "note": "Tenant or project scope, Promote to Tenant, Scope filter in Agent Hub."
     },
     {
-      "step": 11,
+      "step": 12,
       "label": "Capability catalog",
       "chunks": [
         "build-capability-catalog-and-assistant"
@@ -94,7 +102,7 @@
       "note": "One catalog for Studio and Agent Hub, one platform assistant."
     },
     {
-      "step": 12,
+      "step": 13,
       "label": "Prompt library",
       "chunks": [
         "build-prompt-library"
@@ -102,7 +110,7 @@
       "note": ""
     },
     {
-      "step": 13,
+      "step": 14,
       "label": "Administration (Tier 9)",
       "chunks": [
         "build-tenant-settings",
@@ -113,7 +121,7 @@
       "note": "Approval routing also fixes SLA escalations not notifying Admins."
     },
     {
-      "step": 14,
+      "step": 15,
       "label": "Operate and report (Tier 11)",
       "chunks": [
         "build-operations-console",
@@ -125,7 +133,7 @@
       "note": ""
     },
     {
-      "step": 15,
+      "step": 16,
       "label": "Natural-language queries",
       "chunks": [
         "build-nl-data-query"
@@ -133,7 +141,7 @@
       "note": "Owner: last stage of the connector work."
     },
     {
-      "step": 16,
+      "step": 17,
       "label": "Network boundaries (last)",
       "chunks": [
         "build-network-boundaries"
