@@ -56,7 +56,7 @@
         "build-email-intake",
         "build-pdf-document-reading"
       ],
-      "note": "AP milestone: invoices arrive by email; the Document Extractor reads PDFs."
+      "note": "PDF reading running now, alongside vault (no shared files). Email intake follows after the relational engine. AP milestone: invoices arrive by email; the Document Extractor reads PDFs."
     },
     {
       "step": 7,
