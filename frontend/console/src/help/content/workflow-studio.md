@@ -27,7 +27,7 @@ The open workflow is held in the page address, so refreshing keeps you on it.
 
 ## Validate
 
-Studio checks the graph as you work and lists the problems in the validation panel on the right. Select a problem to jump to the step it concerns.
+Studio checks the graph as you work and lists the problems in the validation panel on the right (in the **Properties** tab of the side dock, see below). Select a problem to jump to the step it concerns.
 
 - A problem marked as blocking must be fixed before you can **Save version**.
 - Typical problems are a missing start step, a connection that points nowhere, a step that cannot be reached from the start, or a required property that is empty.
@@ -36,9 +36,22 @@ Studio checks the graph as you work and lists the problems in the validation pan
 
 Under the validation panel, **Run simulation** walks through the graph in your browser and shows the path it would take. It is a dry run: it calls nothing, creates no run, and uses no real data.
 
+## The side dock
+
+The right side of Studio is one full-height **dock** with two tabs, **Properties** (the selected step or connection, plus problems and simulation) and **Assistant** (the AI chat). Each tab uses the whole height.
+
+- **Split view** shows both at once, one above the other. Drag the divider, or focus it and use the Up and Down arrow keys, to change the share each gets.
+- Drag the dock's left edge, or focus it and use the Left and Right arrow keys, to change its width.
+- **Collapse side dock** folds it to a thin strip of icons so the canvas gets the full width. Select an icon to reopen that tab.
+- Selecting a step or connection switches to **Properties**; using **Fix with AI** switches to **Assistant**. A split view is left as it is.
+- The tab, split, divider, width and collapsed state are remembered for you in this browser.
+- On a narrow screen the dock becomes a drawer that slides over the canvas: open it from the icon strip, close it with its button or **Esc**.
+
+The dock is always on the right: it cannot be floated or detached.
+
 ## AI chat
 
-When you may author, the chat panel on the right lets you describe a change in plain words. The assistant proposes a set of edits and shows them as a checklist.
+When you may author, the **Assistant** tab of the side dock lets you describe a change in plain words. The assistant proposes a set of edits and shows them as a checklist.
 
 1. Read each proposed change.
 2. Choose **Apply selected**, **Apply all**, or **Discard**.

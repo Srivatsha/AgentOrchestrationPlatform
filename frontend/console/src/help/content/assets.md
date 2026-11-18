@@ -30,7 +30,7 @@ The same name can exist once as a tenant default and once per project. They are 
 
 New asset only creates. If the name already exists in that scope you get a message saying so, and your existing asset is not overwritten. Use **Edit** on the existing row instead.
 
-Created on the main Assets page with **All projects** chosen, an asset is a tenant default; with a project chosen in the page's project picker, it belongs to that project. Created on a project's Assets tab, it belongs to that project.
+Created on a project's **Assets** tab (Configure > Projects), an asset belongs to that project. Created on the **Shared** entry at the top of the Projects page, it is a tenant default. Assets no longer have their own item in the left menu, and an old `/assets` link opens the selected project's Assets tab, or **Shared** when no project is chosen.
 
 ## Secret Text assets
 

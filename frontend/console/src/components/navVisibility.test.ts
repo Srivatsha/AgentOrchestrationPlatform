@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { NAV_GROUPS } from './navConfig';
 import { visibleNavGroups } from './navVisibility';
 
-const OPEN_READS = ['Queues', 'Projects', 'Assets', 'Personas'];
+const OPEN_READS = ['Projects', 'Personas'];
 
 /**
  * Flattens the visible labels for one set of codes.

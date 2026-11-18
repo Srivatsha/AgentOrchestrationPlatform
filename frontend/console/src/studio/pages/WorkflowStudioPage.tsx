@@ -38,6 +38,7 @@
 // (workflowDefinitionClient.ts's own header explains why this previously did not exist at all -
 // SaveDraftAsync was write-only).
 // Updated 2026-11-08 (build-console-design-system): canvas actions and zoom are shared Toolbars; the AI chat pane is shown only to people with the workflow-author permission.
+// Updated 2026-11-15 (build-console-nav-consolidation): the right column is one full-height dock (StudioRightDock) with Properties and Assistant tabs, an optional split, a resizable width and a collapse-to-strip; the panels' content is unchanged.
 // Updated 2026-11-11 (build-project-scoping): the project scope is read from the URL (`?projectId=`), not a stored selection; changing it does not reload the open workflow.
 // Updated 2026-11-11 (build-tenant-switcher): the project selector is rendered in the Studio toolbar (it left the application header).
 // Updated 2026-11-11 (build-user-docs): the toolbar carries a "?" link to the Workflow Studio guide page.
@@ -74,6 +75,7 @@ import { StudioToolbar, type AutosaveStatus, type PublishUiState } from '../comp
 import { ValidationPanel } from '../components/ValidationPanel/ValidationPanel';
 import { Button, Toolbar } from '../../components/ui';
 import { AuthorOnlyChatPanel } from '../components/ChatPanel/AuthorOnlyChatPanel';
+import { StudioRightDock } from '../components/Dock/StudioRightDock';
 import { useConnectorCatalog } from '../state/useConnectorCatalog';
 import { useCanvasController } from '../state/useCanvasController';
 import { useCanvasLayout } from '../state/useCanvasLayout';
@@ -866,61 +868,71 @@ export function WorkflowStudioPage() {
         )}
       </div>
 
-      {/* Right pane: inspectors (only when something needs attention) above the AI chat. */}
+      {/* Right dock (build-console-nav-consolidation): Properties and Assistant share one full-height pane; see StudioRightDock. */}
       {(canAuthor || hasInspectorContent) && (
-      <aside className="w-96 flex-shrink-0 border-l border-line bg-surface flex flex-col">
-        {hasInspectorContent && (
-          <div className="max-h-[45%] overflow-y-auto border-b border-line bg-surface-2 flex flex-col">
-            {selectedNode && (
-              <BoundNodePropertyEditor
-                node={selectedNode}
-                definition={nodeTypes?.get(selectedNode.nodeType)}
-                graph={store.graph}
-                registry={nodeTypes}
-                isStart={selectedNode.nodeId === store.graph.startNodeId}
-                onPropertyChange={(key, value) =>
-                  store.dispatch({ type: 'UPDATE_NODE_PROPERTIES', nodeId: selectedNode.nodeId, properties: { [key]: value } })
-                }
-                onDisplayNameChange={(value) =>
-                  store.dispatch({ type: 'UPDATE_NODE_PROPERTIES', nodeId: selectedNode.nodeId, properties: {}, displayName: value })
-                }
-                onSetAsStart={() => store.dispatch({ type: 'SET_START_NODE', nodeId: selectedNode.nodeId })}
-                onDelete={() => {
-                  store.dispatch({ type: 'REMOVE_NODE', nodeId: selectedNode.nodeId });
-                  setSelectedNodeId(null);
-                }}
-              />
-            )}
-            {selectedEdge && (
-              <EdgeInspector
-                edge={selectedEdge}
-                onConditionChange={(conditionType: EdgeConditionType) =>
-                  store.dispatch({ type: 'UPDATE_EDGE_CONDITION', edgeId: selectedEdge.edgeId, conditionType })
-                }
-                onDelete={() => {
-                  store.dispatch({ type: 'REMOVE_EDGE', edgeId: selectedEdge.edgeId });
-                  setSelectedEdgeId(null);
-                }}
-              />
-            )}
-            <ValidationPanel issues={issues} onIssueClick={(issue) => issue.nodeId && setSelectedNodeId(issue.nodeId)} />
-            <SimulationPanel result={simulationResult} onRun={handleRunSimulation} />
-          </div>
-        )}
-
-        <div className="flex-1 min-h-0">
-          <AuthorOnlyChatPanel
-            client={chatClient}
-            graphJson={graphJson}
-            graph={store.graph}
-            nodeTypes={nodeTypes ?? new Map()}
-            onApplyBatch={handleApplyAiBatch}
-            workflowId={workflowId.trim()}
-            projectId={selectedProjectId}
-            currentUserId={session?.userId ?? null}
-          />
-        </div>
-      </aside>
+        <StudioRightDock
+          key={session?.userId ?? 'anonymous'}
+          userId={session?.userId}
+          selectionKey={selectedNodeId ?? selectedEdgeId}
+          hasAssistant={canAuthor}
+          properties={
+            <div className="flex flex-col">
+              {!hasInspectorContent && (
+                <p className="p-4 text-sm text-ink-soft">Select a node or an edge on the canvas to edit its properties.</p>
+              )}
+              {selectedNode && (
+                <BoundNodePropertyEditor
+                  node={selectedNode}
+                  definition={nodeTypes?.get(selectedNode.nodeType)}
+                  graph={store.graph}
+                  registry={nodeTypes}
+                  isStart={selectedNode.nodeId === store.graph.startNodeId}
+                  onPropertyChange={(key, value) =>
+                    store.dispatch({ type: 'UPDATE_NODE_PROPERTIES', nodeId: selectedNode.nodeId, properties: { [key]: value } })
+                  }
+                  onDisplayNameChange={(value) =>
+                    store.dispatch({ type: 'UPDATE_NODE_PROPERTIES', nodeId: selectedNode.nodeId, properties: {}, displayName: value })
+                  }
+                  onSetAsStart={() => store.dispatch({ type: 'SET_START_NODE', nodeId: selectedNode.nodeId })}
+                  onDelete={() => {
+                    store.dispatch({ type: 'REMOVE_NODE', nodeId: selectedNode.nodeId });
+                    setSelectedNodeId(null);
+                  }}
+                />
+              )}
+              {selectedEdge && (
+                <EdgeInspector
+                  edge={selectedEdge}
+                  onConditionChange={(conditionType: EdgeConditionType) =>
+                    store.dispatch({ type: 'UPDATE_EDGE_CONDITION', edgeId: selectedEdge.edgeId, conditionType })
+                  }
+                  onDelete={() => {
+                    store.dispatch({ type: 'REMOVE_EDGE', edgeId: selectedEdge.edgeId });
+                    setSelectedEdgeId(null);
+                  }}
+                />
+              )}
+              {hasInspectorContent && (
+                <>
+                  <ValidationPanel issues={issues} onIssueClick={(issue) => issue.nodeId && setSelectedNodeId(issue.nodeId)} />
+                  <SimulationPanel result={simulationResult} onRun={handleRunSimulation} />
+                </>
+              )}
+            </div>
+          }
+          assistant={
+            <AuthorOnlyChatPanel
+              client={chatClient}
+              graphJson={graphJson}
+              graph={store.graph}
+              nodeTypes={nodeTypes ?? new Map()}
+              onApplyBatch={handleApplyAiBatch}
+              workflowId={workflowId.trim()}
+              projectId={selectedProjectId}
+              currentUserId={session?.userId ?? null}
+            />
+          }
+        />
       )}
 
       {isPaletteOpen && (

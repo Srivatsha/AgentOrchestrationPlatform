@@ -139,12 +139,13 @@ describe('project scope in the URL', () => {
   });
 
   it('a project tab on the Projects page fixes its list to that project and shows no selector of its own', async () => {
-    const listQueues = vi.fn(async () => [queue('claims-q', 'p-1')]);
-    renderAt('/projects/p-1?tab=queues', '/projects/:projectId', <ProjectsPage />, {
-      queueClient: { listQueues } as unknown as IQueueClient,
+    // Queues moved to Runs > Queues (build-console-nav-consolidation), so the Assets tab stands in for "a project tab"; the Queues tab is a link.
+    const listAssets = vi.fn(async () => [asset('claims-key', 'p-1')]);
+    renderAt('/projects/p-1?tab=assets', '/projects/:projectId', <ProjectsPage />, {
+      assetClient: { listAssets } as unknown as IAssetClient,
       dashboardClient: { getProjectMetrics: vi.fn(() => new Promise(() => undefined)) } as unknown as IDashboardClient,
     });
-    await waitFor(() => expect(listQueues).toHaveBeenCalledWith('p-1'));
+    await waitFor(() => expect(listAssets).toHaveBeenCalledWith('p-1'));
     // One selector only (the Projects page header's), not a second one inside the tab.
     expect(await screen.findAllByRole('combobox', { name: 'Current project' })).toHaveLength(1);
   });
