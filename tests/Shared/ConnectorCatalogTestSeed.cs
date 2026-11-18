@@ -33,13 +33,19 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorRegistry WHERE ConnectorType = 
     VALUES ('33333333-3333-3333-3333-333333333331', N'HttpApi', N'Generic HTTP/REST API', N'1.0.0', N'HttpApi', N'Builtin');
 IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType = N'HttpApi' AND OperationKey = N'request')
     INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, CredentialScopeHint, Risk, Status, MinConnectorVersion, SortOrder, SchemaVersion, Source)
-    VALUES (N'HttpApi', N'request', N'HTTP request', N'Requests', N'Sends one HTTP request (test arrange row mirroring the HttpApi manifest).', @In, @Out, N'Write', NULL, N'Normal', N'Available', N'1.0.0', 10, 1, N'Builtin');";
+    VALUES (N'HttpApi', N'request', N'HTTP request', N'Requests', N'Sends one HTTP request (test arrange row mirroring the HttpApi manifest).', @In, @Out, N'Write', NULL, N'Normal', N'Available', N'1.0.0', 10, 1, N'Builtin');
+-- build-connector-framework: the Builtin 'definition' operation (Read) the embedded manifest now also declares.
+IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType = N'HttpApi' AND OperationKey = N'definition')
+    INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, CredentialScopeHint, Risk, Status, MinConnectorVersion, SortOrder, SchemaVersion, Source)
+    VALUES (N'HttpApi', N'definition', N'Definition operation', N'Definitions', N'Runs one read-only operation of a published connector definition (test arrange row mirroring the HttpApi manifest).', @In2, @Out2, N'Read', NULL, N'Normal', N'Available', N'1.0.0', 20, 1, N'Builtin');";
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.Parameters.AddWithValue("@In", RequestInputSchema);
         command.Parameters.AddWithValue("@Out", RequestOutputSchema);
+        command.Parameters.AddWithValue("@In2", "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"additionalProperties\":false}");
+        command.Parameters.AddWithValue("@Out2", "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"additionalProperties\":true}");
         try
         {
             await command.ExecuteNonQueryAsync();

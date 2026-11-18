@@ -40,7 +40,9 @@ public sealed class EfConnectorCatalogStoreIntegrationTests
 
         await using var writeContext = CreateDbContext();
         var store = new EfConnectorCatalogStore(writeContext);
-        var definition = new ConnectorDefinition("HttpApi", "Generic HTTP/REST API", "1.0.0", Array.Empty<ConnectorCapabilityKind>());
+        // The real embedded definition (with its operations): since N3 a registration that no longer declares a Builtin operation demotes it,
+        // and this test shares its database with every other HttpApi test, so it must not register HttpApi with no operations.
+        var definition = Assert.Single(new AgentPlatform.AgentToolkit.Infrastructure.Manifests.EmbeddedConnectorDefinitionSource().GetDefinitions());
 
         await store.UpsertAsync(definition, CancellationToken.None);
 

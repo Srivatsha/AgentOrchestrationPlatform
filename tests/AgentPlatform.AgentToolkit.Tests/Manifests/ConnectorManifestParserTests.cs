@@ -34,7 +34,12 @@ public sealed class ConnectorManifestParserTests
         Assert.Equal("1.0.0", definition.Version);
         Assert.Equal("HttpApi", definition.EngineType);
         Assert.Empty(definition.Capabilities);
-        var request = Assert.Single(definition.Operations);
+        // build-connector-framework: the Builtin 'definition' operation (Read) sits beside the legacy 'request' operation.
+        Assert.Equal(new[] { "request", "definition" }, definition.Operations.Select(o => o.OperationKey).ToArray());
+        var definitionOperation = definition.Operations.Single(o => o.OperationKey == "definition");
+        Assert.Equal(ConnectorOperationStatus.Available, definitionOperation.Status);
+        Assert.Equal(ConnectorOperationSideEffect.Read, definitionOperation.SideEffect);
+        var request = definition.Operations.Single(o => o.OperationKey == "request");
         Assert.Equal("request", request.OperationKey);
         Assert.Equal(ConnectorOperationStatus.Available, request.Status);
         Assert.Equal(ConnectorOperationSideEffect.Write, request.SideEffect);

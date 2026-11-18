@@ -1,0 +1,41 @@
+openapi: "3.1.0"
+info:
+  title: Petstore YAML
+  version: "1.0.0"
+servers:
+  - url: https://petstore.example.test/v2
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+paths:
+  /pets:
+    get:
+      operationId: list_pets
+      summary: List all pets
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: ok
+    put:
+      operationId: replacePets
+      responses:
+        "200":
+          description: ok
+  /pets/{petId}:
+    get:
+      operationId: getPet
+      parameters:
+        - name: petId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ok

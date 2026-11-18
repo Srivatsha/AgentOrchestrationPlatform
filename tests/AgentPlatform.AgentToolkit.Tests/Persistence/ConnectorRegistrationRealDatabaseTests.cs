@@ -45,7 +45,15 @@ public sealed class ConnectorRegistrationRealDatabaseTests
     /// <param name="mutate">An optional change to the manifest text, applied before parsing.</param>
     private static ConnectorDefinition DefinitionFor(string type, Func<string, string>? mutate = null)
     {
-        var text = Manifests.ConnectorManifestParserTests.HttpApiManifestText().Replace("\"connectorType\": \"HttpApi\"", $"\"connectorType\": \"{type}\"", StringComparison.Ordinal);
+        // These tests are about one operation's registration behaviour: use the request operation only (the 'definition' operation has its own tests).
+        var node = System.Text.Json.Nodes.JsonNode.Parse(Manifests.ConnectorManifestParserTests.HttpApiManifestText())!.AsObject();
+        var operations = node["operations"]!.AsArray();
+        foreach (var extra in operations.Where(o => o!["key"]!.GetValue<string>() != "request").ToList())
+        {
+            operations.Remove(extra);
+        }
+
+        var text = node.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }).Replace("\"connectorType\": \"HttpApi\"", $"\"connectorType\": \"{type}\"", StringComparison.Ordinal);
         return ConnectorManifestParser.Parse(mutate is null ? text : mutate(text), $"{type}.connector.json");
     }
 
@@ -327,9 +335,9 @@ public sealed class ConnectorRegistrationRealDatabaseTests
         }
     }
 
-    /// <summary>An operation the definition no longer declares is not deleted and not changed by the registration.</summary>
+    /// <summary>N3 (C51): an operation the definition no longer declares is not deleted but demoted to Planned, and counted.</summary>
     [Fact]
-    public async Task OperationNoLongerDeclared_IsKeptUnchanged_AndCounted()
+    public async Task UndeclaredBuiltinOperationDemoted()
     {
         var type = NewType();
         try
@@ -343,7 +351,7 @@ public sealed class ConnectorRegistrationRealDatabaseTests
             var result = await RegisterAsync(DefinitionFor(type), type);
 
             Assert.Equal(1, result.OperationsNotDeclared);
-            Assert.Equal(("Available", 1), ((await OperationAsync(type, "old_op")).Status, (await OperationAsync(type, "old_op")).SchemaVersion));
+            Assert.Equal(("Planned", 1), ((await OperationAsync(type, "old_op")).Status, (await OperationAsync(type, "old_op")).SchemaVersion));
         }
         finally
         {

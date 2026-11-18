@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentplatform.example/schemas/connector-manifest-1.json",
+  "title": "Connector definition manifest (manifestVersion 1)",
+  "description": "The published shape of a connector definition (build-connector-framework, D3). The schema documents the format; the one shared validator (ConnectorManifestValidator, AgentPlatform.AgentToolkit.Application) enforces every rule in code, including the ones JSON Schema cannot express: registered engine and provider (C7), GET and HEAD only (C8), no literal secret anywhere (C9), path templates are paths (C10), forbidden headers (C11), no remote schema references (C12), size and pattern limits (C13), a fixed icon list (C16) and no secret-like connection parameters (C22). A manifest holds no secret, no tenant, no id and no status.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [ "manifestVersion", "engine", "provider", "version", "display", "operations" ],
+  "properties": {
+    "manifestVersion": { "const": 1 },
+    "engine": { "type": "string", "maxLength": 50, "description": "A registered engine type. Today only HttpApi." },
+    "provider": { "type": "string", "maxLength": 100, "description": "A provider registered for the engine. Today only generic (for HttpApi)." },
+    "version": { "type": "string", "minLength": 1, "maxLength": 50 },
+    "display": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [ "name" ],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000, "description": "Plain text. Never rendered as Markdown or HTML." },
+        "iconKey": { "enum": [ "http", "api", "database", "file", "cloud", "mail", "chat", "calendar", "code", "generic" ], "description": "A fixed key; never a URL, SVG or data URI." }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How the API authenticates. A type and a placement only: the credential itself comes from the connection's credential scope.",
+      "required": [ "type" ],
+      "properties": {
+        "type": { "enum": [ "none", "apiKey", "bearer", "basic", "oauth2ClientCredentials" ] },
+        "placement": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [ "in", "name" ],
+          "properties": {
+            "in": { "enum": [ "header", "query" ] },
+            "name": { "type": "string", "pattern": "^[A-Za-z0-9-]{1,64}$" }
+          }
+        },
+        "credentialScopeHint": { "type": "string", "maxLength": 200 }
+      }
+    },
+    "connectionParameters": {
+      "type": "object",
+      "description": "A JSON Schema object for the connection's parameters. $ref only to #/..., no $id, no remote $schema, no secret-like property names, no format password, no writeOnly."
+    },
+    "headers": {
+      "type": "object",
+      "description": "Static request headers. Not Host, Authorization, Cookie, Forwarded, X-Forwarded-*, X-Real-IP, trace headers or hop-by-hop headers.",
+      "propertyNames": { "pattern": "^[A-Za-z0-9-]{1,64}$" },
+      "additionalProperties": { "type": "string", "maxLength": 256 }
+    },
+    "rateLimits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "requestsPerMinute": { "type": "integer", "minimum": 1, "maximum": 600 } }
+    },
+    "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 30 },
+    "operations": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [ "key", "displayName", "http" ],
+        "properties": {
+          "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+          "displayName": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "category": { "type": "string", "maxLength": 100 },
+          "description": { "type": "string", "maxLength": 2000 },
+          "sideEffect": { "const": "Read", "description": "Derived. May be restated, never changed." },
+          "risk": { "enum": [ "Normal", "High" ] },
+          "http": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "method", "path" ],
+            "properties": {
+              "method": { "enum": [ "GET", "HEAD" ] },
+              "path": { "type": "string", "maxLength": 1024, "description": "Starts with exactly one /; no //, backslash, @, ?, #, %, spaces, empty, . or .. segments; a placeholder is a whole segment {name} naming a declared in:path parameter." },
+              "recordsPath": { "type": "string", "maxLength": 512, "description": "RFC 6901 JSON pointer to the records, or empty for the whole body." }
+            }
+          },
+          "parameters": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [ "name", "in" ],
+              "properties": {
+                "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$" },
+                "in": { "enum": [ "path", "query" ], "description": "There is no header or body location." },
+                "type": { "enum": [ "string", "integer", "number", "boolean" ] },
+                "required": { "type": "boolean" },
+                "description": { "type": "string", "maxLength": 2000 },
+                "enum": { "type": "array", "minItems": 1, "maxItems": 200 },
+                "maxLength": { "type": "integer", "minimum": 1, "maximum": 1024 },
+                "pattern": { "type": "string", "maxLength": 512, "description": "Compiled non-backtracking." }
+              }
+            }
+          },
+          "outputSchema": { "type": "object" },
+          "paging": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "type" ],
+            "properties": {
+              "type": { "enum": [ "cursor", "offset", "link" ] },
+              "parameter": { "type": "string" },
+              "nextPath": { "type": "string" }
+            }
+          },
+          "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 30 },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 1000 }
+        }
+      }
+    }
+  }
+}

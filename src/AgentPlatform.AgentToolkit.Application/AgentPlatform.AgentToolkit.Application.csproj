@@ -15,6 +15,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The published manifest schema, embedded so a host (the Platform API and, in part 2, the Runner) can serve and check against the same text. -->
+    <EmbeddedResource Include="..\..\docs\connectors\connector-manifest.schema.json" LogicalName="connector-manifest.schema.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!--
       Interfaces-only metapackage (DIP-permitted per the same precedent already recorded on
       build-credential-broker's/build-workflow-registry's Application.csproj) - IToolConnector's

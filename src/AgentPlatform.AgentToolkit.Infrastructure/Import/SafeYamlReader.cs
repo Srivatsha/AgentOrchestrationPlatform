@@ -20,6 +20,13 @@ internal static class SafeYamlReader
     private const int MaxNodes = 200_000;
     private const int MaxDepth = 64;
 
+    /// <summary>The only tags accepted: the YAML core schema ones. Anything else (including a !! shorthand for a language type) is refused.</summary>
+    private static readonly HashSet<string> DefaultTags = new(StringComparer.Ordinal)
+    {
+        "tag:yaml.org,2002:str", "tag:yaml.org,2002:int", "tag:yaml.org,2002:float", "tag:yaml.org,2002:bool",
+        "tag:yaml.org,2002:null", "tag:yaml.org,2002:map", "tag:yaml.org,2002:seq",
+    };
+
     /// <summary>Reads JSON (first non-space character { or [) or YAML text.</summary>
     /// <param name="content">The file text.</param>
     /// <returns>The document as a JSON tree.</returns>
@@ -129,7 +136,7 @@ internal static class SafeYamlReader
             throw new ImportRefusedException("IMPORT_YAML_ALIASES_NOT_SUPPORTED", "YAML anchors and aliases are not supported.");
         }
 
-        if (!tag.IsEmpty && !tag.Value.StartsWith("tag:yaml.org,2002:", StringComparison.Ordinal))
+        if (!tag.IsEmpty && !DefaultTags.Contains(tag.Value))
         {
             throw new ImportRefusedException("IMPORT_YAML_TAGS_NOT_SUPPORTED", "Custom YAML tags are not supported.");
         }
