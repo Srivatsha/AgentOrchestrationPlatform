@@ -32,6 +32,7 @@
  * and the edit form never prefills it (empty value keeps it). There is no reveal or copy-value control anywhere.
  */
 import { useState } from 'react';
+import { Pager, usePaging } from '../components/ui/Pager';
 import { useProjectScope } from '../projects/useProjectScope';
 import { ProjectDropdown } from '../components/ProjectDropdown';
 import { useAssets } from '../hooks/useAssets';
@@ -68,6 +69,7 @@ export function AssetsPage({
   const { assets: fetchedAssets, isLoading, error, refresh } = useAssets(projectId);
   const assets = sharedOnly ? fetchedAssets.filter((a) => a.projectId === null) : fetchedAssets;
   const { assetClient } = useClients();
+  const paging = usePaging(assets.length, { resetKey: `${projectId ?? ''}|${sharedOnly}` });
   const canCreate = useCanDo('asset.create');
   const canEdit = useCanDo('asset.edit');
   const canDelete = useCanDo('asset.delete');
@@ -255,7 +257,7 @@ export function AssetsPage({
               </tr>
             </thead>
             <tbody>
-              {assets.map((a) => (
+              {paging.slice(assets).map((a) => (
                 <tr key={assetRowKey(a)}>
                   <td className="font-medium text-ink">{a.name}</td>
                   <td className="text-ink-soft">{a.projectId ? 'Project' : 'Tenant default'}</td>
@@ -300,6 +302,7 @@ export function AssetsPage({
               ))}
             </tbody>
           </table>
+          <Pager paging={paging} label="Assets pages" className="border-t border-line px-3" />
         </div>
       )}
 

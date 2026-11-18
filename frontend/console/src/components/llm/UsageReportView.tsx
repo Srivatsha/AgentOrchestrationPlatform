@@ -6,6 +6,7 @@
  * by project and model).
  */
 import { useEffect, useState } from 'react';
+import { Pager, usePaging } from '../ui/Pager';
 import { useClients } from '../../clients/ClientProvider';
 import { ApiError } from '../../api/errors';
 import type { UsageGroup, UsageReport } from '../../api/IUsageClient';
@@ -75,6 +76,7 @@ export function UsageReportView({ groupBy, projectId, label }: { groupBy: readon
   const [error, setError] = useState<ApiError | null>(null);
   const invalid = rangeError(from, to);
   const groupKey = groupBy.join(',');
+  const paging = usePaging(report?.rows.length ?? 0, { paramPrefix: `${label.replace(/\W+/g, '-').toLowerCase()}-`, resetKey: `${from}|${to}|${groupKey}|${projectId ?? ''}` });
 
   useEffect(() => {
     if (invalid) return;
@@ -148,7 +150,7 @@ export function UsageReportView({ groupBy, projectId, label }: { groupBy: readon
               </tr>
             </thead>
             <tbody>
-              {report.rows.map((r, i) => (
+              {paging.slice(report.rows).map((r, i) => (
                 <tr key={i}>
                   {columns.map((c) => (
                     <td key={c.header} className={c.numeric ? 'text-right tabular-nums' : undefined}>
@@ -170,6 +172,7 @@ export function UsageReportView({ groupBy, projectId, label }: { groupBy: readon
               </tr>
             </tfoot>
           </table>
+          <Pager paging={paging} label={`${label} pages`} className="border-t border-line px-3" />
         </div>
       )}
     </section>

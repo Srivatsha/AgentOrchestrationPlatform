@@ -190,7 +190,7 @@ public sealed class ProjectMembershipScaleHttpTests : IClassFixture<AuthAndHealt
     {
         var reply = await GetAsync("Approver", "/api/v1/approvals");
         Assert.Equal(HttpStatusCode.OK, reply.Status);
-        var ids = reply.Json.EnumerateArray().Select(t => t.GetProperty("taskId").GetGuid()).ToList();
+        var ids = reply.Json.GetProperty("items").EnumerateArray().Select(t => t.GetProperty("taskId").GetGuid()).ToList();
         Assert.Contains(_taskMember, ids);
         Assert.DoesNotContain(_taskHidden, ids);
     }

@@ -85,7 +85,7 @@ public sealed class AssetSecretsGatewayIntegrationTests : IClassFixture<AuthAndH
         var body = await response.Content.ReadAsStringAsync();
         Assert.True(response.StatusCode == HttpStatusCode.OK, body);
         using var document = JsonDocument.Parse(body);
-        var item = document.RootElement.EnumerateArray().First(e => e.GetProperty("name").GetString() == name).Clone();
+        var item = document.RootElement.GetProperty("items").EnumerateArray().First(e => e.GetProperty("name").GetString() == name).Clone();
         return (body, item);
     }
 

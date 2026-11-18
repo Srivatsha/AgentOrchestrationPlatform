@@ -8,6 +8,7 @@
  * email appears here and no other tenant's users can be picked.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Pager, usePaging } from '../ui/Pager';
 import { useClients } from '../../clients/ClientProvider';
 import { usePersonas } from '../../hooks/usePersonas';
 import { Button, EmptyState } from '../ui';
@@ -60,6 +61,7 @@ export function ProjectMembersTab({ projectId }: { projectId: string }) {
   const canManage = useCanDo('project.members.manage');
   const [members, setMembers] = useState<ProjectMember[]>([]);
   const [directory, setDirectory] = useState<DirectoryMember[]>([]);
+  const paging = usePaging(members.length, { resetKey: projectId });
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [directoryError, setDirectoryError] = useState<string | null>(null);
@@ -224,7 +226,7 @@ export function ProjectMembersTab({ projectId }: { projectId: string }) {
               </tr>
             </thead>
             <tbody>
-              {members.map((m) => (
+              {paging.slice(members).map((m) => (
                 <tr key={m.userId}>
                   <td className="font-medium text-ink">{nameOf(m)}</td>
                   <td className="text-ink-soft">{personaName(m.personaRoleId)}</td>
@@ -239,6 +241,7 @@ export function ProjectMembersTab({ projectId }: { projectId: string }) {
               ))}
             </tbody>
           </table>
+          <Pager paging={paging} label="Project members pages" className="border-t border-line px-3" />
         </div>
       )}
 

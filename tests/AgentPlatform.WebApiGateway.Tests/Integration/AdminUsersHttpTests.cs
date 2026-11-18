@@ -136,7 +136,7 @@ public sealed class AdminUsersHttpTests : IClassFixture<AuthAndHealthIntegration
     public async Task UserList_IsTenantScoped_WithEmailAndPersonas()
     {
         using var admin = await _tenant.ClientAsync(_factory, "Admin");
-        var users = JsonDocument.Parse(await admin.GetStringAsync("/api/v1/admin/users")).RootElement;
+        var users = JsonDocument.Parse(await admin.GetStringAsync("/api/v1/admin/users")).RootElement.GetProperty("items");
 
         var ids = users.EnumerateArray().Select(u => u.GetProperty("userId").GetGuid()).ToHashSet();
         Assert.True(_tenant.Users.Values.All(ids.Contains), "every member of the tenant is listed");
@@ -164,18 +164,18 @@ public sealed class AdminUsersHttpTests : IClassFixture<AuthAndHealthIntegration
     public async Task UserList_Search_MatchesNameOrEmail_AndTreatsWildcardsLiterally()
     {
         using var admin = await _tenant.ClientAsync(_factory, "Admin");
-        var all = JsonDocument.Parse(await admin.GetStringAsync("/api/v1/admin/users")).RootElement;
+        var all = JsonDocument.Parse(await admin.GetStringAsync("/api/v1/admin/users")).RootElement.GetProperty("items");
         var sample = all.EnumerateArray().First(u => u.GetProperty("userId").GetGuid() == _tenant.Users["Viewer"]);
         var email = sample.GetProperty("email").GetString()!;
 
-        var byEmail = JsonDocument.Parse(await admin.GetStringAsync($"/api/v1/admin/users?search={Uri.EscapeDataString(email.ToUpperInvariant())}")).RootElement;
+        var byEmail = JsonDocument.Parse(await admin.GetStringAsync($"/api/v1/admin/users?search={Uri.EscapeDataString(email.ToUpperInvariant())}")).RootElement.GetProperty("items");
         Assert.Single(byEmail.EnumerateArray());
         Assert.Equal(_tenant.Users["Viewer"], byEmail[0].GetProperty("userId").GetGuid());
 
-        var wildcard = JsonDocument.Parse(await admin.GetStringAsync("/api/v1/admin/users?search=%25")).RootElement;
+        var wildcard = JsonDocument.Parse(await admin.GetStringAsync("/api/v1/admin/users?search=%25")).RootElement.GetProperty("items");
         Assert.Empty(wildcard.EnumerateArray());
 
-        var nobody = JsonDocument.Parse(await admin.GetStringAsync($"/api/v1/admin/users?search={Guid.NewGuid():N}")).RootElement;
+        var nobody = JsonDocument.Parse(await admin.GetStringAsync($"/api/v1/admin/users?search={Guid.NewGuid():N}")).RootElement.GetProperty("items");
         Assert.Empty(nobody.EnumerateArray());
     }
 

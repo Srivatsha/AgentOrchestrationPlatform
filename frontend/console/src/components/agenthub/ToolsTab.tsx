@@ -9,6 +9,7 @@
  * side effect (from the list when it carries it, else from one detail read per tool).
  */
 import { useEffect, useState } from 'react';
+import { Pager, usePaging } from '../ui/Pager';
 import { useClients } from '../../clients/ClientProvider';
 import type { ToolSideEffect } from '../../api/IToolCatalogClient';
 import { ChangesDataBadge } from './OperationBadges';
@@ -42,6 +43,7 @@ export function ToolsTab({ projectId, onOpen }: { projectId: string | null; onOp
   const [usageFor, setUsageFor] = useState<{ id: string; name: string } | null>(null);
   const [sideEffects, setSideEffects] = useState<Record<string, ToolSideEffect>>({});
   const listed = state.status === 'ready' ? state.data : null;
+  const paging = usePaging(listed?.length ?? 0, { resetKey: `${projectId ?? ''}|${includeArchived}` });
 
   // The list does not yet carry the side effect, so read each listed tool's latest version once; a failed read just shows no badge.
   useEffect(() => {
@@ -104,7 +106,7 @@ export function ToolsTab({ projectId, onOpen }: { projectId: string | null; onOp
               </tr>
             </thead>
             <tbody>
-              {state.data.map((t) => (
+              {paging.slice(state.data).map((t) => (
                 <tr key={t.toolId} className={t.isArchived ? 'text-ink-muted' : undefined}>
                   <td>
                     <div className="flex flex-wrap items-center gap-2">
@@ -136,6 +138,7 @@ export function ToolsTab({ projectId, onOpen }: { projectId: string | null; onOp
               ))}
             </tbody>
           </table>
+          <Pager paging={paging} label="Tools pages" className="border-t border-line px-3" />
         </div>
       )}
       {creating && (

@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { ProjectMembersTab } from './ProjectMembersTab';
 import { ArchivedProjectsPanel } from './ArchivedProjectsPanel';
 import { ClientProvider } from '../../clients/ClientProvider';
@@ -28,13 +29,15 @@ const MEMBERS = [{ projectId: 'p1', userId: 'u1', personaRoleId: 'r-owner', adde
 /** Renders the members tab over fakes. */
 function renderMembers(project: FakeProjectClient, codes: readonly string[] = ALL_CODES, admin = new FakeAdminUsersClient([], [], DIRECTORY)) {
   render(
-    <AuthContextTestHarness session={null} permissions={codes}>
-      <ClientProvider
-        clients={{ projectClient: project, personaClient: new FakePersonaClient(PERSONAS), adminUsersClient: admin }}
-      >
-        <ProjectMembersTab projectId="p1" />
-      </ClientProvider>
-    </AuthContextTestHarness>,
+    <MemoryRouter>
+      <AuthContextTestHarness session={null} permissions={codes}>
+        <ClientProvider
+          clients={{ projectClient: project, personaClient: new FakePersonaClient(PERSONAS), adminUsersClient: admin }}
+        >
+          <ProjectMembersTab projectId="p1" />
+        </ClientProvider>
+      </AuthContextTestHarness>
+    </MemoryRouter>,
   );
 }
 

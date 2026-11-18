@@ -12,6 +12,7 @@
 // Updated 2026-11-08 (build-console-design-system): the action row is a shared Toolbar, buttons are the shared Button, the empty list is an EmptyState.
 
 import { useState } from 'react';
+import { Pager, usePaging } from '../../../components/ui/Pager';
 import { useNavigate } from 'react-router-dom';
 import { Dialog } from '../../../components/Dialog';
 import { Button, EmptyState, Toolbar } from '../../../components/ui';
@@ -42,6 +43,7 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
   const canAuthor = useCanDo('workflow.author');
   const navigate = useNavigate();
   const { workflows, isLoading, error, refresh } = useWorkflowDefinitions(projectId);
+  const paging = usePaging(workflows.length, { resetKey: projectId });
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -143,7 +145,7 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
               </tr>
             </thead>
             <tbody>
-              {workflows.map((w) => (
+              {paging.slice(workflows).map((w) => (
                 <tr key={w.workflowId}>
                   <td className="font-medium text-ink">{w.name}</td>
                   <td className="text-ink-soft">{w.description || '—'}</td>
@@ -172,6 +174,7 @@ export function ProjectWorkflowsTab({ projectId }: ProjectWorkflowsTabProps) {
               ))}
             </tbody>
           </table>
+          <Pager paging={paging} label="Workflows pages" className="border-t border-line px-3" />
         </div>
       )}
 

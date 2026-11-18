@@ -5,7 +5,7 @@
  * same-origin `/api` proxy are the same as every other Console client. Request bodies carry content only and a
  * credential POINTER (target type and scope name); there is no field that could carry a secret.
  */
-import { apiFetch } from './httpClient';
+import { apiFetch, fetchAllPages } from './httpClient';
 import type { IToolCatalogClient, ToolAgentUsage, ToolDetail, ToolDraftInput, ToolSummary, ToolVersionDefinition } from './IToolCatalogClient';
 
 /** HTTP-backed `IToolCatalogClient`. */
@@ -21,7 +21,7 @@ export class HttpToolCatalogClient implements IToolCatalogClient {
     if (options.projectId) params.set('projectId', options.projectId);
     if (options.includeArchived) params.set('includeArchived', 'true');
     const qs = params.toString();
-    return apiFetch<ToolSummary[]>(`/api/v1/tools${qs ? `?${qs}` : ''}`);
+    return fetchAllPages<ToolSummary>(`/api/v1/tools${qs ? `?${qs}` : ''}`);
   }
 
   /**

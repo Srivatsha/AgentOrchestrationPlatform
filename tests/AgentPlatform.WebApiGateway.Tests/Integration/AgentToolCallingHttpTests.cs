@@ -199,7 +199,7 @@ public sealed class AgentToolCallingHttpTests : IClassFixture<AuthAndHealthInteg
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/tools/{toolId}/archive", null)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsync($"/api/v1/tools/{Guid.NewGuid()}/archive", null)).StatusCode);
 
-        var list = await JsonAsync(await admin.GetAsync("/api/v1/tools"));
+        var list = (await JsonAsync(await admin.GetAsync("/api/v1/tools"))).GetProperty("items");
         Assert.DoesNotContain(list.EnumerateArray(), t => t.GetProperty("toolId").GetGuid() == toolId);
         Assert.Equal(1, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE ToolId = @T AND ArchivedAt IS NOT NULL", ("@T", toolId)));
     }

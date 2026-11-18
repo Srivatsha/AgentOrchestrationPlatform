@@ -12,3 +12,4 @@ export { ReadOnlyNote } from './ReadOnlyNote';
 export { PageHeader, type Crumb } from './PageHeader';
 export { Tabs, type TabDef, type TabsProps } from './Tabs';
 export { Toolbar, ToolbarGroup } from './Toolbar';
+export { LoadMoreBar, Pager, pagingFrom, usePaging, PAGE_SIZES, DEFAULT_PAGE_SIZE, type PagerProps, type Paging, type UsePagingOptions } from './Pager';

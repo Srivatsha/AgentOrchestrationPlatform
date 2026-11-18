@@ -15,6 +15,7 @@ import { WorkflowNameWithProject } from './WorkflowNameWithProject';
 import { assigneeLabel, formatDueIn, workflowLabel } from './approvalFormat';
 import type { ApprovalDecision, ApprovalTask } from '../api/types';
 import type { ResolveOutcome } from '../hooks/useResolveApproval';
+import { Pager, usePaging } from './ui/Pager';
 
 /**
  * Renders an SLA cell, calling out overdue tasks in the danger colour rather than leaving them
@@ -56,6 +57,7 @@ export function ApprovalTaskList({ tasks, outcomes, onResolve, onDecided }: Appr
   const canResolve = useCanDo('approval.resolve');
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const openTask = tasks.find((t) => t.taskId === openTaskId) ?? null;
+  const paging = usePaging(tasks.length, { paramPrefix: 'pending-' });
 
   if (tasks.length === 0) {
     return <p className="text-ink-soft text-sm p-4">No pending approvals.</p>;
@@ -88,7 +90,7 @@ export function ApprovalTaskList({ tasks, outcomes, onResolve, onDecided }: Appr
           </tr>
         </thead>
         <tbody>
-          {tasks.map((task) => (
+          {paging.slice(tasks).map((task) => (
             <tr key={task.taskId} data-testid={`approval-row-${task.taskId}`}>
               <td className="text-ink">{task.nodeName}</td>
               <td className="text-ink-soft">
@@ -121,6 +123,7 @@ export function ApprovalTaskList({ tasks, outcomes, onResolve, onDecided }: Appr
           ))}
         </tbody>
       </table>
+      <Pager paging={paging} label="Pending approvals pages" />
 
       {openTask && (
         <ApprovalResolveDialog

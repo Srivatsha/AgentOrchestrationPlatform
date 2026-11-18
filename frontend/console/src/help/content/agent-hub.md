@@ -102,3 +102,7 @@ The **Node types** tab is the reference for every step Workflow Studio can place
 
 In [Workflow Studio](/help/workflow-studio), an agent step picks an **agent** and then one **Published version**. If the agent has a newer Published version than the one pinned, the step shows a notice and a **Switch** button. The pin never moves by itself.
 
+
+## Long lists
+
+Lists show 25 rows at a time. Under the table, choose 25, 50 or 100 rows per page, or use the first, previous, next and last buttons. The page is kept in the address, so Back returns you to it.

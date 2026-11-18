@@ -148,7 +148,7 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
         var foreignId = await CreateToolAsync(strangerAdmin);
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/tools/{archivedId}/archive", null)).StatusCode);
 
-        var all = await JsonAsync(await admin.GetAsync("/api/v1/tools?includeArchived=true"));
+        var all = (await JsonAsync(await admin.GetAsync("/api/v1/tools?includeArchived=true"))).GetProperty("items");
         Assert.True(HasId(all, "toolId", activeId));
         Assert.True(HasId(all, "toolId", archivedId));
         Assert.False(HasId(all, "toolId", foreignId));
@@ -163,15 +163,15 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
             Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/v1/tools?includeArchived=true")).StatusCode);
             var normal = await client.GetAsync("/api/v1/tools");
             Assert.Equal(HttpStatusCode.OK, normal.StatusCode);
-            Assert.False(HasId(await JsonAsync(normal), "toolId", archivedId));
+            Assert.False(HasId((await JsonAsync(normal)).GetProperty("items"), "toolId", archivedId));
             var detail = await JsonAsync(await client.GetAsync($"/api/v1/tools/{archivedId}"));
             Assert.True(detail.GetProperty("tool").GetProperty("isArchived").GetBoolean());
         }
 
-        var defaultList = await JsonAsync(await admin.GetAsync("/api/v1/tools"));
+        var defaultList = (await JsonAsync(await admin.GetAsync("/api/v1/tools"))).GetProperty("items");
         Assert.True(HasId(defaultList, "toolId", activeId));
         Assert.False(HasId(defaultList, "toolId", archivedId));
-        Assert.False((await JsonAsync(await admin.GetAsync("/api/v1/tools?includeArchived=false"))).EnumerateArray().Any(t => t.GetProperty("toolId").GetGuid() == archivedId));
+        Assert.False(((await JsonAsync(await admin.GetAsync("/api/v1/tools?includeArchived=false"))).GetProperty("items")).EnumerateArray().Any(t => t.GetProperty("toolId").GetGuid() == archivedId));
     }
 
     /// <summary>An unarchived tool is usable again over HTTP: an agent can pin it, and it is back in the default list.</summary>
@@ -191,7 +191,7 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/tools/{toolId}/unarchive", null)).StatusCode);
 
         Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/api/v1/agents/{agentId}/draft", Body())).StatusCode);
-        Assert.True(HasId(await JsonAsync(await admin.GetAsync("/api/v1/tools")), "toolId", toolId));
+        Assert.True(HasId((await JsonAsync(await admin.GetAsync("/api/v1/tools"))).GetProperty("items"), "toolId", toolId));
     }
 
     /// <summary>Where used for an agent honors project membership: hidden projects are omitted, no-project is visible, an Admin sees all, a decoy mention is not a hit.</summary>
@@ -296,7 +296,7 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
         });
         var versionId = (await JsonAsync(draft)).GetProperty("agentVersionId").GetGuid();
 
-        var list = await JsonAsync(await admin.GetAsync("/api/v1/agents"));
+        var list = (await JsonAsync(await admin.GetAsync("/api/v1/agents"))).GetProperty("items");
         var row = list.EnumerateArray().Single(a => a.GetProperty("agentId").GetGuid() == agentId);
         Assert.Equal(projectId, row.GetProperty("projectId").GetGuid());
         Assert.StartsWith("hubproj-", row.GetProperty("projectName").GetString());
@@ -486,9 +486,9 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
         var toolId = (await JsonAsync(tool)).GetProperty("toolId").GetGuid();
 
         async Task<(JsonElement AgentRow, JsonElement AgentRead, JsonElement ToolRow, JsonElement ToolRead)> ReadAllAsync(HttpClient client) => (
-            (await JsonAsync(await client.GetAsync("/api/v1/agents"))).EnumerateArray().Single(a => a.GetProperty("agentId").GetGuid() == agentId),
+            ((await JsonAsync(await client.GetAsync("/api/v1/agents"))).GetProperty("items")).EnumerateArray().Single(a => a.GetProperty("agentId").GetGuid() == agentId),
             (await JsonAsync(await client.GetAsync($"/api/v1/agents/{agentId}"))).GetProperty("agent"),
-            (await JsonAsync(await client.GetAsync("/api/v1/tools"))).EnumerateArray().Single(t => t.GetProperty("toolId").GetGuid() == toolId),
+            ((await JsonAsync(await client.GetAsync("/api/v1/tools"))).GetProperty("items")).EnumerateArray().Single(t => t.GetProperty("toolId").GetGuid() == toolId),
             (await JsonAsync(await client.GetAsync($"/api/v1/tools/{toolId}"))).GetProperty("tool"));
 
         var hidden = await ReadAllAsync(author);

@@ -13,6 +13,7 @@
  * modal keeps them in state so the page behind is not disturbed.
  */
 import { useMemo, useState } from 'react';
+import { Pager, usePaging } from '../ui/Pager';
 import { Link } from 'react-router-dom';
 import { useClients } from '../../clients/ClientProvider';
 import type { NodeTypeDescriptor } from '../../api/INodeTypeReferenceClient';
@@ -82,6 +83,7 @@ export function NodeTypeReference({ initialKey = null, urlState = false }: { ini
   const chip = chips.some((c) => c.id === values.cat) ? values.cat : ALL_CHIPS;
   const query = values.q ?? '';
   const matches = useMemo(() => all.filter((d) => (chip === ALL_CHIPS || d.category === chip) && nodeTypeMatches(d, query)), [all, chip, query]);
+  const paging = usePaging(matches.length, { resetKey: `${chip}|${query}` });
   const opened = openKey ? all.find((d) => d.key === openKey) : undefined;
   const filtered = chip !== ALL_CHIPS || query.trim() !== '';
 
@@ -142,7 +144,7 @@ export function NodeTypeReference({ initialKey = null, urlState = false }: { ini
                   </tr>
                 </thead>
                 <tbody>
-                  {matches.map((d) => (
+                  {paging.slice(matches).map((d) => (
                     <tr key={d.key} data-testid={`node-type-${d.key}`}>
                       <td className="font-mono text-xs">{d.key}</td>
                       <td className="font-medium text-ink">{d.displayName}</td>
@@ -158,6 +160,7 @@ export function NodeTypeReference({ initialKey = null, urlState = false }: { ini
                   ))}
                 </tbody>
               </table>
+              <Pager paging={paging} label="Node types pages" className="border-t border-line px-3" />
             </div>
           )}
         </>

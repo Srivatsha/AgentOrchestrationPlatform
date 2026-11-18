@@ -94,3 +94,7 @@ Restoring deletes nothing. If it fails, for example because you are not allowed,
 ## If you cannot see New project, Edit or Archive
 
 Your personas do not include the permission to manage projects. The page then shows a note that it is read-only. See [Getting started](/help/getting-started#personas-and-what-each-can-do).
+
+## Long lists
+
+Lists show 25 rows at a time. Under the table, choose 25, 50 or 100 rows per page, or use the first, previous, next and last buttons. The page is kept in the address, so Back returns you to it.

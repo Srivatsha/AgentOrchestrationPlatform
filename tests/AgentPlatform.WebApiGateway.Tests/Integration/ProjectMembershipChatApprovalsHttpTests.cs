@@ -186,11 +186,13 @@ public sealed class ProjectMembershipChatApprovalsHttpTests : IClassFixture<Auth
     [Fact]
     public async Task ApprovalList_HiddenTaskAbsent_AdminSeesIt()
     {
-        var member = (await SendAsync("Approver", HttpMethod.Get, "/api/v1/approvals", null)).Json.EnumerateArray().Select(t => TaskId(t)).ToList();
+        var memberReply = (await SendAsync("Approver", HttpMethod.Get, "/api/v1/approvals", null)).Json;
+        var member = memberReply.GetProperty("items").EnumerateArray().Select(t => TaskId(t)).ToList();
+        Assert.Equal(member.Count, memberReply.GetProperty("totalCount").GetInt32());
         Assert.Contains(_taskA, member);
         Assert.DoesNotContain(_taskB, member);
 
-        var admin = (await SendAsync("Admin", HttpMethod.Get, "/api/v1/approvals", null)).Json.EnumerateArray().Select(t => TaskId(t)).ToList();
+        var admin = (await SendAsync("Admin", HttpMethod.Get, "/api/v1/approvals", null)).Json.GetProperty("items").EnumerateArray().Select(t => TaskId(t)).ToList();
         Assert.Contains(_taskA, admin);
         Assert.Contains(_taskB, admin);
     }

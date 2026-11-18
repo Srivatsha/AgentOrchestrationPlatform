@@ -6,7 +6,7 @@
  * Updated 2026-11-13 (build-library-console): the Agent Hub's full reads, create, save draft, publish
  * (with the `If-Match` row-version token), archive and where-used.
  */
-import { apiFetch } from './httpClient';
+import { apiFetch, fetchAllPages } from './httpClient';
 import type {
   AgentPublishResult,
   AgentPublishWarning,
@@ -31,7 +31,7 @@ export class HttpAgentCatalogClient implements IAgentAuthoringClient {
    */
   listAgents(projectId?: string | null): Promise<AgentCatalogSummary[]> {
     const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
-    return apiFetch<AgentCatalogSummary[]>(`/api/v1/agents${qs}`);
+    return fetchAllPages<AgentCatalogSummary>(`/api/v1/agents${qs}`);
   }
 
   /**
@@ -59,7 +59,7 @@ export class HttpAgentCatalogClient implements IAgentAuthoringClient {
    */
   listAgentSummaries(projectId?: string | null): Promise<AgentSummary[]> {
     const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
-    return apiFetch<AgentSummary[]>(`/api/v1/agents${qs}`);
+    return fetchAllPages<AgentSummary>(`/api/v1/agents${qs}`);
   }
 
   /**

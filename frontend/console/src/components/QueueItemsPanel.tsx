@@ -19,7 +19,7 @@ import { ApiError } from '../api/errors';
 import type { QueueItemStatus, QueueItemSummary } from '../api/IQueueClient';
 import { Dialog } from './Dialog';
 import { IconPlus } from './icons';
-import { Button, Toolbar, ToolbarGroup } from './ui';
+import { Button, Pager, Toolbar, ToolbarGroup, pagingFrom } from './ui';
 import { ACTION_PERMISSIONS, useCanDo } from '../auth/permissionMatrix';
 
 const STATUS_TONE: Record<QueueItemSummary['statusName'], string> = {
@@ -76,15 +76,24 @@ export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onCha
   const canAddItem = useCanDo('queue.addItem');
   const canRequeue = useCanDo('queue.requeueItem');
   const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(QUEUE_ITEMS_PAGE_SIZE);
   const [status, setStatus] = useState<QueueItemStatus | null>(null);
-  const { items, totalCount, isLoading, error, refresh } = useQueueItems(queueId, page, QUEUE_ITEMS_PAGE_SIZE, status);
+  const { items, totalCount, isLoading, error, refresh } = useQueueItems(queueId, page, pageSize, status);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyItem, setBusyItem] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
 
-  const pageCount = Math.max(1, Math.ceil(totalCount / QUEUE_ITEMS_PAGE_SIZE));
-  const first = totalCount === 0 ? 0 : page * QUEUE_ITEMS_PAGE_SIZE + 1;
-  const last = page * QUEUE_ITEMS_PAGE_SIZE + items.length;
+  // The shared Pager is 1-based; this panel keeps its own page in state (several panels can be open, so not the URL).
+  const paging = pagingFrom({
+    page: page + 1,
+    pageSize,
+    totalCount,
+    setPage: (p) => setPage(p - 1),
+    setPageSize: (size) => {
+      setPageSize(size);
+      setPage(0);
+    },
+  });
 
   /** Re-queues one item, then refreshes the list and the parent's counts, success or conflict alike. */
   async function handleRequeue(item: QueueItemSummary) {
@@ -206,22 +215,7 @@ export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onCha
               })}
             </tbody>
           </table>
-          <nav className="mt-2 flex items-center justify-between text-xs text-ink-soft" aria-label="Item pages">
-            <span>
-              {first}–{last} of {totalCount}
-            </span>
-            <div className="flex items-center gap-2">
-              <Button size="sm" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>
-                Previous
-              </Button>
-              <span>
-                Page {page + 1} of {pageCount}
-              </span>
-              <Button size="sm" disabled={page + 1 >= pageCount} onClick={() => setPage((p) => p + 1)}>
-                Next
-              </Button>
-            </div>
-          </nav>
+          <Pager paging={paging} label="Item pages" />
         </>
       )}
 

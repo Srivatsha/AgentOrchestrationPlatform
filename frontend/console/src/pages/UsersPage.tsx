@@ -7,6 +7,7 @@
  * Email appears only here and on no other page.
  */
 import { useEffect, useState } from 'react';
+import { Pager, usePaging } from '../components/ui/Pager';
 import { useAdminUsers } from '../hooks/useAdminUsers';
 import { usePersonas } from '../hooks/usePersonas';
 import { Button, EmptyState, PageHeader } from '../components/ui';
@@ -34,6 +35,7 @@ export function UsersPage() {
   const [search, setSearch] = useState('');
   const { users, isLoading, error, refresh } = useAdminUsers(search);
   const { personas } = usePersonas();
+  const paging = usePaging(users.length, { resetKey: search });
   const canAssign = useCanDo('persona.assign');
   const canRevoke = useCanDo('persona.revoke');
   const [pending, setPending] = useState<PendingAction | null>(null);
@@ -93,7 +95,7 @@ export function UsersPage() {
               </tr>
             </thead>
             <tbody>
-              {users.map((u) => (
+              {paging.slice(users).map((u) => (
                 <tr key={u.userId}>
                   <td className="font-medium text-ink">{u.displayName}</td>
                   <td className="text-ink-soft">{u.email}</td>
@@ -133,6 +135,7 @@ export function UsersPage() {
               ))}
             </tbody>
           </table>
+          <Pager paging={paging} label="Users pages" className="border-t border-line px-3" />
         </div>
       )}
 

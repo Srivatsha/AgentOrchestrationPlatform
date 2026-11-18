@@ -7,7 +7,7 @@
  * the Console's `ApprovalTask`. A failed call is thrown as an `ApiError` and never replaced with
  * mock data. Access (the approval-resolve permission) is decided by the server; this client only reports it.
  */
-import { apiFetch } from './httpClient';
+import { apiFetch, fetchAllPages } from './httpClient';
 import { ApiError } from './errors';
 import type { ApprovalDecision, ApprovalTask, ApprovalTaskDetail, ApprovalTaskStatus } from './types';
 import type { IApprovalClient } from './IApprovalClient';
@@ -97,7 +97,7 @@ export class HttpApprovalClient implements IApprovalClient {
    */
   async listPendingTasks(assignee: string): Promise<ApprovalTask[]> {
     void assignee; // The server scopes the list to the caller; the parameter exists for spec section 1's signature.
-    const rows = await apiFetch<ApprovalTaskHttpResponse[]>('/api/v1/approvals?state=pending');
+    const rows = await fetchAllPages<ApprovalTaskHttpResponse>('/api/v1/approvals?state=pending');
     return rows.map(mapApprovalTask);
   }
 
@@ -110,7 +110,7 @@ export class HttpApprovalClient implements IApprovalClient {
    */
   async listResolvedTasks(limit = 50): Promise<ApprovalTask[]> {
     const params = new URLSearchParams({ state: 'resolved', limit: String(limit) });
-    const rows = await apiFetch<ApprovalTaskHttpResponse[]>(`/api/v1/approvals?${params.toString()}`);
+    const rows = await fetchAllPages<ApprovalTaskHttpResponse>(`/api/v1/approvals?${params.toString()}`);
     return rows.map(mapApprovalTask);
   }
 

@@ -37,6 +37,7 @@
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/projects`).
  */
 import { useState } from 'react';
+import { Pager, usePaging } from '../components/ui/Pager';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useProjects } from '../hooks/useProjects';
 import { useProjectMetrics } from '../hooks/useProjectMetrics';
@@ -123,6 +124,7 @@ export function ProjectsPage() {
   const [editSubmitting, setEditSubmitting] = useState(false);
 
   const active = projects.filter((p) => p.statusCode === 'Active');
+  const paging = usePaging(active.length);
 
   /**
    * Creates a project from the create form and opens it.
@@ -283,7 +285,7 @@ export function ProjectsPage() {
                 </td>
                 <td className="text-ink-soft">Assets and queues that belong to the whole tenant, not to one project.</td>
               </tr>
-              {active.map((p) => (
+              {paging.slice(active).map((p) => (
                 <tr key={p.projectId}>
                   <td>
                     <Link to={`/projects/${p.projectId}`} className="font-medium text-accent hover:underline focus-visible:underline">
@@ -295,6 +297,7 @@ export function ProjectsPage() {
               ))}
             </tbody>
           </table>
+          <Pager paging={paging} label="Projects pages" className="border-t border-line px-3" />
         </div>
       )}
 

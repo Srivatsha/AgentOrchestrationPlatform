@@ -96,10 +96,10 @@ describe('HttpToolCatalogClient', () => {
   it('sends includeArchived only when asked, and the project filter when set', async () => {
     let spy = stubFetch(200, []);
     await new HttpToolCatalogClient().listTools();
-    expect(spy.mock.calls[0][0]).toBe('/api/v1/tools');
+    expect(spy.mock.calls[0][0]).toBe('/api/v1/tools?page=1&pageSize=100');
     spy = stubFetch(200, []);
     await new HttpToolCatalogClient().listTools({ projectId: 'p1', includeArchived: true });
-    expect(spy.mock.calls[0][0]).toBe('/api/v1/tools?projectId=p1&includeArchived=true');
+    expect(spy.mock.calls[0][0]).toBe('/api/v1/tools?projectId=p1&includeArchived=true&page=1&pageSize=100');
   });
 
   it('publishes with a quoted If-Match, and archives and unarchives on their own routes', async () => {

@@ -14,7 +14,7 @@
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/environments`).
  */
 import { Link, useSearchParams } from 'react-router-dom';
-import { Button, PageHeader, Toolbar } from '../../components/ui';
+import { Button, PageHeader, Pager, Toolbar, usePaging } from '../../components/ui';
 import { useProjects } from '../../hooks/useProjects';
 import { authorLabel, formatWhen } from '../components/versionFormat';
 import type { EnvironmentLiveDto, ReleaseOverviewItemDto } from '../api/releaseOverviewClient';
@@ -111,6 +111,7 @@ export function EnvironmentsPage() {
   const projectId = searchParams.get(PROJECT_PARAM) || null;
   const { items, environments, isLoading, isLoadingMore, error, hasMore, loadMore, refresh } = useReleaseOverview(PAGE_SIZE, projectId);
   const { projects } = useProjects();
+  const paging = usePaging(items.length, { resetKey: projectId ?? '' });
   /** Resolves a project id to its display name for the Project column; falls back to the raw id while the project list has not loaded or if it is not in it, and to a dash for a workflow with no project. */
   const projectName = (id: string | null): string => (id ? (projects.find((p) => p.projectId === id)?.name ?? id) : '—');
 
@@ -187,11 +188,12 @@ export function EnvironmentsPage() {
               </tr>
             </thead>
             <tbody>
-              {items.map((item) => (
+              {paging.slice(items).map((item) => (
                 <WorkflowRow key={item.workflowId} item={item} environments={environments} projectName={item.projectName ?? projectName(item.projectId)} />
               ))}
             </tbody>
           </table>
+          <Pager paging={paging} label="Workflows pages" className="border-t border-line px-3" />
         </div>
       )}
       {!isLoading && hasMore && (

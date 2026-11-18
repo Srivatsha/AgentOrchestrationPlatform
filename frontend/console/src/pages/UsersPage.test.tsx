@@ -36,6 +36,24 @@ function renderPage(admin: FakeAdminUsersClient, persona = new FakePersonaClient
 }
 
 describe('UsersPage', () => {
+  it('pages a long user list with the shared Pager (25 per page, next page shows the rest)', async () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({
+      userId: `m${i}`,
+      displayName: `Person ${String(i).padStart(2, '0')}`,
+      email: `p${i}@example.test`,
+      personas: [],
+      status: 'NoPersona',
+    }));
+    renderPage(new FakeAdminUsersClient(many));
+    await screen.findByText('Person 00');
+    expect(screen.getByRole('navigation', { name: 'Users pages' })).toBeInTheDocument();
+    expect(screen.getByText('Showing 1-25 of 30')).toBeInTheDocument();
+    expect(screen.queryByText('Person 29')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await screen.findByText('Person 29')).toBeInTheDocument();
+    expect(screen.getByText('Showing 26-30 of 30')).toBeInTheDocument();
+  });
+
   it('shows name, email, personas and status for each user', async () => {
     renderPage(new FakeAdminUsersClient(USERS));
     const ada = (await screen.findByText('Ada Lovelace')).closest('tr')!;

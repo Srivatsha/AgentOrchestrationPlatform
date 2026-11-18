@@ -69,7 +69,7 @@ public sealed class InProcessApprovalsHttpTests : IClassFixture<AuthAndHealthInt
         using var refused = await viewer.GetAsync("/api/v1/approvals");
 
         Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
-        var rows = await listed.Content.ReadFromJsonAsync<JsonElement>();
+        var rows = (await listed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("items");
         Assert.Contains(rows.EnumerateArray(), row => row.GetProperty("taskId").GetString() == _taskId.ToString());
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
     }

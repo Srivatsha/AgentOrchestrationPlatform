@@ -51,3 +51,7 @@ The run page for a paused run shows a banner that names who it is waiting on, at
 
 - Creating an approval task can take several seconds when no mail server is reachable.
 - A task left pending on a run that was cancelled can still be decided, but nothing happens as a result.
+
+## Long lists
+
+Lists show 25 rows at a time. Under the table, choose 25, 50 or 100 rows per page, or use the first, previous, next and last buttons. The page is kept in the address, so Back returns you to it.

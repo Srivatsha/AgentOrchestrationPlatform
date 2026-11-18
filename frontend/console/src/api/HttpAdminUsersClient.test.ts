@@ -19,14 +19,28 @@ describe('HttpAdminUsersClient (real client, mocked network)', () => {
     mockServer.use(
       http.get('/api/v1/admin/users', ({ request }) => {
         urls.push(new URL(request.url).search);
-        return HttpResponse.json([]);
+        return HttpResponse.json({ items: [], totalCount: 0, page: 1, pageSize: 100 });
       }),
     );
     const client = new HttpAdminUsersClient();
     await client.listUsers('a&b c');
     await client.listUsers('  ');
     await client.listUsers();
-    expect(urls).toEqual(['?search=a%26b%20c', '', '']);
+    expect(urls).toEqual(['?search=a%26b%20c&page=1&pageSize=100', '?page=1&pageSize=100', '?page=1&pageSize=100']);
+  });
+
+  it('listUsers follows the pages until every user is read, and still accepts a bare array', async () => {
+    const row = (n: number) => ({ userId: `u${n}`, displayName: `U${n}`, email: '', personas: [], status: 'Active' });
+    mockServer.use(
+      http.get('/api/v1/admin/users', ({ request }) => {
+        const page = Number(new URL(request.url).searchParams.get('page'));
+        return HttpResponse.json({ items: page === 1 ? [row(1), row(2)] : [row(3)], totalCount: 3, page, pageSize: 100 });
+      }),
+    );
+    const all = await new HttpAdminUsersClient().listUsers();
+    expect(all.map((u) => u.userId)).toEqual(['u1', 'u2', 'u3']);
+    mockServer.use(http.get('/api/v1/admin/users', () => HttpResponse.json([row(9)])));
+    await expect(new HttpAdminUsersClient().listUsers()).resolves.toHaveLength(1);
   });
 
   it('reads the holders and the name-only directory', async () => {

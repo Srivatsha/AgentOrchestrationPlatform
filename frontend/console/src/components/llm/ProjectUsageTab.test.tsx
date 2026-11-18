@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen, waitFor, within, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { ProjectUsageTab } from './ProjectUsageTab';
 import { daysAgo, isoDay, rangeError } from './UsageReportView';
@@ -22,11 +23,13 @@ const PROJECT = '22222222-2222-2222-2222-222222222222';
 /** Renders the tab for a user holding `codes`. */
 function renderTab(usage: FakeUsageClient, codes: string[] = ['usage.view']) {
   render(
-    <AuthContextTestHarness session={null} permissions={codes}>
-      <ClientProvider clients={{ usageClient: usage }}>
-        <ProjectUsageTab projectId={PROJECT} />
-      </ClientProvider>
-    </AuthContextTestHarness>,
+    <MemoryRouter>
+      <AuthContextTestHarness session={null} permissions={codes}>
+        <ClientProvider clients={{ usageClient: usage }}>
+          <ProjectUsageTab projectId={PROJECT} />
+        </ClientProvider>
+      </AuthContextTestHarness>
+    </MemoryRouter>,
   );
 }
 

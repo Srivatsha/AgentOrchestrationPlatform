@@ -7,6 +7,7 @@
  * across projects is a later chunk (build-agent-sharing); the owning project is shown and nothing more.
  */
 import { useState } from 'react';
+import { Pager, usePaging } from '../ui/Pager';
 import { useClients } from '../../clients/ClientProvider';
 import { Button, EmptyState } from '../ui';
 import { IconAgentHub, IconPlus } from '../icons';
@@ -31,6 +32,8 @@ export function AgentsTab({ projectId, onOpen }: { projectId: string | null; onO
   const { agentAuthoringClient } = useClients();
   const { canCreateAgent } = useAgentHubAccess();
   const { state, reload } = useHubLoad(() => agentAuthoringClient.listAgentSummaries(projectId), [agentAuthoringClient, projectId]);
+  const agents = state.status === 'ready' ? state.data : [];
+  const paging = usePaging(agents.length, { resetKey: projectId ?? '' });
   const [creating, setCreating] = useState(false);
   const [usageFor, setUsageFor] = useState<{ id: string; name: string } | null>(null);
 
@@ -68,7 +71,7 @@ export function AgentsTab({ projectId, onOpen }: { projectId: string | null; onO
               </tr>
             </thead>
             <tbody>
-              {state.data.map((a) => (
+              {paging.slice(state.data).map((a) => (
                 <tr key={a.agentId}>
                   <td>
                     <button type="button" className="text-left font-medium text-accent hover:underline focus-visible:underline" onClick={() => onOpen(a.agentId)}>
@@ -93,6 +96,7 @@ export function AgentsTab({ projectId, onOpen }: { projectId: string | null; onO
               ))}
             </tbody>
           </table>
+          <Pager paging={paging} label="Agents pages" className="border-t border-line px-3" />
         </div>
       )}
       {creating && (
