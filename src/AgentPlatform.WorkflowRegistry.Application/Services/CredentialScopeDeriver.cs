@@ -17,6 +17,9 @@ public static class CredentialScopeDeriver
     /// <summary>The node type whose pinned agent version's tool scopes are derived.</summary>
     public const string AgentInvokeNodeType = "agent.invoke";
 
+    /// <summary>The node type whose pinned tool version's scope is derived (build-run-tool-step).</summary>
+    public const string ToolRunNodeType = "tool.run";
+
     /// <summary>The connector a node uses when it names none.</summary>
     private const string DefaultTargetType = "HttpApi";
 
@@ -31,13 +34,15 @@ public static class CredentialScopeDeriver
     /// Steps:
     /// 1. A toolkit.http node asks for its own connector and scope (defaults HttpApi / invoke); a
     ///    notify.webhook node always asks for HttpApi / invoke.
+    /// 1b. A tool.run node asks for the credential scope of its pinned tool version (nothing when it is not resolved or the tool needs no credential).
     /// 2. An agent.invoke node asks for the credential scope of every tool version its pinned agent
     ///    version pins. The scope comes from the pinned tool version, never from the node or the
     ///    model, so what the Credential Broker later authorizes is exactly what the approver saw.
     /// </remarks>
     public static IReadOnlyCollection<(string TargetType, string ScopeName)> Derive(
         WorkflowGraphDocument graph,
-        IReadOnlyDictionary<Guid, ResolvedAgentPin>? agentPins = null)
+        IReadOnlyDictionary<Guid, ResolvedAgentPin>? agentPins = null,
+        IReadOnlyDictionary<Guid, ResolvedToolPin>? toolRunPins = null)
     {
         var scopes = new HashSet<(string, string)>();
         foreach (var node in graph.Nodes)
@@ -61,6 +66,19 @@ public static class CredentialScopeDeriver
                         {
                             scopes.Add((tool.CredentialTargetType!, tool.CredentialScopeName!));
                         }
+                    }
+
+                    break;
+                case ToolRunNodeType:
+                    // The scope comes from the pinned tool version, never from the node, so the Broker authorizes exactly what the approver saw.
+                    if (toolRunPins is not null
+                        && node.Properties.TryGetValue("ToolVersionId", out var toolVersionText)
+                        && Guid.TryParse(toolVersionText, out var toolVersionId)
+                        && toolRunPins.TryGetValue(toolVersionId, out var toolPin)
+                        && toolPin.CredentialTargetType is not null
+                        && toolPin.CredentialScopeName is not null)
+                    {
+                        scopes.Add((toolPin.CredentialTargetType, toolPin.CredentialScopeName));
                     }
 
                     break;

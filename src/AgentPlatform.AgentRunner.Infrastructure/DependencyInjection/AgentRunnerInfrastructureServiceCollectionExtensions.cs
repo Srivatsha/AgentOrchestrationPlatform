@@ -226,6 +226,10 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         AgentPlatform.Coordination.Infrastructure.CoordinationServiceCollectionExtensions.AddCoordinationLeaseTiming(services, configuration);
         services.AddSingleton<AgentPlatform.Coordination.Application.IDistributedLeaseFactory>(_ => new AgentPlatform.Coordination.Infrastructure.SqlDistributedLeaseFactory(connectionString));
         services.AddSingleton<INodeExecutor, AgentInvokeNodeExecutor>();
+        // tool.run: a pinned, Published tool run directly. It reuses PinnedToolBinding and DefinitionToolRuntime (the agent tool-call path); only
+        // the loader is new (one tool version, with the project scope rule).
+        services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.PinnedToolLoader>();
+        services.AddSingleton<INodeExecutor, ToolRunNodeExecutor>();
         services.AddSingleton<INodeExecutor, DecisionNodeExecutor>();
         services.AddSingleton<INodeExecutor, HumanApprovalNodeExecutor>();
         services.AddSingleton<INodeExecutor, TerminalNodeExecutor>();

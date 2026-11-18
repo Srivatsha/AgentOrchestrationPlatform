@@ -31,7 +31,7 @@ public sealed record NodePropertyDescriptor(
 
 /// <summary>One field of the output a node produces.</summary>
 /// <param name="Name">The JSON property name the Runner emits.</param>
-/// <param name="Type">"string", "number" or "array".</param>
+/// <param name="Type">"string", "number", "boolean", "object" or "array".</param>
 /// <param name="Description">What the field holds.</param>
 public sealed record NodeOutputDescriptor(string Name, string Type, string Description);
 

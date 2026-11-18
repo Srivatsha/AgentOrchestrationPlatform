@@ -29,4 +29,14 @@ public interface IAgentPinResolver
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>One entry per toolkit.http node, keyed by node id; empty when the graph has none. An unreadable catalog throws (callers fail closed).</returns>
     Task<IReadOnlyDictionary<string, ToolkitNodeAvailability>> ResolveToolkitNodesAsync(Domain.Entities.WorkflowGraphDocument graph, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Resolves the given tool versions for a tenant (build-run-tool-step: what a tool.run node pins), through the same Agent Catalog
+    /// read contract and the same facts an agent's pinned tools are judged by.
+    /// </summary>
+    /// <param name="tenantId">The workflow's tenant, from the validated tenant context. Passed explicitly.</param>
+    /// <param name="toolVersionIds">The tool version ids pinned by the graph's tool.run nodes.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The pins found, keyed by tool version id. A version that does not exist, or belongs to another tenant, is simply absent.</returns>
+    Task<IReadOnlyDictionary<Guid, ResolvedToolPin>> ResolveToolVersionsAsync(Guid tenantId, IReadOnlyCollection<Guid> toolVersionIds, CancellationToken cancellationToken);
 }

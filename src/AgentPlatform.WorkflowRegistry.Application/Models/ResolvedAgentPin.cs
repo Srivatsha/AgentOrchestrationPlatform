@@ -16,6 +16,10 @@ namespace AgentPlatform.WorkflowRegistry.Application.Models;
 /// <param name="IsOperationPlanned">Whether the tool version's effective connector operation is Planned in the operations catalog (it has no runtime); promotion refuses it with OPERATION_NOT_AVAILABLE.</param>
 /// <param name="OperationKey">The effective connector operation key, for the message; null when unknown.</param>
 /// <param name="OperationRefusalCode">OPERATION_NOT_AVAILABLE or CONNECTOR_NOT_AVAILABLE when the operations catalog says the tool's operation or connector cannot run; null otherwise. When null and <paramref name="IsOperationPlanned"/> is true the code is OPERATION_NOT_AVAILABLE.</param>
+/// <param name="DefinitionRefusalCode">For a definition-backed tool: DEFINITION_VERSION_NOT_PUBLISHED, CONNECTION_ARCHIVED, CONNECTION_NOT_ACTIVE or CONNECTION_CHANGED; null when usable.</param>
+/// <param name="ProjectId">The project the tool belongs to, or null for a tenant-level tool (build-run-tool-step: a tool.run node may pin a project tool only in a workflow of that project).</param>
+/// <param name="ToolId">The tool the version belongs to (build-run-tool-step: cross-checked against the node's ToolId).</param>
+/// <param name="HasRuntime">Whether ConnectorOperationRule.HasRuntime holds for the tool's connector and effective operation (exact, ordinal): the Runner refuses a tool without one with OPERATION_NOT_AVAILABLE.</param>
 public sealed record ResolvedToolPin(
     Guid ToolVersionId,
     string ToolName,
@@ -26,7 +30,10 @@ public sealed record ResolvedToolPin(
     bool IsOperationPlanned = false,
     string? OperationKey = null,
     string? OperationRefusalCode = null,
-    string? DefinitionRefusalCode = null);
+    string? DefinitionRefusalCode = null,
+    Guid? ProjectId = null,
+    Guid? ToolId = null,
+    bool HasRuntime = true);
 
 /// <summary>What the operations catalog says about the connector operation one toolkit.http node names (build-connector-operations-catalog).</summary>
 /// <param name="NodeId">The graph node.</param>

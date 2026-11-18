@@ -45,6 +45,7 @@ public static class PromotionGraphValidator
         [TerminalNodeType] = Array.Empty<string>(),
         // Url is required only for the HttpApi request operation; see CheckToolkitNodes.
         ["toolkit.http"] = Array.Empty<string>(),
+        [CredentialScopeDeriver.ToolRunNodeType] = new[] { "ToolId", "ToolVersionId" },
         ["transform.set"] = new[] { "Fields" },
         ["wait.timer"] = new[] { "Duration" },
         ["workflow.call"] = new[] { "TargetWorkflowId" },
@@ -65,7 +66,9 @@ public static class PromotionGraphValidator
         WorkflowGraphDocument graph,
         IReadOnlyCollection<(string TargetType, string ScopeName)> allowedScopes,
         IReadOnlyDictionary<Guid, ResolvedAgentPin>? agentPins = null,
-        IReadOnlyDictionary<string, ToolkitNodeAvailability>? toolkitNodes = null)
+        IReadOnlyDictionary<string, ToolkitNodeAvailability>? toolkitNodes = null,
+        IReadOnlyDictionary<Guid, ResolvedToolPin>? toolRunPins = null,
+        Guid? workflowProjectId = null)
     {
         var issues = new List<PromotionIssue>();
 
@@ -91,6 +94,7 @@ public static class PromotionGraphValidator
         issues.AddRange(CheckCycles(graph));
         issues.AddRange(CheckAgentPins(graph, agentPins));
         issues.AddRange(CheckToolkitNodes(graph, toolkitNodes));
+        issues.AddRange(CheckToolRunNodes(graph, toolRunPins, workflowProjectId));
 
         foreach (var node in graph.Nodes)
         {
@@ -100,7 +104,7 @@ public static class PromotionGraphValidator
             }
         }
 
-        foreach (var (targetType, scopeName) in CredentialScopeDeriver.Derive(graph, agentPins))
+        foreach (var (targetType, scopeName) in CredentialScopeDeriver.Derive(graph, agentPins, toolRunPins))
         {
             if (!allowedScopes.Contains((targetType, scopeName)))
             {
@@ -155,6 +159,83 @@ public static class PromotionGraphValidator
             if (isRequest && (!node.Properties.TryGetValue("Url", out var url) || string.IsNullOrWhiteSpace(url)))
             {
                 yield return new PromotionIssue("MISSING_REQUIRED_PROPERTY", $"{Name(node)} is missing 'Url'.", node.NodeId);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Checks every tool.run node's pinned tool version against what the Agent Catalog says, for the workflow's own tenant and project
+    /// (build-run-tool-step). The refusal codes are the ones an agent's pinned tools already use, so a tool is judged identically whether a
+    /// model or a Run tool step reaches it.
+    /// </summary>
+    /// <param name="graph">The graph about to be promoted.</param>
+    /// <param name="toolPins">The tool versions resolved for this tenant, keyed by tool version id; a pin absent from it is missing or belongs to another tenant (null: nothing was resolved, every pin is then reported not found).</param>
+    /// <param name="workflowProjectId">The workflow's project, or null for a workflow with none.</param>
+    /// <returns>One issue per problem; nothing for a graph with no tool.run nodes.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. ToolVersionId (and ToolId, when given) must be literal GUIDs (a binding or the word latest is refused: a run never resolves latest); MaxRecords, when given, must be 1 to 1,000.
+    /// 2. The version must exist for this tenant and be reachable: a project tool only from a workflow of that project (TOOL_VERSION_NOT_FOUND, the same answer as a missing one), and belong to the named ToolId.
+    /// 3. It must be Published (TOOL_VERSION_NOT_PUBLISHED) and its tool not archived (TOOL_ARCHIVED).
+    /// 4. Its connector operation must be able to run (CONNECTOR_NOT_AVAILABLE, or OPERATION_NOT_AVAILABLE when planned, internal or without a runtime), and for a definition tool its definition version
+    ///    and connection must be usable (DEFINITION_VERSION_NOT_PUBLISHED, CONNECTION_ARCHIVED, CONNECTION_NOT_ACTIVE or CONNECTION_CHANGED).
+    /// </remarks>
+    private static IEnumerable<PromotionIssue> CheckToolRunNodes(WorkflowGraphDocument graph, IReadOnlyDictionary<Guid, ResolvedToolPin>? toolPins, Guid? workflowProjectId)
+    {
+        foreach (var node in graph.Nodes.Where(n => n.NodeType == CredentialScopeDeriver.ToolRunNodeType))
+        {
+            node.Properties.TryGetValue("ToolVersionId", out var versionText);
+            node.Properties.TryGetValue("ToolId", out var toolText);
+            if (node.Properties.TryGetValue("MaxRecords", out var maxText) && !string.IsNullOrWhiteSpace(maxText)
+                && (!int.TryParse(maxText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var max) || max < 1 || max > 1000))
+            {
+                yield return new PromotionIssue("MAX_RECORDS_INVALID", $"{Name(node)} sets MaxRecords to something other than a whole number from 1 to 1,000.", node.NodeId);
+            }
+
+            if (string.IsNullOrWhiteSpace(versionText))
+            {
+                continue;
+            }
+
+            if (!Guid.TryParse(versionText, out var versionId) || (!string.IsNullOrWhiteSpace(toolText) && !Guid.TryParse(toolText, out _)))
+            {
+                yield return new PromotionIssue("TOOL_PIN_INVALID", $"{Name(node)} must pin an exact tool version (a GUID), not a binding or 'latest'.", node.NodeId);
+                continue;
+            }
+
+            if (toolPins is null || !toolPins.TryGetValue(versionId, out var pin) || (pin.ProjectId is { } toolProject && toolProject != workflowProjectId))
+            {
+                yield return new PromotionIssue("TOOL_VERSION_NOT_FOUND", $"{Name(node)} pins a tool version that does not exist.", node.NodeId);
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(toolText) && Guid.TryParse(toolText, out var toolId) && pin.ToolId is { } actualTool && toolId != actualTool)
+            {
+                yield return new PromotionIssue("TOOL_PIN_INVALID", $"{Name(node)} names a tool that the pinned version does not belong to.", node.NodeId);
+            }
+
+            if (!pin.IsPublished)
+            {
+                yield return new PromotionIssue("TOOL_VERSION_NOT_PUBLISHED", $"{Name(node)} uses tool '{pin.ToolName}', whose pinned version is not published.", node.NodeId);
+            }
+
+            if (pin.IsArchived)
+            {
+                yield return new PromotionIssue("TOOL_ARCHIVED", $"{Name(node)} uses tool '{pin.ToolName}', which has been archived. Pin a version of a current tool.", node.NodeId);
+            }
+
+            if (pin.OperationRefusalCode == "CONNECTOR_NOT_AVAILABLE")
+            {
+                yield return new PromotionIssue("CONNECTOR_NOT_AVAILABLE", $"{Name(node)} uses tool '{pin.ToolName}', whose connector has no available operation: no runtime has registered it on this platform.", node.NodeId);
+            }
+            else if (pin.IsOperationPlanned || pin.OperationRefusalCode is not null || !pin.HasRuntime)
+            {
+                yield return new PromotionIssue("OPERATION_NOT_AVAILABLE", $"{Name(node)} uses tool '{pin.ToolName}', whose connector operation '{pin.OperationKey}' is planned, internal or has no runtime on this platform.", node.NodeId);
+            }
+
+            if (pin.DefinitionRefusalCode is { } definitionCode)
+            {
+                yield return new PromotionIssue(definitionCode, $"{Name(node)} uses tool '{pin.ToolName}', whose connector definition or connection is not usable ({definitionCode}).", node.NodeId);
             }
         }
     }

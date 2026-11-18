@@ -2,7 +2,7 @@
 // The one server source of truth for what node types exist and how they behave: a static, deterministic list
 // of descriptors, one per node type the Runner can execute. Two kinds of type are covered:
 //   * Activity types: an INodeExecutor registered in AgentRunnerInfrastructureServiceCollectionExtensions runs them
-//     (toolkit.http, harness.turn, agent.invoke, notify.webhook, decision, approval.human, terminal).
+//     (toolkit.http, harness.turn, agent.invoke, tool.run, notify.webhook, decision, approval.human, terminal).
 //   * Orchestration types: ControlNodeTypes lists them; the orchestrator interprets them inline because they need
 //     durable timers, fan-out or a sub-orchestration (wait.timer, parallel.fork, parallel.join, loop.foreach,
 //     workflow.call, transform.set).
@@ -130,6 +130,39 @@ public static class NodeTypeDescriptorCatalog
                 ["TaskInput"] = "{{nodes.fetch.output.body}}",
             }),
             AcceptsArtifactRef: true),
+
+        new NodeTypeDescriptor(
+            "tool.run", "Run tool", "action", "Actions",
+            "Runs one pinned, Published version of a tool from the Agent Hub directly, with no model: a fixed call for mechanical work such as fetching records from an API. It goes through the same governed path an agent's tool call uses: the tool's connection and fixed parameters apply, fixed parameters cannot be overridden by the arguments, at most 1,000 records are returned (with truncated set when there were more), and a large result is stored as an artifact. There is no 'latest': a newer tool version never changes this step.",
+            "Activity",
+            new[]
+            {
+                new NodePropertyDescriptor("ToolId", "string", true, false, "config", "The tool to run (a GUID). Pinned configuration, never bindable."),
+                new NodePropertyDescriptor("ToolVersionId", "string", true, false, "config", "The exact Published tool version to run (a GUID). Pinned configuration, never bindable."),
+                new NodePropertyDescriptor("Arguments", "string", false, true, "input", "The values for the tool's input fields, one 'name = value' per line, using only names the tool's input schema declares. A value that is a single binding keeps its type, a plain number, true or false keeps its type, anything else is text. A parameter the tool fixes cannot be set here. May contain bindings."),
+                new NodePropertyDescriptor("MaxRecords", "number", false, false, "config", "Optional: return at most this many records (1 to 1,000). It can only lower the tool's and the connection's own cap, never raise it. Only for tools backed by a connector definition."),
+            },
+            new[]
+            {
+                new NodeOutputDescriptor("summary", "object", "What the tool returned: rowCount, and for a large result the columns."),
+                new NodeOutputDescriptor("sample", "array", "The records (all of them for a small result, the first 50 for a large one)."),
+                new NodeOutputDescriptor("artifactRef", "string", "The id of the stored full result when it was too large to return inline, otherwise empty. Pass it on with an artifact reference binding."),
+                new NodeOutputDescriptor("truncated", "boolean", "True when the tool had more records than the cap allowed."),
+            },
+            new NodeBehaviourDescriptor(true, RetryKeysNote + " Only a timeout, a refused connection or a rate limit is retried.",
+                "A pin that is missing, not Published, archived or outside the workflow's project, a refused operation (OPERATION_NOT_AVAILABLE), a connection that changed (CONNECTION_CHANGED) or is not active, and invalid arguments fail with Validation and are never retried; nothing is sent. A credential checkout failure is CredentialFailure. An upstream error is ToolFailure. " + FailureRouteNote),
+            new[]
+            {
+                new NodeLimitDescriptor("Records", "1,000 per call", "More are cut and truncated is set; MaxRecords can only lower it."),
+                new NodeLimitDescriptor("Inline result", "50 records and 64 KiB", "A bigger result keeps a 50-record sample and the full result in the artifact store."),
+            },
+            new NodeExampleDescriptor("Fetch open orders with a published tool", new Dictionary<string, string>
+            {
+                ["ToolId"] = "00000000-0000-0000-0000-000000000000",
+                ["ToolVersionId"] = "00000000-0000-0000-0000-000000000000",
+                ["Arguments"] = "status = open\nlimit = 100",
+                ["MaxRecords"] = "200",
+            })),
 
         new NodeTypeDescriptor(
             "notify.webhook", "Notify (Webhook)", "action", "Actions",
