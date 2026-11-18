@@ -109,7 +109,7 @@ public sealed class HashiCorpAdapterBehaviourTests
         var grant = await ((ISecretLeaseStore)store).IssueLeaseAsync("db", "read-only", default);
         Assert.Equal(TimeSpan.FromSeconds(120), grant.Lifetime);
         Assert.StartsWith("database/creds/read-only/", grant.LeaseId);
-        await ((ISecretLeaseStore)store).RevokeLeaseAsync(grant.LeaseId, default);
+        await ((ISecretLeaseStore)store).RevokeLeaseAsync("read-only", grant.LeaseId, default);
         Assert.Equal(new[] { grant.LeaseId }, fake.RevokedLeases.ToArray());
 
         fake.Mode = VaultMode.Deny;

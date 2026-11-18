@@ -1,7 +1,8 @@
 // File: SecretStoreFactory.cs
 // The one place that turns "Secrets:Provider" into an adapter. Adding a fifth vault is one adapter project plus one case in the switch
 // below. Nothing else in the platform names a vault. The adapter gets its own HttpClient (TLS validation on, a connection lifetime so DNS
-// changes are honoured, the per-request timeout enforced by the adapter itself).
+// changes are honoured, the per-request timeout enforced by the adapter itself, and redirects are NEVER followed so a vault token header
+// cannot be forwarded to another host).
 // The Broker builds its store with purpose "Broker": the adapter section is read from Secrets:<Provider> and then overridden by
 // Secrets:Broker:<Provider>, so the Broker uses a different path prefix and identity than the platform provider while sharing the code.
 
@@ -38,6 +39,37 @@ public static class SecretStoreFactory
             : throw new SecretConfigurationException("Secrets:Provider is required outside Development (HashiCorp, AzureKeyVault or CyberArkConjur).");
     }
 
+    /// <summary>Returns the path prefix a purpose would use for the configured provider (null for the Development provider).</summary>
+    /// <param name="configuration">Host configuration.</param>
+    /// <param name="options">The bound settings.</param>
+    /// <param name="isDevelopment">Whether the host environment is Development.</param>
+    /// <param name="broker">True for the Broker's effective prefix (Secrets:Broker overrides applied).</param>
+    /// <returns>The normalised, lower-case prefix, or null when the provider has none.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve the provider and bind its adapter options (with the Broker overrides when asked).
+    /// 2. Return the PathPrefix with surrounding '/' and '-' trimmed, lower-cased for comparison.
+    /// </remarks>
+    public static string? EffectivePrefix(IConfiguration configuration, SecretsOptions options, bool isDevelopment, bool broker)
+    {
+        var provider = ResolveProvider(options, isDevelopment);
+        string? prefix = null;
+        if (provider.Equals(SecretsOptions.HashiCorp, StringComparison.OrdinalIgnoreCase))
+        {
+            prefix = Bind<HashiCorpVaultOptions>(configuration, HashiCorpVaultOptions.SectionPath, broker).PathPrefix;
+        }
+        else if (provider.Equals(SecretsOptions.AzureKeyVault, StringComparison.OrdinalIgnoreCase))
+        {
+            prefix = Bind<AzureKeyVaultOptions>(configuration, AzureKeyVaultOptions.SectionPath, broker).PathPrefix;
+        }
+        else if (provider.Equals(SecretsOptions.CyberArkConjur, StringComparison.OrdinalIgnoreCase))
+        {
+            prefix = Bind<ConjurOptions>(configuration, ConjurOptions.SectionPath, broker).PathPrefix;
+        }
+
+        return prefix?.Trim('/', '-').ToLowerInvariant();
+    }
+
     /// <summary>Creates the adapter for the configured provider.</summary>
     /// <param name="configuration">Host configuration.</param>
     /// <param name="options">The bound, validated settings.</param>
@@ -50,13 +82,14 @@ public static class SecretStoreFactory
     /// <exception cref="SecretConfigurationException">Unknown provider or invalid adapter settings.</exception>
     /// <remarks>
     /// Steps:
-    /// 1. Resolve the provider name; build one HttpClient (infinite client timeout: the adapter applies the per-request timeout).
+    /// 1. Resolve the provider name; build one HttpClient (infinite client timeout: the adapter applies the per-request timeout; automatic
+    ///    redirects are off, so a 3xx from a vault is an error and credentials are never forwarded).
     /// 2. Switch on the name; bind the adapter's section (and, for the Broker, its override section); construct the adapter.
     /// </remarks>
     public static ISecretStore Create(IConfiguration configuration, SecretsOptions options, bool isDevelopment, TimeProvider time, Func<string, string?> environment, bool broker = false, HttpMessageHandler? handler = null)
     {
         var provider = ResolveProvider(options, isDevelopment);
-        var http = new HttpClient(handler ?? new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) }, disposeHandler: true)
+        var http = new HttpClient(handler ?? new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5), AllowAutoRedirect = false }, disposeHandler: true)
         {
             Timeout = Timeout.InfiniteTimeSpan,
         };
@@ -68,7 +101,7 @@ public static class SecretStoreFactory
 
         if (provider.Equals(SecretsOptions.AzureKeyVault, StringComparison.OrdinalIgnoreCase))
         {
-            return new AzureKeyVaultSecretStore(http, Bind<AzureKeyVaultOptions>(configuration, AzureKeyVaultOptions.SectionPath, broker), environment, time, options.RequestTimeout);
+            return new AzureKeyVaultSecretStore(http, Bind<AzureKeyVaultOptions>(configuration, AzureKeyVaultOptions.SectionPath, broker), environment, time, options.RequestTimeout, isDevelopment);
         }
 
         if (provider.Equals(SecretsOptions.CyberArkConjur, StringComparison.OrdinalIgnoreCase))

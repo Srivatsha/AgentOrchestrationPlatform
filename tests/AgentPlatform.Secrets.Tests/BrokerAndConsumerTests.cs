@@ -76,6 +76,34 @@ public sealed class StoreBackedSecretBackendTests
         Assert.Equal(new[] { lease.BackendLeaseId }, fake.RevokedLeases.ToArray());
     }
 
+    /// <summary>VS-01: a lease whose backend id is foreign or malformed is refused and no revoke call reaches Vault; a genuine id uses the path form.</summary>
+    [Theory]
+    [InlineData("database/creds/other-role/abc123")]
+    [InlineData("auth/token/accessor/abc123")]
+    [InlineData("database/creds/Read-Only/abc123/extra")]
+    [InlineData("database/creds/Read-Only/")]
+    [InlineData("database/creds/Read-Only/abc-123")]
+    [InlineData("database/creds/Read-Only/../../sys/seal")]
+    [InlineData("other/creds/Read-Only/abc123")]
+    [InlineData("database/creds/Read-Only/abc123?x=1")]
+    public async Task Revoke_RefusesAForeignOrMalformedLeaseId_WithNoVaultCall(string foreignId)
+    {
+        var fake = new FakeHashiCorp();
+        var time = new ManualTime();
+        var store = new HashiCorpVaultSecretStore(new HttpClient(fake), new HashiCorpVaultOptions { Address = "http://127.0.0.1:8200", AuthMethod = "Token", Token = "static-token" }, true, time, TimeSpan.FromSeconds(5));
+        var backend = new StoreBackedSecretBackend(store, time);
+        var forged = new AgentPlatform.CredentialBroker.Domain.Entities.CredentialLease(Guid.NewGuid(), Scope, foreignId, time.GetUtcNow(), time.GetUtcNow().AddMinutes(1));
+
+        await Assert.ThrowsAsync<SecretAccessDeniedException>(() => backend.RevokeAsync(forged));
+        Assert.Empty(fake.Requests);
+        Assert.Empty(fake.RevokedLeases);
+
+        var genuine = new AgentPlatform.CredentialBroker.Domain.Entities.CredentialLease(Guid.NewGuid(), Scope, "database/creds/Read-Only/abc123", time.GetUtcNow(), time.GetUtcNow().AddMinutes(1));
+        await backend.RevokeAsync(genuine);
+        Assert.Contains("PUT /v1/sys/leases/revoke/database/creds/Read-Only/abc123", fake.Requests);
+        Assert.Equal(new[] { "database/creds/Read-Only/abc123" }, fake.RevokedLeases.ToArray());
+    }
+
     /// <summary>The Broker store is separate from the platform provider: its own prefix, and a refusal is a typed failure.</summary>
     [Fact]
     public async Task VaultRefusal_PropagatesAsAccessDenied()

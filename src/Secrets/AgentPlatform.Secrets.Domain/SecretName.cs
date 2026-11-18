@@ -40,9 +40,9 @@ public readonly partial record struct SecretName
     /// <summary>Gets the name with "/" replaced by "-" (for vaults whose names have no hierarchy).</summary>
     public string Flattened => Value.Replace('/', '-');
 
-    /// <summary>Gets the logical name; it is not a secret and is safe in a diagnostic.</summary>
-    /// <returns>The logical name.</returns>
-    public override string ToString() => Value;
+    /// <summary>Returns a redacted placeholder, never the name: logical names are not secrets, but they are not logged either (docs/secrets.md), so an accidental interpolation or default formatting cannot put one in a log line. Read <see cref="Value"/> deliberately when the name is needed.</summary>
+    /// <returns>The fixed text "[secret-name]".</returns>
+    public override string ToString() => "[secret-name]";
 
     /// <summary>Tries to create a name.</summary>
     /// <param name="value">Candidate text.</param>

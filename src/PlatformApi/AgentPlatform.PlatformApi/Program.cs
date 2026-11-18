@@ -46,9 +46,8 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Logging.ClearProviders();
 builder.Host.UseNLog();
 
-// Telemetry (build-opentelemetry): the ONE adapter call. OTLP export only when Observability:Exporter=Otlp and an endpoint is set.
-builder.Services.AddPlatformTelemetry(builder.Configuration);
-
+// VS-04: the vault overlay runs BEFORE AddPlatformTelemetry, which binds Observability:Otlp:Headers while registering; a vault-held
+// OTLP header must already be in configuration by then.
 // --- Secrets seam (build-vault-secrets). Outside Development this host refuses to start when a secret sits in configuration, and reads the
 // settings below from the vault instead: the database connection string when it carries credentials, the user-token signing key, and the
 // Runner's PUBLIC service-token key (this host never receives the private key). In Development with no Secrets:Provider nothing changes.
@@ -59,6 +58,10 @@ VaultConfigOverlay.Overlay(builder.Configuration, builder.Configuration, builder
     ["ServiceAuth:PublicKeyPem"] = SecretNames.RunnerPublicKey,
     ["Observability:Otlp:Headers"] = SecretNames.OtlpHeaders,
 });
+
+// Telemetry (build-opentelemetry): the ONE adapter call. OTLP export only when Observability:Exporter=Otlp and an endpoint is set.
+builder.Services.AddPlatformTelemetry(builder.Configuration);
+
 builder.Services.AddPlatformSecrets(builder.Configuration, builder.Environment);
 
 // --- One database by default. The merged host reads ConnectionStrings:Gateway (required, validated by AddWebApiGatewayCore)

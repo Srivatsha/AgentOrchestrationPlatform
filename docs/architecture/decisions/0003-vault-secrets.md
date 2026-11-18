@@ -95,3 +95,14 @@ Checked and found to hold no secret: `SmtpEmail` (host, port, from address only)
 
 - OWASP: A01 (server-side only; no secret reachable by an API route), A02 (no secret in a log, span, exception message or ToString), A03 (names validated by allow-pattern; versions parsed as integers or hex; lease roles URL-escaped), A04 (the Platform API to Broker boundary fixed rather than bypassed), A05 (Development adapters and static credentials refused elsewhere; deny by default), A06 (no new third-party package), A07 (one set of vault auth methods, all workload identity first), A08 (the key ring is parsed and validated before use), A09 (refresh failures logged by count and exception type only), A10 (vault and token addresses are configured, validated https, never request-supplied).
 - Needs the Security Engineer's review: `ProductionSecretGuard` rules and allowlist, the vault login code of each adapter, `ServiceTokenIssuer` key handling, `VaultConfigOverlay` (secrets enter `IConfiguration` for the connection string, the signing key and OTLP headers; the guard still checks every other source).
+
+## 7. Review items deferred (Security Engineer review, revision 1)
+
+Closed in revision 1: VS-01 to VS-06, VS-09, VS-14, VS-16 (see `docs/architecture/threat-model-vault-secrets.md` for the code and test of each). The rest are deliberately deferred, not forgotten:
+
+- **VS-08** key ring downgrade on refresh: deferred until the owner decides the rotation and retirement procedure (owner: Security Architect).
+- **VS-10** the environment name is the single switch for every relaxation: deferred to the deployment chunk (owner: DevOps Dev).
+- **VS-11** HashiCorp lease role, static credential names without a tenant, Vault role TTLs above the Broker clamp: deferred to `build-connector-credentials` (owner: Backend Dev).
+- **VS-12** fail-open defaults when the seam state is missing or the environment is null: deferred follow-up; correct in today's three hosts.
+- **VS-13** HashiCorp re-login on every 403 (login amplification): deferred follow-up.
+- **VS-15** overlaid values and static S3 keys are read once, so rotating them needs a restart: deferred follow-up (DevOps Dev, runbook).

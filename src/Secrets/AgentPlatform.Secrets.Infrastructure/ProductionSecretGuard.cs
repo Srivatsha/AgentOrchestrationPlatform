@@ -4,8 +4,12 @@
 // holds one at run time". Three rules (the thrown message names setting KEYS, never a value):
 //   (a) Secrets:Provider is unset or "Development" outside Development.
 //   (b) a setting from the registered secret-bearing key list is non-empty in IConfiguration (any source: files, environment, user secrets).
-//   (c) a generic heuristic: a non-empty setting whose last name segment ends Secret, Password, Pwd, PrivateKey, PrivateKeyPem, Token or
-//       ApiKey and is not on the allowlist of non-secret names. File PATH settings (PrivateKeyPath, SecretIdPath, JwtPath) never match.
+//   (c) a generic heuristic: a non-empty setting whose last name segment ends Secret, Password, Pwd, PrivateKey, PrivateKeyPem, Token,
+//       ApiKey, AccountKey, SigningKey, SecretKey, Passphrase or Credentials and is not on the allowlist of non-secret names. For a numbered
+//       array entry (Keycloak:ClientSecrets:0) the parent name is checked too (also in its singular form). File PATH settings
+//       (PrivateKeyPath, SecretIdPath, JwtPath) never match.
+// Two value rules apply to every key: a connection string (a ConnectionStrings:* entry, or ANY setting whose name ends ConnectionString, such as
+// DurableTask:ConnectionString) must not carry Password= or Pwd=, and no value may contain a PEM private key block ("PRIVATE KEY-----").
 // Keys with no ':' (plain process environment variables such as GITHUB_TOKEN) are ignored by rule (c): they are not platform settings.
 // Settings the secrets seam itself overlays (database connection strings fetched from the vault) come from a provider this guard skips.
 
@@ -37,7 +41,10 @@ public static partial class ProductionSecretGuard
     };
 
     /// <summary>Name suffixes treated as secret-shaped by the heuristic (rule c).</summary>
-    public static readonly IReadOnlyList<string> SecretSuffixes = new[] { "Secret", "Password", "Pwd", "PrivateKey", "PrivateKeyPem", "Token", "ApiKey" };
+    public static readonly IReadOnlyList<string> SecretSuffixes = new[]
+    {
+        "Secret", "Password", "Pwd", "PrivateKey", "PrivateKeyPem", "Token", "ApiKey", "AccountKey", "SigningKey", "SecretKey", "Passphrase", "Credentials",
+    };
 
     /// <summary>Setting leaf names that end like a secret but are not one (rule c allowlist), compared case-insensitively.</summary>
     public static readonly IReadOnlySet<string> NonSecretNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -95,7 +102,13 @@ public static partial class ProductionSecretGuard
                 continue;
             }
 
-            if (key.StartsWith("ConnectionStrings:", StringComparison.OrdinalIgnoreCase) && PasswordInConnectionString().IsMatch(value))
+            if (value.Contains("PRIVATE KEY-----", StringComparison.Ordinal))
+            {
+                violations.Add($"{key} holds a private key (PEM) in configuration; supply it through the secrets provider instead.");
+                continue;
+            }
+
+            if (IsConnectionStringKey(key) && PasswordInConnectionString().IsMatch(value))
             {
                 violations.Add($"{key} carries a password; keep the connection string in the secrets provider (db/<component>-connection) or use integrated or workload identity.");
                 continue;
@@ -172,6 +185,12 @@ public static partial class ProductionSecretGuard
         }
     }
 
+    /// <summary>Tells whether a key names a connection string.</summary>
+    /// <param name="key">The full key.</param>
+    /// <returns>True for a ConnectionStrings:* entry or any setting whose leaf name ends ConnectionString.</returns>
+    private static bool IsConnectionStringKey(string key) =>
+        key.StartsWith("ConnectionStrings:", StringComparison.OrdinalIgnoreCase) || LeafName(key).EndsWith("ConnectionString", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Returns the last name segment of a key, without an array index.</summary>
     /// <param name="key">The full key.</param>
     /// <returns>The leaf name.</returns>
@@ -180,14 +199,25 @@ public static partial class ProductionSecretGuard
     /// <summary>Applies rule (c) to one key.</summary>
     /// <param name="key">The full key.</param>
     /// <returns>True when the leaf ends with a secret-like suffix and is not allow-listed.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Take the last name segment; when it is a number (an array entry) also take the parent segment and its singular form.
+    /// 2. A name on the allowlist never matches; otherwise any candidate ending with a secret-like suffix matches.
+    /// </remarks>
     private static bool LooksSecret(string key)
     {
-        var leaf = LeafName(key);
-        if (NonSecretNames.Contains(leaf))
+        var segments = key.Split(':');
+        var names = new List<string> { segments[^1] };
+        if (segments.Length > 1 && segments[^1].All(char.IsAsciiDigit))
         {
-            return false;
+            var parent = segments[^2];
+            names.Add(parent);
+            if (parent.EndsWith('s') || parent.EndsWith('S'))
+            {
+                names.Add(parent[..^1]);
+            }
         }
 
-        return SecretSuffixes.Any(s => leaf.EndsWith(s, StringComparison.OrdinalIgnoreCase));
+        return names.Any(n => !NonSecretNames.Contains(n) && SecretSuffixes.Any(s => n.EndsWith(s, StringComparison.OrdinalIgnoreCase)));
     }
 }

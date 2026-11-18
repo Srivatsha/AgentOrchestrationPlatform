@@ -62,14 +62,25 @@ public sealed class AzureKeyVaultSecretStore : ISecretStore
     /// <param name="environment">Looks up an environment variable (null when unset).</param>
     /// <param name="time">The clock.</param>
     /// <param name="timeout">The per-request timeout.</param>
-    /// <exception cref="SecretConfigurationException">No or insecure vault address, or an unsafe prefix.</exception>
+    /// <param name="isDevelopment">Whether the host environment is Development (a non-https token Authority is accepted only then, VS-09).</param>
+    /// <exception cref="SecretConfigurationException">No or insecure vault address, an insecure token authority outside Development, or an unsafe prefix.</exception>
     /// <remarks>
     /// Steps:
     /// 1. Resolve the vault URI from VaultUri or https://&lt;VaultName&gt;.vault.azure.net/ and require https.
     /// 2. Validate the prefix (letters, digits, hyphens).
+    /// 3. Require the token Authority to be an absolute https URL with no credentials outside Development (the client assertion goes there).
     /// </remarks>
-    public AzureKeyVaultSecretStore(HttpClient http, AzureKeyVaultOptions options, Func<string, string?> environment, TimeProvider time, TimeSpan timeout)
+    public AzureKeyVaultSecretStore(HttpClient http, AzureKeyVaultOptions options, Func<string, string?> environment, TimeProvider time, TimeSpan timeout, bool isDevelopment = false)
     {
+        if (isDevelopment)
+        {
+            _ = SecretHttp.RequireSecureAddress(options.Authority, "Secrets:AzureKeyVault:Authority");
+        }
+        else if (!Uri.TryCreate(options.Authority, UriKind.Absolute, out var authority) || authority.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(authority.UserInfo))
+        {
+            throw new SecretConfigurationException("Secrets:AzureKeyVault:Authority must be an absolute https URL with no credentials in it outside Development.");
+        }
+
         string? address = options.VaultUri;
         if (string.IsNullOrWhiteSpace(address) && !string.IsNullOrWhiteSpace(options.VaultName))
         {

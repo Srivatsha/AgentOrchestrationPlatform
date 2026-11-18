@@ -11,6 +11,9 @@ namespace AgentPlatform.Secrets.Application;
 /// <summary>Shared HTTP plumbing for secret store adapters.</summary>
 public static class SecretHttp
 {
+    /// <summary>The largest response body any adapter will buffer (1 MiB); a secret, a key ring or a version list is far smaller.</summary>
+    public const long MaxResponseBytes = 1024 * 1024;
+
     /// <summary>Sends one request with a timeout, mapping transport failures to <see cref="SecretProviderUnavailableException"/>.</summary>
     /// <param name="client">The adapter's HttpClient (TLS validation is the platform default).</param>
     /// <param name="request">The request (disposed by this method).</param>
@@ -21,7 +24,8 @@ public static class SecretHttp
     /// <remarks>
     /// Steps:
     /// 1. Link the caller's token to a timeout token.
-    /// 2. Send; a timeout (not the caller's cancellation) or an HttpRequestException becomes the typed exception.
+    /// 2. Send, reading headers first; refuse a declared or actual body over <see cref="MaxResponseBytes"/> with the typed exception (VS-14).
+    /// 3. A timeout (not the caller's cancellation) or an HttpRequestException becomes the typed exception.
     /// </remarks>
     public static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpRequestMessage request, TimeSpan timeout, CancellationToken ct)
     {
@@ -31,7 +35,22 @@ public static class SecretHttp
             timeoutCts.CancelAfter(timeout);
             try
             {
-                return await client.SendAsync(request, HttpCompletionOption.ResponseContentRead, timeoutCts.Token).ConfigureAwait(false);
+                var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token).ConfigureAwait(false);
+                try
+                {
+                    if (response.Content.Headers.ContentLength > MaxResponseBytes)
+                    {
+                        throw new SecretProviderUnavailableException("The secret vault response was too large.");
+                    }
+
+                    await response.Content.LoadIntoBufferAsync(MaxResponseBytes).WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+                    return response;
+                }
+                catch
+                {
+                    response.Dispose();
+                    throw;
+                }
             }
             catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
             {
@@ -39,7 +58,8 @@ public static class SecretHttp
             }
             catch (HttpRequestException ex)
             {
-                throw new SecretProviderUnavailableException("The secret vault could not be reached.", ex);
+                // Also the failure LoadIntoBufferAsync raises for a body over the cap: the same typed result, no body text copied.
+                throw new SecretProviderUnavailableException("The secret vault could not be reached or its response was unusable.", ex);
             }
         }
     }

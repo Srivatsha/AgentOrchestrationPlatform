@@ -194,13 +194,12 @@ public sealed class FakeHashiCorp : FakeVault
 
         if (path.StartsWith("/v1/database/creds/", StringComparison.Ordinal))
         {
-            return Json($"{{\"lease_id\":\"database/creds/{path["/v1/database/creds/".Length..]}/lease-{Requests.Count}\",\"lease_duration\":{GrantedLeaseSeconds},\"data\":{{\"username\":\"u\",\"password\":\"pw-never-read\"}}}}");
+            return Json($"{{\"lease_id\":\"database/creds/{path["/v1/database/creds/".Length..]}/lease{Requests.Count}\",\"lease_duration\":{GrantedLeaseSeconds},\"data\":{{\"username\":\"u\",\"password\":\"pw-never-read\"}}}}");
         }
 
-        if (path == "/v1/sys/leases/revoke")
+        if (path.StartsWith("/v1/sys/leases/revoke/", StringComparison.Ordinal) && request.Method == HttpMethod.Put)
         {
-            var body = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
-            RevokedLeases.Add(JsonDocument.Parse(body).RootElement.GetProperty("lease_id").GetString()!);
+            RevokedLeases.Add(path["/v1/sys/leases/revoke/".Length..]);
             return new HttpResponseMessage(HttpStatusCode.NoContent);
         }
 

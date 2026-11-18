@@ -117,30 +117,62 @@ public sealed class ConjurSecretStore : ISecretStore
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. GET the variable value.
-    /// 2. Best effort: read the variable's resource to learn the current version number and expiry; when that fails the version label is "latest".
+    /// 1. Read the variable's version metadata, then the value, then the metadata again (up to 3 rounds); the version label is used only when
+    ///    both metadata reads agree, so the label always belongs to the value returned (a rotation between the calls forces another round).
+    /// 2. When metadata is unavailable (a refused or failed read) or never settles, the label is a truncated SHA-256 of the value
+    ///    ("sha256-" and 16 hex characters). A version is NEVER labelled "latest", so a rotation always changes the label.
     /// </remarks>
     public async Task<SecretValue> GetAsync(SecretName name, CancellationToken ct)
     {
-        var text = await ReadValueAsync(name, null, ct).ConfigureAwait(false);
-        string version = "latest";
+        string text = string.Empty;
+        string? version = null;
         DateTimeOffset? expires = null;
+        for (var round = 0; round < 3 && version is null; round++)
+        {
+            var before = await TryCurrentVersionAsync(name, ct).ConfigureAwait(false);
+            text = await ReadValueAsync(name, null, ct).ConfigureAwait(false);
+            if (before is null)
+            {
+                break;
+            }
+
+            var after = await TryCurrentVersionAsync(name, ct).ConfigureAwait(false);
+            if (after is not null && after.Value.Version == before.Value.Version)
+            {
+                version = after.Value.Version;
+                expires = after.Value.ExpiresAt;
+            }
+            else if (after is null)
+            {
+                break;
+            }
+        }
+
+        return new SecretValue(text, version ?? ValueDigestLabel(text), _time.GetUtcNow(), null, expires);
+    }
+
+    /// <summary>Reads the current version number and expiry of a variable, or null when the metadata cannot be read.</summary>
+    /// <param name="name">The logical name.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>The newest version, or null when metadata is unavailable or empty.</returns>
+    private async Task<(string Version, DateTimeOffset? ExpiresAt)?> TryCurrentVersionAsync(SecretName name, CancellationToken ct)
+    {
         try
         {
             var versions = await FetchVersionsAsync(name, ct).ConfigureAwait(false);
-            if (versions.Count > 0)
-            {
-                version = versions[0].Version;
-                expires = versions[0].ExpiresAt;
-            }
+            return versions.Count > 0 ? versions[0] : null;
         }
         catch (SecretException)
         {
-            // The value itself was read; version metadata is optional.
+            return null;
         }
-
-        return new SecretValue(text, version, _time.GetUtcNow(), null, expires);
     }
+
+    /// <summary>Builds the fallback version label from the value itself.</summary>
+    /// <param name="value">The secret value.</param>
+    /// <returns>"sha256-" plus the first 16 hex characters of the SHA-256 of the value.</returns>
+    private static string ValueDigestLabel(string value) =>
+        "sha256-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value)))[..16].ToLowerInvariant();
 
     /// <inheritdoc/>
     /// <exception cref="SecretNotFoundException">The version label is not a positive integer or does not exist.</exception>

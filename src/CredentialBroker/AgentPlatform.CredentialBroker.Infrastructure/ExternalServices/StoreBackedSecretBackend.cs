@@ -60,9 +60,12 @@ public sealed class StoreBackedSecretBackend : ISecretBackend
     }
 
     /// <inheritdoc/>
-    /// <remarks>Steps: with the lease capability revoke the lease in the vault; a static secret has nothing to revoke, so this returns.</remarks>
+    /// <remarks>
+    /// Steps: with the lease capability revoke the lease in the vault, passing the role from the lease's own scope so the store accepts only a
+    /// lease id under that role's path (a foreign or malformed id is refused with no vault call); a static secret has nothing to revoke.
+    /// </remarks>
     public Task RevokeAsync(CredentialLease lease) =>
         _leases is not null && !lease.BackendLeaseId.StartsWith("static:", StringComparison.Ordinal)
-            ? _leases.RevokeLeaseAsync(lease.BackendLeaseId, CancellationToken.None)
+            ? _leases.RevokeLeaseAsync(lease.Scope.ScopeName, lease.BackendLeaseId, CancellationToken.None)
             : Task.CompletedTask;
 }

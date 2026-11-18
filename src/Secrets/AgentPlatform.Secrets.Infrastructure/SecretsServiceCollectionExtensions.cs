@@ -73,6 +73,7 @@ public static class SecretsServiceCollectionExtensions
     /// Steps:
     /// 1. Bind and validate the settings; run the production guard unless Development.
     /// 2. When no provider is configured in Development, register nothing (the Broker then uses its in-memory backend).
+    ///    Outside Development, refuse an effective Broker path prefix equal to the platform prefix (one identity per host, separate paths).
     /// 3. Otherwise register the adapter built with the Secrets:Broker overrides as ISecretStore (it may also implement ISecretLeaseStore).
     /// </remarks>
     public static IServiceCollection AddBrokerSecretStore(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment, TimeProvider? time = null, HttpMessageHandler? handler = null)
@@ -85,6 +86,16 @@ public static class SecretsServiceCollectionExtensions
         if (!(options.IsExplicit || !isDevelopment))
         {
             return services;
+        }
+
+        if (!isDevelopment)
+        {
+            var platformPrefix = SecretStoreFactory.EffectivePrefix(configuration, options, isDevelopment, broker: false);
+            var brokerPrefix = SecretStoreFactory.EffectivePrefix(configuration, options, isDevelopment, broker: true);
+            if (platformPrefix is not null && platformPrefix == brokerPrefix)
+            {
+                throw new SecretConfigurationException("The Credential Broker must use its own vault path prefix: set Secrets:Broker:<provider>:PathPrefix to a value different from the platform's Secrets:<provider>:PathPrefix.");
+            }
         }
 
         var clock = time ?? TimeProvider.System;

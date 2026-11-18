@@ -59,10 +59,12 @@ public interface ISecretLeaseStore
     /// <returns>The lease id and lifetime. The credential itself is never returned to a log.</returns>
     Task<SecretLeaseGrant> IssueLeaseAsync(string target, string role, CancellationToken ct);
 
-    /// <summary>Revokes a lease immediately.</summary>
+    /// <summary>Revokes a lease immediately, only when the lease id belongs to the given role's lease path.</summary>
+    /// <param name="role">The role the lease was issued for (taken from the lease's own scope, never from the caller's lease id).</param>
     /// <param name="leaseId">The backend lease id.</param>
     /// <param name="ct">Cancellation.</param>
-    Task RevokeLeaseAsync(string leaseId, CancellationToken ct);
+    /// <exception cref="SecretAccessDeniedException">The lease id does not match the role's lease path; no vault call is made.</exception>
+    Task RevokeLeaseAsync(string role, string leaseId, CancellationToken ct);
 }
 
 /// <summary>Raised when a refresh observes a new version of a secret.</summary>

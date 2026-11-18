@@ -160,12 +160,21 @@ public sealed class HashiCorpVaultSecretStore : ISecretStore, ISecretLeaseStore
     }
 
     /// <inheritdoc/>
-    public async Task RevokeLeaseAsync(string leaseId, CancellationToken ct)
+    /// <remarks>
+    /// Steps:
+    /// 1. Accept only a lease id equal to &lt;LeaseMount&gt;/creds/&lt;role&gt;/&lt;alphanumeric id&gt; for the given role; anything else is refused before any call.
+    /// 2. PUT v1/sys/leases/revoke/&lt;lease id&gt; (the path form, so a Vault policy can be limited to sys/leases/revoke/&lt;LeaseMount&gt;/creds/*).
+    /// </remarks>
+    public async Task RevokeLeaseAsync(string role, string leaseId, CancellationToken ct)
     {
-        using var response = await SendAuthorizedAsync(() => new HttpRequestMessage(HttpMethod.Put, "v1/sys/leases/revoke")
+        var expected = $"{_options.LeaseMount.Trim('/')}/creds/{role}/";
+        if (string.IsNullOrEmpty(role) || string.IsNullOrEmpty(leaseId) || !leaseId.StartsWith(expected, StringComparison.Ordinal)
+            || leaseId.Length == expected.Length || !leaseId[expected.Length..].All(char.IsAsciiLetterOrDigit))
         {
-            Content = new StringContent(JsonSerializer.Serialize(new { lease_id = leaseId }), Encoding.UTF8, "application/json"),
-        }, ct).ConfigureAwait(false);
+            throw new SecretAccessDeniedException();
+        }
+
+        using var response = await SendAuthorizedAsync(() => new HttpRequestMessage(HttpMethod.Put, "v1/sys/leases/revoke/" + leaseId), ct).ConfigureAwait(false);
         SecretHttp.ThrowForStatus(response.StatusCode);
     }
 

@@ -48,6 +48,8 @@ Each secret is one KV secret with the key `value`. A key ring is the JSON below 
 | `Authenticator` | `Jwt` (needs `ServiceId`, `HostId`, `JwtPath`), or `ApiKey` (Development only, with `ApiKey`) |
 | `PathPrefix` | variable id prefix (default `agentplatform`) |
 
+Conjur reads the version metadata before and after the value and labels the value with that version only when both agree. When metadata cannot be read (the host lacks `read` on the variable) the version label is `sha256-` plus the first 16 hex characters of the value's SHA-256, so a rotation still changes the label.
+
 CyberArk is Conjur REST. The Central Credential Provider (CCP) is deferred (it returns only the current value and needs client certificates).
 
 ### Development, section `Secrets:Development`
@@ -89,12 +91,79 @@ Every key is exactly 32 non-zero bytes, ids are 1 to 100 letters, digits, `.`, `
 
 Rotating `service-auth/runner-private-key`: the Runner signs with the new key from its next mint; publish the matching `runner-public-key` first (the Platform API reads it at start, so restart it, or run both keys during the change window).
 
+## Vault identities and policies
+
+The application cannot tell the three hosts apart at the vault: they all read the same logical names with the same adapter. The separation that keeps a compromised Platform API from signing service tokens, and keeps the Broker away from platform secrets, exists only if the vault is set up this way. Do all of the following before production.
+
+**One identity per host.** The Platform API, the Runner and the Credential Broker each authenticate as their own vault identity (a HashiCorp Kubernetes or AppRole role, an Azure managed or workload identity, a Conjur host). Never share an identity or a role between hosts.
+
+| Identity | May read | Must not read |
+|---|---|---|
+| Platform API | `artifacts/*`, `llm/provider-kek-ring`, `service-auth/runner-public-key`, `auth/user-token-signing-key`, `observability/otlp-headers`, `db/platform-connection`, `db/tenancy-connection`, `db/durable-task-connection` | `service-auth/runner-private-key` (denied explicitly), the Broker prefix, the lease mount |
+| Runner | `artifacts/*`, `llm/provider-kek-ring`, `service-auth/runner-private-key`, `observability/otlp-headers`, `db/runner-connection`, `db/durable-task-connection` | the Broker prefix, the lease mount |
+| Credential Broker | only its own prefix (`credentials/*` under `Secrets:Broker:<provider>:PathPrefix`), `db/broker-connection` under the platform prefix, `observability/otlp-headers`, and (HashiCorp) the lease mount | every other platform secret, above all `service-auth/runner-private-key` |
+
+**The Broker has its own prefix.** Set `Secrets:Broker:HashiCorp:PathPrefix` (or the Azure or Conjur equivalent) to a value different from the platform's `PathPrefix`. Outside Development the Broker host refuses to start when its effective prefix equals the platform prefix.
+
+**HashiCorp policy (KV v2, mount `secret`, prefix `agentplatform`).** Platform API:
+
+```hcl
+path "secret/data/agentplatform/artifacts/*"                     { capabilities = ["read"] }
+path "secret/data/agentplatform/llm/*"                           { capabilities = ["read"] }
+path "secret/data/agentplatform/service-auth/runner-public-key"  { capabilities = ["read"] }
+path "secret/data/agentplatform/auth/*"                          { capabilities = ["read"] }
+path "secret/data/agentplatform/observability/*"                 { capabilities = ["read"] }
+path "secret/data/agentplatform/db/*"                            { capabilities = ["read"] }
+path "secret/metadata/agentplatform/*"                           { capabilities = ["read"] }
+path "secret/data/agentplatform/service-auth/runner-private-key" { capabilities = ["deny"] }
+```
+
+Runner: the same, except that `service-auth/runner-public-key` and `auth/*` are not needed and `service-auth/runner-private-key` is `read`. Credential Broker (prefix `broker-credentials`, lease mount `database`):
+
+```hcl
+path "secret/data/broker-credentials/*"                    { capabilities = ["read"] }
+path "secret/metadata/broker-credentials/*"                { capabilities = ["read"] }
+path "secret/data/agentplatform/db/broker-connection"      { capabilities = ["read"] }
+path "secret/data/agentplatform/observability/*"           { capabilities = ["read"] }
+path "database/creds/*"                                    { capabilities = ["update"] }
+path "sys/leases/revoke/database/creds/*"                  { capabilities = ["update"] }
+```
+
+The Broker revokes with `PUT v1/sys/leases/revoke/<LeaseMount>/creds/<role>/<id>` and only for a lease id under its own role path, so the last rule is all it needs. Do not grant `sys/leases/revoke` (the body form) or `sys/leases/revoke-prefix`. Set each lease role's `default_ttl` and `max_ttl` no higher than the Broker's maximum TTL.
+
+**Azure Key Vault.** Assign the built-in `Key Vault Secrets User` role to each host identity scoped to the individual secret (resource id `.../vaults/<vault>/secrets/<flattened name>`), not to the vault, or use one vault per host. The Platform API identity has no assignment on the `service-auth-runner-private-key` secret. Broker secrets use their own `PathPrefix`, and the Broker identity is assigned only on those. The token `Authority` must be https outside Development.
+
+**CyberArk Conjur.** Give each host its own Conjur host identity and permit `read` and `execute` only on the variables it needs (`read` is required for version metadata; without it the adapter labels versions by a hash of the value):
+
+```yaml
+- !permit
+  role: !host agentplatform/platform-api
+  privileges: [read, execute]
+  resources:
+    - !variable agentplatform/artifacts/kek-ring
+    - !variable agentplatform/service-auth/runner-public-key
+- !permit
+  role: !host agentplatform/runner
+  privileges: [read, execute]
+  resources:
+    - !variable agentplatform/artifacts/kek-ring
+    - !variable agentplatform/service-auth/runner-private-key
+- !permit
+  role: !host agentplatform/broker
+  privileges: [read, execute]
+  resources:
+    - !variable broker-credentials/credentials/salesforce/read-only
+```
+
+The Platform API host has no permit on `agentplatform/service-auth/runner-private-key`.
+
 ## What production refuses
 
 Outside the Development environment a host refuses to start (the message names setting keys only, never values) when:
 - **(a)** `Secrets:Provider` is unset or `Development`.
 - **(b)** any of these is non-empty in `IConfiguration`, from any source (files, environment, user secrets): `Artifacts:Encryption:KeyEncryptionKeys:*`, `Artifacts:S3:AccessKeyId`, `Artifacts:S3:SecretAccessKey`, `LlmGateway:ProviderKeys:KeyEncryptionKey`, `LlmGateway:ProviderKeys:KeyEncryptionKeys:*`, `LlmGateway:Vault:Token`, `ServiceAuth:PrivateKeyPem`, `Jwt:SigningKeyBase64`, `Observability:Otlp:Headers`, `Secrets:HashiCorp:Token`, `Secrets:CyberArkConjur:ApiKey`, `Secrets:Development:*`, or a `ConnectionStrings:*` value containing `Password=` or `Pwd=`.
-- **(c)** any other non-empty setting (a key containing `:`) whose last name segment ends in `Secret`, `Password`, `Pwd`, `PrivateKey`, `PrivateKeyPem`, `Token` or `ApiKey`, unless it is on the allowlist (`ProductionSecretGuard.NonSecretNames`). File path settings such as `PrivateKeyPath`, `SecretIdPath`, `JwtPath` and `TokenPath` never match.
+- **(c)** any other non-empty setting (a key containing `:`) whose last name segment ends in `Secret`, `Password`, `Pwd`, `PrivateKey`, `PrivateKeyPem`, `Token`, `ApiKey`, `AccountKey`, `SigningKey`, `SecretKey`, `Passphrase` or `Credentials`, unless it is on the allowlist (`ProductionSecretGuard.NonSecretNames`). For a numbered array entry such as `Keycloak:ClientSecrets:0` the parent name is checked too. File path settings such as `PrivateKeyPath`, `SecretIdPath`, `JwtPath` and `TokenPath` never match.
+- **(d)** any setting whose name ends `ConnectionString` (for example `DurableTask:ConnectionString`) with `Password=` or `Pwd=` in it, and any non-empty value that contains a PEM private key block (`PRIVATE KEY-----`).
 
 Values the host itself read from the vault at start (connection strings, the signing key, the Runner public key, OTLP headers) are not flagged; the same setting from another source is.
 
@@ -110,4 +179,6 @@ Hosts keep serving the last good value for up to `Secrets:MaxStaleness`, logging
 
 ## Logging and telemetry
 
-No secret value, key id, vault path or logical name is logged, put in a span attribute or a metric label. `SecretValue` and `SecretKeyRing` print as `[redacted ...]`.
+No secret value, key id, vault path or logical name is logged, put in a span attribute or a metric label. `SecretValue` and `SecretKeyRing` print as `[redacted ...]`, and `SecretName.ToString()` returns the fixed text `[secret-name]` (read `Value` deliberately when the name is needed).
+
+Adapters never follow an HTTP redirect (a 3xx from a vault is an error, so the vault token is never sent to another host), and refuse a response body over 1 MiB.
