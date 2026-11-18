@@ -60,26 +60,4 @@ public static class SecretsServiceCollectionExtensions
         services.AddHostedService<SecretsHostedService>();
         return services;
     }
-
-    /// <summary>Gets the seam state recorded by <see cref="AddPlatformSecrets"/>, if it ran.</summary>
-    /// <param name="services">The service collection.</param>
-    /// <returns>The state, or null when AddPlatformSecrets was not called.</returns>
-    public static SecretsSeamState? GetSecretsSeamState(this IServiceCollection services) =>
-        services.LastOrDefault(d => d.ServiceType == typeof(SecretsSeamState))?.ImplementationInstance as SecretsSeamState;
-
-    /// <summary>Declares a secret the host needs at start (the warm-up fails fast when it can not be read).</summary>
-    /// <param name="services">The service collection.</param>
-    /// <param name="name">The logical name.</param>
-    /// <returns>The same collection.</returns>
-    public static IServiceCollection RequireSecret(this IServiceCollection services, SecretName name)
-    {
-        services.AddSingleton(new SecretRequirement(name));
-        return services;
-    }
 }
-
-/// <summary>Whether the secrets seam is active on this host.</summary>
-/// <param name="Active">True when a provider is configured explicitly or the environment is not Development.</param>
-/// <param name="Provider">The effective provider name.</param>
-/// <param name="IsDevelopment">Whether the host environment is Development.</param>
-public sealed record SecretsSeamState(bool Active, string Provider, bool IsDevelopment);

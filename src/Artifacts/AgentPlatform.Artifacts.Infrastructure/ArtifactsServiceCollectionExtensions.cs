@@ -15,9 +15,11 @@ using AgentPlatform.Artifacts.Application.Crypto;
 using AgentPlatform.Artifacts.Application.Interfaces;
 using AgentPlatform.Artifacts.Application.Services;
 using AgentPlatform.Artifacts.S3;
+using AgentPlatform.Secrets.Application;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace AgentPlatform.Artifacts.Infrastructure;
@@ -52,12 +54,25 @@ public static class ArtifactsServiceCollectionExtensions
             return services;
         }
 
-        var ring = BuildRing(options);
-        var store = CreateBackend(options, environmentName);
         var metadata = new SqlArtifactMetadataStore(connectionString);
-        services.AddSingleton(ring);
-        services.AddSingleton(store);
-        services.AddSingleton<IArtifactReader>(store);
+        if (services.GetSecretsSeamState() is { Active: true })
+        {
+            // build-vault-secrets: the key ring and any S3 static keys come from the secrets provider; the backend is created when first
+            // resolved (the provider does not exist yet at registration). The secrets warm-up reads the ring at host start, so a
+            // missing or invalid ring still stops the host.
+            AddSeamKeyRing(services);
+            services.AddSingleton<IArtifactStore>(sp => CreateBackend(options, environmentName, SeamCredentialSource(sp)));
+            services.AddSingleton<IArtifactReader>(sp => sp.GetRequiredService<IArtifactStore>());
+        }
+        else
+        {
+            var ring = BuildRing(options);
+            var store = CreateBackend(options, environmentName);
+            services.AddSingleton(ring);
+            services.AddSingleton(store);
+            services.AddSingleton<IArtifactReader>(store);
+        }
+
         services.AddSingleton<IArtifactMetadataStore>(metadata);
         services.AddSingleton<IArtifactMetadataReader>(metadata);
         services.AddSingleton<IArtifactWriter, ArtifactWriter>();
@@ -95,13 +110,43 @@ public static class ArtifactsServiceCollectionExtensions
             return services;
         }
 
-        var ring = BuildRing(options);
-        var reader = new ReadOnlyArtifactReader(CreateBackend(options, environmentName));
-        services.AddSingleton(ring);
-        services.AddSingleton<IArtifactReader>(reader);
+        if (services.GetSecretsSeamState() is { Active: true })
+        {
+            AddSeamKeyRing(services);
+            services.AddSingleton<IArtifactReader>(sp => new ReadOnlyArtifactReader(CreateBackend(options, environmentName, SeamCredentialSource(sp))));
+        }
+        else
+        {
+            var ring = BuildRing(options);
+            var reader = new ReadOnlyArtifactReader(CreateBackend(options, environmentName));
+            services.AddSingleton(ring);
+            services.AddSingleton<IArtifactReader>(reader);
+        }
+
         services.AddSingleton<IArtifactContentReader, ArtifactContentReader>();
         return services;
     }
+
+    /// <summary>Registers the provider-backed key ring: a requirement for the warm-up, the ring itself and the rotation refresher.</summary>
+    /// <param name="services">The service collection.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Require artifacts/kek-ring at host start.
+    /// 2. Build the KeyRing from the provider's current ring when first resolved (the legacy Artifacts:Encryption settings are ignored).
+    /// 3. Register the refresher that swaps the ring in place when the provider reports a rotation.
+    /// </remarks>
+    private static void AddSeamKeyRing(IServiceCollection services)
+    {
+        services.RequireSecret(SecretNames.ArtifactKekRing);
+        services.AddSingleton(sp => ArtifactKeyRingRefresher.Build(sp.GetRequiredService<IPlatformSecretProvider>()));
+        services.AddSingleton<IHostedService, ArtifactKeyRingRefresher>();
+    }
+
+    /// <summary>Builds the credential source that prefers workload identity and then vault-held static keys.</summary>
+    /// <param name="sp">The provider that resolves the secrets provider.</param>
+    /// <returns>The source.</returns>
+    private static IArtifactStoreCredentialSource SeamCredentialSource(IServiceProvider sp) =>
+        new ProviderArtifactCredentialSource(sp.GetRequiredService<IPlatformSecretProvider>());
 
     /// <summary>Binds the "Artifacts" section.</summary>
     /// <param name="configuration">Host configuration.</param>
@@ -125,7 +170,7 @@ public static class ArtifactsServiceCollectionExtensions
     /// <param name="environmentName">The host environment name.</param>
     /// <returns>The backend.</returns>
     /// <exception cref="InvalidOperationException">When the backend name is unknown, or Local is configured in Production without the opt-in.</exception>
-    private static IArtifactStore CreateBackend(ArtifactStorageOptions options, string environmentName)
+    private static IArtifactStore CreateBackend(ArtifactStorageOptions options, string environmentName, IArtifactStoreCredentialSource? credentialSource = null)
     {
         switch (options.Backend)
         {
@@ -137,7 +182,7 @@ public static class ArtifactsServiceCollectionExtensions
 
                 return new LocalArtifactStore(options.Local.Root ?? string.Empty);
             case "S3":
-                var client = S3ClientFactory.Create(options.S3, environmentName, new ConfiguredArtifactCredentialSource());
+                var client = S3ClientFactory.Create(options.S3, environmentName, credentialSource ?? new ConfiguredArtifactCredentialSource());
                 return new S3ArtifactStore(client, options.S3, environmentName, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
             default:
                 throw new InvalidOperationException("Artifacts:Backend must be Local or S3.");
