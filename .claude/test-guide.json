@@ -7,10 +7,10 @@
     {
       "id": "build-vault-secrets",
       "area": "Configuration",
-      "status": "branch",
-      "since": "feat/vault-secrets",
+      "status": "master",
+      "since": "19484d52",
       "title": "Vault-backed secrets (one seam, optional dev vault)",
-      "where": "Side ports from the branch worktree: Console http://localhost:5190, Platform API 8800, Broker 8844, against AgentPlatformOwnerTest",
+      "where": "Main folder; optional vault: docker compose --profile vault up -d vault-seam, scripts/dev-vault-seed.ps1, dev-services-up.ps1 -Vault",
       "as": "Admin (for the Console checks); the rest is host start-up and logs",
       "steps": [
         "Env vars (PowerShell, in the branch worktree): $env:AGENTPLATFORM_TEST_DATABASE = \"AgentPlatformOwnerTest\"; $env:AGENTPLATFORM_VAULT_PORT = \"6200\" (only for the vault steps); $env:MSBUILDDISABLENODEREUSE = \"1\". Run npm ci once in frontend/console if node_modules is missing. Use -ConnectionString \"Server=.\\SRI;Database=AgentPlatformOwnerTest;Trusted_Connection=True;TrustServerCertificate=True;\" for the start scripts.",
