@@ -50,6 +50,7 @@ public sealed class ProductionSecretGuardTests
     [InlineData("LlmGateway:Vault:Token")]
     [InlineData("ServiceAuth:PrivateKeyPem")]
     [InlineData("Jwt:SigningKeyBase64")]
+    [InlineData("Observability:Otlp:Headers")]
     [InlineData("Secrets:HashiCorp:Token")]
     [InlineData("Secrets:CyberArkConjur:ApiKey")]
     [InlineData("Secrets:Development:artifacts/kek-ring")]

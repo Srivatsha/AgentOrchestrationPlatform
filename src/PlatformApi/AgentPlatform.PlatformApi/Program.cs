@@ -57,6 +57,7 @@ VaultConfigOverlay.Overlay(builder.Configuration, builder.Configuration, builder
     ["ConnectionStrings:Gateway"] = SecretNames.DatabaseConnection("platform"),
     ["Jwt:SigningKeyBase64"] = SecretNames.UserTokenSigningKey,
     ["ServiceAuth:PublicKeyPem"] = SecretNames.RunnerPublicKey,
+    ["Observability:Otlp:Headers"] = SecretNames.OtlpHeaders,
 });
 builder.Services.AddPlatformSecrets(builder.Configuration, builder.Environment);
 

@@ -29,6 +29,9 @@ public static class SecretNames
     /// <summary>The symmetric key that signs and validates dev-issuer user tokens (the placeholder until the real IdP replaces it).</summary>
     public static readonly SecretName UserTokenSigningKey = new("auth/user-token-signing-key");
 
+    /// <summary>The OTLP exporter authentication headers (Observability:Otlp:Headers), a credential for the telemetry backend.</summary>
+    public static readonly SecretName OtlpHeaders = new("observability/otlp-headers");
+
     /// <summary>Gets the name of a component's database connection string secret.</summary>
     /// <param name="component">The component, lower-case (for example "platform", "broker", "runner").</param>
     /// <returns>"db/&lt;component&gt;-connection".</returns>

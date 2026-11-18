@@ -28,6 +28,7 @@ VaultConfigOverlay.Overlay(builder.Configuration, builder.Configuration, builder
     ["ConnectionStrings:AgentRunner"] = SecretNames.DatabaseConnection("runner"),
     ["ConnectionStrings:Tenancy"] = SecretNames.DatabaseConnection("tenancy"),
     ["ConnectionStrings:DurableTaskSqlServer"] = SecretNames.DatabaseConnection("durable-task"),
+    ["Observability:Otlp:Headers"] = SecretNames.OtlpHeaders,
 });
 builder.Services.AddPlatformSecrets(builder.Configuration, builder.Environment);
 

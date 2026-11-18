@@ -30,6 +30,7 @@ public static partial class ProductionSecretGuard
         "LlmGateway:Vault:Token",
         "ServiceAuth:PrivateKeyPem",
         "Jwt:SigningKeyBase64",
+        "Observability:Otlp:Headers",
         "Secrets:HashiCorp:Token",
         "Secrets:CyberArkConjur:ApiKey",
         "Secrets:Development:",

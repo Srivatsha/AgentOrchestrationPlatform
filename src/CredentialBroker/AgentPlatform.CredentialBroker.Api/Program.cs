@@ -41,7 +41,11 @@ builder.Services.AddSwaggerGen();
 // Secrets seam (build-vault-secrets): a database connection string that carries credentials comes from the vault; the production guard refuses
 // secrets in configuration; the Broker's secret store (its OWN path prefix, separate from the platform provider) backs the ISecretBackend.
 VaultConfigOverlay.Overlay(builder.Configuration, builder.Configuration, builder.Environment,
-    new Dictionary<string, SecretName> { ["ConnectionStrings:CredentialBrokerDatabase"] = SecretNames.DatabaseConnection("broker") });
+    new Dictionary<string, SecretName>
+    {
+        ["ConnectionStrings:CredentialBrokerDatabase"] = SecretNames.DatabaseConnection("broker"),
+        ["Observability:Otlp:Headers"] = SecretNames.OtlpHeaders,
+    });
 builder.Services.AddBrokerSecretStore(builder.Configuration, builder.Environment);
 builder.Services.AddCredentialBroker(builder.Configuration, builder.Environment);
 
