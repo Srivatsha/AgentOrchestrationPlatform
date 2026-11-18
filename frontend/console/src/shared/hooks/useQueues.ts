@@ -4,9 +4,9 @@
  * `useWorkflowRuns.ts`'s `refreshToken`-driven shape.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { WorkQueueSummary } from '../api/IQueueClient';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { WorkQueueSummary } from '@/shared/api/IQueueClient';
 
 export interface UseQueuesResult {
   queues: WorkQueueSummary[];

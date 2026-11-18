@@ -8,10 +8,10 @@
  * 413 too), and every server text is shown as plain text.
  */
 import { useId, useState } from 'react';
-import { useClients } from '../../../clients/ClientProvider';
-import type { ConnectorImportResult, ImportKind } from '../../../api/IConnectorFrameworkClient';
-import { Alert, Button } from '../../ui';
-import { Dialog } from '../../Dialog';
+import { useClients } from '@/shared/api/ClientProvider';
+import type { ConnectorImportResult, ImportKind } from '@/shared/api/IConnectorFrameworkClient';
+import { Alert, Button } from '@/shared/ui';
+import { Dialog } from '@/shared/ui/Dialog';
 import { FailureAlert, ICON_KEYS, describeFrameworkFailure, type FrameworkFailure } from './connectorDisplay';
 
 /** The server's import size limit (2 MiB). */

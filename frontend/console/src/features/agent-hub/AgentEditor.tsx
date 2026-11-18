@@ -13,12 +13,12 @@
  * Archive are hidden without `agents.publish` and `agents.manage`; the server re-checks all of it.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useClients } from '../../clients/ClientProvider';
-import type { AgentDetail, AgentDraftInput, AgentToolCallSettings, AgentVersionDefinition } from '../../api/IAgentCatalogClient';
-import type { ToolVersionDefinition } from '../../api/IToolCatalogClient';
-import { Alert, Button, ReadOnlyNote } from '../ui';
-import { ConfirmDialog } from '../ConfirmDialog';
-import { IconArchive } from '../icons';
+import { useClients } from '@/shared/api/ClientProvider';
+import type { AgentDetail, AgentDraftInput, AgentToolCallSettings, AgentVersionDefinition } from '@/shared/api/IAgentCatalogClient';
+import type { ToolVersionDefinition } from '@/shared/api/IToolCatalogClient';
+import { Alert, Button, ReadOnlyNote } from '@/shared/ui';
+import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
+import { IconArchive } from '@/shared/ui/icons';
 import { HubLoadNotice, ProjectCell, StatusPill, hubStatusOf } from './HubParts';
 import { AgentUsagePanel } from './UsagePanels';
 import { DiffText, FieldChangeList, VersionCompare } from './VersionCompare';

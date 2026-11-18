@@ -8,11 +8,11 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { ClientProvider } from '../../clients/ClientProvider';
-import { ApiError } from '../../api/errors';
-import type { IRunStepDetailsClient, RunStepDetailsDto } from '../../api/IRunStepDetailsClient';
-import { makeStepDetails } from '../../test/runFixtures';
-import { STEP_DETAILS_REFRESH_MS } from '../../hooks/useRunStepDetails';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { IRunStepDetailsClient, RunStepDetailsDto } from '@/shared/api/IRunStepDetailsClient';
+import { makeStepDetails } from '@/shared/test/runFixtures';
+import { STEP_DETAILS_REFRESH_MS } from './hooks/useRunStepDetails';
 import { StepDetailsSections } from './StepDetailsSections';
 
 /** A client replying with each queued reply in turn (the last repeats); an ApiError reply is thrown. */

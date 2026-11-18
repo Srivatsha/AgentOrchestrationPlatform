@@ -6,11 +6,11 @@
  * by project and model).
  */
 import { useEffect, useState } from 'react';
-import { Pager, usePaging } from '../ui/Pager';
-import { useClients } from '../../clients/ClientProvider';
-import { ApiError } from '../../api/errors';
-import type { UsageGroup, UsageReport } from '../../api/IUsageClient';
-import { Alert, EmptyState, ReadOnlyNote } from '../ui';
+import { Pager, usePaging } from '@/shared/ui/Pager';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { UsageGroup, UsageReport } from '@/shared/api/IUsageClient';
+import { Alert, EmptyState, ReadOnlyNote } from '@/shared/ui';
 
 /** The widest range the server accepts, in days. */
 export const MAX_RANGE_DAYS = 366;

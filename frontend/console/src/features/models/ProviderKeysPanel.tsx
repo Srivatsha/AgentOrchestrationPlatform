@@ -10,12 +10,12 @@
  * - the server answer carries metadata only, and a failure message never repeats the key.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useClients } from '../../clients/ClientProvider';
-import { ApiError } from '../../api/errors';
-import { KeyStorageNotConfiguredError, type ProviderKeyList, type ProviderKeyMetadata } from '../../api/ILlmSettingsClient';
-import { Alert, Button, ReadOnlyNote } from '../ui';
-import { ConfirmDialog } from '../ConfirmDialog';
-import { IconTrash } from '../icons';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import { KeyStorageNotConfiguredError, type ProviderKeyList, type ProviderKeyMetadata } from '@/shared/api/ILlmSettingsClient';
+import { Alert, Button, ReadOnlyNote } from '@/shared/ui';
+import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
+import { IconTrash } from '@/shared/ui/icons';
 import { Link } from 'react-router-dom';
 
 /** Where the panel's keys live. */

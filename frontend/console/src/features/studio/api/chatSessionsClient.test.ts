@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { http, HttpResponse } from 'msw';
-import { mockServer } from '../../api/mocks/server';
+import { mockServer } from '@/shared/api/mocks/server';
 import { HttpChatSessionsClient, isGuid, resumeOrCreateSession, type ChatSessionSummary, type IChatSessionsClient } from './chatSessionsClient';
 import { HttpWorkflowStudioChatClient } from './workflowStudioChatClient';
 

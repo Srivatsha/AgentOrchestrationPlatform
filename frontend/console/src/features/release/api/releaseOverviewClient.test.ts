@@ -7,10 +7,10 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { http, HttpResponse } from 'msw';
-import { mockServer } from '../../api/mocks/server';
-import { ApiError } from '../../api/errors';
-import { clearToken, setToken } from '../../auth/tokenStore';
-import { API_BASE_URL } from '../../studio/api/config';
+import { mockServer } from '@/shared/api/mocks/server';
+import { ApiError } from '@/shared/api/errors';
+import { clearToken, setToken } from '@/features/auth/tokenStore';
+import { API_BASE_URL } from '@/features/studio/api/config';
 import { HttpReleaseOverviewClient } from './releaseOverviewClient';
 
 const ROUTE = `${API_BASE_URL}/api/v1/workflows/release-overview`;

@@ -8,10 +8,10 @@
  * failures that are particular to this chunk (maker-checker, import size, test limits, manifest errors).
  */
 import type { ComponentType } from 'react';
-import { ApiError } from '../../../api/errors';
-import { Alert } from '../../ui';
-import { IconAgentHub, IconAssets, IconCode, IconInbox, IconModels, IconQueues, IconRelease, IconRuns, IconStudio } from '../../icons';
-import { TONE_CLASSES, type BadgeTone } from '../../StatusBadgeRegistry';
+import { ApiError } from '@/shared/api/errors';
+import { Alert } from '@/shared/ui';
+import { IconAgentHub, IconAssets, IconCode, IconInbox, IconModels, IconQueues, IconRelease, IconRuns, IconStudio } from '@/shared/ui/icons';
+import { TONE_CLASSES, type BadgeTone } from '@/shared/ui/StatusBadgeRegistry';
 import { describeCatalogFailure, type CatalogFailure } from '../publishErrors';
 
 /** The sentence shown when the author tries to publish or activate their own work. */

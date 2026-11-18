@@ -6,23 +6,23 @@
  * shown only where the state machine allows them; the Run again copy that states it uses the
  * currently promoted version before confirming; Back returning to where the person came from.
  */
-import { PERMISSIONS } from '../auth/permissions';
+import { PERMISSIONS } from '@/features/auth/permissions';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { RunDetailPage } from './RunDetailPage';
-import { ClientProvider } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import { AuthContextTestHarness } from '../auth/testHarness';
-import { FakeApprovalClient } from '../test/fakeClients';
-import { makeApprovalDetail, makeApprovalTask } from '../test/approvalFixtures';
-import type { IApprovalClient } from '../api/IApprovalClient';
-import type { IWorkflowRunReadClient } from '../api/IWorkflowRunReadClient';
-import type { RunDetail } from '../api/types';
-import type { PermissionState } from '../auth/AuthContext';
-import type { IRunTimelineReadClient, IWorkflowRunControlClient } from '../studio/api/runsClient';
-import type { RunTimelineDto } from '../studio/domain/runs/runView';
-import { makeRun, makeTimeline } from '../test/runFixtures';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import { AuthContextTestHarness } from '@/features/auth/testHarness';
+import { FakeApprovalClient } from '@/shared/test/fakeClients';
+import { makeApprovalDetail, makeApprovalTask } from '@/shared/test/approvalFixtures';
+import type { IApprovalClient } from '@/shared/api/IApprovalClient';
+import type { IWorkflowRunReadClient } from '@/shared/api/IWorkflowRunReadClient';
+import type { RunDetail } from '@/shared/api/types';
+import type { PermissionState } from '@/features/auth/AuthContext';
+import type { IRunTimelineReadClient, IWorkflowRunControlClient } from '@/features/studio/api/runsClient';
+import type { RunTimelineDto } from '@/features/studio/domain/runs/runView';
+import { makeRun, makeTimeline } from '@/shared/test/runFixtures';
 
 const RUN_ID = '0f420654-ddab-4ae9-b7af-233099a94048';
 

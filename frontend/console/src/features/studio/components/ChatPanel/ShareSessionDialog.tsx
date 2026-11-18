@@ -7,8 +7,8 @@
 // than silently leaving the UI out of sync with the server.
 
 import { useEffect, useState } from 'react';
-import { Dialog } from '../../../components/Dialog';
-import type { IProjectClient } from '../../../api/IProjectClient';
+import { Dialog } from '@/shared/ui/Dialog';
+import type { IProjectClient } from '@/shared/api/IProjectClient';
 import type { IChatSessionsClient } from '../../api/chatSessionsClient';
 import { labelForUser, useMemberNames } from './chatParticipants';
 

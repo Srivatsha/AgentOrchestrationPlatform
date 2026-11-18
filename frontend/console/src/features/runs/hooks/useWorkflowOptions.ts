@@ -5,9 +5,9 @@
  * definition client through `ClientProvider`; it does not read or change runs.
  */
 import { useEffect, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { WorkflowDefinitionSummary } from '../studio/api/workflowDefinitionClient';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { WorkflowDefinitionSummary } from '@/features/studio/api/workflowDefinitionClient';
 
 /** What `useWorkflowOptions` exposes. */
 export interface UseWorkflowOptionsResult {

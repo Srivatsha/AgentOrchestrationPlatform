@@ -13,11 +13,11 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AssetsPage } from './AssetsPage';
-import { ClientProvider } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { AssetSummary, IAssetClient } from '../api/IAssetClient';
-import { ALL_CODES, AuthContextTestHarness, codesFor } from '../auth/testHarness';
-import type { ConsoleAction } from '../auth/permissionMatrix';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { AssetSummary, IAssetClient } from '@/shared/api/IAssetClient';
+import { ALL_CODES, AuthContextTestHarness, codesFor } from '@/features/auth/testHarness';
+import type { ConsoleAction } from '@/features/auth/permissionMatrix';
 
 const PROJECT = 'proj-1';
 

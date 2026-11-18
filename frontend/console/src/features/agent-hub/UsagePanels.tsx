@@ -7,11 +7,11 @@
  * message, never a crash.
  */
 import { Link } from 'react-router-dom';
-import { useClients } from '../../clients/ClientProvider';
-import { ApiError } from '../../api/errors';
-import { Dialog } from '../Dialog';
-import { WorkflowNameWithProject } from '../WorkflowNameWithProject';
-import { EmptyState } from '../ui';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import { Dialog } from '@/shared/ui/Dialog';
+import { WorkflowNameWithProject } from '@/shared/ui/WorkflowNameWithProject';
+import { EmptyState } from '@/shared/ui';
 import { HubLoadNotice } from './HubParts';
 import { useHubLoad } from './useHubLoad';
 

@@ -13,8 +13,8 @@
 // anything; it just calls the catalog client directly.
 
 import { useEffect, useState } from 'react';
-import { useClients } from '../../clients/ClientProvider';
-import type { IConnectorOperationsClient } from '../../api/IConnectorOperationsClient';
+import { useClients } from '@/shared/api/ClientProvider';
+import type { IConnectorOperationsClient } from '@/shared/api/IConnectorOperationsClient';
 import { fetchConnectorCatalog } from '../api/connectorCatalogClient';
 import { buildOperationAvailability, type OperationAvailability } from '../domain/nodeTypes/operationFields';
 import { buildNodeTypeRegistry, type NodeTypeRegistry } from '../domain/nodeTypes/registry';

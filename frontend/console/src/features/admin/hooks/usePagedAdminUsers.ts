@@ -4,11 +4,11 @@
  * (build-console-pagination). The search text is sent to the server so the total and the pages stay correct; the page and page
  * size live in the URL; a search change returns to page 1. Pickers that need the whole list keep using `useAdminUsers`.
  */
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { AdminUser } from '../api/IAdminUsersClient';
-import type { Paging } from '../components/ui/Pager';
-import { usePagedQuery } from './usePagedQuery';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { AdminUser } from '@/shared/api/IAdminUsersClient';
+import type { Paging } from '@/shared/ui/Pager';
+import { usePagedQuery } from '@/shared/hooks/usePagedQuery';
 
 /** What `usePagedAdminUsers` returns. */
 export interface UsePagedAdminUsersResult {

@@ -6,7 +6,7 @@
  * advice, "the version changed since you looked" (reload) and the maker-checker rule (a different person must
  * publish). They share a status, so the 409's own message decides which. No message here contains request content.
  */
-import { ApiError } from '../../api/errors';
+import { ApiError } from '@/shared/api/errors';
 import { definitionRefusalMessage, isDefinitionCode } from './connectors/definitionRefusal';
 
 /** What kind of failure it was, which decides the follow-up. */

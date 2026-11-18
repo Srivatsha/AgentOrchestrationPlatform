@@ -15,7 +15,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import serverNodeTypes from '../../nodeTypes.server.json';
-import type { NodeTypeDescriptor } from '../../../api/INodeTypeReferenceClient';
+import type { NodeTypeDescriptor } from '@/shared/api/INodeTypeReferenceClient';
 import type { INodeTypeDefinition } from './INodeTypeDefinition';
 import { groupTitleOf } from './paletteGrouping';
 import { buildNodeTypeRegistry } from './registry';

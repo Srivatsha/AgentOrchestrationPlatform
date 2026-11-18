@@ -6,8 +6,8 @@
  */
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { PERMISSIONS } from '../../auth/permissions';
-import { TOOL_ID, TOOL_SUMMARY, TOOL_V1, fakeToolClient, renderHub, toolVersion } from '../../test/agentHubFixtures';
+import { PERMISSIONS } from '@/features/auth/permissions';
+import { TOOL_ID, TOOL_SUMMARY, TOOL_V1, fakeToolClient, renderHub, toolVersion } from '@/shared/test/agentHubFixtures';
 import { ToolsTab } from './ToolsTab';
 
 const OTHER_ID = '55555555-5555-5555-5555-555555555555';

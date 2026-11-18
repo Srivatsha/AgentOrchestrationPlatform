@@ -9,9 +9,9 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { mockServer } from '../api/mocks/server';
-import { AuthProvider } from '../auth/AuthContext';
-import { clearToken } from '../auth/tokenStore';
+import { mockServer } from '@/shared/api/mocks/server';
+import { AuthProvider } from './AuthContext';
+import { clearToken } from './tokenStore';
 import { LoginPage } from './LoginPage';
 
 const GUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;

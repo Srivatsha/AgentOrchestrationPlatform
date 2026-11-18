@@ -6,9 +6,9 @@
  * the draft editor then opens. A failure (for example a key already used) is shown in the dialog.
  */
 import { useId, useState } from 'react';
-import { useClients } from '../../../clients/ClientProvider';
-import { Button } from '../../ui';
-import { Dialog } from '../../Dialog';
+import { useClients } from '@/shared/api/ClientProvider';
+import { Button } from '@/shared/ui';
+import { Dialog } from '@/shared/ui/Dialog';
 import { FailureAlert, ICON_KEYS, describeFrameworkFailure, type FrameworkFailure } from './connectorDisplay';
 import { KEY_PATTERN } from './ImportDialog';
 

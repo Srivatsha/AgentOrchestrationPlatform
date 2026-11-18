@@ -7,9 +7,9 @@
  * Failures become an `ApiError` so views can tell a 403 from a generic error.
  */
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { ApiError } from '../api/errors';
-import type { PageEnvelope } from '../api/httpClient';
-import { useServerPaging, type Paging, type UsePagingOptions } from '../components/ui/Pager';
+import { ApiError } from '@/shared/api/errors';
+import type { PageEnvelope } from '@/shared/api/httpClient';
+import { useServerPaging, type Paging, type UsePagingOptions } from '@/shared/ui/Pager';
 
 /** The rows of one page and the total across all pages. */
 export type PageResult<T> = Pick<PageEnvelope<T>, 'items' | 'totalCount'>;

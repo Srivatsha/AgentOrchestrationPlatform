@@ -6,7 +6,7 @@
  * the optional title names the problem in words.
  */
 import type { ReactNode } from 'react';
-import { IconActivity, IconCheck, IconClock, IconX } from '../icons';
+import { IconActivity, IconCheck, IconClock, IconX } from './icons';
 import { Button } from './Button';
 
 /** The four tones, mapped to the semantic status tokens. */

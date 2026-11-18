@@ -3,7 +3,7 @@
  * Proves the nav shows each gated link only to a user holding its permission code (UX only), against
  * the real NAV_GROUPS definition, and that no codes (loading or failed) hides every gated link.
  */
-import { PERMISSIONS } from '../auth/permissions';
+import { PERMISSIONS } from '@/features/auth/permissions';
 import { describe, expect, it } from 'vitest';
 import { NAV_GROUPS } from './navConfig';
 import { visibleNavGroups } from './navVisibility';

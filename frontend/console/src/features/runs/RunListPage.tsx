@@ -14,12 +14,12 @@
  */
 import { useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Button, LoadMoreBar, PageHeader, Toolbar } from '../components/ui';
-import { workflowOptionLabel } from '../components/WorkflowNameWithProject';
-import { RunTable } from '../components/RunTable';
-import { StartRunDialog } from '../components/StartRunDialog';
-import { IconPlus } from '../components/icons';
-import { useCanDo } from '../auth/permissionMatrix';
+import { Button, LoadMoreBar, PageHeader, Toolbar } from '@/shared/ui';
+import { workflowOptionLabel } from '@/shared/ui/WorkflowNameWithProject';
+import { RunTable } from './RunTable';
+import { StartRunDialog } from './StartRunDialog';
+import { IconPlus } from '@/shared/ui/icons';
+import { useCanDo } from '@/features/auth/permissionMatrix';
 import {
   RUN_STATUS_OPTIONS,
   dateRangeProblem,
@@ -27,10 +27,10 @@ import {
   toRunListFilter,
   withFilterParam,
   type RunFilterParams,
-} from '../components/runFilters';
-import { useProjects } from '../hooks/useProjects';
-import { useWorkflowOptions } from '../hooks/useWorkflowOptions';
-import { useWorkflowRuns } from '../hooks/useWorkflowRuns';
+} from './runFilters';
+import { useProjects } from '@/shared/hooks/useProjects';
+import { useWorkflowOptions } from './hooks/useWorkflowOptions';
+import { useWorkflowRuns } from './hooks/useWorkflowRuns';
 
 /** Rows requested per page. */
 const PAGE_SIZE = 50;

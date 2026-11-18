@@ -5,15 +5,15 @@
  * re-queue only on Failed/Abandoned with 403 and 409 surfaced; add item; status filter and paging by
  * totalCount; polling merges by item without resetting page or filter; polling pauses on a hidden tab.
  */
-import { PERMISSIONS } from '../auth/permissions';
+import { PERMISSIONS } from '@/features/auth/permissions';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueueItemsPanel } from './QueueItemsPanel';
-import { ClientProvider } from '../clients/ClientProvider';
-import { AuthContextTestHarness } from '../auth/testHarness';
-import { ApiError } from '../api/errors';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { AuthContextTestHarness } from '@/features/auth/testHarness';
+import { ApiError } from '@/shared/api/errors';
 import { QUEUE_ITEMS_POLL_MS } from '../hooks/useQueueItems';
-import type { IQueueClient, QueueItemSummary, QueueItemsPage } from '../api/IQueueClient';
+import type { IQueueClient, QueueItemSummary, QueueItemsPage } from '@/shared/api/IQueueClient';
 
 /** Builds an item with sensible defaults. */
 function item(over: Partial<QueueItemSummary>): QueueItemSummary {

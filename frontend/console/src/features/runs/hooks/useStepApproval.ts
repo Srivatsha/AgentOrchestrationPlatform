@@ -8,8 +8,8 @@
  * back to what the run timeline itself says.
  */
 import { useEffect, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import type { ApprovalTask } from '../api/types';
+import { useClients } from '@/shared/api/ClientProvider';
+import type { ApprovalTask } from '@/shared/api/types';
 
 /** How many resolved tasks to scan for a decided step; the Gateway allows at most 200. */
 const RESOLVED_SCAN_LIMIT = 200;

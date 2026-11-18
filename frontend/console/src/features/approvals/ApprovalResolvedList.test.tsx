@@ -7,8 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ApprovalResolvedList } from './ApprovalResolvedList';
-import { pagingFrom } from './ui/Pager';
-import { makeApprovalTask } from '../test/approvalFixtures';
+import { pagingFrom } from '@/shared/ui/Pager';
+import { makeApprovalTask } from '@/shared/test/approvalFixtures';
 
 describe('ApprovalResolvedList', () => {
   it('shows each row\'s project beside its workflow', () => {

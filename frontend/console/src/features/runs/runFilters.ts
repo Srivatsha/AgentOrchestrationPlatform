@@ -7,7 +7,7 @@
  * URL parameters: `status`, `workflowId`, `projectId`, `from`, `to` (dates as `YYYY-MM-DD`, in the
  * viewer's local time). An absent `projectId` is the explicit "All projects".
  */
-import type { RunListFilter, RunStatus } from '../api/types';
+import type { RunListFilter, RunStatus } from '@/shared/api/types';
 
 /** Every run status, in lifecycle order, for the status filter's options. */
 export const RUN_STATUS_OPTIONS: readonly RunStatus[] = [

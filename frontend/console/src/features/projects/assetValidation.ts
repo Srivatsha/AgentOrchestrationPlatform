@@ -6,7 +6,7 @@
  * Updated 2026-11-11 (build-asset-secrets): secret rules (a secret needs a value on create; un-secreting needs a new value).
  * Updated 2026-11-12 (build-asset-secrets): a typed secret value must be at least 8 characters.
  */
-import type { AssetTypeName } from '../api/IAssetClient';
+import type { AssetTypeName } from '@/shared/api/IAssetClient';
 
 /** The server's minimum length for a secret Text value. */
 export const SECRET_MIN_LENGTH = 8;

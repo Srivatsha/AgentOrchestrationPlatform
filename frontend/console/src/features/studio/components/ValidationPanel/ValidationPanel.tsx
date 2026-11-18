@@ -6,7 +6,7 @@
 // aria-live region so a validation change (e.g. after an edit) is announced to a screen reader
 // without the user needing to re-focus it - this chunk's own accessibility bar.
 
-import { IconSparkles } from '../../../components/icons';
+import { IconSparkles } from '@/shared/ui/icons';
 import { requestAiPrompt } from '../../domain/aiEditing/aiPromptBus';
 import { buildFixWithAiPrompt } from '../../domain/aiEditing/fixWithAiPrompt';
 import type { ValidationIssue } from '../../domain/types';

@@ -3,7 +3,7 @@
  * Builders for approval test data in the Gateway's real shape (node name, real assignee, workflow name
  * and version, SLA), used by the approval component and hook tests. Test-only; not a dev mock layer.
  */
-import type { ApprovalTask, ApprovalTaskDetail } from '../api/types';
+import type { ApprovalTask, ApprovalTaskDetail } from '@/shared/api/types';
 
 /**
  * Builds a pending approval task, overriding any field.

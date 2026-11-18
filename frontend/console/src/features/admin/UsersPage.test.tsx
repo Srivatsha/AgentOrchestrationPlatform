@@ -10,10 +10,10 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { UsersPage } from './UsersPage';
-import { ClientProvider } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import { FakeAdminUsersClient, FakePersonaClient } from '../test/fakeClients';
-import { ALL_CODES, AuthContextTestHarness } from '../auth/testHarness';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import { FakeAdminUsersClient, FakePersonaClient } from '@/shared/test/fakeClients';
+import { ALL_CODES, AuthContextTestHarness } from '@/features/auth/testHarness';
 
 const ADMIN = { roleId: 'r1', name: 'Admin', permissionCodes: [] as string[] };
 const VIEWER = { roleId: 'r2', name: 'Viewer', permissionCodes: [] as string[] };

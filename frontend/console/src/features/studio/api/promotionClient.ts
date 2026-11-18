@@ -6,8 +6,8 @@
 // title; this client turns them into a discriminated result the UI shows verbatim instead of
 // throwing, so a refusal is never mistaken for a crash and never worked around.
 
-import { apiFetch } from '../../api/httpClient';
-import { ApiError } from '../../api/errors';
+import { apiFetch } from '@/shared/api/httpClient';
+import { ApiError } from '@/shared/api/errors';
 import { API_BASE_URL } from './config';
 import type { EnvironmentName } from './versionsClient';
 

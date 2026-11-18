@@ -13,16 +13,16 @@
  * Updated 2026-11-15 (owner): no Side effect column; the drawer shows a "Changes data" note for Write operations only.
  */
 import { useMemo, useState } from 'react';
-import { Pager, usePaging } from '../ui/Pager';
-import { useClients } from '../../clients/ClientProvider';
-import type { ConnectorOperation, OperationStatus } from '../../api/IConnectorOperationsClient';
-import { pickableOperations } from '../../api/pickableOperation';
-import { Button, CodeBlock, EmptyState, ReadOnlyNote } from '../ui';
-import { IconModels } from '../icons';
-import { ChipFilterBar, ALL_CHIPS, type ChipOption } from '../catalog/ChipFilterBar';
-import { DetailsButton, DetailsDrawer } from '../catalog/DetailsDrawer';
-import { TruncatedText } from '../catalog/TruncatedText';
-import { useCatalogFilters } from '../catalog/useCatalogFilters';
+import { Pager, usePaging } from '@/shared/ui/Pager';
+import { useClients } from '@/shared/api/ClientProvider';
+import type { ConnectorOperation, OperationStatus } from '@/shared/api/IConnectorOperationsClient';
+import { pickableOperations } from '@/shared/api/pickableOperation';
+import { Button, CodeBlock, EmptyState, ReadOnlyNote } from '@/shared/ui';
+import { IconModels } from '@/shared/ui/icons';
+import { ChipFilterBar, ALL_CHIPS, type ChipOption } from './catalog/ChipFilterBar';
+import { DetailsButton, DetailsDrawer } from './catalog/DetailsDrawer';
+import { TruncatedText } from './catalog/TruncatedText';
+import { useCatalogFilters } from './catalog/useCatalogFilters';
 import { HubLoadNotice } from './HubParts';
 import { ChangesDataBadge, OperationRiskBadge, OperationStatusBadge } from './OperationBadges';
 import { SECURE_TEXT_REF, countSecureTextRefs, prettySchema } from './operationSchema';

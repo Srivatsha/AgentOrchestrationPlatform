@@ -1,10 +1,10 @@
 // File: useWorkflowDefinitions.ts
 // Added 2026-10-30 (flat project scoping). One hook, one concern (SRP): lists workflow
-// definitions, optionally scoped to one project. Mirrors frontend/console/src/hooks/useAssets.ts's
+// definitions, optionally scoped to one project. Mirrors frontend/console/src/features/studio/hooks/useAssets.ts's
 // own `refreshToken`-driven shape.
 
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError } from '../../api/errors';
+import { ApiError } from '@/shared/api/errors';
 import { HttpWorkflowDefinitionClient, type WorkflowDefinitionSummary } from '../api/workflowDefinitionClient';
 
 const client = new HttpWorkflowDefinitionClient();

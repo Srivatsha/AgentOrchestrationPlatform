@@ -4,7 +4,7 @@
 // button, and - for the owner of the open session only - a Share button. Presentation only; the
 // panel owns state and the hook owns fetching.
 
-import { IconPersonas, IconPlus } from '../../../components/icons';
+import { IconPersonas, IconPlus } from '@/shared/ui/icons';
 import type { ChatSessionSummary } from '../../api/chatSessionsClient';
 import { labelForUser, useMemberNames } from './chatParticipants';
 

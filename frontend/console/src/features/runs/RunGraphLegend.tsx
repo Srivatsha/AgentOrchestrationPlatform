@@ -4,8 +4,8 @@
  * node, from runBadgeStyle.ts) plus the two edge styles. A state is never explained by colour alone: each
  * entry shows its glyph and ring pattern, and carries its name and a one-line meaning as text.
  */
-import { RUN_BADGE } from '../../studio/components/Canvas/runBadgeStyle';
-import { RUN_OVERLAY_HINT, RUN_OVERLAY_LABEL, RUN_OVERLAY_ORDER, type RunNodeOverlay } from '../../studio/domain/runs/runOverlay';
+import { RUN_BADGE } from '@/features/studio/components/Canvas/runBadgeStyle';
+import { RUN_OVERLAY_HINT, RUN_OVERLAY_LABEL, RUN_OVERLAY_ORDER, type RunNodeOverlay } from '@/features/studio/domain/runs/runOverlay';
 
 /**
  * One legend swatch: a small rounded box with the state's ring pattern and its glyph badge.

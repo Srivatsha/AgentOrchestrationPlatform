@@ -7,7 +7,7 @@
 // sent here. Starting a run always executes the version PROMOTED to the Gateway's environment (see
 // runView.ts's RUN_ENVIRONMENT) - there is deliberately no parameter to run a draft.
 
-import { apiFetch } from '../../api/httpClient';
+import { apiFetch } from '@/shared/api/httpClient';
 import type { RunTimelineDto } from '../domain/runs/runView';
 
 /**

@@ -9,13 +9,13 @@
  * side effect (from the list when it carries it, else from one detail read per tool).
  */
 import { useEffect, useState } from 'react';
-import { Pager } from '../ui/Pager';
-import { useClients } from '../../clients/ClientProvider';
-import { usePagedQuery } from '../../hooks/usePagedQuery';
-import type { ToolSideEffect, ToolSummary } from '../../api/IToolCatalogClient';
+import { Pager } from '@/shared/ui/Pager';
+import { useClients } from '@/shared/api/ClientProvider';
+import { usePagedQuery } from '@/shared/hooks/usePagedQuery';
+import type { ToolSideEffect, ToolSummary } from '@/shared/api/IToolCatalogClient';
 import { ChangesDataBadge } from './OperationBadges';
-import { Button, EmptyState } from '../ui';
-import { IconPlus, IconStudio } from '../icons';
+import { Button, EmptyState } from '@/shared/ui';
+import { IconPlus, IconStudio } from '@/shared/ui/icons';
 import { CreateItemDialog } from './CreateItemDialog';
 import { HubLoadNotice, ProjectCell, StatusPill, hubStatusOf, latestVersionLabel } from './HubParts';
 import { ToolArchiveControls } from './ToolArchiveControls';

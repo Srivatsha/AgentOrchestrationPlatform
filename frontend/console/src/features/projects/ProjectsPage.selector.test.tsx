@@ -8,15 +8,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ProjectsPage } from './ProjectsPage';
-import { ProjectDropdown } from '../components/ProjectDropdown';
-import { AppHeader } from '../components/chrome/AppHeader';
-import { StudioToolbar } from '../studio/components/Toolbar/StudioToolbar';
-import { ClientProvider } from '../clients/ClientProvider';
-import { AuthContextTestHarness } from '../auth/testHarness';
-import type { IProjectClient } from '../api/IProjectClient';
-import type { IDashboardClient } from '../api/IDashboardClient';
+import { ProjectDropdown } from '@/shared/ui/ProjectDropdown';
+import { AppHeader } from '@/app/chrome/AppHeader';
+import { StudioToolbar } from '@/features/studio/components/Toolbar/StudioToolbar';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { AuthContextTestHarness } from '@/features/auth/testHarness';
+import type { IProjectClient } from '@/shared/api/IProjectClient';
+import type { IDashboardClient } from '@/shared/api/IDashboardClient';
 
-vi.mock('../studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab', () => ({ ProjectWorkflowsTab: () => null }));
+vi.mock('@/features/studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab', () => ({ ProjectWorkflowsTab: () => null }));
 
 const PROJECT = { projectId: 'p-1', tenantId: 't', name: 'Claims', description: null, statusCode: 'Active', createdBy: 'u', createdAt: '' };
 const SESSION = { userId: 'u-1', tenantId: 't', expiresAtUtc: new Date('2099-01-01T00:00:00Z') };

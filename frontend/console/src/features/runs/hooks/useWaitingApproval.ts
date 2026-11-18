@@ -5,9 +5,9 @@
  * anyone else, or when the read fails, it returns null and the caller falls back to the timeline's rule.
  */
 import { useEffect, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { useCanUseApprovals } from '../auth/approvalAccess';
-import type { ApprovalTask } from '../api/types';
+import { useClients } from '@/shared/api/ClientProvider';
+import { useCanUseApprovals } from '@/features/auth/approvalAccess';
+import type { ApprovalTask } from '@/shared/api/types';
 
 /**
  * Loads the task a run is waiting on.

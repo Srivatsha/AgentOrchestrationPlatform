@@ -8,7 +8,7 @@
  * availability checks.
  */
 import { describe, expect, it } from 'vitest';
-import type { ConnectorOperation } from '../../../api/IConnectorOperationsClient';
+import type { ConnectorOperation } from '@/shared/api/IConnectorOperationsClient';
 import type { GraphNode, WorkflowGraph } from '../types';
 import { buildOperationAvailability } from './operationFields';
 import { buildToolkitHttpNodeType } from './toolkitHttpNodeType';

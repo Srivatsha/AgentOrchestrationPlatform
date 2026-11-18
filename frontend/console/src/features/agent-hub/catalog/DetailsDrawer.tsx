@@ -5,8 +5,8 @@
  * `placement="right"`, so it traps focus, closes on Escape, the Close button and a click outside, and returns focus to
  * the button that opened it. `DetailsButton` is the row's last-column button; its accessible name always names the item.
  */
-import { Dialog } from '../Dialog';
-import { Button } from '../ui';
+import { Dialog } from '@/shared/ui/Dialog';
+import { Button } from '@/shared/ui';
 import type { ReactNode } from 'react';
 
 /**

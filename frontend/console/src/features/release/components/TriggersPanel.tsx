@@ -10,12 +10,12 @@
 // Updated 2026-11-08 (build-console-design-system): buttons are the shared Button and the add-trigger row is a shared Toolbar.
 
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError } from '../../api/errors';
-import { useCanDo } from '../../auth/permissionMatrix';
-import type { ITriggersClient, TriggerDto } from '../../studio/api/triggersClient';
-import { RUN_ENVIRONMENT } from '../../studio/domain/runs/runView';
-import { SCHEDULE_PRESETS, cronShapeError, describeCron, relativeTime, webhookCurl, webhookUrl } from '../../studio/domain/runs/triggerFormat';
-import { Button, Toolbar } from '../../components/ui';
+import { ApiError } from '@/shared/api/errors';
+import { useCanDo } from '@/features/auth/permissionMatrix';
+import type { ITriggersClient, TriggerDto } from '@/features/studio/api/triggersClient';
+import { RUN_ENVIRONMENT } from '@/features/studio/domain/runs/runView';
+import { SCHEDULE_PRESETS, cronShapeError, describeCron, relativeTime, webhookCurl, webhookUrl } from '@/features/studio/domain/runs/triggerFormat';
+import { Button, Toolbar } from '@/shared/ui';
 
 /** Props for {@link TriggersPanel}. */
 export interface TriggersPanelProps {

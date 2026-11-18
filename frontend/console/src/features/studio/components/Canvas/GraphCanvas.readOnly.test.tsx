@@ -10,7 +10,7 @@ import { GraphCanvas, type GraphCanvasProps } from './GraphCanvas';
 import { computeLayout } from './layout';
 import { buildNodeTypeRegistry } from '../../domain/nodeTypes/registry';
 import { RUN_OVERLAY_LABEL, RUN_OVERLAY_ORDER, type RunNodeOverlay } from '../../domain/runs/runOverlay';
-import { VIZ_GRAPH } from '../../../test/runFixtures';
+import { VIZ_GRAPH } from '@/shared/test/runFixtures';
 
 const registry = buildNodeTypeRegistry([]);
 

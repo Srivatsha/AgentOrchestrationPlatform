@@ -21,7 +21,7 @@ description: Tier 8.5 — serves each run step's own input, output, attempts, an
 - **Attempts already exist in the history.** Retries are an explicit loop in `WorkflowOrchestration.ControlFlow.cs` (`ExecuteWithPolicyAsync`). Each attempt is its own `NodeExecutionActivity` task with `NodeContext.Attempt` and `MaxAttempts` set. A context recorded before those fields existed deserializes them as 0 (see `NodeContextBackCompatTests`), so treat 0 as "attempt 1 of unknown".
 - **LLM usage has no node link.** `observability.CostLedger` (migration 0009, `RunId` nullable since 0019) has `RunId`, `TenantId`, `Provider`, `Model`, `PromptTokens`, `CompletionTokens`, `CostUsd` and `RecordedAt`, but no node column. The LLM Gateway's `LlmRequest` does carry `NodeId`, a `Guid` that the Runner derives in `AgentRunner.Infrastructure/ExternalServices/LlmGatewayClientAdapter.cs` (`DeriveDeterministicNodeGuid`, an MD5 hash of the graph node id string). `CostLedgerRecord`, `CostLedgerDbContext` and `EfTenantTokenBudgetGuard` in `LlmGateway.Infrastructure/Persistence` write the row.
 - **Redaction.** Run payloads served by the Gateway pass through `IRunPayloadRedactor`, which wraps the shared `IRedactionFilter`. It redacts by key, runs before the 8,000-character cut, and fails closed. The known gap is that it misses `Bearer <token>` with a space.
-- **Console drawer.** `frontend/console/src/components/run/RunStepDrawer.tsx` (on `feat/run-visualizer`) shows "not recorded" for per-step input and output, attempts, and model, tokens and cost.
+- **Console drawer.** `frontend/console/src/features/runs/RunStepDrawer.tsx` (on `feat/run-visualizer`) shows "not recorded" for per-step input and output, attempts, and model, tokens and cost.
 - **The timeline is polled.** `GET /api/v1/runs/{runId}/timeline` is fetched every few seconds while a run is live, so it must not grow by whole payloads.
 
 ## Deliverables
@@ -36,7 +36,7 @@ description: Tier 8.5 — serves each run step's own input, output, attempts, an
 - [ ] **Usage per visit:** when a node runs more than once in a run (loops, for-each), split its usage rows by visit using the visit's start and end times. Document the rule in the code.
 - [ ] **Redaction:** every payload passes through `IRunPayloadRedactor` before the cut, failing closed. Fix the `Bearer <token>` gap in the shared filter, with tests, because per-step HTTP payloads are where it shows up.
 - [ ] **Console drawer:** `RunStepDrawer` fetches step details when a step is opened (not on every poll; re-fetch only while that step is still running). It shows input and output with the shared `JsonView`, a "shortened" notice when cut, an attempts list ("Attempt 2 of 3"), and a usage block with model, tokens and cost. It says "Not recorded for this run" only when the server says so. Loading, error, 403 and 404 states are handled.
-- [ ] **Docs:** the help page `frontend/console/src/help/content/runs.md` describes the new step details. Status-doc blocks go in the report, not on the branch.
+- [ ] **Docs:** the help page `frontend/console/src/features/help/content/runs.md` describes the new step details. Status-doc blocks go in the report, not on the branch.
 
 ## Definition of done
 - Gateway integration tests on a real database (set `AGENTPLATFORM_TEST_DATABASE`):

@@ -5,7 +5,7 @@
  */
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { fakeAgentClient, renderHub } from '../../test/agentHubFixtures';
+import { fakeAgentClient, renderHub } from '@/shared/test/agentHubFixtures';
 import { AgentUsagePanel } from './UsagePanels';
 
 describe('AgentUsagePanel', () => {

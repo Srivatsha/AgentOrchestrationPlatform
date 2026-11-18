@@ -12,8 +12,8 @@
  * labelled "fixed" and is not offered to the model; the server checks names, types and secrets again on save.
  */
 import { useState } from 'react';
-import { useClients } from '../../../clients/ClientProvider';
-import { Alert, Button } from '../../ui';
+import { useClients } from '@/shared/api/ClientProvider';
+import { Alert, Button } from '@/shared/ui';
 import { HubLoadNotice } from '../HubParts';
 import { useHubLoad } from '../useHubLoad';
 import { MAX_RECORDS_LIMIT } from './connectionForm';

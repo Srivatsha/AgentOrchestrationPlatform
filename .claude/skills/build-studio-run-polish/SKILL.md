@@ -27,7 +27,7 @@ Since `b12d733`, Studio's Test run starts the promoted version with `{}` input a
 - [ ] **Nothing promoted:** when nothing is promoted to Dev, Test run offers to open the release page on the Promotions tab instead of showing an error.
 - [ ] **Save version while loading:** Save version is disabled while the draft is loading.
 - [ ] **Unused code:** remove the unused `GraphCanvas` `runVisuals` prop and the `NodeShape` run badge, or wire them to the latest run if that takes little code. Record which in the report.
-- [ ] **Stale header:** fix the stale header in `frontend/console/src/hooks/useRunTimeline.ts`.
+- [ ] **Stale header:** fix the stale header in `frontend/console/src/features/runs/hooks/useRunTimeline.ts`.
 - [ ] **Status docs:** update the Console section of `docs/platform-status.md` and add an entry to `docs/implementation-log.md`.
 
 ## Definition of done
@@ -38,4 +38,4 @@ Since `b12d733`, Studio's Test run starts the promoted version with `{}` input a
 ## Do not
 - Do not bring the run panel back into Studio. Runs stay in Execution.
 - Do not run the canvas draft. Test run always runs the promoted version.
-- Do not edit `src/release/**` beyond linking to it.
+- Do not edit `src/features/release/**` beyond linking to it.

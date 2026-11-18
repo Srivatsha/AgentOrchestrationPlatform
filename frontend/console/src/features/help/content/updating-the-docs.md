@@ -4,8 +4,8 @@ This page is for people who change the Console. The guide is Markdown in the rep
 
 ## Where the files are
 
-- Pages live in `frontend/console/src/help/content/`, one Markdown file per page.
-- `frontend/console/src/help/guide.ts` lists the pages: each entry has a URL slug, the nav group it sits under, and its file. The page title is its first `#` heading. The contents and search are built from the `##` and `###` headings.
+- Pages live in `frontend/console/src/features/help/content/`, one Markdown file per page.
+- `frontend/console/src/features/help/guide.ts` lists the pages: each entry has a URL slug, the nav group it sits under, and its file. The page title is its first `#` heading. The contents and search are built from the `##` and `###` headings.
 
 ## Change a page
 
@@ -16,7 +16,7 @@ This page is for people who change the Console. The guide is Markdown in the rep
 
 ## Add a page
 
-1. Create the Markdown file in `src/help/content/`, starting with a `#` title.
+1. Create the Markdown file in `src/features/help/content/`, starting with a `#` title.
 2. Import it in `guide.ts` with `?raw` and add one entry to the page list.
 3. If the page belongs to a Console area, give that area's `PageHeader` a `help="your-slug"` so its **?** link opens the page.
 

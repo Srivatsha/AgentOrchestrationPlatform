@@ -10,10 +10,10 @@
  * links that open in a new tab, and JSON, expressions and code are shown in a CodeBlock. Values are
  * shown exactly as stored; nothing is rewritten.
  */
-import { CodeBlock } from '../../components/ui/CodeBlock';
-import { JsonView } from '../../components/ui/JsonView';
-import { TOKEN_CLASS } from '../../components/ui/code/tokens';
-import type { GraphNode, WorkflowGraph } from '../../studio/domain/types';
+import { CodeBlock } from '@/shared/ui/CodeBlock';
+import { JsonView } from '@/shared/ui/JsonView';
+import { TOKEN_CLASS } from '@/shared/ui/code/tokens';
+import type { GraphNode, WorkflowGraph } from '@/features/studio/domain/types';
 import { describeProperty, nodeTypeBadgeClass, TERMINAL_NODE_TYPE } from './nodeTypeStyle';
 
 /** Props for {@link ReadOnlyGraphView}. */

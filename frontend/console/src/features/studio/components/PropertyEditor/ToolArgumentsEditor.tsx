@@ -9,9 +9,9 @@
 // version cannot be read. Without a pinned version it only shows the lines text.
 
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
-import type { AssetSummary } from '../../../api/IAssetClient';
-import { ApiError } from '../../../api/errors';
-import type { IToolCatalogClient, ToolVersionDefinition } from '../../../api/IToolCatalogClient';
+import type { AssetSummary } from '@/shared/api/IAssetClient';
+import { ApiError } from '@/shared/api/errors';
+import type { IToolCatalogClient, ToolVersionDefinition } from '@/shared/api/IToolCatalogClient';
 import { fixedNamesOf, getArgumentValue, MAX_TOOL_ARGUMENTS, setArgumentValue, toolArgumentFieldsOf, type ToolArgumentField } from '../../domain/dataMapping/toolArguments';
 import { parseTransformFields } from '../../domain/dataMapping/transformFields';
 import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';

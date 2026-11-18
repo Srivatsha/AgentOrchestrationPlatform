@@ -13,14 +13,14 @@
  * (UX only: the Gateway still decides).
  */
 import { useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
+import { useClients } from '@/shared/api/ClientProvider';
 import { useQueueItems } from '../hooks/useQueueItems';
-import { ApiError } from '../api/errors';
-import type { QueueItemStatus, QueueItemSummary } from '../api/IQueueClient';
-import { Dialog } from './Dialog';
-import { IconPlus } from './icons';
-import { Button, Pager, Toolbar, ToolbarGroup, pagingFrom } from './ui';
-import { ACTION_PERMISSIONS, useCanDo } from '../auth/permissionMatrix';
+import { ApiError } from '@/shared/api/errors';
+import type { QueueItemStatus, QueueItemSummary } from '@/shared/api/IQueueClient';
+import { Dialog } from '@/shared/ui/Dialog';
+import { IconPlus } from '@/shared/ui/icons';
+import { Button, Pager, Toolbar, ToolbarGroup, pagingFrom } from '@/shared/ui';
+import { ACTION_PERMISSIONS, useCanDo } from '@/features/auth/permissionMatrix';
 
 const STATUS_TONE: Record<QueueItemSummary['statusName'], string> = {
   New: 'bg-accent-tint text-accent',

@@ -20,7 +20,7 @@ import {
   visualLabel,
   type NodeRunVisual,
   type RunNodeStepDto,
-} from '../studio/domain/runs/runView';
+} from '@/features/studio/domain/runs/runView';
 
 /** Token classes for each step's dot -- tokens only, never literal colors. */
 const DOT_CLASS: Record<NodeRunVisual, string> = {

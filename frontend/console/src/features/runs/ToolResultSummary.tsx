@@ -7,7 +7,7 @@
  * `artifacts.download`). The envelope is recognised by its shape, so no node type is passed in. An output that is shortened,
  * redacted or not an envelope is not handled here (the caller falls back to the plain artifact links).
  */
-import { ArtifactDownloadButton } from '../agenthub/connectors/ArtifactParts';
+import { ArtifactDownloadButton } from '@/features/agent-hub/connectors/ArtifactParts';
 
 /** What the step details need from a result envelope. */
 export interface ToolResultEnvelope {

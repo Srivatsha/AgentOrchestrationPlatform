@@ -7,9 +7,9 @@
  * from the latest published version's manifest.
  */
 import { useId, useState } from 'react';
-import { useClients } from '../../../clients/ClientProvider';
-import { Alert, Button } from '../../ui';
-import { Dialog } from '../../Dialog';
+import { useClients } from '@/shared/api/ClientProvider';
+import { Alert, Button } from '@/shared/ui';
+import { Dialog } from '@/shared/ui/Dialog';
 import { HubLoadNotice } from '../HubParts';
 import { useHubLoad } from '../useHubLoad';
 import { FailureAlert, describeFrameworkFailure, type FrameworkFailure } from './connectorDisplay';

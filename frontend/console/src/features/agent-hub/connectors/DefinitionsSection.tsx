@@ -8,10 +8,10 @@
  */
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useClients } from '../../../clients/ClientProvider';
-import type { DefinitionSummary } from '../../../api/IConnectorFrameworkClient';
-import { Button, EmptyState, ReadOnlyNote } from '../../ui';
-import { IconModels } from '../../icons';
+import { useClients } from '@/shared/api/ClientProvider';
+import type { DefinitionSummary } from '@/shared/api/IConnectorFrameworkClient';
+import { Button, EmptyState, ReadOnlyNote } from '@/shared/ui';
+import { IconModels } from '@/shared/ui/icons';
 import { HubLoadNotice } from '../HubParts';
 import { useHubLoad } from '../useHubLoad';
 import { ConnectorIcon, FrameworkStatusChip, formatWhen } from './connectorDisplay';

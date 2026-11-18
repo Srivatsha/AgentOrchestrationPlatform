@@ -11,10 +11,10 @@
  * Updated 2026-11-18 (build-run-tool-step): a Run tool step's result envelope shows its record count, a truncated notice and
  * "Download full result" (ToolResultSummary); a failed Run tool attempt shows its error code (`CODE: message`) as its own label.
  */
-import { useRunStepDetails } from '../../hooks/useRunStepDetails';
-import type { RunStepDetailsDto, StepAttemptDto, StepUsageDto } from '../../api/IRunStepDetailsClient';
-import { Button, CodeBlock, JsonView } from '../ui';
-import { ArtifactLinks } from '../agenthub/connectors/ArtifactParts';
+import { useRunStepDetails } from './hooks/useRunStepDetails';
+import type { RunStepDetailsDto, StepAttemptDto, StepUsageDto } from '@/shared/api/IRunStepDetailsClient';
+import { Button, CodeBlock, JsonView } from '@/shared/ui';
+import { ArtifactLinks } from '@/features/agent-hub/connectors/ArtifactParts';
 import { parseToolResultEnvelope, ToolResultSummary } from './ToolResultSummary';
 
 /** Gateway cut length, named in the shortened notice. */

@@ -24,7 +24,7 @@ description: Tier 10 — agents and tools have a scope, Tenant (generic, usable 
 - `agents.Agents.ProjectId` and `agents.Tools.ProjectId` are nullable (migration 0033). NULL means tenant-wide. The data model already fits; the rules and screens don't.
 - Catalog routes check `agents.*`/`tools.*` personas only, not membership or scope. Cross-project pins are allowed (§21).
 - `IProjectAccessPolicy` (ProjectsService) is the single membership check; don't write a second one.
-- Agent Hub is `scoped: true` in `frontend/console/src/components/navConfig.tsx`, so it follows the global project selection.
+- Agent Hub is `scoped: true` in `frontend/console/src/app/navConfig.tsx`, so it follows the global project selection.
 
 ## Deliverables
 1. **Scope rules on the server:**

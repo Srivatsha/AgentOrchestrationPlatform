@@ -10,16 +10,16 @@
  * default keys), Routes (the routing table and New route) and Usage (only with `usage.view`).
  */
 import { useCallback, useEffect, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { LlmRoute, RouteChainEntryInput, RouteKind, RouteList } from '../api/ILlmSettingsClient';
-import { Alert, Button, EmptyState, PageHeader, Pager, ReadOnlyNote, Tabs, usePaging, type TabDef } from '../components/ui';
-import { ConfirmDialog } from '../components/ConfirmDialog';
-import { IconEdit, IconModels, IconPlus, IconTrash } from '../components/icons';
-import { RouteDialog } from '../components/llm/RouteDialog';
-import { ProviderKeysPanel } from '../components/llm/ProviderKeysPanel';
-import { UsageReportView } from '../components/llm/UsageReportView';
-import { useLlmAccess } from '../components/llm/useLlmAccess';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { LlmRoute, RouteChainEntryInput, RouteKind, RouteList } from '@/shared/api/ILlmSettingsClient';
+import { Alert, Button, EmptyState, PageHeader, Pager, ReadOnlyNote, Tabs, usePaging, type TabDef } from '@/shared/ui';
+import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
+import { IconEdit, IconModels, IconPlus, IconTrash } from '@/shared/ui/icons';
+import { RouteDialog } from './RouteDialog';
+import { ProviderKeysPanel } from './ProviderKeysPanel';
+import { UsageReportView } from './UsageReportView';
+import { useLlmAccess } from './useLlmAccess';
 
 /** Formats a per-1K price, or a dash when unset. */
 const price = (n: number | null): string => (n === null ? '—' : `$${n}`);

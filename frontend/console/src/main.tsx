@@ -10,10 +10,10 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 // Bundled fonts (no outside font service at run time), woff2 only: see theme/fonts.css.
-import './theme/fonts.css';
+import '@/shared/theme/fonts.css';
 import './index.css';
-import App from './App.tsx';
-import { initTheme } from './theme/themePreference';
+import App from '@/app/App.tsx';
+import { initTheme } from '@/shared/theme/themePreference';
 
 // Idempotent with index.html's inline script, which applies the same choice before first paint.
 initTheme();
@@ -33,7 +33,7 @@ async function enableMocksIfConfigured(): Promise<void> {
   if (import.meta.env.VITE_USE_MOCKS !== 'true') {
     return;
   }
-  const { mockWorker } = await import('./api/mocks/browser');
+  const { mockWorker } = await import('@/shared/api/mocks/browser');
   await mockWorker.start({ onUnhandledRequest: 'bypass' });
 }
 

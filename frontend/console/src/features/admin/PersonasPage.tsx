@@ -13,12 +13,12 @@
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/personas`).
  */
 import { useState } from 'react';
-import { usePersonas } from '../hooks/usePersonas';
-import { usePersonaHolders } from '../hooks/usePersonaHolders';
-import { Button, PageHeader, Pager, ReadOnlyNote, Toolbar, usePaging } from '../components/ui';
-import { PersonaGrantDialog } from '../components/admin/PersonaGrantDialog';
-import { IconLock, IconPersonas } from '../components/icons';
-import { useCanDo, useIsReadOnly } from '../auth/permissionMatrix';
+import { usePersonas } from '@/shared/hooks/usePersonas';
+import { usePersonaHolders } from './hooks/usePersonaHolders';
+import { Button, PageHeader, Pager, ReadOnlyNote, Toolbar, usePaging } from '@/shared/ui';
+import { PersonaGrantDialog } from './PersonaGrantDialog';
+import { IconLock, IconPersonas } from '@/shared/ui/icons';
+import { useCanDo, useIsReadOnly } from '@/features/auth/permissionMatrix';
 
 /**
  * The Personas page: every persona, what it grants and who holds it, plus Assign and Revoke for those allowed.

@@ -4,15 +4,15 @@
  * `IPersonaClient` faked: the page header and actions render, and the revoke dialog's submit is the
  * solid danger button while the assign dialog's submit stays primary.
  */
-import { PERMISSIONS } from '../auth/permissions';
+import { PERMISSIONS } from '@/features/auth/permissions';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { PersonasPage } from './PersonasPage';
-import { ClientProvider } from '../clients/ClientProvider';
-import type { IPersonaClient } from '../api/IPersonaClient';
-import { FakeAdminUsersClient } from '../test/fakeClients';
-import { ALL_CODES, AuthContextTestHarness, codesFor } from '../auth/testHarness';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import type { IPersonaClient } from '@/shared/api/IPersonaClient';
+import { FakeAdminUsersClient } from '@/shared/test/fakeClients';
+import { ALL_CODES, AuthContextTestHarness, codesFor } from '@/features/auth/testHarness';
 
 /** Renders the page over a fake client with one persona. */
 function renderPage(codes: readonly string[] = ALL_CODES) {

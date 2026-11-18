@@ -4,7 +4,7 @@
 // Console's `apiFetch` (bearer token attached). Identity and tenant are decided server-side from the
 // token, so none of these calls ever sends a user or tenant id.
 
-import { apiFetch } from '../../api/httpClient';
+import { apiFetch } from '@/shared/api/httpClient';
 
 /** One comment (root or reply) as the Gateway returns it. */
 export interface WorkflowComment {

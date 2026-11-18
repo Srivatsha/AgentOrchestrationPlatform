@@ -4,7 +4,7 @@
  * link opens the page with the same step highlighted. The value is a node id (meaning that node's latest
  * visit) or `nodeId#visit` (one specific visit of a node a loop ran more than once).
  */
-import { latestStepByNode, type RunNodeStepDto } from '../../studio/domain/runs/runView';
+import { latestStepByNode, type RunNodeStepDto } from '@/features/studio/domain/runs/runView';
 
 /** The URL query parameter that holds the selected step. */
 export const STEP_PARAM = 'step';

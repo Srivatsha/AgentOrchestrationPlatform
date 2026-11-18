@@ -12,11 +12,11 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../../api/errors';
-import { PERMISSIONS } from '../../auth/permissions';
-import { fakeOperationsClient, renderHub } from '../../test/agentHubFixtures';
+import { ApiError } from '@/shared/api/errors';
+import { PERMISSIONS } from '@/features/auth/permissions';
+import { fakeOperationsClient, renderHub } from '@/shared/test/agentHubFixtures';
 import { ConnectorDetail, operationChips, operationMatches } from './ConnectorDetail';
-import { OP_CLICK, OP_INJECT, OP_NAVIGATE, OP_REQUEST, OP_TYPE_INTO } from '../../test/agentHubFixtures';
+import { OP_CLICK, OP_INJECT, OP_NAVIGATE, OP_REQUEST, OP_TYPE_INTO } from '@/shared/test/agentHubFixtures';
 
 const VIEW = [PERMISSIONS.agentsView];
 

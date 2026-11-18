@@ -4,7 +4,7 @@
 // fan-out/fan-in, a sub-orchestration) that only exist on the orchestration context, never inside
 // an activity. WorkflowOrchestration interprets these inline; everything else still flows through
 // INodeExecutor/NodeExecutionActivity untouched. The string values MUST match the Studio node type
-// ids in frontend/console/src/studio/domain/nodeTypes/* exactly.
+// ids in frontend/console/src/features/studio/domain/nodeTypes/* exactly.
 
 namespace AgentPlatform.AgentRunner.Application.Models;
 

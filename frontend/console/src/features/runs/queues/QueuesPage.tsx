@@ -20,16 +20,16 @@
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/queues`).
  */
 import { useState } from 'react';
-import { useProjectScope } from '../projects/useProjectScope';
-import { ProjectDropdown } from '../components/ProjectDropdown';
-import { useQueues } from '../hooks/useQueues';
-import { useClients } from '../clients/ClientProvider';
-import { Button, EmptyState, PageHeader, ReadOnlyNote, Toolbar } from '../components/ui';
-import { Dialog } from '../components/Dialog';
-import { QueueItemsPanel } from '../components/QueueItemsPanel';
-import { IconChevronDown, IconChevronRight, IconPlus, IconQueues } from '../components/icons';
-import { ApiError } from '../api/errors';
-import { useCanDo, useIsReadOnly } from '../auth/permissionMatrix';
+import { useProjectScope } from '@/features/projects/useProjectScope';
+import { ProjectDropdown } from '@/shared/ui/ProjectDropdown';
+import { useQueues } from '@/shared/hooks/useQueues';
+import { useClients } from '@/shared/api/ClientProvider';
+import { Button, EmptyState, PageHeader, ReadOnlyNote, Toolbar } from '@/shared/ui';
+import { Dialog } from '@/shared/ui/Dialog';
+import { QueueItemsPanel } from './QueueItemsPanel';
+import { IconChevronDown, IconChevronRight, IconPlus, IconQueues } from '@/shared/ui/icons';
+import { ApiError } from '@/shared/api/errors';
+import { useCanDo, useIsReadOnly } from '@/features/auth/permissionMatrix';
 
 /**
  * The Queues module page.

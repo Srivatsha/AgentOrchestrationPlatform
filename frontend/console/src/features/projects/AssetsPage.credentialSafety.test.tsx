@@ -14,15 +14,15 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AssetsPage } from './AssetsPage';
-import { ClientProvider } from '../clients/ClientProvider';
-import { FakeAssetClient } from '../test/fakeClients';
-import type { AssetSummary } from '../api/IAssetClient';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { FakeAssetClient } from '@/shared/test/fakeClients';
+import type { AssetSummary } from '@/shared/api/IAssetClient';
 import assetsPageSrc from './AssetsPage.tsx?raw';
 import assetValidationSrc from './assetValidation.ts?raw';
-import useAssetsSrc from '../hooks/useAssets.ts?raw';
-import httpAssetClientSrc from '../api/HttpAssetClient.ts?raw';
-import iAssetClientSrc from '../api/IAssetClient.ts?raw';
-import { ALL_CODES, AuthContextTestHarness } from '../auth/testHarness';
+import useAssetsSrc from '@/features/studio/hooks/useAssets.ts?raw';
+import httpAssetClientSrc from '@/shared/api/HttpAssetClient.ts?raw';
+import iAssetClientSrc from '@/shared/api/IAssetClient.ts?raw';
+import { ALL_CODES, AuthContextTestHarness } from '@/features/auth/testHarness';
 
 /** The secret a user types; must never appear in output, in any payload but its own write, or in a log. */
 const TYPED_SECRET = 'CANARY-typed-secret-7f3a9c21';

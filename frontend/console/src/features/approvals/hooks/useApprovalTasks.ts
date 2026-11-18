@@ -6,11 +6,11 @@
  * `useResolveApproval`'s job (kept separate so a read-only inbox view never has to import resolve's optimistic-update machinery).
  */
 import type { Dispatch, SetStateAction } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { ApprovalTask } from '../api/types';
-import type { Paging } from '../components/ui/Pager';
-import { usePagedQuery } from './usePagedQuery';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { ApprovalTask } from '@/shared/api/types';
+import type { Paging } from '@/shared/ui/Pager';
+import { usePagedQuery } from '@/shared/hooks/usePagedQuery';
 
 /** The state `useApprovalTasks` exposes to the task-inbox view. */
 export interface UseApprovalTasksResult {

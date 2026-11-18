@@ -8,8 +8,8 @@
  * Updated 2026-11-11 (build-console-brand): the trigger is styled for the red header band (header ink, darker-red hover, white focus ring).
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import type { TenantMembership } from '../../api/types';
-import { IconCheck, IconChevronDown } from '../icons';
+import type { TenantMembership } from '@/shared/api/types';
+import { IconCheck, IconChevronDown } from '@/shared/ui/icons';
 
 /** Props of {@link TenantMenu}. */
 export interface TenantMenuProps {

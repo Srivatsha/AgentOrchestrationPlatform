@@ -9,7 +9,7 @@
 // IWorkflowRunService's own fakes use server-side.
 //
 // Adapted (2026-10-30) for the Console merge: saveDraft now calls through Console's own
-// `apiFetch` (frontend/console/src/api/httpClient.ts) against the Registry's absolute base URL
+// `apiFetch` (frontend/console/src/shared/api/httpClient.ts) against the Registry's absolute base URL
 // (API_BASE_URL in ./config) instead of a standalone `fetch` with a manually-minted
 // bearer token. `apiFetch` already attaches the signed-in session's real token, and the
 // Registry's own CORS policy (AgentPlatform.WorkflowRegistry.Api/Program.cs's
@@ -18,8 +18,8 @@
 // a classified `ApiError` on any non-2xx response (see ../../api/errors.ts), so the 404/422
 // branches below are now `ApiError.status` checks instead of raw `Response.status` checks.
 
-import { apiFetch } from '../../api/httpClient';
-import { ApiError } from '../../api/errors';
+import { apiFetch } from '@/shared/api/httpClient';
+import { ApiError } from '@/shared/api/errors';
 import { toSaveDraftHttpRequest } from '../domain/serialization/graphDocumentMapper';
 import type { WorkflowGraph } from '../domain/types';
 import { API_BASE_URL } from './config';

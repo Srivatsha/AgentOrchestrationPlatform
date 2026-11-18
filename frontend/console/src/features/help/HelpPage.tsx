@@ -5,13 +5,13 @@
  * filters page titles and headings, a deep link such as `/help/runs#cancel` scrolls to that section,
  * and print styles drop the navigation so a page prints as plain text. Open to any signed-in user: the
  * route has no permission gate, because help describes the product and exposes no tenant data.
- * The content is Markdown in `src/help/content/`, listed in `help/guide.ts`.
+ * The content is Markdown in `src/features/help/content/`, listed in `help/guide.ts`.
  */
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
-import { EmptyState, PageHeader } from '../components/ui';
-import { findGuidePage, guideGroups, helpPath, searchGuide } from '../help/guide';
-import { MarkdownView } from '../help/MarkdownView';
+import { EmptyState, PageHeader } from '@/shared/ui';
+import { findGuidePage, guideGroups, helpPath, searchGuide } from './guide';
+import { MarkdownView } from './MarkdownView';
 
 /** Class for a table of contents link; the open page is marked with the accent tint. */
 function tocLinkClass(active: boolean): string {

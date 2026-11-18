@@ -9,11 +9,11 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueuesPage } from './QueuesPage';
-import { ClientProvider } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import { FakeQueueClient } from '../test/fakeClients';
-import type { WorkQueueSummary } from '../api/IQueueClient';
-import { ALL_CODES, AuthContextTestHarness } from '../auth/testHarness';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import { FakeQueueClient } from '@/shared/test/fakeClients';
+import type { WorkQueueSummary } from '@/shared/api/IQueueClient';
+import { ALL_CODES, AuthContextTestHarness } from '@/features/auth/testHarness';
 
 const QUEUE: WorkQueueSummary = {
   queueId: 'q1',

@@ -4,9 +4,9 @@
  * `useWorkflowRuns.ts`'s `refreshToken`-driven shape.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { Persona } from '../api/IPersonaClient';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { Persona } from '@/shared/api/IPersonaClient';
 
 /** What `usePersonas` returns: the personas, loading and error state, and a refresh trigger. */
 export interface UsePersonasResult {

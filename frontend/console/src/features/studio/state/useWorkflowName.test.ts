@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { mockServer } from '../../api/mocks/server';
+import { mockServer } from '@/shared/api/mocks/server';
 import { useWorkflowIdentity, useWorkflowName } from './useWorkflowName';
 import { API_BASE_URL } from '../api/config';
 

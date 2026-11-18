@@ -5,7 +5,7 @@
  * (link, inline value or code block, and in which language). Colours come only from the design tokens,
  * through `TOKEN_CLASS`; nothing here names a colour.
  */
-import { TOKEN_CLASS, type CodeLanguage, type TokenKind } from '../../components/ui/code/tokens';
+import { TOKEN_CLASS, type CodeLanguage, type TokenKind } from '@/shared/ui/code/tokens';
 
 /**
  * Which syntax token colours each node type, grouped by what the node does so related nodes share a hue:

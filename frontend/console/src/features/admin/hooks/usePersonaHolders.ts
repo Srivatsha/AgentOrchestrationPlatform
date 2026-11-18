@@ -5,9 +5,9 @@
  * of showing an empty list that looks like "nobody".
  */
 import { useCallback, useEffect, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { PersonaHolders } from '../api/IAdminUsersClient';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { PersonaHolders } from '@/shared/api/IAdminUsersClient';
 
 /** What `usePersonaHolders` returns. */
 export interface UsePersonaHoldersResult {

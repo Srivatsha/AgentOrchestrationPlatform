@@ -6,13 +6,13 @@
  * as an error alert and the project stays listed, never a false success.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { useClients } from '../../clients/ClientProvider';
-import { Button, EmptyState, Pager, usePaging } from '../ui';
-import { ConfirmDialog } from '../ConfirmDialog';
-import { IconArchive } from '../icons';
-import { ApiError } from '../../api/errors';
-import { useCanDo } from '../../auth/permissionMatrix';
-import type { ProjectSummary } from '../../api/IProjectClient';
+import { useClients } from '@/shared/api/ClientProvider';
+import { Button, EmptyState, Pager, usePaging } from '@/shared/ui';
+import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
+import { IconArchive } from '@/shared/ui/icons';
+import { ApiError } from '@/shared/api/errors';
+import { useCanDo } from '@/features/auth/permissionMatrix';
+import type { ProjectSummary } from '@/shared/api/IProjectClient';
 
 /**
  * The archived-projects panel.

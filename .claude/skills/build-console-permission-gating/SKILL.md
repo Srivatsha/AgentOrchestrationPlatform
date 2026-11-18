@@ -13,7 +13,7 @@ description: Tier 8 — hides every remaining Console action the signed-in user 
 ## Source of truth
 - The `build-console-design-system` ledger row, owner decisions
 - Owner decision 2026-11-08: hide the remaining action buttons by permission; dev defaults in `.env`, real values in CI
-- `frontend/console/src/auth/permissions.ts` (`useHasPermission`)
+- `frontend/console/src/features/auth/permissions.ts` (`useHasPermission`)
 
 ## Deliverables
 - [ ] **Hide actions without permission**, using `useHasPermission` and the server's permission codes:

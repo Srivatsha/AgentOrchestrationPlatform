@@ -9,13 +9,13 @@
  * Updated (build-code-viewer): the JSON view is the shared coloured, collapsible JsonView.
  */
 import { useEffect, useState } from 'react';
-import { ApiError } from '../../api/errors';
-import type { EnvironmentState, IVersionsClient, VersionDetail } from '../../studio/api/versionsClient';
-import { toSaveDraftHttpRequest } from '../../studio/domain/serialization/graphDocumentMapper';
-import type { WorkflowGraph } from '../../studio/domain/types';
+import { ApiError } from '@/shared/api/errors';
+import type { EnvironmentState, IVersionsClient, VersionDetail } from '@/features/studio/api/versionsClient';
+import { toSaveDraftHttpRequest } from '@/features/studio/domain/serialization/graphDocumentMapper';
+import type { WorkflowGraph } from '@/features/studio/domain/types';
 import { formatWhen } from './versionFormat';
 import { ReadOnlyGraphView } from './ReadOnlyGraphView';
-import { Button, JsonView, Toolbar, ToolbarGroup } from '../../components/ui';
+import { Button, JsonView, Toolbar, ToolbarGroup } from '@/shared/ui';
 
 /** Props for {@link LiveConfigTab}. */
 export interface LiveConfigTabProps {

@@ -2,7 +2,7 @@
  * File: guide.ts
  * Added 2026-11-08 (build-user-docs). The user guide's one registry: which Markdown files exist, in
  * which nav group they sit, and what their titles and headings are. The Markdown lives in
- * `src/help/content/` and is bundled as raw text (`?raw`), so there is no separate hosting. Adding a
+ * `src/features/help/content/` and is bundled as raw text (`?raw`), so there is no separate hosting. Adding a
  * page is adding its file and one entry in `PAGE_DEFS` below (see content/updating-the-docs.md).
  * Groups follow the Console nav (`components/navConfig.tsx`), plus "Start here" and "Reference".
  */

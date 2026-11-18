@@ -4,8 +4,8 @@
  * field diffs) and for the publish-failure classifier that words the 409, 428 and 400 refusals.
  */
 import { describe, expect, it } from 'vitest';
-import { ApiError } from '../../api/errors';
-import { agentVersion, toolVersion } from '../../test/agentHubFixtures';
+import { ApiError } from '@/shared/api/errors';
+import { agentVersion, toolVersion } from '@/shared/test/agentHubFixtures';
 import { describeCatalogFailure } from './publishErrors';
 import { agentFieldChanges, diffLines, toolFieldChanges } from './versionDiff';
 

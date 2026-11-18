@@ -8,11 +8,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { ClientProvider } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { IRunTimelineReadClient } from '../studio/api/runsClient';
-import type { RunTimelineDto } from '../studio/domain/runs/runView';
-import { makeTimeline } from '../test/runFixtures';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { IRunTimelineReadClient } from '@/features/studio/api/runsClient';
+import type { RunTimelineDto } from '@/features/studio/domain/runs/runView';
+import { makeTimeline } from '@/shared/test/runFixtures';
 import { useRunTimeline } from './useRunTimeline';
 
 /** Sets `document.hidden` and fires `visibilitychange`, as a browser does when the tab changes. */

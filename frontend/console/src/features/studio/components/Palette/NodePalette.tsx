@@ -9,7 +9,7 @@
 // info button that opens the Node types reference at that type, and the header offers the whole reference.
 
 import { useMemo, useState } from 'react';
-import { IconInfo } from '../../../components/icons';
+import { IconInfo } from '@/shared/ui/icons';
 import { groupNodeTypes } from '../../domain/nodeTypes/paletteGrouping';
 import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
 

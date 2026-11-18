@@ -8,13 +8,13 @@
 import { describe, expect, it } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { ClientProvider } from '../clients/ClientProvider';
+import { ClientProvider } from '@/shared/api/ClientProvider';
 import { useApprovalTasks } from './useApprovalTasks';
 import { useResolveApproval } from './useResolveApproval';
-import { FakeApprovalClient, FakeWorkflowRunReadClient } from '../test/fakeClients';
-import { ApiError } from '../api/errors';
-import { makeApprovalTask } from '../test/approvalFixtures';
-import type { ApprovalTask } from '../api/types';
+import { FakeApprovalClient, FakeWorkflowRunReadClient } from '@/shared/test/fakeClients';
+import { ApiError } from '@/shared/api/errors';
+import { makeApprovalTask } from '@/shared/test/approvalFixtures';
+import type { ApprovalTask } from '@/shared/api/types';
 import type { ReactNode } from 'react';
 
 const task: ApprovalTask = makeApprovalTask({ taskId: 'task-1' });

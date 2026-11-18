@@ -10,23 +10,23 @@
  * Updated (build-code-viewer): a Syntax tokens section measures each syntax colour's live contrast in each theme, and a Code viewer section shows JsonView and CodeBlock in every language.
  */
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { AppFooter } from '../../components/chrome/AppFooter';
-import { AppHeaderView } from '../../components/chrome/AppHeader';
-import { readAppInfo } from '../../components/chrome/appInfo';
-import { IconInbox, IconPlus, IconTrash } from '../../components/icons';
-import { Alert } from '../../components/ui/Alert';
-import { Button } from '../../components/ui/Button';
-import { CodeBlock } from '../../components/ui/CodeBlock';
-import { contrastRatio, parseRgb } from '../../components/ui/code/contrastRatio';
-import { TOKEN_CLASS, type TokenKind } from '../../components/ui/code/tokens';
-import { JsonView } from '../../components/ui/JsonView';
-import { ReadOnlyGraphView } from '../../release/components/ReadOnlyGraphView';
-import type { WorkflowGraph } from '../../studio/domain/types';
-import { EmptyState } from '../../components/ui/EmptyState';
-import { PageHeader } from '../../components/ui/PageHeader';
-import { Tabs } from '../../components/ui/Tabs';
-import { Toolbar, ToolbarGroup } from '../../components/ui/Toolbar';
+import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
+import { AppFooter } from '../chrome/AppFooter';
+import { AppHeaderView } from '../chrome/AppHeader';
+import { readAppInfo } from '../chrome/appInfo';
+import { IconInbox, IconPlus, IconTrash } from '@/shared/ui/icons';
+import { Alert } from '@/shared/ui/Alert';
+import { Button } from '@/shared/ui/Button';
+import { CodeBlock } from '@/shared/ui/CodeBlock';
+import { contrastRatio, parseRgb } from '@/shared/ui/code/contrastRatio';
+import { TOKEN_CLASS, type TokenKind } from '@/shared/ui/code/tokens';
+import { JsonView } from '@/shared/ui/JsonView';
+import { ReadOnlyGraphView } from '@/features/release/components/ReadOnlyGraphView';
+import type { WorkflowGraph } from '@/features/studio/domain/types';
+import { EmptyState } from '@/shared/ui/EmptyState';
+import { PageHeader } from '@/shared/ui/PageHeader';
+import { Tabs } from '@/shared/ui/Tabs';
+import { Toolbar, ToolbarGroup } from '@/shared/ui/Toolbar';
 
 /** Every colour token with its Tailwind background class (written out in full so Tailwind sees each). */
 const COLOR_TOKENS: ReadonlyArray<{ name: string; swatch: string }> = [

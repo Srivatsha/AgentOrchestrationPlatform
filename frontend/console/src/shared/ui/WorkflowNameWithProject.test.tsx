@@ -9,9 +9,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { WorkflowNameWithProject, workflowOptionLabel } from './WorkflowNameWithProject';
-import { ApprovalTaskList } from './ApprovalTaskList';
-import { pagingFrom } from './ui/Pager';
-import { makeApprovalTask } from '../test/approvalFixtures';
+import { ApprovalTaskList } from '@/features/approvals/ApprovalTaskList';
+import { pagingFrom } from './Pager';
+import { makeApprovalTask } from '@/shared/test/approvalFixtures';
 
 describe('WorkflowNameWithProject', () => {
   it('shows the project beside the name', () => {

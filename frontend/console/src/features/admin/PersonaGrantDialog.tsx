@@ -7,13 +7,13 @@
  * Admin cannot be revoked) and anything else with the server's message. The server is the authority.
  */
 import { useState } from 'react';
-import { Dialog } from '../Dialog';
-import { Button } from '../ui';
-import { useClients } from '../../clients/ClientProvider';
-import { useAdminUsers } from '../../hooks/useAdminUsers';
-import { ApiError } from '../../api/errors';
-import type { AdminUser } from '../../api/IAdminUsersClient';
-import type { Persona } from '../../api/IPersonaClient';
+import { Dialog } from '@/shared/ui/Dialog';
+import { Button } from '@/shared/ui';
+import { useClients } from '@/shared/api/ClientProvider';
+import { useAdminUsers } from './hooks/useAdminUsers';
+import { ApiError } from '@/shared/api/errors';
+import type { AdminUser } from '@/shared/api/IAdminUsersClient';
+import type { Persona } from '@/shared/api/IPersonaClient';
 
 /** Props of the dialog. */
 export interface PersonaGrantDialogProps {

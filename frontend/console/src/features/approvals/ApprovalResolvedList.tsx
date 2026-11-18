@@ -5,11 +5,11 @@
  * cancelled has no decision and says so ("Closed with the run").
  */
 import { Link } from 'react-router-dom';
-import { ApprovalStatusBadge } from './StatusBadge';
-import { WorkflowNameWithProject } from './WorkflowNameWithProject';
+import { ApprovalStatusBadge } from '@/shared/ui/StatusBadge';
+import { WorkflowNameWithProject } from '@/shared/ui/WorkflowNameWithProject';
 import { outcomeLabel, workflowLabel } from './approvalFormat';
-import type { ApprovalTask } from '../api/types';
-import { Pager, type Paging } from './ui/Pager';
+import type { ApprovalTask } from '@/shared/api/types';
+import { Pager, type Paging } from '@/shared/ui/Pager';
 
 /** Props for the resolved list. */
 export interface ApprovalResolvedListProps {

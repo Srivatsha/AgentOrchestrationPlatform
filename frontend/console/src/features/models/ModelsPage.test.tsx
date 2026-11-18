@@ -11,10 +11,10 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { ModelsPage } from './ModelsPage';
-import { ClientProvider } from '../clients/ClientProvider';
-import { AuthContextTestHarness } from '../auth/testHarness';
-import { ApiError } from '../api/errors';
-import { FakeLlmSettingsClient, FakeUsageClient } from '../test/fakeLlmClients';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { AuthContextTestHarness } from '@/features/auth/testHarness';
+import { ApiError } from '@/shared/api/errors';
+import { FakeLlmSettingsClient, FakeUsageClient } from '@/shared/test/fakeLlmClients';
 
 const ADMIN = ['llm.settings.manage', 'personas.manage', 'usage.view'];
 

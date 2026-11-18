@@ -18,8 +18,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { LayoutDirection } from '../Canvas/layout';
-import { Button, Toolbar, ToolbarGroup } from '../../../components/ui';
-import { ACTION_PERMISSIONS } from '../../../auth/permissionMatrix';
+import { Button, Toolbar, ToolbarGroup } from '@/shared/ui';
+import { ACTION_PERMISSIONS } from '@/features/auth/permissionMatrix';
 
 /** State of the explicit "Save version" action (the type name is kept from when it was called Publish). */
 export type PublishUiState =

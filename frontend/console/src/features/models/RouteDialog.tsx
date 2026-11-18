@@ -6,10 +6,10 @@
  * Numeric fields are held as text while typing and converted on save; blank means "not set".
  */
 import { useState } from 'react';
-import { Dialog } from '../Dialog';
-import { Button } from '../ui';
-import { IconPlus, IconTrash } from '../icons';
-import type { LlmRoute, RouteChainEntryInput, RouteKind } from '../../api/ILlmSettingsClient';
+import { Dialog } from '@/shared/ui/Dialog';
+import { Button } from '@/shared/ui';
+import { IconPlus, IconTrash } from '@/shared/ui/icons';
+import type { LlmRoute, RouteChainEntryInput, RouteKind } from '@/shared/api/ILlmSettingsClient';
 
 /** One editable chain row; numbers are strings while typing. */
 interface DraftEntry {

@@ -9,7 +9,7 @@
 // The descriptors describe what the executors and the orchestrator actually READ (their Options classes, NodeBindings,
 // NodeExecutionPolicy), in our own words. A test in the Runner test project fails when a registered executor or a
 // control node type has no descriptor, when a descriptor has no executor, and when a bindable flag disagrees with
-// NodeBindings.BindableKeys. The list is exported to frontend/console/src/studio/nodeTypes.server.json by a test that fails
+// NodeBindings.BindableKeys. The list is exported to frontend/console/src/features/studio/nodeTypes.server.json by a test that fails
 // when that file is stale, so Studio's registry can be compared with it. To add a node type, follow
 // docs/extending-node-types-and-connectors.md. Node types are never editable at run time.
 

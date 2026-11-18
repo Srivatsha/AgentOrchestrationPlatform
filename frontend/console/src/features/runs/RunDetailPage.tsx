@@ -21,35 +21,35 @@
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { RunStatusBadge } from '../components/StatusBadge';
-import { RunNodeSteps } from '../components/RunNodeSteps';
-import { HitlWaitingBanner } from '../components/HitlWaitingBanner';
-import { assigneeFromRule, assigneeLabel } from '../components/approvalFormat';
-import { Button, PageHeader, Toolbar } from '../components/ui';
-import { Dialog } from '../components/Dialog';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import { parseRunStatus } from '../api/mapping';
-import type { RunStatus } from '../api/types';
-import { useRunDetail } from '../hooks/useRunDetail';
-import { useRunTimeline } from '../hooks/useRunTimeline';
-import { useWaitingApproval } from '../hooks/useWaitingApproval';
-import { useCanUseApprovals } from '../auth/approvalAccess';
-import { useCanDo } from '../auth/permissionMatrix';
-import { JsonView } from '../components/ui/JsonView';
-import { RunGraphPane } from '../components/run/RunGraphPane';
-import { RunStepDrawer } from '../components/run/RunStepDrawer';
-import { STEP_PARAM, parseStepParam, resolveSelectedStep, stepToParam } from '../components/run/runStepSelection';
-import { useRunGraph } from '../hooks/useRunGraph';
-import { deriveRunOverlay } from '../studio/domain/runs/runOverlay';
-import type { RunNodeStepDto } from '../studio/domain/runs/runView';
-import { IconChevronRight } from '../components/icons';
+import { RunStatusBadge } from '@/shared/ui/StatusBadge';
+import { RunNodeSteps } from './RunNodeSteps';
+import { HitlWaitingBanner } from '@/features/approvals/HitlWaitingBanner';
+import { assigneeFromRule, assigneeLabel } from '@/features/approvals/approvalFormat';
+import { Button, PageHeader, Toolbar } from '@/shared/ui';
+import { Dialog } from '@/shared/ui/Dialog';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import { parseRunStatus } from '@/shared/api/mapping';
+import type { RunStatus } from '@/shared/api/types';
+import { useRunDetail } from './hooks/useRunDetail';
+import { useRunTimeline } from './hooks/useRunTimeline';
+import { useWaitingApproval } from './hooks/useWaitingApproval';
+import { useCanUseApprovals } from '@/features/auth/approvalAccess';
+import { useCanDo } from '@/features/auth/permissionMatrix';
+import { JsonView } from '@/shared/ui/JsonView';
+import { RunGraphPane } from './RunGraphPane';
+import { RunStepDrawer } from './RunStepDrawer';
+import { STEP_PARAM, parseStepParam, resolveSelectedStep, stepToParam } from './runStepSelection';
+import { useRunGraph } from './hooks/useRunGraph';
+import { deriveRunOverlay } from '@/features/studio/domain/runs/runOverlay';
+import type { RunNodeStepDto } from '@/features/studio/domain/runs/runView';
+import { IconChevronRight } from '@/shared/ui/icons';
 import {
   RUN_ENVIRONMENT,
   canCancelRun,
   canRerunRun,
   formatDuration,
-} from '../studio/domain/runs/runView';
+} from '@/features/studio/domain/runs/runView';
 
 /** Width limits and keyboard step of the resizable timeline pane, in CSS pixels. */
 const TIMELINE_MIN = 280;

@@ -19,14 +19,14 @@
  */
 import { useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { useAuth } from '../auth/AuthContext';
-import { useTenantId } from '../auth/TenantContext';
+import { useAuth } from '@/features/auth/AuthContext';
+import { useTenantId } from '@/features/auth/TenantContext';
 import { AppHeader } from './chrome/AppHeader';
 import { AppFooter } from './chrome/AppFooter';
 import { NAV_GROUPS } from './navConfig';
-import { PROJECT_SCOPE_PARAM } from '../projects/useProjectScope';
+import { PROJECT_SCOPE_PARAM } from '@/features/projects/useProjectScope';
 import { visibleNavGroups } from './navVisibility';
-import { IconChevronsLeft } from './icons';
+import { IconChevronsLeft } from '@/shared/ui/icons';
 
 const SIDEBAR_COLLAPSED_KEY = 'console.sidebarCollapsed';
 

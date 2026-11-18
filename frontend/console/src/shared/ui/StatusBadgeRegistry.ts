@@ -8,7 +8,7 @@
  * `platform-flow-atlas.html`'s run-lifecycle diagram -- this registry must never rename or
  * invent a status the diagram doesn't use.
  */
-import type { ApprovalTaskStatus, RunStatus } from '../api/types';
+import type { ApprovalTaskStatus, RunStatus } from '@/shared/api/types';
 
 /** Semantic tone a badge renders in -- maps 1:1 onto the token file's status color groups. */
 export type BadgeTone = 'success' | 'danger' | 'accent' | 'info' | 'warning' | 'neutral';

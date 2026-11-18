@@ -6,7 +6,7 @@
  * and the muted surface tokens; the lock icon means the note is not colour-only.
  */
 import type { ReactNode } from 'react';
-import { IconLock } from '../icons';
+import { IconLock } from './icons';
 
 /**
  * Renders a read-only note.

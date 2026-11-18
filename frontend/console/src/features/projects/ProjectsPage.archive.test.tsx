@@ -8,13 +8,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ProjectsPage } from './ProjectsPage';
-import { ClientProvider } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { IProjectClient } from '../api/IProjectClient';
-import type { IDashboardClient } from '../api/IDashboardClient';
-import { ALL_CODES, AuthContextTestHarness } from '../auth/testHarness';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { IProjectClient } from '@/shared/api/IProjectClient';
+import type { IDashboardClient } from '@/shared/api/IDashboardClient';
+import { ALL_CODES, AuthContextTestHarness } from '@/features/auth/testHarness';
 
-vi.mock('../studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab', () => ({ ProjectWorkflowsTab: () => null }));
+vi.mock('@/features/studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab', () => ({ ProjectWorkflowsTab: () => null }));
 
 /** Renders the page on /projects/p-1 with a project client whose archive is the given function. */
 function renderPage(archiveProject: IProjectClient['archiveProject']) {

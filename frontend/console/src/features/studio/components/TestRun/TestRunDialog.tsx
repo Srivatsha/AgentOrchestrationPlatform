@@ -8,7 +8,7 @@
 // inside the input box.
 
 import { useEffect, useRef, useState } from 'react';
-import { Dialog } from '../../../components/Dialog';
+import { Dialog } from '@/shared/ui/Dialog';
 import type { IVersionsClient } from '../../api/versionsClient';
 import type { WorkflowGraph } from '../../domain/types';
 import { checkRunInput, getLastRunInput, setLastRunInput } from '../../state/testRunInput';

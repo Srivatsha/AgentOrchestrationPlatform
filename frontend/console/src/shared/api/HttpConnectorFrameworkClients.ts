@@ -7,7 +7,7 @@
  * content and ids the user chose and never a tenant, a user or an author: the server takes those from the token.
  * The artifact download is the one call that does not parse JSON: it returns the attachment as a Blob.
  */
-import { getToken } from '../auth/tokenStore';
+import { getToken } from '@/features/auth/tokenStore';
 import { ApiError } from './errors';
 import { apiFetch } from './httpClient';
 import type {

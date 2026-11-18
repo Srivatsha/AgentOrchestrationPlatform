@@ -9,9 +9,9 @@
  * never reads the store directly; this is for people.
  */
 import { useState } from 'react';
-import { ApiError } from '../../../api/errors';
-import { useClients } from '../../../clients/ClientProvider';
-import { Alert, Button } from '../../ui';
+import { ApiError } from '@/shared/api/errors';
+import { useClients } from '@/shared/api/ClientProvider';
+import { Alert, Button } from '@/shared/ui';
 import { HubLoadNotice } from '../HubParts';
 import { useHubLoad } from '../useHubLoad';
 import { saveBlob } from './saveFile';

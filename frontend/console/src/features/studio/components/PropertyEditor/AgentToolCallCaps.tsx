@@ -9,8 +9,8 @@
 // caps and the plain sentence, and no request (so no 403 noise) is sent.
 
 import { useEffect, useState } from 'react';
-import type { AgentCatalogVersion, AgentToolCallSettings, IAgentCatalogClient } from '../../../api/IAgentCatalogClient';
-import { useAgentHubAccess } from '../../../components/agenthub/useAgentHubAccess';
+import type { AgentCatalogVersion, AgentToolCallSettings, IAgentCatalogClient } from '@/shared/api/IAgentCatalogClient';
+import { useAgentHubAccess } from '@/features/agent-hub/useAgentHubAccess';
 
 /** Props for the caps display. */
 export interface AgentToolCallCapsProps {

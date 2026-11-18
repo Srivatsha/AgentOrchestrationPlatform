@@ -10,10 +10,10 @@
 // Updated 2026-11-08 (build-console-design-system): the Comments/Activity switch is the shared Tabs and its buttons are the shared Button.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ApiError } from '../../../api/errors';
+import { ApiError } from '@/shared/api/errors';
 import type { ICollaborationClient, WorkflowAuditEvent, WorkflowComment } from '../../api/collaborationClient';
 import type { WorkflowGraph } from '../../domain/types';
-import { Button, Tabs } from '../../../components/ui';
+import { Button, Tabs } from '@/shared/ui';
 
 /** Which tab is showing. */
 export type CollaborationTab = 'comments' | 'activity';

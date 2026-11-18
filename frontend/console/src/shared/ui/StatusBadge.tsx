@@ -9,7 +9,7 @@
  * colour, tells a failure from a running run.
  */
 import { APPROVAL_STATUS_BADGES, RUN_STATUS_BADGES, TONE_CLASSES, type StatusBadgeEntry } from './StatusBadgeRegistry';
-import type { ApprovalTaskStatus, RunStatus } from '../api/types';
+import type { ApprovalTaskStatus, RunStatus } from '@/shared/api/types';
 
 /** Renders a run's lifecycle status as a colored pill. */
 export function RunStatusBadge({ status }: { status: RunStatus }) {

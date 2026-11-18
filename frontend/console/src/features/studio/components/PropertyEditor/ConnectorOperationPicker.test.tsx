@@ -10,10 +10,10 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../../../api/errors';
-import type { ConnectorOperation, ConnectorSummary } from '../../../api/IConnectorOperationsClient';
-import { ClientProvider } from '../../../clients/ClientProvider';
-import { CONNECTOR_SUMMARIES, OPERATIONS_BY_CONNECTOR, fakeOperationsClient } from '../../../test/agentHubFixtures';
+import { ApiError } from '@/shared/api/errors';
+import type { ConnectorOperation, ConnectorSummary } from '@/shared/api/IConnectorOperationsClient';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { CONNECTOR_SUMMARIES, OPERATIONS_BY_CONNECTOR, fakeOperationsClient } from '@/shared/test/agentHubFixtures';
 import { buildToolkitHttpNodeType } from '../../domain/nodeTypes/toolkitHttpNodeType';
 import type { GraphNode } from '../../domain/types';
 import { NodePropertyEditor } from './NodePropertyEditor';

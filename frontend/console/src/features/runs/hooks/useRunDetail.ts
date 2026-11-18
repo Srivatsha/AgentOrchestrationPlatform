@@ -5,9 +5,9 @@
  * timeline model. Separate from `useWorkflowRuns` so a detail page doesn't pull in list state.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { RunDetail } from '../api/types';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { RunDetail } from '@/shared/api/types';
 
 /** The state `useRunDetail` exposes to the run-detail view. */
 export interface UseRunDetailResult {

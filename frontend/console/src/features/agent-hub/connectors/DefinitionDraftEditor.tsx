@@ -9,9 +9,9 @@
  * next draft. Nothing here can hold a secret: the auth block names a TYPE only; the credential is a scope on a connection.
  */
 import { useId, useState } from 'react';
-import { useClients } from '../../../clients/ClientProvider';
-import type { DefinitionVersionSummary } from '../../../api/IConnectorFrameworkClient';
-import { Button } from '../../ui';
+import { useClients } from '@/shared/api/ClientProvider';
+import type { DefinitionVersionSummary } from '@/shared/api/IConnectorFrameworkClient';
+import { Button } from '@/shared/ui';
 import { HubLoadNotice } from '../HubParts';
 import { useHubLoad } from '../useHubLoad';
 import { ICON_KEYS, describeFrameworkFailure, isIconKey, type FrameworkFailure } from './connectorDisplay';

@@ -12,14 +12,14 @@
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/approvals`).
  */
 import { useSearchParams } from 'react-router-dom';
-import { Button, PageHeader, Tabs, Toolbar } from '../components/ui';
-import { ApprovalTaskList } from '../components/ApprovalTaskList';
-import { ApprovalResolvedList } from '../components/ApprovalResolvedList';
-import { useApprovalTasks } from '../hooks/useApprovalTasks';
-import { useResolvedApprovals } from '../hooks/useResolvedApprovals';
-import { useResolveApproval } from '../hooks/useResolveApproval';
-import { useAuth } from '../auth/AuthContext';
-import type { ApiError } from '../api/errors';
+import { Button, PageHeader, Tabs, Toolbar } from '@/shared/ui';
+import { ApprovalTaskList } from './ApprovalTaskList';
+import { ApprovalResolvedList } from './ApprovalResolvedList';
+import { useApprovalTasks } from './hooks/useApprovalTasks';
+import { useResolvedApprovals } from './hooks/useResolvedApprovals';
+import { useResolveApproval } from './hooks/useResolveApproval';
+import { useAuth } from '@/features/auth/AuthContext';
+import type { ApiError } from '@/shared/api/errors';
 
 /** The two views the inbox offers. */
 type InboxView = 'pending' | 'resolved';

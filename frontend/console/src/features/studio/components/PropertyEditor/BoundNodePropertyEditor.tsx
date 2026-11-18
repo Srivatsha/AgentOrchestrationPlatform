@@ -7,9 +7,9 @@
 // the tenant-level assets (no project) AND the selected project's own. The list endpoint with no
 // project filter returns every project's assets, hence the client-side narrowing below.
 
-import { useClients } from '../../../clients/ClientProvider';
-import { useAssets } from '../../../hooks/useAssets';
-import { useProjectScope } from '../../../projects/useProjectScope';
+import { useClients } from '@/shared/api/ClientProvider';
+import { useAssets } from '../../hooks/useAssets';
+import { useProjectScope } from '@/features/projects/useProjectScope';
 import { NodePropertyEditor, type NodePropertyEditorProps } from './NodePropertyEditor';
 
 /** Same props as {@link NodePropertyEditor}; assets are supplied here. */

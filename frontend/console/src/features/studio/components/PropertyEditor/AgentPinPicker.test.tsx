@@ -6,8 +6,8 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../../../api/errors';
-import type { AgentCatalogDetail, AgentCatalogSummary, IAgentCatalogClient } from '../../../api/IAgentCatalogClient';
+import { ApiError } from '@/shared/api/errors';
+import type { AgentCatalogDetail, AgentCatalogSummary, IAgentCatalogClient } from '@/shared/api/IAgentCatalogClient';
 import { agentInvokeNodeType } from '../../domain/nodeTypes/agentInvokeNodeType';
 import type { GraphNode } from '../../domain/types';
 import { AgentPinPicker } from './AgentPinPicker';

@@ -15,11 +15,11 @@
  */
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { ApiError } from '../../api/errors';
-import { useAuth } from '../../auth/AuthContext';
-import { useClients } from '../../clients/ClientProvider';
-import type { WorkflowDefinitionSummary } from '../../studio/api/workflowDefinitionClient';
-import { Tabs, Toolbar, PageHeader, buttonClass } from '../../components/ui';
+import { ApiError } from '@/shared/api/errors';
+import { useAuth } from '@/features/auth/AuthContext';
+import { useClients } from '@/shared/api/ClientProvider';
+import type { WorkflowDefinitionSummary } from '@/features/studio/api/workflowDefinitionClient';
+import { Tabs, Toolbar, PageHeader, buttonClass } from '@/shared/ui';
 import { LiveConfigTab } from '../components/LiveConfigTab';
 import { PromotionPanel } from '../components/PromotionPanel';
 import { TriggersPanel } from '../components/TriggersPanel';

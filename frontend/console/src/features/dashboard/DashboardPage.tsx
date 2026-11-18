@@ -9,12 +9,12 @@
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/dashboard`).
  */
 import { useState } from 'react';
-import { useProjectScope } from '../projects/useProjectScope';
-import { ProjectDropdown } from '../components/ProjectDropdown';
-import { useDashboardSummary } from '../hooks/useDashboardSummary';
-import { Button, PageHeader, Toolbar, ToolbarGroup } from '../components/ui';
-import { StatTile } from '../components/StatTile';
-import { IconActivity, IconApprovals, IconClock, IconQueues, IconRuns, IconSparkCost } from '../components/icons';
+import { useProjectScope } from '@/features/projects/useProjectScope';
+import { ProjectDropdown } from '@/shared/ui/ProjectDropdown';
+import { useDashboardSummary } from './hooks/useDashboardSummary';
+import { Button, PageHeader, Toolbar, ToolbarGroup } from '@/shared/ui';
+import { StatTile } from './StatTile';
+import { IconActivity, IconApprovals, IconClock, IconQueues, IconRuns, IconSparkCost } from '@/shared/ui/icons';
 
 const WINDOW_OPTIONS = [
   { label: '24 hours', days: 1 },

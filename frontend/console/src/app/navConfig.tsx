@@ -24,8 +24,8 @@ import {
   IconRelease,
   IconRuns,
   IconStudio,
-} from './icons';
-import { PERMISSIONS } from '../auth/permissions';
+} from '@/shared/ui/icons';
+import { PERMISSIONS } from '@/features/auth/permissions';
 
 /** One link in the left nav. */
 export interface NavItemDef {

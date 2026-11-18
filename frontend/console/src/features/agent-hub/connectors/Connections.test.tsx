@@ -9,9 +9,9 @@
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../../../api/errors';
-import { PERMISSIONS } from '../../../auth/permissions';
-import { CONNECTION, CONNECTION_DETAIL, CONN_ID, DEF_ID, DEF_V1, REV_1, REV_2, TEST_ID, connectionTest, fakeConnectionsClient, fakeDefinitionsClient, renderFramework } from '../../../test/connectorFrameworkFixtures';
+import { ApiError } from '@/shared/api/errors';
+import { PERMISSIONS } from '@/features/auth/permissions';
+import { CONNECTION, CONNECTION_DETAIL, CONN_ID, DEF_ID, DEF_V1, REV_1, REV_2, TEST_ID, connectionTest, fakeConnectionsClient, fakeDefinitionsClient, renderFramework } from '@/shared/test/connectorFrameworkFixtures';
 import { ConnectionDetail } from './ConnectionDetail';
 import { ConnectionTestPanel } from './ConnectionTestPanel';
 import { ConnectionsSection } from './ConnectionsSection';

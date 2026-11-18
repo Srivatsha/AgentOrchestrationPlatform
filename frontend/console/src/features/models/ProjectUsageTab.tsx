@@ -4,8 +4,8 @@
  * for this project over a date range, viewed by model or by user. Gated on `usage.view`.
  */
 import { useState } from 'react';
-import type { UsageGroup } from '../../api/IUsageClient';
-import { ReadOnlyNote, Tabs } from '../ui';
+import type { UsageGroup } from '@/shared/api/IUsageClient';
+import { ReadOnlyNote, Tabs } from '@/shared/ui';
 import { UsageReportView } from './UsageReportView';
 import { useLlmAccess } from './useLlmAccess';
 

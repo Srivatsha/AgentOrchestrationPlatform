@@ -6,10 +6,10 @@
  * restores the tool at once because nothing is lost by it.
  */
 import { useState } from 'react';
-import { useClients } from '../../clients/ClientProvider';
-import { Alert, Button } from '../ui';
-import { ConfirmDialog } from '../ConfirmDialog';
-import { IconArchive } from '../icons';
+import { useClients } from '@/shared/api/ClientProvider';
+import { Alert, Button } from '@/shared/ui';
+import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
+import { IconArchive } from '@/shared/ui/icons';
 import { describeCatalogFailure } from './publishErrors';
 import { useAgentHubAccess } from './useAgentHubAccess';
 

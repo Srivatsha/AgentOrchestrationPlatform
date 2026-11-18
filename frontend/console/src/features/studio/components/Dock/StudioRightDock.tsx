@@ -14,8 +14,8 @@
  * assistant's conversation and the property editor's state survive switching tabs or collapsing.
  */
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
-import { Tabs } from '../../../components/ui';
-import { IconChevronRight, IconChevronsLeft, IconProperties, IconSparkles, IconSplit, IconX } from '../../../components/icons';
+import { Tabs } from '@/shared/ui';
+import { IconChevronRight, IconChevronsLeft, IconProperties, IconSparkles, IconSplit, IconX } from '@/shared/ui/icons';
 import { observeAiPromptRequests } from '../../domain/aiEditing/aiPromptBus';
 import { DOCK_MAX_WIDTH, DOCK_MIN_WIDTH, SPLIT_MAX_RATIO, SPLIT_MIN_RATIO, type DockTab } from './dockState';
 import { useStudioDock } from './useStudioDock';

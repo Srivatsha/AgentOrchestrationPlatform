@@ -10,11 +10,11 @@
 // Updated 2026-11-18 (build-run-tool-step): the `tool`, `toolVersion` and `toolArguments` picker hints render the tool.run
 // tool pin picker and its generated Arguments fields (ToolPinPicker, ToolArgumentsEditor) when a tool catalog is supplied.
 
-import { Button } from '../../../components/ui';
+import { Button } from '@/shared/ui';
 import { useRef, type ChangeEvent } from 'react';
-import type { IAgentCatalogClient } from '../../../api/IAgentCatalogClient';
-import type { IToolCatalogClient } from '../../../api/IToolCatalogClient';
-import type { AssetSummary } from '../../../api/IAssetClient';
+import type { IAgentCatalogClient } from '@/shared/api/IAgentCatalogClient';
+import type { IToolCatalogClient } from '@/shared/api/IToolCatalogClient';
+import type { AssetSummary } from '@/shared/api/IAssetClient';
 import { findBindingReferences } from '../../domain/dataMapping/bindingSyntax';
 import { validateNodeBindings } from '../../domain/dataMapping/validateBindings';
 import type { INodeTypeDefinition } from '../../domain/nodeTypes/INodeTypeDefinition';

@@ -3,7 +3,7 @@
 // (agent not loaded) each map to the right validator input.
 
 import { describe, expect, it } from 'vitest';
-import type { AgentCatalogDetail } from '../../api/IAgentCatalogClient';
+import type { AgentCatalogDetail } from '@/shared/api/IAgentCatalogClient';
 import type { WorkflowGraph } from '../domain/types';
 import { computeAgentVersionPins } from './useAgentVersionPins';
 

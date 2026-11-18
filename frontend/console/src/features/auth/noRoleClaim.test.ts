@@ -32,7 +32,7 @@ describe('no code path reads a token role claim', () => {
   });
 
   it('keeps `role` out of the decoded claims type', () => {
-    const jwt = sources['/src/auth/jwt.ts'];
+    const jwt = sources['/src/features/auth/jwt.ts'];
     const claims = jwt.slice(jwt.indexOf('interface DecodedClaims'), jwt.indexOf('}', jwt.indexOf('interface DecodedClaims')));
     expect(claims).not.toMatch(/\brole\b/);
   });

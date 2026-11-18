@@ -3,7 +3,7 @@
  * Small display helpers shared by the approval inbox tables, the decision dialog and the run's
  * waiting banner, so "due in 2h 5m", "overdue by 10m" and "Claims v3" read the same everywhere.
  */
-import type { ApprovalTask } from '../api/types';
+import type { ApprovalTask } from '@/shared/api/types';
 
 /**
  * Words the time left until an SLA deadline.

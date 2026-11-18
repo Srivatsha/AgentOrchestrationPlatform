@@ -9,7 +9,7 @@
  */
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { IconChevronRight } from '../icons';
+import { IconChevronRight } from './icons';
 
 /** One breadcrumb. The last one is the current page and should have no `to`. */
 export interface Crumb {

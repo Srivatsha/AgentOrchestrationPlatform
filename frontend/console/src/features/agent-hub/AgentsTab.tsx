@@ -7,12 +7,12 @@
  * across projects is a later chunk (build-agent-sharing); the owning project is shown and nothing more.
  */
 import { useState } from 'react';
-import { Pager } from '../ui/Pager';
-import { useClients } from '../../clients/ClientProvider';
-import { usePagedQuery } from '../../hooks/usePagedQuery';
-import type { AgentSummary } from '../../api/IAgentCatalogClient';
-import { Button, EmptyState } from '../ui';
-import { IconAgentHub, IconPlus } from '../icons';
+import { Pager } from '@/shared/ui/Pager';
+import { useClients } from '@/shared/api/ClientProvider';
+import { usePagedQuery } from '@/shared/hooks/usePagedQuery';
+import type { AgentSummary } from '@/shared/api/IAgentCatalogClient';
+import { Button, EmptyState } from '@/shared/ui';
+import { IconAgentHub, IconPlus } from '@/shared/ui/icons';
 import { CreateItemDialog } from './CreateItemDialog';
 import { HubLoadNotice, ProjectCell, StatusPill, hubStatusOf, latestVersionLabel } from './HubParts';
 import { UsageDialog } from './UsagePanels';

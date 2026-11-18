@@ -7,8 +7,8 @@
  * The Console has no separate admin flag, so an administrator is the holder of both `agents.manage` (the
  * route's permission) and `personas.manage` (held by the Admin persona), the same rule `useLlmAccess` uses.
  */
-import { PERMISSIONS, useHasPermission } from '../../auth/permissions';
-import { useCanDo } from '../../auth/permissionMatrix';
+import { PERMISSIONS, useHasPermission } from '@/features/auth/permissions';
+import { useCanDo } from '@/features/auth/permissionMatrix';
 
 /** The Agent Hub's access answers. All false while permissions load or after a failed lookup. */
 export interface AgentHubAccess {

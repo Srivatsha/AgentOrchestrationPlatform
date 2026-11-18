@@ -4,22 +4,22 @@
  * filtered-empty, error and 403 states; filters held in the URL and sent to the server (no client-side
  * filtering); "All projects" explicit; cursor pagination with Load more; the Start run dialog.
  */
-import { PERMISSIONS } from '../auth/permissions';
+import { PERMISSIONS } from '@/features/auth/permissions';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { RunListPage } from './RunListPage';
-import { ClientProvider } from '../clients/ClientProvider';
-import { AuthContextTestHarness } from '../auth/testHarness';
-import type { PermissionState } from '../auth/AuthContext';
-import { ApiError } from '../api/errors';
-import type { IWorkflowRunReadClient } from '../api/IWorkflowRunReadClient';
-import type { IProjectClient } from '../api/IProjectClient';
-import type { RunSummaryPage } from '../api/types';
-import type { IWorkflowDefinitionClient } from '../studio/api/workflowDefinitionClient';
-import type { IVersionsClient } from '../studio/api/versionsClient';
-import type { IWorkflowRunControlClient } from '../studio/api/runsClient';
-import { makeRun } from '../test/runFixtures';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { AuthContextTestHarness } from '@/features/auth/testHarness';
+import type { PermissionState } from '@/features/auth/AuthContext';
+import { ApiError } from '@/shared/api/errors';
+import type { IWorkflowRunReadClient } from '@/shared/api/IWorkflowRunReadClient';
+import type { IProjectClient } from '@/shared/api/IProjectClient';
+import type { RunSummaryPage } from '@/shared/api/types';
+import type { IWorkflowDefinitionClient } from '@/features/studio/api/workflowDefinitionClient';
+import type { IVersionsClient } from '@/features/studio/api/versionsClient';
+import type { IWorkflowRunControlClient } from '@/features/studio/api/runsClient';
+import { makeRun } from '@/shared/test/runFixtures';
 
 /** Shows the current URL so tests can assert the filters are held in it. */
 function LocationProbe() {

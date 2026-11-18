@@ -12,14 +12,14 @@
 // Updated 2026-11-08 (build-console-design-system): the action row is a shared Toolbar, buttons are the shared Button, the empty list is an EmptyState.
 
 import { useState } from 'react';
-import { Pager, usePaging } from '../../../components/ui/Pager';
+import { Pager, usePaging } from '@/shared/ui/Pager';
 import { useNavigate } from 'react-router-dom';
-import { Dialog } from '../../../components/Dialog';
-import { Button, EmptyState, Toolbar } from '../../../components/ui';
-import { IconEdit, IconPlus, IconStudio, IconTrash } from '../../../components/icons';
-import { ApiError } from '../../../api/errors';
-import { useAuth } from '../../../auth/AuthContext';
-import { useCanDo } from '../../../auth/permissionMatrix';
+import { Dialog } from '@/shared/ui/Dialog';
+import { Button, EmptyState, Toolbar } from '@/shared/ui';
+import { IconEdit, IconPlus, IconStudio, IconTrash } from '@/shared/ui/icons';
+import { ApiError } from '@/shared/api/errors';
+import { useAuth } from '@/features/auth/AuthContext';
+import { useCanDo } from '@/features/auth/permissionMatrix';
 import { useWorkflowDefinitions } from '../../state/useWorkflowDefinitions';
 import { HttpWorkflowDefinitionClient, type WorkflowDefinitionSummary } from '../../api/workflowDefinitionClient';
 import { DeleteWorkflowDialog } from '../DeleteWorkflow/DeleteWorkflowDialog';

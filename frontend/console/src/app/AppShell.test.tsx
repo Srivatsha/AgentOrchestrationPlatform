@@ -5,15 +5,15 @@
  * the permission codes, and a failed permission lookup is announced and hides gated links. The real
  * session/me call itself is tested in AuthContext.test.tsx.
  */
-import { PERMISSIONS } from '../auth/permissions';
+import { PERMISSIONS } from '@/features/auth/permissions';
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AppShell, currentProjectScope, scopedNavTarget } from './AppShell';
-import { AuthContextTestHarness } from '../auth/testHarness';
-import type { PermissionState, SessionNames } from '../auth/AuthContext';
-import { TenantProvider } from '../auth/TenantContext';
-import { ClientProvider } from '../clients/ClientProvider';
+import { AuthContextTestHarness } from '@/features/auth/testHarness';
+import type { PermissionState, SessionNames } from '@/features/auth/AuthContext';
+import { TenantProvider } from '@/features/auth/TenantContext';
+import { ClientProvider } from '@/shared/api/ClientProvider';
 
 const SESSION = {
   userId: '11111111-1111-1111-1111-111111111111',

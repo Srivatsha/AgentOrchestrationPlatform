@@ -13,7 +13,7 @@ description: Tier 8 — an in-app documentation section (/help) with a user guid
 ## Source of truth
 - Owner request, 2026-11-08: "I don't have a docs URL, it should be created."
 - `docs/platform-status.md`: what each area actually does today. The guide must match it, never the plan.
-- `frontend/console/src/components/navConfig.tsx`: the nav groups the guide follows
+- `frontend/console/src/app/navConfig.tsx`: the nav groups the guide follows
 
 ## Decision
 - **Where the docs live:** inside the Console, so there is no separate hosting. The owner has no Azure, and the deployment target is undecided.
@@ -22,7 +22,7 @@ description: Tier 8 — an in-app documentation section (/help) with a user guid
 
 ## Deliverables
 - [ ] **Docs section:** a `/help` route, available to any signed-in user. It has a left table of contents that follows the nav groups, a search over titles and headings, deep links to sections (`/help/runs#cancel`), and print-friendly styling. Use the design-system components and tokens.
-- [ ] **Content as Markdown:** files in `frontend/console/src/help/` (or `docs/user-guide/`, with the build copying them), rendered with one small, well-known Markdown renderer. Raw HTML in content is not rendered.
+- [ ] **Content as Markdown:** files in `frontend/console/src/features/help/` (or `docs/user-guide/`, with the build copying them), rendered with one small, well-known Markdown renderer. Raw HTML in content is not rendered.
 - [ ] **User guide pages**, each written for the person using that area, with what it is for, step-by-step tasks, and what each status or message means:
   - Getting started: sign-in, personas and what each can do, tenants and projects.
   - Workflow Studio: build, validate, simulate, AI chat, Test run, Save version.

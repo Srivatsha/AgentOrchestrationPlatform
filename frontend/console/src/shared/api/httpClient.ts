@@ -6,7 +6,7 @@
  * this here means the bearer-token attachment, idempotency-key header, and error classification
  * are written once instead of once per client method.
  */
-import { getToken } from '../auth/tokenStore';
+import { getToken } from '@/features/auth/tokenStore';
 import { ApiError } from './errors';
 
 /** Options accepted by `apiFetch`, layered on top of the subset of `RequestInit` it needs. */

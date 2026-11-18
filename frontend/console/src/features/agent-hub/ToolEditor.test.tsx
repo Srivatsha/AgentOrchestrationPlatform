@@ -7,9 +7,9 @@
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../../api/errors';
-import { PERMISSIONS } from '../../auth/permissions';
-import { TOOL_ID, TOOL_SUMMARY, TOOL_V2, fakeConnectorClient, fakeToolClient, renderHub, toolVersion } from '../../test/agentHubFixtures';
+import { ApiError } from '@/shared/api/errors';
+import { PERMISSIONS } from '@/features/auth/permissions';
+import { TOOL_ID, TOOL_SUMMARY, TOOL_V2, fakeConnectorClient, fakeToolClient, renderHub, toolVersion } from '@/shared/test/agentHubFixtures';
 import { ToolEditor, isJsonObject } from './ToolEditor';
 
 const VIEW = PERMISSIONS.agentsView;

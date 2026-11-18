@@ -18,7 +18,7 @@ description: Tier 10 — removes the duplicate Queues and Assets left-nav items 
 - **Assets:** remove from the left nav. Project assets live in **Projects > Assets**. Shared tenant-wide assets (no project) get a **"Shared"** entry at the top of the Projects page list, beside the projects, showing shared assets and shared queues. Its Queues tab links to Runs > Queues filtered to shared.
 
 ## Current state (master `194fbca2`)
-- `frontend/console/src/components/navConfig.tsx` is the single nav definition:
+- `frontend/console/src/app/navConfig.tsx` is the single nav definition:
   - Execution: Runs, Approvals, Queues (`/queues`, `scoped`);
   - Configure: Projects, Assets (`/assets`, `scoped`), Users, Personas, Models.
 - `queues.WorkQueues.ProjectId` and `assets.Assets.ProjectId` are nullable (migrations 0016 and 0017). A null project means shared across the tenant.

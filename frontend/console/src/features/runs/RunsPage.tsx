@@ -7,12 +7,12 @@
  * `?shared=1` narrows the Queues tab to tenant-wide queues (no project), the view the Projects page's "Shared" entry links to.
  */
 import { useSearchParams } from 'react-router-dom';
-import { Button, Tabs } from '../components/ui';
-import { IconProjects } from '../components/icons';
+import { Button, Tabs } from '@/shared/ui';
+import { IconProjects } from '@/shared/ui/icons';
 import { RunListPage } from './RunListPage';
-import { QueuesPage } from './QueuesPage';
-import { SHARED_SCOPE_PARAM } from '../projects/queueLinks';
-import { PERMISSIONS, usePermissionAnswer } from '../auth/permissions';
+import { QueuesPage } from './queues/QueuesPage';
+import { SHARED_SCOPE_PARAM } from '@/features/projects/queueLinks';
+import { PERMISSIONS, usePermissionAnswer } from '@/features/auth/permissions';
 
 /** The Runs page's two tabs. */
 const RUNS_TABS = [

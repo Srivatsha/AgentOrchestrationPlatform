@@ -8,17 +8,17 @@
  * email appears here and no other tenant's users can be picked.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Pager } from '../ui/Pager';
-import { usePagedQuery } from '../../hooks/usePagedQuery';
-import { useClients } from '../../clients/ClientProvider';
-import { usePersonas } from '../../hooks/usePersonas';
-import { Button, EmptyState } from '../ui';
-import { ConfirmDialog } from '../ConfirmDialog';
-import { IconUsers } from '../icons';
-import { ApiError } from '../../api/errors';
-import { useCanDo } from '../../auth/permissionMatrix';
-import type { DirectoryMember } from '../../api/IAdminUsersClient';
-import type { ProjectMember } from '../../api/IProjectClient';
+import { Pager } from '@/shared/ui/Pager';
+import { usePagedQuery } from '@/shared/hooks/usePagedQuery';
+import { useClients } from '@/shared/api/ClientProvider';
+import { usePersonas } from '@/shared/hooks/usePersonas';
+import { Button, EmptyState } from '@/shared/ui';
+import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
+import { IconUsers } from '@/shared/ui/icons';
+import { ApiError } from '@/shared/api/errors';
+import { useCanDo } from '@/features/auth/permissionMatrix';
+import type { DirectoryMember } from '@/shared/api/IAdminUsersClient';
+import type { ProjectMember } from '@/shared/api/IProjectClient';
 
 /** The personas a project member may hold; the server refuses Admin here, so the Console does not offer it. */
 export const MEMBER_PERSONA_NAMES: readonly string[] = ['Project Owner', 'Author', 'Approver', 'Viewer'];

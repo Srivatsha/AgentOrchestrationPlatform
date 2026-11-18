@@ -7,9 +7,9 @@
  * each have their own state, shown the same way as every other Agent Hub tab.
  */
 import { Link } from 'react-router-dom';
-import { useClients } from '../../clients/ClientProvider';
-import { Button, EmptyState, ReadOnlyNote } from '../ui';
-import { IconModels } from '../icons';
+import { useClients } from '@/shared/api/ClientProvider';
+import { Button, EmptyState, ReadOnlyNote } from '@/shared/ui';
+import { IconModels } from '@/shared/ui/icons';
 import { HubLoadNotice } from './HubParts';
 import { useHubLoad } from './useHubLoad';
 

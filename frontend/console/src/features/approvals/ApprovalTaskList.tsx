@@ -7,15 +7,15 @@
  * Updated 2026-11-08 (build-console-design-system review): Review uses the shared small button.
  */
 import { useState } from 'react';
-import { useCanDo } from '../auth/permissionMatrix';
+import { useCanDo } from '@/features/auth/permissionMatrix';
 import { Link } from 'react-router-dom';
-import { ApprovalStatusBadge } from './StatusBadge';
+import { ApprovalStatusBadge } from '@/shared/ui/StatusBadge';
 import { ApprovalResolveDialog } from './ApprovalResolveDialog';
-import { WorkflowNameWithProject } from './WorkflowNameWithProject';
+import { WorkflowNameWithProject } from '@/shared/ui/WorkflowNameWithProject';
 import { assigneeLabel, formatDueIn, workflowLabel } from './approvalFormat';
-import type { ApprovalDecision, ApprovalTask } from '../api/types';
-import type { ResolveOutcome } from '../hooks/useResolveApproval';
-import { Pager, type Paging } from './ui/Pager';
+import type { ApprovalDecision, ApprovalTask } from '@/shared/api/types';
+import type { ResolveOutcome } from './hooks/useResolveApproval';
+import { Pager, type Paging } from '@/shared/ui/Pager';
 
 /**
  * Renders an SLA cell, calling out overdue tasks in the danger colour rather than leaving them

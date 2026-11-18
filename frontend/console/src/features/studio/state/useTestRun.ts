@@ -2,7 +2,7 @@
 // The Studio "Test run" action as a hook, so it can be tested without rendering the whole page.
 import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ApiError } from '../../api/errors';
+import { ApiError } from '@/shared/api/errors';
 import type { IWorkflowRunControlClient } from '../api/runsClient';
 import type { TestRunUiState } from '../components/Toolbar/StudioToolbar';
 

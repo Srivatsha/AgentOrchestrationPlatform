@@ -5,7 +5,7 @@
  * UX only. The server still refuses what it does not allow (the permission itself, maker-checker and
  * separate-approver rules) and those refusals are shown verbatim by the promotion panel.
  */
-import { useCanDo } from '../auth/permissionMatrix';
+import { useCanDo } from '@/features/auth/permissionMatrix';
 
 /**
  * Whether the signed-in user should be offered Promote / Roll back.

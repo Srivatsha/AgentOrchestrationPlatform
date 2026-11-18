@@ -6,9 +6,9 @@
  * and catches up once when the tab becomes visible again.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { QueueItemStatus, QueueItemSummary } from '../api/IQueueClient';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { QueueItemStatus, QueueItemSummary } from '@/shared/api/IQueueClient';
 
 /** How often a visible tab re-fetches the current page. */
 export const QUEUE_ITEMS_POLL_MS = 5000;

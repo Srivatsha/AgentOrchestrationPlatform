@@ -18,15 +18,15 @@
  */
 import { useEffect, useRef, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
-import type { GraphNode } from '../../studio/domain/types';
-import { RUN_OVERLAY_LABEL, type RunNodeOverlay } from '../../studio/domain/runs/runOverlay';
-import { formatDuration, stepDurationMs, type RunNodeStepDto, type RunTimelineDto } from '../../studio/domain/runs/runView';
-import type { RunDetail } from '../../api/types';
-import { useStepApproval } from '../../hooks/useStepApproval';
-import { Button, JsonView } from '../ui';
-import { IconX } from '../icons';
-import { RUN_BADGE } from '../../studio/components/Canvas/runBadgeStyle';
-import { formatDueIn } from '../approvalFormat';
+import type { GraphNode } from '@/features/studio/domain/types';
+import { RUN_OVERLAY_LABEL, type RunNodeOverlay } from '@/features/studio/domain/runs/runOverlay';
+import { formatDuration, stepDurationMs, type RunNodeStepDto, type RunTimelineDto } from '@/features/studio/domain/runs/runView';
+import type { RunDetail } from '@/shared/api/types';
+import { useStepApproval } from './hooks/useStepApproval';
+import { Button, JsonView } from '@/shared/ui';
+import { IconX } from '@/shared/ui/icons';
+import { RUN_BADGE } from '@/features/studio/components/Canvas/runBadgeStyle';
+import { formatDueIn } from '@/features/approvals/approvalFormat';
 import { StepDetailsSections } from './StepDetailsSections';
 
 /** Props for {@link RunStepDrawer}. */

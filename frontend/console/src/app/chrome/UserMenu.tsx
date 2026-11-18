@@ -11,8 +11,8 @@
  * Updated 2026-11-11 (build-console-brand): the trigger is styled for the red header band (header ink, darker-red hover, white focus ring).
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import { readThemePreference, saveAndApplyTheme, type ThemePreference } from '../../theme/themePreference';
-import { IconChevronDown, IconSignOut } from '../icons';
+import { readThemePreference, saveAndApplyTheme, type ThemePreference } from '@/shared/theme/themePreference';
+import { IconChevronDown, IconSignOut } from '@/shared/ui/icons';
 import type { AppInfo } from './appInfo';
 import { DocsLink } from './DocsLink';
 

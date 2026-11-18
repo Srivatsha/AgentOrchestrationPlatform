@@ -6,9 +6,9 @@
  * before a project is selected.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { ProjectMetricsSummary } from '../api/IDashboardClient';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { ProjectMetricsSummary } from '@/shared/api/IDashboardClient';
 
 /** What `useProjectMetrics` returns: the metrics (null until loaded or with no project), loading and error state, and a refresh trigger. */
 export interface UseProjectMetricsResult {

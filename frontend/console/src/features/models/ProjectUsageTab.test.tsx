@@ -11,12 +11,12 @@ import { MemoryRouter } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { ProjectUsageTab } from './ProjectUsageTab';
 import { daysAgo, isoDay, rangeError } from './UsageReportView';
-import { ClientProvider } from '../../clients/ClientProvider';
-import { AuthContextTestHarness } from '../../auth/testHarness';
-import { ApiError } from '../../api/errors';
-import { HttpUsageClient } from '../../api/HttpUsageClient';
-import { mockServer } from '../../api/mocks/server';
-import { FakeUsageClient } from '../../test/fakeLlmClients';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { AuthContextTestHarness } from '@/features/auth/testHarness';
+import { ApiError } from '@/shared/api/errors';
+import { HttpUsageClient } from '@/shared/api/HttpUsageClient';
+import { mockServer } from '@/shared/api/mocks/server';
+import { FakeUsageClient } from '@/shared/test/fakeLlmClients';
 
 const PROJECT = '22222222-2222-2222-2222-222222222222';
 

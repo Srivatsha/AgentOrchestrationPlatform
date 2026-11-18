@@ -13,10 +13,10 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useAuth } from '../../auth/AuthContext';
-import { useTenantId } from '../../auth/TenantContext';
-import { getTenantMemberships } from '../../api/sessionClient';
-import type { TenantMembership } from '../../api/types';
+import { useAuth } from '@/features/auth/AuthContext';
+import { useTenantId } from '@/features/auth/TenantContext';
+import { getTenantMemberships } from '@/shared/api/sessionClient';
+import type { TenantMembership } from '@/shared/api/types';
 import { BrandLockup } from './BrandLockup';
 import { readAppInfo, type AppInfo } from './appInfo';
 import { TenantMenu } from './TenantMenu';

@@ -6,34 +6,34 @@
  */
 import { lazy, Suspense } from 'react';
 import { createBrowserRouter, Navigate, type RouteObject } from 'react-router-dom';
-import { AppShell } from './components/AppShell';
-import { LoginPage } from './pages/LoginPage';
-import { ForbiddenPage } from './pages/ForbiddenPage';
-import { RunsPage } from './pages/RunsPage';
-import { SharedItemsPage } from './pages/SharedItemsPage';
-import { AssetsRedirect, QueuesRedirect } from './projects/LegacyRedirects';
-import { RunDetailPage } from './pages/RunDetailPage';
-import { ApprovalInboxPage } from './pages/ApprovalInboxPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { ProjectsPage } from './pages/ProjectsPage';
-import { PersonasPage } from './pages/PersonasPage';
-import { UsersPage } from './pages/UsersPage';
-import { ModelsPage } from './pages/ModelsPage';
-import { AgentHubPage } from './pages/AgentHubPage';
-import { HelpPage } from './pages/HelpPage';
-import { EnvironmentsPage } from './release/pages/EnvironmentsPage';
-import { WorkflowReleasePage } from './release/pages/WorkflowReleasePage';
-import { WorkflowStudioPage } from './studio/pages/WorkflowStudioPage';
-import { ErrorBoundary } from './components/ErrorBoundary';
-import { RouteGuard } from './auth/RouteGuard';
-import { PERMISSIONS } from './auth/permissions';
-import { TenantProvider } from './auth/TenantContext';
+import { AppShell } from './AppShell';
+import { LoginPage } from '@/features/auth/LoginPage';
+import { ForbiddenPage } from '@/features/auth/ForbiddenPage';
+import { RunsPage } from '@/features/runs/RunsPage';
+import { SharedItemsPage } from '@/features/projects/SharedItemsPage';
+import { AssetsRedirect, QueuesRedirect } from '@/features/projects/LegacyRedirects';
+import { RunDetailPage } from '@/features/runs/RunDetailPage';
+import { ApprovalInboxPage } from '@/features/approvals/ApprovalInboxPage';
+import { DashboardPage } from '@/features/dashboard/DashboardPage';
+import { ProjectsPage } from '@/features/projects/ProjectsPage';
+import { PersonasPage } from '@/features/admin/PersonasPage';
+import { UsersPage } from '@/features/admin/UsersPage';
+import { ModelsPage } from '@/features/models/ModelsPage';
+import { AgentHubPage } from '@/features/agent-hub/AgentHubPage';
+import { HelpPage } from '@/features/help/HelpPage';
+import { EnvironmentsPage } from '@/features/release/pages/EnvironmentsPage';
+import { WorkflowReleasePage } from '@/features/release/pages/WorkflowReleasePage';
+import { WorkflowStudioPage } from '@/features/studio/pages/WorkflowStudioPage';
+import { ErrorBoundary } from '@/shared/ui/ErrorBoundary';
+import { RouteGuard } from '@/features/auth/RouteGuard';
+import { PERMISSIONS } from '@/features/auth/permissions';
+import { TenantProvider } from '@/features/auth/TenantContext';
 
 // The style guide is dev-only: the route is added only when `import.meta.env.DEV`, and the page is
 // lazy-imported inside that branch so a production build neither routes to it nor bundles it.
 const devRoutes: RouteObject[] = [];
 if (import.meta.env.DEV) {
-  const StyleGuidePage = lazy(() => import('./pages/dev/StyleGuidePage').then((m) => ({ default: m.StyleGuidePage })));
+  const StyleGuidePage = lazy(() => import('./dev/StyleGuidePage').then((m) => ({ default: m.StyleGuidePage })));
   devRoutes.push({
     path: '/dev/ui',
     element: (

@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { RunStatusBadge, ApprovalStatusBadge } from './StatusBadge';
-import type { RunStatus } from '../api/types';
+import type { RunStatus } from '@/shared/api/types';
 
 describe('RunStatusBadge', () => {
   const allStatuses: RunStatus[] = [

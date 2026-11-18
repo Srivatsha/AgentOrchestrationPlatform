@@ -6,7 +6,7 @@
 // bearer token attached) against the Registry's absolute base URL. Identity (who restored, who
 // authored) is never sent - the Registry reads it from the token.
 
-import { apiFetch } from '../../api/httpClient';
+import { apiFetch } from '@/shared/api/httpClient';
 import { fromGraphDocumentJson, type GraphDocumentHttpResponseJson } from '../domain/serialization/graphDocumentMapper';
 import type { WorkflowGraph } from '../domain/types';
 import { API_BASE_URL } from './config';

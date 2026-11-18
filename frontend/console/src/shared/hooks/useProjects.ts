@@ -6,10 +6,10 @@
  * previous tenant's list at once, so no consumer (even one outside the keyed page outlet) shows stale data.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { useTenantId } from '../auth/TenantContext';
-import { ApiError } from '../api/errors';
-import type { ProjectSummary } from '../api/IProjectClient';
+import { useClients } from '@/shared/api/ClientProvider';
+import { useTenantId } from '@/features/auth/TenantContext';
+import { ApiError } from '@/shared/api/errors';
+import type { ProjectSummary } from '@/shared/api/IProjectClient';
 
 export interface UseProjectsResult {
   projects: ProjectSummary[];

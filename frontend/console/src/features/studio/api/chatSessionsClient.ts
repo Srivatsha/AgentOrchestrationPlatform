@@ -5,7 +5,7 @@
 // pure-over-the-client rule for "which session does the chat panel open on?", kept here (not in
 // the React hook) so it is unit-tested with a fake client.
 
-import { apiFetch } from '../../api/httpClient';
+import { apiFetch } from '@/shared/api/httpClient';
 
 /** One row of the session switcher - mirrors ChatSessionSummary on the Gateway (camelCase JSON). */
 export interface ChatSessionSummary {

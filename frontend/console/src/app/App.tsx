@@ -4,8 +4,8 @@
  * clients, per DIP), and the router together. No business logic lives here.
  */
 import { RouterProvider } from 'react-router-dom';
-import { AuthProvider } from './auth/AuthContext';
-import { ClientProvider } from './clients/ClientProvider';
+import { AuthProvider } from '@/features/auth/AuthContext';
+import { ClientProvider } from '@/shared/api/ClientProvider';
 import { router } from './router';
 
 /** Renders the whole authenticated console app. */

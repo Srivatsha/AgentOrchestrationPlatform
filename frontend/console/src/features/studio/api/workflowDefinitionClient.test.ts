@@ -6,10 +6,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import { http, HttpResponse } from 'msw';
-import { mockServer } from '../../api/mocks/server';
+import { mockServer } from '@/shared/api/mocks/server';
 import { HttpWorkflowDefinitionClient } from './workflowDefinitionClient';
 import { API_BASE_URL } from './config';
-import { ApiError } from '../../api/errors';
+import { ApiError } from '@/shared/api/errors';
 
 const client = new HttpWorkflowDefinitionClient();
 

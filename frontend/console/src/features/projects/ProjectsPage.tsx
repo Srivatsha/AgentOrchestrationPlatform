@@ -37,28 +37,28 @@
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/projects`).
  */
 import { useState } from 'react';
-import { Pager, usePaging } from '../components/ui/Pager';
+import { Pager, usePaging } from '@/shared/ui/Pager';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useProjects } from '../hooks/useProjects';
-import { useProjectMetrics } from '../hooks/useProjectMetrics';
-import { useClients } from '../clients/ClientProvider';
-import { ProjectDropdown } from '../components/ProjectDropdown';
-import { Button, EmptyState, PageHeader, ReadOnlyNote, Tabs, Toolbar, buttonClass } from '../components/ui';
-import { Dialog } from '../components/Dialog';
-import { ConfirmDialog } from '../components/ConfirmDialog';
-import { StatTile } from '../components/StatTile';
-import { IconActivity, IconArchive, IconAssets, IconEdit, IconPlus, IconProjects, IconQueues, IconStudio } from '../components/icons';
-import { ApiError } from '../api/errors';
-import { useCanDo, useIsReadOnly } from '../auth/permissionMatrix';
+import { useProjects } from '@/shared/hooks/useProjects';
+import { useProjectMetrics } from './hooks/useProjectMetrics';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ProjectDropdown } from '@/shared/ui/ProjectDropdown';
+import { Button, EmptyState, PageHeader, ReadOnlyNote, Tabs, Toolbar, buttonClass } from '@/shared/ui';
+import { Dialog } from '@/shared/ui/Dialog';
+import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
+import { StatTile } from '@/features/dashboard/StatTile';
+import { IconActivity, IconArchive, IconAssets, IconEdit, IconPlus, IconProjects, IconQueues, IconStudio } from '@/shared/ui/icons';
+import { ApiError } from '@/shared/api/errors';
+import { useCanDo, useIsReadOnly } from '@/features/auth/permissionMatrix';
 import { AssetsPage } from './AssetsPage';
-import { queuesTabLink, SHARED_PROJECTS_PATH } from '../projects/queueLinks';
-import { RunListPage } from './RunListPage';
-import { ProjectMembersTab } from '../components/projects/ProjectMembersTab';
-import { ArchivedProjectsPanel } from '../components/projects/ArchivedProjectsPanel';
-import { ProjectAiKeysTab } from '../components/llm/ProjectAiKeysTab';
-import { ProjectUsageTab } from '../components/llm/ProjectUsageTab';
-import { useHasPermission, PERMISSIONS } from '../auth/permissions';
-import { ProjectWorkflowsTab } from '../studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab';
+import { queuesTabLink, SHARED_PROJECTS_PATH } from './queueLinks';
+import { RunListPage } from '@/features/runs/RunListPage';
+import { ProjectMembersTab } from './ProjectMembersTab';
+import { ArchivedProjectsPanel } from './ArchivedProjectsPanel';
+import { ProjectAiKeysTab } from '@/features/models/ProjectAiKeysTab';
+import { ProjectUsageTab } from '@/features/models/ProjectUsageTab';
+import { useHasPermission, PERMISSIONS } from '@/features/auth/permissions';
+import { ProjectWorkflowsTab } from '@/features/studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab';
 
 type TabKey = 'workflows' | 'assets' | 'queues' | 'runs' | 'members' | 'ai-keys' | 'usage';
 

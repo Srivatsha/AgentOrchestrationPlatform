@@ -15,7 +15,7 @@ description: Tier 8 — makes project scope explicit and consistent: selection i
 - `planning/component-technical-specification.md` §§1 and 23
 
 ## Current state (checked by the coordinator on master `ab5880c`, 2026-11-11)
-- **Store:** `frontend/console/src/projects/ProjectContext.tsx` keeps `selectedProjectId` in React state persisted to localStorage (`console.selectedProjectId`). Users: `AppHeader` (clears it on tenant switch), `ProjectDropdown`, `DashboardPage`, `ProjectsPage`, `studio/pages/WorkflowStudioPage.tsx` and `studio/components/PropertyEditor/BoundNodePropertyEditor.tsx`.
+- **Store:** `frontend/console/src/features/projects/ProjectContext.tsx` keeps `selectedProjectId` in React state persisted to localStorage (`console.selectedProjectId`). Users: `AppHeader` (clears it on tenant switch), `ProjectDropdown`, `DashboardPage`, `ProjectsPage`, `studio/pages/WorkflowStudioPage.tsx` and `studio/components/PropertyEditor/BoundNodePropertyEditor.tsx`.
 - **Selector placement (since `90fdff4`):** `ProjectDropdown` is no longer in the header. It sits in the Projects page header and the Workflow Studio toolbar's Project group. A tenant switch clears the selection and lands on the Dashboard; `useProjects` refetches per tenant.
 - **Execution already does it right:** the Runs list keeps project and other filters in the URL with an explicit "All projects" choice (`8ab63b8`); Environments also has a project filter with "All projects" (`b12d733`). Reuse that pattern and its components rather than inventing a new one.
 - **Nav:** Queues (`/queues`) and Assets (`/assets`) are already in the nav (Execution and Configure groups), so the brief's "reachable from the nav or removed" is met; they still need the project filter.

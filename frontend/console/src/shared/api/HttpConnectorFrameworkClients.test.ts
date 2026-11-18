@@ -8,7 +8,7 @@
  * `network`. No fixture holds a secret.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearToken, setToken } from '../auth/tokenStore';
+import { clearToken, setToken } from '@/features/auth/tokenStore';
 import { ApiError } from './errors';
 import { HttpArtifactClient, HttpConnectionsClient, HttpConnectorDefinitionsClient } from './HttpConnectorFrameworkClients';
 

@@ -13,14 +13,14 @@
  * operation are still shown, with the error, and nothing is blanked.
  */
 import type { ChangeEvent } from 'react';
-import { useClients } from '../../../clients/ClientProvider';
-import type { ConnectorOperation, ConnectorSummary } from '../../../api/IConnectorOperationsClient';
-import { pickableOperations } from '../../../api/pickableOperation';
-import { ChangesDataBadge, OperationRiskBadge, OperationStatusBadge } from '../../../components/agenthub/OperationBadges';
-import { HubLoadNotice } from '../../../components/agenthub/HubParts';
-import { prettySchema } from '../../../components/agenthub/operationSchema';
-import { useHubLoad } from '../../../components/agenthub/useHubLoad';
-import { Alert, CodeBlock } from '../../../components/ui';
+import { useClients } from '@/shared/api/ClientProvider';
+import type { ConnectorOperation, ConnectorSummary } from '@/shared/api/IConnectorOperationsClient';
+import { pickableOperations } from '@/shared/api/pickableOperation';
+import { ChangesDataBadge, OperationRiskBadge, OperationStatusBadge } from '@/features/agent-hub/OperationBadges';
+import { HubLoadNotice } from '@/features/agent-hub/HubParts';
+import { prettySchema } from '@/features/agent-hub/operationSchema';
+import { useHubLoad } from '@/features/agent-hub/useHubLoad';
+import { Alert, CodeBlock } from '@/shared/ui';
 import { effectiveOperation, HTTP_API_CONNECTOR, HTTP_REQUEST_OPERATION, operationFieldsOf } from '../../domain/nodeTypes/operationFields';
 import type { GraphNode } from '../../domain/types';
 

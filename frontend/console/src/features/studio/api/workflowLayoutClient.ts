@@ -7,8 +7,8 @@
 // immutable and content-hashed, so positions inside the versioned graph document would mint a new
 // version every time a box moved. Layout is presentation-only and lives in studio.WorkflowLayouts.
 
-import { apiFetch } from '../../api/httpClient';
-import { ApiError } from '../../api/errors';
+import { apiFetch } from '@/shared/api/httpClient';
+import { ApiError } from '@/shared/api/errors';
 import type { LayoutDirection, NodePosition } from '../components/Canvas/layout';
 
 /** A workflow's saved layout in the shape the canvas uses. */

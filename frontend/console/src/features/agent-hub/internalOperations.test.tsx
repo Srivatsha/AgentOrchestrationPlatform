@@ -8,15 +8,15 @@
  */
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { ConnectorOperation } from '../../api/IConnectorOperationsClient';
-import { isPickableOperation, pickableOperations } from '../../api/pickableOperation';
-import { PERMISSIONS } from '../../auth/permissions';
-import { ClientProvider } from '../../clients/ClientProvider';
-import { CONNECTOR_SUMMARIES, OP_REQUEST, TOOL_ID, TOOL_SUMMARY, fakeConnectorClient, fakeOperationsClient, fakeToolClient, renderHub, toolVersion } from '../../test/agentHubFixtures';
-import { ConnectorOperationPicker } from '../../studio/components/PropertyEditor/ConnectorOperationPicker';
-import { buildOperationAvailability } from '../../studio/domain/nodeTypes/operationFields';
-import { buildToolkitHttpNodeType } from '../../studio/domain/nodeTypes/toolkitHttpNodeType';
-import type { GraphNode, WorkflowGraph } from '../../studio/domain/types';
+import type { ConnectorOperation } from '@/shared/api/IConnectorOperationsClient';
+import { isPickableOperation, pickableOperations } from '@/shared/api/pickableOperation';
+import { PERMISSIONS } from '@/features/auth/permissions';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { CONNECTOR_SUMMARIES, OP_REQUEST, TOOL_ID, TOOL_SUMMARY, fakeConnectorClient, fakeOperationsClient, fakeToolClient, renderHub, toolVersion } from '@/shared/test/agentHubFixtures';
+import { ConnectorOperationPicker } from '@/features/studio/components/PropertyEditor/ConnectorOperationPicker';
+import { buildOperationAvailability } from '@/features/studio/domain/nodeTypes/operationFields';
+import { buildToolkitHttpNodeType } from '@/features/studio/domain/nodeTypes/toolkitHttpNodeType';
+import type { GraphNode, WorkflowGraph } from '@/features/studio/domain/types';
 import { ConnectorDetail } from './ConnectorDetail';
 import { ToolEditor } from './ToolEditor';
 

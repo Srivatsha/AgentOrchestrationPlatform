@@ -5,7 +5,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import type { ReactNode } from 'react';
-import { ApiError } from '../../api/errors';
+import { ApiError } from '@/shared/api/errors';
 import type { IWorkflowRunControlClient } from '../api/runsClient';
 import { useTestRun } from './useTestRun';
 

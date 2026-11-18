@@ -8,10 +8,10 @@
  * is shown and entered as a NAME only. Display text is plain text (C16).
  */
 import { useMemo, useState } from 'react';
-import { useClients } from '../../../clients/ClientProvider';
-import type { ConnectionDetail as ConnectionDetailModel, ConnectionRevisionRecord } from '../../../api/IConnectorFrameworkClient';
-import { Alert, Button, ReadOnlyNote } from '../../ui';
-import { ConfirmDialog } from '../../ConfirmDialog';
+import { useClients } from '@/shared/api/ClientProvider';
+import type { ConnectionDetail as ConnectionDetailModel, ConnectionRevisionRecord } from '@/shared/api/IConnectorFrameworkClient';
+import { Alert, Button, ReadOnlyNote } from '@/shared/ui';
+import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { HubLoadNotice } from '../HubParts';
 import { useHubLoad } from '../useHubLoad';
 import { ConnectionTestPanel } from './ConnectionTestPanel';

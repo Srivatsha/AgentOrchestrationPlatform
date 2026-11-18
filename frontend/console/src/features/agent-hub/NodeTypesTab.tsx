@@ -5,8 +5,8 @@
  * a narrow client, not from the Studio registry, so Agent Hub and Workflow Studio show one source. Read only: a node
  * type is added by code, following the developer guide.
  */
-import { NodeTypeReference } from '../nodetypes/NodeTypeReference';
-import { ReadOnlyNote } from '../ui';
+import { NodeTypeReference } from './nodetypes/NodeTypeReference';
+import { ReadOnlyNote } from '@/shared/ui';
 
 /**
  * The Node types tab.

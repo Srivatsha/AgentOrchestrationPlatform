@@ -5,11 +5,11 @@
 // proof that endpoint actually returns build-data-model-migrations' own seeded rows.
 //
 // Adapted (2026-10-30) for the Console merge: calls through Console's own `apiFetch`
-// (frontend/console/src/api/httpClient.ts) instead of a standalone `fetch` + manual bearer token,
+// (frontend/console/src/shared/api/httpClient.ts) instead of a standalone `fetch` + manual bearer token,
 // since the Gateway is reached via Console's same-origin `/api` Vite proxy here, and the signed-in
 // session's token is already attached by `apiFetch` itself.
 
-import { apiFetch } from '../../api/httpClient';
+import { apiFetch } from '@/shared/api/httpClient';
 
 /** One catalog entry - mirrors ConnectorCatalogEntryHttpDto exactly. */
 export interface ConnectorCatalogEntry {

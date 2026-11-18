@@ -6,15 +6,15 @@
  * a maker-checker refusal is shown verbatim (not hidden or retried), and promote/rollback need a
  * second click. The conflict banner and toolbar tests stayed in Studio (StudioToolbar.test.tsx).
  */
-import { PERMISSIONS } from '../../auth/permissions';
+import { PERMISSIONS } from '@/features/auth/permissions';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { IPromotionClient, PromotionResult } from '../../studio/api/promotionClient';
-import type { EnvironmentName, IVersionsClient, PromotionCheck, PromotionOverview, VersionDetail, VersionSummary } from '../../studio/api/versionsClient';
-import type { WorkflowGraph } from '../../studio/domain/types';
+import type { IPromotionClient, PromotionResult } from '@/features/studio/api/promotionClient';
+import type { EnvironmentName, IVersionsClient, PromotionCheck, PromotionOverview, VersionDetail, VersionSummary } from '@/features/studio/api/versionsClient';
+import type { WorkflowGraph } from '@/features/studio/domain/types';
 import { PromotionPanel } from './PromotionPanel';
 import { VersionHistoryPanel } from './VersionHistoryPanel';
-import { AuthContextTestHarness } from '../../auth/testHarness';
+import { AuthContextTestHarness } from '@/features/auth/testHarness';
 
 const graphA: WorkflowGraph = { startNodeId: 'a', nodes: [{ nodeId: 'a', nodeType: 'terminal', properties: { k: '1' } }], edges: [] };
 const graphB: WorkflowGraph = {

@@ -7,13 +7,13 @@
  * Email appears only here and on no other page.
  */
 import { useEffect, useState } from 'react';
-import { Pager } from '../components/ui/Pager';
-import { usePagedAdminUsers } from '../hooks/usePagedAdminUsers';
-import { usePersonas } from '../hooks/usePersonas';
-import { Button, EmptyState, PageHeader } from '../components/ui';
-import { PersonaGrantDialog } from '../components/admin/PersonaGrantDialog';
-import { IconUsers } from '../components/icons';
-import { useCanDo } from '../auth/permissionMatrix';
+import { Pager } from '@/shared/ui/Pager';
+import { usePagedAdminUsers } from './hooks/usePagedAdminUsers';
+import { usePersonas } from '@/shared/hooks/usePersonas';
+import { Button, EmptyState, PageHeader } from '@/shared/ui';
+import { PersonaGrantDialog } from './PersonaGrantDialog';
+import { IconUsers } from '@/shared/ui/icons';
+import { useCanDo } from '@/features/auth/permissionMatrix';
 
 /** The row action being performed: which user and whether it grants or revokes. */
 interface PendingAction {

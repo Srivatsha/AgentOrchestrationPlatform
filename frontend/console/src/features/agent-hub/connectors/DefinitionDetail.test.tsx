@@ -8,9 +8,9 @@
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../../../api/errors';
-import { PERMISSIONS } from '../../../auth/permissions';
-import { DEFINITION, DEFINITION_DETAIL, DEF_ID, DEF_V1, DEF_V2, fakeDefinitionsClient, renderFramework } from '../../../test/connectorFrameworkFixtures';
+import { ApiError } from '@/shared/api/errors';
+import { PERMISSIONS } from '@/features/auth/permissions';
+import { DEFINITION, DEFINITION_DETAIL, DEF_ID, DEF_V1, DEF_V2, fakeDefinitionsClient, renderFramework } from '@/shared/test/connectorFrameworkFixtures';
 import { DefinitionDetail } from './DefinitionDetail';
 import { saveJsonText } from './saveFile';
 
@@ -116,7 +116,7 @@ describe('DefinitionDetail: compare versions', () => {
   it('says so when two versions have the same manifest', async () => {
     const client = fakeDefinitionsClient();
     client.getVersion.mockImplementation(async (id: string) => {
-      const { versionRecord } = await import('../../../test/connectorFrameworkFixtures');
+      const { versionRecord } = await import('@/shared/test/connectorFrameworkFixtures');
       return versionRecord({ definitionVersionId: id });
     });
     mount(client);

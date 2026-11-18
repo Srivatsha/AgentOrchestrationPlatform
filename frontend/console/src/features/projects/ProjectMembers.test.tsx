@@ -10,10 +10,10 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom';
 import { ProjectMembersTab } from './ProjectMembersTab';
 import { ArchivedProjectsPanel } from './ArchivedProjectsPanel';
-import { ClientProvider } from '../../clients/ClientProvider';
-import { ApiError } from '../../api/errors';
-import { FakeAdminUsersClient, FakePersonaClient, FakeProjectClient } from '../../test/fakeClients';
-import { ALL_CODES, AuthContextTestHarness } from '../../auth/testHarness';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import { FakeAdminUsersClient, FakePersonaClient, FakeProjectClient } from '@/shared/test/fakeClients';
+import { ALL_CODES, AuthContextTestHarness } from '@/features/auth/testHarness';
 
 const PERSONAS = [
   { roleId: 'r-admin', name: 'Admin', permissionCodes: [] as string[] },

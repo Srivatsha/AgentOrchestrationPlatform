@@ -3,7 +3,7 @@
 // workflow graph, so it is offered only to people who hold the workflow-author permission. Without it nothing is
 // rendered (no panel, no composer). While the permission codes load or when the lookup failed the answer
 // is "no" (fail closed), as everywhere else in the Console. UX only: the Gateway still decides.
-import { useCanDo } from '../../../auth/permissionMatrix';
+import { useCanDo } from '@/features/auth/permissionMatrix';
 import { WorkflowStudioChatPanel, type WorkflowStudioChatPanelProps } from './WorkflowStudioChatPanel';
 
 /**

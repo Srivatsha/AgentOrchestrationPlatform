@@ -8,9 +8,9 @@
  * Tab/Enter, not a `div onClick`.
  */
 import { Link } from 'react-router-dom';
-import { RunStatusBadge } from './StatusBadge';
-import { formatDuration, isFinalStatus } from '../studio/domain/runs/runView';
-import type { RunSummary } from '../api/types';
+import { RunStatusBadge } from '@/shared/ui/StatusBadge';
+import { formatDuration, isFinalStatus } from '@/features/studio/domain/runs/runView';
+import type { RunSummary } from '@/shared/api/types';
 
 /** Formats a nullable `Date` for display, or an em dash when absent. */
 function formatDate(date: Date | null): string {

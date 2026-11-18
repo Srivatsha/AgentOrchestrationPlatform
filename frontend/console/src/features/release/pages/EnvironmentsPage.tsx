@@ -14,8 +14,8 @@
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/environments`).
  */
 import { Link, useSearchParams } from 'react-router-dom';
-import { Button, PageHeader, Pager, Toolbar, usePaging } from '../../components/ui';
-import { useProjects } from '../../hooks/useProjects';
+import { Button, PageHeader, Pager, Toolbar, usePaging } from '@/shared/ui';
+import { useProjects } from '@/shared/hooks/useProjects';
 import { authorLabel, formatWhen } from '../components/versionFormat';
 import type { EnvironmentLiveDto, ReleaseOverviewItemDto } from '../api/releaseOverviewClient';
 import { useReleaseOverview } from '../useReleaseOverview';

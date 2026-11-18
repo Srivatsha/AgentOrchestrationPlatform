@@ -21,8 +21,8 @@ import type {
   IArtifactClient,
   IConnectionsClient,
   IConnectorDefinitionsClient,
-} from '../api/IConnectorFrameworkClient';
-import type { Clients } from '../clients/ClientProvider';
+} from '@/shared/api/IConnectorFrameworkClient';
+import type { Clients } from '@/shared/api/ClientProvider';
 import { renderHub } from './agentHubFixtures';
 
 export const DEF_ID = 'aaaaaaaa-0000-0000-0000-000000000001';

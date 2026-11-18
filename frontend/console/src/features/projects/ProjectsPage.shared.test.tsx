@@ -9,15 +9,15 @@ import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ProjectsPage } from './ProjectsPage';
 import { SharedItemsPage } from './SharedItemsPage';
-import { currentProjectScope } from '../components/AppShell';
-import { ClientProvider } from '../clients/ClientProvider';
-import { ALL_CODES, AuthContextTestHarness } from '../auth/testHarness';
-import { FakeAssetClient } from '../test/fakeClients';
-import type { AssetSummary } from '../api/IAssetClient';
-import type { IProjectClient } from '../api/IProjectClient';
-import type { IDashboardClient } from '../api/IDashboardClient';
+import { currentProjectScope } from '@/app/AppShell';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { ALL_CODES, AuthContextTestHarness } from '@/features/auth/testHarness';
+import { FakeAssetClient } from '@/shared/test/fakeClients';
+import type { AssetSummary } from '@/shared/api/IAssetClient';
+import type { IProjectClient } from '@/shared/api/IProjectClient';
+import type { IDashboardClient } from '@/shared/api/IDashboardClient';
 
-vi.mock('../studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab', () => ({ ProjectWorkflowsTab: () => null }));
+vi.mock('@/features/studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab', () => ({ ProjectWorkflowsTab: () => null }));
 
 const PROJECTS = [
   { projectId: 'p-1', tenantId: 't', name: 'Claims', description: null, statusCode: 'Active', createdBy: 'u', createdAt: '' },

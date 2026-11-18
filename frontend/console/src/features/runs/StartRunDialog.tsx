@@ -7,12 +7,12 @@
  * It reads workflows and the promotion state, and writes through `IWorkflowRunControlClient` only.
  */
 import { useEffect, useState } from 'react';
-import { Dialog } from './Dialog';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import { workflowOptionLabel } from './WorkflowNameWithProject';
-import { useWorkflowOptions } from '../hooks/useWorkflowOptions';
-import { RUN_ENVIRONMENT, parseRunInput, resolveRunTarget, type RunTarget } from '../studio/domain/runs/runView';
+import { Dialog } from '@/shared/ui/Dialog';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import { workflowOptionLabel } from '@/shared/ui/WorkflowNameWithProject';
+import { useWorkflowOptions } from './hooks/useWorkflowOptions';
+import { RUN_ENVIRONMENT, parseRunInput, resolveRunTarget, type RunTarget } from '@/features/studio/domain/runs/runView';
 
 /** Props for {@link StartRunDialog}. */
 export interface StartRunDialogProps {

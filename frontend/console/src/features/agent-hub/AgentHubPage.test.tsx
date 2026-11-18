@@ -8,10 +8,10 @@
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../api/errors';
-import { PERMISSIONS } from '../auth/permissions';
+import { ApiError } from '@/shared/api/errors';
+import { PERMISSIONS } from '@/features/auth/permissions';
 import { AgentHubPage } from './AgentHubPage';
-import { AGENT_SUMMARY, TOOL_SUMMARY, fakeAgentClient, fakeConnectorClient, fakeNodeTypeClient, fakeOperationsClient, fakeToolClient, renderHub } from '../test/agentHubFixtures';
+import { AGENT_SUMMARY, TOOL_SUMMARY, fakeAgentClient, fakeConnectorClient, fakeNodeTypeClient, fakeOperationsClient, fakeToolClient, renderHub } from '@/shared/test/agentHubFixtures';
 
 const VIEW = [PERMISSIONS.agentsView];
 const FORBIDDEN = () => Promise.reject(new ApiError('no', 403, 'forbidden'));

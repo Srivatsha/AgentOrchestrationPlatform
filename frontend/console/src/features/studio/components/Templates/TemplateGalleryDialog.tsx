@@ -4,7 +4,7 @@
 // replacement itself is one undo step, applied by the page via APPLY_BATCH.
 
 import { useState } from 'react';
-import { Dialog } from '../../../components/Dialog';
+import { Dialog } from '@/shared/ui/Dialog';
 import { WORKFLOW_TEMPLATES, type WorkflowTemplate } from '../../domain/templates/workflowTemplates';
 
 /** Props for {@link TemplateGalleryDialog}. */

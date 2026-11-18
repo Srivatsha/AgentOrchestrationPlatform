@@ -4,7 +4,7 @@
 // simulated with a labelled, deterministic mock that never touches the network.
 
 import { describe, expect, it, vi } from 'vitest';
-import { nodeTypeBadgeClass } from '../../../release/components/nodeTypeStyle';
+import { nodeTypeBadgeClass } from '@/features/release/components/nodeTypeStyle';
 import { searchNodes } from '../../components/Canvas/nodeSearch';
 import { GraphSimulator } from '../simulation/GraphSimulator';
 import { fromSaveDraftHttpRequest, toSaveDraftHttpRequest } from '../serialization/graphDocumentMapper';

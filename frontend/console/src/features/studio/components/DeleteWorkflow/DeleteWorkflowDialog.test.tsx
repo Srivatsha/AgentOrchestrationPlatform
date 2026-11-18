@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ApiError } from '../../../api/errors';
+import { ApiError } from '@/shared/api/errors';
 import { DeleteWorkflowDialog } from './DeleteWorkflowDialog';
 
 const workflow = { workflowId: 'wf-1', name: 'Invoice approval' };

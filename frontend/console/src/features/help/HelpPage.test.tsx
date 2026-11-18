@@ -9,8 +9,8 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { HelpPage } from './HelpPage';
-import { RouteGuard } from '../auth/RouteGuard';
-import { AuthContextTestHarness } from '../auth/testHarness';
+import { RouteGuard } from '@/features/auth/RouteGuard';
+import { AuthContextTestHarness } from '@/features/auth/testHarness';
 
 const SESSION = { userId: 'user-1', tenantId: 'tenant-1', expiresAtUtc: new Date('2099-01-01T00:00:00Z') };
 

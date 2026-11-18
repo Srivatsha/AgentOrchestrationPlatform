@@ -5,7 +5,7 @@
  * place this chunk proves `apiFetch`/`ApiError.fromResponse` behave correctly end to end for
  * `GET /api/v1/session/me`, which `AppShell.test.tsx` otherwise only exercises indirectly.
  */
-import { PERMISSIONS } from '../auth/permissions';
+import { PERMISSIONS } from '@/features/auth/permissions';
 import { describe, expect, it } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { mockServer } from './mocks/server';

@@ -12,15 +12,15 @@
  * no sharing control: sharing agents across projects is a later chunk (build-agent-sharing).
  */
 import { useSearchParams } from 'react-router-dom';
-import { ProjectDropdown } from '../components/ProjectDropdown';
-import { PageHeader, Tabs, type TabDef } from '../components/ui';
-import { AgentEditor } from '../components/agenthub/AgentEditor';
-import { AgentsTab } from '../components/agenthub/AgentsTab';
-import { ConnectorsHub } from '../components/agenthub/connectors/ConnectorsHub';
-import { NodeTypesTab } from '../components/agenthub/NodeTypesTab';
-import { ToolEditor } from '../components/agenthub/ToolEditor';
-import { ToolsTab } from '../components/agenthub/ToolsTab';
-import { useProjectScope } from '../projects/useProjectScope';
+import { ProjectDropdown } from '@/shared/ui/ProjectDropdown';
+import { PageHeader, Tabs, type TabDef } from '@/shared/ui';
+import { AgentEditor } from './AgentEditor';
+import { AgentsTab } from './AgentsTab';
+import { ConnectorsHub } from './connectors/ConnectorsHub';
+import { NodeTypesTab } from './NodeTypesTab';
+import { ToolEditor } from './ToolEditor';
+import { ToolsTab } from './ToolsTab';
+import { useProjectScope } from '@/features/projects/useProjectScope';
 
 const TABS: TabDef[] = [
   { id: 'agents', label: 'Agents' },

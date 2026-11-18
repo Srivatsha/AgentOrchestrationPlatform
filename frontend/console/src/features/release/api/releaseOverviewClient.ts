@@ -6,8 +6,8 @@
 // sent. The environment list is whatever the server returns, in the order to render: this client and
 // the pages built on it name no environment themselves.
 
-import { apiFetch } from '../../api/httpClient';
-import { API_BASE_URL } from '../../studio/api/config';
+import { apiFetch } from '@/shared/api/httpClient';
+import { API_BASE_URL } from '@/features/studio/api/config';
 
 /** The newest draft of a workflow, as the overview reports it. */
 export interface LatestDraftDto {

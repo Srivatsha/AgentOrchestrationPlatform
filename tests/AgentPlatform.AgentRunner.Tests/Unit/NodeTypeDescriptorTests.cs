@@ -6,7 +6,7 @@
 //   * a property's Bindable flag equals NodeBindings.BindableKeys, so documentation cannot promise a binding the Runner ignores;
 //   * the property names a descriptor lists include every key the executors' Options classes read;
 //   * the catalog is deterministic and its entries are complete;
-//   * the list is exported to frontend/console/src/studio/nodeTypes.server.json, and this test fails when the committed
+//   * the list is exported to frontend/console/src/features/studio/nodeTypes.server.json, and this test fails when the committed
 //     file is stale. To regenerate after changing the catalog, run this test with NODE_TYPE_FIXTURE_UPDATE=1.
 // The Studio parity test (frontend) reads that same file.
 
@@ -198,7 +198,7 @@ public sealed class NodeTypeDescriptorTests
 
         Assert.True(File.Exists(path), $"{path} is missing. Run this test once with NODE_TYPE_FIXTURE_UPDATE=1.");
         var actual = File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal);
-        Assert.True(actual == expected, "frontend/console/src/studio/nodeTypes.server.json is stale. Regenerate it by running this test with NODE_TYPE_FIXTURE_UPDATE=1, then commit the file.");
+        Assert.True(actual == expected, "frontend/console/src/features/studio/nodeTypes.server.json is stale. Regenerate it by running this test with NODE_TYPE_FIXTURE_UPDATE=1, then commit the file.");
     }
 
     /// <summary>Serializes the catalog the way the fixture stores it: camelCase, indented, LF line endings, readable text.</summary>
@@ -216,7 +216,7 @@ public sealed class NodeTypeDescriptorTests
     }
 
     /// <summary>Finds the fixture file by walking up from the test binary to the solution folder.</summary>
-    /// <returns>The absolute path of frontend/console/src/studio/nodeTypes.server.json.</returns>
+    /// <returns>The absolute path of frontend/console/src/features/studio/nodeTypes.server.json.</returns>
     private static string FixturePath()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
@@ -226,6 +226,6 @@ public sealed class NodeTypeDescriptorTests
         }
 
         Assert.NotNull(directory);
-        return Path.Combine(directory!.FullName, "frontend", "console", "src", "studio", "nodeTypes.server.json");
+        return Path.Combine(directory!.FullName, "frontend", "console", "src", "features", "studio", "nodeTypes.server.json");
     }
 }

@@ -7,9 +7,9 @@
 
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Dialog } from '../../../components/Dialog';
-import { ApiError } from '../../../api/errors';
-import { authorLabel, formatWhen } from '../../../release/components/versionFormat';
+import { Dialog } from '@/shared/ui/Dialog';
+import { ApiError } from '@/shared/api/errors';
+import { authorLabel, formatWhen } from '@/features/release/components/versionFormat';
 import type { IVersionsClient, VersionDetail, VersionSummary } from '../../api/versionsClient';
 
 /** How many recent versions the dialog offers. */

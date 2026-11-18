@@ -1,24 +1,24 @@
 /**
  * File: ApprovalInboxPage.test.tsx
  * Component tests for the approval inbox. The client INTERFACE is faked (never the network; the real
- * HTTP client is covered in `src/api/HttpApprovalClient.test.ts`). Covers: loading, empty, error and
+ * HTTP client is covered in `src/shared/api/HttpApprovalClient.test.ts`). Covers: loading, empty, error and
  * 403 states for both views; the real assignee, workflow and version, and run link; the decision
  * dialog's run input, preceding output and truncated notice; approve and reject (comment required);
  * and the already-handled, 403 and 404 outcomes of a resolve; the resolved view's decision, resolver,
  * comment and time; the Submit button style per decision and the exact `?view=` URL writes of the tabs.
  */
-import { PERMISSIONS } from '../auth/permissions';
+import { PERMISSIONS } from '@/features/auth/permissions';
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { ApprovalInboxPage } from './ApprovalInboxPage';
-import { ClientProvider } from '../clients/ClientProvider';
-import { AuthContextTestHarness } from '../auth/testHarness';
-import { ApiError } from '../api/errors';
-import { FakeApprovalClient, type FakeApprovalOptions } from '../test/fakeClients';
-import { makeApprovalDetail, makeApprovalTask } from '../test/approvalFixtures';
-import type { IApprovalClient } from '../api/IApprovalClient';
-import type { ApprovalTask } from '../api/types';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { AuthContextTestHarness } from '@/features/auth/testHarness';
+import { ApiError } from '@/shared/api/errors';
+import { FakeApprovalClient, type FakeApprovalOptions } from '@/shared/test/fakeClients';
+import { makeApprovalDetail, makeApprovalTask } from '@/shared/test/approvalFixtures';
+import type { IApprovalClient } from '@/shared/api/IApprovalClient';
+import type { ApprovalTask } from '@/shared/api/types';
 
 const SESSION = {
   userId: 'u-1',

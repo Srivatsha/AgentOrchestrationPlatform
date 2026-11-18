@@ -9,9 +9,9 @@
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../../../api/errors';
-import { PERMISSIONS } from '../../../auth/permissions';
-import { DEFINITION, DEF_ID, fakeDefinitionsClient, renderFramework } from '../../../test/connectorFrameworkFixtures';
+import { ApiError } from '@/shared/api/errors';
+import { PERMISSIONS } from '@/features/auth/permissions';
+import { DEFINITION, DEF_ID, fakeDefinitionsClient, renderFramework } from '@/shared/test/connectorFrameworkFixtures';
 import { DefinitionsSection } from './DefinitionsSection';
 
 const VIEW = [PERMISSIONS.agentsView];

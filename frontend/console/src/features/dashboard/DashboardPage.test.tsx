@@ -9,9 +9,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { DashboardPage, formatProcessingTime } from './DashboardPage';
-import { ClientProvider } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { DashboardSummary, IDashboardClient } from '../api/IDashboardClient';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { DashboardSummary, IDashboardClient } from '@/shared/api/IDashboardClient';
 
 /** Builds a summary with the given queue overrides. */
 function makeSummary(queues: Partial<DashboardSummary['queues']> = {}): DashboardSummary {

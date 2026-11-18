@@ -20,14 +20,14 @@
  * run say why in plain words (`definitionRefusalCode`). The built-in connector path is unchanged.
  */
 import { useMemo, useState } from 'react';
-import { useClients } from '../../clients/ClientProvider';
-import type { ConnectorOperation } from '../../api/IConnectorOperationsClient';
-import { pickableOperations } from '../../api/pickableOperation';
+import { useClients } from '@/shared/api/ClientProvider';
+import type { ConnectorOperation } from '@/shared/api/IConnectorOperationsClient';
+import { pickableOperations } from '@/shared/api/pickableOperation';
 import { ChangesDataBadge, OperationRiskBadge, OperationStatusBadge } from './OperationBadges';
 import { configHintOf, prefillInputSchema } from './operationSchema';
-import type { ToolDetail, ToolDraftInput, ToolSideEffect, ToolVersionDefinition } from '../../api/IToolCatalogClient';
-import { Alert, Button, ReadOnlyNote } from '../ui';
-import { ConfirmDialog } from '../ConfirmDialog';
+import type { ToolDetail, ToolDraftInput, ToolSideEffect, ToolVersionDefinition } from '@/shared/api/IToolCatalogClient';
+import { Alert, Button, ReadOnlyNote } from '@/shared/ui';
+import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { HubLoadNotice, ProjectCell, StatusPill, hubStatusOf } from './HubParts';
 import { ToolArchiveControls } from './ToolArchiveControls';
 import { ToolUsagePanel } from './UsagePanels';

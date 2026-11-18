@@ -13,18 +13,18 @@
  * modal keeps them in state so the page behind is not disturbed.
  */
 import { useMemo, useState } from 'react';
-import { Pager, usePaging } from '../ui/Pager';
+import { Pager, usePaging } from '@/shared/ui/Pager';
 import { Link } from 'react-router-dom';
-import { useClients } from '../../clients/ClientProvider';
-import type { NodeTypeDescriptor } from '../../api/INodeTypeReferenceClient';
-import { Button, CodeBlock, EmptyState } from '../ui';
-import { IconStudio } from '../icons';
+import { useClients } from '@/shared/api/ClientProvider';
+import type { NodeTypeDescriptor } from '@/shared/api/INodeTypeReferenceClient';
+import { Button, CodeBlock, EmptyState } from '@/shared/ui';
+import { IconStudio } from '@/shared/ui/icons';
 import { ChipFilterBar, ALL_CHIPS, type ChipOption } from '../catalog/ChipFilterBar';
 import { DetailsButton, DetailsDrawer } from '../catalog/DetailsDrawer';
 import { TruncatedText } from '../catalog/TruncatedText';
 import { useCatalogFilters } from '../catalog/useCatalogFilters';
-import { HubLoadNotice } from '../agenthub/HubParts';
-import { useHubLoad } from '../agenthub/useHubLoad';
+import { HubLoadNotice } from '../HubParts';
+import { useHubLoad } from '../useHubLoad';
 
 /** The help page that explains how to add a node type or a connector operation. */
 export const EXTENDING_GUIDE_PATH = '/help/extending-node-types-and-connectors';

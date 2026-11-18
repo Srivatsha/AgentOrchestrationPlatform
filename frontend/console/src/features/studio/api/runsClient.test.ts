@@ -3,7 +3,7 @@
 // through the real apiFetch, and that a 409 surfaces as ApiError, against a stubbed fetch.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../../api/errors';
+import { ApiError } from '@/shared/api/errors';
 import { HttpRunsClient } from './runsClient';
 
 afterEach(() => vi.unstubAllGlobals());

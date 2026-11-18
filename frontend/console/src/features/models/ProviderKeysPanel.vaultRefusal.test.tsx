@@ -9,11 +9,11 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
-import { mockServer } from '../../api/mocks/server';
+import { mockServer } from '@/shared/api/mocks/server';
 import { ProviderKeysPanel, VAULT_DELETE_REFUSED, VAULT_REPLACE_REFUSED, type KeyScope } from './ProviderKeysPanel';
-import { ClientProvider } from '../../clients/ClientProvider';
-import { AuthContextTestHarness } from '../../auth/testHarness';
-import { HttpLlmSettingsClient } from '../../api/HttpLlmSettingsClient';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { AuthContextTestHarness } from '@/features/auth/testHarness';
+import { HttpLlmSettingsClient } from '@/shared/api/HttpLlmSettingsClient';
 
 const PROJECT = '22222222-2222-2222-2222-222222222222';
 const FAKE_KEY = 'sk-test-FAKE-0123456789abcdef';

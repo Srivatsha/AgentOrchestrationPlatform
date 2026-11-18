@@ -9,13 +9,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render as rtlRender, screen, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
-import { ClientProvider } from '../../../clients/ClientProvider';
-import { fakeOperationsClient } from '../../../test/agentHubFixtures';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { fakeOperationsClient } from '@/shared/test/agentHubFixtures';
 import { NodePropertyEditor } from './NodePropertyEditor';
 import { buildToolkitHttpNodeType } from '../../domain/nodeTypes/toolkitHttpNodeType';
 import { decisionNodeType } from '../../domain/nodeTypes/decisionNodeType';
 import { buildNodeTypeRegistry } from '../../domain/nodeTypes/registry';
-import type { AssetSummary } from '../../../api/IAssetClient';
+import type { AssetSummary } from '@/shared/api/IAssetClient';
 import type { GraphNode, WorkflowGraph } from '../../domain/types';
 
 const noop = () => {};

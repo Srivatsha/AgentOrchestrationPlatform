@@ -8,9 +8,9 @@
  * read is an error state; a failed refresh keeps the last answer. 401/403/404 never retry.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { RunStepDetailsDto, StepDetailState } from '../api/IRunStepDetailsClient';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { RunStepDetailsDto, StepDetailState } from '@/shared/api/IRunStepDetailsClient';
 
 /** How long a live step waits before it is read again. */
 export const STEP_DETAILS_REFRESH_MS = 5000;

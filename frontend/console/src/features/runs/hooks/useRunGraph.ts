@@ -11,16 +11,16 @@
  * keep their auto-layout place. A layout that cannot be read, or none saved, means plain auto layout.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { WorkflowGraph } from '../studio/domain/types';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { WorkflowGraph } from '@/features/studio/domain/types';
 import {
   computeLayout,
   mergeWithPositionOverrides,
   prunePositionOverrides,
   type LayoutDirection,
   type NodePosition,
-} from '../studio/components/Canvas/layout';
+} from '@/features/studio/components/Canvas/layout';
 
 /** What the graph pane renders. */
 export type RunGraphState =

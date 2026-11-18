@@ -6,8 +6,8 @@
  * environments is whatever the server says (never hard-coded here).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
 import type { ReleaseOverviewItemDto } from './api/releaseOverviewClient';
 
 /** What `useReleaseOverview` exposes to the Environments page. */

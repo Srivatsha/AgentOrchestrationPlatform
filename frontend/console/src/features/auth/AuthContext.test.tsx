@@ -8,7 +8,7 @@ import { PERMISSIONS } from './permissions';
 import { describe, expect, it } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { mockServer } from '../api/mocks/server';
+import { mockServer } from '@/shared/api/mocks/server';
 import { AuthProvider, useAuth } from './AuthContext';
 import { useHasPermission } from './permissions';
 

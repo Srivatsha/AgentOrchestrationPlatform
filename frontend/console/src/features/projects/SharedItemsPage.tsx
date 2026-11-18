@@ -6,10 +6,10 @@
  * members, metrics or archive, and the nav scope never treats `shared` as a project id.
  */
 import { Link } from 'react-router-dom';
-import { EmptyState, PageHeader, Tabs, buttonClass } from '../components/ui';
-import { IconQueues } from '../components/icons';
+import { EmptyState, PageHeader, Tabs, buttonClass } from '@/shared/ui';
+import { IconQueues } from '@/shared/ui/icons';
 import { AssetsPage } from './AssetsPage';
-import { queuesTabLink } from '../projects/queueLinks';
+import { queuesTabLink } from './queueLinks';
 
 /** The Shared entry's tabs. */
 const SHARED_TABS = [

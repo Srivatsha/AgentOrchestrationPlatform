@@ -8,13 +8,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ProjectsPage } from './ProjectsPage';
-import { ClientProvider } from '../clients/ClientProvider';
-import { AuthContextTestHarness } from '../auth/testHarness';
-import type { IProjectClient } from '../api/IProjectClient';
-import type { IDashboardClient } from '../api/IDashboardClient';
-import { FakeLlmSettingsClient, FakeUsageClient } from '../test/fakeLlmClients';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { AuthContextTestHarness } from '@/features/auth/testHarness';
+import type { IProjectClient } from '@/shared/api/IProjectClient';
+import type { IDashboardClient } from '@/shared/api/IDashboardClient';
+import { FakeLlmSettingsClient, FakeUsageClient } from '@/shared/test/fakeLlmClients';
 
-vi.mock('../studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab', () => ({ ProjectWorkflowsTab: () => null }));
+vi.mock('@/features/studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab', () => ({ ProjectWorkflowsTab: () => null }));
 
 /** Renders the page at `url` for a user holding `codes`. */
 function renderPage(codes: string[], url = '/projects/p-1') {

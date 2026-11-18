@@ -5,7 +5,7 @@
 // enum field), unlike a node's registry-driven, variable schema.
 // Updated 2026-11-08 (build-console-design-system): Delete edge is the inline danger Button.
 
-import { Button } from '../../../components/ui';
+import { Button } from '@/shared/ui';
 import type { ChangeEvent } from 'react';
 import type { EdgeConditionType, GraphEdge } from '../../domain/types';
 

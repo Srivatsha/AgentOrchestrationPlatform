@@ -4,9 +4,9 @@
  * opens it, so the list itself stays light. The values are held exactly as the Gateway returned them.
  */
 import { useEffect, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { ApprovalTaskDetail } from '../api/types';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { ApprovalTaskDetail } from '@/shared/api/types';
 
 /** What `useApprovalTaskDetail` exposes to the decision dialog. */
 export interface UseApprovalTaskDetailResult {

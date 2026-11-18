@@ -22,7 +22,7 @@ Every agent and session reads this file first. Keep it short and true; the detai
   - Only `Program.cs` imports Infrastructure.
 - `src/DataModel/AgentPlatform.DataModel.Migrations/Scripts/Schema/NNNN_*.sql`: DbUp migrations, applied in number order.
 - `tests/AgentPlatform.<Component>.Tests`: xUnit. Many integration tests need the real SQL Server.
-- `frontend/console`: React, Vite and Tailwind. Studio lives at `src/studio`, and tests run with vitest.
+- `frontend/console`: React, Vite and Tailwind. `src/app` (shell, router, nav, header and footer), `src/features/*` (one folder per area: dashboard, studio, agent-hub, release, runs, approvals, projects, admin, models, help, auth; Studio is `src/features/studio`) and `src/shared/*` (ui, api, hooks, theme, test). `@/` is an alias for `src/`; imports across a feature boundary use it. Tests sit next to the file they test and run with vitest.
 - `scripts/dev-up.ps1` sets up the infrastructure and migrations. `scripts/dev-services-up.ps1` (and `.sh`) starts the three .NET hosts (Platform API, Agent Runner Worker, Credential Broker) and the Console.
 - `src/PlatformApi/AgentPlatform.PlatformApi` is the one API host: it composes the Gateway, Workflow Registry and Approvals components (each keeps its own Domain/Application/Infrastructure), plus the trigger scheduler and SLA escalations as background services under SQL leases. Service routes live under `/internal/v1`.
 
@@ -67,7 +67,7 @@ cd frontend/console; npm run build; npx vitest run
 - **Telemetry:** only `AgentPlatform.Observability.OpenTelemetry` and the hosts reference `OpenTelemetry.*` (architecture test). Component code uses `ILlmSpanEmitter`, `ILlmCallTelemetryPublisher` and System.Diagnostics, with names from `TelemetryAttributeNames` and `TelemetryNames`. Never put secrets, key ids, prompts or run ids in span attributes or metric labels.
 - **Orchestration code** must stay deterministic and replay-safe. Do I/O in activities. Version any change to orchestration steps.
 - **Commits:** no `Co-Authored-By` trailer and no mention of an AI model, assistant or tool in commit messages or PR descriptions. The owner's rule overrides any default attribution.
-- **Status docs:** when a chunk lands, update `docs/platform-status.md` and add an entry to `docs/implementation-log.md`. A chunk that changes user-visible behaviour also updates its page in `frontend/console/src/help/content/`.
+- **Status docs:** when a chunk lands, update `docs/platform-status.md` and add an entry to `docs/implementation-log.md`. A chunk that changes user-visible behaviour also updates its page in `frontend/console/src/features/help/content/`.
 - **`register-agent.js`:** `node .claude/tools/register-agent.js` only prints; add roster entries to `.claude/agent-roster.json` with an anchored edit.
 
 ## Owner decisions in force

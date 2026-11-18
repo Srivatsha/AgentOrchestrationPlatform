@@ -26,9 +26,9 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { IconSparkles } from '../../../components/icons';
-import { HttpProjectClient } from '../../../api/HttpProjectClient';
-import type { IProjectClient } from '../../../api/IProjectClient';
+import { IconSparkles } from '@/shared/ui/icons';
+import { HttpProjectClient } from '@/shared/api/HttpProjectClient';
+import type { IProjectClient } from '@/shared/api/IProjectClient';
 import { HttpChatSessionsClient, isGuid, type ChatSessionMessage, type IChatSessionsClient } from '../../api/chatSessionsClient';
 import type { ChatMessage, IWorkflowStudioChatClient } from '../../api/workflowStudioChatClient';
 import { subscribeAiPrompts } from '../../domain/aiEditing/aiPromptBus';

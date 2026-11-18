@@ -51,7 +51,7 @@ Descriptors are pure data: no I/O, no clock, no randomness.
 
 ### 5. Regenerate the Studio fixture
 
-The server list is exported to `frontend/console/src/studio/nodeTypes.server.json`, which the Studio parity test reads. After changing the catalog, regenerate it by running the descriptor test with the update switch:
+The server list is exported to `frontend/console/src/features/studio/nodeTypes.server.json`, which the Studio parity test reads. After changing the catalog, regenerate it by running the descriptor test with the update switch:
 
 ```powershell
 $env:NODE_TYPE_FIXTURE_UPDATE = '1'
@@ -63,13 +63,13 @@ Commit the rewritten file. Without the switch, the same test fails when the comm
 
 ### 6. Add the Studio registry entry
 
-Workflow Studio knows a node type through an `INodeTypeDefinition` (`frontend/console/src/studio/domain/nodeTypes/INodeTypeDefinition.ts`). Add a file next to the others in `frontend/console/src/studio/domain/nodeTypes/` (for example `harnessTurnNodeType.ts`) and one line in `buildNodeTypeRegistry` in `registry.ts`. The definition gives the `typeId` (the same string as the executor's `NodeType`), the category, the palette group, the property schema and the type's own `validate` rule. Action types that support retry spread `RETRY_POLICY_SCHEMA` from `retryPolicy.ts`. The Toolkit Action type (`toolkitHttpNodeType.ts`) is catalog-driven: its editor (`ConnectorOperationPicker.tsx`) offers connector, then operation, then that operation's fields from the input schema in the operations catalog, and a Planned connector or operation is shown disabled and refused by `validate()` with `CONNECTOR_NOT_AVAILABLE` or `OPERATION_NOT_AVAILABLE`. A new Available operation therefore appears in Studio with no Studio code change; its simple input properties become node properties of the same name. Url, Method and Body belong to HttpApi `request` only (Url stays `required` in the descriptor, and Studio asks for it only for that operation).
+Workflow Studio knows a node type through an `INodeTypeDefinition` (`frontend/console/src/features/studio/domain/nodeTypes/INodeTypeDefinition.ts`). Add a file next to the others in `frontend/console/src/features/studio/domain/nodeTypes/` (for example `harnessTurnNodeType.ts`) and one line in `buildNodeTypeRegistry` in `registry.ts`. The definition gives the `typeId` (the same string as the executor's `NodeType`), the category, the palette group, the property schema and the type's own `validate` rule. Action types that support retry spread `RETRY_POLICY_SCHEMA` from `retryPolicy.ts`. The Toolkit Action type (`toolkitHttpNodeType.ts`) is catalog-driven: its editor (`ConnectorOperationPicker.tsx`) offers connector, then operation, then that operation's fields from the input schema in the operations catalog, and a Planned connector or operation is shown disabled and refused by `validate()` with `CONNECTOR_NOT_AVAILABLE` or `OPERATION_NOT_AVAILABLE`. A new Available operation therefore appears in Studio with no Studio code change; its simple input properties become node properties of the same name. Url, Method and Body belong to HttpApi `request` only (Url stays `required` in the descriptor, and Studio asks for it only for that operation).
 
 The canvas, palette, property editor and validator all work from the registry, so nothing else needs to know about the new type by name.
 
 ### 7. Validation and the promotion gate
 
-- **Studio** checks a node while the author works: `GraphValidator.ts` (`frontend/console/src/studio/domain/validation/`) calls your definition's `validate`.
+- **Studio** checks a node while the author works: `GraphValidator.ts` (`frontend/console/src/features/studio/domain/validation/`) calls your definition's `validate`.
 - **The server** refuses a graph at promotion. `PromotionGraphValidator` (`src/WorkflowRegistry/AgentPlatform.WorkflowRegistry.Application/Validation/PromotionGraphValidator.cs`) holds a table of every node type that can run with the properties it cannot run without. An unknown type is refused, never waved through. Add your type and its required properties there. It deliberately mirrors the Studio rules, so change both.
 
 ### 8. Replay-safe and deterministic rules
@@ -84,7 +84,7 @@ Workflow runs are Durable Task Framework orchestrations, replayed from history. 
 ### 9. Tests to add
 
 - **Descriptor parity:** `tests/AgentPlatform.AgentRunner.Tests/Unit/NodeTypeDescriptorTests.cs` already fails when a registered executor or control type has no descriptor, when a descriptor has nothing behind it, when a `Bindable` flag disagrees with `NodeBindings`, when an executor's options read a key the descriptor does not list, and when the committed fixture is stale. A new type usually needs no new test there, only a complete descriptor.
-- **Studio parity:** `frontend/console/src/studio/domain/nodeTypes/nodeTypeParity.test.ts` compares the registry with the fixture (keys and order, display name, category, palette group, and every property flagged `EditableInStudio`: type, required, role, bindable, default and allowed values). The server descriptors are the source of truth and the test has no allow-list: any disagreement fails it, so Studio is changed to match.
+- **Studio parity:** `frontend/console/src/features/studio/domain/nodeTypes/nodeTypeParity.test.ts` compares the registry with the fixture (keys and order, display name, category, palette group, and every property flagged `EditableInStudio`: type, required, role, bindable, default and allowed values). The server descriptors are the source of truth and the test has no allow-list: any disagreement fails it, so Studio is changed to match.
 - **The executor:** unit tests in `tests/AgentPlatform.AgentRunner.Tests/Unit/` (see `ToolkitActionNodeExecutorTests.cs`) and, where it calls something real, an integration test (see `ToolkitActionNodeExecutorRealIntegrationTests.cs`).
 - **Replay:** if you touched the orchestrator, add or extend a test under `tests/AgentPlatform.AgentRunner.Tests/ReplayTests/` that replays a recorded history (`GoldenHistories`) against the new code.
 - **Studio:** a vitest for the definition's `validate` (see `flowControlNodeTypes.test.ts`).

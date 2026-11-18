@@ -6,11 +6,11 @@
  * points at a page or section that exists.
  */
 import { describe, expect, it } from 'vitest';
-import { NAV_GROUPS } from '../components/navConfig';
+import { NAV_GROUPS } from '@/app/navConfig';
 import { DEFAULT_GUIDE_SLUG, GUIDE_PAGES, findGuidePage, guideGroups, searchGuide } from './guide';
 
 /** Every page source as raw text, to find the page headers' `help="..."` props. */
-const SOURCES = import.meta.glob(['../pages/*.tsx', '../release/pages/*.tsx', '../studio/pages/*.tsx'], {
+const SOURCES = import.meta.glob(['../*/*Page.tsx', '../runs/queues/*Page.tsx', '../release/pages/*.tsx', '../studio/pages/*.tsx'], {
   query: '?raw',
   import: 'default',
   eager: true,

@@ -5,8 +5,8 @@
  * diff for everything else. No React and no I/O, so both are unit tested directly. Nothing here sees a secret:
  * the inputs are version definitions, which hold credential names only.
  */
-import type { AgentVersionDefinition } from '../../api/IAgentCatalogClient';
-import type { ToolVersionDefinition } from '../../api/IToolCatalogClient';
+import type { AgentVersionDefinition } from '@/shared/api/IAgentCatalogClient';
+import type { ToolVersionDefinition } from '@/shared/api/IToolCatalogClient';
 
 /** One line of a text diff: unchanged, only in the newer text (add), or only in the older text (del). */
 export interface DiffLine {

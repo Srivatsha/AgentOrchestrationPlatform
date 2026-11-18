@@ -4,11 +4,11 @@
  * Resolved view (build-console-pagination). The page and page size live in the URL (`resolved-page`, `resolved-pageSize`); each
  * change asks the Gateway for exactly that page. Read-only and separate from `useApprovalTasks` so a pending-only screen never loads it.
  */
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { ApprovalTask } from '../api/types';
-import type { Paging } from '../components/ui/Pager';
-import { usePagedQuery } from './usePagedQuery';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { ApprovalTask } from '@/shared/api/types';
+import type { Paging } from '@/shared/ui/Pager';
+import { usePagedQuery } from '@/shared/hooks/usePagedQuery';
 
 /** What `useResolvedApprovals` exposes to the Resolved view. */
 export interface UseResolvedApprovalsResult {

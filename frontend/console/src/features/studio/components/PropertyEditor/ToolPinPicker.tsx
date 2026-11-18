@@ -8,8 +8,8 @@
 // Published version it also states what the step does: a read-only or a Write tool (a Write tool changes something outside the platform).
 
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError } from '../../../api/errors';
-import type { IToolCatalogClient, ToolDetail, ToolSummary } from '../../../api/IToolCatalogClient';
+import { ApiError } from '@/shared/api/errors';
+import type { IToolCatalogClient, ToolDetail, ToolSummary } from '@/shared/api/IToolCatalogClient';
 import { TOOL_ID_KEY, TOOL_VERSION_ID_KEY } from '../../domain/nodeTypes/toolRunNodeType';
 import type { GraphNode } from '../../domain/types';
 

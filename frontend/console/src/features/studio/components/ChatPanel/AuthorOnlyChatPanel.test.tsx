@@ -2,11 +2,11 @@
 // Proves the Studio chat panel is offered only with the workflow-author permission: shown with the code, hidden
 // without it, while permissions load, and when the permission lookup failed (fail closed). The real
 // panel is replaced by a stub so only the gate is under test.
-import { PERMISSIONS } from '../../../auth/permissions';
+import { PERMISSIONS } from '@/features/auth/permissions';
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { AuthContextTestHarness } from '../../../auth/testHarness';
-import type { PermissionState } from '../../../auth/AuthContext';
+import { AuthContextTestHarness } from '@/features/auth/testHarness';
+import type { PermissionState } from '@/features/auth/AuthContext';
 import { AuthorOnlyChatPanel } from './AuthorOnlyChatPanel';
 
 vi.mock('./WorkflowStudioChatPanel', () => ({ WorkflowStudioChatPanel: () => <div data-testid="chat-panel">chat</div> }));

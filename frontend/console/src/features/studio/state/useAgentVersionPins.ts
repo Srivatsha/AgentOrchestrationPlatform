@@ -6,8 +6,8 @@
 // promotion gate remains the authority.
 
 import { useEffect, useMemo, useState } from 'react';
-import { ApiError } from '../../api/errors';
-import type { AgentCatalogDetail, IAgentCatalogClient } from '../../api/IAgentCatalogClient';
+import { ApiError } from '@/shared/api/errors';
+import type { AgentCatalogDetail, IAgentCatalogClient } from '@/shared/api/IAgentCatalogClient';
 import { AGENT_ID_KEY, AGENT_INVOKE_TYPE_ID, AGENT_VERSION_ID_KEY } from '../domain/nodeTypes/agentInvokeNodeType';
 import type { AgentPinStatus } from '../domain/nodeTypes/INodeTypeDefinition';
 import type { WorkflowGraph } from '../domain/types';

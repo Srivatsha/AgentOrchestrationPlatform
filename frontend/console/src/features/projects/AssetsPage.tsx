@@ -32,18 +32,18 @@
  * and the edit form never prefills it (empty value keeps it). There is no reveal or copy-value control anywhere.
  */
 import { useState } from 'react';
-import { Pager } from '../components/ui/Pager';
-import { useProjectScope } from '../projects/useProjectScope';
-import { ProjectDropdown } from '../components/ProjectDropdown';
-import { usePagedAssets } from '../hooks/usePagedAssets';
-import { useClients } from '../clients/ClientProvider';
-import { Button, EmptyState, JsonInline, PageHeader, ReadOnlyNote, Toolbar } from '../components/ui';
-import { Dialog } from '../components/Dialog';
-import { ConfirmDialog } from '../components/ConfirmDialog';
-import { IconAssets, IconEdit, IconLock, IconPlus, IconTrash } from '../components/icons';
-import type { AssetSummary, AssetTypeName } from '../api/IAssetClient';
-import { ApiError } from '../api/errors';
-import { useCanDo, useIsReadOnly } from '../auth/permissionMatrix';
+import { Pager } from '@/shared/ui/Pager';
+import { useProjectScope } from './useProjectScope';
+import { ProjectDropdown } from '@/shared/ui/ProjectDropdown';
+import { usePagedAssets } from './hooks/usePagedAssets';
+import { useClients } from '@/shared/api/ClientProvider';
+import { Button, EmptyState, JsonInline, PageHeader, ReadOnlyNote, Toolbar } from '@/shared/ui';
+import { Dialog } from '@/shared/ui/Dialog';
+import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
+import { IconAssets, IconEdit, IconLock, IconPlus, IconTrash } from '@/shared/ui/icons';
+import type { AssetSummary, AssetTypeName } from '@/shared/api/IAssetClient';
+import { ApiError } from '@/shared/api/errors';
+import { useCanDo, useIsReadOnly } from '@/features/auth/permissionMatrix';
 import { assetRowKey, defaultValueFor, validateAssetForm } from './assetValidation';
 
 const TYPE_OPTIONS: AssetTypeName[] = ['Text', 'Integer', 'Bool', 'Json', 'Credential'];

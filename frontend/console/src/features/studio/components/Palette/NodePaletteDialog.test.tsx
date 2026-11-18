@@ -6,9 +6,9 @@
 
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../../../api/errors';
-import { PERMISSIONS } from '../../../auth/permissions';
-import { fakeNodeTypeClient, renderHub } from '../../../test/agentHubFixtures';
+import { ApiError } from '@/shared/api/errors';
+import { PERMISSIONS } from '@/features/auth/permissions';
+import { fakeNodeTypeClient, renderHub } from '@/shared/test/agentHubFixtures';
 import { buildNodeTypeRegistry } from '../../domain/nodeTypes/registry';
 import { NodePaletteDialog } from './NodePaletteDialog';
 

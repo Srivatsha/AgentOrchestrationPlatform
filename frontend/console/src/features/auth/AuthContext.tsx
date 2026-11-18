@@ -10,11 +10,11 @@
  * clearly-labelled stand-in for a real login screen, not a production auth flow.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { issueDevToken, switchDevTenant } from '../api/devAuthClient';
-import { getSessionProfile } from '../api/sessionClient';
+import { issueDevToken, switchDevTenant } from '@/shared/api/devAuthClient';
+import { getSessionProfile } from '@/shared/api/sessionClient';
 import { decodeJwtPayload } from './jwt';
 import { clearToken, setToken } from './tokenStore';
-import type { DevTokenRequest } from '../api/types';
+import type { DevTokenRequest } from '@/shared/api/types';
 
 /** The authenticated session's identity, decoded once from the token at sign-in. */
 export interface Session {
@@ -50,7 +50,7 @@ export interface AuthContextValue {
   switchTenant(tenantId: string): Promise<void>;
 }
 
-/** Exported (only) so `src/auth/testHarness.tsx` can supply a pre-built session without going
+/** Exported (only) so `src/features/auth/testHarness.tsx` can supply a pre-built session without going
  * through a real `signIn()` network call in a test -- no production code outside this file
  * reaches for this directly; every real consumer goes through `useAuth()` below. */
 export const AuthContext = createContext<AuthContextValue | null>(null);

@@ -5,9 +5,9 @@
  * app behaves identically from a component's point of view.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { DashboardSummary } from '../api/IDashboardClient';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { DashboardSummary } from '@/shared/api/IDashboardClient';
 
 /** The state `useDashboardSummary` exposes to the Dashboard page. */
 export interface UseDashboardSummaryResult {

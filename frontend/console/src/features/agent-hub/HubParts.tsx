@@ -5,9 +5,9 @@
  * every tab shows the same way, and the owning-project cell. Colours come from the shared tone classes.
  */
 import type { ReactNode } from 'react';
-import { ApiError } from '../../api/errors';
-import { TONE_CLASSES, type BadgeTone } from '../StatusBadgeRegistry';
-import { Alert, Button, ReadOnlyNote } from '../ui';
+import { ApiError } from '@/shared/api/errors';
+import { TONE_CLASSES, type BadgeTone } from '@/shared/ui/StatusBadgeRegistry';
+import { Alert, Button, ReadOnlyNote } from '@/shared/ui';
 
 /** The lifecycle label of an agent or a tool as the list shows it. */
 export type HubStatus = 'Draft' | 'Published' | 'Archived';

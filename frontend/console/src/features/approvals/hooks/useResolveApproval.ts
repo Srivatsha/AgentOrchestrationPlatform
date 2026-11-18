@@ -7,9 +7,9 @@
  * that specific row back.
  */
 import { useCallback, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { ApprovalDecision, ApprovalTask } from '../api/types';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { ApprovalDecision, ApprovalTask } from '@/shared/api/types';
 import type { Dispatch, SetStateAction } from 'react';
 
 /** Per-task outcome state, so a list of many tasks can show one row as "already handled" while

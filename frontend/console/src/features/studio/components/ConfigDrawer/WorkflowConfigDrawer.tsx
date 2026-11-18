@@ -13,11 +13,11 @@
 // Updated 2026-11-08 (build-console-design-system review): close uses the shared ghost icon button.
 
 import { useRef, useState } from 'react';
-import { IconCheck, IconCopy, IconX } from '../../../components/icons';
+import { IconCheck, IconCopy, IconX } from '@/shared/ui/icons';
 import { toSaveDraftHttpRequest } from '../../domain/serialization/graphDocumentMapper';
 import { MAX_IMPORT_CHARS, parseGraphImport } from '../../domain/serialization/graphImport';
 import type { WorkflowGraph } from '../../domain/types';
-import { CodeBlock } from '../../../components/ui/CodeBlock';
+import { CodeBlock } from '@/shared/ui/CodeBlock';
 
 /** Props for the drawer. */
 export interface WorkflowConfigDrawerProps {

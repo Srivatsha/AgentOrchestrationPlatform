@@ -7,9 +7,9 @@
  * has its own sentence. Polling stops on a terminal state and when the panel unmounts. Needs `connectors.manage`.
  */
 import { useEffect, useRef, useState } from 'react';
-import { useClients } from '../../../clients/ClientProvider';
-import type { ConnectionRevisionRecord, ConnectionTest } from '../../../api/IConnectorFrameworkClient';
-import { Alert, Button } from '../../ui';
+import { useClients } from '@/shared/api/ClientProvider';
+import type { ConnectionRevisionRecord, ConnectionTest } from '@/shared/api/IConnectorFrameworkClient';
+import { Alert, Button } from '@/shared/ui';
 import { FailureAlert, describeFrameworkFailure, type FrameworkFailure } from './connectorDisplay';
 import { describeTestOutcome, describeTestProgress, isTerminal } from './connectionTestMessages';
 import { useConnectorAccess } from './useConnectorAccess';

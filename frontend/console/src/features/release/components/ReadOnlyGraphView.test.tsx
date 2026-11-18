@@ -6,7 +6,7 @@
  */
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { WorkflowGraph } from '../../studio/domain/types';
+import type { WorkflowGraph } from '@/features/studio/domain/types';
 import { describeProperty, nodeTypeBadgeClass } from './nodeTypeStyle';
 import { ReadOnlyGraphView } from './ReadOnlyGraphView';
 

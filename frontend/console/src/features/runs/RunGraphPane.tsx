@@ -14,14 +14,14 @@
  * suppresses text selection so clicking or dragging never highlights node labels.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { GraphCanvas } from '../../studio/components/Canvas/GraphCanvas';
-import { CanvasMinimap } from '../../studio/components/Canvas/CanvasMinimap';
-import { computeContentSize } from '../../studio/components/Canvas/canvasGeometry';
-import { NODE_HEIGHT, NODE_WIDTH } from '../../studio/components/Canvas/layout';
-import { buildNodeTypeRegistry } from '../../studio/domain/nodeTypes/registry';
-import type { RunOverlay } from '../../studio/domain/runs/runOverlay';
-import type { RunGraphState } from '../../hooks/useRunGraph';
-import { Button, EmptyState } from '../ui';
+import { GraphCanvas } from '@/features/studio/components/Canvas/GraphCanvas';
+import { CanvasMinimap } from '@/features/studio/components/Canvas/CanvasMinimap';
+import { computeContentSize } from '@/features/studio/components/Canvas/canvasGeometry';
+import { NODE_HEIGHT, NODE_WIDTH } from '@/features/studio/components/Canvas/layout';
+import { buildNodeTypeRegistry } from '@/features/studio/domain/nodeTypes/registry';
+import type { RunOverlay } from '@/features/studio/domain/runs/runOverlay';
+import type { RunGraphState } from './hooks/useRunGraph';
+import { Button, EmptyState } from '@/shared/ui';
 import { RunGraphLegend } from './RunGraphLegend';
 
 const MIN_ZOOM = 0.3;

@@ -9,13 +9,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ProjectsPage } from './ProjectsPage';
-import { ClientProvider } from '../clients/ClientProvider';
-import { AuthContextTestHarness, codesFor } from '../auth/testHarness';
-import type { ConsoleAction } from '../auth/permissionMatrix';
-import type { IProjectClient } from '../api/IProjectClient';
-import type { IDashboardClient } from '../api/IDashboardClient';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { AuthContextTestHarness, codesFor } from '@/features/auth/testHarness';
+import type { ConsoleAction } from '@/features/auth/permissionMatrix';
+import type { IProjectClient } from '@/shared/api/IProjectClient';
+import type { IDashboardClient } from '@/shared/api/IDashboardClient';
 
-vi.mock('../studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab', () => ({ ProjectWorkflowsTab: () => null }));
+vi.mock('@/features/studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab', () => ({ ProjectWorkflowsTab: () => null }));
 
 const PROJECT_ACTIONS: ConsoleAction[] = ['project.create', 'project.edit', 'project.archive'];
 

@@ -6,11 +6,11 @@
 // Updated 2026-11-08 (build-console-design-system review): buttons use the shared btn-sm size, Close is a ghost button.
 
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError } from '../../api/errors';
-import { useCanDo } from '../../auth/permissionMatrix';
-import type { IVersionsClient, VersionDetail, VersionSummary } from '../../studio/api/versionsClient';
-import type { WorkflowGraph } from '../../studio/domain/types';
-import { diffGraphs, type GraphDiff } from '../../studio/domain/versions/graphDiff';
+import { ApiError } from '@/shared/api/errors';
+import { useCanDo } from '@/features/auth/permissionMatrix';
+import type { IVersionsClient, VersionDetail, VersionSummary } from '@/features/studio/api/versionsClient';
+import type { WorkflowGraph } from '@/features/studio/domain/types';
+import { diffGraphs, type GraphDiff } from '@/features/studio/domain/versions/graphDiff';
 import { GraphDiffView } from './GraphDiffView';
 import { ReadOnlyGraphView } from './ReadOnlyGraphView';
 import { authorLabel, formatWhen } from './versionFormat';

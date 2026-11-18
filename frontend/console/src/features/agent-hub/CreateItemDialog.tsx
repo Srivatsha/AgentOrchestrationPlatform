@@ -5,9 +5,9 @@
  * Saving hands the values to `onCreate`; a failure (for example a duplicate tool name, 409) is shown in the dialog.
  */
 import { useId, useState } from 'react';
-import { useProjects } from '../../hooks/useProjects';
-import { Alert, Button } from '../ui';
-import { Dialog } from '../Dialog';
+import { useProjects } from '@/shared/hooks/useProjects';
+import { Alert, Button } from '@/shared/ui';
+import { Dialog } from '@/shared/ui/Dialog';
 import { describeCatalogFailure } from './publishErrors';
 
 /** What the dialog asks for. */

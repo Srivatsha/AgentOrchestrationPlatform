@@ -8,12 +8,12 @@
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../../../api/errors';
-import { PERMISSIONS } from '../../../auth/permissions';
+import { ApiError } from '@/shared/api/errors';
+import { PERMISSIONS } from '@/features/auth/permissions';
 import {
   ARTIFACT_ID, CONNECTION_DETAIL, CONN_ID, DEF_V1, MANIFEST_V1, REV_1, connectionTest, fakeArtifactClient, fakeConnectionsClient, fakeDefinitionsClient, renderFramework, revision, versionRecord,
-} from '../../../test/connectorFrameworkFixtures';
-import { TOOL_ID, TOOL_SUMMARY, fakeConnectorClient, fakeToolClient, toolVersion } from '../../../test/agentHubFixtures';
+} from '@/shared/test/connectorFrameworkFixtures';
+import { TOOL_ID, TOOL_SUMMARY, fakeConnectorClient, fakeToolClient, toolVersion } from '@/shared/test/agentHubFixtures';
 import { ToolEditor } from '../ToolEditor';
 import { ArtifactDownloadButton, ArtifactLinks, ArtifactRetentionSetting, findArtifactIds } from './ArtifactParts';
 import { describeTestOutcome } from './connectionTestMessages';

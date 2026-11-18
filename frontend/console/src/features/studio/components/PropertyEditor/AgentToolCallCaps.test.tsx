@@ -7,10 +7,10 @@
 
 import { render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../../../api/errors';
-import type { AgentCatalogVersion, AgentToolCallSettings, IAgentCatalogClient } from '../../../api/IAgentCatalogClient';
-import { AuthContextTestHarness } from '../../../auth/testHarness';
-import { PERMISSIONS } from '../../../auth/permissions';
+import { ApiError } from '@/shared/api/errors';
+import type { AgentCatalogVersion, AgentToolCallSettings, IAgentCatalogClient } from '@/shared/api/IAgentCatalogClient';
+import { AuthContextTestHarness } from '@/features/auth/testHarness';
+import { PERMISSIONS } from '@/features/auth/permissions';
 import { AgentPinPicker } from './AgentPinPicker';
 import { AgentToolCallCaps } from './AgentToolCallCaps';
 

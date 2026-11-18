@@ -4,10 +4,10 @@
  * summary) and a Studio `RunTimelineDto`, each with sensible defaults and a per-test override.
  * Test-only; lives beside `fakeClients.ts`.
  */
-import type { RunSummary } from '../api/types';
-import type { RunStepDetailsDto } from '../api/IRunStepDetailsClient';
-import type { RunNodeStepDto, RunTimelineDto } from '../studio/domain/runs/runView';
-import type { WorkflowGraph } from '../studio/domain/types';
+import type { RunSummary } from '@/shared/api/types';
+import type { RunStepDetailsDto } from '@/shared/api/IRunStepDetailsClient';
+import type { RunNodeStepDto, RunTimelineDto } from '@/features/studio/domain/runs/runView';
+import type { WorkflowGraph } from '@/features/studio/domain/types';
 
 /** An approval workflow graph used by the run visualizer tests: intake, check (a decision), fix (loops back), approve (a person), done. */
 export const VIZ_GRAPH: WorkflowGraph = {

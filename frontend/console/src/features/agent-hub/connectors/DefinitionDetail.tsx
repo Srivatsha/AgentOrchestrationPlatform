@@ -8,10 +8,10 @@
  * only: the screen has no side effect control. Names and descriptions are plain text (C16).
  */
 import { useMemo, useRef, useState } from 'react';
-import { useClients } from '../../../clients/ClientProvider';
-import type { DefinitionDetail as DefinitionDetailModel, DefinitionVersionSummary } from '../../../api/IConnectorFrameworkClient';
-import { Alert, Button, JsonView, ReadOnlyNote } from '../../ui';
-import { ConfirmDialog } from '../../ConfirmDialog';
+import { useClients } from '@/shared/api/ClientProvider';
+import type { DefinitionDetail as DefinitionDetailModel, DefinitionVersionSummary } from '@/shared/api/IConnectorFrameworkClient';
+import { Alert, Button, JsonView, ReadOnlyNote } from '@/shared/ui';
+import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { HubLoadNotice } from '../HubParts';
 import { useHubLoad } from '../useHubLoad';
 import { DiffText, VersionCompare } from '../VersionCompare';

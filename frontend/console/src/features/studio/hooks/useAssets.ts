@@ -4,9 +4,9 @@
  * `useWorkflowRuns.ts`'s `refreshToken`-driven shape.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { AssetSummary } from '../api/IAssetClient';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { AssetSummary } from '@/shared/api/IAssetClient';
 
 export interface UseAssetsResult {
   assets: AssetSummary[];

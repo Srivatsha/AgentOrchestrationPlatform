@@ -18,9 +18,9 @@
 // Updated 2026-11-08 (build-console-design-system review): buttons use the shared btn-sm size.
 
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError } from '../../api/errors';
-import type { IPromotionClient, PromotionResult } from '../../studio/api/promotionClient';
-import type { EnvironmentName, IVersionsClient, PromotionCheck, PromotionOverview, VersionSummary } from '../../studio/api/versionsClient';
+import { ApiError } from '@/shared/api/errors';
+import type { IPromotionClient, PromotionResult } from '@/features/studio/api/promotionClient';
+import type { EnvironmentName, IVersionsClient, PromotionCheck, PromotionOverview, VersionSummary } from '@/features/studio/api/versionsClient';
 import { authorLabel, formatWhen } from './versionFormat';
 
 /** Props for {@link PromotionPanel}. */

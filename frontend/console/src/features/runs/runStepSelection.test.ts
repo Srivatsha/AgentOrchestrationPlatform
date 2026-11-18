@@ -2,7 +2,7 @@
 // Proves the `?step=` value round-trips: a bare node id means its latest visit, `nodeId#visit` one visit.
 
 import { describe, expect, it } from 'vitest';
-import { makeStep } from '../../test/runFixtures';
+import { makeStep } from '@/shared/test/runFixtures';
 import { parseStepParam, resolveSelectedStep, stepToParam } from './runStepSelection';
 
 describe('runStepSelection', () => {

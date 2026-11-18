@@ -6,7 +6,7 @@
  * into each tab, so every tab shows the same four states the same way.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError } from '../../api/errors';
+import { ApiError } from '@/shared/api/errors';
 
 /** A read that is in flight, finished, or failed. */
 export type HubLoad<T> =

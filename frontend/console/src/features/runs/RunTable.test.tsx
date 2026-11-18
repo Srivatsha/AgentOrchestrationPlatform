@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { RunTable } from './RunTable';
-import { makeRun } from '../test/runFixtures';
+import { makeRun } from '@/shared/test/runFixtures';
 
 describe('RunTable', () => {
   it('renders workflow name, version, project, trigger and status, with the run id secondary', () => {

@@ -4,7 +4,7 @@
 // Console's own `apiFetch` (proxied to the Gateway, signed-in session's bearer token attached
 // automatically), the same pattern connectorCatalogClient.ts now uses.
 
-import { apiFetch } from '../../api/httpClient';
+import { apiFetch } from '@/shared/api/httpClient';
 
 /** One turn of the chat conversation. */
 export interface ChatMessage {

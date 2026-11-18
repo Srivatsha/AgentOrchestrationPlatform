@@ -9,14 +9,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { RunsPage } from './RunsPage';
-import { ClientProvider } from '../clients/ClientProvider';
-import { ALL_CODES, AuthContextTestHarness } from '../auth/testHarness';
-import { PERMISSIONS } from '../auth/permissions';
-import { makeRun } from '../test/runFixtures';
-import type { IQueueClient, WorkQueueSummary } from '../api/IQueueClient';
-import type { IWorkflowRunReadClient } from '../api/IWorkflowRunReadClient';
-import type { IProjectClient } from '../api/IProjectClient';
-import type { IWorkflowDefinitionClient } from '../studio/api/workflowDefinitionClient';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { ALL_CODES, AuthContextTestHarness } from '@/features/auth/testHarness';
+import { PERMISSIONS } from '@/features/auth/permissions';
+import { makeRun } from '@/shared/test/runFixtures';
+import type { IQueueClient, WorkQueueSummary } from '@/shared/api/IQueueClient';
+import type { IWorkflowRunReadClient } from '@/shared/api/IWorkflowRunReadClient';
+import type { IProjectClient } from '@/shared/api/IProjectClient';
+import type { IWorkflowDefinitionClient } from '@/features/studio/api/workflowDefinitionClient';
 
 /** Builds a queue summary owned by `projectId`. */
 function queue(name: string, projectId: string | null): WorkQueueSummary {

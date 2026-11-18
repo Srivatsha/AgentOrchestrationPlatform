@@ -3,7 +3,7 @@
 // taken edges (including a loop-back) are worked out from the timeline alone.
 
 import { describe, expect, it } from 'vitest';
-import { makeStep, makeTimeline, VIZ_GRAPH } from '../../../test/runFixtures';
+import { makeStep, makeTimeline, VIZ_GRAPH } from '@/shared/test/runFixtures';
 import { RUN_OVERLAY_HINT, RUN_OVERLAY_LABEL, RUN_OVERLAY_ORDER, deriveRunOverlay } from './runOverlay';
 
 describe('deriveRunOverlay: node states', () => {

@@ -11,19 +11,19 @@ import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { UsersPage } from './UsersPage';
-import { AssetsPage } from './AssetsPage';
-import { ApprovalInboxPage } from './ApprovalInboxPage';
-import { ProjectMembersTab } from '../components/projects/ProjectMembersTab';
-import { AgentsTab } from '../components/agenthub/AgentsTab';
-import { ToolsTab } from '../components/agenthub/ToolsTab';
-import { ClientProvider } from '../clients/ClientProvider';
-import { PERMISSIONS } from '../auth/permissions';
-import { ALL_CODES, AuthContextTestHarness } from '../auth/testHarness';
-import { FakeAdminUsersClient, FakeApprovalClient, FakeAssetClient, FakePersonaClient, FakeProjectClient } from '../test/fakeClients';
-import { makeApprovalTask } from '../test/approvalFixtures';
-import { AGENT_SUMMARY, TOOL_SUMMARY, fakeAgentClient, fakeToolClient, renderHub } from '../test/agentHubFixtures';
-import type { AssetSummary } from '../api/IAssetClient';
+import { UsersPage } from '@/features/admin/UsersPage';
+import { AssetsPage } from '@/features/projects/AssetsPage';
+import { ApprovalInboxPage } from '@/features/approvals/ApprovalInboxPage';
+import { ProjectMembersTab } from '@/features/projects/ProjectMembersTab';
+import { AgentsTab } from '@/features/agent-hub/AgentsTab';
+import { ToolsTab } from '@/features/agent-hub/ToolsTab';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { PERMISSIONS } from '@/features/auth/permissions';
+import { ALL_CODES, AuthContextTestHarness } from '@/features/auth/testHarness';
+import { FakeAdminUsersClient, FakeApprovalClient, FakeAssetClient, FakePersonaClient, FakeProjectClient } from './fakeClients';
+import { makeApprovalTask } from './approvalFixtures';
+import { AGENT_SUMMARY, TOOL_SUMMARY, fakeAgentClient, fakeToolClient, renderHub } from './agentHubFixtures';
+import type { AssetSummary } from '@/shared/api/IAssetClient';
 
 /** Clicks the Pager's Next page button. */
 function clickNext() {

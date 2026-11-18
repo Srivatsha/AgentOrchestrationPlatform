@@ -12,12 +12,12 @@
  */
 import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { JsonView } from './ui/JsonView';
-import { WorkflowNameWithProject } from './WorkflowNameWithProject';
+import { JsonView } from '@/shared/ui/JsonView';
+import { WorkflowNameWithProject } from '@/shared/ui/WorkflowNameWithProject';
 import { assigneeLabel, formatDueIn, workflowLabel } from './approvalFormat';
-import { useApprovalTaskDetail } from '../hooks/useApprovalTaskDetail';
-import type { ApprovalDecision, ApprovalTask } from '../api/types';
-import type { ResolveOutcome } from '../hooks/useResolveApproval';
+import { useApprovalTaskDetail } from './hooks/useApprovalTaskDetail';
+import type { ApprovalDecision, ApprovalTask } from '@/shared/api/types';
+import type { ResolveOutcome } from './hooks/useResolveApproval';
 
 /** Props for the resolve dialog. */
 export interface ApprovalResolveDialogProps {

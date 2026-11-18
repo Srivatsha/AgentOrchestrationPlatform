@@ -15,9 +15,9 @@
  * `IWorkflowRunControlClient` (studio/api/runsClient).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import { nextPollDelayMs, type RunTimelineDto } from '../studio/domain/runs/runView';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import { nextPollDelayMs, type RunTimelineDto } from '@/features/studio/domain/runs/runView';
 
 /** Consecutive failed reads tolerated before the hook stops following the run. */
 const MAX_CONSECUTIVE_FAILURES = 5;

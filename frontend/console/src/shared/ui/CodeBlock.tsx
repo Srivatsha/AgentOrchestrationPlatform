@@ -12,7 +12,7 @@
  * Updated 2026-11-11 (build-console-brand): the box paints on the code-bg token.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { IconCheck, IconChevronDown, IconChevronRight, IconCopy } from '../icons';
+import { IconCheck, IconChevronDown, IconChevronRight, IconCopy } from './icons';
 import { computeFolds } from './code/computeFolds';
 import { getLoadedTokenizer, loadLanguage, type Tokenizer } from './code/loadLanguage';
 import { splitTokensIntoLines, TOKEN_CLASS, type CodeLanguage, type Token } from './code/tokens';

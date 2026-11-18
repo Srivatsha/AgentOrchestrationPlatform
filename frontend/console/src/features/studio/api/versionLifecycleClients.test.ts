@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { http, HttpResponse } from 'msw';
-import { mockServer } from '../../api/mocks/server';
+import { mockServer } from '@/shared/api/mocks/server';
 import { HttpPromotionClient } from './promotionClient';
 import { HttpWorkflowPublishClient } from './publishClient';
 import { HttpVersionsClient } from './versionsClient';

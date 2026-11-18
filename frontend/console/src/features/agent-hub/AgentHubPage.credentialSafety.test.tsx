@@ -11,16 +11,16 @@
  */
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
-import { PERMISSIONS } from '../auth/permissions';
-import { ToolEditor } from '../components/agenthub/ToolEditor';
-import { ToolsTab } from '../components/agenthub/ToolsTab';
-import { TOOL_ID, TOOL_SUMMARY, TOOL_V2, fakeConnectorClient, fakeToolClient, renderHub, toolVersion } from '../test/agentHubFixtures';
-import toolClientSrc from '../api/IToolCatalogClient.ts?raw';
-import httpToolClientSrc from '../api/HttpToolCatalogClient.ts?raw';
-import toolEditorSrc from '../components/agenthub/ToolEditor.tsx?raw';
-import toolsTabSrc from '../components/agenthub/ToolsTab.tsx?raw';
-import agentEditorSrc from '../components/agenthub/AgentEditor.tsx?raw';
-import agentsTabSrc from '../components/agenthub/AgentsTab.tsx?raw';
+import { PERMISSIONS } from '@/features/auth/permissions';
+import { ToolEditor } from './ToolEditor';
+import { ToolsTab } from './ToolsTab';
+import { TOOL_ID, TOOL_SUMMARY, TOOL_V2, fakeConnectorClient, fakeToolClient, renderHub, toolVersion } from '@/shared/test/agentHubFixtures';
+import toolClientSrc from '@/shared/api/IToolCatalogClient.ts?raw';
+import httpToolClientSrc from '@/shared/api/HttpToolCatalogClient.ts?raw';
+import toolEditorSrc from './ToolEditor.tsx?raw';
+import toolsTabSrc from './ToolsTab.tsx?raw';
+import agentEditorSrc from './AgentEditor.tsx?raw';
+import agentsTabSrc from './AgentsTab.tsx?raw';
 import hubPageSrc from './AgentHubPage.tsx?raw';
 
 /** A value that must never appear anywhere a user could read or copy it. */

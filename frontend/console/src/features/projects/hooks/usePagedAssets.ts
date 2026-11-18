@@ -4,11 +4,11 @@
  * scope and the Shared (project-less only) view are sent to the server so the total and the pages stay correct; the page and
  * page size live in the URL; a scope change returns to page 1. The Studio panels that need every asset keep using `useAssets`.
  */
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { AssetSummary } from '../api/IAssetClient';
-import type { Paging } from '../components/ui/Pager';
-import { usePagedQuery } from './usePagedQuery';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { AssetSummary } from '@/shared/api/IAssetClient';
+import type { Paging } from '@/shared/ui/Pager';
+import { usePagedQuery } from '@/shared/hooks/usePagedQuery';
 
 /** What `usePagedAssets` returns. */
 export interface UsePagedAssetsResult {

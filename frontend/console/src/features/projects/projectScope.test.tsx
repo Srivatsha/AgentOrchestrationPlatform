@@ -10,18 +10,18 @@ import type { ReactElement } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { QueuesPage } from '../pages/QueuesPage';
-import { AssetsPage } from '../pages/AssetsPage';
-import { ProjectsPage } from '../pages/ProjectsPage';
-import { DashboardPage } from '../pages/DashboardPage';
-import { ClientProvider } from '../clients/ClientProvider';
-import { ALL_CODES, AuthContextTestHarness } from '../auth/testHarness';
-import type { IQueueClient, WorkQueueSummary } from '../api/IQueueClient';
-import type { IAssetClient, AssetSummary } from '../api/IAssetClient';
-import type { IProjectClient } from '../api/IProjectClient';
-import type { IDashboardClient } from '../api/IDashboardClient';
+import { QueuesPage } from '@/features/runs/queues/QueuesPage';
+import { AssetsPage } from './AssetsPage';
+import { ProjectsPage } from './ProjectsPage';
+import { DashboardPage } from '@/features/dashboard/DashboardPage';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { ALL_CODES, AuthContextTestHarness } from '@/features/auth/testHarness';
+import type { IQueueClient, WorkQueueSummary } from '@/shared/api/IQueueClient';
+import type { IAssetClient, AssetSummary } from '@/shared/api/IAssetClient';
+import type { IProjectClient } from '@/shared/api/IProjectClient';
+import type { IDashboardClient } from '@/shared/api/IDashboardClient';
 
-vi.mock('../studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab', () => ({ ProjectWorkflowsTab: () => null }));
+vi.mock('@/features/studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab', () => ({ ProjectWorkflowsTab: () => null }));
 
 const PROJECTS = [
   { projectId: 'p-1', tenantId: 't', name: 'Claims', description: null, statusCode: 'Active', createdBy: 'u', createdAt: '' },

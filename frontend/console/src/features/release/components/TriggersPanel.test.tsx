@@ -5,12 +5,12 @@
  * dropped on dismiss, schedules are validated before any call, triggers enable/disable, and a server
  * refusal is shown. The client is a fake; the HTTP layer is covered by the Registry suites.
  */
-import { PERMISSIONS } from '../../auth/permissions';
+import { PERMISSIONS } from '@/features/auth/permissions';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { ITriggersClient, TriggerDto } from '../../studio/api/triggersClient';
+import type { ITriggersClient, TriggerDto } from '@/features/studio/api/triggersClient';
 import { TriggersPanel } from './TriggersPanel';
-import { AuthContextTestHarness } from '../../auth/testHarness';
+import { AuthContextTestHarness } from '@/features/auth/testHarness';
 
 /** Renders the panel for a user holding the given permission codes. */
 function renderPanel(client: ITriggersClient, perms: string[] = [PERMISSIONS.workflowsAuthor]) {

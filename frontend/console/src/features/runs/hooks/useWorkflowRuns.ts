@@ -6,9 +6,9 @@
  * Does not own auth-token refresh or approval-resolution logic -- those are `useAuth`/`useResolveApproval`'s jobs.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { RunListFilter, RunSummary } from '../api/types';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { RunListFilter, RunSummary } from '@/shared/api/types';
 
 /** The state `useWorkflowRuns` exposes to a run-list view. */
 export interface UseWorkflowRunsResult {

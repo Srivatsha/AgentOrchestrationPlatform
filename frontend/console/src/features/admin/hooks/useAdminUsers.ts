@@ -5,9 +5,9 @@
  * the page shows as an error state; nothing is assumed allowed.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { useClients } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { AdminUser } from '../api/IAdminUsersClient';
+import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { AdminUser } from '@/shared/api/IAdminUsersClient';
 
 /** What `useAdminUsers` returns. */
 export interface UseAdminUsersResult {

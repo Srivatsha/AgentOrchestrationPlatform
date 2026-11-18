@@ -6,10 +6,10 @@
 // shared client; this file owns nothing but which of the two views is showing.
 
 import { useState } from 'react';
-import { Dialog } from '../../../components/Dialog';
-import { IconSparkles } from '../../../components/icons';
-import { NodeTypeReference } from '../../../components/nodetypes/NodeTypeReference';
-import { Button } from '../../../components/ui';
+import { Dialog } from '@/shared/ui/Dialog';
+import { IconSparkles } from '@/shared/ui/icons';
+import { NodeTypeReference } from '@/features/agent-hub/nodetypes/NodeTypeReference';
+import { Button } from '@/shared/ui';
 import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
 import { NodePalette } from './NodePalette';
 

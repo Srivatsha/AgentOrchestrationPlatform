@@ -6,9 +6,9 @@
 // Updated 2026-11-08 (build-console-design-system): the confirm button is the solid danger Button.
 
 import { useState } from 'react';
-import { Dialog } from '../../../components/Dialog';
-import { Button } from '../../../components/ui';
-import { ApiError } from '../../../api/errors';
+import { Dialog } from '@/shared/ui/Dialog';
+import { Button } from '@/shared/ui';
+import { ApiError } from '@/shared/api/errors';
 import type { IWorkflowDefinitionClient, WorkflowDefinitionSummary } from '../../api/workflowDefinitionClient';
 
 /** Props for the dialog. */

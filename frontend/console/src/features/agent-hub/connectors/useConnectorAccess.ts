@@ -6,7 +6,7 @@
  * test); `connectors.publish` (tenant Admin by default) publishes and activates; `artifacts.download` downloads;
  * `personas.manage` (the Admin persona) may change the artifact retention.
  */
-import { PERMISSIONS, useHasPermission } from '../../../auth/permissions';
+import { PERMISSIONS, useHasPermission } from '@/features/auth/permissions';
 
 /** The connector framework's access answers. All false while permissions load or after a failed lookup. */
 export interface ConnectorAccess {

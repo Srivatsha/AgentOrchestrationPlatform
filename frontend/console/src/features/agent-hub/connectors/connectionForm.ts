@@ -6,7 +6,7 @@
  * body. The credential is never a value here: there is no field that could hold one. The server re-checks everything
  * (base URL allow-list, secret-like content); these checks only save a round trip. No React and no I/O.
  */
-import type { ConnectionRevisionInput, ConnectionRevisionRecord } from '../../../api/IConnectorFrameworkClient';
+import type { ConnectionRevisionInput, ConnectionRevisionRecord } from '@/shared/api/IConnectorFrameworkClient';
 
 /** One connection parameter a definition asks for. */
 export interface ParameterField {

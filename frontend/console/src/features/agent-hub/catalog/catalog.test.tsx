@@ -10,7 +10,7 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { Dialog } from '../Dialog';
+import { Dialog } from '@/shared/ui/Dialog';
 import { ChipFilterBar } from './ChipFilterBar';
 import { DetailsButton, DetailsDrawer } from './DetailsDrawer';
 import { TruncatedText } from './TruncatedText';

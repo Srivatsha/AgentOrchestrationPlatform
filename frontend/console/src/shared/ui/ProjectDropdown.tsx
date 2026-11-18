@@ -8,8 +8,8 @@
  * Updated 2026-11-11 (build-project-scoping): the selection moved from React state and `localStorage`
  * to the URL, and "No project selected" became "All projects".
  */
-import { useProjects } from '../hooks/useProjects';
-import { useProjectScope } from '../projects/useProjectScope';
+import { useProjects } from '@/shared/hooks/useProjects';
+import { useProjectScope } from '@/features/projects/useProjectScope';
 import { IconProjects } from './icons';
 
 /** Props for {@link ProjectDropdown}; both are optional and must be given together. */

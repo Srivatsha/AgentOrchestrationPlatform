@@ -9,7 +9,7 @@
  * navigation files, so Agent Hub's connectors area is where it goes.
  */
 import { useSearchParams } from 'react-router-dom';
-import { Button } from '../../ui';
+import { Button } from '@/shared/ui';
 import { ConnectorDetail } from '../ConnectorDetail';
 import { ConnectorsTab } from '../ConnectorsTab';
 import { ArtifactRetentionSetting } from './ArtifactParts';

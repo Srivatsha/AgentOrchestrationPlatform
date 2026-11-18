@@ -7,7 +7,7 @@
 // via validateSelection. Applying is still one APPLY_BATCH (one undo step); this component is
 // presentation only and owns no graph logic.
 
-import { IconCheck } from '../../../components/icons';
+import { IconCheck } from '@/shared/ui/icons';
 import type { AiSelectionResult } from '../../domain/aiEditing/aiEditPreview';
 
 /** Lifecycle of one proposal card. */

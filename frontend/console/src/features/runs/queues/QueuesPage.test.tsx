@@ -8,11 +8,11 @@
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { ALL_CODES, AuthContextTestHarness, codesFor } from '../auth/testHarness';
+import { ALL_CODES, AuthContextTestHarness, codesFor } from '@/features/auth/testHarness';
 import { QueuesPage } from './QueuesPage';
-import { ClientProvider } from '../clients/ClientProvider';
-import { ApiError } from '../api/errors';
-import type { IQueueClient, WorkQueueSummary } from '../api/IQueueClient';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import type { IQueueClient, WorkQueueSummary } from '@/shared/api/IQueueClient';
 
 /** Builds a queue summary with sensible defaults. */
 function queue(over: Partial<WorkQueueSummary>): WorkQueueSummary {

@@ -21,7 +21,7 @@ description: Tier 10 — the Console's Agent Hub (formerly Library): agents, too
 - **Refused tool calls count toward the caps** (malformed, unknown and refused calls each use one call), so a model cannot loop on refused calls up to MaxIterations.
 
 ## Current state (on master `d8c06e9`)
-- No Agent Hub section or `/agent-hub` route yet. The Console has `src/api/IAgentCatalogClient.ts` and `HttpAgentCatalogClient.ts` (used by the Studio agent step picker, Published-only versions).
+- No Agent Hub section or `/agent-hub` route yet. The Console has `src/shared/api/IAgentCatalogClient.ts` and `HttpAgentCatalogClient.ts` (used by the Studio agent step picker, Published-only versions).
 - Server: `AgentsController` and `ToolsController` in `src/WebApiGateway/AgentPlatform.WebApiGateway.Api/Controllers`, hosted by the Platform API (`src/PlatformApi/AgentPlatform.PlatformApi`, port 5000). Every route declares a principal kind and a permission; the route-enumeration test (`tests/AgentPlatform.WebApiGateway.Tests/Integration/PlatformRouteEnumerationTests.cs`) fails on any new route that doesn't. Permissions `agents.*` and `tools.*`; tool publish is maker-checker (`tools.publish`, migration 0034). `POST /api/v1/tools/{toolId}/archive` exists, open to `tools.manage`, irreversible.
 - Tool-call caps live in the Agent Harness/Runner (`maxToolCallsPerResponse`, `maxToolCallsPerNode`, tenant maximum via `GET`/`PUT /api/v1/agents/settings`, migration 0038). Refused calls currently do not count.
 - Agents and tools are not yet membership-gated or shareable: that is `build-agent-sharing`, which runs after this chunk. Show each item's owning project; leave sharing out (no placeholder control).
@@ -46,7 +46,7 @@ description: Tier 10 — the Console's Agent Hub (formerly Library): agents, too
 
 ## Process
 - Security-relevant (new permission rule for archive/unarchive, cap counting in the Runner): `security-agent` review mandatory, `qa-test-engineer-agent` for the cap-counting tests. Re-review every blocking fix.
-- Help pages: add `frontend/console/src/help/content/agent-hub.md` and link it from the page header.
+- Help pages: add `frontend/console/src/features/help/content/agent-hub.md` and link it from the page header.
 
 ## Isolation
 - Runs in parallel with `build-opentelemetry`. Don't edit Observability, LLM Gateway telemetry or provider-key files, or host `Program.cs` files. If you must touch one, stop and report.

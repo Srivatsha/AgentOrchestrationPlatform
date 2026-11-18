@@ -5,7 +5,7 @@
  * project's keys); the server's tenant-wide endpoints additionally require a tenant Admin, who is the holder
  * of `personas.manage`. UX only: the server re-checks every call and its 403 is shown as a read-only state.
  */
-import { PERMISSIONS, useHasPermission } from '../../auth/permissions';
+import { PERMISSIONS, useHasPermission } from '@/features/auth/permissions';
 
 /** The three answers the LLM screens ask. */
 export interface LlmAccess {

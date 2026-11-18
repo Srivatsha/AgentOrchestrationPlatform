@@ -4,7 +4,7 @@
  * code and one per non-final status. The server reports only a generic code (nothing the probe saw is stored), so the
  * words here say what the code means and what to check next, never more. No server text is shown.
  */
-import type { ConnectionTest, ConnectionTestResultCode } from '../../../api/IConnectorFrameworkClient';
+import type { ConnectionTest, ConnectionTestResultCode } from '@/shared/api/IConnectorFrameworkClient';
 
 /** Whether a test is finished: Completed or Expired. */
 export function isTerminal(t: ConnectionTest): boolean {

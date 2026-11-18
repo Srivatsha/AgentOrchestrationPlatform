@@ -8,12 +8,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ProjectsPage } from './ProjectsPage';
-import { ClientProvider } from '../clients/ClientProvider';
-import { FakeAdminUsersClient, FakePersonaClient, FakeProjectClient } from '../test/fakeClients';
-import type { IDashboardClient } from '../api/IDashboardClient';
-import { ALL_CODES, AuthContextTestHarness } from '../auth/testHarness';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { FakeAdminUsersClient, FakePersonaClient, FakeProjectClient } from '@/shared/test/fakeClients';
+import type { IDashboardClient } from '@/shared/api/IDashboardClient';
+import { ALL_CODES, AuthContextTestHarness } from '@/features/auth/testHarness';
 
-vi.mock('../studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab', () => ({ ProjectWorkflowsTab: () => null }));
+vi.mock('@/features/studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab', () => ({ ProjectWorkflowsTab: () => null }));
 
 const PROJECT = { projectId: 'p-1', tenantId: 't', name: 'Claims', description: null, statusCode: 'Active' as const, createdBy: 'u', createdAt: '' };
 

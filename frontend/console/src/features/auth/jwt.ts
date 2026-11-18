@@ -5,7 +5,7 @@
  * validation on every request; this decode exists purely so the UI can read the `tenant_id`/
  * `sub`/`exp` identity claims the gateway put in the token it issued. A token carries identity only;
  * what a user may do comes from `GET /api/v1/session/me`, never from a token claim. Every write action still re-validates server-side regardless of what this
- * decode says (see `src/auth/RouteGuard.tsx`'s own header).
+ * decode says (see `src/features/auth/RouteGuard.tsx`'s own header).
  */
 
 /** The claims this app reads out of an access token, matching what `DevTokenIssuer` stamps in. */

@@ -22,14 +22,14 @@
 // Updated 2026-11-08 (build-console-design-system): the resource switch is the shared Tabs and the buttons are the shared Button.
 
 import { useState } from 'react';
-import { useAssets } from '../../../hooks/useAssets';
-import { useQueues } from '../../../hooks/useQueues';
-import { Dialog } from '../../../components/Dialog';
-import { Button, Tabs } from '../../../components/ui';
-import { useAuth } from '../../../auth/AuthContext';
-import { useCanDo } from '../../../auth/permissionMatrix';
-import { ApiError } from '../../../api/errors';
-import { IconAssets, IconLock, IconPlus, IconProjects, IconQueues, IconStudio, IconTrash } from '../../../components/icons';
+import { useAssets } from '../../hooks/useAssets';
+import { useQueues } from '@/shared/hooks/useQueues';
+import { Dialog } from '@/shared/ui/Dialog';
+import { Button, Tabs } from '@/shared/ui';
+import { useAuth } from '@/features/auth/AuthContext';
+import { useCanDo } from '@/features/auth/permissionMatrix';
+import { ApiError } from '@/shared/api/errors';
+import { IconAssets, IconLock, IconPlus, IconProjects, IconQueues, IconStudio, IconTrash } from '@/shared/ui/icons';
 import { useWorkflowDefinitions } from '../../state/useWorkflowDefinitions';
 import { HttpWorkflowDefinitionClient, type WorkflowDefinitionSummary } from '../../api/workflowDefinitionClient';
 import { DeleteWorkflowDialog } from '../DeleteWorkflow/DeleteWorkflowDialog';

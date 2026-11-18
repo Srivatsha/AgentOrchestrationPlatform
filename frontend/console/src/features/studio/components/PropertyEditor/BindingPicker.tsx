@@ -11,7 +11,7 @@
 // Updated 2026-11-08 (build-console-design-system review): insert and apply buttons use the shared small button.
 
 import { useState } from 'react';
-import type { AssetSummary } from '../../../api/IAssetClient';
+import type { AssetSummary } from '@/shared/api/IAssetClient';
 import { computeAvailableBindings } from '../../domain/dataMapping/bindingScope';
 import { assetBinding, inputBinding, isBindableAssetName, nodeOutputBinding } from '../../domain/dataMapping/bindingSyntax';
 import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';

@@ -9,7 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
-import { mockServer } from '../../../api/mocks/server';
+import { mockServer } from '@/shared/api/mocks/server';
 import type { IChatSessionsClient } from '../../api/chatSessionsClient';
 import { HttpWorkflowStudioChatClient, type ChatTurnResult, type IWorkflowStudioChatClient } from '../../api/workflowStudioChatClient';
 import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';

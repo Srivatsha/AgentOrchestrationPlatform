@@ -15,7 +15,7 @@ description: Tier 10 (lean) — one shared pager on every Console grid; server-s
   - no exploratory work beyond this brief.
 
 ## Decision: mixed paging (owner, 2026-11-18)
-1. **Shared pager component**, `frontend/console/src/components/ui/Pager.tsx`:
+1. **Shared pager component**, `frontend/console/src/shared/ui/Pager.tsx`:
    - page size 25, 50 or 100 (default 25);
    - "Showing 1–25 of 340";
    - first, previous, next and last buttons;

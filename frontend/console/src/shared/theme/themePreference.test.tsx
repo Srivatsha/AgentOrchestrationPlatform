@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { UserMenu } from '../components/chrome/UserMenu';
+import { UserMenu } from '@/app/chrome/UserMenu';
 import { applyTheme, initTheme, readThemePreference, saveAndApplyTheme, THEME_STORAGE_KEY } from './themePreference';
 
 beforeEach(() => {

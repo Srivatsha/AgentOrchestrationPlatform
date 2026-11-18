@@ -9,15 +9,15 @@
  * shorthand, because this project's `erasableSyntaxOnly` TS setting (which guarantees every
  * TypeScript-only construct erases to nothing at compile time) forbids that shorthand.
  */
-import type { IApprovalClient } from '../api/IApprovalClient';
-import type { IProjectClient, ProjectMember, ProjectSummary } from '../api/IProjectClient';
-import type { IQueueClient, QueueItemStatus, QueueItemsPage, WorkQueueSummary } from '../api/IQueueClient';
-import type { AssetSummary, AssetTypeName, IAssetClient } from '../api/IAssetClient';
-import type { IPersonaClient, Persona } from '../api/IPersonaClient';
-import type { AdminUser, DirectoryMember, IAdminUsersClient, PersonaHolders } from '../api/IAdminUsersClient';
-import type { DashboardSummary, IDashboardClient, ProjectMetricsSummary } from '../api/IDashboardClient';
-import type { IWorkflowRunReadClient } from '../api/IWorkflowRunReadClient';
-import type { ApprovalDecision, ApprovalTask, ApprovalTaskDetail, RunDetail, RunSummaryPage, Paged } from '../api/types';
+import type { IApprovalClient } from '@/shared/api/IApprovalClient';
+import type { IProjectClient, ProjectMember, ProjectSummary } from '@/shared/api/IProjectClient';
+import type { IQueueClient, QueueItemStatus, QueueItemsPage, WorkQueueSummary } from '@/shared/api/IQueueClient';
+import type { AssetSummary, AssetTypeName, IAssetClient } from '@/shared/api/IAssetClient';
+import type { IPersonaClient, Persona } from '@/shared/api/IPersonaClient';
+import type { AdminUser, DirectoryMember, IAdminUsersClient, PersonaHolders } from '@/shared/api/IAdminUsersClient';
+import type { DashboardSummary, IDashboardClient, ProjectMetricsSummary } from '@/shared/api/IDashboardClient';
+import type { IWorkflowRunReadClient } from '@/shared/api/IWorkflowRunReadClient';
+import type { ApprovalDecision, ApprovalTask, ApprovalTaskDetail, RunDetail, RunSummaryPage, Paged } from '@/shared/api/types';
 
 /** A configurable fake `IWorkflowRunReadClient` for tests. */
 export class FakeWorkflowRunReadClient implements IWorkflowRunReadClient {

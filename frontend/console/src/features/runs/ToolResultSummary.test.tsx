@@ -8,11 +8,11 @@
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { PERMISSIONS } from '../../auth/permissions';
-import { ClientProvider } from '../../clients/ClientProvider';
-import type { IRunStepDetailsClient } from '../../api/IRunStepDetailsClient';
-import { ARTIFACT_ID, fakeArtifactClient, renderFramework } from '../../test/connectorFrameworkFixtures';
-import { makeStepDetails } from '../../test/runFixtures';
+import { PERMISSIONS } from '@/features/auth/permissions';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import type { IRunStepDetailsClient } from '@/shared/api/IRunStepDetailsClient';
+import { ARTIFACT_ID, fakeArtifactClient, renderFramework } from '@/shared/test/connectorFrameworkFixtures';
+import { makeStepDetails } from '@/shared/test/runFixtures';
 import { StepDetailsSections } from './StepDetailsSections';
 import { parseToolResultEnvelope, ToolResultSummary } from './ToolResultSummary';
 

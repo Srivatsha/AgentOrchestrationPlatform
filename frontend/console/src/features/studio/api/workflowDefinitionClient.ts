@@ -7,8 +7,8 @@
 // publishClient.ts: calls through Console's own `apiFetch` against the Registry's absolute base
 // URL (its own CORS policy already allows Console's origin), never a manually-minted token.
 
-import { apiFetch } from '../../api/httpClient';
-import { ApiError } from '../../api/errors';
+import { apiFetch } from '@/shared/api/httpClient';
+import { ApiError } from '@/shared/api/errors';
 import { fromGraphDocumentJson, type GraphDocumentHttpResponseJson } from '../domain/serialization/graphDocumentMapper';
 import type { WorkflowGraph } from '../domain/types';
 import { API_BASE_URL } from './config';

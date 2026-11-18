@@ -13,13 +13,13 @@
  */
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../auth/AuthContext';
-import { listDevUsers } from '../api/devAuthClient';
-import { ApiError } from '../api/errors';
-import type { DevUser } from '../api/types';
-import { Alert, Button } from '../components/ui';
-import { BrandLockup } from '../components/chrome/BrandLockup';
-import { readAppInfo } from '../components/chrome/appInfo';
+import { useAuth } from './AuthContext';
+import { listDevUsers } from '@/shared/api/devAuthClient';
+import { ApiError } from '@/shared/api/errors';
+import type { DevUser } from '@/shared/api/types';
+import { Alert, Button } from '@/shared/ui';
+import { BrandLockup } from '@/app/chrome/BrandLockup';
+import { readAppInfo } from '@/app/chrome/appInfo';
 
 /** Renders the dev sign-in form (user picker, then tenant picker by name) and hands the resulting session to `AuthContext`. */
 export function LoginPage() {

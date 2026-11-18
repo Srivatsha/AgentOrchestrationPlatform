@@ -9,9 +9,9 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../../../api/errors';
-import type { ToolVersionDefinition } from '../../../api/IToolCatalogClient';
-import { fakeToolClient, TOOL_ID, TOOL_SUMMARY, TOOL_V1, TOOL_V2, toolVersion } from '../../../test/agentHubFixtures';
+import { ApiError } from '@/shared/api/errors';
+import type { ToolVersionDefinition } from '@/shared/api/IToolCatalogClient';
+import { fakeToolClient, TOOL_ID, TOOL_SUMMARY, TOOL_V1, TOOL_V2, toolVersion } from '@/shared/test/agentHubFixtures';
 import { buildNodeTypeRegistry } from '../../domain/nodeTypes/registry';
 import { toolRunNodeType } from '../../domain/nodeTypes/toolRunNodeType';
 import type { GraphNode, WorkflowGraph } from '../../domain/types';

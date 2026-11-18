@@ -10,11 +10,11 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { mockServer } from '../../api/mocks/server';
-import { AuthContextTestHarness } from '../../auth/testHarness';
-import { TenantProvider } from '../../auth/TenantContext';
-import { ClientProvider } from '../../clients/ClientProvider';
-import { useProjectScope } from '../../projects/useProjectScope';
+import { mockServer } from '@/shared/api/mocks/server';
+import { AuthContextTestHarness } from '@/features/auth/testHarness';
+import { TenantProvider } from '@/features/auth/TenantContext';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import { useProjectScope } from '@/features/projects/useProjectScope';
 import { AppHeader } from './AppHeader';
 
 const DEV = { tenantId: 'aaaa0000-0000-0000-0000-000000000001', tenantName: 'Dev Tenant', personas: ['Admin'], isCurrent: true };

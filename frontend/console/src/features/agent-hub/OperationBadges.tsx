@@ -5,8 +5,8 @@
  * a word, never colour alone), the High-risk flag, and the "Changes data" flag shown only for a Write side effect. Colours come from the shared
  * tone classes; the dashed outline follows the flow atlas' solid-versus-dashed language (settled versus not yet).
  */
-import type { OperationRisk, OperationSideEffect, OperationStatus } from '../../api/IConnectorOperationsClient';
-import { TONE_CLASSES, type BadgeTone } from '../StatusBadgeRegistry';
+import type { OperationRisk, OperationSideEffect, OperationStatus } from '@/shared/api/IConnectorOperationsClient';
+import { TONE_CLASSES, type BadgeTone } from '@/shared/ui/StatusBadgeRegistry';
 
 const PILL = 'inline-flex items-center rounded-sm px-2 py-0.5 text-xs font-medium';
 

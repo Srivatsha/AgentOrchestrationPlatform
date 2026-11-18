@@ -6,10 +6,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
-import { AuthContextTestHarness } from '../auth/testHarness';
-import { TenantProvider } from '../auth/TenantContext';
-import { ClientProvider } from '../clients/ClientProvider';
-import type { IProjectClient, ProjectSummary } from '../api/IProjectClient';
+import { AuthContextTestHarness } from '@/features/auth/testHarness';
+import { TenantProvider } from '@/features/auth/TenantContext';
+import { ClientProvider } from '@/shared/api/ClientProvider';
+import type { IProjectClient, ProjectSummary } from '@/shared/api/IProjectClient';
 import { useProjects } from './useProjects';
 
 /**

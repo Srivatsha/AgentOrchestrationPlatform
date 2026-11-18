@@ -6,9 +6,9 @@
  * yields (string, number, integer, boolean, enum). Anything else (objects, arrays, references) is reported as
  * unsupported so the editor can show the schema read-only instead of guessing. No I/O, no React.
  */
-import type { ConnectorOperation, OperationStatus } from '../../../api/IConnectorOperationsClient';
-import { isInternalOperation } from '../../../api/pickableOperation';
-import { parseSchema } from '../../../components/agenthub/operationSchema';
+import type { ConnectorOperation, OperationStatus } from '@/shared/api/IConnectorOperationsClient';
+import { isInternalOperation } from '@/shared/api/pickableOperation';
+import { parseSchema } from '@/features/agent-hub/operationSchema';
 
 /** The connector that has a default operation, and the key of that operation. */
 export const HTTP_API_CONNECTOR = 'HttpApi';
