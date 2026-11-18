@@ -92,6 +92,19 @@ validating against old code:
 ./scripts/dev-services-up.sh
 ```
 
+To run a worktree beside the owner's services, use the optional side-port parameters
+(defaults stay 5000, 8443 and 5173-5180 on `AgentPlatformDev` when omitted):
+`-ApiPort`, `-CredentialBrokerPort`, `-ConsolePort <n>` (starts Vite with
+`--port <n> --strictPort` and probes only that port) and `-ConnectionString "<sql
+connection string>"` (set as `ConnectionStrings__<Name>` for the Platform API, Runner and
+Credential Broker). The Bash twin reads `API_PORT`, `CREDENTIAL_BROKER_PORT`,
+`CONSOLE_PORT` and `CONNECTION_STRING`.
+
+```powershell
+.\scripts\dev-services-up.ps1 -ApiPort 8800 -CredentialBrokerPort 8844 -ConsolePort 5190 `
+    -ConnectionString "Server=.\SRI;Database=AgentPlatformRestructure;Trusted_Connection=True;TrustServerCertificate=True;"
+```
+
 This builds the solution once, then starts three .NET processes plus the
 Console, each in its own window (PowerShell, titled `AgentPlatform - <service>`)
 or log file under `scripts/.logs/` (Bash):
