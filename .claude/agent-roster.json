@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-18T12:08:18.294Z",
+  "lastUpdated": "2026-11-18T14:25:38.152Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -2192,8 +2192,35 @@
       "type": "middleware-api-agent",
       "chunk": "build-connector-framework",
       "presence": "Online",
-      "status": "In Progress (part 2: runtime, results, artifacts)",
+      "status": "Needs Revision (cycle 1)",
       "startedAt": "2026-11-18T04:40:17.858Z"
+    },
+    {
+      "name": "UI Dev (cfw)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-connector-framework",
+      "presence": "Offline",
+      "status": "Completed (63b07e57)",
+      "startedAt": "2026-11-18T13:24:01.630Z",
+      "completedAt": "2026-11-18T14:03:17.150Z"
+    },
+    {
+      "name": "Security Engineer (cfw)",
+      "type": "security-agent",
+      "chunk": "build-connector-framework",
+      "presence": "Offline",
+      "status": "Changes required (S1-S18)",
+      "startedAt": "2026-11-18T14:06:42.185Z",
+      "completedAt": "2026-11-18T14:20:50.959Z"
+    },
+    {
+      "name": "QA Engineer (cfw)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-connector-framework",
+      "presence": "Offline",
+      "status": "Changes required (Q1-Q14)",
+      "startedAt": "2026-11-18T14:20:51.101Z",
+      "completedAt": "2026-11-18T14:25:38.014Z"
     }
   ]
 }

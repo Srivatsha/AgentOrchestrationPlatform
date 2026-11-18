@@ -25,7 +25,7 @@
       "chunks": [
         "build-workflow-names-per-project"
       ],
-      "note": "Running now, in parallel with the connector framework."
+      "note": "Merged (4abd9823)."
     },
     {
       "step": 4,

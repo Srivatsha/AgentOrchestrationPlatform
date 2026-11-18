@@ -7,10 +7,10 @@
     {
       "id": "workflow-names",
       "area": "Workflow Studio",
-      "status": "branch",
-      "since": "feat/workflow-names",
+      "status": "master",
+      "since": "4abd9823",
       "title": "Workflow names unique per project",
-      "where": "Side-port Console http://localhost:5190",
+      "where": "Console http://localhost:5174",
       "as": "Admin, then a member of one project only",
       "steps": [
         "As Admin, create Project A and Project B.",

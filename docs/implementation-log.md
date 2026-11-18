@@ -10,6 +10,15 @@ A running record of what landed on `master`, newest first. It covers what was ac
 ---
 
 
+## 2026-11-18: Workflow names unique per project
+`4abd9823` merges `feat/workflow-names` (chunk `build-workflow-names-per-project`; Backend Architect (wfnames), built by Data Dev, Backend Dev and UI Dev (wfnames), reviewed by Security Engineer (threat note) and QA Engineer (wfnames); 1 revision cycle; owner tested on side ports).
+- **Workflow names are unique inside a project** (migration 0046), not across the tenant, which removes the cross-project name oracle. No code resolves a workflow by name.
+- **Project shown beside workflow names** in cross-project views, with `projectName` on the workflow, release, approval and agent-usage responses (access-checked).
+- **Also fixed:** the AgentRunner replay tests (crash recovery around approvals) failed on master since membership hardening, because their test host never wired the new approval project-access check (`530bab07`, test-only; product behaviour was correct). New merge rule in CLAUDE.md: changes to approvals, permissions, membership, tokens, orchestration or the Runner must run the full AgentRunner suite.
+- **Tests:** Agent Runner 463, Registry 240, Gateway 916, Platform API 44, Console 1,330.
+- **Apply:** `--seed` (0046), then restart.
+- **Follow-ups:** batch project-name lookup; redact duplicate-key text in EF error logs; `OpenTelemetryRunTraceTests.PublicRunStart_WithForeignTraceparent...` failed twice in full runs and passed alone (watch); the Runner test fixture should take a free port instead of 8843.
+
 ## 2026-11-17: Console navigation consolidation and Studio right dock
 `613ac8a1` merges `feat/nav-consolidation` (chunk `build-console-nav-consolidation`; Frontend Architect, built by UI Dev (nav), reviewed by QA Engineer (nav); approved with no revision cycle; owner tested on the branch Console).
 - **Navigation:** Queues and Assets left the left nav. Queues are a tab of Runs; project assets are under Projects, with a Shared entry for tenant-wide assets and queues; old links redirect with the scope kept.
