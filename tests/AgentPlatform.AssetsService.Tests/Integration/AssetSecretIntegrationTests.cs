@@ -131,13 +131,13 @@ public sealed class AssetSecretIntegrationTests
     public async Task Migration_Script_IsSafeToRunAgain()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "src", "AgentPlatform.DataModel.Migrations", "Scripts", "Schema", "0036_Assets_IsSecret.sql")))
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "src", "DataModel", "AgentPlatform.DataModel.Migrations", "Scripts", "Schema", "0036_Assets_IsSecret.sql")))
         {
             directory = directory.Parent;
         }
 
         Assert.NotNull(directory);
-        var script = await File.ReadAllTextAsync(Path.Combine(directory!.FullName, "src", "AgentPlatform.DataModel.Migrations", "Scripts", "Schema", "0036_Assets_IsSecret.sql"));
+        var script = await File.ReadAllTextAsync(Path.Combine(directory!.FullName, "src", "DataModel", "AgentPlatform.DataModel.Migrations", "Scripts", "Schema", "0036_Assets_IsSecret.sql"));
 
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();

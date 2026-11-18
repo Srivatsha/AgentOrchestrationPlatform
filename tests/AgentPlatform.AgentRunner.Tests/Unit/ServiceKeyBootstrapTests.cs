@@ -110,7 +110,7 @@ public sealed class ServiceKeyBootstrapTests : IDisposable
             root = root.Parent;
         }
 
-        var dll = Path.Combine(root!.FullName, "src", "AgentPlatform.AgentRunner.Worker", "bin", "Debug", "net8.0", "AgentPlatform.AgentRunner.Worker.dll");
+        var dll = Path.Combine(root!.FullName, "src", "AgentRunner", "AgentPlatform.AgentRunner.Worker", "bin", "Debug", "net8.0", "AgentPlatform.AgentRunner.Worker.dll");
         Assert.True(File.Exists(dll), "The Worker must be built (the test project references it).");
 
         var info = new System.Diagnostics.ProcessStartInfo("dotnet", $"\"{dll}\"")

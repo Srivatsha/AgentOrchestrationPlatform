@@ -20,14 +20,14 @@ public sealed class ProjectMembershipBackfillMigrationTests
     /// </summary>
     /// <remarks>
     /// Steps:
-    /// 1. Walk parent directories until one contains src/AgentPlatform.DataModel.Migrations/Scripts/Schema.
+    /// 1. Walk parent directories until one contains src/DataModel/AgentPlatform.DataModel.Migrations/Scripts/Schema.
     /// 2. Glob *_Projects_MembershipBackfill.sql there and return its text.
     /// </remarks>
     private static string LoadScript()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
         {
-            var schema = Path.Combine(dir.FullName, "src", "AgentPlatform.DataModel.Migrations", "Scripts", "Schema");
+            var schema = Path.Combine(dir.FullName, "src", "DataModel", "AgentPlatform.DataModel.Migrations", "Scripts", "Schema");
             if (!Directory.Exists(schema)) continue;
             return File.ReadAllText(Directory.GetFiles(schema, "*_Projects_MembershipBackfill.sql").Single());
         }

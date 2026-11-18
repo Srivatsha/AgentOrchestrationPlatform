@@ -18,9 +18,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\AgentPlatform.Observability.Domain\AgentPlatform.Observability.Domain.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.Observability.Infrastructure\AgentPlatform.Observability.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Observability\AgentPlatform.Observability.Domain\AgentPlatform.Observability.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Observability\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj" />
+    <ProjectReference Include="..\..\src\Observability\AgentPlatform.Observability.Infrastructure\AgentPlatform.Observability.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

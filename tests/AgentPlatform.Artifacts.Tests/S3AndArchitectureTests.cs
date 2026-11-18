@@ -173,7 +173,7 @@ public sealed class S3AndArchitectureTests
             .Select(Path.GetFileName)
             .ToList();
         Assert.Equal(new[] { "AgentPlatform.Artifacts.S3.csproj" }, offenders);
-        Assert.Contains("AgentPlatform.Artifacts.S3.csproj", File.ReadAllText(Path.Combine(root, "src", "AgentPlatform.Artifacts.Infrastructure", "AgentPlatform.Artifacts.Infrastructure.csproj")));
+        Assert.Contains("AgentPlatform.Artifacts.S3.csproj", File.ReadAllText(Path.Combine(root, "src", "Artifacts", "AgentPlatform.Artifacts.Infrastructure", "AgentPlatform.Artifacts.Infrastructure.csproj")));
     }
 
     /// <summary>C52: no appsettings file under src carries a non-empty key material or S3 key value; Domain and Application reference no storage SDK.</summary>
@@ -199,7 +199,7 @@ public sealed class S3AndArchitectureTests
 
         foreach (var project in new[] { "AgentPlatform.Artifacts.Domain", "AgentPlatform.Artifacts.Application" })
         {
-            var text = File.ReadAllText(Path.Combine(root, "src", project, project + ".csproj"));
+            var text = File.ReadAllText(Path.Combine(root, "src", "Artifacts", project, project + ".csproj"));
             Assert.DoesNotContain("AWSSDK", text, StringComparison.Ordinal);
             Assert.DoesNotContain("Microsoft.Data.SqlClient", text, StringComparison.Ordinal);
         }

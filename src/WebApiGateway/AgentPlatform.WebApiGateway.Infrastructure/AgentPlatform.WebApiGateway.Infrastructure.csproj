@@ -1,0 +1,96 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.WebApiGateway.Infrastructure</RootNamespace>
+    <!--
+      build-walking-skeleton's Tier 0 finding, propagated to every project opening a real SQL
+      connection since: ASP.NET Core's InvariantGlobalization=true default breaks
+      Microsoft.Data.SqlClient with CultureNotFoundException at connection-open time. This
+      project's WebApiGatewayDbContext (and EfPromotedWorkflowVersionResolver's own SqlConnection)
+      open real connections to `.\SRI`/AgentPlatformDev, so it is pinned to false explicitly,
+      matching every other Tier 2 component's Infrastructure project.
+    -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.WebApiGateway.Application\AgentPlatform.WebApiGateway.Application.csproj" />
+    <!--
+      Real project dependencies on already-Approved Tier 1/2 components, per this chunk's own
+      dispatch brief: never reimplemented locally.
+        - AgentPlatform.MultiTenancy.Infrastructure: ITenantContextAccessor, IHasTenant,
+          TenantQueryFilterExtensions.ApplyTenantFilters, TenantAwareModelCachingExtensions,
+          ITenantQuotaService.
+        - AgentPlatform.WorkflowRegistry.Infrastructure: the real EfWorkflowDefinitionStore-backed
+          IWorkflowVersionReader/IWorkflowDefinitionStore/IPromotionService, referenced directly
+          rather than reimplementing promotion/versioning logic.
+      Referencing each component's Infrastructure project alone is sufficient - ProjectReference
+      is transitive, so each one's Application/Domain public types are available too.
+    -->
+    <ProjectReference Include="..\..\MultiTenancy\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\WorkflowRegistry\AgentPlatform.WorkflowRegistry.Infrastructure\AgentPlatform.WorkflowRegistry.Infrastructure.csproj" />
+    <!--
+      build-agent-studio-ui's dispatch brief, Architect decision (3) ("Palette source of truth"):
+      this Gateway exposes GET /api/v1/connector-catalog by delegating to the Agent Toolkit's own,
+      already-Approved IConnectorCatalogStore/EfConnectorCatalogStore - never a second EF model
+      over connectors.*. Referencing AgentToolkit.Infrastructure alone is sufficient (transitive to
+      AgentToolkit.Application/Domain), identical to the WorkflowRegistry.Infrastructure reference
+      above.
+    -->
+    <ProjectReference Include="..\..\AgentToolkit\AgentPlatform.AgentToolkit.Infrastructure\AgentPlatform.AgentToolkit.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\AgentRunner\AgentPlatform.AgentRunner.Application\AgentPlatform.AgentRunner.Application.csproj" />
+    <!--
+      Added 2026-10-29 (Tier 5, build-console-orchestrator-modules): the four Tier 4 orchestrator-
+      console services. Each ships its own local IPermissionChecker mirror interface rather than a
+      reference to AgentPlatform.IdentityAccess.Application's canonical one (see each chunk's own
+      IPermissionChecker.cs header) - this project's composition root bridges that with three small
+      adapter classes (see DependencyInjection/PermissionCheckerAdapters.cs) rather than resolving
+      the mismatch inside any of the four chunks themselves, none of which knew about the others at
+      build time.
+    -->
+    <ProjectReference Include="..\..\ProjectsService\AgentPlatform.ProjectsService.Infrastructure\AgentPlatform.ProjectsService.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\QueuesService\AgentPlatform.QueuesService.Infrastructure\AgentPlatform.QueuesService.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\AssetsService\AgentPlatform.AssetsService.Infrastructure\AgentPlatform.AssetsService.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\IdentityAccess\AgentPlatform.IdentityAccess.Infrastructure\AgentPlatform.IdentityAccess.Infrastructure.csproj" />
+    <!-- build-agent-catalog: reusable Agent and Tool definitions, hosted through new Gateway controllers. -->
+    <ProjectReference Include="..\..\AgentCatalog\AgentPlatform.AgentCatalog.Infrastructure\AgentPlatform.AgentCatalog.Infrastructure.csproj" />
+    <!--
+      Added 2026-10-30 (Workflow Studio AI chat): the real LLM Gateway pipeline
+      (AgentPlatform.LlmGateway.Infrastructure's AddLlmGateway) requires AddObservability() to have
+      already run on the same service collection (for IRedactionFilter/ILlmSpanEmitter) -
+      referencing both Infrastructure projects here, transitively pulling in their Application/
+      Domain types, mirrors the same "reference the real component directly" pattern as every
+      other ProjectReference in this group.
+    -->
+    <ProjectReference Include="..\..\Observability\AgentPlatform.Observability.Infrastructure\AgentPlatform.Observability.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\LlmGateway\AgentPlatform.LlmGateway.Infrastructure\AgentPlatform.LlmGateway.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The one place concrete SDKs are referenced, per the Project structure convention. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.10" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="8.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Http.Polly" Version="8.0.10" />
+    <PackageReference Include="Microsoft.Azure.DurableTask.Core" Version="3.9.0" />
+    <PackageReference Include="Microsoft.DurableTask.SqlServer" Version="1.8.1" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />
+    <!--
+      A06 dependency audit (the dotnet CLI package vulnerability audit), run per
+      security-agent review of this chunk: this project transitively resolves the same
+      vulnerable System.Text.Json 6.0.9 (GHSA-8g4q-xg66-9fp4, High) as the Api project - see that
+      project's own csproj comment for the full rationale. Pinned here too, since NuGet resolves
+      transitive versions per-project.
+    -->
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.WebApiGateway.Tests" />
+  </ItemGroup>
+
+</Project>

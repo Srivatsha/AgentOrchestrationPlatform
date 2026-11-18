@@ -13,7 +13,7 @@ description: Tier 4 — transactional work-item queues (UiPath's "Queues"), a cl
 ## Source of truth
 - `planning/component-technical-specification.md` §16 — `IQueueWriter`, `IQueueConsumer`, `IQueueMaintenanceService`, including the **2026-10-02 corrections** to `ClaimNextAsync`'s signature/remarks and the checklist — read these before starting, they fix real defects found during this chunk's first pre-start review
 - `planning/data-model-specification.md` §4.1 — `queues.WorkQueues`, `queues.QueueItems`, `IX_QueueItems_Claimable`, and the corrected `UQ_QueueItems_Queue_Reference` (now a filtered unique index, not a table-level constraint)
-- `src/AgentPlatform.ApprovalsHitl.Infrastructure` — `EfApprovalTaskStore`'s tenant-isolation pattern for a child table with no `TenantId` of its own; this chunk's `ClaimNextAsync` needs the identical pattern
+- `src/ApprovalsHitl/AgentPlatform.ApprovalsHitl.Infrastructure` — `EfApprovalTaskStore`'s tenant-isolation pattern for a child table with no `TenantId` of its own; this chunk's `ClaimNextAsync` needs the identical pattern
 
 ## Scope
 Own `queues.WorkQueues` and `queues.QueueItems`. This is the platform's first table-level
@@ -31,7 +31,7 @@ itself, joining `queues.WorkQueues` and checking its `TenantId`, the same shape
 
 This chunk also adds its own new migration script — no other chunk creates `queues.WorkQueues`/
 `queues.QueueItems` for it. Coordinate the script number with the other three Tier 4 chunks
-writing into the same shared, sequentially-numbered `src\AgentPlatform.DataModel.Migrations\Scripts\Schema\`
+writing into the same shared, sequentially-numbered `src\DataModel\AgentPlatform.DataModel.Migrations\Scripts\Schema\`
 folder: `0014` is reserved for `build-projects-service` (it must apply first). Re-check the folder
 fresh immediately before committing to a number.
 

@@ -3,7 +3,7 @@
  * Exercises the REAL `HttpApprovalClient` against mocked network responses (MSW), not a fake
  * interface: request URLs and bodies, the Idempotency-Key header, and the mapping of the Gateway's
  * real ApprovalTaskHttpResponse and detail shapes, plus the 403, 404 and 409 error kinds. The wire
- * JSON follows the Gateway contract in src/AgentPlatform.WebApiGateway.Api/Contracts/ApprovalContracts.cs.
+ * JSON follows the Gateway contract in src/WebApiGateway/AgentPlatform.WebApiGateway.Api/Contracts/ApprovalContracts.cs.
  */
 import { describe, expect, it } from 'vitest';
 import { http, HttpResponse } from 'msw';

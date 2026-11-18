@@ -1,7 +1,7 @@
 // File: retryPolicy.ts
 // The optional per-node retry/timeout policy every ACTION node type (toolkit.http, harness.turn,
 // notify.webhook) exposes. The three keys and their ranges mirror the Agent Runner's
-// NodeExecutionPolicy exactly (src/AgentPlatform.AgentRunner.Application/Models/NodeExecutionPolicy.cs):
+// NodeExecutionPolicy exactly (src/AgentRunner/AgentPlatform.AgentRunner.Application/Models/NodeExecutionPolicy.cs):
 // MaxAttempts 1..10, BackoffSeconds 0..3600 (doubles on each retry), TimeoutSeconds 0..86400 per
 // attempt (0 = none). Kept in one file so the three action node types share one definition and the
 // runner/Studio ranges cannot drift apart in three places.

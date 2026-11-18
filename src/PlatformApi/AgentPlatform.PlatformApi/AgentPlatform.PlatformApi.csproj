@@ -1,0 +1,57 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!--
+    build-platform-api-consolidation: the Platform API host (the "web zone" executable). It composes the Web API Gateway,
+    Workflow Registry and Approvals components in ONE process on one port. Each component keeps its own Domain, Application
+    and Infrastructure projects and its own Add<Component> DI extension; the three *.Api projects are class libraries
+    (controllers, endpoints, filters, contracts). Program.cs is the composition root and the ONLY file in the host family
+    that imports Infrastructure namespaces, per the Project structure convention.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!--
+      build-walking-skeleton's Tier 0 finding: the Web API template's InvariantGlobalization=true default breaks
+      Microsoft.Data.SqlClient with a CultureNotFoundException at connection-open time. Pinned false, as on every host.
+    -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <UserSecretsId>agentplatform-platform-api</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Observability\AgentPlatform.Observability.OpenTelemetry\AgentPlatform.Observability.OpenTelemetry.csproj" />
+    <ProjectReference Include="..\..\WebApiGateway\AgentPlatform.WebApiGateway.Api\AgentPlatform.WebApiGateway.Api.csproj" />
+    <ProjectReference Include="..\..\WorkflowRegistry\AgentPlatform.WorkflowRegistry.Api\AgentPlatform.WorkflowRegistry.Api.csproj" />
+    <ProjectReference Include="..\..\ApprovalsHitl\AgentPlatform.ApprovalsHitl.Api\AgentPlatform.ApprovalsHitl.Api.csproj" />
+    <ProjectReference Include="..\AgentPlatform.PlatformApi.Security\AgentPlatform.PlatformApi.Security.csproj" />
+
+    <!-- Infrastructure: referenced here only, and imported only by Program.cs. -->
+    <ProjectReference Include="..\..\WebApiGateway\AgentPlatform.WebApiGateway.Infrastructure\AgentPlatform.WebApiGateway.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\ApprovalsHitl\AgentPlatform.ApprovalsHitl.Infrastructure\AgentPlatform.ApprovalsHitl.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\WorkflowRegistry\AgentPlatform.WorkflowRegistry.Infrastructure\AgentPlatform.WorkflowRegistry.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\MultiTenancy\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\IdentityAccess\AgentPlatform.IdentityAccess.Infrastructure\AgentPlatform.IdentityAccess.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\ProjectsService\AgentPlatform.ProjectsService.Infrastructure\AgentPlatform.ProjectsService.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\Artifacts\AgentPlatform.Artifacts.Infrastructure\AgentPlatform.Artifacts.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NLog.Web.AspNetCore" Version="6.2.1" />
+    <PackageReference Include="NLog.DiagnosticSource" Version="6.2.2" />
+    <PackageReference Include="Swashbuckle.AspNetCore" Version="6.4.0" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.10" />
+    <!-- A06: JwtBearer's Microsoft.IdentityModel graph resolves System.Text.Json 6.0.9 (GHSA-8g4q-xg66-9fp4); pinned above it. -->
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="nlog.config" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.WebApiGateway.Tests" />
+  </ItemGroup>
+
+</Project>

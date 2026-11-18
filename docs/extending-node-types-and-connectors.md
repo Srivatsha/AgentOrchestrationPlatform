@@ -14,24 +14,24 @@ A node type has five parts that must agree: an executor (or an orchestrator bran
 ### 1. Decide where it runs
 
 - **An activity** (the usual case): anything that performs I/O, such as calling a connector, the Harness or a webhook. Write an `INodeExecutor`.
-- **The orchestrator**: only for steps that need Durable Task Framework primitives that exist on the orchestration context and never inside an activity (a durable timer, fan-out, a sub-orchestration) or that are a pure computation over run state. These are listed in `src/AgentPlatform.AgentRunner.Application/Models/ControlNodeTypes.cs` and interpreted inline by `WorkflowOrchestration` (`src/AgentPlatform.AgentRunner.Infrastructure/Orchestration/WorkflowOrchestration.cs` and `WorkflowOrchestration.ControlFlow.cs`). Prefer an activity unless you truly need one of those primitives.
+- **The orchestrator**: only for steps that need Durable Task Framework primitives that exist on the orchestration context and never inside an activity (a durable timer, fan-out, a sub-orchestration) or that are a pure computation over run state. These are listed in `src/AgentRunner/AgentPlatform.AgentRunner.Application/Models/ControlNodeTypes.cs` and interpreted inline by `WorkflowOrchestration` (`src/AgentRunner/AgentPlatform.AgentRunner.Infrastructure/Orchestration/WorkflowOrchestration.cs` and `WorkflowOrchestration.ControlFlow.cs`). Prefer an activity unless you truly need one of those primitives.
 
 ### 2. Write the executor
 
-The contract is `INodeExecutor` in `src/AgentPlatform.AgentRunner.Application/Interfaces/INodeExecutor.cs`: `bool CanHandle(string nodeType)` and `Task<NodeResult> ExecuteAsync(NodeContext context, CancellationToken cancellationToken)`. Put the class in `src/AgentPlatform.AgentRunner.Infrastructure/NodeExecutors/`, next to `ToolkitActionNodeExecutor.cs`, which is the best model.
+The contract is `INodeExecutor` in `src/AgentRunner/AgentPlatform.AgentRunner.Application/Interfaces/INodeExecutor.cs`: `bool CanHandle(string nodeType)` and `Task<NodeResult> ExecuteAsync(NodeContext context, CancellationToken cancellationToken)`. Put the class in `src/AgentRunner/AgentPlatform.AgentRunner.Infrastructure/NodeExecutors/`, next to `ToolkitActionNodeExecutor.cs`, which is the best model.
 
 Follow the shape the existing executors use:
 
 1. Expose the node type key as `public const string NodeType = "your.type";`. The descriptor test reads this constant by reflection to match your executor to its descriptor, and it fails if the constant is missing or `CanHandle` does not accept it.
-2. Read the node's `Properties` bag into a typed options class in `src/AgentPlatform.AgentRunner.Infrastructure/Options/` (for example `ToolkitActionNodeOptions.FromProperties`). A missing or invalid property is a `Validation` failure, not an exception.
+2. Read the node's `Properties` bag into a typed options class in `src/AgentRunner/AgentPlatform.AgentRunner.Infrastructure/Options/` (for example `ToolkitActionNodeOptions.FromProperties`). A missing or invalid property is a `Validation` failure, not an exception.
 3. Do the work. This method is the one side-effecting boundary; the orchestrator never crosses it directly.
 4. Return a `NodeResult`. Classify every failure (`Transient`, `ToolFailure`, `CredentialFailure`, `Validation` or `Unknown`) so the retry policy can react. An exception must never escape uncategorized.
 
-If the node type has properties that accept `{{ ... }}` bindings, add them to `NodeBindings.Bindable` in `src/AgentPlatform.AgentRunner.Application/Bindings/NodeBindings.cs`. Only input properties may be bindable. Credential scope names and other pinned configuration must not be.
+If the node type has properties that accept `{{ ... }}` bindings, add them to `NodeBindings.Bindable` in `src/AgentRunner/AgentPlatform.AgentRunner.Application/Bindings/NodeBindings.cs`. Only input properties may be bindable. Credential scope names and other pinned configuration must not be.
 
 ### 3. Register it
 
-Add one line to the Runner's composition root, `src/AgentPlatform.AgentRunner.Infrastructure/DependencyInjection/AgentRunnerInfrastructureServiceCollectionExtensions.cs`, beside the others:
+Add one line to the Runner's composition root, `src/AgentRunner/AgentPlatform.AgentRunner.Infrastructure/DependencyInjection/AgentRunnerInfrastructureServiceCollectionExtensions.cs`, beside the others:
 
 ```csharp
 services.AddSingleton<INodeExecutor, YourNodeExecutor>();
@@ -41,7 +41,7 @@ services.AddSingleton<INodeExecutor, YourNodeExecutor>();
 
 ### 4. Add the descriptor
 
-The descriptor is the documentation the platform serves. Add one entry to `NodeTypeDescriptorCatalog` in `src/AgentPlatform.AgentRunner.Application/NodeTypes/NodeTypeDescriptorCatalog.cs` (shapes are in `NodeTypeDescriptor.cs` in the same folder). It states:
+The descriptor is the documentation the platform serves. Add one entry to `NodeTypeDescriptorCatalog` in `src/AgentRunner/AgentPlatform.AgentRunner.Application/NodeTypes/NodeTypeDescriptorCatalog.cs` (shapes are in `NodeTypeDescriptor.cs` in the same folder). It states:
 
 - `Key`, `DisplayName`, `Category` (`action`, `decision`, `human` or `control`, the canvas shape), `Group` (the palette group) and `ExecutionModel` (`Activity` or `Orchestration`);
 - every property the Runner reads: name exactly as the Runner reads it, type, required, bindable (it must equal `NodeBindings.BindableKeys`), role (`input` or `config`), description, default, allowed values, and `EditableInStudio` (false when the Runner reads it but Studio's editor does not offer it yet);
@@ -70,7 +70,7 @@ The canvas, palette, property editor and validator all work from the registry, s
 ### 7. Validation and the promotion gate
 
 - **Studio** checks a node while the author works: `GraphValidator.ts` (`frontend/console/src/studio/domain/validation/`) calls your definition's `validate`.
-- **The server** refuses a graph at promotion. `PromotionGraphValidator` (`src/AgentPlatform.WorkflowRegistry.Application/Validation/PromotionGraphValidator.cs`) holds a table of every node type that can run with the properties it cannot run without. An unknown type is refused, never waved through. Add your type and its required properties there. It deliberately mirrors the Studio rules, so change both.
+- **The server** refuses a graph at promotion. `PromotionGraphValidator` (`src/WorkflowRegistry/AgentPlatform.WorkflowRegistry.Application/Validation/PromotionGraphValidator.cs`) holds a table of every node type that can run with the properties it cannot run without. An unknown type is refused, never waved through. Add your type and its required properties there. It deliberately mirrors the Studio rules, so change both.
 
 ### 8. Replay-safe and deterministic rules
 
@@ -111,21 +111,21 @@ An operation's `Status` is `Available` **only** when the platform has a runtime 
 
 | You want to | What to add |
 | --- | --- |
-| A new operation, or a new connector, on an engine that already exists (for example another HTTP operation) | A manifest: `src/AgentPlatform.AgentToolkit.Infrastructure/Manifests/<Name>.connector.json`. |
-| Describe a connector or operations that have no runtime yet (Planned) | A schema migration in `src/AgentPlatform.DataModel.Migrations/Scripts/Schema/`, modelled on `0044_Connectors_OperationsCatalog.sql`. |
+| A new operation, or a new connector, on an engine that already exists (for example another HTTP operation) | A manifest: `src/AgentToolkit/AgentPlatform.AgentToolkit.Infrastructure/Manifests/<Name>.connector.json`. |
+| Describe a connector or operations that have no runtime yet (Planned) | A schema migration in `src/DataModel/AgentPlatform.DataModel.Migrations/Scripts/Schema/`, modelled on `0044_Connectors_OperationsCatalog.sql`. |
 | A new kind of engine | Code: an `IToolConnector`, its registration in the Toolkit's dependency injection, an `EngineType` value, and a manifest. |
 
 ### 1. Add a manifest (Available operations)
 
-A manifest is an embedded resource named `*.connector.json` in `src/AgentPlatform.AgentToolkit.Infrastructure/Manifests/`. `HttpApi.connector.json` there is the model. It carries `manifestVersion`, `connectorType`, `displayName`, `version`, `engineType`, `platformFeatures`, and a list of `operations`. Each operation has:
+A manifest is an embedded resource named `*.connector.json` in `src/AgentToolkit/AgentPlatform.AgentToolkit.Infrastructure/Manifests/`. `HttpApi.connector.json` there is the model. It carries `manifestVersion`, `connectorType`, `displayName`, `version`, `engineType`, `platformFeatures`, and a list of `operations`. Each operation has:
 
 - `key` (lower case letters, digits and underscores only), `displayName`, `category` (the Console groups by it) and `description`;
 - `inputSchema` and `outputSchema`, JSON Schema objects. HttpApi's input schema holds the pinned settings (method, URL, argument mapping) under `x-operationConfigSchema`; the Console strips that member when it prefills a tool's input schema;
 - `sideEffect` (`Read` or `Write`), `risk` (`Normal` or `High`; flag clearly anything that can run script, change browser storage or block the user), `credentialScopeHint` (a scope name, never a secret and never a binding), `status`, `minConnectorVersion` and `sortOrder`.
 
-The parser is `ConnectorManifestParser` (`src/AgentPlatform.AgentToolkit.Infrastructure/Manifests/ConnectorManifestParser.cs`); it rejects an invalid manifest, and `EmbeddedConnectorDefinitionSource` loads every embedded manifest once. A manifest only marks an operation Available for an engine the process can construct.
+The parser is `ConnectorManifestParser` (`src/AgentToolkit/AgentPlatform.AgentToolkit.Infrastructure/Manifests/ConnectorManifestParser.cs`); it rejects an invalid manifest, and `EmbeddedConnectorDefinitionSource` loads every embedded manifest once. A manifest only marks an operation Available for an engine the process can construct.
 
-The Agent Runner registers the manifests at start. `ConnectorCatalogRegistrationHostedService` (`src/AgentPlatform.AgentRunner.Infrastructure/Orchestration/ConnectorCatalogRegistrationHostedService.cs`) feeds each definition to `IConnectorRegistrationService.RegisterAsync`, which upserts the connector row and its operations (Source `Builtin`) and raises an operation's `SchemaVersion` when its schemas change. A transient database failure is retried with backoff and never stops the Runner; an invalid manifest, or a connector type with no runtime in the process, is logged and refused. This is why HttpApi's `request` operation is not in any migration: it appears when a Runner starts.
+The Agent Runner registers the manifests at start. `ConnectorCatalogRegistrationHostedService` (`src/AgentRunner/AgentPlatform.AgentRunner.Infrastructure/Orchestration/ConnectorCatalogRegistrationHostedService.cs`) feeds each definition to `IConnectorRegistrationService.RegisterAsync`, which upserts the connector row and its operations (Source `Builtin`) and raises an operation's `SchemaVersion` when its schemas change. A transient database failure is retried with backoff and never stops the Runner; an invalid manifest, or a connector type with no runtime in the process, is logged and refused. This is why HttpApi's `request` operation is not in any migration: it appears when a Runner starts.
 
 If an operation takes secret text, the input schema offers a credential scope reference (see `type_into` and `secureTextRef` in migration 0044), never a free-text secret. The Console shows such a reference as a scope name and offers no field to type a secret into.
 
@@ -135,27 +135,27 @@ Planned connectors (BrowserAutomation and Slack today) come from `0044_Connector
 
 ### 3. Add a new engine (code)
 
-An engine implements `IToolConnector` (`src/AgentPlatform.AgentToolkit.Application/Interfaces/IToolConnector.cs`): `ConnectorType`, `ConnectAsync` (attach to the session the Runtime already opened; never open your own connection or fetch credentials), `InvokeAsync` (perform one call, return a trimmed result, classify failures) and `DisconnectAsync`. The model is `HttpApiConnector` in `src/AgentPlatform.AgentToolkit.Infrastructure/ExternalServices/HttpApiConnector.cs`; it has a simulated twin, `SimulatedHttpApiConnector`, for test runs.
+An engine implements `IToolConnector` (`src/AgentToolkit/AgentPlatform.AgentToolkit.Application/Interfaces/IToolConnector.cs`): `ConnectorType`, `ConnectAsync` (attach to the session the Runtime already opened; never open your own connection or fetch credentials), `InvokeAsync` (perform one call, return a trimmed result, classify failures) and `DisconnectAsync`. The model is `HttpApiConnector` in `src/AgentToolkit/AgentPlatform.AgentToolkit.Infrastructure/ExternalServices/HttpApiConnector.cs`; it has a simulated twin, `SimulatedHttpApiConnector`, for test runs.
 
-Register it in `src/AgentPlatform.AgentToolkit.Infrastructure/DependencyInjection/AgentToolkitServiceCollectionExtensions.cs`: add its factory to the dictionary given to `InMemoryConnectorRegistry` (and the simulated one to `InMemorySimulatedConnectorRegistry`), keyed by its type key. Then add its manifest, with its `engineType`.
+Register it in `src/AgentToolkit/AgentPlatform.AgentToolkit.Infrastructure/DependencyInjection/AgentToolkitServiceCollectionExtensions.cs`: add its factory to the dictionary given to `InMemoryConnectorRegistry` (and the simulated one to `InMemorySimulatedConnectorRegistry`), keyed by its type key. Then add its manifest, with its `engineType`.
 
 ### 4. For HttpApi: the allow-list and credential scope
 
 An HttpApi operation sends requests to the outside world, so two guards apply and your operation must not weaken either:
 
-- **Outbound allow-list:** `IOutboundUrlAllowlistPolicy` (`OutboundUrlAllowlistPolicy` in `src/AgentPlatform.AgentToolkit.Infrastructure/Security/`) checks the final URL, and a connect-time handler re-checks the resolved address so a private address is refused.
+- **Outbound allow-list:** `IOutboundUrlAllowlistPolicy` (`OutboundUrlAllowlistPolicy` in `src/AgentToolkit/AgentPlatform.AgentToolkit.Infrastructure/Security/`) checks the final URL, and a connect-time handler re-checks the resolved address so a private address is refused.
 - **Credential scope:** the secret is never in the tool or the workflow. A tool names a credential target type and a scope name; the Credential Broker checks the secret out for the call, and the connector rides the session's `Authorization`. Do not log request URLs, because a bound URL can hold a secret.
 
-`HttpApiToolMapper` (`src/AgentPlatform.AgentRunner.Infrastructure/AgentInvoke/HttpApiToolMapper.cs`) maps a pinned tool's configuration and the model's arguments to the request. The model never sets the method, URL or headers.
+`HttpApiToolMapper` (`src/AgentRunner/AgentPlatform.AgentRunner.Infrastructure/AgentInvoke/HttpApiToolMapper.cs`) maps a pinned tool's configuration and the model's arguments to the request. The model never sets the method, URL or headers.
 
 ### 5. The two refusal codes
 
-The platform, not the database, enforces availability. Both codes are in `ConnectorOperationRule` (`src/AgentPlatform.AgentCatalog.Domain/Rules/ConnectorOperationRule.cs`) and arrive as the problem member `code`:
+The platform, not the database, enforces availability. Both codes are in `ConnectorOperationRule` (`src/AgentCatalog/AgentPlatform.AgentCatalog.Domain/Rules/ConnectorOperationRule.cs`) and arrive as the problem member `code`:
 
 - `CONNECTOR_NOT_AVAILABLE`: the connector has no Available operation at all (Browser, Slack today).
 - `OPERATION_NOT_AVAILABLE`: the connector is partly available but the named operation is Planned.
 
-A tool version that names such a connector or operation is refused at four points: saving a draft (400), publishing, promotion, and run time (`PinnedToolBinding`, `src/AgentPlatform.AgentRunner.Infrastructure/AgentInvoke/PinnedToolBinding.cs`, refuses before anything executes). A tool version with an empty operation key uses the connector's default operation, which is `request` for HttpApi and none for any other connector. The Console words both codes plainly (`publishErrors.ts`) and shows Planned operations disabled in the tool editor.
+A tool version that names such a connector or operation is refused at four points: saving a draft (400), publishing, promotion, and run time (`PinnedToolBinding`, `src/AgentRunner/AgentPlatform.AgentRunner.Infrastructure/AgentInvoke/PinnedToolBinding.cs`, refuses before anything executes). A tool version with an empty operation key uses the connector's default operation, which is `request` for HttpApi and none for any other connector. The Console words both codes plainly (`publishErrors.ts`) and shows Planned operations disabled in the tool editor.
 
 ### 6. Tests to add
 

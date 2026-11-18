@@ -1,7 +1,7 @@
 // File: graphDocumentMapper.ts
 // The WorkflowGraph <-> real wire shape mapper - the one place this chunk's "Publish flow calling
 // build-workflow-registry's save-draft API" deliverable actually touches the wire. The target
-// shape is SaveDraftHttpRequest (src/AgentPlatform.WorkflowRegistry.Api/Contracts/
+// shape is SaveDraftHttpRequest (src/WorkflowRegistry/AgentPlatform.WorkflowRegistry.Api/Contracts/
 // SaveDraftHttpRequest.cs) field-for-field: { authorId, startNodeId, nodes: [{ nodeId, nodeType,
 // displayName, properties }], edges: [{ edgeId, fromNodeId, toNodeId, conditionType }] }. Kept in
 // its own file, separate from publishClient.ts (the HTTP call itself) and separate from types.ts

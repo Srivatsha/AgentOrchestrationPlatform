@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    build-platform-api-consolidation: now a CLASS LIBRARY of the Platform API host (minimal-API endpoints, the project
+    access filter, contracts). No Program.cs; AgentPlatform.PlatformApi composes it. References Application projects
+    only: only the host's Program.cs imports Infrastructure.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>AgentPlatform.WorkflowRegistry.Api</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The implicit usings the Web SDK would add (this project is a class library on the shared framework, not a Web SDK host). -->
+    <Using Include="System.Net.Http.Json" />
+    <Using Include="Microsoft.AspNetCore.Builder" />
+    <Using Include="Microsoft.AspNetCore.Hosting" />
+    <Using Include="Microsoft.AspNetCore.Http" />
+    <Using Include="Microsoft.AspNetCore.Routing" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.WorkflowRegistry.Application\AgentPlatform.WorkflowRegistry.Application.csproj" />
+    <ProjectReference Include="..\..\PlatformApi\AgentPlatform.PlatformApi.Security\AgentPlatform.PlatformApi.Security.csproj" />
+    <ProjectReference Include="..\..\MultiTenancy\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
+    <!-- The Registry asks the platform's permission contracts and enforces the shared project-access policy (Application contracts only). -->
+    <ProjectReference Include="..\..\IdentityAccess\AgentPlatform.IdentityAccess.Application\AgentPlatform.IdentityAccess.Application.csproj" />
+    <ProjectReference Include="..\..\ProjectsService\AgentPlatform.ProjectsService.Application\AgentPlatform.ProjectsService.Application.csproj" />
+  </ItemGroup>
+
+</Project>

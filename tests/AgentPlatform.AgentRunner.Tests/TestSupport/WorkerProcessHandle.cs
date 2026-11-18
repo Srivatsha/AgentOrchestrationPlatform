@@ -16,7 +16,7 @@ using System.Diagnostics;
 public sealed class WorkerProcessHandle : IAsyncDisposable
 {
     private static readonly string WorkerProjectDirectory = Path.GetFullPath(
-        Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "AgentPlatform.AgentRunner.Worker"));
+        Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "AgentRunner", "AgentPlatform.AgentRunner.Worker"));
 
     private static readonly string WorkerDllPath = Path.Combine(WorkerProjectDirectory, "bin", "Debug", "net8.0", "AgentPlatform.AgentRunner.Worker.dll");
 

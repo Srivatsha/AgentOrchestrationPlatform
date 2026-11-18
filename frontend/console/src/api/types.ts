@@ -43,7 +43,7 @@ export type ApprovalDecision = 'approved' | 'rejected';
 /**
  * Wire shape for `GET /api/v1/runs/{runId}` and one item of `GET /api/v1/runs`, matching the real
  * gateway's `RunSummaryHttpResponse` record field-for-field (see
- * `src/AgentPlatform.WebApiGateway.Api/Contracts/RunContracts.cs`). Every field after
+ * `src/WebApiGateway/AgentPlatform.WebApiGateway.Api/Contracts/RunContracts.cs`). Every field after
  * `outputPayloadJson` is optional on the wire (a run whose workflow was removed, or an older
  * gateway, may omit it), so the mapper supplies a null/false default.
  */

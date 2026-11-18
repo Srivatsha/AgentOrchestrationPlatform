@@ -12,7 +12,7 @@ description: Tier 7 — Keycloak behind a provider-neutral OIDC seam on the back
 
 ## Source of truth
 - `planning/component-technical-specification.md` §20 and §23
-- `src/AgentPlatform.WebApiGateway.Api/Auth/JwtOptions.cs`, the placeholder this replaces
+- `src/WebApiGateway/AgentPlatform.WebApiGateway.Api/Auth/JwtOptions.cs`, the placeholder this replaces
 
 ## Scope
 Keycloak is the first provider, reached only through standard OIDC, so switching provider is a configuration and data-mapping task. Authorization already moved to personas in `build-permission-enforcement`. Console sign-in is `build-console-sign-in`.

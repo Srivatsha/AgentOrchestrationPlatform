@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Project structure convention: Application carries no framework packages beyond
+    interfaces-only metapackages (DIP: ILogger<T>/TimeProvider abstractions, never a concrete
+    provider) - matching build-projects-service's Application.csproj precedent. JsonDocument
+    (System.Text.Json) appears directly in IAssetReader/IAssetWriter's fixed
+    component-technical-specification.md §17 signatures - that is an in-box BCL type shipped with
+    the shared framework, not a NuGet package, so no PackageReference is needed for it.
+
+    Same documented departure build-projects-service's own Application.csproj already recorded:
+    this layer references AgentPlatform.MultiTenancy.Application for ITenantContextAccessor,
+    because AssetReaderService/AssetWriterService's fixed §17 signatures carry no TenantId
+    parameter of their own and must resolve it ambiently. That package is a pure-abstraction
+    package (one interface, one zero-dependency value object), architecturally the same weight as
+    the Microsoft.Extensions.*.Abstractions packages already allowed in this layer.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.AssetsService.Application</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.AssetsService.Domain\AgentPlatform.AssetsService.Domain.csproj" />
+    <ProjectReference Include="..\..\MultiTenancy\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.AssetsService.Tests" />
+  </ItemGroup>
+
+</Project>

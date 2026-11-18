@@ -19,48 +19,48 @@
 
   <ItemGroup>
     <!-- This chunk's own four projects under test. -->
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentRunner.Domain\AgentPlatform.AgentRunner.Domain.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentRunner.Application\AgentPlatform.AgentRunner.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentRunner.Infrastructure\AgentPlatform.AgentRunner.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentRunner.Worker\AgentPlatform.AgentRunner.Worker.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.Observability.OpenTelemetry\AgentPlatform.Observability.OpenTelemetry.csproj" />
+    <ProjectReference Include="..\..\src\AgentRunner\AgentPlatform.AgentRunner.Domain\AgentPlatform.AgentRunner.Domain.csproj" />
+    <ProjectReference Include="..\..\src\AgentRunner\AgentPlatform.AgentRunner.Application\AgentPlatform.AgentRunner.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentRunner\AgentPlatform.AgentRunner.Infrastructure\AgentPlatform.AgentRunner.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentRunner\AgentPlatform.AgentRunner.Worker\AgentPlatform.AgentRunner.Worker.csproj" />
+    <ProjectReference Include="..\..\src\Observability\AgentPlatform.Observability.OpenTelemetry\AgentPlatform.Observability.OpenTelemetry.csproj" />
 
     <!--
       Real, already-Approved dependency chunks this test project composes directly - never a
       second copy of their own interfaces, per this chunk's own dispatch brief ("reference the
       real, already-built components directly, do not re-stub them").
     -->
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentCatalog.Domain\AgentPlatform.AgentCatalog.Domain.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentCatalog.Infrastructure\AgentPlatform.AgentCatalog.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.LlmGateway.Domain\AgentPlatform.LlmGateway.Domain.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.LlmGateway.Application\AgentPlatform.LlmGateway.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.LlmGateway.Infrastructure\AgentPlatform.LlmGateway.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentToolkit.Infrastructure\AgentPlatform.AgentToolkit.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.WorkflowRegistry.Domain\AgentPlatform.WorkflowRegistry.Domain.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.WorkflowRegistry.Application\AgentPlatform.WorkflowRegistry.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.WorkflowRegistry.Infrastructure\AgentPlatform.WorkflowRegistry.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentRuntime.Domain\AgentPlatform.AgentRuntime.Domain.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentRuntime.Application\AgentPlatform.AgentRuntime.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentToolkit.Domain\AgentPlatform.AgentToolkit.Domain.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentHarness.Application\AgentPlatform.AgentHarness.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentHarness.Domain\AgentPlatform.AgentHarness.Domain.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.ApprovalsHitl.Application\AgentPlatform.ApprovalsHitl.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.ApprovalsHitl.Domain\AgentPlatform.ApprovalsHitl.Domain.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.ApprovalsHitl.Infrastructure\AgentPlatform.ApprovalsHitl.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentCatalog\AgentPlatform.AgentCatalog.Domain\AgentPlatform.AgentCatalog.Domain.csproj" />
+    <ProjectReference Include="..\..\src\AgentCatalog\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentCatalog\AgentPlatform.AgentCatalog.Infrastructure\AgentPlatform.AgentCatalog.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\LlmGateway\AgentPlatform.LlmGateway.Domain\AgentPlatform.LlmGateway.Domain.csproj" />
+    <ProjectReference Include="..\..\src\LlmGateway\AgentPlatform.LlmGateway.Application\AgentPlatform.LlmGateway.Application.csproj" />
+    <ProjectReference Include="..\..\src\LlmGateway\AgentPlatform.LlmGateway.Infrastructure\AgentPlatform.LlmGateway.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentToolkit\AgentPlatform.AgentToolkit.Infrastructure\AgentPlatform.AgentToolkit.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Observability\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj" />
+    <ProjectReference Include="..\..\src\WorkflowRegistry\AgentPlatform.WorkflowRegistry.Domain\AgentPlatform.WorkflowRegistry.Domain.csproj" />
+    <ProjectReference Include="..\..\src\WorkflowRegistry\AgentPlatform.WorkflowRegistry.Application\AgentPlatform.WorkflowRegistry.Application.csproj" />
+    <ProjectReference Include="..\..\src\WorkflowRegistry\AgentPlatform.WorkflowRegistry.Infrastructure\AgentPlatform.WorkflowRegistry.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentRuntime\AgentPlatform.AgentRuntime.Domain\AgentPlatform.AgentRuntime.Domain.csproj" />
+    <ProjectReference Include="..\..\src\AgentRuntime\AgentPlatform.AgentRuntime.Application\AgentPlatform.AgentRuntime.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentToolkit\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentToolkit\AgentPlatform.AgentToolkit.Domain\AgentPlatform.AgentToolkit.Domain.csproj" />
+    <ProjectReference Include="..\..\src\AgentHarness\AgentPlatform.AgentHarness.Application\AgentPlatform.AgentHarness.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentHarness\AgentPlatform.AgentHarness.Domain\AgentPlatform.AgentHarness.Domain.csproj" />
+    <ProjectReference Include="..\..\src\ApprovalsHitl\AgentPlatform.ApprovalsHitl.Application\AgentPlatform.ApprovalsHitl.Application.csproj" />
+    <ProjectReference Include="..\..\src\ApprovalsHitl\AgentPlatform.ApprovalsHitl.Domain\AgentPlatform.ApprovalsHitl.Domain.csproj" />
+    <ProjectReference Include="..\..\src\ApprovalsHitl\AgentPlatform.ApprovalsHitl.Infrastructure\AgentPlatform.ApprovalsHitl.Infrastructure.csproj" />
     <!-- Reused only for its real Endpoints/Contracts classes (ApprovalTaskEndpoints.MapApprovalTaskEndpoints, CreateApprovalTaskContract) - this test project builds its own composition root (ApprovalsHitlTestHost.cs) around them rather than editing or duplicating ApprovalsHitl.Api's own Program.cs, per this chunk's "do not edit an already-Approved chunk" constraint. -->
-    <ProjectReference Include="..\..\src\AgentPlatform.ApprovalsHitl.Api\AgentPlatform.ApprovalsHitl.Api.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Domain\AgentPlatform.MultiTenancy.Domain.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\ApprovalsHitl\AgentPlatform.ApprovalsHitl.Api\AgentPlatform.ApprovalsHitl.Api.csproj" />
+    <ProjectReference Include="..\..\src\MultiTenancy\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
+    <ProjectReference Include="..\..\src\MultiTenancy\AgentPlatform.MultiTenancy.Domain\AgentPlatform.MultiTenancy.Domain.csproj" />
+    <ProjectReference Include="..\..\src\MultiTenancy\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
 
     <!-- build-asset-secrets revision 2: the real-engine proof reads a real run back through the Gateway's own trace source, masker factory and read services. -->
-    <ProjectReference Include="..\..\src\AgentPlatform.WebApiGateway.Domain\AgentPlatform.WebApiGateway.Domain.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.WebApiGateway.Application\AgentPlatform.WebApiGateway.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.WebApiGateway.Infrastructure\AgentPlatform.WebApiGateway.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj" />
+    <ProjectReference Include="..\..\src\WebApiGateway\AgentPlatform.WebApiGateway.Domain\AgentPlatform.WebApiGateway.Domain.csproj" />
+    <ProjectReference Include="..\..\src\WebApiGateway\AgentPlatform.WebApiGateway.Application\AgentPlatform.WebApiGateway.Application.csproj" />
+    <ProjectReference Include="..\..\src\WebApiGateway\AgentPlatform.WebApiGateway.Infrastructure\AgentPlatform.WebApiGateway.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Observability\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj" />
   </ItemGroup>
 
   <ItemGroup>

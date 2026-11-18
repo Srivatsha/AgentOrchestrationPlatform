@@ -227,11 +227,11 @@ public sealed class ArchitectureTests
     {
         foreach (var host in Hosts)
         {
-            var program = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", host, "Program.cs"));
+            var program = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", ComponentOf(host), host, "Program.cs"));
             Assert.Equal(1, Regex.Matches(program, @"AddPlatformTelemetry\(builder\.Configuration\)").Count);
             Assert.DoesNotContain("AddOpenTelemetry", program);
             Assert.DoesNotContain("TracerProvider", program);
-            Assert.Contains($"ProjectReference Include=\"..\\{Adapter}\\{Adapter}.csproj\"", File.ReadAllText(Path.Combine(RepositoryRoot(), "src", host, host + ".csproj")));
+            Assert.Contains($"ProjectReference Include=\"..\\..\\{ComponentOf(Adapter)}\\{Adapter}\\{Adapter}.csproj\"", File.ReadAllText(Path.Combine(RepositoryRoot(), "src", ComponentOf(host), host, host + ".csproj")));
         }
     }
 
@@ -241,12 +241,12 @@ public sealed class ArchitectureTests
     {
         foreach (var host in Hosts)
         {
-            var config = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", host, "nlog.config"));
+            var config = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", ComponentOf(host), host, "nlog.config"));
             Assert.Contains("${activity:property=TraceId}", config);
             Assert.Contains("${activity:property=SpanId}", config);
             Assert.Contains("<add assembly=\"NLog.DiagnosticSource\" />", config);
-            Assert.Contains("NLog.DiagnosticSource", File.ReadAllText(Path.Combine(RepositoryRoot(), "src", host, host + ".csproj")));
-            var code = string.Join(Environment.NewLine, File.ReadAllLines(Path.Combine(RepositoryRoot(), "src", host, "Program.cs")).Where(l => !l.TrimStart().StartsWith("//", StringComparison.Ordinal)));
+            Assert.Contains("NLog.DiagnosticSource", File.ReadAllText(Path.Combine(RepositoryRoot(), "src", ComponentOf(host), host, host + ".csproj")));
+            var code = string.Join(Environment.NewLine, File.ReadAllLines(Path.Combine(RepositoryRoot(), "src", ComponentOf(host), host, "Program.cs")).Where(l => !l.TrimStart().StartsWith("//", StringComparison.Ordinal)));
             Assert.DoesNotContain("Console.WriteLine", code);
             Assert.DoesNotContain("AddConsole()", code);
         }
@@ -256,7 +256,7 @@ public sealed class ArchitectureTests
     private static IEnumerable<string> SourceFilesOutsideObservability() =>
         Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src"), "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
-            .Where(f => !Path.GetRelativePath(Path.Combine(RepositoryRoot(), "src"), f).StartsWith("AgentPlatform.Observability.", StringComparison.Ordinal));
+            .Where(f => !Path.GetRelativePath(Path.Combine(RepositoryRoot(), "src"), f).StartsWith("Observability" + Path.DirectorySeparatorChar, StringComparison.Ordinal));
 
     /// <summary>Returns a file's lines without comment-only lines, so a rule scans code and not prose.</summary>
     private static string CodeOnly(string file) =>
@@ -316,7 +316,7 @@ public sealed class ArchitectureTests
     [Fact]
     public void Adapter_DoesNotRecordExceptions_AndInstallsTheSanitizer()
     {
-        var code = CodeOnly(Path.Combine(RepositoryRoot(), "src", Adapter, "PlatformTelemetryServiceCollectionExtensions.cs"));
+        var code = CodeOnly(Path.Combine(RepositoryRoot(), "src", ComponentOf(Adapter), Adapter, "PlatformTelemetryServiceCollectionExtensions.cs"));
         Assert.DoesNotContain("RecordException = true", code);
         Assert.Equal(3, Regex.Matches(code, @"RecordException = false").Count);
         Assert.Contains("SanitizingProcessor", code);

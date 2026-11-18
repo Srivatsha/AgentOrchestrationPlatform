@@ -10,9 +10,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentRuntime.Domain\AgentPlatform.AgentRuntime.Domain.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentRuntime.Application\AgentPlatform.AgentRuntime.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentRuntime.Infrastructure\AgentPlatform.AgentRuntime.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentRuntime\AgentPlatform.AgentRuntime.Domain\AgentPlatform.AgentRuntime.Domain.csproj" />
+    <ProjectReference Include="..\..\src\AgentRuntime\AgentPlatform.AgentRuntime.Application\AgentPlatform.AgentRuntime.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentRuntime\AgentPlatform.AgentRuntime.Infrastructure\AgentPlatform.AgentRuntime.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

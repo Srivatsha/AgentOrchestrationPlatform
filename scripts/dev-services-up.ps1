@@ -291,7 +291,7 @@ Write-Step "Starting the Agent Runner Worker (executes dispatched runs; no HTTP 
 # The Runner generates its service-token key pair into $keyDir on first start (Development only, git-ignored) and the Platform API
 # reads only the public half from there. The Runner is started FIRST so the pair exists before the API needs it. ServedEnvironment defaults to Dev, matching the Gateway's Gateway:Environment - both must agree or
 # a run is queued for an environment the worker will not serve.
-$runnerWindow = Start-ServiceWindow -Title "Agent Runner Worker" -Command "cd '$repoRoot'; $telemetryEnv`$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj --no-build -- --PlatformApi:BaseAddress=http://localhost:$ApiPort --ServiceAuth:DevKeyDirectory='$keyDir'"
+$runnerWindow = Start-ServiceWindow -Title "Agent Runner Worker" -Command "cd '$repoRoot'; $telemetryEnv`$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentRunner/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj --no-build -- --PlatformApi:BaseAddress=http://localhost:$ApiPort --ServiceAuth:DevKeyDirectory='$keyDir'"
 
 Write-Step "Waiting for the Runner to provide its service public key ($publicKeyPath)"
 # The Runner (Development only) writes private.pem and then public.pem on first start; the Platform API refuses to start
@@ -309,7 +309,7 @@ Write-Host "    Public key present." -ForegroundColor Green
 Write-Step "Starting the Platform API (http://localhost:$ApiPort): Gateway + Registry + Approvals routes, trigger scheduler, SLA escalations"
 # The configuration-key override, not --urls: the Platform API's appsettings.json sets the Kestrel endpoint, and --urls
 # has no effect against that.
-$apiWindow = Start-ServiceWindow -Title "Platform API :$ApiPort" -Command "cd '$repoRoot'; $telemetryEnv`$env:ASPNETCORE_ENVIRONMENT = 'Development'; `$env:ServiceAuth__PublicKeyPath = '$publicKeyPath'; dotnet run --project src/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$ApiPort"
+$apiWindow = Start-ServiceWindow -Title "Platform API :$ApiPort" -Command "cd '$repoRoot'; $telemetryEnv`$env:ASPNETCORE_ENVIRONMENT = 'Development'; `$env:ServiceAuth__PublicKeyPath = '$publicKeyPath'; dotnet run --project src/PlatformApi/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$ApiPort"
 
 Write-Step "Starting the Console (Studio UI) dev server"
 # Runs Vite directly rather than `npm run dev`: npm overwrites the window title with its own command
@@ -319,7 +319,7 @@ $consoleWindow = Start-ServiceWindow -Title "Console (Studio UI)" -Command "cd '
 Write-Step "Starting the Credential Broker (http://localhost:$CredentialBrokerPort)"
 # The configuration-key override, not --urls: the Broker's appsettings.json sets the Kestrel endpoint,
 # and --urls has no effect against that.
-$credentialBrokerWindow = Start-ServiceWindow -Title "Credential Broker :$CredentialBrokerPort" -Command "cd '$repoRoot'; $telemetryEnv`$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$CredentialBrokerPort"
+$credentialBrokerWindow = Start-ServiceWindow -Title "Credential Broker :$CredentialBrokerPort" -Command "cd '$repoRoot'; $telemetryEnv`$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/CredentialBroker/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$CredentialBrokerPort"
 
 Write-Step "Waiting for the HTTP services to come up"
 Wait-ForHttp -Url "http://localhost:$ApiPort/health" -Label "Platform API" | Out-Null

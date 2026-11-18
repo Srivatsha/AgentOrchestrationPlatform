@@ -1,6 +1,6 @@
 // File: bindingSyntax.ts
 // The Studio-side parser for the data-flow binding syntax. It is a field-for-field mirror of the
-// Agent Runner's BindingTemplate.cs (src/AgentPlatform.AgentRunner.Application/Bindings), which is
+// Agent Runner's BindingTemplate.cs (src/AgentRunner/AgentPlatform.AgentRunner.Application/Bindings), which is
 // the authority at runtime; keep the two in step (bindingSyntax.test.ts and BindingTests.cs pin the
 // same cases).
 //

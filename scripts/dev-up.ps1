@@ -25,7 +25,7 @@
 #      Vault has no consumer to gate against yet, so this script polls it
 #      directly for an honest "ready" signal instead of a fixed sleep).
 #   4. Run build-data-model-migrations' real migration+seed tool
-#      (src/AgentPlatform.DataModel.Migrations) with --seed, so the walking
+#      (src/DataModel/AgentPlatform.DataModel.Migrations) with --seed, so the walking
 #      skeleton's Runner/WebApi and any Tier 2+ service have the dev tenant/
 #      user/ConnectorRegistry rows they need on first run.
 #
@@ -113,7 +113,7 @@ if (-not $vaultReady) {
 Write-Host "    Vault is up (dev-mode root token: devonly-root-token - see docker-compose.yml)." -ForegroundColor Green
 
 Write-Step "Applying schema migrations and dev-fixture seed data"
-$migrationsProject = Join-Path $repoRoot "src\AgentPlatform.DataModel.Migrations"
+$migrationsProject = Join-Path $repoRoot "src\DataModel\AgentPlatform.DataModel.Migrations"
 if (-not $useNativeSql) {
     # docker-compose's sqlserver publishes on localhost,1433 with the sa
     # credential from docker-compose.yml - override the migration tool's
@@ -136,7 +136,7 @@ Write-Host ""
 Write-Host "Local dev stack is up:" -ForegroundColor Green
 Write-Host "  SQL Server : $(if ($useNativeSql) { $SqlInstance } else { 'localhost,1433 (sa / DevOnly_Passw0rd!)' })"
 Write-Host "  Vault      : http://localhost:8200 (dev root token: devonly-root-token)"
-Write-Host "  Dev data   : dev tenant/user + ConnectorRegistry rows seeded (see src/AgentPlatform.DataModel.Migrations/Scripts/DevSeed)"
+Write-Host "  Dev data   : dev tenant/user + ConnectorRegistry rows seeded (see src/DataModel/AgentPlatform.DataModel.Migrations/Scripts/DevSeed)"
 Write-Host ""
-Write-Host "Next: run the walking skeleton's Runner and WebApi (dotnet run --project src/AgentPlatform.Skeleton.Runner"
-Write-Host "and src/AgentPlatform.Skeleton.WebApi) - see docs/local-development.md for the full walkthrough."
+Write-Host "Next: run the walking skeleton's Runner and WebApi (dotnet run --project src/Skeleton/AgentPlatform.Skeleton.Runner"
+Write-Host "and src/Skeleton/AgentPlatform.Skeleton.WebApi) - see docs/local-development.md for the full walkthrough."

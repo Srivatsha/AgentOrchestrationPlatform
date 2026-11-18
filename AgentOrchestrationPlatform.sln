@@ -5,29 +5,29 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Skeleton.Domain", "src\AgentPlatform.Skeleton.Domain\AgentPlatform.Skeleton.Domain.csproj", "{7B4A240D-463E-4BAC-8E86-47D3B5635813}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Skeleton.Domain", "src\Skeleton\AgentPlatform.Skeleton.Domain\AgentPlatform.Skeleton.Domain.csproj", "{7B4A240D-463E-4BAC-8E86-47D3B5635813}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Skeleton.Application", "src\AgentPlatform.Skeleton.Application\AgentPlatform.Skeleton.Application.csproj", "{B68E33B7-6940-4C45-A684-D7FCBFA64CD4}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Skeleton.Application", "src\Skeleton\AgentPlatform.Skeleton.Application\AgentPlatform.Skeleton.Application.csproj", "{B68E33B7-6940-4C45-A684-D7FCBFA64CD4}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Skeleton.Infrastructure", "src\AgentPlatform.Skeleton.Infrastructure\AgentPlatform.Skeleton.Infrastructure.csproj", "{E10894F9-4027-42BF-AAA6-D624B6AFEF04}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Skeleton.Infrastructure", "src\Skeleton\AgentPlatform.Skeleton.Infrastructure\AgentPlatform.Skeleton.Infrastructure.csproj", "{E10894F9-4027-42BF-AAA6-D624B6AFEF04}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Skeleton.Runner", "src\AgentPlatform.Skeleton.Runner\AgentPlatform.Skeleton.Runner.csproj", "{DDC206C1-4FDE-4171-B993-5FF68718CEC3}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Skeleton.Runner", "src\Skeleton\AgentPlatform.Skeleton.Runner\AgentPlatform.Skeleton.Runner.csproj", "{DDC206C1-4FDE-4171-B993-5FF68718CEC3}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Skeleton.WebApi", "src\AgentPlatform.Skeleton.WebApi\AgentPlatform.Skeleton.WebApi.csproj", "{ED2E8420-F095-4F83-A71F-64D14EE29ACA}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Skeleton.WebApi", "src\Skeleton\AgentPlatform.Skeleton.WebApi\AgentPlatform.Skeleton.WebApi.csproj", "{ED2E8420-F095-4F83-A71F-64D14EE29ACA}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.DataModel.Migrations", "src\AgentPlatform.DataModel.Migrations\AgentPlatform.DataModel.Migrations.csproj", "{E86ADCB2-0C60-49BB-8849-CAB9AB224536}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.DataModel.Migrations", "src\DataModel\AgentPlatform.DataModel.Migrations\AgentPlatform.DataModel.Migrations.csproj", "{E86ADCB2-0C60-49BB-8849-CAB9AB224536}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.MultiTenancy.Domain", "src\AgentPlatform.MultiTenancy.Domain\AgentPlatform.MultiTenancy.Domain.csproj", "{14E5808A-8BD3-42C9-8A99-777ECC08D221}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.MultiTenancy.Domain", "src\MultiTenancy\AgentPlatform.MultiTenancy.Domain\AgentPlatform.MultiTenancy.Domain.csproj", "{14E5808A-8BD3-42C9-8A99-777ECC08D221}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.MultiTenancy.Application", "src\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj", "{689942C7-68C0-4487-97C5-53088C308AFF}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.MultiTenancy.Application", "src\MultiTenancy\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj", "{689942C7-68C0-4487-97C5-53088C308AFF}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.MultiTenancy.Infrastructure", "src\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj", "{B2972424-03A8-4FEB-96DD-A18BD3536FB1}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.MultiTenancy.Infrastructure", "src\MultiTenancy\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj", "{B2972424-03A8-4FEB-96DD-A18BD3536FB1}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Observability.Domain", "src\AgentPlatform.Observability.Domain\AgentPlatform.Observability.Domain.csproj", "{522535AD-FA90-4FED-972C-72A1E437FDC4}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Observability.Domain", "src\Observability\AgentPlatform.Observability.Domain\AgentPlatform.Observability.Domain.csproj", "{522535AD-FA90-4FED-972C-72A1E437FDC4}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Observability.Application", "src\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj", "{BA593744-09F1-43F4-939F-280B98C4EE0D}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Observability.Application", "src\Observability\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj", "{BA593744-09F1-43F4-939F-280B98C4EE0D}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Observability.Infrastructure", "src\AgentPlatform.Observability.Infrastructure\AgentPlatform.Observability.Infrastructure.csproj", "{E8794531-05FC-4490-B39E-9884BD9216A3}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Observability.Infrastructure", "src\Observability\AgentPlatform.Observability.Infrastructure\AgentPlatform.Observability.Infrastructure.csproj", "{E8794531-05FC-4490-B39E-9884BD9216A3}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{1F13D22E-879A-445B-98F2-EA1CA71D6177}"
 EndProject
@@ -35,73 +35,73 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Observability
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.MultiTenancy.Tests", "tests\AgentPlatform.MultiTenancy.Tests\AgentPlatform.MultiTenancy.Tests.csproj", "{844EE07A-3E4A-4B27-BCEC-C92B9CCE2695}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.CredentialBroker.Domain", "src\AgentPlatform.CredentialBroker.Domain\AgentPlatform.CredentialBroker.Domain.csproj", "{6FE2C385-08C2-4CB6-9997-CA7ED28A5246}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.CredentialBroker.Domain", "src\CredentialBroker\AgentPlatform.CredentialBroker.Domain\AgentPlatform.CredentialBroker.Domain.csproj", "{6FE2C385-08C2-4CB6-9997-CA7ED28A5246}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.CredentialBroker.Application", "src\AgentPlatform.CredentialBroker.Application\AgentPlatform.CredentialBroker.Application.csproj", "{A84E94F4-2BCC-4F39-B429-E3424F98DA1C}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.CredentialBroker.Application", "src\CredentialBroker\AgentPlatform.CredentialBroker.Application\AgentPlatform.CredentialBroker.Application.csproj", "{A84E94F4-2BCC-4F39-B429-E3424F98DA1C}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.CredentialBroker.Infrastructure", "src\AgentPlatform.CredentialBroker.Infrastructure\AgentPlatform.CredentialBroker.Infrastructure.csproj", "{87998DB4-8DD7-4938-A855-C13320592828}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.CredentialBroker.Infrastructure", "src\CredentialBroker\AgentPlatform.CredentialBroker.Infrastructure\AgentPlatform.CredentialBroker.Infrastructure.csproj", "{87998DB4-8DD7-4938-A855-C13320592828}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.CredentialBroker.Api", "src\AgentPlatform.CredentialBroker.Api\AgentPlatform.CredentialBroker.Api.csproj", "{AB3D155A-5CD9-4555-8405-E2F9ED6D06B4}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.CredentialBroker.Api", "src\CredentialBroker\AgentPlatform.CredentialBroker.Api\AgentPlatform.CredentialBroker.Api.csproj", "{AB3D155A-5CD9-4555-8405-E2F9ED6D06B4}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.CredentialBroker.Tests", "tests\AgentPlatform.CredentialBroker.Tests\AgentPlatform.CredentialBroker.Tests.csproj", "{43D87730-B879-4686-8675-931897620E1B}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WorkflowRegistry.Domain", "src\AgentPlatform.WorkflowRegistry.Domain\AgentPlatform.WorkflowRegistry.Domain.csproj", "{A1D5A9AA-0A63-4452-AD94-6C27CC5A6C76}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WorkflowRegistry.Domain", "src\WorkflowRegistry\AgentPlatform.WorkflowRegistry.Domain\AgentPlatform.WorkflowRegistry.Domain.csproj", "{A1D5A9AA-0A63-4452-AD94-6C27CC5A6C76}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WorkflowRegistry.Application", "src\AgentPlatform.WorkflowRegistry.Application\AgentPlatform.WorkflowRegistry.Application.csproj", "{AF91BD6E-97EC-4A8E-BCAA-468F005ACE53}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WorkflowRegistry.Application", "src\WorkflowRegistry\AgentPlatform.WorkflowRegistry.Application\AgentPlatform.WorkflowRegistry.Application.csproj", "{AF91BD6E-97EC-4A8E-BCAA-468F005ACE53}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WorkflowRegistry.Infrastructure", "src\AgentPlatform.WorkflowRegistry.Infrastructure\AgentPlatform.WorkflowRegistry.Infrastructure.csproj", "{3C70DE7B-E0EE-4233-A70B-031D5BB23DF1}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WorkflowRegistry.Infrastructure", "src\WorkflowRegistry\AgentPlatform.WorkflowRegistry.Infrastructure\AgentPlatform.WorkflowRegistry.Infrastructure.csproj", "{3C70DE7B-E0EE-4233-A70B-031D5BB23DF1}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WorkflowRegistry.Api", "src\AgentPlatform.WorkflowRegistry.Api\AgentPlatform.WorkflowRegistry.Api.csproj", "{6AC25829-AB4D-4DB4-977D-BB5C68061EE4}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WorkflowRegistry.Api", "src\WorkflowRegistry\AgentPlatform.WorkflowRegistry.Api\AgentPlatform.WorkflowRegistry.Api.csproj", "{6AC25829-AB4D-4DB4-977D-BB5C68061EE4}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WorkflowRegistry.Tests", "tests\AgentPlatform.WorkflowRegistry.Tests\AgentPlatform.WorkflowRegistry.Tests.csproj", "{0F3EE53A-284B-40A6-AF55-59825B50445E}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.ApprovalsHitl.Domain", "src\AgentPlatform.ApprovalsHitl.Domain\AgentPlatform.ApprovalsHitl.Domain.csproj", "{96683B8D-6F36-41A6-A372-ECCCACE6A210}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.ApprovalsHitl.Domain", "src\ApprovalsHitl\AgentPlatform.ApprovalsHitl.Domain\AgentPlatform.ApprovalsHitl.Domain.csproj", "{96683B8D-6F36-41A6-A372-ECCCACE6A210}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.ApprovalsHitl.Application", "src\AgentPlatform.ApprovalsHitl.Application\AgentPlatform.ApprovalsHitl.Application.csproj", "{65AFF5E2-1E23-4835-8FB8-B290B313B253}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.ApprovalsHitl.Application", "src\ApprovalsHitl\AgentPlatform.ApprovalsHitl.Application\AgentPlatform.ApprovalsHitl.Application.csproj", "{65AFF5E2-1E23-4835-8FB8-B290B313B253}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.ApprovalsHitl.Infrastructure", "src\AgentPlatform.ApprovalsHitl.Infrastructure\AgentPlatform.ApprovalsHitl.Infrastructure.csproj", "{96FEDAE2-6837-46B9-8951-A249A48BBF61}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.ApprovalsHitl.Infrastructure", "src\ApprovalsHitl\AgentPlatform.ApprovalsHitl.Infrastructure\AgentPlatform.ApprovalsHitl.Infrastructure.csproj", "{96FEDAE2-6837-46B9-8951-A249A48BBF61}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.ApprovalsHitl.Api", "src\AgentPlatform.ApprovalsHitl.Api\AgentPlatform.ApprovalsHitl.Api.csproj", "{953E4568-A056-4D2E-9422-40619B91A435}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.ApprovalsHitl.Api", "src\ApprovalsHitl\AgentPlatform.ApprovalsHitl.Api\AgentPlatform.ApprovalsHitl.Api.csproj", "{953E4568-A056-4D2E-9422-40619B91A435}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentHarness.Domain", "src\AgentPlatform.AgentHarness.Domain\AgentPlatform.AgentHarness.Domain.csproj", "{4C251CE3-9E81-447A-B0E2-4F0E85F60BD7}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentHarness.Domain", "src\AgentHarness\AgentPlatform.AgentHarness.Domain\AgentPlatform.AgentHarness.Domain.csproj", "{4C251CE3-9E81-447A-B0E2-4F0E85F60BD7}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentHarness.Application", "src\AgentPlatform.AgentHarness.Application\AgentPlatform.AgentHarness.Application.csproj", "{2DC9C9B2-3060-43FD-A723-65D40E4C68C9}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentHarness.Application", "src\AgentHarness\AgentPlatform.AgentHarness.Application\AgentPlatform.AgentHarness.Application.csproj", "{2DC9C9B2-3060-43FD-A723-65D40E4C68C9}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentHarness.Infrastructure", "src\AgentPlatform.AgentHarness.Infrastructure\AgentPlatform.AgentHarness.Infrastructure.csproj", "{E150D035-0946-4696-A93E-26721510AE0D}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentHarness.Infrastructure", "src\AgentHarness\AgentPlatform.AgentHarness.Infrastructure\AgentPlatform.AgentHarness.Infrastructure.csproj", "{E150D035-0946-4696-A93E-26721510AE0D}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentHarness.Tests", "tests\AgentPlatform.AgentHarness.Tests\AgentPlatform.AgentHarness.Tests.csproj", "{525BF752-DA62-4A11-BD94-6B10A87CC65E}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.ApprovalsHitl.Tests", "tests\AgentPlatform.ApprovalsHitl.Tests\AgentPlatform.ApprovalsHitl.Tests.csproj", "{A15B41BB-7F92-412B-9C2A-AB0CBD39FBC9}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentToolkit.Domain", "src\AgentPlatform.AgentToolkit.Domain\AgentPlatform.AgentToolkit.Domain.csproj", "{3D2A2E20-BD37-4E35-AA1B-154F8CBD4B65}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentToolkit.Domain", "src\AgentToolkit\AgentPlatform.AgentToolkit.Domain\AgentPlatform.AgentToolkit.Domain.csproj", "{3D2A2E20-BD37-4E35-AA1B-154F8CBD4B65}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentToolkit.Application", "src\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj", "{86399915-DC06-42EE-906A-F42B3DC420BE}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentToolkit.Application", "src\AgentToolkit\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj", "{86399915-DC06-42EE-906A-F42B3DC420BE}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentToolkit.Infrastructure", "src\AgentPlatform.AgentToolkit.Infrastructure\AgentPlatform.AgentToolkit.Infrastructure.csproj", "{DBB42714-F6D8-4473-878C-FAB5F92D3F01}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentToolkit.Infrastructure", "src\AgentToolkit\AgentPlatform.AgentToolkit.Infrastructure\AgentPlatform.AgentToolkit.Infrastructure.csproj", "{DBB42714-F6D8-4473-878C-FAB5F92D3F01}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentToolkit.Tests", "tests\AgentPlatform.AgentToolkit.Tests\AgentPlatform.AgentToolkit.Tests.csproj", "{B43C14E5-AB11-46A4-96ED-C10DA4A9692A}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WebApiGateway.Domain", "src\AgentPlatform.WebApiGateway.Domain\AgentPlatform.WebApiGateway.Domain.csproj", "{51573A2C-6ABC-4CC0-8968-3418F6545E35}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WebApiGateway.Domain", "src\WebApiGateway\AgentPlatform.WebApiGateway.Domain\AgentPlatform.WebApiGateway.Domain.csproj", "{51573A2C-6ABC-4CC0-8968-3418F6545E35}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WebApiGateway.Application", "src\AgentPlatform.WebApiGateway.Application\AgentPlatform.WebApiGateway.Application.csproj", "{3940A671-F774-430C-A3B1-8F5D91A6CCC0}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WebApiGateway.Application", "src\WebApiGateway\AgentPlatform.WebApiGateway.Application\AgentPlatform.WebApiGateway.Application.csproj", "{3940A671-F774-430C-A3B1-8F5D91A6CCC0}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WebApiGateway.Infrastructure", "src\AgentPlatform.WebApiGateway.Infrastructure\AgentPlatform.WebApiGateway.Infrastructure.csproj", "{FB5DDC1B-C669-4BDB-8375-52B27E3177E2}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WebApiGateway.Infrastructure", "src\WebApiGateway\AgentPlatform.WebApiGateway.Infrastructure\AgentPlatform.WebApiGateway.Infrastructure.csproj", "{FB5DDC1B-C669-4BDB-8375-52B27E3177E2}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WebApiGateway.Api", "src\AgentPlatform.WebApiGateway.Api\AgentPlatform.WebApiGateway.Api.csproj", "{3305FE64-0366-4225-8FFB-AE55D828CAEB}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WebApiGateway.Api", "src\WebApiGateway\AgentPlatform.WebApiGateway.Api\AgentPlatform.WebApiGateway.Api.csproj", "{3305FE64-0366-4225-8FFB-AE55D828CAEB}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.LlmGateway.Domain", "src\AgentPlatform.LlmGateway.Domain\AgentPlatform.LlmGateway.Domain.csproj", "{75538CE4-CA1C-455B-84B2-0D0418DB364F}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.LlmGateway.Domain", "src\LlmGateway\AgentPlatform.LlmGateway.Domain\AgentPlatform.LlmGateway.Domain.csproj", "{75538CE4-CA1C-455B-84B2-0D0418DB364F}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.LlmGateway.Application", "src\AgentPlatform.LlmGateway.Application\AgentPlatform.LlmGateway.Application.csproj", "{39B070FE-189C-4AB7-9414-3CC789C10ECB}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.LlmGateway.Application", "src\LlmGateway\AgentPlatform.LlmGateway.Application\AgentPlatform.LlmGateway.Application.csproj", "{39B070FE-189C-4AB7-9414-3CC789C10ECB}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.LlmGateway.Infrastructure", "src\AgentPlatform.LlmGateway.Infrastructure\AgentPlatform.LlmGateway.Infrastructure.csproj", "{19483E9D-9C8A-4BA3-B2C3-21D0D0518797}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.LlmGateway.Infrastructure", "src\LlmGateway\AgentPlatform.LlmGateway.Infrastructure\AgentPlatform.LlmGateway.Infrastructure.csproj", "{19483E9D-9C8A-4BA3-B2C3-21D0D0518797}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.LlmGateway.Tests", "tests\AgentPlatform.LlmGateway.Tests\AgentPlatform.LlmGateway.Tests.csproj", "{D52C58D7-01F1-4F72-B6EE-AF7493B7363E}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRuntime.Domain", "src\AgentPlatform.AgentRuntime.Domain\AgentPlatform.AgentRuntime.Domain.csproj", "{6AE6027E-00E0-49BD-8783-6527DE38A318}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRuntime.Domain", "src\AgentRuntime\AgentPlatform.AgentRuntime.Domain\AgentPlatform.AgentRuntime.Domain.csproj", "{6AE6027E-00E0-49BD-8783-6527DE38A318}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRuntime.Application", "src\AgentPlatform.AgentRuntime.Application\AgentPlatform.AgentRuntime.Application.csproj", "{6D549F12-BE3F-4E29-9249-6F3F6AB6B8DB}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRuntime.Application", "src\AgentRuntime\AgentPlatform.AgentRuntime.Application\AgentPlatform.AgentRuntime.Application.csproj", "{6D549F12-BE3F-4E29-9249-6F3F6AB6B8DB}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRuntime.Infrastructure", "src\AgentPlatform.AgentRuntime.Infrastructure\AgentPlatform.AgentRuntime.Infrastructure.csproj", "{A8C588F9-ED4A-4D42-9AA0-F9DB692385B3}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRuntime.Infrastructure", "src\AgentRuntime\AgentPlatform.AgentRuntime.Infrastructure\AgentPlatform.AgentRuntime.Infrastructure.csproj", "{A8C588F9-ED4A-4D42-9AA0-F9DB692385B3}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRuntime.Tests", "tests\AgentPlatform.AgentRuntime.Tests\AgentPlatform.AgentRuntime.Tests.csproj", "{0A72E69A-296B-409F-817A-0BEFB390C020}"
 EndProject
@@ -109,81 +109,123 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRuntime.
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WebApiGateway.Tests", "tests\AgentPlatform.WebApiGateway.Tests\AgentPlatform.WebApiGateway.Tests.csproj", "{07153013-7873-4C07-9940-A49BBD17418F}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRunner.Domain", "src\AgentPlatform.AgentRunner.Domain\AgentPlatform.AgentRunner.Domain.csproj", "{E3C56F3F-4046-49A5-A83E-9CABD6CA3C80}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRunner.Domain", "src\AgentRunner\AgentPlatform.AgentRunner.Domain\AgentPlatform.AgentRunner.Domain.csproj", "{E3C56F3F-4046-49A5-A83E-9CABD6CA3C80}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRunner.Application", "src\AgentPlatform.AgentRunner.Application\AgentPlatform.AgentRunner.Application.csproj", "{1EE5A050-F68C-449D-B21A-56D11B07BE69}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRunner.Application", "src\AgentRunner\AgentPlatform.AgentRunner.Application\AgentPlatform.AgentRunner.Application.csproj", "{1EE5A050-F68C-449D-B21A-56D11B07BE69}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRunner.Infrastructure", "src\AgentPlatform.AgentRunner.Infrastructure\AgentPlatform.AgentRunner.Infrastructure.csproj", "{7B0D5A87-8C72-4ACD-BBDD-0392BBC50557}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRunner.Infrastructure", "src\AgentRunner\AgentPlatform.AgentRunner.Infrastructure\AgentPlatform.AgentRunner.Infrastructure.csproj", "{7B0D5A87-8C72-4ACD-BBDD-0392BBC50557}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRunner.Worker", "src\AgentPlatform.AgentRunner.Worker\AgentPlatform.AgentRunner.Worker.csproj", "{82BE2821-4F97-4C13-ADAF-BE51C3CE4E6F}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRunner.Worker", "src\AgentRunner\AgentPlatform.AgentRunner.Worker\AgentPlatform.AgentRunner.Worker.csproj", "{82BE2821-4F97-4C13-ADAF-BE51C3CE4E6F}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRunner.Tests", "tests\AgentPlatform.AgentRunner.Tests\AgentPlatform.AgentRunner.Tests.csproj", "{0CDD1820-5169-43AC-8777-CCE34953F916}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.ProjectsService.Domain", "src\AgentPlatform.ProjectsService.Domain\AgentPlatform.ProjectsService.Domain.csproj", "{5CB57937-7455-45E7-A2DC-32A15DA4AB08}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.ProjectsService.Domain", "src\ProjectsService\AgentPlatform.ProjectsService.Domain\AgentPlatform.ProjectsService.Domain.csproj", "{5CB57937-7455-45E7-A2DC-32A15DA4AB08}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.ProjectsService.Application", "src\AgentPlatform.ProjectsService.Application\AgentPlatform.ProjectsService.Application.csproj", "{C806E6D1-9F6E-4660-9038-8A9FD02CC1EC}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.ProjectsService.Application", "src\ProjectsService\AgentPlatform.ProjectsService.Application\AgentPlatform.ProjectsService.Application.csproj", "{C806E6D1-9F6E-4660-9038-8A9FD02CC1EC}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.ProjectsService.Infrastructure", "src\AgentPlatform.ProjectsService.Infrastructure\AgentPlatform.ProjectsService.Infrastructure.csproj", "{791870B1-5BD4-4B51-9861-EDFD038EC309}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.ProjectsService.Infrastructure", "src\ProjectsService\AgentPlatform.ProjectsService.Infrastructure\AgentPlatform.ProjectsService.Infrastructure.csproj", "{791870B1-5BD4-4B51-9861-EDFD038EC309}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.ProjectsService.Tests", "tests\AgentPlatform.ProjectsService.Tests\AgentPlatform.ProjectsService.Tests.csproj", "{88EED791-8E36-4656-AF4A-F277C8633EE4}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.IdentityAccess.Domain", "src\AgentPlatform.IdentityAccess.Domain\AgentPlatform.IdentityAccess.Domain.csproj", "{27BB1DBE-624D-48A1-A6E6-36841E76202D}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.IdentityAccess.Domain", "src\IdentityAccess\AgentPlatform.IdentityAccess.Domain\AgentPlatform.IdentityAccess.Domain.csproj", "{27BB1DBE-624D-48A1-A6E6-36841E76202D}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.IdentityAccess.Application", "src\AgentPlatform.IdentityAccess.Application\AgentPlatform.IdentityAccess.Application.csproj", "{1F15DED0-3A60-4178-BBDB-F5CDA1F4EAC4}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.IdentityAccess.Application", "src\IdentityAccess\AgentPlatform.IdentityAccess.Application\AgentPlatform.IdentityAccess.Application.csproj", "{1F15DED0-3A60-4178-BBDB-F5CDA1F4EAC4}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.IdentityAccess.Infrastructure", "src\AgentPlatform.IdentityAccess.Infrastructure\AgentPlatform.IdentityAccess.Infrastructure.csproj", "{24C07DCB-D464-4E11-9E0D-E9F8E0CB4617}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.IdentityAccess.Infrastructure", "src\IdentityAccess\AgentPlatform.IdentityAccess.Infrastructure\AgentPlatform.IdentityAccess.Infrastructure.csproj", "{24C07DCB-D464-4E11-9E0D-E9F8E0CB4617}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.IdentityAccess.Tests", "tests\AgentPlatform.IdentityAccess.Tests\AgentPlatform.IdentityAccess.Tests.csproj", "{E9F76A5D-7E97-47BD-8927-0B21AA7AE8DE}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AssetsService.Domain", "src\AgentPlatform.AssetsService.Domain\AgentPlatform.AssetsService.Domain.csproj", "{6E852201-B567-4448-85C3-5BBF7810AAF4}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AssetsService.Domain", "src\AssetsService\AgentPlatform.AssetsService.Domain\AgentPlatform.AssetsService.Domain.csproj", "{6E852201-B567-4448-85C3-5BBF7810AAF4}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AssetsService.Application", "src\AgentPlatform.AssetsService.Application\AgentPlatform.AssetsService.Application.csproj", "{482A334A-0E5B-42FC-AE17-1486B9F04B81}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AssetsService.Application", "src\AssetsService\AgentPlatform.AssetsService.Application\AgentPlatform.AssetsService.Application.csproj", "{482A334A-0E5B-42FC-AE17-1486B9F04B81}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AssetsService.Infrastructure", "src\AgentPlatform.AssetsService.Infrastructure\AgentPlatform.AssetsService.Infrastructure.csproj", "{E0C78B18-46C9-464A-9141-0AFC25429722}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AssetsService.Infrastructure", "src\AssetsService\AgentPlatform.AssetsService.Infrastructure\AgentPlatform.AssetsService.Infrastructure.csproj", "{E0C78B18-46C9-464A-9141-0AFC25429722}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AssetsService.Tests", "tests\AgentPlatform.AssetsService.Tests\AgentPlatform.AssetsService.Tests.csproj", "{623B4835-890E-4250-A197-8B69019107B5}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.QueuesService.Domain", "src\AgentPlatform.QueuesService.Domain\AgentPlatform.QueuesService.Domain.csproj", "{B0713F14-3CEA-4D01-ABCB-66399374D9DA}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.QueuesService.Domain", "src\QueuesService\AgentPlatform.QueuesService.Domain\AgentPlatform.QueuesService.Domain.csproj", "{B0713F14-3CEA-4D01-ABCB-66399374D9DA}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.QueuesService.Application", "src\AgentPlatform.QueuesService.Application\AgentPlatform.QueuesService.Application.csproj", "{401777E3-B1F5-479C-9766-90CB55677625}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.QueuesService.Application", "src\QueuesService\AgentPlatform.QueuesService.Application\AgentPlatform.QueuesService.Application.csproj", "{401777E3-B1F5-479C-9766-90CB55677625}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.QueuesService.Infrastructure", "src\AgentPlatform.QueuesService.Infrastructure\AgentPlatform.QueuesService.Infrastructure.csproj", "{A3434511-040C-46AA-A272-51CF39E2F8CE}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.QueuesService.Infrastructure", "src\QueuesService\AgentPlatform.QueuesService.Infrastructure\AgentPlatform.QueuesService.Infrastructure.csproj", "{A3434511-040C-46AA-A272-51CF39E2F8CE}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.QueuesService.Tests", "tests\AgentPlatform.QueuesService.Tests\AgentPlatform.QueuesService.Tests.csproj", "{84E16E90-D5E5-431B-B041-B0D44832B923}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WebApiGateway.RunStatusRepair", "src\AgentPlatform.WebApiGateway.RunStatusRepair\AgentPlatform.WebApiGateway.RunStatusRepair.csproj", "{F98A55A1-4C7A-442C-93F2-9B85B5C8FFBE}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.WebApiGateway.RunStatusRepair", "src\WebApiGateway\AgentPlatform.WebApiGateway.RunStatusRepair\AgentPlatform.WebApiGateway.RunStatusRepair.csproj", "{F98A55A1-4C7A-442C-93F2-9B85B5C8FFBE}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentCatalog.Domain", "src\AgentPlatform.AgentCatalog.Domain\AgentPlatform.AgentCatalog.Domain.csproj", "{46B005B0-AB3F-4C2A-8CD0-2CEA3CEE361D}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentCatalog.Domain", "src\AgentCatalog\AgentPlatform.AgentCatalog.Domain\AgentPlatform.AgentCatalog.Domain.csproj", "{46B005B0-AB3F-4C2A-8CD0-2CEA3CEE361D}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentCatalog.Application", "src\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj", "{757A4854-4DD3-4448-8BFB-D4E8C9045A69}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentCatalog.Application", "src\AgentCatalog\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj", "{757A4854-4DD3-4448-8BFB-D4E8C9045A69}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentCatalog.Infrastructure", "src\AgentPlatform.AgentCatalog.Infrastructure\AgentPlatform.AgentCatalog.Infrastructure.csproj", "{485E2304-CF2E-4BC9-B1A1-E1FE5DF98D07}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentCatalog.Infrastructure", "src\AgentCatalog\AgentPlatform.AgentCatalog.Infrastructure\AgentPlatform.AgentCatalog.Infrastructure.csproj", "{485E2304-CF2E-4BC9-B1A1-E1FE5DF98D07}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentCatalog.Tests", "tests\AgentPlatform.AgentCatalog.Tests\AgentPlatform.AgentCatalog.Tests.csproj", "{653BD671-24C2-4693-81D5-3E662F617206}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.PlatformApi.Security", "src\AgentPlatform.PlatformApi.Security\AgentPlatform.PlatformApi.Security.csproj", "{CB0690C9-0AE2-46E5-A94F-FBEA40C5B606}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.PlatformApi.Security", "src\PlatformApi\AgentPlatform.PlatformApi.Security\AgentPlatform.PlatformApi.Security.csproj", "{CB0690C9-0AE2-46E5-A94F-FBEA40C5B606}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.PlatformApi", "src\AgentPlatform.PlatformApi\AgentPlatform.PlatformApi.csproj", "{D1C991A1-D44E-483F-8DD0-7FDA28B1052C}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.PlatformApi", "src\PlatformApi\AgentPlatform.PlatformApi\AgentPlatform.PlatformApi.csproj", "{D1C991A1-D44E-483F-8DD0-7FDA28B1052C}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Coordination.Application", "src\AgentPlatform.Coordination.Application\AgentPlatform.Coordination.Application.csproj", "{4F2A2875-17E8-4091-B75C-715F5790CA9F}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Coordination.Application", "src\Coordination\AgentPlatform.Coordination.Application\AgentPlatform.Coordination.Application.csproj", "{4F2A2875-17E8-4091-B75C-715F5790CA9F}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Coordination.Infrastructure", "src\AgentPlatform.Coordination.Infrastructure\AgentPlatform.Coordination.Infrastructure.csproj", "{3C084B16-647B-4D99-9BEE-65DB4C90C65A}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Coordination.Infrastructure", "src\Coordination\AgentPlatform.Coordination.Infrastructure\AgentPlatform.Coordination.Infrastructure.csproj", "{3C084B16-647B-4D99-9BEE-65DB4C90C65A}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.PlatformApi.Tests", "tests\AgentPlatform.PlatformApi.Tests\AgentPlatform.PlatformApi.Tests.csproj", "{10897726-D3BC-41AC-B808-D00E4BD8AE7B}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Observability.OpenTelemetry", "src\AgentPlatform.Observability.OpenTelemetry\AgentPlatform.Observability.OpenTelemetry.csproj", "{D5AC84C8-478A-452A-8E09-3946438E7675}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Observability.OpenTelemetry", "src\Observability\AgentPlatform.Observability.OpenTelemetry\AgentPlatform.Observability.OpenTelemetry.csproj", "{D5AC84C8-478A-452A-8E09-3946438E7675}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Observability.OpenTelemetry.Tests", "tests\AgentPlatform.Observability.OpenTelemetry.Tests\AgentPlatform.Observability.OpenTelemetry.Tests.csproj", "{1C890EA4-AAD5-4D66-B2B0-C39A453E9D47}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Artifacts.Domain", "src\AgentPlatform.Artifacts.Domain\AgentPlatform.Artifacts.Domain.csproj", "{06E506D0-59CA-4E6B-A41A-A7ACC9D9AC46}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Artifacts.Domain", "src\Artifacts\AgentPlatform.Artifacts.Domain\AgentPlatform.Artifacts.Domain.csproj", "{06E506D0-59CA-4E6B-A41A-A7ACC9D9AC46}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Artifacts.Application", "src\AgentPlatform.Artifacts.Application\AgentPlatform.Artifacts.Application.csproj", "{E44B0626-2024-4337-9BC8-30B73476B3D5}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Artifacts.Application", "src\Artifacts\AgentPlatform.Artifacts.Application\AgentPlatform.Artifacts.Application.csproj", "{E44B0626-2024-4337-9BC8-30B73476B3D5}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Artifacts.Infrastructure", "src\AgentPlatform.Artifacts.Infrastructure\AgentPlatform.Artifacts.Infrastructure.csproj", "{904F14AD-66C3-4C25-B71C-E28DE12B8264}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Artifacts.Infrastructure", "src\Artifacts\AgentPlatform.Artifacts.Infrastructure\AgentPlatform.Artifacts.Infrastructure.csproj", "{904F14AD-66C3-4C25-B71C-E28DE12B8264}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Artifacts.S3", "src\AgentPlatform.Artifacts.S3\AgentPlatform.Artifacts.S3.csproj", "{BA592C6B-D50C-4EE7-8291-50A8522882D2}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Artifacts.S3", "src\Artifacts\AgentPlatform.Artifacts.S3\AgentPlatform.Artifacts.S3.csproj", "{BA592C6B-D50C-4EE7-8291-50A8522882D2}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Artifacts.Tests", "tests\AgentPlatform.Artifacts.Tests\AgentPlatform.Artifacts.Tests.csproj", "{4DEE130F-B703-40E9-B232-E3CFD64E8530}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "AgentCatalog", "AgentCatalog", "{7221462B-3316-0759-4B16-26DCA46C912E}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "AgentHarness", "AgentHarness", "{2D855902-89B8-CA19-3241-0F2B9B75CBCA}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "AgentRunner", "AgentRunner", "{A454E47A-28D0-44D2-2278-23667B87873F}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "AgentRuntime", "AgentRuntime", "{A8C1D7AD-E72F-31B9-BD0C-8C702CF690A8}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "AgentToolkit", "AgentToolkit", "{23A41308-A962-139F-2126-F1388838D833}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "ApprovalsHitl", "ApprovalsHitl", "{2705EA2E-9848-184C-62FA-FEEC923219FA}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Artifacts", "Artifacts", "{CA428472-38B1-8CEB-B37D-08A2BF5A54D7}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "AssetsService", "AssetsService", "{78F8807F-C26C-B76C-F4DC-F6D0113C0D8F}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Coordination", "Coordination", "{B948F9E9-319B-FE44-A0E4-5B87A87C188B}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "CredentialBroker", "CredentialBroker", "{F1EF7FF6-261F-E8B4-3A9D-0CD8BB3F3843}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "DataModel", "DataModel", "{DB6DCBD7-AB34-C07A-3D0F-9AD6D245AAD4}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "IdentityAccess", "IdentityAccess", "{714BB1DA-15A1-2CDC-46ED-B5FC2562A76E}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "LlmGateway", "LlmGateway", "{6C5D811E-F94D-404A-55C6-17B3EC5FDE89}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "MultiTenancy", "MultiTenancy", "{6A6FE3E0-9438-C9D9-E8A9-6AD7047535B9}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Observability", "Observability", "{3FDDA7A8-7464-35DE-49A5-0DB3B98819A9}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "PlatformApi", "PlatformApi", "{F9016754-4BE8-CB46-8516-868F68981502}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "ProjectsService", "ProjectsService", "{F86826E1-1D2C-F1E3-FBF5-ABC48F097FF3}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "QueuesService", "QueuesService", "{F6F3156C-4900-E099-FEB3-4CA7912EF5E2}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Skeleton", "Skeleton", "{2DC48099-4E9B-4B5A-9B91-15D3A8E59C8F}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "WebApiGateway", "WebApiGateway", "{A18CC8E1-D7BF-32C4-03CA-178AE16976A6}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "WorkflowRegistry", "WorkflowRegistry", "{0C88BA76-6DF8-3844-DEE0-2C9957C4367F}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -552,94 +594,115 @@ Global
 		{4DEE130F-B703-40E9-B232-E3CFD64E8530}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
-		{7B4A240D-463E-4BAC-8E86-47D3B5635813} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{B68E33B7-6940-4C45-A684-D7FCBFA64CD4} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{E10894F9-4027-42BF-AAA6-D624B6AFEF04} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{DDC206C1-4FDE-4171-B993-5FF68718CEC3} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{ED2E8420-F095-4F83-A71F-64D14EE29ACA} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{E86ADCB2-0C60-49BB-8849-CAB9AB224536} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{14E5808A-8BD3-42C9-8A99-777ECC08D221} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{689942C7-68C0-4487-97C5-53088C308AFF} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{B2972424-03A8-4FEB-96DD-A18BD3536FB1} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{522535AD-FA90-4FED-972C-72A1E437FDC4} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{BA593744-09F1-43F4-939F-280B98C4EE0D} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{E8794531-05FC-4490-B39E-9884BD9216A3} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{7221462B-3316-0759-4B16-26DCA46C912E} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{2D855902-89B8-CA19-3241-0F2B9B75CBCA} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{A454E47A-28D0-44D2-2278-23667B87873F} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{A8C1D7AD-E72F-31B9-BD0C-8C702CF690A8} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{23A41308-A962-139F-2126-F1388838D833} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{2705EA2E-9848-184C-62FA-FEEC923219FA} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{CA428472-38B1-8CEB-B37D-08A2BF5A54D7} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{78F8807F-C26C-B76C-F4DC-F6D0113C0D8F} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{B948F9E9-319B-FE44-A0E4-5B87A87C188B} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{F1EF7FF6-261F-E8B4-3A9D-0CD8BB3F3843} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{DB6DCBD7-AB34-C07A-3D0F-9AD6D245AAD4} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{714BB1DA-15A1-2CDC-46ED-B5FC2562A76E} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{6C5D811E-F94D-404A-55C6-17B3EC5FDE89} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{6A6FE3E0-9438-C9D9-E8A9-6AD7047535B9} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{3FDDA7A8-7464-35DE-49A5-0DB3B98819A9} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{F9016754-4BE8-CB46-8516-868F68981502} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{F86826E1-1D2C-F1E3-FBF5-ABC48F097FF3} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{F6F3156C-4900-E099-FEB3-4CA7912EF5E2} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{2DC48099-4E9B-4B5A-9B91-15D3A8E59C8F} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{A18CC8E1-D7BF-32C4-03CA-178AE16976A6} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{0C88BA76-6DF8-3844-DEE0-2C9957C4367F} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{7B4A240D-463E-4BAC-8E86-47D3B5635813} = {2DC48099-4E9B-4B5A-9B91-15D3A8E59C8F}
+		{B68E33B7-6940-4C45-A684-D7FCBFA64CD4} = {2DC48099-4E9B-4B5A-9B91-15D3A8E59C8F}
+		{E10894F9-4027-42BF-AAA6-D624B6AFEF04} = {2DC48099-4E9B-4B5A-9B91-15D3A8E59C8F}
+		{DDC206C1-4FDE-4171-B993-5FF68718CEC3} = {2DC48099-4E9B-4B5A-9B91-15D3A8E59C8F}
+		{ED2E8420-F095-4F83-A71F-64D14EE29ACA} = {2DC48099-4E9B-4B5A-9B91-15D3A8E59C8F}
+		{E86ADCB2-0C60-49BB-8849-CAB9AB224536} = {DB6DCBD7-AB34-C07A-3D0F-9AD6D245AAD4}
+		{14E5808A-8BD3-42C9-8A99-777ECC08D221} = {6A6FE3E0-9438-C9D9-E8A9-6AD7047535B9}
+		{689942C7-68C0-4487-97C5-53088C308AFF} = {6A6FE3E0-9438-C9D9-E8A9-6AD7047535B9}
+		{B2972424-03A8-4FEB-96DD-A18BD3536FB1} = {6A6FE3E0-9438-C9D9-E8A9-6AD7047535B9}
+		{522535AD-FA90-4FED-972C-72A1E437FDC4} = {3FDDA7A8-7464-35DE-49A5-0DB3B98819A9}
+		{BA593744-09F1-43F4-939F-280B98C4EE0D} = {3FDDA7A8-7464-35DE-49A5-0DB3B98819A9}
+		{E8794531-05FC-4490-B39E-9884BD9216A3} = {3FDDA7A8-7464-35DE-49A5-0DB3B98819A9}
 		{76712779-8535-40E4-B5D3-FEA50221C183} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
 		{844EE07A-3E4A-4B27-BCEC-C92B9CCE2695} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
-		{6FE2C385-08C2-4CB6-9997-CA7ED28A5246} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{A84E94F4-2BCC-4F39-B429-E3424F98DA1C} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{87998DB4-8DD7-4938-A855-C13320592828} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{AB3D155A-5CD9-4555-8405-E2F9ED6D06B4} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{6FE2C385-08C2-4CB6-9997-CA7ED28A5246} = {F1EF7FF6-261F-E8B4-3A9D-0CD8BB3F3843}
+		{A84E94F4-2BCC-4F39-B429-E3424F98DA1C} = {F1EF7FF6-261F-E8B4-3A9D-0CD8BB3F3843}
+		{87998DB4-8DD7-4938-A855-C13320592828} = {F1EF7FF6-261F-E8B4-3A9D-0CD8BB3F3843}
+		{AB3D155A-5CD9-4555-8405-E2F9ED6D06B4} = {F1EF7FF6-261F-E8B4-3A9D-0CD8BB3F3843}
 		{43D87730-B879-4686-8675-931897620E1B} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
-		{A1D5A9AA-0A63-4452-AD94-6C27CC5A6C76} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{AF91BD6E-97EC-4A8E-BCAA-468F005ACE53} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{3C70DE7B-E0EE-4233-A70B-031D5BB23DF1} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{6AC25829-AB4D-4DB4-977D-BB5C68061EE4} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{A1D5A9AA-0A63-4452-AD94-6C27CC5A6C76} = {0C88BA76-6DF8-3844-DEE0-2C9957C4367F}
+		{AF91BD6E-97EC-4A8E-BCAA-468F005ACE53} = {0C88BA76-6DF8-3844-DEE0-2C9957C4367F}
+		{3C70DE7B-E0EE-4233-A70B-031D5BB23DF1} = {0C88BA76-6DF8-3844-DEE0-2C9957C4367F}
+		{6AC25829-AB4D-4DB4-977D-BB5C68061EE4} = {0C88BA76-6DF8-3844-DEE0-2C9957C4367F}
 		{0F3EE53A-284B-40A6-AF55-59825B50445E} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
-		{96683B8D-6F36-41A6-A372-ECCCACE6A210} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{65AFF5E2-1E23-4835-8FB8-B290B313B253} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{96FEDAE2-6837-46B9-8951-A249A48BBF61} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{953E4568-A056-4D2E-9422-40619B91A435} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{4C251CE3-9E81-447A-B0E2-4F0E85F60BD7} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{2DC9C9B2-3060-43FD-A723-65D40E4C68C9} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{E150D035-0946-4696-A93E-26721510AE0D} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{96683B8D-6F36-41A6-A372-ECCCACE6A210} = {2705EA2E-9848-184C-62FA-FEEC923219FA}
+		{65AFF5E2-1E23-4835-8FB8-B290B313B253} = {2705EA2E-9848-184C-62FA-FEEC923219FA}
+		{96FEDAE2-6837-46B9-8951-A249A48BBF61} = {2705EA2E-9848-184C-62FA-FEEC923219FA}
+		{953E4568-A056-4D2E-9422-40619B91A435} = {2705EA2E-9848-184C-62FA-FEEC923219FA}
+		{4C251CE3-9E81-447A-B0E2-4F0E85F60BD7} = {2D855902-89B8-CA19-3241-0F2B9B75CBCA}
+		{2DC9C9B2-3060-43FD-A723-65D40E4C68C9} = {2D855902-89B8-CA19-3241-0F2B9B75CBCA}
+		{E150D035-0946-4696-A93E-26721510AE0D} = {2D855902-89B8-CA19-3241-0F2B9B75CBCA}
 		{525BF752-DA62-4A11-BD94-6B10A87CC65E} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
 		{A15B41BB-7F92-412B-9C2A-AB0CBD39FBC9} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
-		{3D2A2E20-BD37-4E35-AA1B-154F8CBD4B65} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{86399915-DC06-42EE-906A-F42B3DC420BE} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{DBB42714-F6D8-4473-878C-FAB5F92D3F01} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{3D2A2E20-BD37-4E35-AA1B-154F8CBD4B65} = {23A41308-A962-139F-2126-F1388838D833}
+		{86399915-DC06-42EE-906A-F42B3DC420BE} = {23A41308-A962-139F-2126-F1388838D833}
+		{DBB42714-F6D8-4473-878C-FAB5F92D3F01} = {23A41308-A962-139F-2126-F1388838D833}
 		{B43C14E5-AB11-46A4-96ED-C10DA4A9692A} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
-		{51573A2C-6ABC-4CC0-8968-3418F6545E35} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{3940A671-F774-430C-A3B1-8F5D91A6CCC0} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{FB5DDC1B-C669-4BDB-8375-52B27E3177E2} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{3305FE64-0366-4225-8FFB-AE55D828CAEB} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{75538CE4-CA1C-455B-84B2-0D0418DB364F} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{39B070FE-189C-4AB7-9414-3CC789C10ECB} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{19483E9D-9C8A-4BA3-B2C3-21D0D0518797} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{51573A2C-6ABC-4CC0-8968-3418F6545E35} = {A18CC8E1-D7BF-32C4-03CA-178AE16976A6}
+		{3940A671-F774-430C-A3B1-8F5D91A6CCC0} = {A18CC8E1-D7BF-32C4-03CA-178AE16976A6}
+		{FB5DDC1B-C669-4BDB-8375-52B27E3177E2} = {A18CC8E1-D7BF-32C4-03CA-178AE16976A6}
+		{3305FE64-0366-4225-8FFB-AE55D828CAEB} = {A18CC8E1-D7BF-32C4-03CA-178AE16976A6}
+		{75538CE4-CA1C-455B-84B2-0D0418DB364F} = {6C5D811E-F94D-404A-55C6-17B3EC5FDE89}
+		{39B070FE-189C-4AB7-9414-3CC789C10ECB} = {6C5D811E-F94D-404A-55C6-17B3EC5FDE89}
+		{19483E9D-9C8A-4BA3-B2C3-21D0D0518797} = {6C5D811E-F94D-404A-55C6-17B3EC5FDE89}
 		{D52C58D7-01F1-4F72-B6EE-AF7493B7363E} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
-		{6AE6027E-00E0-49BD-8783-6527DE38A318} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{6D549F12-BE3F-4E29-9249-6F3F6AB6B8DB} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{A8C588F9-ED4A-4D42-9AA0-F9DB692385B3} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{6AE6027E-00E0-49BD-8783-6527DE38A318} = {A8C1D7AD-E72F-31B9-BD0C-8C702CF690A8}
+		{6D549F12-BE3F-4E29-9249-6F3F6AB6B8DB} = {A8C1D7AD-E72F-31B9-BD0C-8C702CF690A8}
+		{A8C588F9-ED4A-4D42-9AA0-F9DB692385B3} = {A8C1D7AD-E72F-31B9-BD0C-8C702CF690A8}
 		{0A72E69A-296B-409F-817A-0BEFB390C020} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
 		{D8E58E27-C9FB-4BAE-B555-9AB24AB37034} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
 		{07153013-7873-4C07-9940-A49BBD17418F} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
-		{E3C56F3F-4046-49A5-A83E-9CABD6CA3C80} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{1EE5A050-F68C-449D-B21A-56D11B07BE69} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{7B0D5A87-8C72-4ACD-BBDD-0392BBC50557} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{82BE2821-4F97-4C13-ADAF-BE51C3CE4E6F} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{E3C56F3F-4046-49A5-A83E-9CABD6CA3C80} = {A454E47A-28D0-44D2-2278-23667B87873F}
+		{1EE5A050-F68C-449D-B21A-56D11B07BE69} = {A454E47A-28D0-44D2-2278-23667B87873F}
+		{7B0D5A87-8C72-4ACD-BBDD-0392BBC50557} = {A454E47A-28D0-44D2-2278-23667B87873F}
+		{82BE2821-4F97-4C13-ADAF-BE51C3CE4E6F} = {A454E47A-28D0-44D2-2278-23667B87873F}
 		{0CDD1820-5169-43AC-8777-CCE34953F916} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
-		{5CB57937-7455-45E7-A2DC-32A15DA4AB08} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{C806E6D1-9F6E-4660-9038-8A9FD02CC1EC} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{791870B1-5BD4-4B51-9861-EDFD038EC309} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{5CB57937-7455-45E7-A2DC-32A15DA4AB08} = {F86826E1-1D2C-F1E3-FBF5-ABC48F097FF3}
+		{C806E6D1-9F6E-4660-9038-8A9FD02CC1EC} = {F86826E1-1D2C-F1E3-FBF5-ABC48F097FF3}
+		{791870B1-5BD4-4B51-9861-EDFD038EC309} = {F86826E1-1D2C-F1E3-FBF5-ABC48F097FF3}
 		{88EED791-8E36-4656-AF4A-F277C8633EE4} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
-		{27BB1DBE-624D-48A1-A6E6-36841E76202D} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{1F15DED0-3A60-4178-BBDB-F5CDA1F4EAC4} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{24C07DCB-D464-4E11-9E0D-E9F8E0CB4617} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{27BB1DBE-624D-48A1-A6E6-36841E76202D} = {714BB1DA-15A1-2CDC-46ED-B5FC2562A76E}
+		{1F15DED0-3A60-4178-BBDB-F5CDA1F4EAC4} = {714BB1DA-15A1-2CDC-46ED-B5FC2562A76E}
+		{24C07DCB-D464-4E11-9E0D-E9F8E0CB4617} = {714BB1DA-15A1-2CDC-46ED-B5FC2562A76E}
 		{E9F76A5D-7E97-47BD-8927-0B21AA7AE8DE} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
-		{6E852201-B567-4448-85C3-5BBF7810AAF4} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{482A334A-0E5B-42FC-AE17-1486B9F04B81} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{E0C78B18-46C9-464A-9141-0AFC25429722} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{6E852201-B567-4448-85C3-5BBF7810AAF4} = {78F8807F-C26C-B76C-F4DC-F6D0113C0D8F}
+		{482A334A-0E5B-42FC-AE17-1486B9F04B81} = {78F8807F-C26C-B76C-F4DC-F6D0113C0D8F}
+		{E0C78B18-46C9-464A-9141-0AFC25429722} = {78F8807F-C26C-B76C-F4DC-F6D0113C0D8F}
 		{623B4835-890E-4250-A197-8B69019107B5} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
-		{B0713F14-3CEA-4D01-ABCB-66399374D9DA} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{401777E3-B1F5-479C-9766-90CB55677625} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{A3434511-040C-46AA-A272-51CF39E2F8CE} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{B0713F14-3CEA-4D01-ABCB-66399374D9DA} = {F6F3156C-4900-E099-FEB3-4CA7912EF5E2}
+		{401777E3-B1F5-479C-9766-90CB55677625} = {F6F3156C-4900-E099-FEB3-4CA7912EF5E2}
+		{A3434511-040C-46AA-A272-51CF39E2F8CE} = {F6F3156C-4900-E099-FEB3-4CA7912EF5E2}
 		{84E16E90-D5E5-431B-B041-B0D44832B923} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
-		{F98A55A1-4C7A-442C-93F2-9B85B5C8FFBE} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{46B005B0-AB3F-4C2A-8CD0-2CEA3CEE361D} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{757A4854-4DD3-4448-8BFB-D4E8C9045A69} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{485E2304-CF2E-4BC9-B1A1-E1FE5DF98D07} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{F98A55A1-4C7A-442C-93F2-9B85B5C8FFBE} = {A18CC8E1-D7BF-32C4-03CA-178AE16976A6}
+		{46B005B0-AB3F-4C2A-8CD0-2CEA3CEE361D} = {7221462B-3316-0759-4B16-26DCA46C912E}
+		{757A4854-4DD3-4448-8BFB-D4E8C9045A69} = {7221462B-3316-0759-4B16-26DCA46C912E}
+		{485E2304-CF2E-4BC9-B1A1-E1FE5DF98D07} = {7221462B-3316-0759-4B16-26DCA46C912E}
 		{653BD671-24C2-4693-81D5-3E662F617206} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
-		{CB0690C9-0AE2-46E5-A94F-FBEA40C5B606} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{D1C991A1-D44E-483F-8DD0-7FDA28B1052C} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{4F2A2875-17E8-4091-B75C-715F5790CA9F} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{3C084B16-647B-4D99-9BEE-65DB4C90C65A} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{CB0690C9-0AE2-46E5-A94F-FBEA40C5B606} = {F9016754-4BE8-CB46-8516-868F68981502}
+		{D1C991A1-D44E-483F-8DD0-7FDA28B1052C} = {F9016754-4BE8-CB46-8516-868F68981502}
+		{4F2A2875-17E8-4091-B75C-715F5790CA9F} = {B948F9E9-319B-FE44-A0E4-5B87A87C188B}
+		{3C084B16-647B-4D99-9BEE-65DB4C90C65A} = {B948F9E9-319B-FE44-A0E4-5B87A87C188B}
 		{10897726-D3BC-41AC-B808-D00E4BD8AE7B} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
-		{D5AC84C8-478A-452A-8E09-3946438E7675} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{D5AC84C8-478A-452A-8E09-3946438E7675} = {3FDDA7A8-7464-35DE-49A5-0DB3B98819A9}
 		{1C890EA4-AAD5-4D66-B2B0-C39A453E9D47} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
-		{06E506D0-59CA-4E6B-A41A-A7ACC9D9AC46} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{E44B0626-2024-4337-9BC8-30B73476B3D5} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{904F14AD-66C3-4C25-B71C-E28DE12B8264} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
-		{BA592C6B-D50C-4EE7-8291-50A8522882D2} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{06E506D0-59CA-4E6B-A41A-A7ACC9D9AC46} = {CA428472-38B1-8CEB-B37D-08A2BF5A54D7}
+		{E44B0626-2024-4337-9BC8-30B73476B3D5} = {CA428472-38B1-8CEB-B37D-08A2BF5A54D7}
+		{904F14AD-66C3-4C25-B71C-E28DE12B8264} = {CA428472-38B1-8CEB-B37D-08A2BF5A54D7}
+		{BA592C6B-D50C-4EE7-8291-50A8522882D2} = {CA428472-38B1-8CEB-B37D-08A2BF5A54D7}
 		{4DEE130F-B703-40E9-B232-E3CFD64E8530} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
 	EndGlobalSection
 EndGlobal

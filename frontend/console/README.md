@@ -8,7 +8,7 @@ write action is re-validated server-side by `AgentPlatform.WebApiGateway.Api`.
 ## Prerequisites
 
 - The real gateway running locally: from the repo root,
-  `dotnet run --project src/AgentPlatform.WebApiGateway.Api --urls http://localhost:5000`
+  `dotnet run --project src/WebApiGateway/AgentPlatform.WebApiGateway.Api --urls http://localhost:5000`
   with `ASPNETCORE_ENVIRONMENT=Development` set (enables the dev token issuer and Swagger).
 - Node 20+.
 

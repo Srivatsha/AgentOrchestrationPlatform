@@ -20,11 +20,11 @@ Every agent and session reads this file first. Keep it short and true; the detai
   - Domain references nothing.
   - Application references only Domain.
   - Only `Program.cs` imports Infrastructure.
-- `src/AgentPlatform.DataModel.Migrations/Scripts/Schema/NNNN_*.sql`: DbUp migrations, applied in number order.
+- `src/DataModel/AgentPlatform.DataModel.Migrations/Scripts/Schema/NNNN_*.sql`: DbUp migrations, applied in number order.
 - `tests/AgentPlatform.<Component>.Tests`: xUnit. Many integration tests need the real SQL Server.
 - `frontend/console`: React, Vite and Tailwind. Studio lives at `src/studio`, and tests run with vitest.
 - `scripts/dev-up.ps1` sets up the infrastructure and migrations. `scripts/dev-services-up.ps1` (and `.sh`) starts the three .NET hosts (Platform API, Agent Runner Worker, Credential Broker) and the Console.
-- `src/AgentPlatform.PlatformApi` is the one API host: it composes the Gateway, Workflow Registry and Approvals components (each keeps its own Domain/Application/Infrastructure), plus the trigger scheduler and SLA escalations as background services under SQL leases. Service routes live under `/internal/v1`.
+- `src/PlatformApi/AgentPlatform.PlatformApi` is the one API host: it composes the Gateway, Workflow Registry and Approvals components (each keeps its own Domain/Application/Infrastructure), plus the trigger scheduler and SLA escalations as background services under SQL leases. Service routes live under `/internal/v1`.
 
 ## Build and test
 ```powershell
@@ -47,7 +47,7 @@ cd frontend/console; npm run build; npx vitest run
 
 ## Isolation recipe for build chunks
 1. Create a worktree at a short path, such as `git worktree add C:\wt\<short> -b <branch> master`. Long paths fail with "Filename too long".
-2. Create your own database (`AgentPlatform<Chunk>`) by running `dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed` with the connection string pointed at it.
+2. Create your own database (`AgentPlatform<Chunk>`) by running `dotnet run --project src/DataModel/AgentPlatform.DataModel.Migrations -- --seed` with the connection string pointed at it.
 3. Point tests at that database with one environment variable, no overlay: `$env:AGENTPLATFORM_TEST_DATABASE = 'AgentPlatform<Chunk>'` (PowerShell) or `export AGENTPLATFORM_TEST_DATABASE=AgentPlatform<Chunk>` (bash), then `dotnet test` from your own worktree. Every test project reads it through `tests/Shared/TestDatabase.cs` (letters, digits and underscores only), and web-host test factories point the host connection strings at it. There is no fallback: an unset variable, or one naming `AgentPlatformDev`, stops the tests with a message. New test projects must link that file instead of writing a database name. To prove nothing leaks, sample `SELECT DISTINCT DB_NAME(dbid), hostprocess, program_name FROM sys.sysprocesses WHERE dbid = DB_ID('AgentPlatformDev')` during a long run: only the owner's service processes may appear.
 4. Use non-default ports, such as 61xx.
    Set `MSBUILDDISABLENODEREUSE=1` (or pass `-nodeReuse:false`) for every build and test, and run `dotnet build-server shutdown` when you finish. Idle MSBuild workers left behind by agents starved SQL Server of memory on this machine.

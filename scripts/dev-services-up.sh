@@ -117,7 +117,7 @@ step "Starting the Agent Runner Worker (no HTTP port)"
 # The Runner generates its service-token key pair into $KEY_DIR on first start (Development only, git-ignored); started FIRST so the
 # pair exists before the Platform API needs the public half.
 (cd "$REPO_ROOT" && DOTNET_ENVIRONMENT=Development ASPNETCORE_ENVIRONMENT=Development nohup dotnet run \
-    --project src/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj \
+    --project src/AgentRunner/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj \
     --no-build -- --PlatformApi:BaseAddress="http://localhost:$API_PORT" --ServiceAuth:DevKeyDirectory="$KEY_DIR" > "$LOG_DIR/runner.log" 2>&1 & echo $! > "$LOG_DIR/runner.pid")
 
 step "Waiting for the Runner to provide its service public key ($PUBLIC_KEY)"
@@ -136,11 +136,11 @@ echo "    Public key present."
 step "Starting the Platform API (http://localhost:$API_PORT): Gateway + Registry + Approvals routes, trigger scheduler, SLA escalations"
 # The configuration-key override, not --urls: the Platform API's appsettings.json sets the Kestrel endpoint.
 (cd "$REPO_ROOT" && ASPNETCORE_ENVIRONMENT=Development nohup dotnet run \
-    --project src/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj \
+    --project src/PlatformApi/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj \
     --no-build -- --Kestrel:Endpoints:Http:Url="http://localhost:$API_PORT" > "$LOG_DIR/platform-api.log" 2>&1 &)
 
 step "Starting the Credential Broker (http://localhost:$CREDENTIAL_BROKER_PORT)"
-(cd "$REPO_ROOT" && ASPNETCORE_ENVIRONMENT=Development nohup dotnet run --project src/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url="http://localhost:$CREDENTIAL_BROKER_PORT" > "$LOG_DIR/credential-broker.log" 2>&1 &)
+(cd "$REPO_ROOT" && ASPNETCORE_ENVIRONMENT=Development nohup dotnet run --project src/CredentialBroker/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url="http://localhost:$CREDENTIAL_BROKER_PORT" > "$LOG_DIR/credential-broker.log" 2>&1 &)
 
 step "Starting the Console (Studio UI) dev server"
 (cd "$REPO_ROOT/frontend/console" && VITE_GATEWAY_URL="http://localhost:$API_PORT" nohup npm run dev > "$LOG_DIR/console.log" 2>&1 &)

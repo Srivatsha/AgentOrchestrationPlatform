@@ -9,9 +9,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentHarness.Domain\AgentPlatform.AgentHarness.Domain.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentHarness.Application\AgentPlatform.AgentHarness.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentHarness.Infrastructure\AgentPlatform.AgentHarness.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentHarness\AgentPlatform.AgentHarness.Domain\AgentPlatform.AgentHarness.Domain.csproj" />
+    <ProjectReference Include="..\..\src\AgentHarness\AgentPlatform.AgentHarness.Application\AgentPlatform.AgentHarness.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentHarness\AgentPlatform.AgentHarness.Infrastructure\AgentPlatform.AgentHarness.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

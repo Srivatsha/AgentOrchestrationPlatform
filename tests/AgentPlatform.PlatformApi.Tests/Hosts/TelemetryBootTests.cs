@@ -234,7 +234,7 @@ public sealed class TelemetryBootTests
         Assert.NotNull(root);
         foreach (var host in new[] { "AgentPlatform.PlatformApi", "AgentPlatform.AgentRunner.Worker", "AgentPlatform.CredentialBroker.Api" })
         {
-            foreach (var file in Directory.GetFiles(Path.Combine(root!.FullName, "src", host), "appsettings*.json"))
+            foreach (var file in Directory.GetFiles(Path.Combine(root!.FullName, "src", host.Split('.')[1], host), "appsettings*.json"))
             {
                 var text = File.ReadAllText(file);
                 Assert.DoesNotContain("\"Endpoint\"", text, StringComparison.OrdinalIgnoreCase);

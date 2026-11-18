@@ -82,8 +82,8 @@ public sealed class ServiceTokenAndApprovalsClientTests
     [Fact]
     public void ServiceKeyAndAudience_AreSeparateFromTheUserTokens_AndThePlatformApiHoldsOnlyThePublicKey()
     {
-        var platform = ReadJson("src/AgentPlatform.PlatformApi/appsettings.Development.json");
-        var platformBase = ReadJson("src/AgentPlatform.PlatformApi/appsettings.json");
+        var platform = ReadJson("src/PlatformApi/AgentPlatform.PlatformApi/appsettings.Development.json");
+        var platformBase = ReadJson("src/PlatformApi/AgentPlatform.PlatformApi/appsettings.json");
 
         Assert.NotEqual(new ServiceAuthOptions().Audience, platformBase.GetProperty("Jwt").GetProperty("Audience").GetString());
         Assert.NotEqual(new ServiceAuthOptions().Issuer, platformBase.GetProperty("Jwt").GetProperty("Issuer").GetString());
@@ -95,7 +95,7 @@ public sealed class ServiceTokenAndApprovalsClientTests
         Assert.False(configured.TryGetProperty("PublicKeyPem", out _));
         Assert.False(configured.TryGetProperty("PrivateKeyPem", out _));
         Assert.False(configured.TryGetProperty("SigningKeyBase64", out _));
-        Assert.DoesNotContain("PRIVATE KEY", File.ReadAllText(RepoPath("src/AgentPlatform.AgentRunner.Worker/appsettings.Development.json")).Replace("PrivateKeyPem or PrivateKeyPath", string.Empty), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("PRIVATE KEY", File.ReadAllText(RepoPath("src/AgentRunner/AgentPlatform.AgentRunner.Worker/appsettings.Development.json")).Replace("PrivateKeyPem or PrivateKeyPath", string.Empty), StringComparison.OrdinalIgnoreCase);
     }
 
     private static string RepoPath(string repoRelativePath)

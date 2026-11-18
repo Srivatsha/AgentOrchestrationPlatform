@@ -64,7 +64,7 @@ fi
 echo "    Vault is up (dev-mode root token: devonly-root-token - see docker-compose.yml)."
 
 step "Applying schema migrations and dev-fixture seed data"
-MIGRATIONS_PROJECT="$REPO_ROOT/src/AgentPlatform.DataModel.Migrations"
+MIGRATIONS_PROJECT="$REPO_ROOT/src/DataModel/AgentPlatform.DataModel.Migrations"
 if [ "$USE_NATIVE_SQL" != "true" ]; then
     export AGENTPLATFORM_DATAMODEL_CONNECTIONSTRING='Server=localhost,1433;Database=AgentPlatformDev;User Id=sa;Password=DevOnly_Passw0rd!;TrustServerCertificate=True;'
 fi
@@ -79,7 +79,7 @@ else
     echo "  SQL Server : localhost,1433 (sa / DevOnly_Passw0rd!)"
 fi
 echo "  Vault      : http://localhost:8200 (dev root token: devonly-root-token)"
-echo "  Dev data   : dev tenant/user + ConnectorRegistry rows seeded (see src/AgentPlatform.DataModel.Migrations/Scripts/DevSeed)"
+echo "  Dev data   : dev tenant/user + ConnectorRegistry rows seeded (see src/DataModel/AgentPlatform.DataModel.Migrations/Scripts/DevSeed)"
 echo ""
-echo "Next: run the walking skeleton's Runner and WebApi (dotnet run --project src/AgentPlatform.Skeleton.Runner"
-echo "and src/AgentPlatform.Skeleton.WebApi) - see docs/local-development.md for the full walkthrough."
+echo "Next: run the walking skeleton's Runner and WebApi (dotnet run --project src/Skeleton/AgentPlatform.Skeleton.Runner"
+echo "and src/Skeleton/AgentPlatform.Skeleton.WebApi) - see docs/local-development.md for the full walkthrough."

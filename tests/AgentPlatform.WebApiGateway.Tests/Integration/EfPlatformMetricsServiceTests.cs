@@ -399,7 +399,7 @@ public sealed class EfPlatformMetricsServiceTests : IClassFixture<EfPlatformMetr
         string? path = null;
         while (directory is not null && path is null)
         {
-            var candidate = Path.Combine(directory.FullName, "src", "AgentPlatform.WebApiGateway.Infrastructure", "ExternalServices", "EfPlatformMetricsService.cs");
+            var candidate = Path.Combine(directory.FullName, "src", "WebApiGateway", "AgentPlatform.WebApiGateway.Infrastructure", "ExternalServices", "EfPlatformMetricsService.cs");
             path = File.Exists(candidate) ? candidate : null;
             directory = directory.Parent;
         }

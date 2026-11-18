@@ -1,0 +1,55 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.WorkflowRegistry.Infrastructure</RootNamespace>
+    <!--
+      build-walking-skeleton's Tier 0 finding, propagated to every project opening a real SQL
+      connection since: ASP.NET Core's InvariantGlobalization=true default breaks
+      Microsoft.Data.SqlClient with CultureNotFoundException at connection-open time. This
+      project's WorkflowRegistryDbContext opens real connections to `.\SRI`/AgentPlatformDev, so
+      it is pinned to false explicitly, matching build-data-model-migrations and
+      AgentPlatform.MultiTenancy.Infrastructure.
+    -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.WorkflowRegistry.Application\AgentPlatform.WorkflowRegistry.Application.csproj" />
+    <!-- The lease that makes the trigger scheduler a singleton across Platform API instances. -->
+    <ProjectReference Include="..\..\Coordination\AgentPlatform.Coordination.Infrastructure\AgentPlatform.Coordination.Infrastructure.csproj" />
+    <!-- The Agent Catalog's read contracts (and the SQL stores behind them) back IAgentPinResolver: the Registry reads pinned
+         agents and tools through those contracts, never through the Catalog's tables or DbContext. -->
+    <ProjectReference Include="..\..\AgentCatalog\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj" />
+    <ProjectReference Include="..\..\AgentCatalog\AgentPlatform.AgentCatalog.Infrastructure\AgentPlatform.AgentCatalog.Infrastructure.csproj" />
+    <!--
+      Real project dependency on Tier 1's Multi-Tenancy library (commit 30e9253) for tenant
+      scoping, per this chunk's own briefing: ITenantContextAccessor for the ambient tenant,
+      IHasTenant/TenantQueryFilterExtensions.ApplyTenantFilters for the EF Core global query
+      filter, TenantAwareModelCachingExtensions.UseTenantAwareModelCaching for the paired
+      model-cache fix, TenantId as the strongly-typed identifier - never reimplemented locally.
+      Referencing Infrastructure alone is sufficient; ProjectReference is transitive, so
+      MultiTenancy.Application's and MultiTenancy.Domain's public types are available too.
+    -->
+    <ProjectReference Include="..\..\MultiTenancy\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.WorkflowRegistry.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The one place concrete SDKs are referenced, per the Project structure convention. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.10" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />
+    <!-- Standard 5-field cron expression parsing for CronTrigger - a well-tested, single-purpose,
+         dependency-free library rather than a hand-rolled cron grammar. -->
+    <PackageReference Include="Cronos" Version="0.9.0" />
+  </ItemGroup>
+
+</Project>

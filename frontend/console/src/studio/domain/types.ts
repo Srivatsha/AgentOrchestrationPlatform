@@ -1,7 +1,7 @@
 // File: types.ts
 // The framework-agnostic graph document model this entire chunk is built around -- deliberately
 // mirroring the REAL wire shape of SaveDraftHttpRequest
-// (src/AgentPlatform.WorkflowRegistry.Api/Contracts/SaveDraftHttpRequest.cs) field-for-field
+// (src/WorkflowRegistry/AgentPlatform.WorkflowRegistry.Api/Contracts/SaveDraftHttpRequest.cs) field-for-field
 // (nodeId/nodeType/displayName/properties, edgeId/fromNodeId/toNodeId/conditionType,
 // startNodeId), not an independently-invented shape that would need a lossy translation layer at
 // publish time. Kept in its own file (rather than folded into the validator or the canvas state

@@ -107,7 +107,7 @@ public sealed class OpenTelemetryRunTraceTests : IAsyncLifetime
             new JsonDataConverter(new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.None }))));
         _app = builder.Build();
 
-        // The trace edge, registered exactly where src/AgentPlatform.PlatformApi/Program.cs registers it: first in the pipeline, before
+        // The trace edge, registered exactly where src/PlatformApi/AgentPlatform.PlatformApi/Program.cs registers it: first in the pipeline, before
         // everything else, with a predicate that decides whether an /internal/v1 caller is a platform service. This stand-in host has no
         // authentication and no /internal/v1 route, so its predicate trusts nobody; /runs is a public route and is always re-rooted.
         _app.UsePublicTraceEdge(_ => Task.FromResult(false));
