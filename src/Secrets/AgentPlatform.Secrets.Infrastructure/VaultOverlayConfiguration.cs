@@ -1,9 +1,9 @@
 // File: VaultOverlayConfiguration.cs
-// Database connection strings that carry credentials live in the vault (db/<component>-connection), but most components read them with
-// configuration.GetConnectionString(...) at registration. UseVaultConnectionStrings reads those secrets once, synchronously, at host build
-// time and overlays them as ConnectionStrings:<name> in a configuration provider the production guard knows to skip, so no component code
-// changes and the guard still refuses a password supplied through any OTHER source. A connection string the vault does not hold (integrated
-// security, workload identity) is left as configured.
+// Settings that live in the vault but that components read from IConfiguration at registration time (database connection strings that
+// carry credentials, db/<component>-connection; the Runner's public service-token key, service-auth/runner-public-key). Overlay reads each
+// mapped secret once, synchronously, at host build time and overlays it under its configuration key in a provider the production guard knows
+// to skip, so no component code changes and the guard still refuses a password supplied through any OTHER source. A setting the vault does
+// not hold (integrated security, workload identity, a public key file) is left as configured.
 
 using AgentPlatform.Secrets.Application;
 using AgentPlatform.Secrets.Domain;
@@ -30,14 +30,14 @@ internal sealed class VaultOverlayConfigurationProvider : ConfigurationProvider
     public VaultOverlayConfigurationProvider(Dictionary<string, string?> values) => Data = new Dictionary<string, string?>(values, StringComparer.OrdinalIgnoreCase);
 }
 
-/// <summary>Overlays vault-held connection strings onto configuration.</summary>
-public static class VaultConnectionStrings
+/// <summary>Overlays vault-held settings onto configuration.</summary>
+public static class VaultConfigOverlay
 {
-    /// <summary>Reads each mapped connection string secret and overlays it as ConnectionStrings:&lt;name&gt;.</summary>
+    /// <summary>Reads each mapped secret and overlays it under its configuration key.</summary>
     /// <param name="builder">The configuration builder to add the overlay to.</param>
     /// <param name="current">The configuration as built so far (used to find the provider and to run the guard).</param>
     /// <param name="environment">The host environment.</param>
-    /// <param name="map">Connection string name to the logical secret name.</param>
+    /// <param name="map">Full configuration key (for example ConnectionStrings:Gateway) to the logical secret name.</param>
     /// <param name="time">An optional clock (tests).</param>
     /// <param name="handler">An optional HTTP handler (tests).</param>
     /// <exception cref="SecretConfigurationException">The production guard refused the configuration, or the provider is invalid.</exception>
@@ -68,11 +68,11 @@ public static class VaultConnectionStrings
             try
             {
                 var value = store.GetAsync(secret, CancellationToken.None).GetAwaiter().GetResult();
-                values[$"ConnectionStrings:{name}"] = value.Reveal();
+                values[name] = value.Reveal();
             }
             catch (SecretNotFoundException)
             {
-                // Not stored in the vault: the configured (integrated security) connection string stays in use.
+                // Not stored in the vault: the configured value (integrated security, a key file) stays in use.
             }
         }
 

@@ -5,6 +5,7 @@
 // ignore their legacy settings. In Development with no provider it is inactive and the legacy settings (user secrets) keep working.
 
 using AgentPlatform.Secrets.Domain;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace AgentPlatform.Secrets.Application;
@@ -18,6 +19,13 @@ public sealed record SecretsSeamState(bool Active, string Provider, bool IsDevel
 /// <summary>Service collection helpers for components that consume the seam.</summary>
 public static class SecretsSeamExtensions
 {
+    /// <summary>Tells whether the seam is active from configuration alone (for code that runs before the service collection is built).</summary>
+    /// <param name="configuration">Host configuration.</param>
+    /// <param name="isDevelopment">Whether the host environment is Development.</param>
+    /// <returns>True when Secrets:Provider is set, or the environment is not Development.</returns>
+    public static bool IsSeamActive(IConfiguration configuration, bool isDevelopment) =>
+        !string.IsNullOrWhiteSpace(configuration[$"{SecretsOptions.SectionName}:Provider"]) || !isDevelopment;
+
     /// <summary>Gets the seam state recorded by AddPlatformSecrets, if it ran before this call.</summary>
     /// <param name="services">The service collection.</param>
     /// <returns>The state, or null when AddPlatformSecrets was not called (legacy settings apply).</returns>

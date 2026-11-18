@@ -23,6 +23,9 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 
+using AgentPlatform.Secrets.Application;
+using AgentPlatform.Secrets.Domain;
+
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
@@ -69,15 +72,19 @@ public sealed class ServiceTokenIssuer
     private readonly ServiceAuthOptions _options;
     private readonly TimeProvider _timeProvider;
     private readonly object _keyLock = new();
+    private readonly IPlatformSecretProvider? _secrets;
     private RsaSecurityKey? _key;
+    private string? _keyVersion;
 
     /// <summary>Creates the issuer.</summary>
     /// <param name="options">Service-auth settings.</param>
     /// <param name="timeProvider">Clock, injectable for tests.</param>
-    public ServiceTokenIssuer(IOptions<ServiceAuthOptions> options, TimeProvider timeProvider)
+    /// <param name="secrets">The secrets provider; present only when the secrets seam is active, in which case the private key comes from it.</param>
+    public ServiceTokenIssuer(IOptions<ServiceAuthOptions> options, TimeProvider timeProvider, IPlatformSecretProvider? secrets = null)
     {
         _options = options.Value;
         _timeProvider = timeProvider;
+        _secrets = secrets;
     }
 
     /// <summary>Mints a service token for one tenant.</summary>
@@ -132,20 +139,22 @@ public sealed class ServiceTokenIssuer
 
     private RsaSecurityKey LoadKey()
     {
-        if (_key is not null)
+        // With the secrets seam the key's version is checked on every mint (a cached lookup), so a rotated private key is used without a restart.
+        SecretValue? fromProvider = _secrets?.GetAsync(SecretNames.RunnerPrivateKey).GetAwaiter().GetResult();
+        if (_key is not null && (fromProvider is null || fromProvider.Version == _keyVersion))
         {
             return _key;
         }
 
         lock (_keyLock)
         {
-            if (_key is not null)
+            if (_key is not null && (fromProvider is null || fromProvider.Version == _keyVersion))
             {
                 return _key;
             }
 
-            var pem = _options.PrivateKeyPem;
-            if (string.IsNullOrWhiteSpace(pem) && !string.IsNullOrWhiteSpace(_options.PrivateKeyPath) && File.Exists(_options.PrivateKeyPath))
+            var pem = fromProvider?.Reveal() ?? _options.PrivateKeyPem;
+            if (fromProvider is null && string.IsNullOrWhiteSpace(pem) && !string.IsNullOrWhiteSpace(_options.PrivateKeyPath) && File.Exists(_options.PrivateKeyPath))
             {
                 pem = File.ReadAllText(_options.PrivateKeyPath);
             }
@@ -176,6 +185,7 @@ public sealed class ServiceTokenIssuer
             }
 
             _key = new RsaSecurityKey(rsa);
+            _keyVersion = fromProvider?.Version;
             return _key;
         }
     }

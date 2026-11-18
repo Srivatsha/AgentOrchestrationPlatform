@@ -60,4 +60,36 @@ public static class SecretsServiceCollectionExtensions
         services.AddHostedService<SecretsHostedService>();
         return services;
     }
+
+    /// <summary>Registers the Credential Broker's secret store (its own path prefix, no platform provider).</summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configuration">Host configuration.</param>
+    /// <param name="environment">The host environment.</param>
+    /// <param name="time">An optional clock (tests).</param>
+    /// <param name="handler">An optional HTTP handler for the adapter (tests).</param>
+    /// <returns>The same collection.</returns>
+    /// <exception cref="SecretConfigurationException">Invalid settings, or a production start with a secret in configuration.</exception>
+    /// <remarks>
+    /// Steps:
+    /// 1. Bind and validate the settings; run the production guard unless Development.
+    /// 2. When no provider is configured in Development, register nothing (the Broker then uses its in-memory backend).
+    /// 3. Otherwise register the adapter built with the Secrets:Broker overrides as ISecretStore (it may also implement ISecretLeaseStore).
+    /// </remarks>
+    public static IServiceCollection AddBrokerSecretStore(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment, TimeProvider? time = null, HttpMessageHandler? handler = null)
+    {
+        var options = new SecretsOptions();
+        configuration.GetSection(SecretsOptions.SectionName).Bind(options);
+        options.Validate();
+        var isDevelopment = environment.IsDevelopment();
+        ProductionSecretGuard.Enforce(configuration, isDevelopment);
+        if (!(options.IsExplicit || !isDevelopment))
+        {
+            return services;
+        }
+
+        var clock = time ?? TimeProvider.System;
+        services.TryAddSingleton(clock);
+        services.AddSingleton(_ => SecretStoreFactory.Create(configuration, options, isDevelopment, clock, Environment.GetEnvironmentVariable, broker: true, handler));
+        return services;
+    }
 }

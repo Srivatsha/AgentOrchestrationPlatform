@@ -30,6 +30,7 @@ using AgentPlatform.LlmGateway.Application.Services;
 using AgentPlatform.LlmGateway.Infrastructure.ExternalServices;
 using AgentPlatform.LlmGateway.Infrastructure.Persistence;
 using AgentPlatform.LlmGateway.Infrastructure.Security;
+using AgentPlatform.Secrets.Application;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -228,10 +229,19 @@ public static class LlmGatewayServiceCollectionExtensions
     private static void AddProviderKeyStorage(IServiceCollection services, IConfiguration configuration)
     {
         var keyOptions = configuration.GetSection(ProviderKeyOptions.SectionName).Get<ProviderKeyOptions>() ?? new ProviderKeyOptions();
-        var ring = keyOptions.BuildKeyRing();
-        if (ring is not null)
+        if (services.GetSecretsSeamState() is { Active: true })
         {
-            services.AddSingleton(new AesGcmProviderKeyCipher(ring.Keys, ring.ActiveId));
+            // build-vault-secrets: the key-encryption key ring comes from the secrets provider (llm/provider-kek-ring) and is swapped in
+            // place on rotation. The legacy LlmGateway:ProviderKeys settings are ignored here (and refused by the production guard).
+            ProviderKeyRingSeam.Register(services);
+        }
+        else
+        {
+            var ring = keyOptions.BuildKeyRing();
+            if (ring is not null)
+            {
+                services.AddSingleton(new AesGcmProviderKeyCipher(ring.Keys, ring.ActiveId));
+            }
         }
 
         var vaultOptions = configuration.GetSection(VaultProviderKeyOptions.SectionName).Get<VaultProviderKeyOptions>() ?? new VaultProviderKeyOptions();
@@ -254,9 +264,10 @@ public static class LlmGatewayServiceCollectionExtensions
                 "LlmGateway:Vault:Address must use https:// (loopback http:// is allowed only for local dev-mode Vault) - refusing to send X-Vault-Token over a non-loopback, non-TLS connection.");
         }
 
-        if (string.IsNullOrWhiteSpace(vaultOptions.Token))
+        var tokenFromFile = !string.IsNullOrWhiteSpace(vaultOptions.TokenPath);
+        if (!tokenFromFile && string.IsNullOrWhiteSpace(vaultOptions.Token))
         {
-            throw new InvalidOperationException("LlmGateway:Vault:Token is required when LlmGateway:Vault:Address is set (supply it via user-secrets or an environment variable, never appsettings).");
+            throw new InvalidOperationException("LlmGateway:Vault:Token (user secrets, Development only) or LlmGateway:Vault:TokenPath (a mounted token file, for example a Vault Agent sink) is required when LlmGateway:Vault:Address is set.");
         }
 
         // Fail at startup, not at the first delete, when the prefix is not a KV v2 data path.
@@ -267,11 +278,21 @@ public static class LlmGatewayServiceCollectionExtensions
         }
 
         var vaultToken = vaultOptions.Token;
-        services.AddHttpClient<VaultHttpProviderKeyVault>(client =>
+        var vaultClient = services.AddHttpClient<VaultHttpProviderKeyVault>(client =>
         {
             client.BaseAddress = vaultUri;
-            client.DefaultRequestHeaders.Add("X-Vault-Token", vaultToken);
-        }).RemoveAllLoggers();
+            if (!tokenFromFile)
+            {
+                client.DefaultRequestHeaders.Add("X-Vault-Token", vaultToken);
+            }
+        });
+        if (tokenFromFile)
+        {
+            var tokenPath = vaultOptions.TokenPath;
+            vaultClient.AddHttpMessageHandler(() => new VaultTokenFileHandler(tokenPath));
+        }
+
+        vaultClient.RemoveAllLoggers();
         services.AddSingleton<IProviderKeyVault>(sp =>
             new VaultHttpProviderKeyVault(
                 sp.GetRequiredService<System.Net.Http.IHttpClientFactory>().CreateClient(nameof(VaultHttpProviderKeyVault)),

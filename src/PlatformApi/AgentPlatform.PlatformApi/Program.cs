@@ -26,6 +26,9 @@ using AgentPlatform.PlatformApi.InProcess;
 using AgentPlatform.PlatformApi.Security.Authentication;
 using AgentPlatform.PlatformApi.Security.Authorization;
 using AgentPlatform.PlatformApi.Security.Principals;
+using AgentPlatform.Secrets.Application;
+using AgentPlatform.Secrets.Domain;
+using AgentPlatform.Secrets.Infrastructure;
 using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.WebApiGateway.Api.Controllers;
 using AgentPlatform.WebApiGateway.Infrastructure.DependencyInjection;
@@ -45,6 +48,17 @@ builder.Host.UseNLog();
 
 // Telemetry (build-opentelemetry): the ONE adapter call. OTLP export only when Observability:Exporter=Otlp and an endpoint is set.
 builder.Services.AddPlatformTelemetry(builder.Configuration);
+
+// --- Secrets seam (build-vault-secrets). Outside Development this host refuses to start when a secret sits in configuration, and reads the
+// settings below from the vault instead: the database connection string when it carries credentials, the user-token signing key, and the
+// Runner's PUBLIC service-token key (this host never receives the private key). In Development with no Secrets:Provider nothing changes.
+VaultConfigOverlay.Overlay(builder.Configuration, builder.Configuration, builder.Environment, new Dictionary<string, SecretName>
+{
+    ["ConnectionStrings:Gateway"] = SecretNames.DatabaseConnection("platform"),
+    ["Jwt:SigningKeyBase64"] = SecretNames.UserTokenSigningKey,
+    ["ServiceAuth:PublicKeyPem"] = SecretNames.RunnerPublicKey,
+});
+builder.Services.AddPlatformSecrets(builder.Configuration, builder.Environment);
 
 // --- One database by default. The merged host reads ConnectionStrings:Gateway (required, validated by AddWebApiGatewayCore)
 // and lets the component-specific names default to it, so no component silently falls back to a hardcoded local instance.
