@@ -19,12 +19,14 @@ export interface WorkflowDefinitionSummary {
   name: string;
   description: string | null;
   projectId: string | null;
+  /** Absent or null when the workflow has no project or the caller cannot reach it. */
+  projectName?: string | null;
   createdAtUtc: string;
 }
 
 /** Contract for creating, listing, and loading workflow definitions against the real Registry. */
 export interface IWorkflowDefinitionClient {
-  /** Creates a brand-new, empty workflow definition. Throws `ApiError` with status 409 if the name is already taken in this tenant. */
+  /** Creates a brand-new, empty workflow definition. Throws `ApiError` with status 409 if the name is not available in the workflow's project (the same name may exist in another project; the message stays generic: "That name isn't available in this project."). */
   createWorkflow(name: string, description: string | null, projectId: string | null, createdBy: string): Promise<{ workflowId: string }>;
 
   /** Lists workflow definitions, optionally narrowed to one project. */
@@ -43,7 +45,7 @@ export interface IWorkflowDefinitionClient {
   getLatestDraft(workflowId: string): Promise<WorkflowGraph | null>;
 
   /** Added 2026-11-01 (Edit Workflow UX gap): renames a workflow and/or replaces its description
-   * in place. Throws `ApiError` with status 409 if the new name is already taken in this tenant,
+   * in place. Throws `ApiError` with status 409 if the new name is not available in the workflow's project (generic by design),
    * or 404 if the workflow isn't visible to this tenant. */
   updateWorkflow(workflowId: string, name: string, description: string | null): Promise<void>;
 

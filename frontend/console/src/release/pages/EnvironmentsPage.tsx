@@ -188,7 +188,7 @@ export function EnvironmentsPage() {
             </thead>
             <tbody>
               {items.map((item) => (
-                <WorkflowRow key={item.workflowId} item={item} environments={environments} projectName={projectName(item.projectId)} />
+                <WorkflowRow key={item.workflowId} item={item} environments={environments} projectName={item.projectName ?? projectName(item.projectId)} />
               ))}
             </tbody>
           </table>

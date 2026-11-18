@@ -10,7 +10,7 @@ The inbox has two tabs, **Pending** and **Resolved**. The tab is held in the pag
 
 Each row shows:
 
-- the step that is waiting, and the workflow and version,
+- the step that is waiting, and the workflow and version, with the workflow's project beside it (workflow names are only unique inside a project),
 - a link to the run,
 - who it is waiting on (the real person or role it is assigned to),
 - the **SLA**: the deadline for a decision. A task past its deadline is marked **overdue** in red.

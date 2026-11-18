@@ -75,3 +75,18 @@ describe('RunTable', () => {
     expect(screen.getByText('No runs to show.')).toBeInTheDocument();
   });
 });
+
+describe('RunTable same-named workflows', () => {
+  it('shows each run\'s own project so identical workflow names stay distinguishable', () => {
+    const a = makeRun({ runId: 'run-a', workflowName: 'Intake', projectName: 'Claims' });
+    const b = makeRun({ runId: 'run-b', workflowName: 'Intake', projectName: 'Underwriting' });
+    render(
+      <MemoryRouter>
+        <RunTable runs={[a, b]} />
+      </MemoryRouter>,
+    );
+    expect(screen.getAllByText('Intake')).toHaveLength(2);
+    expect(screen.getByText('Claims')).toBeInTheDocument();
+    expect(screen.getByText('Underwriting')).toBeInTheDocument();
+  });
+});

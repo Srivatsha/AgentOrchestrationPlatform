@@ -127,6 +127,8 @@ export interface AgentWorkflowUsage {
   workflowId: string;
   workflowName: string;
   projectId: string | null;
+  /** Absent or null when the workflow has no project or the caller cannot reach it. */
+  projectName?: string | null;
   workflowVersionId: string;
   workflowVersionNumber: number;
   workflowVersionStatus: string;

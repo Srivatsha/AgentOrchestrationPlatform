@@ -11,6 +11,7 @@ import { useCanDo } from '../auth/permissionMatrix';
 import { Link } from 'react-router-dom';
 import { ApprovalStatusBadge } from './StatusBadge';
 import { ApprovalResolveDialog } from './ApprovalResolveDialog';
+import { WorkflowNameWithProject } from './WorkflowNameWithProject';
 import { assigneeLabel, formatDueIn, workflowLabel } from './approvalFormat';
 import type { ApprovalDecision, ApprovalTask } from '../api/types';
 import type { ResolveOutcome } from '../hooks/useResolveApproval';
@@ -90,7 +91,9 @@ export function ApprovalTaskList({ tasks, outcomes, onResolve, onDecided }: Appr
           {tasks.map((task) => (
             <tr key={task.taskId} data-testid={`approval-row-${task.taskId}`}>
               <td className="text-ink">{task.nodeName}</td>
-              <td className="text-ink-soft">{workflowLabel(task)}</td>
+              <td className="text-ink-soft">
+                <WorkflowNameWithProject name={workflowLabel(task)} projectName={task.projectName} />
+              </td>
               <td>
                 <Link to={`/runs/${task.runId}`} className="font-mono text-xs text-accent hover:underline" aria-label={`Open run ${task.runId}`}>
                   {task.runId.slice(0, 8)}

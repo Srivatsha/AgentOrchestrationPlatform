@@ -80,7 +80,8 @@ import { useConnectorCatalog } from '../state/useConnectorCatalog';
 import { useCanvasController } from '../state/useCanvasController';
 import { useCanvasLayout } from '../state/useCanvasLayout';
 import { useGraphStore } from '../state/useGraphStore';
-import { useWorkflowName } from '../state/useWorkflowName';
+import { useWorkflowIdentity } from '../state/useWorkflowName';
+import { WorkflowNameWithProject } from '../../components/WorkflowNameWithProject';
 import type { GraphAction } from '../state/graphHistoryReducer';
 import { ApiError } from '../../api/errors';
 import { HttpWorkflowPublishClient } from '../api/publishClient';
@@ -173,7 +174,7 @@ export function WorkflowStudioPage() {
   const [draftError, setDraftError] = useState<string | null>(null);
   // Added 2026-11-01, per the user's own request to show the open workflow's real name instead of
   // its raw GUID near the toolbar - see useWorkflowName.ts's own header for the resolution order.
-  const workflowName = useWorkflowName(workflowId, selectedProjectId);
+  const { name: workflowName, projectName: workflowProjectName } = useWorkflowIdentity(workflowId, selectedProjectId);
 
   // Node/edge selection (incl. multi-select), Connect-mode clicks, shortcuts, fit and search live in
   // useCanvasController - called below, once the graph store and layout exist.
@@ -737,7 +738,7 @@ export function WorkflowStudioPage() {
           )}
           {!draftLoading && !draftError && workflowId && (
             <span className="text-[11px] text-ink-muted" title={workflowId}>
-              {workflowName ?? workflowId}
+              <WorkflowNameWithProject name={workflowName ?? workflowId} projectName={workflowProjectName} hideProject={!!selectedProjectId} />
             </span>
           )}
         </Toolbar>
