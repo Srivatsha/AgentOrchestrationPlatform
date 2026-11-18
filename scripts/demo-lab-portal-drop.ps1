@@ -6,14 +6,14 @@
     copy each PDF into demo-lab/.local/portal/invoices/<VENDORCODE>/; merge the batch manifest into the portal's
     root manifest.json (entries keyed by file name, so earlier drops stay listed). The portal rescans on every request.
 .PARAMETER Count
-    Number of invoices (1 to 1000).
+    Number of invoices (1 to 1000; default 20).
 .PARAMETER Seed
     Generator seed (default: derived from the clock).
 .PARAMETER UseContainerSql
     The lab uses the SQL container instead of .\SRI.
 #>
 [CmdletBinding()]
-param([Parameter(Mandatory = $true)][ValidateRange(1, 1000)][int]$Count, [int]$Seed = 0, [switch]$UseContainerSql)
+param([ValidateRange(1, 1000)][int]$Count = 20, [int]$Seed = 0, [switch]$UseContainerSql)
 
 . (Join-Path $PSScriptRoot 'demo-lab-common.ps1')
 

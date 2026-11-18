@@ -295,12 +295,20 @@ function Assert-Docker {
 }
 
 # Runs docker compose for the lab with the env file (when present) and the given profiles and arguments.
+# Steps: build the argument list; run docker with stderr merged into the output and printed as plain text, because
+# docker compose writes its normal progress ("Network ... Creating") to stderr and Windows PowerShell 5.1 under
+# ErrorActionPreference 'Stop' would turn that into a terminating NativeCommandError; then judge success by the exit code only.
 function Invoke-LabCompose {
     param([string[]]$Profiles, [string[]]$ComposeArgs)
     $a = @('compose', '-f', $script:Compose)
     if (Test-Path $script:EnvFile) { $a += @('--env-file', $script:EnvFile) }
     foreach ($p in $Profiles) { $a += @('--profile', $p) }
     $a += $ComposeArgs
-    & docker @a
-    if ($LASTEXITCODE -ne 0) { throw "docker compose failed with exit code $LASTEXITCODE." }
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & docker @a 2>&1 | ForEach-Object { Write-Host "$_" }
+        $code = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $prevPref }
+    if ($code -ne 0) { throw "docker compose failed with exit code $code." }
 }

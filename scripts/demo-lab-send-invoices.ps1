@@ -6,14 +6,14 @@
     send each PDF by SMTP (127.0.0.1:6625) to ap-invoices@demo.local from a per-vendor address; print counts per case type
     and the manifest path (the expected-outcome answer key); verify delivery through the mail server API.
 .PARAMETER Count
-    Number of invoices (1 to 1000).
+    Number of invoices (1 to 1000; default 20).
 .PARAMETER Seed
     Generator seed (default: derived from the clock so each send differs).
 .PARAMETER UseContainerSql
     The lab uses the SQL container instead of .\SRI.
 #>
 [CmdletBinding()]
-param([Parameter(Mandatory = $true)][ValidateRange(1, 1000)][int]$Count, [int]$Seed = 0, [switch]$UseContainerSql)
+param([ValidateRange(1, 1000)][int]$Count = 20, [int]$Seed = 0, [switch]$UseContainerSql)
 
 . (Join-Path $PSScriptRoot 'demo-lab-common.ps1')
 
