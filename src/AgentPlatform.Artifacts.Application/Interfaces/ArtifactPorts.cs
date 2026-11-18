@@ -1,4 +1,4 @@
-// File: ArtifactPorts.cs
+﻿// File: ArtifactPorts.cs
 // The ports of the artifact store (build-connector-framework D8, C37-C41, C48-C50). Everything is addressed by ArtifactKey (backend)
 // or by tenant plus artifact id (metadata): there is no overload that takes a path or a free string.
 //
@@ -76,6 +76,16 @@ public interface IArtifactMetadataStore : IArtifactMetadataReader
 
     /// <summary>Inserts the Pending row (step one of the write order, C39).</summary>
     Task InsertPendingAsync(NewArtifactRow row, CancellationToken cancellationToken);
+
+    /// <summary>Checks the quotas and inserts the Pending row as ONE step serialised per tenant (a tenant-scoped applock inside a transaction), so parallel
+    /// writers at the boundary cannot all pass the check (S11).</summary>
+    /// <param name="row">The row to insert.</param>
+    /// <param name="maxArtifactsPerRun">Artifacts per run.</param>
+    /// <param name="maxBytesPerRun">Plaintext bytes per run.</param>
+    /// <param name="maxBytesPerTenant">Plaintext bytes per tenant.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    /// <returns>Null when the row was inserted; otherwise ARTIFACT_RUN_QUOTA or ARTIFACT_TENANT_QUOTA and nothing was inserted.</returns>
+    Task<string?> InsertPendingWithinQuotaAsync(NewArtifactRow row, int maxArtifactsPerRun, long maxBytesPerRun, long maxBytesPerTenant, CancellationToken cancellationToken);
 
     /// <summary>Sets Committed with the encryption parameters (last step of the write order).</summary>
     Task CommitAsync(Guid tenantId, Guid artifactId, ArtifactCrypto crypto, CancellationToken cancellationToken);

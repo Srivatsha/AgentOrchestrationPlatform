@@ -1,4 +1,4 @@
-// File: S3AndArchitectureTests.cs
+﻿// File: S3AndArchitectureTests.cs
 // Tests of the S3 adapter against a FAKE IAmazonS3 (a DispatchProxy that keeps objects in memory; no real S3 or MinIO is used here: the
 // opt-in MinIO test below runs only when AGENTPLATFORM_TEST_S3_ENDPOINT is set), of the S3 credential rules (C52), and the architecture
 // rules of the artifact projects: only the S3 adapter references the AWS SDK, and no appsettings file in the repository carries key
@@ -21,9 +21,27 @@ using static AgentPlatform.Artifacts.Tests.ArtifactTestSupport;
 
 namespace AgentPlatform.Artifacts.Tests;
 
+/// <summary>A fact that is reported as Skipped, not Passed, when a named environment variable is not set (Q11).</summary>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class FactWhenEnvironmentVariableAttribute : FactAttribute
+{
+    /// <summary>Creates the attribute.</summary>
+    /// <param name="variable">The variable that must be set and non-empty for the test to run.</param>
+    public FactWhenEnvironmentVariableAttribute(string variable)
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(variable)))
+        {
+            Skip = $"Set {variable} to run this test against a real endpoint.";
+        }
+    }
+}
+
 /// <summary>An in-memory IAmazonS3 that records the requests the adapter makes.</summary>
 public class FakeS3 : DispatchProxy
 {
+    /// <summary>When set, GetObjectAsync throws this exception (S2 tests).</summary>
+    public Exception? FailWith { get; set; }
+
     /// <summary>Objects by key.</summary>
     public Dictionary<string, byte[]> Objects { get; } = new(StringComparer.Ordinal);
 
@@ -55,6 +73,11 @@ public class FakeS3 : DispatchProxy
                 return Completed(targetMethod, new PutObjectResponse());
             case "GetObjectAsync":
                 var get = (GetObjectRequest)args![0]!;
+                if (FailWith is not null)
+                {
+                    return Failed(targetMethod, FailWith);
+                }
+
                 if (!Objects.TryGetValue(get.Key, out var data))
                 {
                     return Failed(targetMethod, new AmazonS3Exception("missing", ErrorType.Sender, "NoSuchKey", "req", HttpStatusCode.NotFound));
@@ -182,15 +205,11 @@ public sealed class S3AndArchitectureTests
         }
     }
 
-    /// <summary>Opt-in: against a real S3-compatible endpoint (for example MinIO) named by AGENTPLATFORM_TEST_S3_ENDPOINT; returns at once when it is not set (it is not set in this environment).</summary>
-    [Fact]
+    /// <summary>Opt-in: against a real S3-compatible endpoint (for example MinIO) named by AGENTPLATFORM_TEST_S3_ENDPOINT; reported as Skipped (never Passed) when the variable is not set (Q11).</summary>
+    [FactWhenEnvironmentVariable("AGENTPLATFORM_TEST_S3_ENDPOINT")]
     public async Task S3Adapter_AgainstARealEndpoint_WhenConfigured()
     {
-        var endpoint = Environment.GetEnvironmentVariable("AGENTPLATFORM_TEST_S3_ENDPOINT");
-        if (string.IsNullOrWhiteSpace(endpoint))
-        {
-            return;
-        }
+        var endpoint = Environment.GetEnvironmentVariable("AGENTPLATFORM_TEST_S3_ENDPOINT")!;
 
         var options = new S3ArtifactOptions
         {

@@ -1,4 +1,4 @@
-// File: ArtifactStoreTests.cs
+﻿// File: ArtifactStoreTests.cs
 // Tests of the artifact store (build-connector-framework D8; controls C37, C38, C39, C41, C50). Everything that is a claim about data runs
 // against the real SQL Server database named by AGENTPLATFORM_TEST_DATABASE, with the real Local backend and the real encryption: the
 // artifact write order, the committed-only read rule, tenant isolation, envelope encryption (no plaintext on disk, swapped and tampered
@@ -53,6 +53,62 @@ internal sealed class CrashAfterPutStore : IArtifactStore
 
     /// <inheritdoc/>
     public Task DeleteAsync(ArtifactKey key, CancellationToken cancellationToken) => _inner.DeleteAsync(key, cancellationToken);
+}
+
+/// <summary>A backend whose delete fails for one artifact while <see cref="Fail"/> is set; counts the attempts on it.</summary>
+internal sealed class FailingDeleteStore : IArtifactStore
+{
+    private readonly IArtifactStore _inner;
+    private readonly Guid _artifactId;
+
+    /// <summary>Wraps a real backend.</summary>
+    /// <param name="inner">The backend.</param>
+    /// <param name="artifactId">The artifact whose delete fails.</param>
+    public FailingDeleteStore(IArtifactStore inner, Guid artifactId)
+    {
+        _inner = inner;
+        _artifactId = artifactId;
+    }
+
+    /// <summary>True while the delete of the chosen artifact fails.</summary>
+    public bool Fail { get; set; } = true;
+
+    /// <summary>Delete attempts made on the chosen artifact.</summary>
+    public int Attempts { get; private set; }
+
+    /// <inheritdoc/>
+    public Task<long> PutAsync(ArtifactKey key, byte[] ciphertext, CancellationToken cancellationToken) => _inner.PutAsync(key, ciphertext, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<byte[]?> GetAsync(ArtifactKey key, CancellationToken cancellationToken) => _inner.GetAsync(key, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task DeleteAsync(ArtifactKey key, CancellationToken cancellationToken)
+    {
+        if (key.RelativePath.Contains(_artifactId.ToString("D"), StringComparison.Ordinal))
+        {
+            Attempts++;
+            if (Fail)
+            {
+                throw new IOException("simulated delete failure");
+            }
+        }
+
+        return _inner.DeleteAsync(key, cancellationToken);
+    }
+}
+
+/// <summary>A read-only backend whose read always throws.</summary>
+internal sealed class ThrowingReader : IArtifactReader
+{
+    private readonly Exception _failure;
+
+    /// <summary>Creates the reader.</summary>
+    /// <param name="failure">What every read throws.</param>
+    public ThrowingReader(Exception failure) => _failure = failure;
+
+    /// <inheritdoc/>
+    public Task<byte[]?> GetAsync(ArtifactKey key, CancellationToken cancellationToken) => throw _failure;
 }
 
 /// <summary>Key, containment, write order, encryption, quota and retention tests.</summary>
@@ -232,12 +288,13 @@ public sealed class ArtifactStoreTests
         string Key(int bytes, byte fill = 7) => Convert.ToBase64String(Enumerable.Repeat(fill, bytes).ToArray());
         var good = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
 
-        Assert.Throws<InvalidOperationException>(() => KeyRing.Create(new Dictionary<string, string?> { ["k"] = Key(16) }, "k"));
-        Assert.Throws<InvalidOperationException>(() => KeyRing.Create(new Dictionary<string, string?> { ["k"] = Key(32, 0) }, "k"));
-        Assert.Throws<InvalidOperationException>(() => KeyRing.Create(new Dictionary<string, string?> { ["k"] = good }, "missing"));
-        Assert.Throws<InvalidOperationException>(() => KeyRing.Create(new Dictionary<string, string?> { ["k"] = good }, null));
+        Assert.NotNull(KeyRing.Create(new Dictionary<string, string?> { ["k"] = good }, "k")); // positive control: the same call with a valid key succeeds
+        Assert.Contains("32 random bytes", Assert.Throws<InvalidOperationException>(() => KeyRing.Create(new Dictionary<string, string?> { ["k"] = Key(16) }, "k")).Message);
+        Assert.Contains("not all zero", Assert.Throws<InvalidOperationException>(() => KeyRing.Create(new Dictionary<string, string?> { ["k"] = Key(32, 0) }, "k")).Message);
+        Assert.Contains("ActiveKeyEncryptionKeyId", Assert.Throws<InvalidOperationException>(() => KeyRing.Create(new Dictionary<string, string?> { ["k"] = good }, "missing")).Message);
+        Assert.Contains("ActiveKeyEncryptionKeyId", Assert.Throws<InvalidOperationException>(() => KeyRing.Create(new Dictionary<string, string?> { ["k"] = good }, null)).Message);
 
-        InvalidOperationException Register(string backend, string environment, string? key, bool allowLocalInProduction = false)
+        IConfiguration Config(string backend, string? key, bool allowLocalInProduction = false)
         {
             var values = new Dictionary<string, string?>
             {
@@ -251,19 +308,22 @@ public sealed class ArtifactStoreTests
                 values["Artifacts:Encryption:KeyEncryptionKeys:k"] = key;
             }
 
-            var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
-            return Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddArtifactsForRunner(configuration, ConnectionString, environment));
+            return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         }
 
-        Register("Local", "Development", Key(16));
-        Register("Local", "Development", Key(32, 0));
-        Register("Local", "Development", null);
-        Register("Elsewhere", "Development", good);
-        Register("Local", "Production", good);
+        string Register(string backend, string environment, string? key, bool allowLocalInProduction = false) =>
+            Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddArtifactsForRunner(Config(backend, key, allowLocalInProduction), ConnectionString, environment)).Message;
+
+        new ServiceCollection().AddArtifactsForRunner(Config("Local", good), ConnectionString, "Development"); // positive control
+        new ServiceCollection().AddArtifactsForRunner(Config("Local", good, allowLocalInProduction: true), ConnectionString, "Production"); // the explicit opt-in works
+        Assert.Contains("32 random bytes", Register("Local", "Development", Key(16)));
+        Assert.Contains("not all zero", Register("Local", "Development", Key(32, 0)));
+        Assert.Contains("ActiveKeyEncryptionKeyId", Register("Local", "Development", null));
+        Assert.Contains("Local or S3", Register("Elsewhere", "Development", good));
+        Assert.Contains("AllowInProduction", Register("Local", "Production", good));
         Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddArtifactsReadOnly(
             new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Artifacts:Backend"] = "Local", ["Artifacts:Local:Root"] = Path.GetTempPath() }).Build(), ConnectionString, "Development"));
     }
-
     /// <summary>C41: a document over the per-artifact limit, a second artifact over the per-run count and bytes over the tenant quota are each refused with their code and write no row.</summary>
     [Fact]
     public async Task Quotas_RefuseWithCodes_AndWriteNothing()
@@ -316,29 +376,103 @@ public sealed class ArtifactStoreTests
         Assert.Empty(Directory.EnumerateFiles(stack.Root, "*.bin", SearchOption.AllDirectories));
     }
 
-    /// <summary>C50: an artifact past its expiry is purged (object gone, row Deleted, reads find nothing); a fresh one is left alone.</summary>
+    /// <summary>C50: artifacts past their expiry are purged (object gone, row Deleted, reads find nothing); an artifact written after the clock is back in range is left alone.</summary>
     [Fact]
-    public async Task ExpiredArtifact_IsPurged_FreshOneIsNot()
+    public async Task ArtifactsPastExpiry_ArePurged_LiveOneIsNot()
     {
         using var stack = new ArtifactStack();
         var scope = await NewScopeAsync();
-        var fresh = (await stack.Writer().WriteAsync(Request(scope, "fresh"), default)).ArtifactId!.Value;
-        var old = (await stack.Writer().WriteAsync(Request(scope, "old"), default)).ArtifactId!.Value;
+        var first = (await stack.Writer().WriteAsync(Request(scope, "first"), default)).ArtifactId!.Value;
+        var second = (await stack.Writer().WriteAsync(Request(scope, "second"), default)).ArtifactId!.Value;
 
         stack.Time = new OffsetTimeProvider(TimeSpan.FromDays(31));
-        Assert.Null(await stack.Reader().FindReadableAsync(scope.TenantId, old, default));
+        Assert.Null(await stack.Reader().FindReadableAsync(scope.TenantId, first, default));
+        Assert.Null(await stack.Reader().FindReadableAsync(scope.TenantId, second, default));
         await stack.Purge().PurgeOnceAsync(100000, default);
 
-        Assert.Equal("Deleted", await ScalarAsync("SELECT State FROM artifacts.Artifacts WHERE ArtifactId = @A", ("@A", old)));
+        Assert.Equal("Deleted", await ScalarAsync("SELECT State FROM artifacts.Artifacts WHERE ArtifactId = @A", ("@A", first)));
+        Assert.Equal("Deleted", await ScalarAsync("SELECT State FROM artifacts.Artifacts WHERE ArtifactId = @A", ("@A", second)));
         Assert.Empty(Directory.EnumerateFiles(stack.Root, "*.bin", SearchOption.AllDirectories));
-        Assert.Null(await stack.Reader().FindReadableAsync(scope.TenantId, fresh, default));
 
         stack.Time = TimeProvider.System;
         var live = (await stack.Writer().WriteAsync(Request(scope, "live"), default)).ArtifactId!.Value;
         await stack.Purge().PurgeOnceAsync(100000, default);
         Assert.NotNull(await stack.Reader().FindReadableAsync(scope.TenantId, live, default));
+        Assert.Equal("Committed", await ScalarAsync("SELECT State FROM artifacts.Artifacts WHERE ArtifactId = @A", ("@A", live)));
+        Assert.Single(Directory.EnumerateFiles(stack.Root, "*.bin", SearchOption.AllDirectories));
     }
 
+    /// <summary>S11: parallel writers at the tenant byte boundary, started behind a barrier, cannot all pass the check: exactly the number that fit are stored.</summary>
+    [Fact]
+    public async Task ParallelWrites_AtTheTenantQuotaBoundary_StoreOnlyWhatFits()
+    {
+        using var stack = new ArtifactStack();
+        var scope = await NewScopeAsync();
+        var size = Request(scope).Plaintext.Length;
+        stack.Limits.MaxBytesPerTenant = size * 3L;
+        using var gate = new Barrier(10);
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => Task.Run(async () =>
+        {
+            gate.SignalAndWait();
+            return await stack.Writer().WriteAsync(Request(scope), default);
+        })));
+
+        Assert.Equal(3, results.Count(r => r.ArtifactId is not null));
+        Assert.Equal(7, results.Count(r => r.UnavailableCode == ArtifactErrorCodes.TenantQuota));
+        Assert.Equal("3", await ScalarAsync("SELECT COUNT(*) FROM artifacts.Artifacts WHERE TenantId = @T", ("@T", scope.TenantId)));
+    }
+
+    /// <summary>S13: a row whose object delete fails is skipped for the rest of the pass and backed off, so it cannot stall the rows behind it; the next pass after the back-off tries it again.</summary>
+    [Fact]
+    public async Task PurgeFailureOnOneRow_DoesNotStallTheBatch()
+    {
+        using var stack = new ArtifactStack();
+        var scope = await NewScopeAsync();
+        var stuck = (await stack.Writer().WriteAsync(Request(scope, "stuck"), default)).ArtifactId!.Value;
+        var other = (await stack.Writer().WriteAsync(Request(scope, "other"), default)).ArtifactId!.Value;
+        stack.Time = new OffsetTimeProvider(TimeSpan.FromDays(31));
+        var failing = new FailingDeleteStore(stack.Store, stuck);
+        var purge = new ArtifactPurgeService(failing, stack.Metadata, stack.Time, NullLogger<ArtifactPurgeService>.Instance);
+
+        // The shared test database holds other tests' rows that the shifted clock makes due, so the passes are unbounded in size.
+        await purge.PurgeOnceAsync(100000, default); // the stuck row fails, is backed off, and the rest of the pass goes on
+        Assert.Equal(1, failing.Attempts);
+        await purge.PurgeOnceAsync(100000, default); // the next pass does not try it again
+        Assert.Equal("Deleted", await ScalarAsync("SELECT State FROM artifacts.Artifacts WHERE ArtifactId = @A", ("@A", other)));
+        Assert.Equal("Committed", await ScalarAsync("SELECT State FROM artifacts.Artifacts WHERE ArtifactId = @A", ("@A", stuck)));
+        Assert.Equal(1, failing.Attempts);
+
+        failing.Fail = false;
+        stack.Time = new OffsetTimeProvider(TimeSpan.FromDays(31) + ArtifactPurgeService.FailureBackoff + TimeSpan.FromMinutes(1));
+        var later = new ArtifactPurgeService(failing, stack.Metadata, stack.Time, NullLogger<ArtifactPurgeService>.Instance);
+        Assert.True(await later.PurgeOnceAsync(100000, default) >= 1);
+        Assert.Equal("Deleted", await ScalarAsync("SELECT State FROM artifacts.Artifacts WHERE ArtifactId = @A", ("@A", stuck)));
+    }
+
+    /// <summary>S2: a backend that fails (403, a generic exception) is Unavailable, never NotFound, through the S3 adapter and the content reader.</summary>
+    [Fact]
+    public async Task BackendFailure_IsUnavailable()
+    {
+        using var stack = new ArtifactStack();
+        var scope = await NewScopeAsync();
+        var id = (await stack.Writer().WriteAsync(Request(scope), default)).ArtifactId!.Value;
+        var row = (await stack.Reader().FindReadableAsync(scope.TenantId, id, default))!;
+
+        foreach (var failure in new Exception[] { new Amazon.S3.AmazonS3Exception("denied", Amazon.Runtime.ErrorType.Sender, "AccessDenied", "req", System.Net.HttpStatusCode.Forbidden), new TimeoutException("slow") })
+        {
+            var reader = new ArtifactContentReader(new ThrowingReader(failure), stack.Metadata, stack.Ring, stack.Time);
+            var ex = await Assert.ThrowsAsync<ArtifactException>(() => reader.ReadPlaintextAsync(row, default));
+            Assert.Equal(ArtifactErrorCodes.Unavailable, ex.Code);
+        }
+
+        var (client, recorder) = FakeS3.Create();
+        recorder.FailWith = new Amazon.S3.AmazonS3Exception("denied", Amazon.Runtime.ErrorType.Sender, "AccessDenied", "req", System.Net.HttpStatusCode.Forbidden);
+        var s3 = new AgentPlatform.Artifacts.S3.S3ArtifactStore(client, new S3ArtifactOptions { BucketName = "b", ServerSideEncryption = "AES256" }, "Production", NullLogger.Instance);
+        Assert.Equal(ArtifactErrorCodes.Unavailable, (await Assert.ThrowsAsync<ArtifactException>(() => s3.GetAsync(row.Key, default))).Code);
+        recorder.FailWith = null;
+        Assert.Null(await s3.GetAsync(row.Key, default));
+    }
     /// <summary>C50: lowering the tenant's retention applies to artifacts that already exist: readers refuse them at once and the purge deletes them.</summary>
     [Fact]
     public async Task LoweringRetention_AppliesToExistingArtifacts()
@@ -357,8 +491,12 @@ public sealed class ArtifactStoreTests
         await stack.Purge().PurgeOnceAsync(100000, default);
         Assert.Equal("Deleted", await ScalarAsync("SELECT State FROM artifacts.Artifacts WHERE ArtifactId = @A", ("@A", id)));
         Assert.Empty(Directory.EnumerateFiles(stack.Root, "*.bin", SearchOption.AllDirectories));
-        await Assert.ThrowsAnyAsync<Exception>(() => settings.SetRetentionDaysAsync(scope.TenantId, scope.UserId, 0, default));
-        await Assert.ThrowsAnyAsync<Exception>(() => settings.SetRetentionDaysAsync(scope.TenantId, scope.UserId, 366, default));
+        foreach (var bad in new[] { 0, 366 })
+        {
+            var refused = await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(() => settings.SetRetentionDaysAsync(scope.TenantId, scope.UserId, bad, default));
+            Assert.Equal(547, refused.Number); // the CHECK constraint, not some other failure
+            Assert.Equal(1, await settings.GetRetentionDaysAsync(scope.TenantId, default)); // the stored value is unchanged
+        }
     }
 
     /// <summary>C48: the audit table is append only for the app role: a user in app_role can insert but UPDATE and DELETE are denied (direct SQL).</summary>

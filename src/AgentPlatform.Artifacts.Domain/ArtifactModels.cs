@@ -1,4 +1,4 @@
-// File: ArtifactModels.cs
+﻿// File: ArtifactModels.cs
 // Domain types of the artifact store (build-connector-framework D8): the row states, the metadata row, the encryption
 // parameters stored beside it, the stable error codes and the exception that carries a code. No behaviour that needs I/O.
 
@@ -43,6 +43,9 @@ public static class ArtifactErrorCodes
 
     /// <summary>No artifact backend is configured on this host (Artifacts:Backend unset): nothing is stored and nothing is readable.</summary>
     public const string StoreNotConfigured = "ARTIFACT_STORE_NOT_CONFIGURED";
+
+    /// <summary>The backend failed while reading (access denied, network, timeout): the artifact may be fine but cannot be read now. Distinct from NotFound (S2).</summary>
+    public const string Unavailable = "ARTIFACT_UNAVAILABLE";
 
     /// <summary><c>read_artifact</c> budget for this node visit is spent (C43).</summary>
     public const string ReadBudgetExhausted = "ARTIFACT_READ_BUDGET_EXHAUSTED";

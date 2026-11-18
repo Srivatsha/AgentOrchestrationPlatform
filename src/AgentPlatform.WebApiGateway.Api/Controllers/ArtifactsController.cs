@@ -1,4 +1,4 @@
-// File: ArtifactsController.cs
+﻿// File: ArtifactsController.cs
 // The artifact routes of the Platform API (build-connector-framework D10; controls C2, C47, C48, C49). The Platform API only READS artifacts: its
 // dependency graph holds a read-only backend reader, never a writer or deleter.
 //
@@ -81,7 +81,7 @@ public sealed class ArtifactsController : ControllerBase
         catch (ArtifactException ex)
         {
             _logger.LogError("Artifact {ArtifactId}: download refused, {Code}.", id, ex.Code);
-            await TryAuditAsync(metadata, userId.Value, "IntegrityFailed", cancellationToken).ConfigureAwait(false);
+            await TryAuditAsync(metadata, userId.Value, ex.Code == ArtifactErrorCodes.Unavailable ? "Unavailable" : "IntegrityFailed", cancellationToken).ConfigureAwait(false);
             return FailWithNoBody();
         }
 

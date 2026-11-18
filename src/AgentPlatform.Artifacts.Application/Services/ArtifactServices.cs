@@ -1,4 +1,4 @@
-// File: ArtifactServices.cs
+﻿// File: ArtifactServices.cs
 // The application services of the artifact store (build-connector-framework D8): the writer (quotas, row first, encrypt, put,
 // commit), the content reader (committed-only, effective expiry, verify then decrypt), the retention purge and the KEK re-wrap.
 // They depend only on the ports and the key ring, so every backend and every host composes the same behaviour.
@@ -57,8 +57,7 @@ public sealed class ArtifactWriter : IArtifactWriter
     /// <remarks>
     /// Steps:
     /// 1. Refuse plaintext over the per-artifact limit (ARTIFACT_TOO_LARGE).
-    /// 2. Read the usage; refuse when the run or the tenant would pass a quota (ARTIFACT_RUN_QUOTA, ARTIFACT_TENANT_QUOTA).
-    /// 3. Read the tenant's retention and insert the Pending row (row first; a crash from here on leaves a Pending row the purge cleans up).
+    /// 2. Read the tenant's retention, then check the quotas and insert the Pending row as one step serialised per tenant (ARTIFACT_RUN_QUOTA, ARTIFACT_TENANT_QUOTA; S11) (row first; a crash from here on leaves a Pending row the purge cleans up).
     /// 4. Encrypt (AAD from the row's ids), put the ciphertext under the key built from the row's Guid columns, verify the stored size.
     /// 5. Set Committed with the encryption parameters. Any failure returns ARTIFACT_WRITE_FAILED; the row stays Pending (never readable).
     /// </remarks>
@@ -71,23 +70,16 @@ public sealed class ArtifactWriter : IArtifactWriter
 
         try
         {
-            var usage = await _metadata.GetUsageAsync(request.TenantId, request.RunId, cancellationToken).ConfigureAwait(false);
-            if (usage.RunArtifacts + 1 > _limits.MaxArtifactsPerRun || usage.RunBytes + request.Plaintext.LongLength > _limits.MaxBytesPerRun)
-            {
-                return new ArtifactWriteResult(null, ArtifactErrorCodes.RunQuota);
-            }
-
-            if (usage.TenantBytes + request.Plaintext.LongLength > _limits.MaxBytesPerTenant)
-            {
-                return new ArtifactWriteResult(null, ArtifactErrorCodes.TenantQuota);
-            }
-
             var retention = await _metadata.GetRetentionDaysAsync(request.TenantId, cancellationToken).ConfigureAwait(false);
             var artifactId = Guid.NewGuid();
             var row = new NewArtifactRow(
                 artifactId, request.TenantId, request.ProjectId, request.RunId, request.NodeKey, request.ToolVersionId,
                 request.Plaintext.LongLength, request.RecordCount, _time.GetUtcNow().UtcDateTime.AddDays(retention));
-            await _metadata.InsertPendingAsync(row, cancellationToken).ConfigureAwait(false);
+            var refused = await _metadata.InsertPendingWithinQuotaAsync(row, _limits.MaxArtifactsPerRun, _limits.MaxBytesPerRun, _limits.MaxBytesPerTenant, cancellationToken).ConfigureAwait(false);
+            if (refused is not null)
+            {
+                return new ArtifactWriteResult(null, refused);
+            }
 
             var key = ArtifactKey.From(request.TenantId, request.ProjectId, request.RunId, request.NodeKey, artifactId);
             var sealedArtifact = EnvelopeCrypto.Encrypt(_ring, EnvelopeCrypto.Aad(request.TenantId, request.ProjectId, request.RunId, artifactId), request.Plaintext);
@@ -141,13 +133,26 @@ public sealed class ArtifactContentReader : IArtifactContentReader
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. Rebuild the key from the row's Guid columns and read the object; a missing object is NotFound.
+    /// 1. Rebuild the key from the row's Guid columns and read the object; a missing object is NotFound, any other backend failure is Unavailable (S2).
     /// 2. Verify the hash, unwrap the data key and decrypt with the AAD rebuilt from the row's own ids.
     /// </remarks>
     public async Task<byte[]> ReadPlaintextAsync(ArtifactMetadata metadata, CancellationToken cancellationToken)
     {
-        var stored = await _reader.GetAsync(metadata.Key, cancellationToken).ConfigureAwait(false)
-            ?? throw new ArtifactException(ArtifactErrorCodes.NotFound);
+        byte[]? stored;
+        try
+        {
+            stored = await _reader.GetAsync(metadata.Key, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not ArtifactException)
+        {
+            throw new ArtifactException(ArtifactErrorCodes.Unavailable);
+        }
+
+        if (stored is null)
+        {
+            throw new ArtifactException(ArtifactErrorCodes.NotFound);
+        }
+
         return EnvelopeCrypto.Decrypt(_ring, EnvelopeCrypto.Aad(metadata.TenantId, metadata.ProjectId, metadata.RunId, metadata.ArtifactId), metadata.Crypto!, stored);
     }
 }
@@ -159,6 +164,10 @@ public sealed class ArtifactPurgeService
     private readonly IArtifactMetadataStore _metadata;
     private readonly TimeProvider _time;
     private readonly ILogger<ArtifactPurgeService> _logger;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, DateTime> _backedOff = new();
+
+    /// <summary>How long a row whose delete failed is left alone before it is tried again (S13).</summary>
+    public static readonly TimeSpan FailureBackoff = TimeSpan.FromMinutes(15);
 
     /// <summary>Creates the purge.</summary>
     /// <param name="store">The backend (delete).</param>
@@ -181,12 +190,20 @@ public sealed class ArtifactPurgeService
     /// Steps:
     /// 1. Select Committed rows past the effective expiry (ExpiresAt, or CreatedAt plus the tenant's CURRENT retention) and Pending rows older than one hour.
     /// 2. For each, delete the object by the key rebuilt from the row's Guid columns (a missing object is success), then set the row Deleted.
-    /// 3. A failure on one row is logged and the batch goes on; the row is retried by the next run.
+    /// 3. A failure on one row is logged and the batch goes on; the row is skipped for the rest of the pass and backed off for 15 minutes, and the selection asks for
+    ///    that many extra rows, so a stuck row can never occupy the batch and stall the rest (S13).
     /// </remarks>
     public async Task<int> PurgeOnceAsync(int batchSize, CancellationToken cancellationToken)
     {
         var now = _time.GetUtcNow().UtcDateTime;
-        var rows = await _metadata.ListPurgeCandidatesAsync(now, batchSize, cancellationToken).ConfigureAwait(false);
+        foreach (var entry in _backedOff.Where(e => e.Value <= now).ToList())
+        {
+            _backedOff.TryRemove(entry.Key, out _);
+        }
+
+        var skipped = _backedOff.Count;
+        var candidates = await _metadata.ListPurgeCandidatesAsync(now, batchSize + skipped, cancellationToken).ConfigureAwait(false);
+        var rows = candidates.Where(r => !_backedOff.ContainsKey(r.ArtifactId)).Take(batchSize).ToList();
         var deleted = 0;
         foreach (var row in rows)
         {
@@ -198,7 +215,8 @@ public sealed class ArtifactPurgeService
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.LogWarning(ex, "Artifact purge: artifact {ArtifactId} could not be deleted; it will be retried.", row.ArtifactId);
+                _backedOff[row.ArtifactId] = now + FailureBackoff;
+                _logger.LogWarning(ex, "Artifact purge: artifact {ArtifactId} could not be deleted; it is skipped for {Minutes} minutes.", row.ArtifactId, FailureBackoff.TotalMinutes);
             }
         }
 

@@ -1,4 +1,4 @@
-// File: SqlArtifactStores.cs
+﻿// File: SqlArtifactStores.cs
 // SQL implementations of the artifact ports over migration 0045 (artifacts.Artifacts, artifacts.TenantArtifactSettings,
 // artifacts.ArtifactAccessLog), plain parameterised ADO.NET like the catalog stores. Every statement filters by tenant, so a foreign
 // artifact is indistinguishable from a missing one (C2). The triggers of the migration repeat the integrity rules (tenancy, immutable
@@ -108,6 +108,54 @@ public sealed class SqlArtifactMetadataStore : SqlArtifactMetadataReader, IArtif
         command.Parameters.AddWithValue("@C", row.RecordCount);
         command.Parameters.AddWithValue("@E", row.ExpiresAt);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Open a transaction and take an exclusive applock named for the tenant (held to commit), so quota checks of one tenant run one at a time (S11).
+    /// 2. Read the usage; when the run or the tenant would pass a quota, return the code and insert nothing.
+    /// 3. Insert the Pending row and commit, which releases the lock.
+    /// </remarks>
+    public async Task<string?> InsertPendingWithinQuotaAsync(NewArtifactRow row, int maxArtifactsPerRun, long maxBytesPerRun, long maxBytesPerTenant, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(ConnectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = @"DECLARE @rc int;
+            EXEC @rc = sp_getapplock @Resource = @Lock, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 30000;
+            IF @rc < 0 THROW 50001, 'Artifact quota lock not acquired.', 1;
+            DECLARE @RunCount int, @RunBytes bigint, @TenantBytes bigint;
+            SELECT @RunCount = COUNT(CASE WHEN RunId = @R THEN 1 END),
+                   @RunBytes = COALESCE(SUM(CASE WHEN RunId = @R THEN SizeBytes END), 0),
+                   @TenantBytes = COALESCE(SUM(SizeBytes), 0)
+            FROM artifacts.Artifacts WHERE TenantId = @T AND State <> N'Deleted';
+            IF @RunCount + 1 > @MaxRunCount OR @RunBytes + @S > @MaxRunBytes SELECT N'ARTIFACT_RUN_QUOTA';
+            ELSE IF @TenantBytes + @S > @MaxTenantBytes SELECT N'ARTIFACT_TENANT_QUOTA';
+            ELSE
+            BEGIN
+                INSERT INTO artifacts.Artifacts (ArtifactId, TenantId, ProjectId, RunId, NodeKey, ToolVersionId, State, SizeBytes, RecordCount, ExpiresAt)
+                VALUES (@A, @T, @P, @R, @N, @V, N'Pending', @S, @C, @E);
+                SELECT CAST(NULL AS nvarchar(40));
+            END";
+        command.Parameters.AddWithValue("@Lock", "artifact-quota:" + row.TenantId.ToString("D"));
+        command.Parameters.AddWithValue("@MaxRunCount", maxArtifactsPerRun);
+        command.Parameters.AddWithValue("@MaxRunBytes", maxBytesPerRun);
+        command.Parameters.AddWithValue("@MaxTenantBytes", maxBytesPerTenant);
+        command.Parameters.AddWithValue("@A", row.ArtifactId);
+        command.Parameters.AddWithValue("@T", row.TenantId);
+        command.Parameters.AddWithValue("@P", (object?)row.ProjectId ?? DBNull.Value);
+        command.Parameters.AddWithValue("@R", row.RunId);
+        command.Parameters.AddWithValue("@N", row.NodeKey);
+        command.Parameters.AddWithValue("@V", (object?)row.ToolVersionId ?? DBNull.Value);
+        command.Parameters.AddWithValue("@S", row.SizeBytes);
+        command.Parameters.AddWithValue("@C", row.RecordCount);
+        command.Parameters.AddWithValue("@E", row.ExpiresAt);
+        var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return result is string code ? code : null;
     }
 
     /// <inheritdoc/>

@@ -1,4 +1,4 @@
-// File: S3ArtifactStore.cs
+﻿// File: S3ArtifactStore.cs
 // The S3 backend of the artifact store (build-connector-framework D8, C38, C49, C52). This is the ONLY project that references the AWS
 // SDK; everything else sees IArtifactStore. It stores ciphertext only, under {prefix}{ArtifactKey.RelativePath}, with the configured
 // server-side encryption header on every put. The Platform API's identity needs s3:GetObject only; the Runner's PutObject, GetObject and
@@ -86,7 +86,7 @@ public sealed class S3ArtifactStore : IArtifactStore
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. Get the object; a missing key (NoSuchKey or 404) is null.
+    /// 1. Get the object; a missing key (NoSuchKey or 404) is null; any other backend failure (403 AccessDenied, 5xx, network) is ArtifactException(Unavailable), never null (S2).
     /// 2. Refuse an object longer than the largest artifact plus its tag, then read it fully into memory.
     /// </remarks>
     public async Task<byte[]?> GetAsync(ArtifactKey key, CancellationToken cancellationToken)
@@ -106,6 +106,10 @@ public sealed class S3ArtifactStore : IArtifactStore
         catch (AmazonS3Exception ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound || ex.ErrorCode == "NoSuchKey")
         {
             return null;
+        }
+        catch (Amazon.Runtime.AmazonServiceException)
+        {
+            throw new ArtifactException(ArtifactErrorCodes.Unavailable);
         }
     }
 

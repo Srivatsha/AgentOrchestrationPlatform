@@ -1,4 +1,4 @@
--- File: 0045_Connectors_Framework.sql
+﻿-- File: 0045_Connectors_Framework.sql
 -- build-connector-framework (Tier 10). Schema layer of the connector framework: tenant-defined connector definitions and
 -- connections as versioned data, definition-backed tools, the artifact store's metadata, the two N9 restriction roles and
 -- the new permissions. Build spec: docs/architecture/threat-models/connector-framework.md (section 6.2 D1-D13 is the
@@ -37,7 +37,7 @@
 --     set" in D7 need a column; D5 lists none, and a definition tool's OperationConfigJson is '{}'). NULL = no tool cap. Allowed
 --     only on definition-backed tools.
 --   * TenantArtifactSettings carries UpdatedAt and UpdatedByUserId like agents.TenantAgentSettings (0038).
---   * ArtifactAccessLog.Outcome is CHECK ('Granted','Denied','IntegrityFailed'); C48 names the column but not the values.
+--   * ArtifactAccessLog.Outcome is CHECK ('Granted','Denied','IntegrityFailed','Unavailable'); Unavailable is a backend read failure (S2). C48 names the column but not the values.
 --   * C40 lists "engine-provider rows": no such table exists in this design (D1 does not project into the registry), so none.
 --
 -- Error numbers raised by the triggers (THROW), range 50351-50389, unused elsewhere in the repository:
@@ -522,6 +522,17 @@ IF COL_LENGTH('agents.ToolVersions', 'MaxRecordsPerCall') IS NULL
     ALTER TABLE agents.ToolVersions ADD MaxRecordsPerCall INT NULL;
 GO
 
+-- S5 / C30: tool-fixed parameter values (a JSON object, NULL = none), set through the tool draft and frozen at publish by the immutability trigger.
+IF COL_LENGTH('agents.ToolVersions', 'FixedParametersJson') IS NULL
+    ALTER TABLE agents.ToolVersions ADD FixedParametersJson NVARCHAR(MAX) NULL;
+GO
+
+IF OBJECT_ID(N'agents.CK_ToolVersions_FixedParameters', N'C') IS NULL
+    ALTER TABLE agents.ToolVersions WITH CHECK ADD CONSTRAINT CK_ToolVersions_FixedParameters CHECK (
+        FixedParametersJson IS NULL
+     OR (ISJSON(FixedParametersJson) = 1 AND LEFT(LTRIM(FixedParametersJson), 1) = N'{' AND LEN(FixedParametersJson) <= 8192 AND ConnectionId IS NOT NULL));
+GO
+
 IF OBJECT_ID(N'agents.FK_ToolVersions_DefinitionVersion', N'F') IS NULL
     ALTER TABLE agents.ToolVersions ADD CONSTRAINT FK_ToolVersions_DefinitionVersion
         FOREIGN KEY (ConnectorDefinitionVersionId) REFERENCES connectors.ConnectorDefinitionVersions (DefinitionVersionId);
@@ -603,9 +614,9 @@ BEGIN
             OR d.CredentialScopeName COLLATE Latin1_General_BIN2 <> i.CredentialScopeName COLLATE Latin1_General_BIN2 OR DATALENGTH(d.CredentialScopeName) <> DATALENGTH(i.CredentialScopeName)
             OR d.AuthoredBy <> i.AuthoredBy
             OR EXISTS (
-                SELECT d.ConnectorDefinitionVersionId, d.ConnectionId, CONVERT(VARBINARY(MAX), d.DefinitionOperationKey), d.MaxRecordsPerCall
+                SELECT d.ConnectorDefinitionVersionId, d.ConnectionId, CONVERT(VARBINARY(MAX), d.DefinitionOperationKey), d.MaxRecordsPerCall, CONVERT(VARBINARY(MAX), d.FixedParametersJson)
                 EXCEPT
-                SELECT i.ConnectorDefinitionVersionId, i.ConnectionId, CONVERT(VARBINARY(MAX), i.DefinitionOperationKey), i.MaxRecordsPerCall)))
+                SELECT i.ConnectorDefinitionVersionId, i.ConnectionId, CONVERT(VARBINARY(MAX), i.DefinitionOperationKey), i.MaxRecordsPerCall, CONVERT(VARBINARY(MAX), i.FixedParametersJson))))
         THROW 50332, 'agents.ToolVersions: content cannot change while publishing.', 1;
 END;
 GO
@@ -792,7 +803,7 @@ BEGIN
         [At]        DATETIME2        NOT NULL CONSTRAINT DF_ArtifactAccessLog_At DEFAULT SYSUTCDATETIME(),
         Outcome     NVARCHAR(20)     NOT NULL,
         CONSTRAINT FK_ArtifactAccessLog_Artifact FOREIGN KEY (TenantId, ArtifactId) REFERENCES artifacts.Artifacts (TenantId, ArtifactId),
-        CONSTRAINT CK_ArtifactAccessLog_Outcome CHECK (Outcome IN (N'Granted', N'Denied', N'IntegrityFailed'))
+        CONSTRAINT CK_ArtifactAccessLog_Outcome CHECK (Outcome IN (N'Granted', N'Denied', N'IntegrityFailed', N'Unavailable'))
     );
 END
 GO
