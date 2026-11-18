@@ -53,6 +53,22 @@
     },
     {
       "step": 7,
+      "label": "Vault-backed secrets",
+      "chunks": [
+        "build-vault-secrets"
+      ],
+      "note": "Owner, 2026-11-18 (E3): every key and secret from the approved vault through one seam; replacing the vault is configuration only. Broker real vault backends plus a platform secrets provider; workload identity first."
+    },
+    {
+      "step": 8,
+      "label": "Connector credentials",
+      "chunks": [
+        "build-connector-credentials"
+      ],
+      "note": "E1 tenant-bound credential scopes and E2 secret delivery to connectors, after vault-backed secrets; before the data engines."
+    },
+    {
+      "step": 9,
       "label": "Data and MCP engines",
       "chunks": [
         "build-data-engine-relational",
@@ -62,7 +78,7 @@
       "note": "Can run in parallel, two at a time. SQL Server, PostgreSQL, Oracle; MongoDB, CSV, Excel, S3, Azure Blob; MCP."
     },
     {
-      "step": 8,
+      "step": 10,
       "label": "Browser engine",
       "chunks": [
         "build-browser-engine"
@@ -70,7 +86,7 @@
       "note": "Playwright for .NET."
     },
     {
-      "step": 9,
+      "step": 11,
       "label": "Agent contracts",
       "chunks": [
         "build-agent-contracts"
@@ -78,7 +94,7 @@
       "note": "ADR 0002: typed input and output, envelope, submit_result, transform node."
     },
     {
-      "step": 10,
+      "step": 12,
       "label": "Starter agents",
       "chunks": [
         "build-starter-agents"
@@ -86,7 +102,7 @@
       "note": "Six templates, each with only its minimum tools, generated from the tenant's connections (\"Generate tools\" from a connection, plus a template wizard); no pre-created tools for every combination."
     },
     {
-      "step": 11,
+      "step": 13,
       "label": "Agent scope",
       "chunks": [
         "build-agent-sharing"
@@ -94,7 +110,7 @@
       "note": "Tenant or project scope, Promote to Tenant, Scope filter in Agent Hub."
     },
     {
-      "step": 12,
+      "step": 14,
       "label": "Capability catalog",
       "chunks": [
         "build-capability-catalog-and-assistant"
@@ -102,7 +118,7 @@
       "note": "One catalog for Studio and Agent Hub, one platform assistant."
     },
     {
-      "step": 13,
+      "step": 15,
       "label": "Prompt library",
       "chunks": [
         "build-prompt-library"
@@ -110,7 +126,7 @@
       "note": ""
     },
     {
-      "step": 14,
+      "step": 16,
       "label": "Administration (Tier 9)",
       "chunks": [
         "build-tenant-settings",
@@ -121,7 +137,7 @@
       "note": "Approval routing also fixes SLA escalations not notifying Admins."
     },
     {
-      "step": 15,
+      "step": 17,
       "label": "Operate and report (Tier 11)",
       "chunks": [
         "build-operations-console",
@@ -133,7 +149,7 @@
       "note": ""
     },
     {
-      "step": 16,
+      "step": 18,
       "label": "Natural-language queries",
       "chunks": [
         "build-nl-data-query"
@@ -141,7 +157,7 @@
       "note": "Owner: last stage of the connector work."
     },
     {
-      "step": 17,
+      "step": 19,
       "label": "Network boundaries (last)",
       "chunks": [
         "build-network-boundaries"
@@ -171,8 +187,6 @@
     "A2A interop (when the system matures)",
     "Mainframe engine (skipped: no mainframe to validate against)",
     "Grid sort, filter and hide columns (parked 2026-11-18: avoid adding a grid library; revisit later, hand-built or behind one component)",
-    "Vault-backed secrets: the Credential Broker's real vault backend plus a platform secrets provider for S3 keys, encryption keys, the service-token key and DB credentials (owner E3, debate pending)",
-    "Connector credentials: tenant-bound credential scopes (E1) and secret delivery to connectors (E2), after vault-backed secrets",
     "Run retention: runs never deleted, only purged or archived by date (owner E5, later)"
   ]
 }
