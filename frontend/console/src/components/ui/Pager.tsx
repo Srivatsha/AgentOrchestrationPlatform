@@ -9,7 +9,9 @@
  * Two ways to use it:
  * - Client-side (small lists already loaded): `const paging = usePaging(rows.length, { resetKey })`, render
  *   `paging.slice(rows)` and `<Pager paging={paging} label="..." />`.
- * - Server-side or cursor lists: build the same `paging` object from the server's `totalCount`.
+ * - Server-side lists (approvals, users, assets, project members, agents, tools): `useServerPaging` (used through
+ *   `hooks/usePagedQuery`) reads the page and size from the URL, the list asks the server for exactly that page, and
+ *   `server.paging(totalCount)` builds the same `paging` object from the server's `totalCount`.
  * Changing `resetKey` (the filter text, say) sends the list back to page 1.
  */
 import { useEffect, useRef } from 'react';
@@ -61,19 +63,30 @@ function positiveInt(raw: string | null): number | null {
   return Number.isInteger(n) && n >= 1 ? n : null;
 }
 
+/** The URL-held page request plus a builder for the full {@link Paging} once the total is known. */
+export interface ServerPaging {
+  /** Requested 1-based page, as in the URL (not clamped: the total is not known before the request is made). */
+  page: number;
+  /** Requested rows per page (25, 50 or 100). */
+  pageSize: number;
+  /** Builds the {@link Paging} for a Pager once the server has reported the total. */
+  paging(totalCount: number): Paging;
+}
+
 /**
- * Holds paging state in the URL for one list.
- * @param totalCount How many rows the list has across all pages.
+ * The shared URL paging state: reads `page` and `pageSize`, resets to page 1 when the reset key changes, and builds a
+ * {@link Paging} for any total.
  * @param options See {@link UsePagingOptions}.
- * @returns The {@link Paging} state and setters.
+ * @returns The requested page and size, and a builder that clamps the page to the available pages.
  * @remarks
  * Steps:
- * 1. Read `page` and `pageSize` from the URL; an unknown size falls back to the default; the page is clamped to 1..pageCount.
+ * 1. Read `page` and `pageSize` from the URL; an unknown size falls back to the default.
  * 2. Setters write the URL (page 1 is left out to keep it clean), replacing the entry for page-size and reset changes and
  *    pushing one for page moves so Back steps through pages.
  * 3. When `resetKey` changes after the first render, delete the page parameter (back to page 1).
+ * 4. `paging(total)` clamps the page to 1..pageCount and derives the shown range.
  */
-export function usePaging(totalCount: number, options: UsePagingOptions = {}): Paging {
+export function useServerPaging(options: UsePagingOptions = {}): ServerPaging {
   const { paramPrefix = '', resetKey, defaultPageSize = DEFAULT_PAGE_SIZE } = options;
   const pageKey = `${paramPrefix}page`;
   const sizeKey = `${paramPrefix}pageSize`;
@@ -81,8 +94,7 @@ export function usePaging(totalCount: number, options: UsePagingOptions = {}): P
 
   const rawSize = positiveInt(params.get(sizeKey));
   const pageSize = rawSize !== null && (PAGE_SIZES as readonly number[]).includes(rawSize) ? rawSize : defaultPageSize;
-  const pageCount = Math.max(1, Math.ceil(totalCount / pageSize));
-  const page = Math.min(positiveInt(params.get(pageKey)) ?? 1, pageCount);
+  const requestedPage = positiveInt(params.get(pageKey)) ?? 1;
 
   const firstReset = useRef(true);
   const lastKey = useRef(resetKey);
@@ -103,35 +115,51 @@ export function usePaging(totalCount: number, options: UsePagingOptions = {}): P
     );
   }, [resetKey, pageKey, setParams]);
 
-  const setPage = (target: number) => {
-    const clamped = Math.min(Math.max(1, target), pageCount);
-    const next = new URLSearchParams(params);
-    if (clamped === 1) next.delete(pageKey);
-    else next.set(pageKey, String(clamped));
-    setParams(next);
+  const paging = (totalCount: number): Paging => {
+    const pageCount = Math.max(1, Math.ceil(totalCount / pageSize));
+    const page = Math.min(requestedPage, pageCount);
+
+    const setPage = (target: number) => {
+      const clamped = Math.min(Math.max(1, target), pageCount);
+      const next = new URLSearchParams(params);
+      if (clamped === 1) next.delete(pageKey);
+      else next.set(pageKey, String(clamped));
+      setParams(next);
+    };
+
+    const setPageSize = (size: number) => {
+      const next = new URLSearchParams(params);
+      next.delete(pageKey);
+      if (size === defaultPageSize) next.delete(sizeKey);
+      else next.set(sizeKey, String(size));
+      setParams(next, { replace: true });
+    };
+
+    return {
+      page,
+      pageSize,
+      totalCount,
+      pageCount,
+      from: totalCount === 0 ? 0 : (page - 1) * pageSize + 1,
+      to: Math.min(page * pageSize, totalCount),
+      setPage,
+      setPageSize,
+      slice: <T,>(rows: readonly T[]) => rows.slice((page - 1) * pageSize, page * pageSize),
+    };
   };
 
-  const setPageSize = (size: number) => {
-    const next = new URLSearchParams(params);
-    next.delete(pageKey);
-    if (size === defaultPageSize) next.delete(sizeKey);
-    else next.set(sizeKey, String(size));
-    setParams(next, { replace: true });
-  };
+  return { page: requestedPage, pageSize, paging };
+}
 
-  const from = totalCount === 0 ? 0 : (page - 1) * pageSize + 1;
-  const to = Math.min(page * pageSize, totalCount);
-  return {
-    page,
-    pageSize,
-    totalCount,
-    pageCount,
-    from,
-    to,
-    setPage,
-    setPageSize,
-    slice: <T,>(rows: readonly T[]) => rows.slice((page - 1) * pageSize, page * pageSize),
-  };
+/**
+ * Holds paging state in the URL for one fully loaded list (client-side paging).
+ * @param totalCount How many rows the list has across all pages.
+ * @param options See {@link UsePagingOptions}.
+ * @returns The {@link Paging} state and setters.
+ * @remarks Steps: read the URL state with {@link useServerPaging} and build the paging for the known total (the page is clamped).
+ */
+export function usePaging(totalCount: number, options: UsePagingOptions = {}): Paging {
+  return useServerPaging(options).paging(totalCount);
 }
 
 /**

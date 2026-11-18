@@ -47,7 +47,7 @@ public sealed class AdminUsersController : ControllerBase
     /// Steps:
     /// 1. The policy has already required personas.manage.
     /// 2. Call the service with the token's tenant only (never a request parameter); the search filter applies before the count.
-    /// 3. Order by name then id and cut the page.
+    /// 3. The page (ordered by name then id) is cut in the database query; the controller only wraps it in the envelope.
     /// 4. Map a defense-in-depth denial from the service to the same 403.
     /// </remarks>
     [HttpGet("users")]
@@ -55,9 +55,9 @@ public sealed class AdminUsersController : ControllerBase
     {
         try
         {
-            var users = await _service.ListUsersAsync(_tenantContext.Current.Value, search, cancellationToken).ConfigureAwait(false);
-            var ordered = users.OrderBy(u => u.DisplayName, StringComparer.OrdinalIgnoreCase).ThenBy(u => u.UserId).ToList();
-            return Ok(PagedResponse.Of(ordered, page, pageSize));
+            var (number, size) = PagedResponse.Normalize(page, pageSize);
+            var result = await _service.ListUsersAsync(_tenantContext.Current.Value, search, number, size, cancellationToken).ConfigureAwait(false);
+            return Ok(PagedResponse.From(result.Items, result.TotalCount, number, size));
         }
         catch (PersonaAuthorizationException ex)
         {

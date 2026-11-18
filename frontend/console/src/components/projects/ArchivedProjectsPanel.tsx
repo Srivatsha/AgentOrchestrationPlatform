@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useClients } from '../../clients/ClientProvider';
-import { Button, EmptyState } from '../ui';
+import { Button, EmptyState, Pager, usePaging } from '../ui';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { IconArchive } from '../icons';
 import { ApiError } from '../../api/errors';
@@ -20,7 +20,7 @@ import type { ProjectSummary } from '../../api/IProjectClient';
  * @remarks
  * Steps:
  * 1. Load the archived projects the server returns for this caller.
- * 2. Show a table, or an empty state when there are none.
+ * 2. Show a table (paged client-side with the shared Pager), or an empty state when there are none.
  * 3. Restore (shown only with `project.restore`) opens a confirmation; confirming calls the server.
  * 4. On success reload both lists; on failure show the reason and keep the row.
  */
@@ -28,6 +28,7 @@ export function ArchivedProjectsPanel({ onRestored }: { onRestored(): void }) {
   const { projectClient } = useClients();
   const canRestore = useCanDo('project.restore');
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const paging = usePaging(projects.length, { paramPrefix: 'archived-' });
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -106,7 +107,7 @@ export function ArchivedProjectsPanel({ onRestored }: { onRestored(): void }) {
               </tr>
             </thead>
             <tbody>
-              {projects.map((p) => (
+              {paging.slice(projects).map((p) => (
                 <tr key={p.projectId}>
                   <td className="font-medium text-ink">{p.name}</td>
                   <td className="text-ink-soft">{p.description ?? ''}</td>
@@ -121,6 +122,7 @@ export function ArchivedProjectsPanel({ onRestored }: { onRestored(): void }) {
               ))}
             </tbody>
           </table>
+          <Pager paging={paging} label="Archived projects pages" className="border-t border-line px-3" />
         </div>
       )}
       {confirm && (

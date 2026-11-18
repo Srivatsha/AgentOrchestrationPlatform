@@ -19,4 +19,16 @@ public interface IAssetManagementReader
     /// behavior.</summary>
     /// <param name="projectId">Optional project filter.</param>
     Task<IReadOnlyList<AssetSummary>> ListAssetsAsync(Guid? projectId = null);
+
+    /// <summary>Lists ONE page of assets (build-console-pagination): the project filter and the caller's project-access
+    /// filter are applied inside the query, then the count and the OFFSET/FETCH page are taken over the same rows,
+    /// newest-updated first (name as the tiebreaker).</summary>
+    /// <param name="projectId">Optional project filter.</param>
+    /// <param name="sharedOnly">True to list only tenant-wide assets (no project), the Console's Shared view; ignored when a project filter is given.</param>
+    /// <param name="accessibleProjectIds">The projects the caller may reach; null means unrestricted (tenant Admin). An asset
+    /// with no project is always visible.</param>
+    /// <param name="page">The 1-based page (already normalised).</param>
+    /// <param name="pageSize">Rows per page (already normalised to 1..100).</param>
+    /// <returns>The page and the total matching the same filters.</returns>
+    Task<AssetSummaryPage> ListAssetsPageAsync(Guid? projectId, bool sharedOnly, IReadOnlyCollection<Guid>? accessibleProjectIds, int page, int pageSize);
 }

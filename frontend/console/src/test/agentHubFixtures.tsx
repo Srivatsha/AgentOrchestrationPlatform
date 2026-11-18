@@ -131,6 +131,7 @@ export function fakeAgentClient(over: Partial<IAgentAuthoringClient> = {}): IAge
     getAgent: vi.fn().mockResolvedValue(detail),
     getToolCallSettings: vi.fn().mockResolvedValue(TENANT_MAX),
     listAgentSummaries: vi.fn().mockResolvedValue([AGENT_SUMMARY]),
+    listAgentSummariesPage: vi.fn().mockResolvedValue({ items: [AGENT_SUMMARY], totalCount: 1 }),
     getAgentDetail: vi.fn().mockResolvedValue(detail),
     createAgent: vi.fn().mockResolvedValue({ agentId: AGENT_ID }),
     saveAgentDraft: vi.fn().mockResolvedValue({ agentVersionId: AGENT_V2 }),
@@ -145,6 +146,7 @@ export function fakeAgentClient(over: Partial<IAgentAuthoringClient> = {}): IAge
 export function fakeToolClient(over: Partial<IToolCatalogClient> = {}): IToolCatalogClient & { [K in keyof IToolCatalogClient]: Mock } {
   return {
     listTools: vi.fn().mockResolvedValue([TOOL_SUMMARY]),
+    listToolsPage: vi.fn().mockResolvedValue({ items: [TOOL_SUMMARY], totalCount: 1 }),
     getTool: vi.fn().mockResolvedValue({ tool: TOOL_SUMMARY, versions: [toolVersion()] }),
     getToolVersion: vi.fn().mockResolvedValue(toolVersion()),
     createTool: vi.fn().mockResolvedValue({ toolId: TOOL_ID }),

@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { ClientProvider } from '../clients/ClientProvider';
 import { useApprovalTasks } from './useApprovalTasks';
 import { useResolveApproval } from './useResolveApproval';
@@ -28,9 +29,11 @@ const task: ApprovalTask = makeApprovalTask({ taskId: 'task-1' });
 function wrapperFor(approvalClient: FakeApprovalClient) {
   return function Wrapper({ children }: { children: ReactNode }) {
     return (
-      <ClientProvider clients={{ workflowRunReadClient: new FakeWorkflowRunReadClient(), approvalClient }}>
-        {children}
-      </ClientProvider>
+      <MemoryRouter>
+        <ClientProvider clients={{ workflowRunReadClient: new FakeWorkflowRunReadClient(), approvalClient }}>
+          {children}
+        </ClientProvider>
+      </MemoryRouter>
     );
   };
 }

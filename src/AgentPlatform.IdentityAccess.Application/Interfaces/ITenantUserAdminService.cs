@@ -15,9 +15,11 @@ public interface ITenantUserAdminService
     /// <param name="tenantId">The tenant from the validated token.</param>
     /// <param name="search">Optional name/email text filter.</param>
     /// <param name="cancellationToken">Cancellation.</param>
-    /// <returns>The users.</returns>
+    /// <param name="page">The 1-based page.</param>
+    /// <param name="pageSize">Rows per page (1 to 100).</param>
+    /// <returns>One page of users and the total matching the search.</returns>
     /// <exception cref="Domain.Exceptions.PersonaAuthorizationException">The caller does not hold personas.manage.</exception>
-    Task<IReadOnlyList<TenantUserAdminView>> ListUsersAsync(Guid tenantId, string? search, CancellationToken cancellationToken = default);
+    Task<PagedResult<TenantUserAdminView>> ListUsersAsync(Guid tenantId, string? search, int page, int pageSize, CancellationToken cancellationToken = default);
 
     /// <summary>Lists each persona with the people who hold it.</summary>
     /// <param name="tenantId">The tenant from the validated token.</param>

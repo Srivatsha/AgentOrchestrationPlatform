@@ -73,7 +73,7 @@ describe('UsersPage', () => {
     await screen.findByText('Bo Chen');
     await new Promise((r) => setTimeout(r, 350));
     expect(screen.queryByText('Ada Lovelace')).not.toBeInTheDocument();
-    expect(admin.argsOf('listUsers').map((a) => a[0])).toContain('bo@');
+    expect(admin.argsOf('listUsersPage').map((a) => a[0])).toContain('bo@');
   });
 
   it('shows an empty state for a search with no match', async () => {
@@ -85,7 +85,7 @@ describe('UsersPage', () => {
 
   it('shows a 403 on the list as an error, not an empty list', async () => {
     const admin = new FakeAdminUsersClient(USERS);
-    admin.failOn.listUsers = new ApiError('Forbidden', 403, 'forbidden');
+    admin.failOn.listUsersPage = new ApiError('Forbidden', 403, 'forbidden');
     renderPage(admin);
     expect(await screen.findByRole('alert')).toHaveTextContent('Only Admins can');
     expect(screen.queryByText('No users yet')).not.toBeInTheDocument();

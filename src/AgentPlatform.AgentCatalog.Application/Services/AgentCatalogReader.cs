@@ -26,6 +26,10 @@ public sealed class AgentCatalogReader : IAgentCatalogReader
         _store.ListAsync(tenantId, projectId, cancellationToken);
 
     /// <inheritdoc />
+    public Task<CatalogPage<AgentSummary>> ListPageAsync(Guid tenantId, Guid? projectId, int page, int pageSize, CancellationToken cancellationToken) =>
+        _store.ListPageAsync(tenantId, projectId, page, pageSize, cancellationToken);
+
+    /// <inheritdoc />
     public Task<AgentDetail?> GetAgentAsync(Guid tenantId, Guid agentId, CancellationToken cancellationToken) =>
         _store.FindAgentAsync(tenantId, agentId, cancellationToken);
 }

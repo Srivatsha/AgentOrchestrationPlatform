@@ -98,6 +98,13 @@ public sealed class ProjectMembershipChatApprovalsHttpTests : IClassFixture<Auth
         /// <inheritdoc />
         public Task<IReadOnlyList<Guid>> ListVisibleTaskIdsAsync(ApprovalListState state, int limit, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<Guid>>(state == ApprovalListState.Pending ? Pending.ToList() : Array.Empty<Guid>());
+
+        /// <inheritdoc />
+        public Task<ApprovalTaskIdPage> ListVisibleTaskIdsPageAsync(ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default)
+        {
+            var all = state == ApprovalListState.Pending ? Pending : new List<Guid>();
+            return Task.FromResult(new ApprovalTaskIdPage(all.Skip((page - 1) * pageSize).Take(pageSize).ToList(), all.Count));
+        }
     }
 
     /// <summary>Engine history double: no history.</summary>

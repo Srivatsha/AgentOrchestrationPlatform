@@ -85,15 +85,16 @@ public sealed class ToolsController : CatalogControllerBase
             return NotFoundProblem();
         }
 
-        var list = await _reader.ListAsync(_tenant.Current.Value, projectId, includeArchived, cancellationToken).ConfigureAwait(false);
-        var shown = new List<ToolSummary>(list.Count);
-        foreach (var tool in list)
+        // The page is cut in the data query (count + OFFSET/FETCH); only that page's project names are masked.
+        var (number, size) = AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse.Normalize(page, pageSize);
+        var result = await _reader.ListPageAsync(_tenant.Current.Value, projectId, includeArchived, number, size, cancellationToken).ConfigureAwait(false);
+        var shown = new List<ToolSummary>(result.Items.Count);
+        foreach (var tool in result.Items)
         {
             shown.Add(await MaskProjectNameAsync(tool, cancellationToken).ConfigureAwait(false));
         }
 
-        var ordered = shown.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ThenBy(t => t.ToolId).ToList();
-        return Ok(AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse.Of(ordered, page, pageSize));
+        return Ok(AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse.From(shown, result.TotalCount, number, size));
     });
 
     /// <summary>Hides the project NAME of a tool whose project the caller cannot reach (security review, build-library-console).</summary>

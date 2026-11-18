@@ -7,8 +7,8 @@
  * Email appears only here and on no other page.
  */
 import { useEffect, useState } from 'react';
-import { Pager, usePaging } from '../components/ui/Pager';
-import { useAdminUsers } from '../hooks/useAdminUsers';
+import { Pager } from '../components/ui/Pager';
+import { usePagedAdminUsers } from '../hooks/usePagedAdminUsers';
 import { usePersonas } from '../hooks/usePersonas';
 import { Button, EmptyState, PageHeader } from '../components/ui';
 import { PersonaGrantDialog } from '../components/admin/PersonaGrantDialog';
@@ -25,17 +25,16 @@ interface PendingAction {
  * The Users page.
  * @remarks
  * Steps:
- * 1. Keep the typed search and apply it (after a short pause) as the query sent to the server.
- * 2. Load users and personas; show loading, the server's error, an empty state or the table.
+ * 1. Keep the typed search and apply it (after a short pause) as the query sent to the server (a new search returns to page 1).
+ * 2. Load ONE server page of users (page and page size from the URL) and the personas; show loading, the server's error, an empty state or the table with the Pager.
  * 3. Per row, offer Assign and Revoke when the matrix allows them; both open the shared dialog for that row's user.
  * 4. After an accepted change the list reloads; the dialog reads the refreshed user so its choices stay current.
  */
 export function UsersPage() {
   const [searchText, setSearchText] = useState('');
   const [search, setSearch] = useState('');
-  const { users, isLoading, error, refresh } = useAdminUsers(search);
+  const { users, paging, isLoading, error, refresh } = usePagedAdminUsers(search);
   const { personas } = usePersonas();
-  const paging = usePaging(users.length, { resetKey: search });
   const canAssign = useCanDo('persona.assign');
   const canRevoke = useCanDo('persona.revoke');
   const [pending, setPending] = useState<PendingAction | null>(null);
@@ -81,7 +80,7 @@ export function UsersPage() {
         />
       )}
 
-      {!isLoading && !error && users.length > 0 && (
+      {!error && users.length > 0 && (
         <div className="overflow-x-auto rounded-md border border-line bg-surface">
           <table className="data-table">
             <caption className="sr-only">Tenant users</caption>
@@ -95,7 +94,7 @@ export function UsersPage() {
               </tr>
             </thead>
             <tbody>
-              {paging.slice(users).map((u) => (
+              {users.map((u) => (
                 <tr key={u.userId}>
                   <td className="font-medium text-ink">{u.displayName}</td>
                   <td className="text-ink-soft">{u.email}</td>

@@ -15,7 +15,7 @@ import { WorkflowNameWithProject } from './WorkflowNameWithProject';
 import { assigneeLabel, formatDueIn, workflowLabel } from './approvalFormat';
 import type { ApprovalDecision, ApprovalTask } from '../api/types';
 import type { ResolveOutcome } from '../hooks/useResolveApproval';
-import { Pager, usePaging } from './ui/Pager';
+import { Pager, type Paging } from './ui/Pager';
 
 /**
  * Renders an SLA cell, calling out overdue tasks in the danger colour rather than leaving them
@@ -35,7 +35,10 @@ function SlaCell({ slaDueAt, breached }: { slaDueAt: Date; breached: boolean }) 
 
 /** Props for the task list. */
 export interface ApprovalTaskListProps {
+  /** The rows of the current server page. */
   tasks: ApprovalTask[];
+  /** The Pager state of the server-paged list (page, size and the server's total). */
+  paging: Paging;
   outcomes: Record<string, ResolveOutcome>;
   onResolve(taskId: string, decision: ApprovalDecision, comment?: string): void;
   /** Called when the dialog closes after a decision was recorded (or found already recorded), so the page can reload. */
@@ -44,7 +47,7 @@ export interface ApprovalTaskListProps {
 
 /**
  * Renders the pending-approvals table with a Review action per row.
- * @param props The tasks, their per-task outcomes, and the resolve and decided callbacks.
+ * @param props The page's tasks, the Pager state, their per-task outcomes, and the resolve and decided callbacks.
  * @returns The table (or the empty state) plus the open decision dialog, if any.
  * @remarks
  * Steps:
@@ -52,12 +55,11 @@ export interface ApprovalTaskListProps {
  * 2. One row per task; the Review button is disabled once the task is no longer pending.
  * 3. On dialog close, tell the page when the task was decided so it can reload the list.
  */
-export function ApprovalTaskList({ tasks, outcomes, onResolve, onDecided }: ApprovalTaskListProps) {
+export function ApprovalTaskList({ tasks, paging, outcomes, onResolve, onDecided }: ApprovalTaskListProps) {
   // Review opens the resolve dialog, so it needs the approval-resolve permission (UX only; the server re-checks).
   const canResolve = useCanDo('approval.resolve');
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const openTask = tasks.find((t) => t.taskId === openTaskId) ?? null;
-  const paging = usePaging(tasks.length, { paramPrefix: 'pending-' });
 
   if (tasks.length === 0) {
     return <p className="text-ink-soft text-sm p-4">No pending approvals.</p>;
@@ -90,7 +92,7 @@ export function ApprovalTaskList({ tasks, outcomes, onResolve, onDecided }: Appr
           </tr>
         </thead>
         <tbody>
-          {paging.slice(tasks).map((task) => (
+          {tasks.map((task) => (
             <tr key={task.taskId} data-testid={`approval-row-${task.taskId}`}>
               <td className="text-ink">{task.nodeName}</td>
               <td className="text-ink-soft">

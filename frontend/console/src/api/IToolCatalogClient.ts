@@ -7,6 +7,8 @@
  */
 
 /** Lifecycle state of a tool version. */
+import type { Paged } from './types';
+
 export type ToolVersionStatus = 'Draft' | 'Published';
 
 /** Whether a tool only reads or can change something outside the platform. */
@@ -123,6 +125,9 @@ export interface IToolCatalogClient {
    * would get a 403 rather than a shorter list.
    */
   listTools(options?: { projectId?: string | null; includeArchived?: boolean }): Promise<ToolSummary[]>;
+
+  /** Lists ONE page of tools (the server pages and counts them after the project and archived filters). */
+  listToolsPage(options: { projectId?: string | null; includeArchived?: boolean } | undefined, page: number, pageSize: number): Promise<Paged<ToolSummary>>;
 
   /** Reads one tool with every version (works for an archived tool). */
   getTool(toolId: string): Promise<ToolDetail>;

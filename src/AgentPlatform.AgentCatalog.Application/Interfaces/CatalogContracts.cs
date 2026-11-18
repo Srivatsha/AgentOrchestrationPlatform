@@ -25,6 +25,10 @@ public interface IAgentCatalogReader
     /// tenant-wide ones; with null: every agent of the tenant.</remarks>
     Task<IReadOnlyList<AgentSummary>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken cancellationToken);
 
+    /// <remarks>Addition beyond section 21 (build-console-pagination). One page of exactly the rows <see cref="ListAsync"/>
+    /// would return, cut inside the data query, with the total across all pages. Ordered by name.</remarks>
+    Task<CatalogPage<AgentSummary>> ListPageAsync(Guid tenantId, Guid? projectId, int page, int pageSize, CancellationToken cancellationToken);
+
     /// <remarks>Addition beyond section 21. One agent with all of its versions; null when missing or
     /// another tenant's. An archived agent is still returned here (by id), so its history stays readable.</remarks>
     Task<AgentDetail?> GetAgentAsync(Guid tenantId, Guid agentId, CancellationToken cancellationToken);
@@ -80,6 +84,10 @@ public interface IToolCatalogReader
     /// <see cref="ListAsync(Guid, Guid?, CancellationToken)"/>; true also returns archived tools. The CALLER of this
     /// method decides who may ask for archived tools (the controller requires tools.archive).</remarks>
     Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, bool includeArchived, CancellationToken cancellationToken);
+
+    /// <remarks>Addition beyond section 21 (build-console-pagination). One page of exactly the rows the includeArchived overload
+    /// of ListAsync would return, cut inside the data query, with the total across all pages. Ordered by name.</remarks>
+    Task<CatalogPage<ToolSummary>> ListPageAsync(Guid tenantId, Guid? projectId, bool includeArchived, int page, int pageSize, CancellationToken cancellationToken);
 
     /// <remarks>Addition beyond section 21 (Agent Hub). The agent versions, in the tenant, that pin any version of the
     /// tool; empty when the tool is missing or another tenant's. Callers decide whether the tool exists first.</remarks>

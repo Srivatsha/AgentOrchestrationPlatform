@@ -155,6 +155,113 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
         return visible;
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve the caller's project scope, whether they are a tenant administrator, and the assignee-rule strings that
+    ///    name them ("user:&lt;id&gt;" plus "role:&lt;name&gt;" for every persona they hold in the tenant).
+    /// 2. Build ONE query: Pending, in the tenant (RunHistory join), inside the project scope, and (unless administrator)
+    ///    whose AssigneeRule is one of those strings. All filtering happens before the count.
+    /// 3. Count it, then take the page with ORDER BY CreatedAt DESC, id and Skip/Take (OFFSET/FETCH).
+    /// </remarks>
+    public async Task<ApprovalTaskPage<ApprovalTaskSummary>> GetPendingForAssigneePageAsync(UserId userId, int page, int pageSize)
+    {
+        var tenantId = _db.TenantContextAccessor.Current.Value;
+        var pendingCode = ApprovalTaskStatus.Pending.ToCode();
+        var scope = await _projectAccess.GetScopeAsync(tenantId, userId.Value, CancellationToken.None).ConfigureAwait(false);
+        var isOverride = await HoldsOverrideRoleAsync(tenantId, userId).ConfigureAwait(false);
+        var rules = isOverride ? new List<string>() : await RuleKeysAsync(tenantId, userId).ConfigureAwait(false);
+
+        var query = InScope(_db.ApprovalTasks, scope)
+            .Where(t => t.Status == pendingCode && _db.RunHistory.Any(rh => rh.RunId == t.RunId));
+        if (!isOverride)
+        {
+            query = query.Where(t => rules.Contains(t.AssigneeRule));
+        }
+
+        var (skip, take) = Window(page, pageSize);
+        var total = await query.CountAsync().ConfigureAwait(false);
+        var records = await query
+            .OrderByDescending(t => t.CreatedAt)
+            .ThenBy(t => t.ApprovalTaskId)
+            .Skip(skip)
+            .Take(take)
+            .ToListAsync()
+            .ConfigureAwait(false);
+
+        var items = records
+            .Select(r => new ApprovalTaskSummary(new ApprovalTaskId(r.ApprovalTaskId), new RunId(r.RunId), r.NodeId, r.SlaDeadline, r.CreatedAt))
+            .ToList();
+        return new ApprovalTaskPage<ApprovalTaskSummary>(items, total);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve the caller's project scope, administrator status and assignee-rule strings (as the pending page does).
+    /// 2. Build ONE query: not Pending, in the tenant (RunHistory join), inside the project scope, and (unless
+    ///    administrator) resolved by the caller or assigned to a rule that names them.
+    /// 3. Count it, then take the page with ORDER BY closed-time DESC, id and Skip/Take (OFFSET/FETCH).
+    /// </remarks>
+    public async Task<ApprovalTaskPage<ApprovalTaskDetail>> GetClosedVisibleToPageAsync(UserId userId, int page, int pageSize)
+    {
+        var tenantId = _db.TenantContextAccessor.Current.Value;
+        var pendingCode = ApprovalTaskStatus.Pending.ToCode();
+        var scope = await _projectAccess.GetScopeAsync(tenantId, userId.Value, CancellationToken.None).ConfigureAwait(false);
+        var isOverride = await HoldsOverrideRoleAsync(tenantId, userId).ConfigureAwait(false);
+        var rules = isOverride ? new List<string>() : await RuleKeysAsync(tenantId, userId).ConfigureAwait(false);
+        var caller = userId.Value;
+
+        var query = InScope(_db.ApprovalTasks, scope)
+            .Where(t => t.Status != pendingCode && _db.RunHistory.Any(rh => rh.RunId == t.RunId));
+        if (!isOverride)
+        {
+            query = query.Where(t => t.ResolvedBy == caller || rules.Contains(t.AssigneeRule));
+        }
+
+        var (skip, take) = Window(page, pageSize);
+        var total = await query.CountAsync().ConfigureAwait(false);
+        var records = await query
+            .OrderByDescending(t => t.ResolvedAt ?? t.CreatedAt)
+            .ThenBy(t => t.ApprovalTaskId)
+            .Skip(skip)
+            .Take(take)
+            .ToListAsync()
+            .ConfigureAwait(false);
+
+        return new ApprovalTaskPage<ApprovalTaskDetail>(records.Select(ToDetail).ToList(), total);
+    }
+
+    /// <summary>The assignee-rule strings that name a user in a tenant: "user:&lt;id&gt;" and "role:&lt;name&gt;" for each persona held.</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="userId">The user.</param>
+    /// <returns>The rule strings, so an AssigneeRule column can be matched in SQL instead of per task in memory.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the names of the roles the user holds in the tenant (one query).
+    /// 2. Prefix each with "role:" and add the direct "user:" form (a Guid renders in lower case, as AssigneeRule.ToString writes it).
+    /// </remarks>
+    private async Task<List<string>> RuleKeysAsync(Guid tenantId, UserId userId)
+    {
+        var roleNames = await (
+            from membership in _db.TenantUserRoles
+            where membership.TenantId == tenantId && membership.UserId == userId.Value
+            join role in _db.Roles on membership.RoleId equals role.RoleId
+            select role.Name).ToListAsync().ConfigureAwait(false);
+        var keys = roleNames.Select(n => "role:" + n).ToList();
+        keys.Add("user:" + userId.Value.ToString());
+        return keys;
+    }
+
+    /// <summary>Turns a 1-based page and size into Skip and Take counts, clamped to the 1..100 size range.</summary>
+    /// <param name="page">The page (below 1 means 1).</param>
+    /// <param name="pageSize">The size (clamped to 1..100).</param>
+    private static (int Skip, int Take) Window(int page, int pageSize)
+    {
+        var take = Math.Clamp(pageSize, 1, 100);
+        return ((int)Math.Min((long)(Math.Max(page, 1) - 1) * take, int.MaxValue), take);
+    }
+
     /// <summary>
     /// Restricts a task query to the caller's project scope, inside the query (so a page or window is never
     /// cut before the filter). A task is hidden only when its workflow HAS a project the caller cannot reach;

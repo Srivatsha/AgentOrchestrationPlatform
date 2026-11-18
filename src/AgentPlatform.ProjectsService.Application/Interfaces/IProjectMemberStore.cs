@@ -45,6 +45,14 @@ public interface IProjectMemberStore
     /// <param name="projectId">The project whose members to list.</param>
     Task<IReadOnlyList<ProjectMember>> ListAsync(Guid projectId);
 
+    /// <summary>Lists ONE page of a project's membership grants (build-console-pagination), cut in the database query:
+    /// count plus ORDER BY AddedAt, UserId with OFFSET/FETCH, display names read for that page's users only.</summary>
+    /// <param name="projectId">The project whose members to list.</param>
+    /// <param name="page">The 1-based page (already normalised).</param>
+    /// <param name="pageSize">Rows per page (already normalised to 1..100).</param>
+    /// <returns>The page and the project's total member count.</returns>
+    Task<ProjectMemberPage> ListPageAsync(Guid projectId, int page, int pageSize);
+
     /// <summary>
     /// Whether the persona id is one a project member may carry (Project Owner, Author, Approver or Viewer, resolved by
     /// name). Admin and unknown ids are not assignable.

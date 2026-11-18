@@ -6,7 +6,8 @@
  * Updated 2026-11-13 (build-library-console): the Agent Hub's full reads, create, save draft, publish
  * (with the `If-Match` row-version token), archive and where-used.
  */
-import { apiFetch, fetchAllPages } from './httpClient';
+import { apiFetch, fetchAllPages, fetchPage } from './httpClient';
+import type { Paged } from './types';
 import type {
   AgentPublishResult,
   AgentPublishWarning,
@@ -60,6 +61,18 @@ export class HttpAgentCatalogClient implements IAgentAuthoringClient {
   listAgentSummaries(projectId?: string | null): Promise<AgentSummary[]> {
     const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
     return fetchAllPages<AgentSummary>(`/api/v1/agents${qs}`);
+  }
+
+  /**
+   * Lists ONE page of agent summaries.
+   * @param projectId Optional project filter.
+   * @param page The 1-based page.
+   * @param pageSize Rows per page.
+   * @returns The page and the server's total.
+   */
+  listAgentSummariesPage(projectId: string | null | undefined, page: number, pageSize: number): Promise<Paged<AgentSummary>> {
+    const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+    return fetchPage<AgentSummary>(`/api/v1/agents${qs}`, page, pageSize);
   }
 
   /**

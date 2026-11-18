@@ -203,9 +203,9 @@ public sealed class ProjectsController : ControllerBase
     {
         try
         {
-            var members = await _membership.ListMembersAsync(projectId).ConfigureAwait(false);
-            var ordered = members.OrderBy(m => m.AddedAt).ThenBy(m => m.UserId).ToList();
-            return Ok(AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse.Of(ordered, page, pageSize));
+            var (number, size) = AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse.Normalize(page, pageSize);
+            var result = await _membership.ListMembersPageAsync(projectId, number, size).ConfigureAwait(false);
+            return Ok(AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse.From(result.Items, result.TotalCount, number, size));
         }
         catch (ProjectNotFoundException ex)
         {

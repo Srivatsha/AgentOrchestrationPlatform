@@ -169,7 +169,8 @@ public sealed class ApprovalsControllerTests
         var now = DateTime.UtcNow;
         var views = Enumerable.Range(0, 30).Select(i => new ApprovalTaskView(Guid.NewGuid(), Guid.NewGuid(), "Gate", $"Step {i}", "Role", "Approver", "Pending",
             now.AddMinutes(-i), now.AddHours(1), Guid.NewGuid(), "Expenses", 1, null, null, null, null, null)).ToArray();
-        var controller = BuildController(new FakeApprovalTaskService(), Guid.NewGuid(), new FakeApprovalInbox { Items = views });
+        var inbox = new FakeApprovalInbox { Items = views };
+        var controller = BuildController(new FakeApprovalTaskService(), Guid.NewGuid(), inbox);
 
         static AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse<ApprovalTaskHttpResponse> Page(IActionResult r) =>
             Assert.IsType<AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse<ApprovalTaskHttpResponse>>(Assert.IsType<OkObjectResult>(r).Value);
@@ -191,6 +192,37 @@ public sealed class ApprovalsControllerTests
         var pastEnd = Page(await controller.List(state: null, page: 9, pageSize: 10));
         Assert.Empty(pastEnd.Items);
         Assert.Equal(30, pastEnd.TotalCount);
+
+        // Every read went through the paged inbox call with the normalised page and size; the full-list call was never made.
+        Assert.Equal(0, inbox.UnpagedCalls);
+        Assert.Equal(new[] { (1, 10), (2, 10), (1, 100), (9, 10) }, inbox.PageRequests.Select(r => (r.Page, r.PageSize)).ToArray());
+    }
+
+    /// <summary>Verifies page 2 of size 25 over 150 visible tasks asks the inbox for exactly that page (resolved list too) and never for the full list.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Give the fake inbox 150 tasks and call List for pending and then resolved, page 2, size 25.
+    /// 2. Each returns 25 rows with a total of 150, and the inbox saw (state, 2, 25) page calls only.
+    /// </remarks>
+    [Fact]
+    public async Task List_Page2Size25_Of150_UsesThePagedInboxCall_ForPendingAndResolved()
+    {
+        var now = DateTime.UtcNow;
+        var views = Enumerable.Range(0, 150).Select(i => new ApprovalTaskView(Guid.NewGuid(), Guid.NewGuid(), "Gate", $"Step {i}", "Role", "Approver", "Pending",
+            now.AddMinutes(-i), now.AddHours(1), Guid.NewGuid(), "Expenses", 1, null, null, null, null, null)).ToArray();
+        var inbox = new FakeApprovalInbox { Items = views };
+        var controller = BuildController(new FakeApprovalTaskService(), Guid.NewGuid(), inbox);
+
+        var pending = Assert.IsType<AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse<ApprovalTaskHttpResponse>>(Assert.IsType<OkObjectResult>(await controller.List(state: "pending", page: 2, pageSize: 25)).Value);
+        var resolved = Assert.IsType<AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse<ApprovalTaskHttpResponse>>(Assert.IsType<OkObjectResult>(await controller.List(state: "resolved", page: 2, pageSize: 25)).Value);
+
+        Assert.Equal(25, pending.Items.Count);
+        Assert.Equal(150, pending.TotalCount);
+        Assert.Equal(views[25].TaskId.ToString(), pending.Items[0].TaskId);
+        Assert.Equal(25, resolved.Items.Count);
+        Assert.Equal(150, resolved.TotalCount);
+        Assert.Equal(0, inbox.UnpagedCalls);
+        Assert.Equal(new[] { (ApprovalListState.Pending, 2, 25), (ApprovalListState.Closed, 2, 25) }, inbox.PageRequests.ToArray());
     }
 
     /// <summary>Verifies the "resolved" filter asks the inbox for closed tasks and an unknown filter is a 400.</summary>

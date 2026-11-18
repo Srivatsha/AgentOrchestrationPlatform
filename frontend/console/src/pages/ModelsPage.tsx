@@ -13,7 +13,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useClients } from '../clients/ClientProvider';
 import { ApiError } from '../api/errors';
 import type { LlmRoute, RouteChainEntryInput, RouteKind, RouteList } from '../api/ILlmSettingsClient';
-import { Alert, Button, EmptyState, PageHeader, ReadOnlyNote, Tabs, type TabDef } from '../components/ui';
+import { Alert, Button, EmptyState, PageHeader, Pager, ReadOnlyNote, Tabs, usePaging, type TabDef } from '../components/ui';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { IconEdit, IconModels, IconPlus, IconTrash } from '../components/icons';
 import { RouteDialog } from '../components/llm/RouteDialog';
@@ -29,7 +29,7 @@ const price = (n: number | null): string => (n === null ? '—' : `$${n}`);
  * @remarks
  * Steps:
  * 1. Load the routing table and the "require project keys" setting.
- * 2. Render each route as a table: its chain in fallback order, with Edit and Delete (Admins only).
+ * 2. Render each route as a table: its chain in fallback order, with Edit and Delete (Admins only). The routes are paged client-side with the shared Pager (the table is small and already loaded).
  * 3. Edit/New open the route dialog; Save PUTs (edit) or POSTs (create) and updates the list.
  * 4. Delete asks for confirmation, then DELETEs and removes the route.
  * 5. The setting toggle PUTs immediately and reverts on failure.
@@ -39,6 +39,7 @@ export function ModelsPage() {
   const { llmSettingsClient } = useClients();
   const { canManageTenant, canViewUsage } = useLlmAccess();
   const [data, setData] = useState<RouteList | null>(null);
+  const routePaging = usePaging(data?.routes.length ?? 0, { paramPrefix: 'routes-' });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
   const [requireKeys, setRequireKeys] = useState<boolean | null>(null);
@@ -173,7 +174,7 @@ export function ModelsPage() {
                 {!loading && !error && data && (
                   <>
                     {data.routes.length === 0 && <EmptyState icon={<IconModels size={28} />} title="No routes yet" description="Create a route to map an alias to a model." />}
-                    {data.routes.map((route) => (
+                    {routePaging.slice(data.routes).map((route) => (
                       <div key={`${route.routeKind}/${route.routeKey}`} className="overflow-hidden rounded-md border border-line bg-surface">
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
                           <div>
@@ -222,6 +223,7 @@ export function ModelsPage() {
                         </table>
                       </div>
                     ))}
+                    <Pager paging={routePaging} label="Routes pages" />
                   </>
                 )}
               </section>

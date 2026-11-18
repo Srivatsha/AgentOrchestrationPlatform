@@ -333,6 +333,17 @@ public sealed class FakeApprovalTaskService : IApprovalTaskService
     /// <summary>Returns the scripted ids for the requested state.</summary>
     public Task<IReadOnlyList<Guid>> ListVisibleTaskIdsAsync(ApprovalListState state, int limit, CancellationToken cancellationToken = default) =>
         Task.FromResult(state == ApprovalListState.Pending ? PendingIds : ClosedIds);
+
+    /// <summary>Every (state, page, pageSize) request made to <see cref="ListVisibleTaskIdsPageAsync"/>, for assertions.</summary>
+    public List<(ApprovalListState State, int Page, int PageSize)> PageRequests { get; } = new();
+
+    /// <summary>Returns one slice of the scripted ids for the requested state, with the full count as the total.</summary>
+    public Task<ApprovalTaskIdPage> ListVisibleTaskIdsPageAsync(ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default)
+    {
+        PageRequests.Add((state, page, pageSize));
+        var all = state == ApprovalListState.Pending ? PendingIds : ClosedIds;
+        return Task.FromResult(new ApprovalTaskIdPage(all.Skip((page - 1) * pageSize).Take(pageSize).ToList(), all.Count));
+    }
 }
 
 /// <summary>Fake <see cref="IApprovalTaskListReader"/> for controller-level tests. Added 2026-10-30.</summary>
@@ -376,7 +387,28 @@ public sealed class FakeApprovalInbox : IApprovalInbox
     {
         LastTenantId = tenantId;
         LastState = state;
+        UnpagedCalls++;
         return GetException is not null ? Task.FromException<IReadOnlyList<ApprovalTaskView>>(GetException) : Task.FromResult(Items);
+    }
+
+    /// <summary>Every (state, page, pageSize) request made to <see cref="ListPageAsync"/>, for assertions.</summary>
+    public List<(ApprovalListState State, int Page, int PageSize)> PageRequests { get; } = new();
+
+    /// <summary>How many times the unpaged <see cref="ListAsync"/> was called (a paged route must leave this at zero).</summary>
+    public int UnpagedCalls { get; private set; }
+
+    /// <inheritdoc />
+    public Task<ApprovalTaskViewPage> ListPageAsync(TenantId tenantId, ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null)
+    {
+        LastTenantId = tenantId;
+        LastState = state;
+        PageRequests.Add((state, page, pageSize));
+        if (GetException is not null)
+        {
+            return Task.FromException<ApprovalTaskViewPage>(GetException);
+        }
+
+        return Task.FromResult(new ApprovalTaskViewPage(Items.Skip((page - 1) * pageSize).Take(pageSize).ToList(), Items.Count));
     }
 
     /// <inheritdoc />

@@ -48,7 +48,9 @@ describe('ApprovalInboxPage pending view', () => {
   it('shows a loading state while the list is read', () => {
     const never: IApprovalClient = {
       listPendingTasks: () => new Promise(() => {}),
+      listPendingTasksPage: () => new Promise(() => {}),
       listResolvedTasks: async () => [],
+      listResolvedTasksPage: async () => ({ items: [], totalCount: 0 }),
       getTask: async () => makeApprovalDetail(),
       resolve: async () => {},
     };

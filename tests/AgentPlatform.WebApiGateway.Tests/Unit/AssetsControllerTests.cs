@@ -92,7 +92,25 @@ public sealed class AssetsControllerTests
         public Task CreateCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName) => Record("CreateCredential");
 
         /// <summary>Returns an empty list; listing is not exercised by these tests.</summary>
-        public Task<IReadOnlyList<AssetSummary>> ListAssetsAsync(Guid? projectId = null) => Task.FromResult<IReadOnlyList<AssetSummary>>(Array.Empty<AssetSummary>());
+        public Task<IReadOnlyList<AssetSummary>> ListAssetsAsync(Guid? projectId = null)
+        {
+            Calls.Add("ListAssets");
+            return Task.FromResult<IReadOnlyList<AssetSummary>>(Array.Empty<AssetSummary>());
+        }
+
+        /// <summary>The page requests made to <see cref="ListAssetsPageAsync"/>, for assertions.</summary>
+        public List<(Guid? ProjectId, IReadOnlyCollection<Guid>? Filter, int Page, int PageSize)> PageRequests { get; } = new();
+
+        /// <summary>The rows <see cref="ListAssetsPageAsync"/> slices a page from.</summary>
+        public List<AssetSummary> Rows { get; } = new();
+
+        /// <summary>Records the request and returns one slice of <see cref="Rows"/>.</summary>
+        public Task<AssetSummaryPage> ListAssetsPageAsync(Guid? projectId, bool sharedOnly, IReadOnlyCollection<Guid>? accessibleProjectIds, int page, int pageSize)
+        {
+            Calls.Add("ListAssetsPage");
+            PageRequests.Add((projectId, accessibleProjectIds, page, pageSize));
+            return Task.FromResult(new AssetSummaryPage(Rows.Skip((page - 1) * pageSize).Take(pageSize).ToList(), Rows.Count));
+        }
     }
 
     /// <summary>Builds a controller whose three ports are all the one recording fake.</summary>
@@ -107,6 +125,31 @@ public sealed class AssetsControllerTests
         };
         http.HttpContext = controller.ControllerContext.HttpContext;
         return (controller, assets);
+    }
+
+    /// <summary>Page 2 of size 25 over 150 assets reaches the reader's PAGED call with the caller's project filter, never the full-list call; the size is capped at 100.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Give the fake reader 150 assets and ask the controller for page 2, size 25 and then size 1000.
+    /// 2. Page 2 holds 25 rows of a 150 total; the second call is normalised to size 100.
+    /// 3. The reader saw only ListAssetsPage calls (never ListAssets) and was handed the normalised page and size.
+    /// </remarks>
+    [Fact]
+    public async Task List_Page2Size25_Of150_UsesThePagedReaderCall_AndCapsAt100()
+    {
+        var (controller, assets) = Build();
+        assets.Rows.AddRange(Enumerable.Range(0, 150).Select(i => new AssetSummary($"asset-{i}", null, "Text", "v", null, null, DateTimeOffset.UtcNow, false, false)));
+
+        var page2 = Assert.IsType<AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse<AssetSummary>>(Assert.IsType<OkObjectResult>(await controller.List(null, 2, 25)).Value);
+        var capped = Assert.IsType<AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse<AssetSummary>>(Assert.IsType<OkObjectResult>(await controller.List(null, null, 1000)).Value);
+
+        Assert.Equal(25, page2.Items.Count);
+        Assert.Equal(150, page2.TotalCount);
+        Assert.Equal("asset-25", page2.Items[0].Name);
+        Assert.Equal(100, capped.PageSize);
+        Assert.Equal(100, capped.Items.Count);
+        Assert.Equal(new[] { "ListAssetsPage", "ListAssetsPage" }, assets.Calls.ToArray());
+        Assert.Equal(new[] { (2, 25), (1, 100) }, assets.PageRequests.Select(r => (r.Page, r.PageSize)).ToArray());
     }
 
     /// <summary>Builds a request with only the fields a test cares about.</summary>

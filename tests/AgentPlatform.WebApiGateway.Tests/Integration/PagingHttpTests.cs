@@ -1,13 +1,14 @@
 // File: PagingHttpTests.cs
 // HTTP tests (real host, real JWT validation, real database) for server-side paging of the Gateway lists that grow
 // (build-console-pagination): GET /api/v1/admin/users, /api/v1/assets, /api/v1/projects/{id}/members, /api/v1/agents
-// and /api/v1/tools. Each route is proven to return { items, totalCount, page, pageSize }: a first and a second page
-// that do not overlap, a total that counts every row, the page size capped at 100, a past-the-end page that is empty,
-// and (assets, members) membership filtering applied BEFORE counting so a total never reveals another project's rows.
-// The approvals route is covered by ApprovalsControllerTests.List_Paging_* and ProjectMembershipChatApprovalsHttpTests.
+// and /api/v1/tools. Each route is seeded with 150 visible rows (set-based SQL) and proven to return
+// { items, totalCount, page, pageSize }: page 2 of size 25 is exactly 25 rows of a 150 total (the page is cut in the data
+// query, so only 25 rows are materialised), pages do not overlap, the page size is capped at 100, a past-the-end page is
+// empty, no page parameters means the first page of 25, and filters and membership are applied BEFORE counting (rows of
+// another project, archived rows and a search that excludes rows never inflate the total). The approvals route is covered by
+// ApprovalsControllerTests (the paged inbox call, never the full list) and ApprovalPagingIntegrationTests (real query).
 
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.SqlClient;
@@ -18,6 +19,8 @@ namespace AgentPlatform.WebApiGateway.Tests.Integration;
 /// <summary>Server-side paging of the Gateway's growing lists; see this file's header.</summary>
 public sealed class PagingHttpTests : IClassFixture<AuthAndHealthIntegrationTests.GatewayFactory>, IAsyncLifetime
 {
+    private const string NumbersSql = "(SELECT TOP (@Count) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b) nums";
+
     private readonly WebApplicationFactory<Program> _factory;
     private PersonaTenant _t = null!;
     private Guid _projectA;
@@ -27,7 +30,7 @@ public sealed class PagingHttpTests : IClassFixture<AuthAndHealthIntegrationTest
     /// <param name="factory">The real Gateway host.</param>
     public PagingHttpTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
 
-    /// <summary>Seeds a throwaway tenant with two projects; the Author is a member of project A only.</summary>
+    /// <summary>Seeds a throwaway tenant with two projects; the Author, Viewer and a Project Owner are members of project A only.</summary>
     public async Task InitializeAsync()
     {
         _t = await PersonaTenant.CreateAsync();
@@ -41,113 +44,138 @@ public sealed class PagingHttpTests : IClassFixture<AuthAndHealthIntegrationTest
     /// <summary>Nothing to clean up (throwaway tenant).</summary>
     public Task DisposeAsync() => Task.CompletedTask;
 
-    /// <summary>Users: two pages of two, the total is every tenant user, the cap is 100, and a past-the-end page is empty.</summary>
+    /// <summary>Users: 150 in the tenant; page 2 of 25 is 25 rows; a search is applied before the count.</summary>
     [Fact]
-    public async Task Users_Paging_FirstSecondPage_Total_Cap_PastEnd()
+    public async Task Users_Paging_Page2Of25_Total150_SearchFiltersBeforeCount()
     {
+        await SeedUsersAsync(150 - _t.Users.Count, "PagingUser");
         using var admin = await _t.ClientAsync(_factory, "Admin");
-        await AssertPagingAsync(admin, "/api/v1/admin/users", _t.Users.Count, _ => { });
+
+        await AssertPagingAsync(admin, "/api/v1/admin/users", 150);
+
+        var searched = await GetPageAsync(admin, "/api/v1/admin/users?search=PagingUser&page=1&pageSize=25");
+        Assert.Equal(150 - _t.Users.Count, searched.GetProperty("totalCount").GetInt32());
+        Assert.Equal(25, searched.GetProperty("items").GetArrayLength());
     }
 
-    /// <summary>Assets: pages over the caller's visible assets, and the total excludes a project the caller is not a member of.</summary>
+    /// <summary>Assets: the Author sees 160 (150 in project A, 10 tenant-wide) and not project B's 40; the Admin sees all 200. Counted after the membership filter.</summary>
     [Fact]
-    public async Task Assets_Paging_TotalCountsOnlyVisibleRows_AdminSeesAll()
+    public async Task Assets_Paging_Page2Of25_TotalCountsOnlyVisibleRows_MembershipBeforeCount()
     {
+        await SeedAssetsAsync(_projectA, 150, "a");
+        await SeedAssetsAsync(null, 10, "t");
+        await SeedAssetsAsync(_projectB, 40, "b");
         using var admin = await _t.ClientAsync(_factory, "Admin");
         using var author = await _t.ClientAsync(_factory, "Author");
-        for (var i = 0; i < 3; i++)
-        {
-            Assert.Equal(HttpStatusCode.NoContent, (await PutAssetAsync(author, _projectA)).StatusCode);
-        }
 
-        Assert.Equal(HttpStatusCode.NoContent, (await PutAssetAsync(author, null)).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await PutAssetAsync(admin, _projectB)).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await PutAssetAsync(admin, _projectB)).StatusCode);
+        await AssertPagingAsync(author, "/api/v1/assets", 160);
+        await AssertPagingAsync(admin, "/api/v1/assets", 200);
 
-        await AssertPagingAsync(author, "/api/v1/assets", 4, _ => { });
-        await AssertPagingAsync(admin, "/api/v1/assets", 6, _ => { });
+        var onlyA = await GetPageAsync(author, $"/api/v1/assets?projectId={_projectA}&page=1&pageSize=25");
+        Assert.Equal(150, onlyA.GetProperty("totalCount").GetInt32());
+        var onlyB = await GetPageAsync(author, $"/api/v1/assets?projectId={_projectB}&page=1&pageSize=25");
+        Assert.Equal(0, onlyB.GetProperty("totalCount").GetInt32());
+
+        var shared = await GetPageAsync(author, "/api/v1/assets?sharedOnly=true&page=1&pageSize=25");
+        Assert.Equal(10, shared.GetProperty("totalCount").GetInt32());
+        Assert.Equal(10, shared.GetProperty("items").GetArrayLength());
     }
 
-    /// <summary>Project members: pages over the members, and a caller outside the project gets the 404 before any count.</summary>
+    /// <summary>Project members: 150 members of project A, page 2 of 25 is 25 rows; a caller outside project B gets the 404 before any count.</summary>
     [Fact]
-    public async Task ProjectMembers_Paging_FirstSecondPage_Total_NonMemberIs404()
+    public async Task ProjectMembers_Paging_Page2Of25_Total150_NonMemberIs404()
     {
+        await SeedUsersAsync(147, "Member");
+        await ExecAsync(@"INSERT INTO projects.ProjectMembers (ProjectId, UserId, RoleId, AddedAt, TenantId)
+                          SELECT @P, tu.UserId, (SELECT RoleId FROM tenancy.Roles WHERE Name = 'Viewer'), DATEADD(second, ROW_NUMBER() OVER (ORDER BY tu.UserId), SYSUTCDATETIME()), @T
+                          FROM tenancy.TenantUsers tu JOIN tenancy.Users u ON u.UserId = tu.UserId
+                          WHERE tu.TenantId = @T AND u.DisplayName LIKE 'Member %';",
+            ("@P", _projectA), ("@T", _t.TenantId));
         using var author = await _t.ClientAsync(_factory, "Author");
-        await AssertPagingAsync(author, $"/api/v1/projects/{_projectA}/members", 3, _ => { });
-        using var hidden = await author.GetAsync($"/api/v1/projects/{_projectB}/members?page=1&pageSize=2");
+
+        await AssertPagingAsync(author, $"/api/v1/projects/{_projectA}/members", 150);
+
+        using var hidden = await author.GetAsync($"/api/v1/projects/{_projectB}/members?page=1&pageSize=25");
         Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
         Assert.DoesNotContain("totalCount", await hidden.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
-    /// <summary>Agents: pages over the tenant's agents ordered by name.</summary>
+    /// <summary>Agents: 150 tenant-wide plus 20 in project B and 10 archived; the project filter and the archived filter apply before the count.</summary>
     [Fact]
-    public async Task Agents_Paging_FirstSecondPage_Total_Cap_PastEnd()
+    public async Task Agents_Paging_Page2Of25_Total150_FiltersBeforeCount()
     {
+        await SeedCatalogAsync("agents.Agents", "AgentId", 150, null, archived: false, prefix: "agent-w");
+        await SeedCatalogAsync("agents.Agents", "AgentId", 20, _projectB, archived: false, prefix: "agent-b");
+        await SeedCatalogAsync("agents.Agents", "AgentId", 10, null, archived: true, prefix: "agent-x");
         using var admin = await _t.ClientAsync(_factory, "Admin");
-        for (var i = 0; i < 5; i++)
-        {
-            using var created = await admin.PostAsJsonAsync("/api/v1/agents", new { name = $"agent-{i}-{Guid.NewGuid():N}", description = "d" });
-            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
-        }
 
-        await AssertPagingAsync(admin, "/api/v1/agents", 5, _ => { });
+        await AssertPagingAsync(admin, "/api/v1/agents", 170);
+
+        var forA = await GetPageAsync(admin, $"/api/v1/agents?projectId={_projectA}&page=1&pageSize=25");
+        Assert.Equal(150, forA.GetProperty("totalCount").GetInt32());
+        var second = await GetPageAsync(admin, $"/api/v1/agents?projectId={_projectA}&page=2&pageSize=25");
+        Assert.Equal(25, second.GetProperty("items").GetArrayLength());
     }
 
-    /// <summary>Tools: pages over the tenant's tools ordered by name.</summary>
+    /// <summary>Tools: 150 tenant-wide plus 20 in project B and 10 archived; archived rows only count when asked for (and allowed).</summary>
     [Fact]
-    public async Task Tools_Paging_FirstSecondPage_Total_Cap_PastEnd()
+    public async Task Tools_Paging_Page2Of25_Total150_FiltersBeforeCount()
     {
+        await SeedCatalogAsync("agents.Tools", "ToolId", 150, null, archived: false, prefix: "tool-w");
+        await SeedCatalogAsync("agents.Tools", "ToolId", 20, _projectB, archived: false, prefix: "tool-b");
+        await SeedCatalogAsync("agents.Tools", "ToolId", 10, null, archived: true, prefix: "tool-x");
         using var admin = await _t.ClientAsync(_factory, "Admin");
-        for (var i = 0; i < 5; i++)
-        {
-            using var created = await admin.PostAsJsonAsync("/api/v1/tools", new { name = $"tool-{i}-{Guid.NewGuid():N}", description = "d" });
-            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
-        }
 
-        await AssertPagingAsync(admin, "/api/v1/tools", 5, _ => { });
+        await AssertPagingAsync(admin, "/api/v1/tools", 170);
+
+        var forA = await GetPageAsync(admin, $"/api/v1/tools?projectId={_projectA}&page=2&pageSize=25");
+        Assert.Equal(150, forA.GetProperty("totalCount").GetInt32());
+        Assert.Equal(25, forA.GetProperty("items").GetArrayLength());
+        var withArchived = await GetPageAsync(admin, "/api/v1/tools?includeArchived=true&page=1&pageSize=25");
+        Assert.Equal(180, withArchived.GetProperty("totalCount").GetInt32());
     }
 
     /// <summary>With no page parameters the first page at the default size (25) comes back in the envelope.</summary>
     [Fact]
     public async Task NoPageParameters_ReturnsFirstPageAtDefaultSize()
     {
+        await SeedUsersAsync(40, "PagingUser");
         using var admin = await _t.ClientAsync(_factory, "Admin");
         var body = JsonDocument.Parse(await admin.GetStringAsync("/api/v1/admin/users")).RootElement;
         Assert.Equal(1, body.GetProperty("page").GetInt32());
         Assert.Equal(25, body.GetProperty("pageSize").GetInt32());
-        Assert.Equal(_t.Users.Count, body.GetProperty("totalCount").GetInt32());
+        Assert.Equal(25, body.GetProperty("items").GetArrayLength());
+        Assert.Equal(_t.Users.Count + 40, body.GetProperty("totalCount").GetInt32());
     }
 
-    /// <summary>The shared paging assertions for one route.</summary>
+    /// <summary>The shared paging assertions for one route holding <paramref name="expectedTotal"/> visible rows.</summary>
     /// <param name="client">The caller.</param>
     /// <param name="path">The list route without a query string.</param>
-    /// <param name="expectedTotal">How many rows the caller should see in total.</param>
-    /// <param name="unused">Reserved for extra per-route checks.</param>
+    /// <param name="expectedTotal">How many rows the caller should see in total (at least 125).</param>
     /// <remarks>
     /// Steps:
-    /// 1. Read page 1 and page 2 at size 2: the right row counts, the right total, and no row on both pages.
-    /// 2. Read at size 1000: the size is capped at 100 and every row is returned.
+    /// 1. Read page 1 and page 2 at size 25: 25 rows each, the right total, no row on both pages.
+    /// 2. Read at size 1000: the size is capped at 100 and exactly 100 rows are returned.
     /// 3. Read a page far past the end: no rows, the same total.
     /// </remarks>
-    private static async Task AssertPagingAsync(HttpClient client, string path, int expectedTotal, Action<JsonElement> unused)
+    private static async Task AssertPagingAsync(HttpClient client, string path, int expectedTotal)
     {
-        _ = unused;
-        var first = await GetPageAsync(client, $"{path}?page=1&pageSize=2");
-        var second = await GetPageAsync(client, $"{path}?page=2&pageSize=2");
+        var first = await GetPageAsync(client, $"{path}?page=1&pageSize=25");
+        var second = await GetPageAsync(client, $"{path}?page=2&pageSize=25");
         Assert.Equal(expectedTotal, first.GetProperty("totalCount").GetInt32());
         Assert.Equal(expectedTotal, second.GetProperty("totalCount").GetInt32());
         Assert.Equal(1, first.GetProperty("page").GetInt32());
         Assert.Equal(2, second.GetProperty("page").GetInt32());
-        Assert.Equal(2, first.GetProperty("pageSize").GetInt32());
-        Assert.Equal(2, first.GetProperty("items").GetArrayLength());
-        Assert.Equal(Math.Min(2, expectedTotal - 2), second.GetProperty("items").GetArrayLength());
+        Assert.Equal(25, first.GetProperty("pageSize").GetInt32());
+        Assert.Equal(25, first.GetProperty("items").GetArrayLength());
+        Assert.Equal(25, second.GetProperty("items").GetArrayLength());
         Assert.Empty(first.GetProperty("items").EnumerateArray().Select(i => i.GetRawText()).Intersect(second.GetProperty("items").EnumerateArray().Select(i => i.GetRawText())));
 
         var capped = await GetPageAsync(client, $"{path}?pageSize=1000");
         Assert.Equal(100, capped.GetProperty("pageSize").GetInt32());
-        Assert.Equal(expectedTotal, capped.GetProperty("items").GetArrayLength());
+        Assert.Equal(100, capped.GetProperty("items").GetArrayLength());
 
-        var past = await GetPageAsync(client, $"{path}?page=50&pageSize=2");
+        var past = await GetPageAsync(client, $"{path}?page=500&pageSize=25");
         Assert.Equal(0, past.GetProperty("items").GetArrayLength());
         Assert.Equal(expectedTotal, past.GetProperty("totalCount").GetInt32());
     }
@@ -163,11 +191,44 @@ public sealed class PagingHttpTests : IClassFixture<AuthAndHealthIntegrationTest
         return JsonDocument.Parse(text).RootElement.Clone();
     }
 
-    /// <summary>PUTs a uniquely named text asset into a project (or none).</summary>
-    /// <param name="client">The caller.</param>
-    /// <param name="projectId">The project, or null for a tenant-wide asset.</param>
-    private static Task<HttpResponseMessage> PutAssetAsync(HttpClient client, Guid? projectId) =>
-        client.PutAsJsonAsync("/api/v1/assets", new { name = "a" + Guid.NewGuid().ToString("N"), projectId, assetTypeName = "Text", textValue = "v" });
+    /// <summary>Inserts <paramref name="count"/> tenant users named "prefix n" in one set-based statement.</summary>
+    /// <param name="count">How many users.</param>
+    /// <param name="prefix">The display-name prefix.</param>
+    private async Task SeedUsersAsync(int count, string prefix) =>
+        await ExecAsync($@"
+            DECLARE @ids TABLE (UserId UNIQUEIDENTIFIER, N INT);
+            INSERT INTO @ids SELECT NEWID(), n FROM {NumbersSql};
+            INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName, CreatedAt)
+            SELECT UserId, CONCAT('paging-', REPLACE(CAST(UserId AS NVARCHAR(36)), '-', ''), '@example.com'), CONCAT('paging-sub-', CAST(UserId AS NVARCHAR(36))), CONCAT(@Prefix, ' ', N), SYSUTCDATETIME() FROM @ids;
+            INSERT INTO tenancy.TenantUsers (TenantId, UserId, JoinedAt) SELECT @T, UserId, SYSUTCDATETIME() FROM @ids;",
+            ("@Count", count), ("@Prefix", prefix), ("@T", _t.TenantId));
+
+    /// <summary>Inserts <paramref name="count"/> text assets in one set-based statement.</summary>
+    /// <param name="projectId">The project, or null for tenant-wide assets.</param>
+    /// <param name="count">How many assets.</param>
+    /// <param name="prefix">A name prefix (names must be unique per tenant and project).</param>
+    private async Task SeedAssetsAsync(Guid? projectId, int count, string prefix) =>
+        await ExecAsync($@"
+            INSERT INTO assets.Assets (AssetId, TenantId, ProjectId, Name, AssetTypeId, TextValue, CreatedAt, UpdatedAt)
+            SELECT NEWID(), @T, @P, CONCAT(@Prefix, '-', n), 1, 'v', SYSUTCDATETIME(), DATEADD(second, -n, SYSUTCDATETIME()) FROM {NumbersSql};",
+            ("@Count", count), ("@T", _t.TenantId), ("@P", projectId), ("@Prefix", prefix));
+
+    /// <summary>Inserts <paramref name="count"/> agents or tools in one set-based statement.</summary>
+    /// <param name="table">agents.Agents or agents.Tools.</param>
+    /// <param name="idColumn">The primary-key column.</param>
+    /// <param name="count">How many rows.</param>
+    /// <param name="projectId">The project, or null for tenant-wide rows.</param>
+    /// <param name="archived">True to set ArchivedAt.</param>
+    /// <param name="prefix">A unique name prefix.</param>
+    private async Task SeedCatalogAsync(string table, string idColumn, int count, Guid? projectId, bool archived, string prefix)
+    {
+        var owner = table == "agents.Agents" ? ", OwnerUserId" : string.Empty;
+        var ownerValue = table == "agents.Agents" ? ", @U" : string.Empty;
+        await ExecAsync($@"
+            INSERT INTO {table} ({idColumn}, TenantId, ProjectId, Name, Description{owner}, CreatedAt, ArchivedAt)
+            SELECT NEWID(), @T, @P, CONCAT(@Prefix, '-', n), N'd'{ownerValue}, SYSUTCDATETIME(), CASE WHEN @Archived = 1 THEN SYSUTCDATETIME() END FROM {NumbersSql};",
+            ("@Count", count), ("@T", _t.TenantId), ("@P", projectId), ("@Prefix", prefix), ("@Archived", archived ? 1 : 0), ("@U", _t.Users["Admin"]));
+    }
 
     /// <summary>Executes a parameterized statement against the test database.</summary>
     /// <param name="sql">The statement.</param>

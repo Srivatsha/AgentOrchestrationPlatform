@@ -98,15 +98,16 @@ public sealed class AgentsController : CatalogControllerBase
             return NotFoundProblem();
         }
 
-        var list = await _reader.ListAsync(_tenant.Current.Value, projectId, cancellationToken).ConfigureAwait(false);
-        var shown = new List<AgentSummary>(list.Count);
-        foreach (var agent in list)
+        // The page is cut in the data query (count + OFFSET/FETCH); only that page's project names are masked.
+        var (number, size) = AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse.Normalize(page, pageSize);
+        var result = await _reader.ListPageAsync(_tenant.Current.Value, projectId, number, size, cancellationToken).ConfigureAwait(false);
+        var shown = new List<AgentSummary>(result.Items.Count);
+        foreach (var agent in result.Items)
         {
             shown.Add(await MaskProjectNameAsync(agent, cancellationToken).ConfigureAwait(false));
         }
 
-        var ordered = shown.OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ThenBy(a => a.AgentId).ToList();
-        return Ok(AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse.Of(ordered, page, pageSize));
+        return Ok(AgentPlatform.WebApiGateway.Api.Contracts.PagedResponse.From(shown, result.TotalCount, number, size));
     });
 
     /// <summary>Gets one agent with all of its versions.</summary>

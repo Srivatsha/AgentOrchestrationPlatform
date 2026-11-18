@@ -9,9 +9,10 @@
  * side effect (from the list when it carries it, else from one detail read per tool).
  */
 import { useEffect, useState } from 'react';
-import { Pager, usePaging } from '../ui/Pager';
+import { Pager } from '../ui/Pager';
 import { useClients } from '../../clients/ClientProvider';
-import type { ToolSideEffect } from '../../api/IToolCatalogClient';
+import { usePagedQuery } from '../../hooks/usePagedQuery';
+import type { ToolSideEffect, ToolSummary } from '../../api/IToolCatalogClient';
 import { ChangesDataBadge } from './OperationBadges';
 import { Button, EmptyState } from '../ui';
 import { IconPlus, IconStudio } from '../icons';
@@ -20,7 +21,6 @@ import { HubLoadNotice, ProjectCell, StatusPill, hubStatusOf, latestVersionLabel
 import { ToolArchiveControls } from './ToolArchiveControls';
 import { UsageDialog } from './UsagePanels';
 import { useAgentHubAccess } from './useAgentHubAccess';
-import { useHubLoad } from './useHubLoad';
 
 /**
  * The Tools tab.
@@ -28,7 +28,7 @@ import { useHubLoad } from './useHubLoad';
  * @returns The tools table with its states, the archived toggle, the create dialog and the usage dialog.
  * @remarks
  * Steps:
- * 1. Load the tools; `includeArchived` is sent only when the toggle is on, and the toggle exists only with `tools.archive`.
+ * 1. Load ONE server page of tools (page and page size from the URL); `includeArchived` is sent only when the toggle is on, and the toggle exists only with `tools.archive`.
  * 2. Show loading, then a 403 note or an error with Retry, then an empty state, then the table.
  * 3. New tool creates through the client and opens the editor on the new id.
  * 4. Archive and Unarchive reload the list; Where used opens the usage dialog.
@@ -38,18 +38,25 @@ export function ToolsTab({ projectId, onOpen }: { projectId: string | null; onOp
   const { canCreateTool, canArchiveTool } = useAgentHubAccess();
   const [showArchived, setShowArchived] = useState(false);
   const includeArchived = canArchiveTool && showArchived;
-  const { state, reload } = useHubLoad(() => toolCatalogClient.listTools({ projectId, includeArchived }), [toolCatalogClient, projectId, includeArchived]);
+  const {
+    items: tools,
+    paging,
+    isLoading,
+    error,
+    refresh: reload,
+  } = usePagedQuery<ToolSummary>((page, pageSize) => toolCatalogClient.listToolsPage({ projectId, includeArchived }, page, pageSize), [toolCatalogClient, projectId, includeArchived], {
+    resetKey: `${projectId ?? ''}|${includeArchived}`,
+    failureMessage: 'Could not load this.',
+  });
   const [creating, setCreating] = useState(false);
   const [usageFor, setUsageFor] = useState<{ id: string; name: string } | null>(null);
   const [sideEffects, setSideEffects] = useState<Record<string, ToolSideEffect>>({});
-  const listed = state.status === 'ready' ? state.data : null;
-  const paging = usePaging(listed?.length ?? 0, { resetKey: `${projectId ?? ''}|${includeArchived}` });
 
-  // The list does not yet carry the side effect, so read each listed tool's latest version once; a failed read just shows no badge.
+  // The list does not yet carry the side effect, so read each tool on the VISIBLE page once (never the whole list); a failed read just shows no badge.
   useEffect(() => {
-    if (!listed) return;
+    if (tools.length === 0) return;
     let cancelled = false;
-    for (const t of listed) {
+    for (const t of tools) {
       if (t.latestSideEffect !== undefined || t.latestVersionNumber === null) continue;
       toolCatalogClient
         .getTool(t.toolId)
@@ -62,7 +69,7 @@ export function ToolsTab({ projectId, onOpen }: { projectId: string | null; onOp
     return () => {
       cancelled = true;
     };
-  }, [listed, toolCatalogClient]);
+  }, [tools, toolCatalogClient]);
 
   return (
     <section aria-label="Tools" className="flex flex-col gap-3">
@@ -83,15 +90,15 @@ export function ToolsTab({ projectId, onOpen }: { projectId: string | null; onOp
           )}
         </div>
       </div>
-      <HubLoadNotice loading={state.status === 'loading'} error={state.status === 'error' ? state.error : null} noun="tools" onRetry={reload} />
-      {state.status === 'ready' && state.data.length === 0 && (
+      <HubLoadNotice loading={isLoading} error={error} noun="tools" onRetry={reload} />
+      {!isLoading && !error && tools.length === 0 && (
         <EmptyState
           icon={<IconStudio size={28} />}
           title="No tools yet"
           description={canCreateTool ? 'Create a tool, choose its connector and input schema, then publish a version so an agent can use it.' : 'No tools have been created yet.'}
         />
       )}
-      {state.status === 'ready' && state.data.length > 0 && (
+      {!error && tools.length > 0 && (
         <div className="overflow-x-auto rounded-md border border-line bg-surface">
           <table className="data-table">
             <caption className="sr-only">Tools</caption>
@@ -106,7 +113,7 @@ export function ToolsTab({ projectId, onOpen }: { projectId: string | null; onOp
               </tr>
             </thead>
             <tbody>
-              {paging.slice(state.data).map((t) => (
+              {tools.map((t) => (
                 <tr key={t.toolId} className={t.isArchived ? 'text-ink-muted' : undefined}>
                   <td>
                     <div className="flex flex-wrap items-center gap-2">

@@ -44,6 +44,10 @@ public sealed class ToolCatalogReader : IToolCatalogReader
         _store.ListAsync(tenantId, projectId, includeArchived, cancellationToken);
 
     /// <inheritdoc />
+    public Task<CatalogPage<ToolSummary>> ListPageAsync(Guid tenantId, Guid? projectId, bool includeArchived, int page, int pageSize, CancellationToken cancellationToken) =>
+        _store.ListPageAsync(tenantId, projectId, includeArchived, page, pageSize, cancellationToken);
+
+    /// <inheritdoc />
     public Task<IReadOnlyList<AgentToolPinUsage>> FindAgentVersionsPinningToolAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken) =>
         _store.FindAgentVersionsPinningToolAsync(tenantId, toolId, cancellationToken);
 

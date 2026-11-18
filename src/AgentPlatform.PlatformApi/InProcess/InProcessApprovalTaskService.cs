@@ -108,6 +108,27 @@ public sealed class InProcessApprovalTaskService : GatewayPort.IApprovalTaskServ
         return closed.Select(c => c.ApprovalTaskId.Value).ToList();
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Take the user from the validated principal.
+    /// 2. Pending: one page of the tasks the user may resolve. Closed: one page of the closed tasks the user may see.
+    ///    Both pages are cut inside the Approvals query (project scope and assignee rule first, then count and page).
+    /// 3. Return the page's ids and the total; the Gateway inbox enriches only those ids.
+    /// </remarks>
+    public async Task<GatewayPort.ApprovalTaskIdPage> ListVisibleTaskIdsPageAsync(GatewayPort.ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default)
+    {
+        var userId = new HitlIds.UserId(RequireUser());
+        if (state == GatewayPort.ApprovalListState.Pending)
+        {
+            var pending = await _query.GetPendingForAssigneePageAsync(userId, page, pageSize).ConfigureAwait(false);
+            return new GatewayPort.ApprovalTaskIdPage(pending.Items.Select(p => p.ApprovalTaskId.Value).ToList(), pending.TotalCount);
+        }
+
+        var closed = await _query.GetClosedVisibleToPageAsync(userId, page, pageSize).ConfigureAwait(false);
+        return new GatewayPort.ApprovalTaskIdPage(closed.Items.Select(c => c.ApprovalTaskId.Value).ToList(), closed.TotalCount);
+    }
+
     private Guid RequireUser()
     {
         var principal = _principal.Current;

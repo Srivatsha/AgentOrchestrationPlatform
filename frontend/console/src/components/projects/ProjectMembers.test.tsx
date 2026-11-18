@@ -138,7 +138,7 @@ describe('ProjectMembersTab', () => {
 
   it('shows a load failure as an alert', async () => {
     const project = new FakeProjectClient([], MEMBERS);
-    project.failOn.listMembers = new ApiError('Not found', 404, 'not-found');
+    project.failOn.listMembersPage = new ApiError('Not found', 404, 'not-found');
     renderMembers(project);
     expect(await screen.findByRole('alert')).toHaveTextContent('Not found');
   });
@@ -159,15 +159,29 @@ const ARCHIVED = [{ projectId: 'a1', tenantId: 't', name: 'Old claims', descript
 /** Renders the archived panel over a fake project client. */
 function renderArchived(project: FakeProjectClient, onRestored = () => undefined, codes: readonly string[] = ALL_CODES) {
   render(
-    <AuthContextTestHarness session={null} permissions={codes}>
-      <ClientProvider clients={{ projectClient: project }}>
-        <ArchivedProjectsPanel onRestored={onRestored} />
-      </ClientProvider>
-    </AuthContextTestHarness>,
+    <MemoryRouter>
+      <AuthContextTestHarness session={null} permissions={codes}>
+        <ClientProvider clients={{ projectClient: project }}>
+          <ArchivedProjectsPanel onRestored={onRestored} />
+        </ClientProvider>
+      </AuthContextTestHarness>
+    </MemoryRouter>,
   );
 }
 
 describe('ArchivedProjectsPanel', () => {
+  it('pages a long archived list client-side with the shared Pager', async () => {
+    const project = new FakeProjectClient();
+    project.archived = Array.from({ length: 30 }, (_, i) => ({ ...ARCHIVED[0], projectId: `a${i}`, name: `Old project ${String(i).padStart(2, '0')}` }));
+    renderArchived(project);
+    await screen.findByText('Old project 00');
+    expect(screen.getByRole('navigation', { name: 'Archived projects pages' })).toBeInTheDocument();
+    expect(screen.getByText('Showing 1-25 of 30')).toBeInTheDocument();
+    expect(screen.queryByText('Old project 25')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await screen.findByText('Old project 25')).toBeInTheDocument();
+  });
+
   it('lists archived projects and restores after confirmation', async () => {
     const project = new FakeProjectClient();
     project.archived = ARCHIVED;

@@ -84,6 +84,26 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
+    /// 1. Use the same tenant, archived and project WHERE clause as <see cref="ListAsync"/>.
+    /// 2. Count the matching rows with that clause.
+    /// 3. Read one page with ORDER BY name, id and OFFSET/FETCH.
+    /// </remarks>
+    public async Task<CatalogPage<ToolSummary>> ListPageAsync(Guid tenantId, Guid? projectId, bool includeArchived, int page, int pageSize, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        var archivedFilter = includeArchived ? string.Empty : " AND t.ArchivedAt IS NULL";
+        var where = "WHERE t.TenantId = @T" + archivedFilter + " AND (@P IS NULL OR t.ProjectId = @P OR t.ProjectId IS NULL)";
+        await using var count = SqlCatalogSupport.Command(connection, null, "SELECT COUNT(*) FROM agents.Tools t " + where, ("@T", tenantId), ("@P", projectId));
+        var total = (int)(await count.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) ?? 0);
+        var size = Math.Clamp(pageSize, 1, 100);
+        var offset = (int)Math.Min((long)(Math.Max(page, 1) - 1) * size, int.MaxValue);
+        var items = await ReadSummariesCoreAsync(connection, where, (offset, size), cancellationToken, ("@T", tenantId), ("@P", projectId)).ConfigureAwait(false);
+        return new CatalogPage<ToolSummary>(items, total);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
     /// 1. Join the tool's versions to agents.AgentVersionTools and the agent versions to their agents.
     /// 2. Filter by the tool's tenant AND the agent's tenant, so another tenant's rows can never appear.
     /// </remarks>
@@ -603,9 +623,15 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
     }
 
     /// <summary>Reads tool summaries (latest, draft and latest-published version info) matching a constant WHERE fragment.</summary>
-    private static async Task<IReadOnlyList<ToolSummary>> ReadSummariesAsync(
-        SqlConnection connection, string whereClause, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters)
+    private static Task<IReadOnlyList<ToolSummary>> ReadSummariesAsync(
+        SqlConnection connection, string whereClause, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters) =>
+        ReadSummariesCoreAsync(connection, whereClause, null, cancellationToken, parameters);
+
+    /// <summary>Reads tool summaries; with <paramref name="page"/> given, only that OFFSET/FETCH window of the ordered rows.</summary>
+    private static async Task<IReadOnlyList<ToolSummary>> ReadSummariesCoreAsync(
+        SqlConnection connection, string whereClause, (int Offset, int Size)? page, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters)
     {
+        var paging = page is { } p ? $" OFFSET {p.Offset} ROWS FETCH NEXT {p.Size} ROWS ONLY" : string.Empty;
         await using var command = SqlCatalogSupport.Command(
             connection, null,
             @"SELECT t.ToolId, t.ProjectId, t.Name, t.Description, t.CreatedAt,
@@ -615,7 +641,7 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                      (SELECT MAX(v.VersionNumber) FROM agents.ToolVersions v WHERE v.ToolId = t.ToolId AND v.Status = 'Published'),
                      p.Name, t.ArchivedAt
               FROM agents.Tools t
-              LEFT JOIN projects.Projects p ON p.ProjectId = t.ProjectId AND p.TenantId = t.TenantId " + whereClause + " ORDER BY t.Name",
+              LEFT JOIN projects.Projects p ON p.ProjectId = t.ProjectId AND p.TenantId = t.TenantId " + whereClause + " ORDER BY t.Name, t.ToolId" + paging,
             parameters);
         var list = new List<ToolSummary>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);

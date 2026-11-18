@@ -63,7 +63,7 @@ describe('HttpApprovalClient (real client, mocked network)', () => {
     expect(tasks[0].slaDueAt.toISOString()).toBe('2026-11-07T12:00:00.000Z');
   });
 
-  it('listResolvedTasks calls state=resolved with the limit and maps decision, resolver, comment and time', async () => {
+  it('listResolvedTasks calls state=resolved (one bounded read) and maps decision, resolver, comment and time', async () => {
     let requestedUrl = '';
     mockServer.use(
       http.get('/api/v1/approvals', ({ request }) => {
@@ -86,7 +86,7 @@ describe('HttpApprovalClient (real client, mocked network)', () => {
 
     const url = new URL(requestedUrl);
     expect(url.searchParams.get('state')).toBe('resolved');
-    expect(url.searchParams.get('limit')).toBe('25');
+    expect(url.searchParams.get('pageSize')).toBe('100');
     expect(tasks[0]).toMatchObject({ status: 'Resolved', resolvedByName: 'Jordan Lee', decision: 'Rejected', comment: 'Amount is wrong' });
     expect(tasks[0].resolvedAt?.toISOString()).toBe('2026-11-07T10:30:00.000Z');
   });

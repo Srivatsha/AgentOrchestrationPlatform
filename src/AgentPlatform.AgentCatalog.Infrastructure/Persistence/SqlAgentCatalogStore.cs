@@ -62,6 +62,25 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Use the same tenant, archived and project WHERE clause as <see cref="ListAsync"/>.
+    /// 2. Count the matching rows with that clause.
+    /// 3. Read one page with ORDER BY name, created, id and OFFSET/FETCH.
+    /// </remarks>
+    public async Task<CatalogPage<AgentSummary>> ListPageAsync(Guid tenantId, Guid? projectId, int page, int pageSize, CancellationToken cancellationToken)
+    {
+        const string where = "WHERE a.TenantId = @T AND a.ArchivedAt IS NULL AND (@P IS NULL OR a.ProjectId = @P OR a.ProjectId IS NULL)";
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var count = SqlCatalogSupport.Command(connection, null, "SELECT COUNT(*) FROM agents.Agents a " + where, ("@T", tenantId), ("@P", projectId));
+        var total = (int)(await count.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) ?? 0);
+        var size = Math.Clamp(pageSize, 1, 100);
+        var offset = (int)Math.Min((long)(Math.Max(page, 1) - 1) * size, int.MaxValue);
+        var items = await ReadSummariesCoreAsync(connection, where, (offset, size), cancellationToken, ("@T", tenantId), ("@P", projectId)).ConfigureAwait(false);
+        return new CatalogPage<AgentSummary>(items, total);
+    }
+
+    /// <inheritdoc />
     public async Task<AgentDetail?> FindAgentAsync(Guid tenantId, Guid agentId, CancellationToken cancellationToken)
     {
         await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
@@ -348,9 +367,15 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
     }
 
     /// <summary>Reads agent summaries (latest, draft and latest-published version info) matching a constant WHERE fragment.</summary>
-    private static async Task<IReadOnlyList<AgentSummary>> ReadSummariesAsync(
-        SqlConnection connection, string whereClause, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters)
+    private static Task<IReadOnlyList<AgentSummary>> ReadSummariesAsync(
+        SqlConnection connection, string whereClause, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters) =>
+        ReadSummariesCoreAsync(connection, whereClause, null, cancellationToken, parameters);
+
+    /// <summary>Reads agent summaries; with <paramref name="page"/> given, only that OFFSET/FETCH window of the ordered rows.</summary>
+    private static async Task<IReadOnlyList<AgentSummary>> ReadSummariesCoreAsync(
+        SqlConnection connection, string whereClause, (int Offset, int Size)? page, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters)
     {
+        var paging = page is { } p ? $" OFFSET {p.Offset} ROWS FETCH NEXT {p.Size} ROWS ONLY" : string.Empty;
         await using var command = SqlCatalogSupport.Command(
             connection, null,
             @"SELECT a.AgentId, a.ProjectId, a.Name, a.Description, a.OwnerUserId, a.CreatedAt,
@@ -361,7 +386,7 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                      p.Name, u.DisplayName, a.ArchivedAt
               FROM agents.Agents a
               LEFT JOIN projects.Projects p ON p.ProjectId = a.ProjectId AND p.TenantId = a.TenantId
-              LEFT JOIN tenancy.Users u ON u.UserId = a.OwnerUserId " + whereClause + " ORDER BY a.Name, a.CreatedAt",
+              LEFT JOIN tenancy.Users u ON u.UserId = a.OwnerUserId " + whereClause + " ORDER BY a.Name, a.CreatedAt, a.AgentId" + paging,
             parameters);
         var list = new List<AgentSummary>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);

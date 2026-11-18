@@ -73,6 +73,11 @@ public interface IApprovalTaskListReader
     Task<string?> GetRunInputAsync(Guid runId, TenantId tenantId, CancellationToken cancellationToken = default);
 }
 
+/// <summary>One page of enriched tasks plus the total the caller may see in that list (build-console-pagination).</summary>
+/// <param name="Items">The tasks of the requested page.</param>
+/// <param name="TotalCount">How many tasks the caller may see in this list across all pages.</param>
+public sealed record ApprovalTaskViewPage(IReadOnlyList<ApprovalTaskView> Items, int TotalCount);
+
 /// <summary>The inbox the Console reads.</summary>
 public interface IApprovalInbox
 {
@@ -83,6 +88,16 @@ public interface IApprovalInbox
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The enriched tasks.</returns>
     Task<IReadOnlyList<ApprovalTaskView>> ListAsync(TenantId tenantId, ApprovalListState state, int limit, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null);
+
+    /// <summary>Lists ONE page of the tasks the caller may see; only that page's ids are enriched.</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="state">Pending or closed.</param>
+    /// <param name="page">The 1-based page (already normalised).</param>
+    /// <param name="pageSize">Rows per page (already normalised to 1..100).</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <param name="accessibleProjectIds">Defense-in-depth project filter for the enrichment (null = unrestricted).</param>
+    /// <returns>The enriched page and the total the caller may see.</returns>
+    Task<ApprovalTaskViewPage> ListPageAsync(TenantId tenantId, ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null);
 
     /// <summary>Reads one task with its decision context.</summary>
     /// <param name="tenantId">The caller's tenant.</param>

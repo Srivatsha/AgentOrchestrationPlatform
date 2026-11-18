@@ -7,8 +7,9 @@
  * answers show as error alerts, never as a success. Names come from the name-only tenant directory, so no
  * email appears here and no other tenant's users can be picked.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pager, usePaging } from '../ui/Pager';
+import { useEffect, useMemo, useState } from 'react';
+import { Pager } from '../ui/Pager';
+import { usePagedQuery } from '../../hooks/usePagedQuery';
 import { useClients } from '../../clients/ClientProvider';
 import { usePersonas } from '../../hooks/usePersonas';
 import { Button, EmptyState } from '../ui';
@@ -49,7 +50,7 @@ export function describeMemberError(e: unknown, verb: string): string {
  * @param projectId The project whose members are shown.
  * @remarks
  * Steps:
- * 1. Load the members, the name-only directory and the personas.
+ * 1. Load ONE server page of members (page and page size from the URL), the name-only directory and the personas.
  * 2. Show a table of name and persona; the name comes from the members API (resolved server-side), then the directory,
  *    and only a user neither knows shows as "Unknown user".
  * 3. With the permission, show Add (users not already members, member personas only) and a Remove per row.
@@ -59,56 +60,57 @@ export function ProjectMembersTab({ projectId }: { projectId: string }) {
   const { projectClient, adminUsersClient } = useClients();
   const { personas } = usePersonas();
   const canManage = useCanDo('project.members.manage');
-  const [members, setMembers] = useState<ProjectMember[]>([]);
   const [directory, setDirectory] = useState<DirectoryMember[]>([]);
-  const paging = usePaging(members.length, { resetKey: projectId });
-  const [isLoading, setIsLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [directoryLoading, setDirectoryLoading] = useState(true);
   const [directoryError, setDirectoryError] = useState<string | null>(null);
+  const {
+    items: members,
+    paging,
+    isLoading: membersLoading,
+    error: membersError,
+    refresh,
+  } = usePagedQuery<ProjectMember>((page, pageSize) => projectClient.listMembersPage(projectId, page, pageSize), [projectClient, projectId], {
+    resetKey: projectId,
+    failureMessage: 'Failed to load members.',
+  });
+  const isLoading = membersLoading || directoryLoading;
+  const loadError = membersError ? membersError.message : null;
   const [actionError, setActionError] = useState<string | null>(null);
   const [newUserId, setNewUserId] = useState('');
   const [newPersonaId, setNewPersonaId] = useState('');
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<ProjectMember | null>(null);
-  const [reload, setReload] = useState(0);
 
+  // The name-only directory is small and not a grid: load it once per project (and again after a member change, via refresh below).
   useEffect(() => {
     let cancelled = false;
-    setIsLoading(true);
-    setLoadError(null);
+    setDirectoryLoading(true);
     setDirectoryError(null);
-    const directoryLoad = adminUsersClient.listDirectory().then(
-      (d) => ({ list: d, error: null as string | null }),
-      (e: unknown) => ({
-        list: [] as DirectoryMember[],
-        error: `Could not load the user directory: ${e instanceof ApiError ? e.message : 'the request failed.'}`,
-      }),
-    );
-    Promise.all([projectClient.listMembers(projectId), directoryLoad])
-      .then(([m, d]) => {
-        if (cancelled) return;
-        setMembers(m);
-        setDirectory(d.list);
-        setDirectoryError(d.error);
+    adminUsersClient
+      .listDirectory()
+      .then((d) => {
+        if (!cancelled) setDirectory(d);
       })
       .catch((e: unknown) => {
-        if (!cancelled) setLoadError(e instanceof ApiError ? e.message : 'Failed to load members.');
+        if (cancelled) return;
+        setDirectory([]);
+        setDirectoryError(`Could not load the user directory: ${e instanceof ApiError ? e.message : 'the request failed.'}`);
       })
       .finally(() => {
-        if (!cancelled) setIsLoading(false);
+        if (!cancelled) setDirectoryLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [projectClient, adminUsersClient, projectId, reload]);
+  }, [adminUsersClient, projectId]);
 
-  const refresh = useCallback(() => setReload((n) => n + 1), []);
   /** Resolves a member to a display name: the server's name first, then the directory, else "Unknown user". */
   const nameOf = (member: ProjectMember) =>
     member.displayName || directory.find((d) => d.userId === member.userId)?.displayName || 'Unknown user';
   /** Resolves a persona role id to its persona name, or "Unknown persona" when it is not listed. */
   const personaName = (roleId: string) => personas.find((p) => p.roleId === roleId)?.name ?? 'Unknown persona';
   const memberPersonas = useMemo(() => personas.filter((p) => MEMBER_PERSONA_NAMES.includes(p.name)), [personas]);
+  // Only this page's members are known, so users already on other pages can still be offered; granting one again just changes the persona (the server upserts).
   const candidates = directory.filter((d) => !members.some((m) => m.userId === d.userId));
 
   /** Adds the chosen user with the chosen persona; the server's answer decides success. */
@@ -214,7 +216,7 @@ export function ProjectMembersTab({ projectId }: { projectId: string }) {
         />
       )}
 
-      {!isLoading && !loadError && members.length > 0 && (
+      {!loadError && members.length > 0 && (
         <div className="overflow-x-auto rounded-md border border-line bg-surface">
           <table className="data-table">
             <caption className="sr-only">Project members</caption>
@@ -226,7 +228,7 @@ export function ProjectMembersTab({ projectId }: { projectId: string }) {
               </tr>
             </thead>
             <tbody>
-              {paging.slice(members).map((m) => (
+              {members.map((m) => (
                 <tr key={m.userId}>
                   <td className="font-medium text-ink">{nameOf(m)}</td>
                   <td className="text-ink-soft">{personaName(m.personaRoleId)}</td>

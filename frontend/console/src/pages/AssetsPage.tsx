@@ -32,10 +32,10 @@
  * and the edit form never prefills it (empty value keeps it). There is no reveal or copy-value control anywhere.
  */
 import { useState } from 'react';
-import { Pager, usePaging } from '../components/ui/Pager';
+import { Pager } from '../components/ui/Pager';
 import { useProjectScope } from '../projects/useProjectScope';
 import { ProjectDropdown } from '../components/ProjectDropdown';
-import { useAssets } from '../hooks/useAssets';
+import { usePagedAssets } from '../hooks/usePagedAssets';
 import { useClients } from '../clients/ClientProvider';
 import { Button, EmptyState, JsonInline, PageHeader, ReadOnlyNote, Toolbar } from '../components/ui';
 import { Dialog } from '../components/Dialog';
@@ -66,10 +66,9 @@ export function AssetsPage({
   const urlScope = useProjectScope();
   // The Shared view is the tenant-wide assets (no project): the scope is forced to none, and the list is narrowed to project-less rows below.
   const projectId = sharedOnly ? null : (fixedProjectId ?? urlScope.projectId);
-  const { assets: fetchedAssets, isLoading, error, refresh } = useAssets(projectId);
-  const assets = sharedOnly ? fetchedAssets.filter((a) => a.projectId === null) : fetchedAssets;
+  // One server page at a time: the scope and the Shared (project-less only) view are sent to the server, which counts after its access filter.
+  const { assets, paging, isLoading, error, refresh } = usePagedAssets(projectId, sharedOnly);
   const { assetClient } = useClients();
-  const paging = usePaging(assets.length, { resetKey: `${projectId ?? ''}|${sharedOnly}` });
   const canCreate = useCanDo('asset.create');
   const canEdit = useCanDo('asset.edit');
   const canDelete = useCanDo('asset.delete');
@@ -257,7 +256,7 @@ export function AssetsPage({
               </tr>
             </thead>
             <tbody>
-              {paging.slice(assets).map((a) => (
+              {assets.map((a) => (
                 <tr key={assetRowKey(a)}>
                   <td className="font-medium text-ink">{a.name}</td>
                   <td className="text-ink-soft">{a.projectId ? 'Project' : 'Tenant default'}</td>

@@ -9,20 +9,22 @@ import { ApprovalStatusBadge } from './StatusBadge';
 import { WorkflowNameWithProject } from './WorkflowNameWithProject';
 import { outcomeLabel, workflowLabel } from './approvalFormat';
 import type { ApprovalTask } from '../api/types';
-import { Pager, usePaging } from './ui/Pager';
+import { Pager, type Paging } from './ui/Pager';
 
 /** Props for the resolved list. */
 export interface ApprovalResolvedListProps {
+  /** The rows of the current server page. */
   tasks: ApprovalTask[];
+  /** The Pager state of the server-paged list (page, size and the server's total). */
+  paging: Paging;
 }
 
 /**
  * Renders the resolved-approvals table.
- * @param props The closed tasks, newest first.
+ * @param props The closed tasks of the current page, newest first, and the Pager state.
  * @returns The table, or "No resolved approvals yet." when there are none.
  */
-export function ApprovalResolvedList({ tasks }: ApprovalResolvedListProps) {
-  const paging = usePaging(tasks.length, { paramPrefix: 'resolved-' });
+export function ApprovalResolvedList({ tasks, paging }: ApprovalResolvedListProps) {
   if (tasks.length === 0) {
     return <p className="text-ink-soft text-sm p-4">No resolved approvals yet.</p>;
   }
@@ -43,7 +45,7 @@ export function ApprovalResolvedList({ tasks }: ApprovalResolvedListProps) {
         </tr>
       </thead>
       <tbody>
-        {paging.slice(tasks).map((task) => (
+        {tasks.map((task) => (
           <tr key={task.taskId} data-testid={`resolved-row-${task.taskId}`}>
             <td className="text-ink">{task.nodeName}</td>
             <td className="text-ink-soft">

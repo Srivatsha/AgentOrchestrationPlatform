@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ApprovalResolvedList } from './ApprovalResolvedList';
+import { pagingFrom } from './ui/Pager';
 import { makeApprovalTask } from '../test/approvalFixtures';
 
 describe('ApprovalResolvedList', () => {
@@ -15,7 +16,7 @@ describe('ApprovalResolvedList', () => {
     const b = makeApprovalTask({ taskId: 'r-b', status: 'Resolved', projectName: 'Underwriting' });
     render(
       <MemoryRouter>
-        <ApprovalResolvedList tasks={[a, b]} />
+        <ApprovalResolvedList tasks={[a, b]} paging={pagingFrom({ page: 1, pageSize: 25, totalCount: 2, setPage: () => undefined, setPageSize: () => undefined })} />
       </MemoryRouter>,
     );
     expect(within(screen.getByTestId('resolved-row-r-a')).getByTestId('workflow-project')).toHaveTextContent('Claims');

@@ -10,6 +10,7 @@ import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { WorkflowNameWithProject, workflowOptionLabel } from './WorkflowNameWithProject';
 import { ApprovalTaskList } from './ApprovalTaskList';
+import { pagingFrom } from './ui/Pager';
 import { makeApprovalTask } from '../test/approvalFixtures';
 
 describe('WorkflowNameWithProject', () => {
@@ -44,7 +45,7 @@ describe('ApprovalTaskList project display', () => {
     ];
     render(
       <MemoryRouter>
-        <ApprovalTaskList tasks={tasks} outcomes={{}} onResolve={vi.fn()} />
+        <ApprovalTaskList tasks={tasks} paging={pagingFrom({ page: 1, pageSize: 25, totalCount: 3, setPage: () => undefined, setPageSize: () => undefined })} outcomes={{}} onResolve={vi.fn()} />
       </MemoryRouter>,
     );
     expect(within(screen.getByTestId('approval-row-t1')).getByTestId('workflow-project')).toHaveTextContent('Claims');

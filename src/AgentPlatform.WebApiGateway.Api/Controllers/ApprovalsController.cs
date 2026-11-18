@@ -58,15 +58,15 @@ public sealed class ApprovalsController : ControllerBase
 
     /// <summary>Lists approval tasks the caller may see.</summary>
     /// <param name="state"><c>pending</c> (default) or <c>resolved</c> (tasks already closed: decided, or cancelled with their run).</param>
-    /// <param name="limit">Most rows for the resolved list, 1 to 200 (default 50).</param>
+    /// <param name="limit">Obsolete: accepted for old callers, ignored; use <paramref name="page"/> and <paramref name="pageSize"/>.</param>
     /// <param name="page">1-based page (default 1).</param>
     /// <param name="pageSize">Rows per page, 1 to 100 (default 25).</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>200 with <c>{ items, totalCount, page, pageSize }</c>; 400 for an unknown state; 503 when the Approvals service is unreachable.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Read the caller's visible tasks (project membership already applied by the Approvals service and the inbox).
-    /// 2. The total is the count of those visible tasks; cut the requested page, then name the page's projects.
+    /// 1. Ask the inbox for one page of the caller's visible tasks (project membership and the assignee rule are applied inside the Approvals query).
+    /// 2. The total is the count of those visible tasks, taken in the same query; name only the page's projects.
     /// </remarks>
     [HttpGet]
     [Authorize(Policy = AuthorizationPolicyNames.CanResolveApproval)]
@@ -90,14 +90,14 @@ public sealed class ApprovalsController : ControllerBase
 
         try
         {
-            // Paged callers (any page parameter) see the whole visible set across pages; the old limit still bounds the unpaged call.
-            var fetch = page is null && pageSize is null ? Math.Clamp(limit, 1, 200) : 200;
-            var tasks = await _inbox.ListAsync(ResolveTenantId(), listState, fetch, cancellationToken,
+            // The page is cut in the Approvals data query (scope and assignee rules first, then count and OFFSET/FETCH);
+            // only that page is enriched. The old limit parameter is accepted but no longer bounds anything.
+            _ = limit;
+            var (number, size) = PagedResponse.Normalize(page, pageSize);
+            var result = await _inbox.ListPageAsync(ResolveTenantId(), listState, number, size, cancellationToken,
                 await _projectAccess.GetListFilterAsync(cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
-            var ordered = tasks.OrderByDescending(t => t.CreatedAt).ThenBy(t => t.TaskId.ToString(), StringComparer.Ordinal).ToList();
-            var slice = PagedResponse.Of(ordered, page, pageSize);
-            var names = await ResolveProjectNamesAsync(slice.Items.Select(t => t.ProjectId), cancellationToken).ConfigureAwait(false);
-            return Ok(new PagedResponse<ApprovalTaskHttpResponse>(slice.Items.Select(t => ToResponse(t, names)).ToList(), slice.TotalCount, slice.Page, slice.PageSize));
+            var names = await ResolveProjectNamesAsync(result.Items.Select(t => t.ProjectId), cancellationToken).ConfigureAwait(false);
+            return Ok(PagedResponse.From(result.Items.Select(t => ToResponse(t, names)).ToList(), result.TotalCount, number, size));
         }
         catch (ApprovalsServiceUnavailableException ex)
         {

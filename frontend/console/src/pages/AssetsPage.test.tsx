@@ -39,6 +39,7 @@ function row(over: Partial<AssetSummary>): AssetSummary {
 function renderPage(rows: AssetSummary[], over: Partial<IAssetClient> = {}, projectId: string | null = null, codes: readonly string[] = ALL_CODES) {
   const client = {
     listAssets: vi.fn(async () => rows),
+    listAssetsPage: vi.fn(async (_projectId: string | null | undefined, _sharedOnly: boolean, page: number, pageSize: number) => ({ items: rows.slice((page - 1) * pageSize, page * pageSize), totalCount: rows.length })),
     upsertValue: vi.fn(async () => undefined),
     upsertCredentialPointer: vi.fn(async () => undefined),
     deleteAsset: vi.fn(async () => undefined),

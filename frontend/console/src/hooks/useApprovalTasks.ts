@@ -1,17 +1,25 @@
 /**
  * File: useApprovalTasks.ts
- * One hook, one concern: lists pending approval tasks for an assignee. Resolution itself is
- * `useResolveApproval`'s job (kept separate so a read-only inbox view never has to import
- * resolve's optimistic-update machinery).
+ * One hook, one concern: lists ONE server page of the pending approval tasks the caller may resolve
+ * (build-console-pagination). The page and page size live in the URL (`pending-page`, `pending-pageSize`); every change asks the
+ * Gateway for exactly that page and the returned `totalCount` feeds the shared Pager. Resolution itself is
+ * `useResolveApproval`'s job (kept separate so a read-only inbox view never has to import resolve's optimistic-update machinery).
  */
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
 import { useClients } from '../clients/ClientProvider';
 import { ApiError } from '../api/errors';
 import type { ApprovalTask } from '../api/types';
+import type { Paging } from '../components/ui/Pager';
+import { usePagedQuery } from './usePagedQuery';
 
 /** The state `useApprovalTasks` exposes to the task-inbox view. */
 export interface UseApprovalTasksResult {
+  /** The tasks of the current page. */
   tasks: ApprovalTask[];
+  /** Pending tasks across all pages, as the server counted them for this caller. */
+  totalCount: number;
+  /** The state the shared Pager renders and controls. */
+  paging: Paging;
   isLoading: boolean;
   error: ApiError | null;
   refresh(): void;
@@ -22,52 +30,17 @@ export interface UseApprovalTasksResult {
 }
 
 /**
- * Loads pending approval tasks for the given assignee.
- * @param assignee The resolver identity to list tasks for (typically the signed-in user id).
- * @returns The assignee's tasks, loading/error state, and a manual refresh trigger.
+ * Loads one page of pending approval tasks.
+ * @param assignee The signed-in user id, or null to load nothing (the Gateway scopes the list to the caller; the id only enables the load).
+ * @returns The page's tasks, the total, the Pager state, loading and error state, and refresh and setTasks.
+ * @remarks Steps: delegate to `usePagedQuery` with `listPendingTasksPage(page, pageSize)` and the `pending-` URL parameter prefix.
  */
 export function useApprovalTasks(assignee: string | null): UseApprovalTasksResult {
   const { approvalClient } = useClients();
-  const [tasks, setTasks] = useState<ApprovalTask[]>([]);
-  const [isLoading, setIsLoading] = useState(Boolean(assignee));
-  const [error, setError] = useState<ApiError | null>(null);
-  const [refreshToken, setRefreshToken] = useState(0);
-
-  useEffect(() => {
-    if (!assignee) {
-      setTasks([]);
-      setIsLoading(false);
-      return;
-    }
-
-    let cancelled = false;
-    setIsLoading(true);
-    setError(null);
-
-    approvalClient
-      .listPendingTasks(assignee)
-      .then((result) => {
-        if (!cancelled) {
-          setTasks(result);
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setError(err instanceof ApiError ? err : new ApiError('Failed to load approval tasks.', null, 'unknown'));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [approvalClient, assignee, refreshToken]);
-
-  const refresh = useCallback(() => setRefreshToken((t) => t + 1), []);
-
-  return { tasks, isLoading, error, refresh, setTasks };
+  const query = usePagedQuery<ApprovalTask>((page, pageSize) => approvalClient.listPendingTasksPage(page, pageSize), [approvalClient], {
+    enabled: Boolean(assignee),
+    paramPrefix: 'pending-',
+    failureMessage: 'Failed to load approval tasks.',
+  });
+  return { tasks: query.items, totalCount: query.totalCount, paging: query.paging, isLoading: query.isLoading, error: query.error, refresh: query.refresh, setTasks: query.setItems };
 }

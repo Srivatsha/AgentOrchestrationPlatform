@@ -14,8 +14,10 @@ public interface ITenantUserAdminReader
     /// <param name="tenantId">The tenant from the validated token.</param>
     /// <param name="search">Optional text matched (contains, case-insensitive) against display name and email; null or blank lists everyone.</param>
     /// <param name="cancellationToken">Cancellation.</param>
-    /// <returns>At most 500 users ordered by display name.</returns>
-    Task<IReadOnlyList<TenantUserAdminView>> ListUsersAsync(Guid tenantId, string? search, CancellationToken cancellationToken = default);
+    /// <param name="page">The 1-based page (already normalised by the caller).</param>
+    /// <param name="pageSize">Rows per page (already normalised to 1..100).</param>
+    /// <returns>One page of users ordered by display name then id, with the total matching the same search.</returns>
+    Task<PagedResult<TenantUserAdminView>> ListUsersAsync(Guid tenantId, string? search, int page, int pageSize, CancellationToken cancellationToken = default);
 
     /// <summary>Lists every persona with the tenant users who hold it.</summary>
     /// <param name="tenantId">The tenant from the validated token.</param>

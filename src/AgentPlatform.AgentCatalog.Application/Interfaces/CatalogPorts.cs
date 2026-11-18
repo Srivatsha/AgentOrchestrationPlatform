@@ -23,6 +23,9 @@ public interface IAgentCatalogStore
     /// <summary>Lists non-archived agents (see IAgentCatalogReader.ListAsync).</summary>
     Task<IReadOnlyList<AgentSummary>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken cancellationToken);
 
+    /// <summary>One page of non-archived agents, cut in the query (count plus OFFSET/FETCH over the same filter, ordered by name).</summary>
+    Task<CatalogPage<AgentSummary>> ListPageAsync(Guid tenantId, Guid? projectId, int page, int pageSize, CancellationToken cancellationToken);
+
     /// <summary>Finds one agent with its versions, or null.</summary>
     Task<AgentDetail?> FindAgentAsync(Guid tenantId, Guid agentId, CancellationToken cancellationToken);
 
@@ -57,6 +60,9 @@ public interface IToolCatalogStore
 
     /// <summary>Lists non-archived tools, or every tool including archived ones when <paramref name="includeArchived"/> is true.</summary>
     Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, bool includeArchived, CancellationToken cancellationToken);
+
+    /// <summary>One page of tools, cut in the query (count plus OFFSET/FETCH over the same filter, ordered by name).</summary>
+    Task<CatalogPage<ToolSummary>> ListPageAsync(Guid tenantId, Guid? projectId, bool includeArchived, int page, int pageSize, CancellationToken cancellationToken);
 
     /// <summary>Agent versions of the tenant that pin any version of the tool.</summary>
     Task<IReadOnlyList<AgentToolPinUsage>> FindAgentVersionsPinningToolAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken);

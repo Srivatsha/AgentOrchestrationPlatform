@@ -140,18 +140,40 @@ public sealed class ProjectMembershipService : IProjectMembershipService
     /// </remarks>
     public async Task<IReadOnlyList<ProjectMember>> ListMembersAsync(Guid projectId)
     {
+        await EnsureCallerCanReadAsync(projectId).ConfigureAwait(false);
+        return await _store.ListAsync(projectId).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Run the same existence and project-access checks as <see cref="ListMembersAsync"/> (404 before anything is counted).
+    /// 2. Ask the store for one page; the count and the page both come from the database query.
+    /// </remarks>
+    public async Task<ProjectMemberPage> ListMembersPageAsync(Guid projectId, int page, int pageSize)
+    {
+        await EnsureCallerCanReadAsync(projectId).ConfigureAwait(false);
+        return await _store.ListPageAsync(projectId, page, pageSize).ConfigureAwait(false);
+    }
+
+    /// <summary>Throws <see cref="ProjectNotFoundException"/> unless the project exists in the tenant and the caller may reach it.</summary>
+    /// <param name="projectId">The project.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. The project must resolve within the ambient tenant.
+    /// 2. build-admin-users: reading the member list needs access to the project (member or Admin); anyone else sees the same 404.
+    /// </remarks>
+    private async Task EnsureCallerCanReadAsync(Guid projectId)
+    {
         if (!await _store.ProjectExistsInTenantAsync(projectId).ConfigureAwait(false))
         {
             throw new ProjectNotFoundException(projectId);
         }
 
-        // build-admin-users: reading the member list needs access to the project (member or Admin); anyone else sees the same 404.
         if (!await _access.CanAccessProjectAsync(_tenantContext.Current.Value, _callerContext.CurrentUserId, projectId, CancellationToken.None).ConfigureAwait(false))
         {
             throw new ProjectNotFoundException(projectId);
         }
-
-        return await _store.ListAsync(projectId).ConfigureAwait(false);
     }
 
     /// <summary>
