@@ -149,8 +149,11 @@ public sealed class PlatformSecretProviderTests
         Assert.Same(first, await provider.GetKeyRingAsync(name));
         Assert.Equal("k1", first.ActiveId);
 
-        // The new ring activates k2, so it carries a higher generation (VS-08); k1 keeps its material.
-        store.Put("ring/x", TestData.RingOf("k2", 1, new Dictionary<string, string?> { ["k1"] = k1, ["k2"] = TestData.NewKey() }));
+        // k2 is added first, then activated with a higher generation (VS-08); k1 keeps its material.
+        var k2 = TestData.NewKey();
+        store.Put("ring/x", TestData.RingOf("k1", 1, new Dictionary<string, string?> { ["k1"] = k1, ["k2"] = k2 }));
+        await provider.RefreshAsync();
+        store.Put("ring/x", TestData.RingOf("k2", 2, new Dictionary<string, string?> { ["k1"] = k1, ["k2"] = k2 }));
         await provider.RefreshAsync();
         var second = await provider.GetKeyRingAsync(name);
         Assert.Equal("k2", second.ActiveId);

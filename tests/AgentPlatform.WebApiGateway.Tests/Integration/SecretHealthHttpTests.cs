@@ -23,7 +23,7 @@ public sealed class SecretHealthHttpTests : IClassFixture<AuthAndHealthIntegrati
     private static readonly string[] Admins = { "Admin" };
     private static readonly string[] NotAdmins = { "Project Owner", "Author", "Approver", "Viewer", PersonaTenant.None };
     private static readonly string[] States = { "Ok", "RotationNeeded", "RefusedRefresh" };
-    private static readonly string[] Reasons = { "None", "KeyTooOld", "SingleKeyOnly", "InvalidRing", "GenerationRegressed", "UnannouncedActivation", "DroppedKeyInUse", "KeyMaterialChanged" };
+    private static readonly string[] Reasons = { "None", "KeyTooOld", "SingleKeyOnly", "InvalidRing", "GenerationRegressed", "UnannouncedActivation", "DroppedKeyInUse", "KeyMaterialChanged", "UnlistedActivation", "ActiveKeyRetired", "RetiredKeyReturned", "GenerationOutOfRange" };
 
     private readonly WebApplicationFactory<Program> _factory;
     private PersonaTenant _tenant = null!;

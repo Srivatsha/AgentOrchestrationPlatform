@@ -169,8 +169,11 @@ public sealed class ServiceTokenSeamTests
         Assert.True(SignedBy(t1, pub1));
         Assert.False(SignedBy(t1, pub2));
 
-        // The second key is added and made active with a higher generation (VS-15 step 2); the first stays listed.
-        store.Put("service-auth/runner-private-key", SecretPemKeySet.ToJson(new Dictionary<string, string?> { ["r1"] = priv1, ["r2"] = priv2 }, "r2", generation: 1));
+        // The second key is added first, then made active with a higher generation (VS-15 step 2); the first stays listed.
+        store.Put("service-auth/runner-private-key", SecretPemKeySet.ToJson(new Dictionary<string, string?> { ["r1"] = priv1, ["r2"] = priv2 }, "r1", generation: 1));
+        time.Advance(TimeSpan.FromMinutes(6));
+        await provider.GetAsync(SecretNames.RunnerPrivateKey);
+        store.Put("service-auth/runner-private-key", SecretPemKeySet.ToJson(new Dictionary<string, string?> { ["r1"] = priv1, ["r2"] = priv2 }, "r2", generation: 2));
         time.Advance(TimeSpan.FromMinutes(6));
         await provider.GetAsync(SecretNames.RunnerPrivateKey); // the refresh observes the new version
         var t2 = issuer.Mint(tenant);

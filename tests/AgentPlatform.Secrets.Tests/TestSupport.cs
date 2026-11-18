@@ -148,6 +148,10 @@ public sealed class FakeSecretStore : ISecretStore
         list.Add(value);
     }
 
+    /// <summary>Removes the newest version of a secret (an operator deleting a bad write), so the previous version is current again.</summary>
+    /// <param name="name">The logical name.</param>
+    public void DropLatest(string name) => _versions[name].RemoveAt(_versions[name].Count - 1);
+
     /// <inheritdoc/>
     public Task<SecretValue> GetAsync(SecretName name, CancellationToken ct)
     {

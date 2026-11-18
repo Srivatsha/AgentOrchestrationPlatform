@@ -19,7 +19,7 @@ using Microsoft.AspNetCore.Mvc;
 /// <summary>One secret's status in the secret-health response.</summary>
 /// <param name="Name">The logical secret name (for example "artifacts/kek-ring").</param>
 /// <param name="State">"Ok", "RotationNeeded" or "RefusedRefresh".</param>
-/// <param name="Reason">A fixed string: None, KeyTooOld, SingleKeyOnly, InvalidRing, GenerationRegressed, UnannouncedActivation, DroppedKeyInUse or KeyMaterialChanged.</param>
+/// <param name="Reason">A fixed string: None, KeyTooOld, SingleKeyOnly, InvalidRing, GenerationRegressed, UnannouncedActivation, DroppedKeyInUse, KeyMaterialChanged, UnlistedActivation, ActiveKeyRetired, RetiredKeyReturned or GenerationOutOfRange.</param>
 public sealed record SecretHealthItemHttpDto(string Name, string State, string Reason);
 
 /// <summary>The secret-health response envelope.</summary>

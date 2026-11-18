@@ -32,6 +32,7 @@ public sealed class PlatformSecretProvider : IPlatformSecretProvider, ISecretHea
     private readonly ConcurrentDictionary<SecretName, IVersionedKeySet> _accepted = new();
     private readonly ConcurrentDictionary<SecretName, (string Version, KeySetRefusal Reason)> _refused = new();
     private readonly ConcurrentDictionary<SecretName, KeySetKind> _kinds = new();
+    private readonly ConcurrentDictionary<SecretName, Func<IVersionedKeySet, bool>> _validators = new();
     private readonly object _acceptLock = new();
 
     /// <summary>Creates the provider.</summary>
@@ -155,9 +156,10 @@ public sealed class PlatformSecretProvider : IPlatformSecretProvider, ISecretHea
     /// <remarks>
     /// Steps:
     /// 1. The accepted set of this version, or a version already refused, is returned without parsing again.
-    /// 2. Parse; an invalid new text is refused (InvalidRing) when a set was accepted before, otherwise it throws (a host cannot start on it).
+    /// 2. Parse; an invalid new text is refused (InvalidRing) when a set was accepted before, otherwise it throws (a host cannot start on it). The same
+    ///    holds when the consumer's registered validator says it cannot load the set (a PEM it cannot import, a private key in a public set).
     /// 3. Evaluate the change policy; a refusal keeps the previous set, records the reason and logs a warning with no id, name or path.
-    /// 4. An accepted set replaces the previous one and clears any refusal flag.
+    /// 4. An accepted set replaces the previous one and clears any refusal flag; a read of the already accepted version also clears it.
     /// </remarks>
     private IVersionedKeySet Accept(SecretName name, KeySetKind kind, SecretValue value)
     {
@@ -165,7 +167,14 @@ public sealed class PlatformSecretProvider : IPlatformSecretProvider, ISecretHea
         {
             _kinds[name] = kind;
             _accepted.TryGetValue(name, out var current);
-            if (current is not null && (current.Version == value.Version || (_refused.TryGetValue(name, out var seen) && seen.Version == value.Version)))
+            if (current is not null && current.Version == value.Version)
+            {
+                // The vault is back on the accepted version (a bad newer version was removed or rolled back): nothing is refused any more.
+                _refused.TryRemove(name, out _);
+                return current;
+            }
+
+            if (current is not null && _refused.TryGetValue(name, out var seen) && seen.Version == value.Version)
             {
                 return current;
             }
@@ -185,6 +194,16 @@ public sealed class PlatformSecretProvider : IPlatformSecretProvider, ISecretHea
                 return Refuse(name, value.Version, KeySetRefusal.InvalidRing, current);
             }
 
+            if (!ConsumerAccepts(name, parsed))
+            {
+                if (current is not null)
+                {
+                    return Refuse(name, value.Version, KeySetRefusal.InvalidRing, current);
+                }
+
+                throw new SecretConfigurationException("A stored key set is not usable by the host that reads it.");
+            }
+
             var verdict = KeySetChangePolicy.Evaluate(current, parsed);
             if (verdict != KeySetRefusal.None)
             {
@@ -194,6 +213,30 @@ public sealed class PlatformSecretProvider : IPlatformSecretProvider, ISecretHea
             _accepted[name] = parsed;
             _refused.TryRemove(name, out _);
             return parsed;
+        }
+    }
+
+    /// <inheritdoc/>
+    public void RegisterKeySetValidator(SecretName name, Func<IVersionedKeySet, bool> validator) => _validators[name] = validator;
+
+    /// <summary>Asks the consumer's registered check whether it can use a parsed set; no check means yes, an exception means no.</summary>
+    /// <param name="name">The logical name.</param>
+    /// <param name="set">The parsed set.</param>
+    /// <returns>True when usable.</returns>
+    private bool ConsumerAccepts(SecretName name, IVersionedKeySet set)
+    {
+        if (!_validators.TryGetValue(name, out var validator))
+        {
+            return true;
+        }
+
+        try
+        {
+            return validator(set);
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 

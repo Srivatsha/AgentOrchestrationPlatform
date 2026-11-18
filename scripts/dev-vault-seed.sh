@@ -26,8 +26,9 @@ exists() {
 put_secret() {
     local name="$1" value="$2" escaped
     escaped="$(printf '%s' "$value" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | awk 'BEGIN{ORS="\\n"} {print}' | sed -e 's/\\n$//')"
-    curl -fsS -o /dev/null -X POST -H "X-Vault-Token: $VAULT_TOKEN" -H 'Content-Type: application/json' \
-        -d "{\"data\":{\"value\":\"$escaped\"}}" "$VAULT_ADDR/v1/$MOUNT/data/$PREFIX/$name"
+    # The body goes through stdin (printf is a shell builtin), so the secret never appears in a process argument list.
+    printf '{"data":{"value":"%s"}}' "$escaped" | curl -fsS -o /dev/null -X POST -H "X-Vault-Token: $VAULT_TOKEN" -H 'Content-Type: application/json' \
+        --data-binary @- "$VAULT_ADDR/v1/$MOUNT/data/$PREFIX/$name"
     echo "    wrote $name"
 }
 

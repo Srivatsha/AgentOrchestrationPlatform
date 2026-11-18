@@ -59,6 +59,8 @@ public sealed class RefreshRefusalTests
     [InlineData("GenerationLower", "GenerationRegressed")]
     [InlineData("MaterialChanged", "KeyMaterialChanged")]
     [InlineData("Invalid", "InvalidRing")]
+    [InlineData("NewKeyAddedAndActivated", "UnlistedActivation")]
+    [InlineData("GenerationJump", "GenerationOutOfRange")]
     public async Task ARefusedChange_KeepsTheLastGoodRing_AndRaisesTheStatusFlag(string scenario, string expectedReason)
     {
         var (provider, store, time, log) = Create();
@@ -77,6 +79,8 @@ public sealed class RefreshRefusalTests
             "NewIdActivatedWithoutGeneration" => TestData.RingOf("secretid-c", 2, Keys(("secretid-a", a), ("secretid-b", b), ("secretid-c", c))),
             "GenerationLower" => TestData.RingOf("secretid-a", 1, Keys(("secretid-a", a), ("secretid-b", b))),
             "MaterialChanged" => TestData.RingOf("secretid-a", 3, Keys(("secretid-a", c), ("secretid-b", b))),
+            "NewKeyAddedAndActivated" => TestData.RingOf("secretid-c", 3, Keys(("secretid-a", a), ("secretid-b", b), ("secretid-c", c))),
+            "GenerationJump" => TestData.RingOf("secretid-a", 5000, Keys(("secretid-a", a), ("secretid-b", b))),
             _ => "{not a ring secretid-zzz}",
         };
         store.Put(Ring, next);
@@ -487,4 +491,280 @@ public sealed class RotationProcedureTests
     }
 
     private sealed record AuthParameters(TokenValidationParameters User, TokenValidationParameters Service);
+}
+
+/// <summary>Cycle 3 hardening of the VS-08 change policy: unlisted activation, retired-key rules and the generation bound.</summary>
+public sealed class KeySetChangePolicyHardeningTests
+{
+    private static readonly Dictionary<string, string> Material = new();
+
+    private static SecretKeyRing Ring(string active, int generation, string[] ids, string[]? retired = null, string version = "v")
+    {
+        foreach (var id in ids)
+        {
+            if (!Material.ContainsKey(id))
+            {
+                Material[id] = TestData.NewKey();
+            }
+        }
+
+        var json = TestData.RingOf(active, generation, ids.ToDictionary(i => i, i => (string?)Material[i]), retired);
+        return SecretKeyRing.Parse(json, version);
+    }
+
+    /// <summary>Scenario 1: a new key added and activated in one write (gen1 {a*,b} to gen2 {a,b,x*}) is refused.</summary>
+    [Fact]
+    public void AddingAndActivatingANewKeyInOneWrite_IsRefused_AsUnlistedActivation()
+    {
+        var previous = Ring("a", 1, new[] { "a", "b" });
+        var next = Ring("x", 2, new[] { "a", "b", "x" });
+        Assert.Equal(KeySetRefusal.UnlistedActivation, KeySetChangePolicy.Evaluate(previous, next));
+    }
+
+    /// <summary>Scenario 2: a retired id re-added under a new name and activated at once (gen2 {a,c*} retired [b] to gen3 {a,b2,c} active b2) is refused.</summary>
+    [Fact]
+    public void ActivatingABrandNewIdAfterARetirement_IsRefused_AsUnlistedActivation()
+    {
+        var previous = Ring("c", 2, new[] { "a", "c" }, new[] { "b" });
+        var next = Ring("b2", 3, new[] { "a", "b2", "c" }, new[] { "b" });
+        Assert.Equal(KeySetRefusal.UnlistedActivation, KeySetChangePolicy.Evaluate(previous, next));
+    }
+
+    /// <summary>An active id that sits in its own retired list (new or previous) is refused.</summary>
+    [Fact]
+    public void AnActiveIdInARetiredList_IsRefused()
+    {
+        var previous = Ring("a", 2, new[] { "a", "b" });
+        Assert.Equal(KeySetRefusal.ActiveKeyRetired, KeySetChangePolicy.Evaluate(previous, Ring("a", 3, new[] { "a", "b" }, new[] { "a" })));
+
+        var previousRetired = Ring("a", 2, new[] { "a", "b" }, new[] { "b" });
+        Assert.Equal(KeySetRefusal.ActiveKeyRetired, KeySetChangePolicy.Evaluate(previousRetired, Ring("b", 3, new[] { "a", "b" })));
+    }
+
+    /// <summary>A retired id that is no longer held and reappears in the key list is refused.</summary>
+    [Fact]
+    public void ARetiredIdThatComesBack_IsRefused()
+    {
+        var previous = Ring("a", 2, new[] { "a", "c" }, new[] { "b" });
+        var next = Ring("a", 3, new[] { "a", "b", "c" }, new[] { "b" });
+        Assert.Equal(KeySetRefusal.RetiredKeyReturned, KeySetChangePolicy.Evaluate(previous, next));
+        Assert.Equal(KeySetRefusal.RetiredKeyReturned, KeySetChangePolicy.Evaluate(previous, Ring("a", 3, new[] { "a", "b", "c" })));
+    }
+
+    /// <summary>The documented three-step procedure still passes the policy end to end.</summary>
+    [Fact]
+    public void TheThreeStepProcedure_PassesEveryStep()
+    {
+        var start = Ring("p", 0, new[] { "p", "s" });
+        var step1 = Ring("p", 1, new[] { "p", "s2" }, new[] { "s" });
+        var step2 = Ring("s2", 2, new[] { "p", "s2" });
+        var step3 = Ring("s2", 3, new[] { "p2", "s2" }, new[] { "p" });
+        Assert.Equal(KeySetRefusal.None, KeySetChangePolicy.Evaluate(start, step1));
+        Assert.Equal(KeySetRefusal.None, KeySetChangePolicy.Evaluate(step1, step2));
+        Assert.Equal(KeySetRefusal.None, KeySetChangePolicy.Evaluate(step2, step3));
+    }
+
+    /// <summary>The generation bound: +1000 is allowed, +1001 and values at the top of the integer range are refused.</summary>
+    [Fact]
+    public void AGenerationJumpAboveTheBound_IsRefused()
+    {
+        var previous = Ring("a", 5, new[] { "a", "b" });
+        Assert.Equal(KeySetRefusal.None, KeySetChangePolicy.Evaluate(previous, Ring("a", 5 + KeySetChangePolicy.MaxGenerationStep, new[] { "a", "b" })));
+        Assert.Equal(KeySetRefusal.GenerationOutOfRange, KeySetChangePolicy.Evaluate(previous, Ring("a", 5 + KeySetChangePolicy.MaxGenerationStep + 1, new[] { "a", "b" })));
+        Assert.Equal(KeySetRefusal.GenerationOutOfRange, KeySetChangePolicy.Evaluate(previous, Ring("a", int.MaxValue, new[] { "a", "b" })));
+        var nearTop = Ring("a", int.MaxValue - 1500, new[] { "a", "b" });
+        Assert.Equal(KeySetRefusal.GenerationOutOfRange, KeySetChangePolicy.Evaluate(nearTop, Ring("a", int.MaxValue - 900, new[] { "a", "b" })));
+    }
+}
+
+/// <summary>Cycle 3: the consumer can veto a set, the refusal flag clears, and an out-of-range write does not block a normal rotation.</summary>
+public sealed class ProviderHardeningTests
+{
+    private static Dictionary<string, string?> Keys(params (string Id, string Key)[] keys) => keys.ToDictionary(k => k.Id, k => (string?)k.Key);
+
+    private static async Task TickAsync(PlatformSecretProvider provider, ManualTime time)
+    {
+        time.Advance(TimeSpan.FromMinutes(6));
+        await provider.RefreshAsync();
+    }
+
+    /// <summary>A refresh whose new private PEM the real Runner issuer cannot load is refused: signing continues with the last good key and health says so.</summary>
+    [Fact]
+    public async Task ABadPemRefresh_KeepsMintingWithTheLastGoodKey_AndHealthShowsRefused()
+    {
+        var time = new ManualTime();
+        var store = new FakeSecretStore(time);
+        var provider = new PlatformSecretProvider(store, new SecretsOptions(), time, NullLogger<PlatformSecretProvider>.Instance);
+        var r1 = TestData.NewRsaPair();
+        var r2 = TestData.NewRsaPair();
+        store.Put("service-auth/runner-private-key", SecretPemKeySet.ToJson(new Dictionary<string, string?> { ["r1"] = r1.Private, ["r2"] = r2.Private }, "r1", 0));
+        var issuer = new ServiceTokenIssuer(Options.Create(new ServiceAuthOptions()), time, provider);
+        string Kid() => new JwtSecurityTokenHandler().ReadJwtToken(issuer.Mint(Guid.NewGuid())).Header.Kid;
+        Assert.Equal("r1", Kid());
+
+        // The new active key looks like PEM but is not a key; a public PEM as the active key is no better.
+        const string junk = "-----BEGIN PRIVATE KEY-----\nbm90LWEta2V5\n-----END PRIVATE KEY-----";
+        store.Put("service-auth/runner-private-key", SecretPemKeySet.ToJson(new Dictionary<string, string?> { ["r1"] = r1.Private, ["r3"] = junk }, "r1", 1, new[] { "r2" }));
+        await TickAsync(provider, time);
+        Assert.Equal("r1", Kid());
+        var health = Assert.Single(provider.GetHealth(), i => i.Name == "service-auth/runner-private-key");
+        Assert.Equal((SecretHealthState.RefusedRefresh, "InvalidRing"), (health.State, health.Reason));
+
+        store.Put("service-auth/runner-private-key", SecretPemKeySet.ToJson(new Dictionary<string, string?> { ["r1"] = r1.Private, ["r3"] = r2.Public }, "r1", 2, new[] { "r2" }));
+        await TickAsync(provider, time);
+        Assert.Equal("r1", Kid());
+        Assert.Equal(SecretHealthState.RefusedRefresh, provider.GetHealth().Single(i => i.Name == "service-auth/runner-private-key").State);
+    }
+
+    /// <summary>The issuer itself keeps its last good key when a new active PEM fails to import (a provider without a validator).</summary>
+    [Fact]
+    public async Task TheIssuer_KeepsItsLastGoodKey_WhenANewActivePemFailsToImport()
+    {
+        var time = new ManualTime();
+        var store = new FakeSecretStore(time);
+        var provider = new PlatformSecretProvider(store, new SecretsOptions(), time, NullLogger<PlatformSecretProvider>.Instance);
+        var r1 = TestData.NewRsaPair();
+        const string junk = "-----BEGIN PRIVATE KEY-----\nbm90LWEta2V5\n-----END PRIVATE KEY-----";
+        store.Put("service-auth/runner-private-key", SecretPemKeySet.ToJson(new Dictionary<string, string?> { ["r1"] = r1.Private, ["r2"] = TestData.NewRsaPair().Private }, "r1", 0));
+        var issuer = new ServiceTokenIssuer(Options.Create(new ServiceAuthOptions()), time, new ValidatorFreeProvider(provider));
+        string Kid() => new JwtSecurityTokenHandler().ReadJwtToken(issuer.Mint(Guid.NewGuid())).Header.Kid;
+        Assert.Equal("r1", Kid());
+
+        // Without the consumer veto the provider accepts a well formed set (step 1: the junk key is added, announced steps follow the procedure).
+        store.Put("service-auth/runner-private-key", SecretPemKeySet.ToJson(new Dictionary<string, string?> { ["r1"] = r1.Private, ["r3"] = junk }, "r1", 1, new[] { "r2" }));
+        await TickAsync(provider, time);
+        Assert.Equal("r1", Kid());
+
+        // Step 2 makes the junk key active; the issuer must still not drop its working key.
+        store.Put("service-auth/runner-private-key", SecretPemKeySet.ToJson(new Dictionary<string, string?> { ["r1"] = r1.Private, ["r3"] = junk }, "r3", 2));
+        await TickAsync(provider, time);
+        Assert.Equal(SecretHealthState.Ok, provider.GetHealth().Single(i => i.Name == "service-auth/runner-private-key").State);
+        Assert.Equal("r1", Kid());
+    }
+
+    /// <summary>The Platform API's public-set check refuses a private PEM, junk and a symmetric-looking key in the public set; the last good public set stays.</summary>
+    [Fact]
+    public async Task APublicSetHoldingAPrivatePemOrJunk_IsRefused_ByTheConsumersCheck()
+    {
+        var time = new ManualTime();
+        var store = new FakeSecretStore(time);
+        var provider = new PlatformSecretProvider(store, new SecretsOptions(), time, NullLogger<PlatformSecretProvider>.Instance);
+        var name = new SecretName("service-auth/runner-public-key");
+        provider.RegisterKeySetValidator(name, AgentPlatform.PlatformApi.Security.Authentication.ServiceVerificationKeys.CanLoad);
+        var r1 = TestData.NewRsaPair();
+        var r2 = TestData.NewRsaPair();
+        store.Put(name.Value, SecretPemKeySet.ToJson(new Dictionary<string, string?> { ["r1"] = r1.Public, ["r2"] = r2.Public }, "r1", 0));
+        var good = await provider.GetPemKeySetAsync(name);
+
+        foreach (var bad in new[] { r2.Private, "-----BEGIN PUBLIC KEY-----\nbm90LWEta2V5\n-----END PUBLIC KEY-----" })
+        {
+            store.Put(name.Value, SecretPemKeySet.ToJson(new Dictionary<string, string?> { ["r1"] = r1.Public, ["r3"] = bad }, "r1", 1, new[] { "r2" }));
+            await TickAsync(provider, time);
+            Assert.Same(good, await provider.GetPemKeySetAsync(name));
+            var item = Assert.Single(provider.GetHealth(), i => i.Name == name.Value);
+            Assert.Equal((SecretHealthState.RefusedRefresh, "InvalidRing"), (item.State, item.Reason));
+        }
+    }
+
+    /// <summary>The refusal flag clears when the vault returns to the accepted version.</summary>
+    [Fact]
+    public async Task RefusedRefresh_Clears_WhenTheVaultReturnsToTheAcceptedVersion()
+    {
+        var time = new ManualTime();
+        var store = new FakeSecretStore(time);
+        var provider = new PlatformSecretProvider(store, new SecretsOptions(), time, NullLogger<PlatformSecretProvider>.Instance);
+        var name = new SecretName("ring/x");
+        var (a, b) = (TestData.NewKey(), TestData.NewKey());
+        store.Put(name.Value, TestData.RingOf("a", 1, Keys(("a", a), ("b", b))));
+        var good = await provider.GetKeyRingAsync(name);
+
+        store.Put(name.Value, TestData.RingOf("a", 1, Keys(("a", a)))); // unannounced drop
+        await TickAsync(provider, time);
+        Assert.Equal(SecretHealthState.RefusedRefresh, provider.GetHealth().Single(i => i.Name == name.Value).State);
+
+        store.DropLatest(name.Value); // the operator removes the bad write
+        await TickAsync(provider, time);
+        Assert.Equal(SecretHealthState.Ok, provider.GetHealth().Single(i => i.Name == name.Value).State);
+        Assert.Same(good, await provider.GetKeyRingAsync(name));
+    }
+
+    /// <summary>The refusal flag clears when a valid newer version is accepted.</summary>
+    [Fact]
+    public async Task RefusedRefresh_Clears_WhenAValidNewerVersionIsAccepted()
+    {
+        var time = new ManualTime();
+        var store = new FakeSecretStore(time);
+        var provider = new PlatformSecretProvider(store, new SecretsOptions(), time, NullLogger<PlatformSecretProvider>.Instance);
+        var name = new SecretName("ring/x");
+        var (a, b) = (TestData.NewKey(), TestData.NewKey());
+        store.Put(name.Value, TestData.RingOf("a", 1, Keys(("a", a), ("b", b))));
+        await provider.GetKeyRingAsync(name);
+
+        store.Put(name.Value, "{not a ring}");
+        await TickAsync(provider, time);
+        Assert.Equal(SecretHealthState.RefusedRefresh, provider.GetHealth().Single(i => i.Name == name.Value).State);
+
+        var b2 = TestData.NewKey();
+        store.Put(name.Value, TestData.RingOf("a", 2, Keys(("a", a), ("b2", b2)), new[] { "b" }));
+        await TickAsync(provider, time);
+        Assert.Equal(SecretHealthState.Ok, provider.GetHealth().Single(i => i.Name == name.Value).State);
+        Assert.Equal(2, (await provider.GetKeyRingAsync(name)).Generation);
+    }
+
+    /// <summary>A generation jump above the bound is refused (GenerationOutOfRange); a normal rotation afterwards still succeeds.</summary>
+    [Fact]
+    public async Task AnOutOfRangeGeneration_IsRefused_AndANormalRotationStillSucceeds()
+    {
+        var time = new ManualTime();
+        var store = new FakeSecretStore(time);
+        var provider = new PlatformSecretProvider(store, new SecretsOptions(), time, NullLogger<PlatformSecretProvider>.Instance);
+        var name = new SecretName("ring/x");
+        var (a, b) = (TestData.NewKey(), TestData.NewKey());
+        store.Put(name.Value, TestData.RingOf("a", 1, Keys(("a", a), ("b", b))));
+        await provider.GetKeyRingAsync(name);
+
+        store.Put(name.Value, TestData.RingOf("a", int.MaxValue, Keys(("a", a), ("b", b))));
+        await TickAsync(provider, time);
+        var item = provider.GetHealth().Single(i => i.Name == name.Value);
+        Assert.Equal((SecretHealthState.RefusedRefresh, "GenerationOutOfRange"), (item.State, item.Reason));
+        Assert.Equal(1, (await provider.GetKeyRingAsync(name)).Generation);
+
+        var b2 = TestData.NewKey();
+        store.Put(name.Value, TestData.RingOf("a", 2, Keys(("a", a), ("b2", b2)), new[] { "b" }));
+        await TickAsync(provider, time);
+        Assert.Equal(SecretHealthState.Ok, provider.GetHealth().Single(i => i.Name == name.Value).State);
+        Assert.Equal(2, (await provider.GetKeyRingAsync(name)).Generation);
+    }
+
+    /// <summary>Wraps a provider and ignores validator registration, to show the issuer's own fallback.</summary>
+    private sealed class ValidatorFreeProvider : IPlatformSecretProvider
+    {
+        private readonly IPlatformSecretProvider _inner;
+
+        public ValidatorFreeProvider(IPlatformSecretProvider inner) => _inner = inner;
+
+        public event Action<SecretRotatedEventArgs>? Rotated
+        {
+            add => _inner.Rotated += value;
+            remove => _inner.Rotated -= value;
+        }
+
+        public Task<SecretValue> GetAsync(SecretName name, CancellationToken ct = default) => _inner.GetAsync(name, ct);
+
+        public Task<SecretValue> GetVersionAsync(SecretName name, string version, CancellationToken ct = default) => _inner.GetVersionAsync(name, version, ct);
+
+        public Task<SecretKeyRing> GetKeyRingAsync(SecretName name, CancellationToken ct = default) => _inner.GetKeyRingAsync(name, ct);
+
+        public Task<SecretKeyRing> GetSigningKeyRingAsync(SecretName name, CancellationToken ct = default) => _inner.GetSigningKeyRingAsync(name, ct);
+
+        public Task<SecretPemKeySet> GetPemKeySetAsync(SecretName name, CancellationToken ct = default) => _inner.GetPemKeySetAsync(name, ct);
+
+        public void RegisterKeySetValidator(SecretName name, Func<IVersionedKeySet, bool> validator)
+        {
+        }
+
+        public Task RefreshAsync(CancellationToken ct = default) => _inner.RefreshAsync(ct);
+
+        public Task WarmUpAsync(IEnumerable<SecretName> names, CancellationToken ct = default) => _inner.WarmUpAsync(names, ct);
+    }
 }

@@ -86,6 +86,22 @@ public sealed class ServiceVerificationKeys
     /// <exception cref="InvalidOperationException">A key is unusable; the previous set stays in place.</exception>
     public void Apply(SecretPemKeySet set) => _keys = Build(set);
 
+    /// <summary>Tells whether this host could load every key of a set (public RSA 2048+ or P-256 only, no private material).</summary>
+    /// <param name="set">The candidate set.</param>
+    /// <returns>True when <see cref="Apply"/> would succeed; used by the secrets provider to refuse a set before accepting it.</returns>
+    public static bool CanLoad(IVersionedKeySet set)
+    {
+        try
+        {
+            _ = Build((SecretPemKeySet)set);
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or InvalidCastException)
+        {
+            return false;
+        }
+    }
+
     private static IReadOnlyList<SecurityKey> Build(SecretPemKeySet set)
     {
         var keys = new List<SecurityKey>();

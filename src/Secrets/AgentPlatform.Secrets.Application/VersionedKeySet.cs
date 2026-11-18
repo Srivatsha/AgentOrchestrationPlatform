@@ -33,6 +33,18 @@ public enum KeySetRefusal
 
     /// <summary>A key id kept its name but its material changed.</summary>
     KeyMaterialChanged,
+
+    /// <summary>The active id changed to an id the previous set did not already list (a new key may not be added and activated in one step).</summary>
+    UnlistedActivation,
+
+    /// <summary>The active id is also in the retired list.</summary>
+    ActiveKeyRetired,
+
+    /// <summary>An id that was retired (and no longer held) came back into the set.</summary>
+    RetiredKeyReturned,
+
+    /// <summary>The generation jumped by more than the allowed step, or sits at the top of the integer range.</summary>
+    GenerationOutOfRange,
 }
 
 /// <summary>The common, read-only view of a stored key set.</summary>
@@ -240,6 +252,9 @@ internal sealed record KeySetEnvelope(
 /// <summary>Decides whether a refreshed key set may replace the last accepted one (VS-08).</summary>
 public static class KeySetChangePolicy
 {
+    /// <summary>The largest generation increase one refresh may bring (a rotation step is +1; the bound leaves room for skipped steps only).</summary>
+    public const int MaxGenerationStep = 1000;
+
     /// <summary>Evaluates a candidate against the last accepted set.</summary>
     /// <param name="previous">The last accepted set, or null for the first one (always accepted).</param>
     /// <param name="next">The candidate.</param>
@@ -247,9 +262,13 @@ public static class KeySetChangePolicy
     /// <remarks>
     /// Steps:
     /// 1. No previous set: accept.
-    /// 2. A lower generation is refused. An id that kept its name with different material is refused.
-    /// 3. A changed active id needs a strictly higher generation (the rotation step 2: switch to the other key).
-    /// 4. A dropped id needs all of: a strictly higher generation, a place in the retired list (the new list, or the previous one), and not being
+    /// 2. A lower generation is refused. A jump of more than <see cref="MaxGenerationStep"/>, or a generation within that distance of int.MaxValue,
+    ///    is refused (GenerationOutOfRange; the last good set stays, so a later normal rotation still works). An id that kept its name with
+    ///    different material is refused.
+    /// 3. A changed active id needs a strictly higher generation (the rotation step 2: switch to the other key), and the new active id must already
+    ///    be listed in the previous set (UnlistedActivation: add the key first, switch to it in a later step).
+    /// 4. The active id may not be in the retired list (new or previous), and an id retired earlier and no longer held may not come back.
+    /// 5. A dropped id needs all of: a strictly higher generation, a place in the retired list (the new list, or the previous one), and not being
     ///    the key that was active in the previous set (the old key stays for the whole change window; rotation steps 1 and 3 drop only a key that is
     ///    not active).
     /// </remarks>
@@ -265,6 +284,11 @@ public static class KeySetChangePolicy
             return KeySetRefusal.GenerationRegressed;
         }
 
+        if ((long)next.Generation - previous.Generation > MaxGenerationStep || next.Generation >= int.MaxValue - MaxGenerationStep)
+        {
+            return KeySetRefusal.GenerationOutOfRange;
+        }
+
         foreach (var id in previous.KeyIds.Where(i => next.KeyIds.Contains(i)))
         {
             if (!previous.HasSameMaterial(next, id))
@@ -277,6 +301,21 @@ public static class KeySetChangePolicy
         if (!string.Equals(next.ActiveId, previous.ActiveId, StringComparison.Ordinal) && !raised)
         {
             return KeySetRefusal.UnannouncedActivation;
+        }
+
+        if (!string.Equals(next.ActiveId, previous.ActiveId, StringComparison.Ordinal) && !previous.KeyIds.Contains(next.ActiveId))
+        {
+            return KeySetRefusal.UnlistedActivation;
+        }
+
+        if (next.Retired.Contains(next.ActiveId) || previous.Retired.Contains(next.ActiveId))
+        {
+            return KeySetRefusal.ActiveKeyRetired;
+        }
+
+        if (previous.Retired.Any(r => !previous.KeyIds.Contains(r) && next.KeyIds.Contains(r)))
+        {
+            return KeySetRefusal.RetiredKeyReturned;
         }
 
         foreach (var dropped in previous.KeyIds.Where(i => !next.KeyIds.Contains(i)))

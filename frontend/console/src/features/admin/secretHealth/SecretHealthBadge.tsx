@@ -22,6 +22,10 @@ export const SECRET_REASON_TEXT: Record<SecretHealthReason, string> = {
   UnannouncedActivation: 'A refreshed key set was refused; the host kept the last good keys (a new key was activated without notice).',
   DroppedKeyInUse: 'A refreshed key set was refused; the host kept the last good keys (it dropped a key still in use).',
   KeyMaterialChanged: 'A refreshed key set was refused; the host kept the last good keys (key material changed).',
+  UnlistedActivation: 'A refreshed key set was refused; the host kept the last good keys (a key was added and made active in the same step).',
+  ActiveKeyRetired: 'A refreshed key set was refused; the host kept the last good keys (the active key is also listed as retired).',
+  RetiredKeyReturned: 'A refreshed key set was refused; the host kept the last good keys (a retired key came back).',
+  GenerationOutOfRange: 'A refreshed key set was refused; the host kept the last good keys (the generation number jumped too far).',
 };
 
 /**

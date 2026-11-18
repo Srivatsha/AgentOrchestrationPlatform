@@ -47,8 +47,11 @@ public sealed class RotationTests
         var before = EnvelopeCrypto.Encrypt(ring, aad, plain);
         Assert.Equal("k1", before.Crypto.KekId);
 
-        // Rotate in the vault: a new active key, the old one stays in the ring.
-        store.Put("artifacts/kek-ring", SecretKeyRing.ToJson(new Dictionary<string, string?> { ["k1"] = k1, ["k2"] = k2 }, "k2", generation: 1));
+        // Rotate in the vault in two steps (a key is added first, then made active; the old one stays in the ring).
+        store.Put("artifacts/kek-ring", SecretKeyRing.ToJson(new Dictionary<string, string?> { ["k1"] = k1, ["k2"] = k2 }, "k1", generation: 1));
+        time.Advance(TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(1));
+        await provider.GetAsync(SecretNames.ArtifactKekRing);
+        store.Put("artifacts/kek-ring", SecretKeyRing.ToJson(new Dictionary<string, string?> { ["k1"] = k1, ["k2"] = k2 }, "k2", generation: 2));
         Assert.Equal("k1", ring.ActiveKekId); // not yet: the interval has not passed
 
         time.Advance(TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(1));
@@ -76,7 +79,10 @@ public sealed class RotationTests
         var ring = ArtifactKeyRingRefresher.Build(provider);
         await new ArtifactKeyRingRefresher(ring, provider).StartAsync(default);
 
-        store.Put("artifacts/kek-ring", SecretKeyRing.ToJson(new Dictionary<string, string?> { ["a"] = keyA, ["b"] = TestData.NewKey() }, "b", generation: 1));
+        var keyB = TestData.NewKey();
+        store.Put("artifacts/kek-ring", SecretKeyRing.ToJson(new Dictionary<string, string?> { ["a"] = keyA, ["b"] = keyB }, "a", generation: 1));
+        await provider.RefreshAsync();
+        store.Put("artifacts/kek-ring", SecretKeyRing.ToJson(new Dictionary<string, string?> { ["a"] = keyA, ["b"] = keyB }, "b", generation: 2));
         await provider.RefreshAsync();
         Assert.Equal("b", ring.ActiveKekId);
     }
@@ -100,7 +106,10 @@ public sealed class RotationTests
         var oldRow = cipher.Encrypt("sk-live-old-provider-key", aad);
         Assert.Equal("old", oldRow.KekId);
 
-        store.Put("llm/provider-kek-ring", SecretKeyRing.ToJson(new Dictionary<string, string?> { ["old"] = k1, ["new"] = k2 }, "new", generation: 1));
+        store.Put("llm/provider-kek-ring", SecretKeyRing.ToJson(new Dictionary<string, string?> { ["old"] = k1, ["new"] = k2 }, "old", generation: 1));
+        time.Advance(TimeSpan.FromMinutes(6));
+        await provider.GetAsync(SecretNames.LlmProviderKekRing);
+        store.Put("llm/provider-kek-ring", SecretKeyRing.ToJson(new Dictionary<string, string?> { ["old"] = k1, ["new"] = k2 }, "new", generation: 2));
         time.Advance(TimeSpan.FromMinutes(6));
         await provider.GetAsync(SecretNames.LlmProviderKekRing);
 

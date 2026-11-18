@@ -109,6 +109,14 @@ public interface IPlatformSecretProvider
     /// <returns>The last accepted set (a refused refresh keeps the previous one).</returns>
     Task<SecretPemKeySet> GetPemKeySetAsync(SecretName name, CancellationToken ct = default);
 
+    /// <summary>
+    /// Registers the check a consumer makes on a key set before the provider accepts it (can the consumer actually load every key?). A set that fails
+    /// is refused like any other bad refresh: the last good set stays in use and the health says so. Register before the first read of the name.
+    /// </summary>
+    /// <param name="name">The logical name the check applies to.</param>
+    /// <param name="validator">Returns true when the consumer can use the set; an exception counts as false. It must not log the set.</param>
+    void RegisterKeySetValidator(SecretName name, Func<IVersionedKeySet, bool> validator);
+
     /// <summary>Refreshes every cached secret now (a failed refresh keeps the last good value until the maximum staleness).</summary>
     /// <param name="ct">Cancellation.</param>
     Task RefreshAsync(CancellationToken ct = default);

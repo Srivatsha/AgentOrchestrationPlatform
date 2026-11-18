@@ -97,10 +97,14 @@ A host replaces the key set it uses only when the refreshed set follows the rota
 | `generation` must not go down | `GenerationRegressed` |
 | A key id must not keep its name with different material | `KeyMaterialChanged` |
 | A changed `active` needs a strictly higher `generation` | `UnannouncedActivation` |
+| The new active id must already be listed in the previous set (add a key in one step, make it active in the next) | `UnlistedActivation` |
+| The active id must not be in `retired` (the new list or the previous one) | `ActiveKeyRetired` |
+| An id that was retired and is no longer held must not reappear in `keys` | `RetiredKeyReturned` |
+| `generation` may rise by at most 1000 in one write and must stay below `2147482647` | `GenerationOutOfRange` |
 | A dropped id needs a strictly higher `generation`, must be listed in `retired` (in the new set, or already in the previous one), and must not be the previous active id | `DroppedKeyInUse` |
-| The text must be a valid set | `InvalidRing` |
+| The text must be a valid set, and the host that reads it must be able to load every key (a PEM it cannot import, a private key in the public set, the wrong key type) | `InvalidRing` |
 
-Fix a refused set by writing a new version that follows the rules; the status clears when a good version is read.
+Fix a refused set by writing a new version that follows the rules; the status clears when a good version is read, or when the vault is back on the version the host already accepted (for example, the bad write was deleted).
 
 ## Rotating a key (no restart): the three-step procedure
 
@@ -126,7 +130,7 @@ The Runner's own secrets are not shown by the Platform API's status route; check
 {"items":[{"name":"artifacts/kek-ring","state":"Ok","reason":"None"},
           {"name":"auth/user-token-signing-key","state":"RotationNeeded","reason":"SingleKeyOnly"}]}
 ```
-- `name`: the logical secret name. `state`: `Ok`, `RotationNeeded` or `RefusedRefresh`. `reason`: `None`, `KeyTooOld`, `SingleKeyOnly`, `InvalidRing`, `GenerationRegressed`, `UnannouncedActivation`, `DroppedKeyInUse` or `KeyMaterialChanged`. Items are ordered by name. Nothing else is returned: no value, key id, version or path. The list is empty when no secrets provider is configured (Development).
+- `name`: the logical secret name. `state`: `Ok`, `RotationNeeded` or `RefusedRefresh`. `reason`: `None`, `KeyTooOld`, `SingleKeyOnly`, `InvalidRing`, `GenerationRegressed`, `UnannouncedActivation`, `DroppedKeyInUse`, `KeyMaterialChanged`, `UnlistedActivation`, `ActiveKeyRetired`, `RetiredKeyReturned` or `GenerationOutOfRange`. Items are ordered by name. Nothing else is returned: no value, key id, version or path. The list is empty when no secrets provider is configured (Development).
 - `RotationNeeded` when a key set holds only one key where two are expected (`SingleKeyOnly`), or when a key whose `createdAt` is recorded is older than `Secrets:Rotation:MaxAgeDays` (default 90; `KeyTooOld`). A key with no `createdAt` is of unknown age and is NOT flagged for age: record `createdAt` to get the age check. `RefusedRefresh` wins when both apply.
 - Secrets that are not key sets (connection strings, OTLP headers, S3 keys) are listed as `Ok` once read; they are not age-checked.
 

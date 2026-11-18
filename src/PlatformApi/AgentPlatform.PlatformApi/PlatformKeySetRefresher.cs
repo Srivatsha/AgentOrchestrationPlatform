@@ -32,6 +32,9 @@ public sealed class PlatformKeySetRefresher : IHostedService
         _userKeys = userKeys;
         _serviceKeys = serviceKeys;
         _logger = logger;
+
+        // The provider must not accept a public set this host cannot load (an unparsable PEM, a private key, the wrong key type).
+        _provider.RegisterKeySetValidator(SecretNames.RunnerPublicKey, ServiceVerificationKeys.CanLoad);
     }
 
     /// <inheritdoc/>

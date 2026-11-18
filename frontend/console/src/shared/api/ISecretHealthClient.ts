@@ -16,7 +16,11 @@ export type SecretHealthReason =
   | 'GenerationRegressed'
   | 'UnannouncedActivation'
   | 'DroppedKeyInUse'
-  | 'KeyMaterialChanged';
+  | 'KeyMaterialChanged'
+  | 'UnlistedActivation'
+  | 'ActiveKeyRetired'
+  | 'RetiredKeyReturned'
+  | 'GenerationOutOfRange';
 
 /** One secret's health row. */
 export interface SecretHealthItem {

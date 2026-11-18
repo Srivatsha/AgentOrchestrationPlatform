@@ -87,6 +87,27 @@ public sealed class ServiceTokenIssuer
         _options = options.Value;
         _timeProvider = timeProvider;
         _secrets = secrets;
+
+        // The provider must not accept a private key set this issuer cannot sign with (it keeps the last good set and flags the refusal instead).
+        _secrets?.RegisterKeySetValidator(SecretNames.RunnerPrivateKey, set => set is SecretPemKeySet pem && pem.ToPemMap().Values.All(IsUsablePrivateKey));
+    }
+
+    /// <summary>Tells whether a PEM holds an RSA private key of at least 2048 bits that this issuer can sign with.</summary>
+    /// <param name="pem">The PEM text (never logged).</param>
+    /// <returns>True when usable.</returns>
+    private static bool IsUsablePrivateKey(string pem)
+    {
+        try
+        {
+            using var rsa = RSA.Create();
+            rsa.ImportFromPem(pem);
+            _ = rsa.ExportParameters(includePrivateParameters: true);
+            return rsa.KeySize >= 2048;
+        }
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Mints a service token for one tenant.</summary>
@@ -188,12 +209,25 @@ public sealed class ServiceTokenIssuer
             catch (Exception ex) when (ex is CryptographicException or ArgumentException)
             {
                 rsa.Dispose();
+                if (_key is not null)
+                {
+                    // A new active key that cannot be imported never replaces a working one: keep signing with the last good key.
+                    _keyVersion = fromProvider?.Version;
+                    return _key;
+                }
+
                 throw new InvalidOperationException("ServiceAuth private key is not a valid RSA private key PEM.", ex);
             }
 
             if (rsa.KeySize < 2048)
             {
                 rsa.Dispose();
+                if (_key is not null)
+                {
+                    _keyVersion = fromProvider?.Version;
+                    return _key;
+                }
+
                 throw new InvalidOperationException("The service RSA private key must be at least 2048 bits.");
             }
 
