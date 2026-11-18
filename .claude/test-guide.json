@@ -1,9 +1,27 @@
 {
   "_about": "What the owner can test in the running Console, derived from docs/implementation-log.md and kept current by the PO at each merge. The agent dashboard's 'What to Test' tab renders it. 'where' paths are relative to the Console (main services: http://localhost:5174). 'status' is 'master' (merged) or 'branch' (on a branch being tested, run on side ports, Console http://localhost:5190).",
-  "updated": "2026-11-17",
+  "updated": "2026-11-18",
   "console": "http://localhost:5174",
   "signIn": "Dev sign-in: choose a tenant and a user by name. Seeded users cover Admin, Project Owner, Author, Approver and Viewer; switch users from the header to test permissions.",
   "items": [
+    {
+      "id": "workflow-names",
+      "area": "Workflow Studio",
+      "status": "branch",
+      "since": "feat/workflow-names",
+      "title": "Workflow names unique per project",
+      "where": "Side-port Console http://localhost:5190",
+      "as": "Admin, then a member of one project only",
+      "steps": [
+        "As Admin, create Project A and Project B.",
+        "In Studio create a workflow \"Claims intake\" in A, then another \"Claims intake\" in B.",
+        "In A, try to create or rename another workflow to \"Claims intake\".",
+        "As Admin, add a user to A only; sign in as them and create a workflow in A named like one that exists only in B.",
+        "In All projects views (Runs, Approvals, Release > Environments, an agent's usage) look at the duplicate names.",
+        "Promote each \"Claims intake\" and run each (test run or trigger)."
+      ],
+      "expect": "Same name allowed in different projects; inside one project you get \"That name isn't available here\"; the member of A never sees B's names and their create succeeds; cross-project lists show \"in Project A / B\" beside the name; each workflow runs its own version."
+    },
     {
       "id": "nav-consolidation",
       "area": "Navigation",

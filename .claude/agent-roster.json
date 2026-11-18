@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-18T04:30:40.285Z",
+  "lastUpdated": "2026-11-18T12:08:18.294Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -2128,9 +2128,72 @@
       "name": "Data Dev (cfw)",
       "type": "data-engineer-agent",
       "chunk": "build-connector-framework",
+      "presence": "Offline",
+      "status": "Completed (schema 82169a6e)",
+      "startedAt": "2026-11-15T23:13:09.904Z",
+      "completedAt": "2026-11-18T04:40:17.686Z"
+    },
+    {
+      "name": "Backend Architect (wfnames)",
+      "type": "architect",
+      "chunk": "build-workflow-names-per-project",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T04:34:14.323Z",
+      "completedAt": "2026-11-18T12:08:08.720Z"
+    },
+    {
+      "name": "Data Dev (wfnames)",
+      "type": "data-engineer-agent",
+      "chunk": "build-workflow-names-per-project",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T04:34:14.323Z",
+      "completedAt": "2026-11-18T12:08:08.720Z"
+    },
+    {
+      "name": "Backend Dev (wfnames)",
+      "type": "middleware-api-agent",
+      "chunk": "build-workflow-names-per-project",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T04:34:14.323Z",
+      "completedAt": "2026-11-18T12:08:08.720Z"
+    },
+    {
+      "name": "UI Dev (wfnames)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-workflow-names-per-project",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T04:34:14.323Z",
+      "completedAt": "2026-11-18T12:08:08.720Z"
+    },
+    {
+      "name": "Security Engineer (wfnames)",
+      "type": "security-agent",
+      "chunk": "build-workflow-names-per-project",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T04:34:14.323Z",
+      "completedAt": "2026-11-18T12:08:08.720Z"
+    },
+    {
+      "name": "QA Engineer (wfnames)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-workflow-names-per-project",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-18T04:34:14.323Z",
+      "completedAt": "2026-11-18T12:08:08.720Z"
+    },
+    {
+      "name": "Backend Dev (cfw)",
+      "type": "middleware-api-agent",
+      "chunk": "build-connector-framework",
       "presence": "Online",
-      "status": "In Progress (resumed after rate limit)",
-      "startedAt": "2026-11-15T23:13:09.904Z"
+      "status": "In Progress (part 2: runtime, results, artifacts)",
+      "startedAt": "2026-11-18T04:40:17.858Z"
     }
   ]
 }
