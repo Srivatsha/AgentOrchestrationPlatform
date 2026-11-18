@@ -69,8 +69,8 @@ public sealed class TenantSwitcherTests : IClassFixture<TenantSwitcherTests.DevF
         /// <inheritdoc />
         protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
         {
-            // Program reads the key eagerly; the same public placeholder key the Development file carries.
-            Environment.SetEnvironmentVariable("Jwt__SigningKeyBase64", "PNPKtIDIVW23TIK+jLljecZBt5OAZ5I6OrY/OYwk9Ro=");
+            // Program reads the key eagerly; a Production host takes it from the vault (the same public placeholder key the Development file carries).
+            AgentPlatform.Tests.Shared.LoopbackVault.Use(("auth/user-token-signing-key", "PNPKtIDIVW23TIK+jLljecZBt5OAZ5I6OrY/OYwk9Ro="));
             builder.UseEnvironment("Production");
             DevFactory.Configure(builder, "AgentPlatformGatewayTenantSwitcherProdTests");
         }

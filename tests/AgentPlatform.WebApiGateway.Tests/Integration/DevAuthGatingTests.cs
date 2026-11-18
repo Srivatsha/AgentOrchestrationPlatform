@@ -30,7 +30,7 @@ public sealed class DevAuthGatingTests : IClassFixture<TenantSwitcherTests.DevFa
         /// <inheritdoc />
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
-            Environment.SetEnvironmentVariable("Jwt__SigningKeyBase64", Key);
+            AgentPlatform.Tests.Shared.LoopbackVault.Use(("auth/user-token-signing-key", Key)); // a Staging host takes its signing key from the vault
             builder.UseEnvironment("Staging");
             TenantSwitcherTests.DevFactory.Configure(builder, "AgentPlatformGatewayDevAuthGatingStagingTests");
         }

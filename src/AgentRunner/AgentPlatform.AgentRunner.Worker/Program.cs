@@ -20,9 +20,15 @@ var builder = Host.CreateApplicationBuilder(args);
 builder.Logging.ClearProviders();
 builder.Logging.AddNLog();
 
+// Service-token signing key: configured, or (Development only) generated once into the git-ignored dev key directory;
+// outside Development a missing key stops the host here, before any run needs a token. With Secrets:Provider set the key is read from the
+// vault by the token issuer and this step stands aside.
+AgentPlatform.AgentRunner.Infrastructure.ExternalServices.ServiceKeyBootstrap.EnsureConfigured(builder.Configuration, builder.Environment.IsDevelopment());
+
 // Secrets seam (build-vault-secrets): outside Development the host refuses to start when a secret sits in configuration, database connection
 // strings that carry credentials come from the vault, and the artifact key ring, LLM key ring, S3 keys and the service-token private key are read
-// through the secrets provider. In Development with no Secrets:Provider nothing changes. Registered first so its warm-up runs before other services.
+// through the secrets provider. In Development with no Secrets:Provider nothing changes. Registered before the components so its warm-up runs
+// before their services.
 VaultConfigOverlay.Overlay(builder.Configuration, builder.Configuration, builder.Environment, new Dictionary<string, SecretName>
 {
     ["ConnectionStrings:AgentRunner"] = SecretNames.DatabaseConnection("runner"),
@@ -31,10 +37,6 @@ VaultConfigOverlay.Overlay(builder.Configuration, builder.Configuration, builder
     ["Observability:Otlp:Headers"] = SecretNames.OtlpHeaders,
 });
 builder.Services.AddPlatformSecrets(builder.Configuration, builder.Environment);
-
-// Service-token signing key: configured, or (Development only) generated once into the git-ignored dev key directory;
-// outside Development a missing key stops the host here, before any run needs a token.
-AgentPlatform.AgentRunner.Infrastructure.ExternalServices.ServiceKeyBootstrap.EnsureConfigured(builder.Configuration, builder.Environment.IsDevelopment());
 
 // Telemetry (build-opentelemetry): the ONE adapter call. OTLP export only when Observability:Exporter=Otlp and an endpoint is set.
 builder.Services.AddPlatformTelemetry(builder.Configuration);

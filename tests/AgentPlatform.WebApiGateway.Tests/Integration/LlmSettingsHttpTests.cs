@@ -46,10 +46,8 @@ public sealed class LlmSettingsHttpTests : IClassFixture<AuthAndHealthIntegratio
     /// <summary>Sets the host's key-encryption key (generated here, never committed) before any host is built.</summary>
     static LlmSettingsHttpTests()
     {
-        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LlmGateway__ProviderKeys__KeyEncryptionKey")))
-        {
-            Environment.SetEnvironmentVariable("LlmGateway__ProviderKeys__KeyEncryptionKey", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
-        }
+        // build-vault-secrets: the key-encryption key ring comes from the secrets provider (a loopback Vault with a random ring), not from configuration.
+        AgentPlatform.Tests.Shared.LoopbackVault.Use();
     }
 
     /// <summary>Uses the shared Gateway factory.</summary>
