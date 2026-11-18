@@ -120,7 +120,7 @@ public sealed class ToolkitActionNodeExecutor : INodeExecutor
                 NodeErrorCategory.Validation,
                 refusal == ConnectorOperationRule.ConnectorNotAvailableCode
                     ? $"{refusal}: this node's connector has no available operation on this platform, so it cannot run."
-                    : $"{refusal}: this node's connector operation is not available (planned, or not found in the catalog), so it cannot run.");
+                    : $"{refusal}: this node's connector operation is not available (planned, internal, or not found in the catalog), so it cannot run.");
         }
 
         if (!ConnectorOperationRule.IsLegacyRequest(options.ConnectorType, availability.EffectiveOperationKey))

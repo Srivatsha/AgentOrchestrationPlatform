@@ -241,7 +241,8 @@ public sealed record ToolVersionDefinition(
     string? DefinitionOperationKey = null,
     int? MaxRecordsPerCall = null,
     string? DefinitionRefusalCode = null,
-    string? FixedParametersJson = null)
+    string? FixedParametersJson = null,
+    bool OperationIsInternal = false)
 {
     /// <summary>True when any of the three definition pin columns is set: this tool runs a connector definition, never the legacy request path (C25).</summary>
     public bool IsDefinitionBacked => ConnectorDefinitionVersionId is not null || ConnectionId is not null || DefinitionOperationKey is not null;
@@ -257,7 +258,8 @@ public sealed record ToolVersionDefinition(
     /// connector has no Available operation, else OPERATION_NOT_AVAILABLE for a Planned operation), or null when neither applies.
     /// ConnectorHasAvailableOperation is resolved by the store with OperationStatus (false when unresolved: the rule fails closed).
     /// </summary>
-    public string? AvailabilityRefusalCode => Domain.Rules.ConnectorOperationRule.RefusalCode(OperationStatus, ConnectorHasAvailableOperation);
+    public string? AvailabilityRefusalCode =>
+        Domain.Rules.ConnectorOperationRule.RefusalCode(OperationStatus, ConnectorHasAvailableOperation, OperationIsInternal && !IsDefinitionBacked);
 
     /// <summary>A sentence explaining the availability refusal, safe to show to a user; empty when there is none.</summary>
     public string AvailabilityRefusalMessage => AvailabilityRefusalCode switch
@@ -265,7 +267,9 @@ public sealed record ToolVersionDefinition(
         Domain.Rules.ConnectorOperationRule.ConnectorNotAvailableCode =>
             $"Connector '{ConnectorType}' has no available operation: no runtime has registered it on this platform, so its tools cannot be used yet.",
         Domain.Rules.ConnectorOperationRule.NotAvailableCode =>
-            $"The operation '{EffectiveOperationKey}' of connector '{ConnectorType}' is planned and has no runtime yet.",
+            OperationIsInternal && !IsDefinitionBacked
+                ? $"The operation '{EffectiveOperationKey}' of connector '{ConnectorType}' is an internal engine entry and cannot be chosen directly."
+                : $"The operation '{EffectiveOperationKey}' of connector '{ConnectorType}' is planned and has no runtime yet.",
         _ => string.Empty
     };
 }

@@ -50,6 +50,9 @@ public sealed class ConnectorOperationRecord
     /// <summary>Maps to SortOrder.</summary>
     public int SortOrder { get; set; }
 
+    /// <summary>Maps to IsInternal (NOT NULL, default 0, migration 0047): an engine entry hidden from tool authors.</summary>
+    public bool IsInternal { get; set; }
+
     /// <summary>Maps to SchemaVersion (NOT NULL, at least 1): rises by 1 each time the registrar sees a changed input or output schema.</summary>
     public int SchemaVersion { get; set; } = 1;
 

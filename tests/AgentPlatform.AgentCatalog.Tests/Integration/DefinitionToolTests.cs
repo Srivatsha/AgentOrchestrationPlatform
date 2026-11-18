@@ -198,7 +198,7 @@ public sealed class DefinitionToolTests
         {
             var error = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Author.Tools.SaveDraftVersionAsync(
                 toolId, new ToolDraft("HttpApi", "{\"url\":\"https://example.test/\"}", "{}", ToolSideEffect.ReadOnly, null, null, key), default));
-            Assert.Equal("DEFINITION_PIN_REQUIRED", error.Code);
+            Assert.Equal("OPERATION_NOT_AVAILABLE", error.Code); // a direct pick of the internal engine entry (was DEFINITION_PIN_REQUIRED before 0047)
         }
 
         await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Author.Tools.SaveDraftVersionAsync(toolId, Pin(w.DefinitionVersionId, w.ConnectionId, cap: 0), default));

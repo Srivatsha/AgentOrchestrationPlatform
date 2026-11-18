@@ -36,8 +36,10 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     VALUES (N'HttpApi', N'request', N'HTTP request', N'Requests', N'Sends one HTTP request (test arrange row mirroring the HttpApi manifest).', @In, @Out, N'Write', NULL, N'Normal', N'Available', N'1.0.0', 10, 1, N'Builtin');
 -- build-connector-framework: the Builtin 'definition' operation (Read) the embedded manifest now also declares.
 IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType = N'HttpApi' AND OperationKey = N'definition')
-    INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, CredentialScopeHint, Risk, Status, MinConnectorVersion, SortOrder, SchemaVersion, Source)
-    VALUES (N'HttpApi', N'definition', N'Definition operation', N'Definitions', N'Runs one read-only operation of a published connector definition (test arrange row mirroring the HttpApi manifest).', @In2, @Out2, N'Read', NULL, N'Normal', N'Available', N'1.0.0', 20, 1, N'Builtin');";
+    INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, CredentialScopeHint, Risk, Status, MinConnectorVersion, SortOrder, SchemaVersion, Source, IsInternal)
+    VALUES (N'HttpApi', N'definition', N'Definition operation', N'Definitions', N'Runs one read-only operation of a published connector definition (test arrange row mirroring the HttpApi manifest).', @In2, @Out2, N'Read', NULL, N'Normal', N'Available', N'1.0.0', 20, 1, N'Builtin', 1);
+-- migration 0047: the 'definition' row is an internal engine entry (the registrar writes it on every Runner start).
+UPDATE connectors.ConnectorOperations SET IsInternal = 1 WHERE ConnectorType = N'HttpApi' AND OperationKey = N'definition' AND IsInternal = 0;";
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();

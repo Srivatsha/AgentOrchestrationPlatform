@@ -210,6 +210,32 @@ public sealed class ToolkitActionNodeExecutorTests
         Assert.True(sessionProvider.CloseCalled);
     }
 
+    /// <summary>A reader that reports the operation as internal (an engine-only entry such as HttpApi 'definition').</summary>
+    private sealed class InternalOperationReader : AgentPlatform.AgentCatalog.Application.Interfaces.IConnectorAvailabilityReader
+    {
+        /// <inheritdoc/>
+        public Task<AgentPlatform.AgentCatalog.Application.Interfaces.ConnectorAvailability> GetAsync(string connectorType, string? operationKey, CancellationToken cancellationToken) =>
+            Task.FromResult(new AgentPlatform.AgentCatalog.Application.Interfaces.ConnectorAvailability(connectorType, operationKey, "Available", true, OperationIsInternal: true));
+    }
+
+    /// <summary>A node that names an internal operation directly is refused with OPERATION_NOT_AVAILABLE before any session, credential or connector is touched.</summary>
+    [Fact]
+    public async Task ExecuteAsync_InternalOperation_IsRefusedWithOperationNotAvailable_AndNothingRuns()
+    {
+        var sessionProvider = new FakeSessionProvider();
+        var registry = new FakeConnectorRegistry();
+        var sut = new ToolkitActionNodeExecutor(sessionProvider, registry, new InternalOperationReader(), NullLogger<ToolkitActionNodeExecutor>.Instance);
+        var context = BuildContext() with { Properties = new Dictionary<string, string> { ["ConnectorType"] = "HttpApi", ["ConnectorOperationKey"] = "definition" } };
+
+        var result = await sut.ExecuteAsync(context, CancellationToken.None);
+
+        Assert.Equal(NodeExecutionStatus.Failed, result.Status);
+        Assert.Equal(NodeErrorCategory.Validation, result.ErrorCategory);
+        Assert.StartsWith("OPERATION_NOT_AVAILABLE", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.False(sessionProvider.OpenCalled);
+        Assert.False(registry.Connector.ConnectCalled);
+    }
+
     /// <summary>A connector-reported TargetRejected failure maps onto this component's ToolFailure category.</summary>
     [Fact]
     public async Task ExecuteAsync_ConnectorReportsTargetRejected_MapsToToolFailure()

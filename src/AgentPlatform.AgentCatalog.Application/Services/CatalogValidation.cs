@@ -195,7 +195,9 @@ public sealed class CatalogValidation
         // would fall back to the legacy request path. Compared case-insensitively because the catalog lookup is.
         if (draft.Pin is null && string.Equals(draft.ConnectorOperationKey?.Trim(), ConnectorOperationRule.HttpApiDefinitionOperationKey, StringComparison.OrdinalIgnoreCase))
         {
-            throw new AgentCatalogValidationException("DEFINITION_PIN_REQUIRED", "The 'definition' operation needs connectorDefinitionVersionId, connectionId and definitionOperationKey.");
+            // Direct pick of an internal engine entry: OPERATION_NOT_AVAILABLE (owner decision). DEFINITION_PIN_REQUIRED stays for a
+            // definition-backed version that is missing part of its pin (publish).
+            throw new AgentCatalogValidationException(ConnectorOperationRule.NotAvailableCode, "The 'definition' operation is an internal engine entry and cannot be chosen directly; a definition tool is created by pinning a definition version, a connection and an operation.");
         }
 
         if (draft.Pin is { } pin)

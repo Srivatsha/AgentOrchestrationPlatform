@@ -54,7 +54,7 @@ public static class NodeTypeDescriptorCatalog
                 new NodePropertyDescriptor("Method", "enum", false, false, "config", "Property of the HttpApi request operation. The HTTP method.", "GET", new[] { "GET", "POST", "PUT", "PATCH", "DELETE" }),
                 new NodePropertyDescriptor("Body", "string", false, true, "input", "Property of the HttpApi request operation. Request body text, sent as given. May contain bindings."),
                 new NodePropertyDescriptor("ConnectorType", "string", false, false, "config", "Which Toolkit connector handles the call, chosen from the connector catalog (HttpApi, BrowserAutomation, and so on). A connector with no available operation is refused with CONNECTOR_NOT_AVAILABLE.", "HttpApi"),
-                new NodePropertyDescriptor("ConnectorOperationKey", "string", false, false, "config", "Which operation of the connector to run, chosen from its catalog entry. Empty means the connector's default, which only HttpApi has (request). A planned or unknown operation is refused with OPERATION_NOT_AVAILABLE.", "request"),
+                new NodePropertyDescriptor("ConnectorOperationKey", "string", false, false, "config", "Which operation of the connector to run, chosen from its catalog entry. Empty means the connector's default, which only HttpApi has (request). A planned, unknown or internal (engine-only) operation is refused with OPERATION_NOT_AVAILABLE.", "request"),
                 new NodePropertyDescriptor("ScopeName", "string", false, false, "config", "The credential scope the Credential Broker checks out for this call. A scope name only, never a secret, and never bindable.", "invoke"),
             },
             new[]

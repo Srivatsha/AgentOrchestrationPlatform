@@ -85,7 +85,7 @@ public sealed class ConnectorsController : ControllerBase
             type,
             operations.Select(o => new ConnectorOperationHttpDto(
                 o.ConnectorType, o.OperationKey, o.DisplayName, o.Category, o.Description, o.InputSchemaJson, o.OutputSchemaJson,
-                o.SideEffect.ToString(), o.CredentialScopeHint, o.Risk.ToString(), o.Status.ToString(), o.MinConnectorVersion)).ToArray(),
+                o.SideEffect.ToString(), o.CredentialScopeHint, o.Risk.ToString(), o.Status.ToString(), o.MinConnectorVersion, o.IsInternal)).ToArray(),
             connector.EngineType,
             connector.Source));
     }

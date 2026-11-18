@@ -40,7 +40,8 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                     WHEN ISNULL(dr.CredentialTargetType, N'') COLLATE Latin1_General_BIN2 <> ISNULL(tv.CredentialTargetType, N'') COLLATE Latin1_General_BIN2
                       OR ISNULL(dr.CredentialScopeName, N'') COLLATE Latin1_General_BIN2 <> ISNULL(tv.CredentialScopeName, N'') COLLATE Latin1_General_BIN2 THEN N'CONNECTION_CHANGED'
                     ELSE NULL END,
-               tv.FixedParametersJson
+               tv.FixedParametersJson,
+               CAST(ISNULL(o.IsInternal, 0) AS BIT)
         FROM agents.ToolVersions tv
         INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId
         LEFT JOIN connectors.ConnectorOperations o ON o.ConnectorType = tv.ConnectorType
@@ -255,18 +256,32 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
             }
 
             {
-                string? operationStatus;
+                string? operationStatus = null;
+                var operationIsInternal = false;
                 await using (var operationCommand = SqlCatalogSupport.Command(
                     connection, transaction,
-                    "SELECT o.Status FROM connectors.ConnectorOperations o INNER JOIN connectors.ConnectorRegistry r ON r.ConnectorType = o.ConnectorType AND r.TenantId IS NULL WHERE o.ConnectorType = @C AND o.OperationKey = @K;",
+                    "SELECT o.Status, o.IsInternal FROM connectors.ConnectorOperations o INNER JOIN connectors.ConnectorRegistry r ON r.ConnectorType = o.ConnectorType AND r.TenantId IS NULL WHERE o.ConnectorType = @C AND o.OperationKey = @K;",
                     ("@C", draft.ConnectorType), ("@K", effectiveKey)))
+                await using (var operationReader = await operationCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    operationStatus = await operationCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+                    if (await operationReader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                    {
+                        operationStatus = operationReader.GetString(0);
+                        operationIsInternal = operationReader.GetBoolean(1);
+                    }
                 }
 
                 if (operationStatus is null)
                 {
                     throw new AgentCatalogValidationException($"ConnectorOperationKey '{effectiveKey}' is not an operation of connector '{draft.ConnectorType}'.");
+                }
+
+                // An internal engine entry (HttpApi 'definition') is reachable only through the definition pin, which forced the key above.
+                if (operationIsInternal && draft.Pin is null)
+                {
+                    throw new AgentCatalogValidationException(
+                        ConnectorOperationRule.NotAvailableCode,
+                        $"The operation '{effectiveKey}' of connector '{draft.ConnectorType}' is an internal engine entry and cannot be chosen directly.");
                 }
 
                 if (ConnectorOperationRule.RefusalCode(operationStatus, true) is { } refusal)
@@ -580,7 +595,8 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                 reader.IsDBNull(22) ? null : reader.GetGuid(22), reader.IsDBNull(23) ? null : reader.GetGuid(23),
                 reader.IsDBNull(24) ? null : reader.GetString(24), reader.IsDBNull(25) ? null : reader.GetInt32(25),
                 reader.IsDBNull(26) ? null : reader.GetString(26),
-                reader.IsDBNull(27) ? null : reader.GetString(27)));
+                reader.IsDBNull(27) ? null : reader.GetString(27),
+                reader.GetBoolean(28)));
         }
 
         return list;

@@ -219,13 +219,15 @@ public sealed class DefinitionToolRuntimeTests
         var registry = rig.Provider.GetRequiredService<IConnectorRegistry>();
         var context = new DefinitionRunContext(rig.World.TenantId, rig.Runtime, null);
 
-        foreach (var tool in new[] { noColumns, wrongKey })
+        // Migration 0047: the unpinned 'definition' key is a direct pick of an internal engine entry (OPERATION_NOT_AVAILABLE, the catalog flag read with the
+        // tool); the pinned columns with another key stay DEFINITION_INVALID.
+        foreach (var (tool, expectedCode) in new[] { (noColumns, "OPERATION_NOT_AVAILABLE"), (wrongKey, "DEFINITION_INVALID") })
         {
             var binding = new PinnedToolBinding(new[] { new PinnedTool(tool) }, "node1", registry, rig.Sessions, rig.Provider.GetRequiredService<ILogger<DefinitionToolRuntimeTests>>(), context);
             var result = await binding.InvokeAsync(new ToolInvocationRequest(rig.RunId, "call-1", tool.ToolName, "{}"), default);
             Assert.False(result.Succeeded);
             Assert.Equal(ToolInvocationErrorKind.Refused, result.ErrorKind);
-            Assert.Contains("DEFINITION_INVALID", result.ResultJson, StringComparison.Ordinal);
+            Assert.Contains(expectedCode, result.ResultJson, StringComparison.Ordinal);
         }
 
         Assert.Empty(rig.Sessions.Opens);

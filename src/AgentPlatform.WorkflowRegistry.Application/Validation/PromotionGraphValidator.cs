@@ -134,7 +134,7 @@ public static class PromotionGraphValidator
             {
                 yield return code == "CONNECTOR_NOT_AVAILABLE"
                     ? new PromotionIssue(code, $"{Name(node)} uses connector '{facts.ConnectorType}', which has no available operation: no runtime has registered it on this platform.", node.NodeId)
-                    : new PromotionIssue("OPERATION_NOT_AVAILABLE", $"{Name(node)} uses operation '{facts.EffectiveOperationKey ?? "(none chosen)"}' of connector '{facts.ConnectorType}', which is planned or unknown and has no runtime yet.", node.NodeId);
+                    : new PromotionIssue("OPERATION_NOT_AVAILABLE", $"{Name(node)} uses operation '{facts.EffectiveOperationKey ?? "(none chosen)"}' of connector '{facts.ConnectorType}', which is planned, unknown or an internal engine entry that cannot be chosen directly, and has no runtime for this node.", node.NodeId);
                 continue;
             }
 

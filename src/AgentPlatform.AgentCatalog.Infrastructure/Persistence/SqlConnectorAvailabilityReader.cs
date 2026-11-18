@@ -25,7 +25,7 @@ public sealed class SqlConnectorAvailabilityReader : IConnectorAvailabilityReade
     /// Steps:
     /// 1. Work out the effective key through ConnectorOperationRule (blank key on HttpApi means request; other connectors have no default).
     /// 2. Ask whether the platform built-in connector has any Available operation.
-    /// 3. When there is an effective key, read that operation's Status (platform built-in only).
+    /// 3. When there is an effective key, read that operation's Status and IsInternal flag (platform built-in only).
     /// 4. Return the facts; ConnectorAvailability.RefusalCode applies the one rule.
     /// </remarks>
     public async Task<ConnectorAvailability> GetAsync(string connectorType, string? operationKey, CancellationToken cancellationToken)
@@ -44,15 +44,21 @@ public sealed class SqlConnectorAvailabilityReader : IConnectorAvailabilityReade
         }
 
         string? status = null;
+        var isInternal = false;
         if (effectiveKey is not null)
         {
             await using var operation = SqlCatalogSupport.Command(
                 connection, null,
-                "SELECT o.Status FROM connectors.ConnectorOperations o INNER JOIN connectors.ConnectorRegistry r ON r.ConnectorType = o.ConnectorType AND r.TenantId IS NULL WHERE o.ConnectorType = @C AND o.OperationKey = @K;",
+                "SELECT o.Status, o.IsInternal FROM connectors.ConnectorOperations o INNER JOIN connectors.ConnectorRegistry r ON r.ConnectorType = o.ConnectorType AND r.TenantId IS NULL WHERE o.ConnectorType = @C AND o.OperationKey = @K;",
                 ("@C", connectorType), ("@K", effectiveKey));
-            status = await operation.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+            await using var reader = await operation.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                status = reader.GetString(0);
+                isInternal = reader.GetBoolean(1);
+            }
         }
 
-        return new ConnectorAvailability(connectorType, effectiveKey, status, hasAvailable);
+        return new ConnectorAvailability(connectorType, effectiveKey, status, hasAvailable, isInternal);
     }
 }

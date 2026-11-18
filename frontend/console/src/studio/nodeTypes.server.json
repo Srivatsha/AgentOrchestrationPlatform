@@ -63,7 +63,7 @@
         "required": false,
         "bindable": false,
         "role": "config",
-        "description": "Which operation of the connector to run, chosen from its catalog entry. Empty means the connector's default, which only HttpApi has (request). A planned or unknown operation is refused with OPERATION_NOT_AVAILABLE.",
+        "description": "Which operation of the connector to run, chosen from its catalog entry. Empty means the connector's default, which only HttpApi has (request). A planned, unknown or internal (engine-only) operation is refused with OPERATION_NOT_AVAILABLE.",
         "defaultValue": "request",
         "allowedValues": null,
         "editableInStudio": true

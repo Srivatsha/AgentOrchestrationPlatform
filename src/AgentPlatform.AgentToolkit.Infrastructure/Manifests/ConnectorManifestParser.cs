@@ -35,7 +35,7 @@ public static class ConnectorManifestParser
     private static readonly HashSet<string> OperationProperties = new(StringComparer.Ordinal)
     {
         "key", "displayName", "category", "description", "sideEffect", "risk", "credentialScopeHint", "status",
-        "minConnectorVersion", "sortOrder", "inputSchema", "outputSchema"
+        "minConnectorVersion", "sortOrder", "inputSchema", "outputSchema", "internal"
     };
 
     private static readonly HashSet<string> SchemaTypeNames = new(StringComparer.Ordinal)
@@ -203,6 +203,19 @@ public static class ConnectorManifestParser
             errors.Add($"sortOrder of {label} must be an integer.");
         }
 
+        var isInternal = false;
+        if (element.TryGetProperty("internal", out var internalElement))
+        {
+            if (internalElement.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                isInternal = internalElement.GetBoolean();
+            }
+            else
+            {
+                errors.Add($"internal of {label} must be true or false.");
+            }
+        }
+
         var input = ReadSchema(element, "inputSchema", errors, label);
         var output = ReadSchema(element, "outputSchema", errors, label);
 
@@ -214,7 +227,7 @@ public static class ConnectorManifestParser
 
         return new ConnectorOperation(
             connectorType, key, displayName, category, description, input, output,
-            sideEffect.Value, hint, risk.Value, status.Value, minVersion, sortOrder);
+            sideEffect.Value, hint, risk.Value, status.Value, minVersion, sortOrder, isInternal);
     }
 
     /// <summary>Reads a bounded, trimmed string property.</summary>

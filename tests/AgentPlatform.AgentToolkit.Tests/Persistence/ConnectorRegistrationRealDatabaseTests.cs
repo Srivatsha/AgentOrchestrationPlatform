@@ -359,6 +359,38 @@ public sealed class ConnectorRegistrationRealDatabaseTests
         }
     }
 
+    /// <summary>Migration 0047: the registrar writes IsInternal from the manifest on insert and converges it on a later start (a row flagged wrongly is corrected).</summary>
+    [Fact]
+    public async Task Registration_WritesIsInternal_OnInsertAndOnConvergence()
+    {
+        var type = NewType();
+        try
+        {
+            var internalDefinition = DefinitionFor(type, text => text.Replace("\"sortOrder\": 10,", "\"sortOrder\": 10, \"internal\": true,", StringComparison.Ordinal));
+            await RegisterAsync(internalDefinition, type);
+            Assert.Equal("1", await ScalarAsync("SELECT CAST(IsInternal AS NVARCHAR(5)) FROM connectors.ConnectorOperations WHERE ConnectorType = @T AND OperationKey = N'request';", ("@T", type)));
+
+            await RegisterAsync(DefinitionFor(type), type);
+            Assert.Equal("0", await ScalarAsync("SELECT CAST(IsInternal AS NVARCHAR(5)) FROM connectors.ConnectorOperations WHERE ConnectorType = @T AND OperationKey = N'request';", ("@T", type)));
+        }
+        finally
+        {
+            await CleanupAsync(type);
+        }
+    }
+
+    /// <summary>Migration 0047: the real HttpApi manifest registers 'definition' as internal and 'request' as not.</summary>
+    [Fact]
+    public async Task RealHttpApiDefinition_RegistersTheDefinitionOperationAsInternal()
+    {
+        var definition = Assert.Single(new EmbeddedConnectorDefinitionSource().GetDefinitions());
+
+        await RegisterAsync(definition, "HttpApi");
+
+        Assert.Equal("1", await ScalarAsync("SELECT CAST(IsInternal AS NVARCHAR(5)) FROM connectors.ConnectorOperations WHERE ConnectorType = N'HttpApi' AND OperationKey = N'definition';"));
+        Assert.Equal("0", await ScalarAsync("SELECT CAST(IsInternal AS NVARCHAR(5)) FROM connectors.ConnectorOperations WHERE ConnectorType = N'HttpApi' AND OperationKey = N'request';"));
+    }
+
     /// <summary>Two registrations of a new type racing each other both succeed and leave exactly one connector row and one operation.</summary>
     [Fact]
     public async Task TwoRacingFirstRegistrations_BothSucceed_AndLeaveOneRow()

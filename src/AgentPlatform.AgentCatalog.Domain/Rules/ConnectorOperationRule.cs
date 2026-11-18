@@ -93,19 +93,27 @@ public static class ConnectorOperationRule
     /// <summary>Decides whether a tool must be refused because its connector or operation is not Available, and with which code.</summary>
     /// <param name="operationStatus">The catalog Status of the tool's effective operation, or null when it cannot be resolved (no catalog row, or the connector is not a platform built-in).</param>
     /// <param name="connectorHasAvailableOperation">Whether the connector has at least one Available operation. False when it has none or the answer is unknown: this fails closed.</param>
+    /// <param name="internalPickedDirectly">True when the operation is flagged internal in the catalog and the caller is not the definition-backed path (a tool with its three pin columns, or the engine itself). Refused as OPERATION_NOT_AVAILABLE.</param>
     /// <returns>CONNECTOR_NOT_AVAILABLE, OPERATION_NOT_AVAILABLE, or null when neither refusal applies.</returns>
     /// <remarks>
     /// Steps:
     /// 1. A connector with no Available operation is refused as a whole (CONNECTOR_NOT_AVAILABLE), whatever the operation's own row says.
+    /// 1b. An internal operation picked directly is refused (OPERATION_NOT_AVAILABLE).
     /// 2. Otherwise an operation whose Status is missing (it cannot be resolved) or is not Available is refused (OPERATION_NOT_AVAILABLE).
     ///    Unknown never counts as available. Callers that can tell a missing operation apart (draft save) report "not an operation of
     ///    this connector" before they consult this rule.
     /// </remarks>
-    public static string? RefusalCode(string? operationStatus, bool connectorHasAvailableOperation)
+    public static string? RefusalCode(string? operationStatus, bool connectorHasAvailableOperation, bool internalPickedDirectly = false)
     {
         if (!connectorHasAvailableOperation)
         {
             return ConnectorNotAvailableCode;
+        }
+
+        // An internal engine entry (IsInternal, e.g. HttpApi 'definition') named directly is not a tool author's operation.
+        if (internalPickedDirectly)
+        {
+            return NotAvailableCode;
         }
 
         return !string.Equals(operationStatus, AvailableStatus, StringComparison.Ordinal)

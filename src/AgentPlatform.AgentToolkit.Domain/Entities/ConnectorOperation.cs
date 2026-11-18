@@ -21,6 +21,7 @@ namespace AgentPlatform.AgentToolkit.Domain.Entities;
 /// <param name="Status">Available (has a runtime) or Planned (described only).</param>
 /// <param name="MinConnectorVersion">The minimum connector version that offers the operation.</param>
 /// <param name="SortOrder">Display order inside the connector.</param>
+/// <param name="IsInternal">True for an engine entry that is not a tool author's pick (the HttpApi 'definition' operation): never listed or counted by the operations routes and refused when named directly.</param>
 public sealed record ConnectorOperation(
     string ConnectorType,
     string OperationKey,
@@ -34,4 +35,5 @@ public sealed record ConnectorOperation(
     ConnectorOperationRisk Risk,
     ConnectorOperationStatus Status,
     string MinConnectorVersion,
-    int SortOrder);
+    int SortOrder,
+    bool IsInternal = false);
