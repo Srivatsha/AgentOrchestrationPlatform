@@ -16,7 +16,7 @@ Every agent and session reads this file first. Keep it short and true; the detai
 - `planning/`: the target design. `component-technical-specification.md` (§§1–23) and `data-model-specification.md` describe what should exist; `docs/platform-status.md` describes what does.
 
 ## Layout
-- `src/AgentPlatform.<Component>.{Domain,Application,Infrastructure,Api|Worker}`: Clean Architecture per component.
+- `src/<Component>/AgentPlatform.<Component>.{Domain,Application,Infrastructure,Api|Worker}`: one folder per component (21 of them, e.g. `src/PlatformApi`, `src/Artifacts`), Clean Architecture inside. Project, assembly and namespace names carry no folder prefix.
   - Domain references nothing.
   - Application references only Domain.
   - Only `Program.cs` imports Infrastructure.
