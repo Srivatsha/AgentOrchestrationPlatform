@@ -50,6 +50,13 @@
     background-color: var(--color-table-head);
   }
 
+  /* Muted or soft text inside a header (sort hints, counts) uses the header's own muted ink, so it stays readable on
+     the dark band (owner, 2026-11-18). */
+  .data-table th .text-ink-muted,
+  .data-table th .text-ink-soft {
+    color: var(--color-table-head-muted);
+  }
+
   .data-table td {
     @apply px-3 py-2 border-b border-line align-middle;
   }

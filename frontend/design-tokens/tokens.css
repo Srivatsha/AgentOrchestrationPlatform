@@ -36,9 +36,11 @@
   --color-bg: #F7F5F2;
   --color-surface: #FFFFFF;
   --color-surface-2: #F3F0EC;
-  /* Table header band (owner request 2026-11-12): headers read as a band, not blended into the rows. */
-  --color-table-head: #EAE3DA;
-  --color-table-head-ink: #3A3430;
+  /* Table header band (owner request 2026-11-12): headers read as a band, not blended into the rows.
+     Light mode changed 2026-11-18 (owner): dark gray band with white text. */
+  --color-table-head: #374151;
+  --color-table-head-ink: #FFFFFF;
+  --color-table-head-muted: #D1D5DB;
   --color-surface-raised: #FFFFFF;
 
   /* Text. ink-soft and ink-muted both meet AA (4.5:1) on bg, surface and surface-2. */
@@ -146,6 +148,7 @@
     --color-surface-2: #1A1D21;
     --color-table-head: #1F2328;
     --color-table-head-ink: #D3D7DD;
+    --color-table-head-muted: #A9B0B8;
     --color-surface-raised: #1B1F23;
 
     --color-ink: #E6E8EA;
@@ -198,6 +201,7 @@
   --color-surface-2: #1A1D21;
   --color-table-head: #1F2328;
   --color-table-head-ink: #D3D7DD;
+  --color-table-head-muted: #A9B0B8;
   --color-surface-raised: #1B1F23;
 
   --color-ink: #E6E8EA;
