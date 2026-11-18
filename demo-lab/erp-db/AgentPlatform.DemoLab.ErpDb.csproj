@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- File: AgentPlatform.DemoLab.ErpDb.csproj. Demo lab ERP database tool: schema scripts, deterministic seed
+       generator, read-only login and local-secret helpers. Development only; never part of the main solution. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>AgentPlatform.DemoLab.ErpDb</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="000_reset.sql" LogicalName="sql.000_reset.sql" />
+    <EmbeddedResource Include="001_schema.sql" LogicalName="sql.001_schema.sql" />
+    <EmbeddedResource Include="003_readonly_login.sql" LogicalName="sql.003_readonly_login.sql" />
+  </ItemGroup>
+</Project>

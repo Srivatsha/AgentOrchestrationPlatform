@@ -1,0 +1,5 @@
+# demo-lab/.gitignore: machine-local secrets, generated invoices and build output never get committed.
+.local/
+bin/
+obj/
+*.user
