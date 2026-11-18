@@ -183,22 +183,48 @@ public sealed class WorkflowNamePerProjectIntegrationTests : IAsyncLifetime
         Assert.Equal(new[] { "UQ_WorkflowDefinitions_NoProjectName", "UQ_WorkflowDefinitions_ProjectName" }, await IndexNamesAsync());
     }
 
-    /// <summary>The documented reverse restores the tenant-wide index, and the script re-applies cleanly afterwards.</summary>
+    /// <summary>
+    /// The documented reverse restores the tenant-wide index, and the script re-applies cleanly afterwards. Runs against a throwaway copy of the
+    /// table's shape (same columns, no rows, no indexes) so it never drops the real table's name protection while other tests run, and so it
+    /// does not depend on the shared database being free of cross-project duplicates (which the other tests in this suite deliberately create:
+    /// the reverse is documented to fail while any exist).
+    /// </summary>
     [Fact]
     public async Task Migration_IsReversible_AndReappliable()
     {
+        const string real = "registry.WorkflowDefinitions";
+        var scratch = "registry.WfNameMig_" + Guid.NewGuid().ToString("N")[..10];
+        string Up() => ReadUp().Replace(real, scratch, StringComparison.Ordinal);
+        string Down() => ReadDown().Replace(real, scratch, StringComparison.Ordinal);
+        async Task<string[]> ScratchIndexesAsync()
+        {
+            await using var conn = new SqlConnection(TestSupport.ConnectionString);
+            await conn.OpenAsync();
+            await using var cmd = new SqlCommand(
+                "SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID(@T) AND name LIKE 'UQ[_]WorkflowDefinitions[_]%' ORDER BY name", conn);
+            cmd.Parameters.AddWithValue("@T", scratch);
+            var names = new List<string>();
+            await using var r = await cmd.ExecuteReaderAsync();
+            while (await r.ReadAsync()) names.Add(r.GetString(0));
+            return names.ToArray();
+        }
+
+        await RunAsync($"SELECT * INTO {scratch} FROM {real} WHERE 1 = 0;");
         try
         {
-            await RunAsync(ReadDown());
-            Assert.Equal(new[] { "UQ_WorkflowDefinitions_TenantName" }, await IndexNamesAsync());
-            await RunAsync(ReadDown()); // the reverse is idempotent too
-            Assert.Equal(new[] { "UQ_WorkflowDefinitions_TenantName" }, await IndexNamesAsync());
+            await RunAsync(Up());
+            Assert.Equal(new[] { "UQ_WorkflowDefinitions_NoProjectName", "UQ_WorkflowDefinitions_ProjectName" }, await ScratchIndexesAsync());
+            await RunAsync(Down());
+            Assert.Equal(new[] { "UQ_WorkflowDefinitions_TenantName" }, await ScratchIndexesAsync());
+            await RunAsync(Down()); // the reverse is idempotent too
+            Assert.Equal(new[] { "UQ_WorkflowDefinitions_TenantName" }, await ScratchIndexesAsync());
+            await RunAsync(Up());
+            Assert.Equal(new[] { "UQ_WorkflowDefinitions_NoProjectName", "UQ_WorkflowDefinitions_ProjectName" }, await ScratchIndexesAsync());
         }
         finally
         {
-            await RunAsync(ReadUp());
+            await RunAsync($"DROP TABLE IF EXISTS {scratch};");
         }
-        Assert.Equal(new[] { "UQ_WorkflowDefinitions_NoProjectName", "UQ_WorkflowDefinitions_ProjectName" }, await IndexNamesAsync());
     }
 
     /// <summary>

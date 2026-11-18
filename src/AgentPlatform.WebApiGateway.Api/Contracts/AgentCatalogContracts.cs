@@ -74,6 +74,7 @@ public sealed record AgentUsageHttpResponse(Guid AgentId, IReadOnlyList<AgentWor
 /// <param name="WorkflowVersionStatus">That version's status.</param>
 /// <param name="AgentVersionId">The pinned agent version.</param>
 /// <param name="AgentVersionNumber">The pinned agent version's number.</param>
+/// <param name="ProjectName">The workflow's project name (added by build-workflow-names-per-project), released only for a project the caller may reach; null when the workflow has no project.</param>
 public sealed record AgentWorkflowUsageHttpDto(
     Guid WorkflowId,
     string WorkflowName,
@@ -82,7 +83,8 @@ public sealed record AgentWorkflowUsageHttpDto(
     int WorkflowVersionNumber,
     string WorkflowVersionStatus,
     Guid AgentVersionId,
-    int AgentVersionNumber);
+    int AgentVersionNumber,
+    string? ProjectName = null);
 
 /// <summary>Response of GET /api/v1/tools/{toolId}/usage: the agent versions that pin any version of the tool.</summary>
 /// <param name="ToolId">The tool.</param>

@@ -27,6 +27,7 @@ namespace AgentPlatform.WebApiGateway.Application.Interfaces;
 /// <param name="Decision">Approved or Rejected.</param>
 /// <param name="Comment">The resolver's comment.</param>
 /// <param name="ResolvedAt">When it was resolved, or closed by cancellation.</param>
+/// <param name="ProjectId">The run's workflow's project, or null when it has none (added by build-workflow-names-per-project: workflow names repeat across projects, so the inbox shows the project beside the name).</param>
 public sealed record ApprovalTaskView(
     Guid TaskId,
     Guid RunId,
@@ -44,7 +45,8 @@ public sealed record ApprovalTaskView(
     string? ResolvedByName,
     string? Decision,
     string? Comment,
-    DateTime? ResolvedAt);
+    DateTime? ResolvedAt,
+    Guid? ProjectId = null);
 
 /// <summary>A task plus the context a decision needs.</summary>
 /// <param name="Task">The task.</param>
