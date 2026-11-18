@@ -54,4 +54,8 @@
     <Compile Include="..\Shared\BackgroundServicesOffForTests.cs" Link="TestSupport\BackgroundServicesOffForTests.cs" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Include="..\AgentPlatform.AgentToolkit.Tests\Fixtures\*" Link="Fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

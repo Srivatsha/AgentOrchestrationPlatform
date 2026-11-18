@@ -12,6 +12,7 @@ using AgentPlatform.IdentityAccess.Application.Models;
 using AgentPlatform.PlatformApi.Security.Authorization;
 using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.WebApiGateway.Api.Contracts;
+using AgentPlatform.WebApiGateway.Api.Filters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -23,9 +24,6 @@ namespace AgentPlatform.WebApiGateway.Api.Controllers;
 [AuthorizeCaller(PrincipalKind.User)]
 public sealed class ConnectorDefinitionsController : CatalogControllerBase
 {
-    /// <summary>The route body limit for imports: 2 MiB (C14); a larger body is 413 before it is read.</summary>
-    private const long ImportBodyLimit = 2 * 1024 * 1024;
-
     private readonly IConnectorDefinitionService _service;
 
     /// <summary>Creates the controller.</summary>
@@ -143,7 +141,7 @@ public sealed class ConnectorDefinitionsController : CatalogControllerBase
     /// <param name="request">The file text and where it lands.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
     [HttpPost("import/openapi")]
-    [RequestSizeLimit(ImportBodyLimit)]
+    [ImportBodyLimit]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> ImportOpenApi([FromBody] ConnectorImportHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
         Ok(await _service.ImportOpenApiAsync(request.Content ?? string.Empty, Target(request), cancellationToken).ConfigureAwait(false)));
@@ -152,7 +150,7 @@ public sealed class ConnectorDefinitionsController : CatalogControllerBase
     /// <param name="request">The file text and where it lands.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
     [HttpPost("import/postman")]
-    [RequestSizeLimit(ImportBodyLimit)]
+    [ImportBodyLimit]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> ImportPostman([FromBody] ConnectorImportHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
         Ok(await _service.ImportPostmanAsync(request.Content ?? string.Empty, Target(request), cancellationToken).ConfigureAwait(false)));
@@ -161,7 +159,7 @@ public sealed class ConnectorDefinitionsController : CatalogControllerBase
     /// <param name="request">The manifest (as Content text or Manifest object) and where it lands.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
     [HttpPost("import/manifest")]
-    [RequestSizeLimit(ImportBodyLimit)]
+    [ImportBodyLimit]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> ImportManifest([FromBody] ConnectorImportHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
         Ok(await _service.ImportManifestAsync(request.Content ?? ManifestText(request.Manifest) ?? string.Empty, Target(request), cancellationToken).ConfigureAwait(false)));
