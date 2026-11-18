@@ -26,6 +26,13 @@ description: Tier 10 — one "Add connection" wizard for every connector type (T
 3. **Connections list and detail:** list columns Name, Type, Target, Status, Tools; detail tabs Details, Readable items, Tools, Test, **Advanced** (definition JSON, versions, diff, export). The standalone **Definitions** screen moves under Advanced or is removed from the main nav of the Connectors tab.
 4. **Engine plug-in contract:** a registered engine declares its Details form schema, its Test behaviour and its Discover provider. The REST engine ships with this chunk. The data engine chunks add theirs (update their briefs to say so).
 5. Help pages: "Add a connection" (one page, a section per type) replacing the definition-first wording.
+6. **Type icons** (owner, 2026-11-18): each type shows its recognisable product mark (SQL Server, PostgreSQL, Oracle, MongoDB, Amazon S3, Azure Blob, MCP) or a neutral icon (REST API as a plug, Upload as a file).
+   - **Where used:** the Type cards, the Connections list and the connection detail.
+   - **Files:** local SVGs in the Console. No icon library, nothing loaded from the internet.
+   - **One registry:** each engine or provider declares an icon key; one file maps keys to SVGs, so replacing a logo is one change.
+   - **Brand guidelines:** check each logo against its vendor's guidelines when it's added. Where use isn't permitted or is unclear, use a neutral icon (database cylinder, bucket, plug, node) with the product name.
+   - **Accessibility:** icons are decorative (`aria-hidden`), with the name always shown as text; they work in light and dark themes.
+   - **Report:** list each logo's source and the guideline checked.
 
 ## Definition of done
 - Tests:
