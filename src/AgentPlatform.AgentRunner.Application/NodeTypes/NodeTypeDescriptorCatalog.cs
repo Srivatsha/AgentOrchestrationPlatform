@@ -128,7 +128,8 @@ public static class NodeTypeDescriptorCatalog
                 ["AgentId"] = "00000000-0000-0000-0000-000000000000",
                 ["AgentVersionId"] = "00000000-0000-0000-0000-000000000000",
                 ["TaskInput"] = "{{nodes.fetch.output.body}}",
-            })),
+            }),
+            AcceptsArtifactRef: true),
 
         new NodeTypeDescriptor(
             "notify.webhook", "Notify (Webhook)", "action", "Actions",

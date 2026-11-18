@@ -162,6 +162,22 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
 
         var binding = new PinnedToolBinding(agent.Tools, context.NodeId, _connectorRegistry, _sessionProvider, _logger, definitionContext);
         var taskInput = options.TaskInput ?? context.PreviousOutputPayloadJson ?? string.Empty;
+        if (AgentPlatform.WorkflowRegistry.Application.Validation.ArtifactBindingRule.IsArtifactRef(taskInput))
+        {
+            // The artifactRef input binding (D9, C44): resolved here, inside the activity, to the summary only. The content never enters history.
+            string? summary = null;
+            if (_artifactReader is not null && _runAttribution is not null && ArtifactRefResolver.TryReadId(taskInput, out var referenced))
+            {
+                summary = await ArtifactRefResolver.ResolveSummaryAsync(_artifactReader, _runAttribution, context.TenantId, context.RunId, referenced, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (summary is null)
+            {
+                return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation, "The artifact reference could not be resolved: it does not name a readable artifact of this run.");
+            }
+
+            taskInput = summary;
+        }
 
         var request = new HarnessRequest(
             RunId: context.RunId,

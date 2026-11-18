@@ -92,6 +92,14 @@ public static class PromotionGraphValidator
         issues.AddRange(CheckAgentPins(graph, agentPins));
         issues.AddRange(CheckToolkitNodes(graph, toolkitNodes));
 
+        foreach (var node in graph.Nodes)
+        {
+            foreach (var key in ArtifactBindingRule.Refused(node.NodeType, node.Properties))
+            {
+                issues.Add(new PromotionIssue(ArtifactBindingRule.NotSupportedCode, $"{Name(node)} uses an artifact reference in '{key}', which this node type does not accept.", node.NodeId));
+            }
+        }
+
         foreach (var (targetType, scopeName) in CredentialScopeDeriver.Derive(graph, agentPins))
         {
             if (!allowedScopes.Contains((targetType, scopeName)))

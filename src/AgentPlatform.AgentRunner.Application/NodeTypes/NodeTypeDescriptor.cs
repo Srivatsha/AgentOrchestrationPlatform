@@ -64,6 +64,7 @@ public sealed record NodeExampleDescriptor(string Title, IReadOnlyDictionary<str
 /// <param name="Behaviour">Retry and failure behaviour.</param>
 /// <param name="Limits">Limits that bound the node.</param>
 /// <param name="Example">A worked example.</param>
+/// <param name="AcceptsArtifactRef">True when a property of this node may hold the {"artifactRef":"..."} input binding (build-connector-framework D9): the Runner resolves it inside the node's activity. agent.invoke receives a summary (columns, row count, sample), never the full content. Every other node type refuses it with ARTIFACT_BINDING_NOT_SUPPORTED at draft validation and at promotion.</param>
 public sealed record NodeTypeDescriptor(
     string Key,
     string DisplayName,
@@ -75,4 +76,5 @@ public sealed record NodeTypeDescriptor(
     IReadOnlyList<NodeOutputDescriptor> Outputs,
     NodeBehaviourDescriptor Behaviour,
     IReadOnlyList<NodeLimitDescriptor> Limits,
-    NodeExampleDescriptor Example);
+    NodeExampleDescriptor Example,
+    bool AcceptsArtifactRef = false);

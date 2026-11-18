@@ -118,7 +118,8 @@
         "ScopeName": "orders-read",
         "MaxAttempts": "3"
       }
-    }
+    },
+    "acceptsArtifactRef": false
   },
   {
     "key": "harness.turn",
@@ -215,7 +216,8 @@
         "TaskInput": "{{input.message}}",
         "ComplexityHint": "classification"
       }
-    }
+    },
+    "acceptsArtifactRef": false
   },
   {
     "key": "agent.invoke",
@@ -290,7 +292,8 @@
         "AgentVersionId": "00000000-0000-0000-0000-000000000000",
         "TaskInput": "{{nodes.fetch.output.body}}"
       }
-    }
+    },
+    "acceptsArtifactRef": true
   },
   {
     "key": "notify.webhook",
@@ -365,7 +368,8 @@
         "Title": "Order processed",
         "Message": "Order {{input.orderId}} finished with status {{nodes.submit.output.statusCode}}."
       }
-    }
+    },
+    "acceptsArtifactRef": false
   },
   {
     "key": "decision",
@@ -447,7 +451,8 @@
         "Operator": "GreaterThanOrEqual",
         "ExpectedValue": "80"
       }
-    }
+    },
+    "acceptsArtifactRef": false
   },
   {
     "key": "approval.human",
@@ -505,7 +510,8 @@
         "AssigneeRule": "role:Approver",
         "SlaWindowMinutes": "480"
       }
-    }
+    },
+    "acceptsArtifactRef": false
   },
   {
     "key": "wait.timer",
@@ -562,7 +568,8 @@
         "Duration": "10",
         "Unit": "minutes"
       }
-    }
+    },
+    "acceptsArtifactRef": false
   },
   {
     "key": "parallel.fork",
@@ -588,7 +595,8 @@
     "example": {
       "title": "Fetch two systems at once",
       "properties": {}
-    }
+    },
+    "acceptsArtifactRef": false
   },
   {
     "key": "parallel.join",
@@ -614,7 +622,8 @@
     "example": {
       "title": "Join the two fetches",
       "properties": {}
-    }
+    },
+    "acceptsArtifactRef": false
   },
   {
     "key": "loop.foreach",
@@ -692,7 +701,8 @@
         "Path": "orders",
         "MaxItems": "100"
       }
-    }
+    },
+    "acceptsArtifactRef": false
   },
   {
     "key": "workflow.call",
@@ -738,7 +748,8 @@
       "properties": {
         "TargetWorkflowId": "00000000-0000-0000-0000-000000000000"
       }
-    }
+    },
+    "acceptsArtifactRef": false
   },
   {
     "key": "transform.set",
@@ -787,7 +798,8 @@
         "Fields": "amount = {{input.amount}}\ncurrency = USD",
         "Mode": "replace"
       }
-    }
+    },
+    "acceptsArtifactRef": false
   },
   {
     "key": "terminal",
@@ -824,6 +836,7 @@
       "properties": {
         "Outcome": "Failed"
       }
-    }
+    },
+    "acceptsArtifactRef": false
   }
 ]

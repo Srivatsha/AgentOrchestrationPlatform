@@ -46,5 +46,15 @@ public sealed class DefaultGraphStructuralValidator : IGraphStructuralValidator
             throw new WorkflowGraphValidationException(
                 $"Graph document declares {graph.Edges.Count} edges, exceeding the maximum of {MaxEdgeCount}.");
         }
+
+        // build-connector-framework (C44): an artifactRef binding is accepted only by node types that can receive it.
+        foreach (var node in graph.Nodes)
+        {
+            if (ArtifactBindingRule.Refused(node.NodeType, node.Properties) is { Count: > 0 } refused)
+            {
+                throw new WorkflowGraphValidationException(
+                    $"{ArtifactBindingRule.NotSupportedCode}: node '{node.NodeId}' ({node.NodeType}) uses an artifactRef binding in '{refused[0]}', which this node type does not accept.");
+            }
+        }
     }
 }
