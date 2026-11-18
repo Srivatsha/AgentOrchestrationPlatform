@@ -67,14 +67,14 @@ public sealed class ReadDocumentRuntimeTests
         public Task<ReadDocumentOutcome> ReadAsync(Guid artifactId, string extra = "") => ReadAsync("{\"artifactId\":\"" + artifactId + "\"" + extra + "}");
     }
 
-    private static async Task RegisterDocumentsCatalogAsync(IServiceProvider provider)
+    internal static async Task RegisterDocumentsCatalogAsync(IServiceProvider provider)
     {
         await using var scope = provider.CreateAsyncScope();
         var definition = scope.ServiceProvider.GetRequiredService<IConnectorDefinitionSource>().GetDefinitions().Single(d => d.ConnectorType == "Documents");
         await scope.ServiceProvider.GetRequiredService<IConnectorRegistrationService>().RegisterAsync(definition, default);
     }
 
-    private static async Task<(Guid ToolId, Guid VersionId, ToolVersionDefinition Tool)> CreateDocumentToolAsync(World world, IServiceProvider provider, string connectorType = "Documents", string? name = null)
+    internal static async Task<(Guid ToolId, Guid VersionId, ToolVersionDefinition Tool)> CreateDocumentToolAsync(World world, IServiceProvider provider, string connectorType = "Documents", string? name = null)
     {
         var schema = provider.GetRequiredService<IConnectorDefinitionSource>().GetDefinitions().Single(d => d.ConnectorType == "Documents").Operations.Single().InputSchemaJson;
         var toolId = await world.Author.Tools.CreateToolAsync(new CreateToolRequest(null, name ?? "read_pdf_" + Guid.NewGuid().ToString("N")[..8], "Reads a PDF document."), default);

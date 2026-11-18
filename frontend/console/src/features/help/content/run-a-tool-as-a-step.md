@@ -33,7 +33,7 @@ When the tool has a newer Published version, the editor says so and offers **Swi
 
 The step's output holds:
 
-- `summary`: `rowCount`, and for a large result the `columns`.
+- `summary`: `rowCount`, and for a large result the `columns`. A **Documents** tool also puts its `document` facts here (see [Read a PDF document](/help/read-a-document)).
 - `sample`: the records. All of them for a small result, the first 50 for a large one.
 - `artifactRef`: the id of the stored full result when it was too large to return inline, otherwise empty.
 - `truncated`: true when the tool had more records than the cap allowed (at most 1,000 per call).

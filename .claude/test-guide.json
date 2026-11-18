@@ -388,6 +388,25 @@
         "Stop: powershell -File scripts\\demo-lab-down.ps1 stops the two apps and the container and keeps the database; add -DropDatabase to remove DemoLabErp."
       ],
       "expect": "One command starts the lab and one stops it; 20 generated invoices of mixed types (clean, price mismatch, quantity mismatch, missing PO, duplicate, unknown vendor) arrive in the mail inbox and over IMAP; the portal login and PDF download work and each supplier sees only its own invoices; nothing listens outside 127.0.0.1; the apps refuse to start outside Development. Phase 2 (the reference workflow and metrics) is not built yet."
+    },
+    {
+      "id": "pdf-document-reading",
+      "area": "Agent Hub",
+      "status": "branch",
+      "since": "feat/pdf-reading",
+      "title": "Read a PDF document (Documents connector, read_document)",
+      "where": "Console http://localhost:5190 (branch on side ports against AgentPlatformOwnerTest; no new migration; the branch Runner must be running so it registers the Documents catalog entry at start)",
+      "as": "Dev User (the tool needs no credential, so no second person is needed to publish it)",
+      "steps": [
+        "Start the branch Runner and Platform API on side ports against AgentPlatformOwnerTest as for the other branch tests (DOTNET_ENVIRONMENT=Development, Broker on 8844). In the Runner log look for \"Registered connector catalog entry Documents\".",
+        "Agent Hub > Connectors > Built-in catalog: a Documents connector with one operation, Read document, status Available.",
+        "Agent Hub > Tools > New tool: Connector Documents, Operation Read document (the input schema fills in); leave Operation config as {} and the credential empty; save and publish it yourself (no second person needed).",
+        "Studio: add a Run tool step that pins the new tool and promote the workflow: the Promote panel reports no problem and no credential scope is declared. Also pin the tool in an Agent step and promote.",
+        "Open Help > Read a PDF document: inputs, output shape, limits and the failure codes.",
+        "Try a real PDF (there is no intake path yet, so this is a developer switch, only in the Development environment): pick any run id from the Runs page, then start the Runner executable once with the same environment and Artifacts settings as the branch Runner, plus the switch: dotnet run --project src/AgentRunner/AgentPlatform.AgentRunner.Worker --no-launch-profile -- --dev-read-document=C:\\path\\invoice.pdf --run=<runId>. The log shows the artifact id, status OK, the pages and, per page, hasText, characters and tables (never the text).",
+        "Repeat with a scanned PDF (status NEEDS_OCR, not an error), a password-protected PDF (PDF_ENCRYPTED), a renamed text file (NOT_A_PDF) and a file over 20 MiB: each is refused with its code and nothing from the file in the log."
+      ],
+      "expect": "The Documents tool saves, publishes and promotes without a credential; read_document is Available only because the Runner registered it. A PDF that belongs to the run is read page by page with simple tables and metadata; a scanned PDF returns NEEDS_OCR as a success; bad, encrypted, oversized or timed-out files return their stable code. A Run tool step reading a PDF from inside a live run cannot be tried by hand yet: the artifact must belong to that run, and email intake (which will attach the PDF to its run) is not built; the automated tests cover that path."
     }
   ]
 }

@@ -25,6 +25,7 @@ import connectorDefs from './content/connectors.md?raw';
 import connections from './content/connections.md?raw';
 import importConnector from './content/import-connector.md?raw';
 import connectorResults from './content/connector-results.md?raw';
+import readDocument from './content/read-a-document.md?raw';
 import runTool from './content/run-a-tool-as-a-step.md?raw';
 import updatingTheDocs from './content/updating-the-docs.md?raw';
 import { extractHeadings, extractTitle, type GuideHeading } from './slug';
@@ -53,6 +54,7 @@ const PAGE_DEFS: ReadonlyArray<{ slug: string; group: string; markdown: string }
   { slug: 'connections', group: 'Build', markdown: connections },
   { slug: 'import-connector', group: 'Build', markdown: importConnector },
   { slug: 'connector-results', group: 'Build', markdown: connectorResults },
+  { slug: 'read-a-document', group: 'Build', markdown: readDocument },
   { slug: 'run-a-tool-as-a-step', group: 'Build', markdown: runTool },
   { slug: 'environments', group: 'Release', markdown: environments },
   { slug: 'runs', group: 'Execution', markdown: runs },
