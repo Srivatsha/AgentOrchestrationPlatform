@@ -52,6 +52,7 @@ description: Tier 10 (lean) — one shared pager on every Console grid; server-s
 
 ## Do not
 - No new endpoints, sorting UI or infinite scroll.
+- **No new third-party library** (owner, 2026-11-18): the Pager is hand-built on the shared UI components. Column sort, filters and hide-columns are parked; don't add them.
 - No changes beyond the lists named here.
 
 ## Isolation

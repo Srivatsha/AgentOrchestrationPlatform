@@ -41,7 +41,7 @@
       "chunks": [
         "build-console-pagination"
       ],
-      "note": "Owner, 2026-11-18: mixed paging (server-side for growing lists, client-side for small ones), one shared pager; lean mode to save tokens. After workflow names and the connector framework merge."
+      "note": "Owner, 2026-11-18: mixed paging (server-side for growing lists, client-side for small ones), one shared pager; lean mode to save tokens. After workflow names and the connector framework merge. Hand-built pager, no new library. Sort, filter and hide columns are parked (owner)."
     },
     {
       "step": 6,
@@ -169,6 +169,7 @@
     "Tenant and environment migration of definitions",
     "Human-in-the-loop forms (approval forms, inputs, outputs, routing)",
     "A2A interop (when the system matures)",
-    "Mainframe engine (skipped: no mainframe to validate against)"
+    "Mainframe engine (skipped: no mainframe to validate against)",
+    "Grid sort, filter and hide columns (parked 2026-11-18: avoid adding a grid library; revisit later, hand-built or behind one component)"
   ]
 }
