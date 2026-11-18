@@ -39,7 +39,7 @@ description: Tier 8 — one global look for the Console: shared button, toolbar,
   - small and icon-only sizes;
   - a visible focus ring and disabled state.
 - [ ] **Destructive actions use the danger style:** every confirm for delete, archive, cancel run, reject and roll back. `ConfirmDialog` takes a `tone="danger"` prop, and destructive callers pass it.
-- [ ] **Shared components** in `frontend/console/src/components/ui/`, one place each, built only on those classes and tokens:
+- [ ] **Shared components** in `frontend/console/src/shared/ui/`, one place each, built only on those classes and tokens:
   - `PageHeader`: title, subtitle, breadcrumbs, right-side actions;
   - `Toolbar` and `ToolbarGroup`;
   - `Tabs`: accessible tablist, keyboard arrows, optional URL-held value;

@@ -12,12 +12,12 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\AgentPlatform.ProjectsService.Domain\AgentPlatform.ProjectsService.Domain.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.ProjectsService.Application\AgentPlatform.ProjectsService.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.ProjectsService.Infrastructure\AgentPlatform.ProjectsService.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Domain\AgentPlatform.MultiTenancy.Domain.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\ProjectsService\AgentPlatform.ProjectsService.Domain\AgentPlatform.ProjectsService.Domain.csproj" />
+    <ProjectReference Include="..\..\src\ProjectsService\AgentPlatform.ProjectsService.Application\AgentPlatform.ProjectsService.Application.csproj" />
+    <ProjectReference Include="..\..\src\ProjectsService\AgentPlatform.ProjectsService.Infrastructure\AgentPlatform.ProjectsService.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\MultiTenancy\AgentPlatform.MultiTenancy.Domain\AgentPlatform.MultiTenancy.Domain.csproj" />
+    <ProjectReference Include="..\..\src\MultiTenancy\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
+    <ProjectReference Include="..\..\src\MultiTenancy\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

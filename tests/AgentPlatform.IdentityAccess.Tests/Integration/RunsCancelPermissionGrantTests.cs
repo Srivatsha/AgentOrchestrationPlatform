@@ -84,7 +84,7 @@ public sealed class RunsCancelPermissionGrantTests
         string? script = null;
         for (; directory is not null; directory = directory.Parent)
         {
-            var candidate = Path.Combine(directory.FullName, "src", "AgentPlatform.DataModel.Migrations", "Scripts", "Schema", "0030_RunOperations_CancellationAndRerun.sql");
+            var candidate = Path.Combine(directory.FullName, "src", "DataModel", "AgentPlatform.DataModel.Migrations", "Scripts", "Schema", "0030_RunOperations_CancellationAndRerun.sql");
             if (File.Exists(candidate))
             {
                 script = File.ReadAllText(candidate);

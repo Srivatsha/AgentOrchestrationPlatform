@@ -10,6 +10,7 @@
 import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import { fileURLToPath } from 'node:url';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
@@ -17,6 +18,8 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react()],
+    // `@/` points at src/ (tsconfig.app.json paths mirrors this).
+    resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
     server: {
       port: 5174,
       proxy: {
@@ -29,12 +32,12 @@ export default defineConfig(({ mode }) => {
     },
     test: {
       environment: 'jsdom',
-      setupFiles: ['./src/test/setup.ts'],
+      setupFiles: ['./src/shared/test/setup.ts'],
       globals: true,
       // Under a loaded machine (101 jsdom files in parallel, or several runs at once) the Vitest
       // default 5s test / hook timeout is the dominant cause of "passes alone, fails in a full run".
       // The limit is generous because a healthy test takes well under a second either way; a real
-      // hang still fails, just later. The matching findBy/waitFor limit is in src/test/setup.ts.
+      // hang still fails, just later. The matching findBy/waitFor limit is in src/shared/test/setup.ts.
       // Each file gets its own jsdom (about 300 MB resident). One worker per core (12 here) on a 16 GB
       // machine that also runs SQL Server, the IDE and other agents pushes the box into swap, and workers
       // then time out starting ("Timeout waiting for worker to respond") or stall past any test timeout.

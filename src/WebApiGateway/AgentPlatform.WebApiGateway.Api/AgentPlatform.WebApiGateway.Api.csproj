@@ -1,0 +1,63 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    build-platform-api-consolidation: this project is now a CLASS LIBRARY of the Platform API host (controllers, filters,
+    contracts, auth policy names). It has no Program.cs; AgentPlatform.PlatformApi composes it with the Registry and
+    Approvals libraries. Per the Project structure convention it references Application projects only and never
+    Infrastructure: only the host's Program.cs imports Infrastructure.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>AgentPlatform.WebApiGateway.Api</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The implicit usings the Web SDK would add (this project is a class library on the shared framework, not a Web SDK host). -->
+    <Using Include="System.Net.Http.Json" />
+    <Using Include="Microsoft.AspNetCore.Builder" />
+    <Using Include="Microsoft.AspNetCore.Hosting" />
+    <Using Include="Microsoft.AspNetCore.Http" />
+    <Using Include="Microsoft.AspNetCore.Routing" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.WebApiGateway.Application\AgentPlatform.WebApiGateway.Application.csproj" />
+    <ProjectReference Include="..\..\PlatformApi\AgentPlatform.PlatformApi.Security\AgentPlatform.PlatformApi.Security.csproj" />
+    <!-- Application contracts the controllers use (previously reached transitively through the Gateway Infrastructure project). -->
+    <ProjectReference Include="..\..\IdentityAccess\AgentPlatform.IdentityAccess.Application\AgentPlatform.IdentityAccess.Application.csproj" />
+    <ProjectReference Include="..\..\MultiTenancy\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
+    <ProjectReference Include="..\..\ProjectsService\AgentPlatform.ProjectsService.Application\AgentPlatform.ProjectsService.Application.csproj" />
+    <ProjectReference Include="..\..\QueuesService\AgentPlatform.QueuesService.Application\AgentPlatform.QueuesService.Application.csproj" />
+    <ProjectReference Include="..\..\AssetsService\AgentPlatform.AssetsService.Application\AgentPlatform.AssetsService.Application.csproj" />
+    <ProjectReference Include="..\..\AgentCatalog\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj" />
+    <ProjectReference Include="..\..\AgentToolkit\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj" />
+    <ProjectReference Include="..\..\Artifacts\AgentPlatform.Artifacts.Application\AgentPlatform.Artifacts.Application.csproj" />
+    <ProjectReference Include="..\..\Artifacts\AgentPlatform.Artifacts.Domain\AgentPlatform.Artifacts.Domain.csproj" />
+    <ProjectReference Include="..\..\LlmGateway\AgentPlatform.LlmGateway.Application\AgentPlatform.LlmGateway.Application.csproj" />
+    <!-- build-connector-operations-catalog: the node type descriptors (GET /api/v1/node-types) live in the Runner's Application layer, never its Infrastructure. -->
+    <ProjectReference Include="..\..\AgentRunner\AgentPlatform.AgentRunner.Application\AgentPlatform.AgentRunner.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.10" />
+    <PackageReference Include="FluentValidation" Version="11.9.2" />
+    <!-- A06: JwtBearer's Microsoft.IdentityModel graph resolves System.Text.Json 6.0.9 (GHSA-8g4q-xg66-9fp4); pinned above it. -->
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.WebApiGateway.Tests" />
+  </ItemGroup>
+
+</Project>

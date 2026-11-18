@@ -41,11 +41,11 @@ already exist (readers refuse them at once, the purge deletes them).
 ```powershell
 # generate a random 32-byte key and store it for the Runner and the Platform API (both need the same ring)
 $key = [Convert]::ToBase64String((1..32 | ForEach-Object { Get-Random -Maximum 256 }) -as [byte[]])
-dotnet user-secrets set "Artifacts:Encryption:KeyEncryptionKeys:dev1" $key --project src/AgentPlatform.AgentRunner.Worker
-dotnet user-secrets set "Artifacts:Encryption:ActiveKeyEncryptionKeyId" "dev1" --project src/AgentPlatform.AgentRunner.Worker
-dotnet user-secrets set "Artifacts:Backend" "Local" --project src/AgentPlatform.AgentRunner.Worker
-dotnet user-secrets set "Artifacts:Local:Root" "C:\wt-data\artifacts" --project src/AgentPlatform.AgentRunner.Worker
-# repeat the same four values for src/AgentPlatform.PlatformApi
+dotnet user-secrets set "Artifacts:Encryption:KeyEncryptionKeys:dev1" $key --project src/AgentRunner/AgentPlatform.AgentRunner.Worker
+dotnet user-secrets set "Artifacts:Encryption:ActiveKeyEncryptionKeyId" "dev1" --project src/AgentRunner/AgentPlatform.AgentRunner.Worker
+dotnet user-secrets set "Artifacts:Backend" "Local" --project src/AgentRunner/AgentPlatform.AgentRunner.Worker
+dotnet user-secrets set "Artifacts:Local:Root" "C:\wt-data\artifacts" --project src/AgentRunner/AgentPlatform.AgentRunner.Worker
+# repeat the same four values for src/PlatformApi/AgentPlatform.PlatformApi
 ```
 
 `appsettings*.json` files must never hold a value for `KeyEncryptionKeys`, `AccessKeyId` or `SecretAccessKey`; `NoCommittedArtifactSecrets` fails the build

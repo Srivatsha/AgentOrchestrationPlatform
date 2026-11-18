@@ -1,0 +1,128 @@
+// File: HttpCredentialBrokerClient.cs
+// The ONLY class in this component that talks to the real, separately-deployed
+// AgentPlatform.CredentialBroker.Api over HTTP - see ICredentialBrokerClient.cs's own header
+// for why this exists as an HTTP adapter rather than an in-process reference. Wire shapes below
+// are a field-for-field match of the Broker's own CredentialRequestContract/
+// CredentialLeaseContract/RevokeRequestContract (src/CredentialBroker/AgentPlatform.CredentialBroker.Api/Contracts/)
+// - duplicated here deliberately (no shared kernel/contracts package exists yet across
+// components) rather than referencing that project's assembly directly, since Agent Runtime and
+// the Credential Broker are two different deployables communicating only over the network, per
+// the blueprint's execution-plane isolation decision.
+
+namespace AgentPlatform.AgentRuntime.Infrastructure.ExternalServices;
+
+using System.Net;
+using System.Net.Http.Json;
+
+using AgentPlatform.AgentRuntime.Application.Interfaces;
+using AgentPlatform.AgentRuntime.Application.Models;
+using AgentPlatform.AgentRuntime.Domain.Exceptions;
+using AgentPlatform.AgentRuntime.Domain.ValueObjects;
+
+using Microsoft.Extensions.Logging;
+
+/// <summary>
+/// Real HTTP adapter over the Credential Broker's <c>POST /credentials</c> and
+/// <c>POST /credentials/revoke</c> endpoints. Integration-verified against the actual
+/// <c>AgentPlatform.CredentialBroker.Api</c> process running locally - see the test project's
+/// header for how that real process is started for verification.
+/// </summary>
+public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient
+{
+    private readonly HttpClient _httpClient;
+    private readonly ILogger<HttpCredentialBrokerClient> _logger;
+
+    /// <summary>Creates the adapter over an <see cref="HttpClient"/> pre-configured with the Broker's base address.</summary>
+    /// <param name="httpClient">An HttpClient whose BaseAddress points at the running Credential Broker Api.</param>
+    /// <param name="logger">Logs request failures - never logs the credential lease's own values beyond identifiers/timestamps.</param>
+    public HttpCredentialBrokerClient(HttpClient httpClient, ILogger<HttpCredentialBrokerClient> logger)
+    {
+        _httpClient = httpClient;
+        _logger = logger;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. POST the request as the Broker's own CredentialRequestContract wire shape.
+    /// 2. On 403 Forbidden, the Broker denied the request by policy - parse the problem-details
+    ///    body for the denial reason and throw CredentialCheckoutDeniedException; never open a
+    ///    connection down this path.
+    /// 3. On any other non-success status, throw HttpRequestException - a transient
+    ///    infrastructure failure, distinct from an explicit policy Deny.
+    /// 4. On success, map the response body into this component's own CredentialLease model.
+    /// </remarks>
+    public async Task<CredentialLease> RequestAsync(CredentialLeaseRequest request, CancellationToken ct)
+    {
+        var wireRequest = new CredentialRequestWire(
+            request.RunId.Value,
+            request.Scope.TargetType,
+            request.Scope.ScopeName,
+            request.RequestedTtl.HasValue ? (int)request.RequestedTtl.Value.TotalSeconds : null);
+
+        var response = await _httpClient.PostAsJsonAsync("/credentials", wireRequest, ct).ConfigureAwait(false);
+
+        if (response.StatusCode == HttpStatusCode.Forbidden)
+        {
+            var problem = await response.Content.ReadFromJsonAsync<ProblemDetailsWire>(cancellationToken: ct).ConfigureAwait(false);
+            var reasonText = problem?.Detail ?? "no reason provided";
+            _logger.LogWarning("Credential Broker denied checkout for run {RunId}, scope {TargetType}/{ScopeName}: {Reason}", request.RunId, request.Scope.TargetType, request.Scope.ScopeName, reasonText);
+            throw new CredentialCheckoutDeniedException(reasonText);
+        }
+
+        response.EnsureSuccessStatusCode();
+
+        var body = await response.Content.ReadFromJsonAsync<CredentialLeaseWire>(cancellationToken: ct).ConfigureAwait(false)
+            ?? throw new HttpRequestException("Credential Broker issuance response body could not be parsed.");
+
+        return new CredentialLease(
+            body.LeaseId,
+            new RunId(body.RunId),
+            new Domain.ValueObjects.CredentialScope(body.TargetType, body.ScopeName),
+            body.BackendLeaseId,
+            body.IssuedAt,
+            body.ExpiresAt);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. POST the lease's fields back to the Broker as its own RevokeRequestContract wire shape.
+    /// 2. Log (do not throw past this method) on any failure - the Broker's own backend TTL is
+    ///    the documented backstop, and ISessionProvider.CloseAsync's own cleanup (connection
+    ///    close, capacity release) must still complete even if this call fails.
+    /// </remarks>
+    public async Task RevokeAsync(CredentialLease lease, CancellationToken ct)
+    {
+        var wireRequest = new RevokeRequestWire(
+            lease.LeaseId,
+            lease.RunId.Value,
+            lease.Scope.TargetType,
+            lease.Scope.ScopeName,
+            lease.BackendLeaseId,
+            lease.IssuedAt,
+            lease.ExpiresAt);
+
+        try
+        {
+            var response = await _httpClient.PostAsJsonAsync("/credentials/revoke", wireRequest, ct).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _logger.LogWarning(ex, "Revoke call to Credential Broker failed for lease {LeaseId} (run {RunId}); relying on the Broker's own TTL backstop.", lease.LeaseId, lease.RunId);
+        }
+    }
+
+    /// <summary>Wire shape matching the Broker's own <c>CredentialRequestContract</c> exactly.</summary>
+    private sealed record CredentialRequestWire(Guid RunId, string TargetType, string ScopeName, int? RequestedTtlSeconds);
+
+    /// <summary>Wire shape matching the Broker's own <c>CredentialLeaseContract</c> exactly.</summary>
+    private sealed record CredentialLeaseWire(Guid LeaseId, Guid RunId, string TargetType, string ScopeName, string BackendLeaseId, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt);
+
+    /// <summary>Wire shape matching the Broker's own <c>RevokeRequestContract</c> exactly.</summary>
+    private sealed record RevokeRequestWire(Guid LeaseId, Guid RunId, string TargetType, string ScopeName, string BackendLeaseId, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt);
+
+    /// <summary>Minimal shape of an ASP.NET Core ProblemDetails response body, for reading the Broker's 403 denial reason.</summary>
+    private sealed record ProblemDetailsWire(string? Title, string? Detail, int? Status);
+}

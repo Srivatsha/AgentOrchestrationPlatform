@@ -17,7 +17,7 @@ description: Tier 4 — the one source of truth for "can this user do this, in t
 - `planning/component-technical-specification.md` §18 — `IPermissionChecker`, `IPersonaCatalog`, `IPersonaAssignmentService`, including the **2026-10-02 correction** in the Responsibility section — read it before starting, it replaces the originally-drafted persona names with the real, already-live ones
 - `planning/component-technical-specification.md` §12 — the Multi-Tenancy library this extends; read its "Known limitation" note on `TenantId` chains before touching anything here
 - `planning/data-model-specification.md` §4.1 — `tenancy.Permissions`, `tenancy.RolePermissions`, the corrected persona-seed paragraph
-- `src/AgentPlatform.ApprovalsHitl.Application/Options/ApprovalsHitlOptions.cs` — confirm for yourself that `OverrideRoleName`/`EscalationRoleName` both default to the literal string `"Admin"` before touching anything in `tenancy.Roles`
+- `src/ApprovalsHitl/AgentPlatform.ApprovalsHitl.Application/Options/ApprovalsHitlOptions.cs` — confirm for yourself that `OverrideRoleName`/`EscalationRoleName` both default to the literal string `"Admin"` before touching anything in `tenancy.Roles`
 
 ## Scope
 Own the new `tenancy.Permissions`/`tenancy.RolePermissions` tables; extend (never replace)

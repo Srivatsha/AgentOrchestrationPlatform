@@ -36,7 +36,7 @@ public sealed class WorkerNLogLeakTests
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
         {
-            var candidate = Path.Combine(dir.FullName, "src", "AgentPlatform.AgentRunner.Worker", "nlog.config");
+            var candidate = Path.Combine(dir.FullName, "src", "AgentRunner", "AgentPlatform.AgentRunner.Worker", "nlog.config");
             if (File.Exists(candidate))
             {
                 return candidate;

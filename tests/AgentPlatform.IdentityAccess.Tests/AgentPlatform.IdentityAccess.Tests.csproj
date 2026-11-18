@@ -12,9 +12,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\AgentPlatform.IdentityAccess.Domain\AgentPlatform.IdentityAccess.Domain.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.IdentityAccess.Application\AgentPlatform.IdentityAccess.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.IdentityAccess.Infrastructure\AgentPlatform.IdentityAccess.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\IdentityAccess\AgentPlatform.IdentityAccess.Domain\AgentPlatform.IdentityAccess.Domain.csproj" />
+    <ProjectReference Include="..\..\src\IdentityAccess\AgentPlatform.IdentityAccess.Application\AgentPlatform.IdentityAccess.Application.csproj" />
+    <ProjectReference Include="..\..\src\IdentityAccess\AgentPlatform.IdentityAccess.Infrastructure\AgentPlatform.IdentityAccess.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

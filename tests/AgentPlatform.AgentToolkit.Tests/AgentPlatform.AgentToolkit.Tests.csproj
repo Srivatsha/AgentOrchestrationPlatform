@@ -15,9 +15,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentToolkit.Domain\AgentPlatform.AgentToolkit.Domain.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.AgentToolkit.Infrastructure\AgentPlatform.AgentToolkit.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentToolkit\AgentPlatform.AgentToolkit.Domain\AgentPlatform.AgentToolkit.Domain.csproj" />
+    <ProjectReference Include="..\..\src\AgentToolkit\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentToolkit\AgentPlatform.AgentToolkit.Infrastructure\AgentPlatform.AgentToolkit.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

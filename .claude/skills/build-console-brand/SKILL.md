@@ -8,7 +8,7 @@ description: Tier 8 — the Console's own brand, Swyft. A Red & Gold theme in li
 ## Tier & dependencies
 - Tier: 8
 - Depends on: `build-console-design-system` (tokens, shared components, header and footer), `build-tenant-switcher` (current header layout and theme choice), `build-code-viewer` (syntax tokens and the contrast script)
-- Runs in parallel with `build-run-step-details`. Fences: this chunk does not touch `src/components/run/**`, run pages, Gateway code or `help/content/runs.md`.
+- Runs in parallel with `build-run-step-details`. Fences: this chunk does not touch `src/features/runs/**`, run pages, Gateway code or `help/content/runs.md`.
 
 ## Source of truth: owner decisions, 2026-11-11
 The owner chose these on the theme comparison page (https://claude.ai/artifact/W8fJDwbpN7XadUwdfo3WNK, "Red & Gold", option 6, plus the "Swift" preview renamed Swyft):

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.AgentToolkit.Application</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Per the Project structure convention: Application references Domain only. -->
+    <ProjectReference Include="..\AgentPlatform.AgentToolkit.Domain\AgentPlatform.AgentToolkit.Domain.csproj" />
+    <!-- The manifest validator reuses the platform SecretLikeContent rule (a pure Domain class). -->
+    <ProjectReference Include="..\..\AgentCatalog\AgentPlatform.AgentCatalog.Domain\AgentPlatform.AgentCatalog.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The published manifest schema, embedded so a host (the Platform API and, in part 2, the Runner) can serve and check against the same text. -->
+    <EmbeddedResource Include="..\..\..\docs\connectors\connector-manifest.schema.json" LogicalName="connector-manifest.schema.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      Interfaces-only metapackage (DIP-permitted per the same precedent already recorded on
+      build-credential-broker's/build-workflow-registry's Application.csproj) - IToolConnector's
+      real-logic methods log through ILogger<T> at the call sites that implement them, and
+      IOutputSummarizer/IOutboundUrlAllowlistPolicy are plain interfaces defined here.
+    -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+</Project>

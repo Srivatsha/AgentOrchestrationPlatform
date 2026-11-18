@@ -1,0 +1,355 @@
+// File: NodeTypeDescriptorCatalog.cs
+// The one server source of truth for what node types exist and how they behave: a static, deterministic list
+// of descriptors, one per node type the Runner can execute. Two kinds of type are covered:
+//   * Activity types: an INodeExecutor registered in AgentRunnerInfrastructureServiceCollectionExtensions runs them
+//     (toolkit.http, harness.turn, agent.invoke, tool.run, notify.webhook, decision, approval.human, terminal).
+//   * Orchestration types: ControlNodeTypes lists them; the orchestrator interprets them inline because they need
+//     durable timers, fan-out or a sub-orchestration (wait.timer, parallel.fork, parallel.join, loop.foreach,
+//     workflow.call, transform.set).
+// The descriptors describe what the executors and the orchestrator actually READ (their Options classes, NodeBindings,
+// NodeExecutionPolicy), in our own words. A test in the Runner test project fails when a registered executor or a
+// control node type has no descriptor, when a descriptor has no executor, and when a bindable flag disagrees with
+// NodeBindings.BindableKeys. The list is exported to frontend/console/src/features/studio/nodeTypes.server.json by a test that fails
+// when that file is stale, so Studio's registry can be compared with it. To add a node type, follow
+// docs/extending-node-types-and-connectors.md. Node types are never editable at run time.
+
+namespace AgentPlatform.AgentRunner.Application.NodeTypes;
+
+/// <summary>The static catalog of node type descriptors.</summary>
+public static class NodeTypeDescriptorCatalog
+{
+    private const string RetryKeysNote =
+        "Optional MaxAttempts (1-10), BackoffSeconds (0-3600, doubles on each retry, default 5 when MaxAttempts is above 1) and TimeoutSeconds (0-86400, 0 means none) on the node. A failed attempt is retried after a durable-timer backoff; a Validation failure (a configuration error) is never retried. Without the keys the node runs once.";
+
+    private const string FailureRouteNote =
+        "A failed node follows its OnFailure edge when it has one; otherwise the run ends Failed.";
+
+    private static readonly NodePropertyDescriptor[] NoProperties = Array.Empty<NodePropertyDescriptor>();
+
+    private static readonly NodeOutputDescriptor[] NoOutputs = Array.Empty<NodeOutputDescriptor>();
+
+    private static readonly IReadOnlyList<NodeTypeDescriptor> Descriptors = BuildAll();
+
+    /// <summary>Gets every node type descriptor, in palette order.</summary>
+    /// <returns>The descriptors; the same instances on every call.</returns>
+    public static IReadOnlyList<NodeTypeDescriptor> All() => Descriptors;
+
+    /// <summary>Finds one descriptor by node type key.</summary>
+    /// <param name="key">The node type key, compared exactly.</param>
+    /// <returns>The descriptor, or null when no node type has that key.</returns>
+    public static NodeTypeDescriptor? Find(string key) =>
+        Descriptors.FirstOrDefault(d => string.Equals(d.Key, key, StringComparison.Ordinal));
+
+    /// <summary>Builds the descriptor list. Pure data: nothing here reads a clock, a file or the environment.</summary>
+    /// <returns>The descriptors in palette order.</returns>
+    private static IReadOnlyList<NodeTypeDescriptor> BuildAll() => new[]
+    {
+        new NodeTypeDescriptor(
+            "toolkit.http", "Toolkit Action", "action", "Actions",
+            "Calls one operation of one connector from the Agent Toolkit: choose the connector, then its operation, and the fields come from that operation. Today the only operation with a runtime is HttpApi request, so the node sends one HTTP request, using a credential scope the Credential Broker checks out for the call. The target URL is checked against the outbound allow-list before anything is sent. A connector or operation that is planned (no runtime yet) is refused.",
+            "Activity",
+            new[]
+            {
+                new NodePropertyDescriptor("Url", "string", true, true, "input", "Property of the HttpApi request operation: required there, not used by other operations (so Studio asks for it only when the operation is HttpApi request). Absolute target URL. Checked against the outbound allow-list by the connector. May contain bindings."),
+                new NodePropertyDescriptor("Method", "enum", false, false, "config", "Property of the HttpApi request operation. The HTTP method.", "GET", new[] { "GET", "POST", "PUT", "PATCH", "DELETE" }),
+                new NodePropertyDescriptor("Body", "string", false, true, "input", "Property of the HttpApi request operation. Request body text, sent as given. May contain bindings."),
+                new NodePropertyDescriptor("ConnectorType", "string", false, false, "config", "Which Toolkit connector handles the call, chosen from the connector catalog (HttpApi, BrowserAutomation, and so on). A connector with no available operation is refused with CONNECTOR_NOT_AVAILABLE.", "HttpApi"),
+                new NodePropertyDescriptor("ConnectorOperationKey", "string", false, false, "config", "Which operation of the connector to run, chosen from its catalog entry. Empty means the connector's default, which only HttpApi has (request). A planned, unknown or internal (engine-only) operation is refused with OPERATION_NOT_AVAILABLE.", "request"),
+                new NodePropertyDescriptor("ScopeName", "string", false, false, "config", "The credential scope the Credential Broker checks out for this call. A scope name only, never a secret, and never bindable.", "invoke"),
+            },
+            new[]
+            {
+                new NodeOutputDescriptor("statusCode", "number", "The HTTP status code of the response."),
+                new NodeOutputDescriptor("body", "string", "The response body text."),
+            },
+            new NodeBehaviourDescriptor(true, RetryKeysNote,
+                "A missing Url (for HttpApi request) or a bad configuration fails with category Validation. A connector with no available operation is refused with the code CONNECTOR_NOT_AVAILABLE and a planned or unknown operation with OPERATION_NOT_AVAILABLE, both with category Validation, before any credential is checked out or anything is sent; an unreadable connector catalog is Transient. A refused or failed credential checkout fails with CredentialFailure. A connector timeout or transient error is Transient (retryable); a target rejection is ToolFailure. " + FailureRouteNote),
+            new[]
+            {
+                new NodeLimitDescriptor("Outbound targets", "Allow-list only", "A URL outside the outbound allow-list, or one that resolves to a private address, is refused before any request is sent."),
+                new NodeLimitDescriptor("Attempts", "1 to 10", "The ceiling for MaxAttempts."),
+            },
+            new NodeExampleDescriptor("Read an order from an internal API", new Dictionary<string, string>
+            {
+                ["ConnectorType"] = "HttpApi",
+                ["Method"] = "GET",
+                ["Url"] = "https://orders.example.com/v1/orders/{{input.orderId}}",
+                ["ScopeName"] = "orders-read",
+                ["MaxAttempts"] = "3",
+            })),
+
+        new NodeTypeDescriptor(
+            "harness.turn", "Harness + LLM Turn", "action", "Actions",
+            "Runs one reasoning turn of the Agent Harness through the LLM Gateway: the model is given the system instructions and the task text and answers once. Use it for classification, extraction or rewriting steps that need no tools.",
+            "Activity",
+            new[]
+            {
+                new NodePropertyDescriptor("SystemInstructions", "string", true, false, "config", "The prompt that frames the turn. Authored once at design time, so it is configuration and is not bindable."),
+                new NodePropertyDescriptor("TaskInput", "string", false, true, "input", "What the model is asked to work on. When empty, the previous node's output is used. May contain bindings."),
+                new NodePropertyDescriptor("ComplexityHint", "string", false, false, "config", "A hint the LLM Gateway uses to choose a model tier.", "classification", null, false),
+                new NodePropertyDescriptor("MaxContextTokens", "number", false, false, "config", "Token budget for the prompt and reply.", "8000", null, false),
+                new NodePropertyDescriptor("ReservedForCompletionTokens", "number", false, false, "config", "Part of the budget held back for the model's reply.", "1000", null, false),
+            },
+            new[] { new NodeOutputDescriptor("turnText", "string", "The model's reply text.") },
+            new NodeBehaviourDescriptor(true, RetryKeysNote,
+                "Exceeding the run's LLM token budget is Transient (retryable). Exceeding the Harness's internal iteration ceiling is Validation and is never retried. Any other model failure is Unknown. " + FailureRouteNote),
+            new[]
+            {
+                new NodeLimitDescriptor("Token budget", "MaxContextTokens (default 8000)", "The prompt plus the reserved reply tokens must fit in it."),
+                new NodeLimitDescriptor("Run LLM budget", "Per run", "The run's overall LLM token budget also applies and fails the turn when exceeded."),
+            },
+            new NodeExampleDescriptor("Classify an inbound message", new Dictionary<string, string>
+            {
+                ["SystemInstructions"] = "Classify the message as invoice, complaint or other. Reply with one word.",
+                ["TaskInput"] = "{{input.message}}",
+                ["ComplexityHint"] = "classification",
+            })),
+
+        new NodeTypeDescriptor(
+            "agent.invoke", "Agent", "action", "Actions",
+            "Runs one pinned, Published version of a reusable agent from the Agent Catalog. The agent may call the tools it pins, up to its own iteration and tool-call caps, and answers with a final text. There is no 'latest': a newer agent version never changes this step.",
+            "Activity",
+            new[]
+            {
+                new NodePropertyDescriptor("AgentId", "string", true, false, "config", "The agent to run (a GUID). Pinned configuration, never bindable."),
+                new NodePropertyDescriptor("AgentVersionId", "string", true, false, "config", "The exact Published agent version to run (a GUID). Pinned configuration, never bindable."),
+                new NodePropertyDescriptor("TaskInput", "string", false, true, "input", "What the agent is asked to work on. When empty, the previous node's output is used. May contain bindings."),
+            },
+            new[] { new NodeOutputDescriptor("turnText", "string", "The agent's final answer text.") },
+            new NodeBehaviourDescriptor(true, RetryKeysNote + " An agent run that used up its iteration ceiling is reported as a ToolFailure and is not retried.",
+                "A version that is missing, not Published, archived or pinning an archived tool fails with Validation. A model failure is Unknown. Exceeding the run's token budget is Transient. A tool whose connector operation is Planned is refused at run time with the code OPERATION_NOT_AVAILABLE and executes nothing. " + FailureRouteNote),
+            new[]
+            {
+                new NodeLimitDescriptor("Tool calls", "Per the agent version and the tenant maximum", "The lower of the agent version's caps and the tenant's tool-call maximum applies."),
+                new NodeLimitDescriptor("Iterations", "The agent version's MaxIterations", "A bound on model-and-tool rounds in one run."),
+            },
+            new NodeExampleDescriptor("Run a pinned support agent on a ticket", new Dictionary<string, string>
+            {
+                ["AgentId"] = "00000000-0000-0000-0000-000000000000",
+                ["AgentVersionId"] = "00000000-0000-0000-0000-000000000000",
+                ["TaskInput"] = "{{nodes.fetch.output.body}}",
+            }),
+            AcceptsArtifactRef: true),
+
+        new NodeTypeDescriptor(
+            "tool.run", "Run tool", "action", "Actions",
+            "Runs one pinned, Published version of a tool from the Agent Hub directly, with no model: a fixed call for mechanical work such as fetching records from an API. It goes through the same governed path an agent's tool call uses: the tool's connection and fixed parameters apply, fixed parameters cannot be overridden by the arguments, at most 1,000 records are returned (with truncated set when there were more), and a large result is stored as an artifact. There is no 'latest': a newer tool version never changes this step.",
+            "Activity",
+            new[]
+            {
+                new NodePropertyDescriptor("ToolId", "string", true, false, "config", "The tool to run (a GUID). Pinned configuration, never bindable."),
+                new NodePropertyDescriptor("ToolVersionId", "string", true, false, "config", "The exact Published tool version to run (a GUID). Pinned configuration, never bindable."),
+                new NodePropertyDescriptor("Arguments", "string", false, true, "input", "The values for the tool's input fields, one 'name = value' per line, using only names the tool's input schema declares. A value that is a single binding keeps its type, a plain number, true or false keeps its type, anything else is text. A parameter the tool fixes cannot be set here. May contain bindings."),
+                new NodePropertyDescriptor("MaxRecords", "number", false, false, "config", "Optional: return at most this many records (1 to 1,000). It can only lower the tool's and the connection's own cap, never raise it. Only for tools backed by a connector definition."),
+            },
+            new[]
+            {
+                new NodeOutputDescriptor("summary", "object", "What the tool returned: rowCount, and for a large result the columns."),
+                new NodeOutputDescriptor("sample", "array", "The records (all of them for a small result, the first 50 for a large one)."),
+                new NodeOutputDescriptor("artifactRef", "string", "The id of the stored full result when it was too large to return inline, otherwise empty. Pass it on with an artifact reference binding."),
+                new NodeOutputDescriptor("truncated", "boolean", "True when the tool had more records than the cap allowed."),
+            },
+            new NodeBehaviourDescriptor(true, RetryKeysNote + " Only a timeout, a refused connection or a rate limit is retried.",
+                "A pin that is missing, not Published, archived or outside the workflow's project, a refused operation (OPERATION_NOT_AVAILABLE), a connection that changed (CONNECTION_CHANGED) or is not active, and invalid arguments fail with Validation and are never retried; nothing is sent. A credential checkout failure is CredentialFailure. An upstream error is ToolFailure. " + FailureRouteNote),
+            new[]
+            {
+                new NodeLimitDescriptor("Records", "1,000 per call", "More are cut and truncated is set; MaxRecords can only lower it."),
+                new NodeLimitDescriptor("Inline result", "50 records and 64 KiB", "A bigger result keeps a 50-record sample and the full result in the artifact store."),
+            },
+            new NodeExampleDescriptor("Fetch open orders with a published tool", new Dictionary<string, string>
+            {
+                ["ToolId"] = "00000000-0000-0000-0000-000000000000",
+                ["ToolVersionId"] = "00000000-0000-0000-0000-000000000000",
+                ["Arguments"] = "status = open\nlimit = 100",
+                ["MaxRecords"] = "200",
+            })),
+
+        new NodeTypeDescriptor(
+            "notify.webhook", "Notify (Webhook)", "action", "Actions",
+            "Posts a message to a webhook (a chat channel or an incident tool). It reuses the toolkit.http executor with a fixed POST, so the same outbound allow-list applies.",
+            "Activity",
+            new[]
+            {
+                new NodePropertyDescriptor("WebhookUrl", "string", true, false, "input", "Absolute URL of the receiver. Fixed (not bindable) so a notification target cannot be redirected by data. Checked against the outbound allow-list."),
+                new NodePropertyDescriptor("Message", "string", true, true, "input", "The text sent as the 'text' field. May contain bindings."),
+                new NodePropertyDescriptor("Title", "string", false, true, "input", "An optional title sent with the message. May contain bindings."),
+            },
+            new[]
+            {
+                new NodeOutputDescriptor("statusCode", "number", "The HTTP status code of the receiver's response."),
+                new NodeOutputDescriptor("body", "string", "The receiver's response body text."),
+            },
+            new NodeBehaviourDescriptor(true, RetryKeysNote,
+                "A missing WebhookUrl or Message fails with Validation. Delivery failures are categorised as for toolkit.http. " + FailureRouteNote),
+            new[] { new NodeLimitDescriptor("Outbound targets", "Allow-list only", "A URL outside the outbound allow-list is refused before any request is sent.") },
+            new NodeExampleDescriptor("Tell a channel a run finished", new Dictionary<string, string>
+            {
+                ["WebhookUrl"] = "https://hooks.example.com/services/ops-channel",
+                ["Title"] = "Order processed",
+                ["Message"] = "Order {{input.orderId}} finished with status {{nodes.submit.output.statusCode}}.",
+            })),
+
+        new NodeTypeDescriptor(
+            "decision", "Decision", "decision", "Logic",
+            "Compares one field of the previous node's output with an expected value and routes the run along the outgoing edge whose condition matches the result.",
+            "Activity",
+            new[]
+            {
+                new NodePropertyDescriptor("Field", "string", true, true, "input", "The field of the previous node's output to test (for example score). A binding picks a value from any earlier node."),
+                new NodePropertyDescriptor("Operator", "enum", true, false, "config", "The comparison.", "Equals", new[] { "Equals", "NotEquals", "GreaterThan", "GreaterThanOrEqual", "LessThan", "LessThanOrEqual" }),
+                new NodePropertyDescriptor("ExpectedValue", "string", true, false, "config", "The value to compare with."),
+                new NodePropertyDescriptor("MaxIterations", "number", false, false, "config", "When the decision guards a loop, a cap on how many times the loop may re-enter; read by the graph validation that refuses a loop with no way out, not by the executor."),
+            },
+            NoOutputs,
+            new NodeBehaviourDescriptor(false, "Not retried: a decision is a pure comparison and takes no retry policy.",
+                "A missing Field, ExpectedValue or an unrecognised Operator fails with Validation. A decision with no outgoing edge is a dead end and is refused by validation. " + FailureRouteNote),
+            new[] { new NodeLimitDescriptor("Loop guard", "MaxIterations or a non-Always escape edge", "A loop through a decision needs a way out, or promotion is refused.") },
+            new NodeExampleDescriptor("Is the score high enough", new Dictionary<string, string>
+            {
+                ["Field"] = "score",
+                ["Operator"] = "GreaterThanOrEqual",
+                ["ExpectedValue"] = "80",
+            })),
+
+        new NodeTypeDescriptor(
+            "approval.human", "Human Approval", "human", "Human",
+            "Creates an approval task and pauses the run until a person resolves it. An approval that is rejected ends the run Cancelled. The deadline is shown to the approver and on the run timeline.",
+            "Activity",
+            new[]
+            {
+                new NodePropertyDescriptor("AssigneeRule", "string", true, false, "config", "Who the task is routed to, in kind:identifier form such as role:Approver. The Approvals service owns the vocabulary.", "role:Approver"),
+                new NodePropertyDescriptor("SlaWindowMinutes", "number", true, false, "config", "The deadline, in minutes, shown to the approver.", "1440"),
+            },
+            new[] { new NodeOutputDescriptor("decision", "string", "The decision the approver made.") },
+            new NodeBehaviourDescriptor(false, "Not retried: the node suspends and resumes when the approval is resolved.",
+                "A failure to create the task is Transient. A rejected approval ends the run Cancelled. " + FailureRouteNote),
+            new[] { new NodeLimitDescriptor("Pause", "Until resolved", "The run holds no worker while waiting; the SLA window is a displayed deadline.") },
+            new NodeExampleDescriptor("Ask an approver before paying", new Dictionary<string, string>
+            {
+                ["AssigneeRule"] = "role:Approver",
+                ["SlaWindowMinutes"] = "480",
+            })),
+
+        new NodeTypeDescriptor(
+            "wait.timer", "Wait / Timer", "action", "Flow control",
+            "Pauses the run for a fixed time with a durable timer. The run holds no worker while it waits and survives a restart.",
+            "Orchestration",
+            new[]
+            {
+                new NodePropertyDescriptor("Duration", "number", true, false, "config", "How long to wait. Positive.", "5"),
+                new NodePropertyDescriptor("Unit", "enum", false, false, "config", "The unit of Duration.", "seconds", new[] { "seconds", "minutes", "hours", "days" }),
+            },
+            NoOutputs,
+            new NodeBehaviourDescriptor(false, "Not retried.",
+                "A missing, non-positive or over-long Duration, or an unknown Unit, fails with Validation. " + FailureRouteNote),
+            new[] { new NodeLimitDescriptor("Longest wait", "7 days", "A longer duration is refused.") },
+            new NodeExampleDescriptor("Wait ten minutes before polling again", new Dictionary<string, string>
+            {
+                ["Duration"] = "10",
+                ["Unit"] = "minutes",
+            })),
+
+        new NodeTypeDescriptor(
+            "parallel.fork", "Parallel Fork", "control", "Flow control",
+            "Starts every outgoing branch at the same time. Pair it with a Parallel Join that waits for the branches to finish. An OnFailure edge from a fork is the fork's failure route, not a branch.",
+            "Orchestration",
+            NoProperties,
+            NoOutputs,
+            new NodeBehaviourDescriptor(false, "Not retried as a node; each branch's own nodes follow their own policies.",
+                "A fork needs between 2 and 20 branches. A failure inside a branch fails the fork and follows its OnFailure edge when it has one."),
+            new[] { new NodeLimitDescriptor("Branches", "2 to 20", "The number of non-OnFailure outgoing edges.") },
+            new NodeExampleDescriptor("Fetch two systems at once", new Dictionary<string, string>())),
+
+        new NodeTypeDescriptor(
+            "parallel.join", "Parallel Join", "control", "Flow control",
+            "The barrier at which a fork's branches converge. The run continues once every branch has finished.",
+            "Orchestration",
+            NoProperties,
+            new[] { new NodeOutputDescriptor("branches", "array", "One entry per branch, each with the nodeId it ended on and its output.") },
+            new NodeBehaviourDescriptor(false, "Not retried.",
+                "If any branch failed, the fork's failure handling applies before the join is reached."),
+            Array.Empty<NodeLimitDescriptor>(),
+            new NodeExampleDescriptor("Join the two fetches", new Dictionary<string, string>())),
+
+        new NodeTypeDescriptor(
+            "loop.foreach", "For Each", "control", "Flow control",
+            "Runs the body of the loop once for each item of a collection, in order. The collection comes from the previous node's output or from the run's input.",
+            "Orchestration",
+            new[]
+            {
+                new NodePropertyDescriptor("Source", "enum", false, false, "config", "Where the collection comes from: the previous node's output, or the run's input payload.", "previous", new[] { "previous", "input" }),
+                new NodePropertyDescriptor("Path", "string", false, false, "input", "Dotted path to the array inside the source JSON, for example orders or result.items[0].lines. Empty means the source itself is the array."),
+                new NodePropertyDescriptor("MaxItems", "number", false, false, "config", "A safety cap on the number of items. A larger collection fails the node instead of being cut short.", "50"),
+            },
+            new[]
+            {
+                new NodeOutputDescriptor("count", "number", "How many iterations ran."),
+                new NodeOutputDescriptor("items", "array", "The final output of each iteration."),
+            },
+            new NodeBehaviourDescriptor(false, "Not retried as a node; nodes in the body follow their own policies.",
+                "A bad Source or MaxItems, a collection that cannot be read, or one above MaxItems fails with Validation. " + FailureRouteNote),
+            new[]
+            {
+                new NodeLimitDescriptor("Items", "Default 50, ceiling 500", "MaxItems bounds the work; total work is also bounded by the run's graph iteration ceiling."),
+            },
+            new NodeExampleDescriptor("Process each order line", new Dictionary<string, string>
+            {
+                ["Source"] = "previous",
+                ["Path"] = "orders",
+                ["MaxItems"] = "100",
+            })),
+
+        new NodeTypeDescriptor(
+            "workflow.call", "Call Workflow", "control", "Flow control",
+            "Runs another workflow's currently promoted version as a sub-workflow and continues with its result. A workflow cannot call itself.",
+            "Orchestration",
+            new[]
+            {
+                new NodePropertyDescriptor("TargetWorkflowId", "string", true, false, "config", "The workflow to call (a GUID). Its currently promoted version runs."),
+            },
+            new[] { new NodeOutputDescriptor("result", "string", "The called workflow's final output.") },
+            new NodeBehaviourDescriptor(false, "Not retried as a node.",
+                "A missing or invalid TargetWorkflowId, a target with no promoted version, or exceeding the nesting depth fails the node. " + FailureRouteNote),
+            new[] { new NodeLimitDescriptor("Nesting depth", "5", "Sub-workflows may be nested at most five deep.") },
+            new NodeExampleDescriptor("Call the shared enrichment workflow", new Dictionary<string, string>
+            {
+                ["TargetWorkflowId"] = "00000000-0000-0000-0000-000000000000",
+            })),
+
+        new NodeTypeDescriptor(
+            "transform.set", "Transform Data", "action", "Flow control",
+            "Sets or reshapes values from binding expressions, without calling anything. It runs inline in the orchestrator because it is a pure computation over the run's state.",
+            "Orchestration",
+            new[]
+            {
+                new NodePropertyDescriptor("Fields", "string", true, true, "input", "One 'name = value' per line. A value that is a single binding keeps its type; otherwise it is text."),
+                new NodePropertyDescriptor("Mode", "enum", false, false, "config", "'replace' outputs only the listed fields; 'merge' keeps the previous node's output object and sets these fields on top.", "replace", new[] { "replace", "merge" }),
+            },
+            NoOutputs,
+            new NodeBehaviourDescriptor(false, "Not retried: it is a pure computation.",
+                "A binding that does not resolve fails the node with a Validation error rather than running with a blank. The output fields are the names listed in Fields. " + FailureRouteNote),
+            Array.Empty<NodeLimitDescriptor>(),
+            new NodeExampleDescriptor("Shape a request body", new Dictionary<string, string>
+            {
+                ["Fields"] = "amount = {{input.amount}}\ncurrency = USD",
+                ["Mode"] = "replace",
+            })),
+
+        new NodeTypeDescriptor(
+            "terminal", "Terminal", "control", "Flow control",
+            "Ends the run. The Outcome says whether the path counts as a success or a failure outcome (for example a rejection branch). A terminal has no outgoing edge, and it passes the previous node's output on as the run's final output.",
+            "Activity",
+            new[]
+            {
+                new NodePropertyDescriptor("Outcome", "enum", false, false, "config", "How the run ends.", "Succeeded", new[] { "Succeeded", "Failed" }),
+            },
+            NoOutputs,
+            new NodeBehaviourDescriptor(false, "Not retried.",
+                "Reaching a terminal with Outcome Failed is a normal business outcome (for example a rejection), not an error: no error category is recorded."),
+            Array.Empty<NodeLimitDescriptor>(),
+            new NodeExampleDescriptor("End a rejected path", new Dictionary<string, string>
+            {
+                ["Outcome"] = "Failed",
+            })),
+    };
+}

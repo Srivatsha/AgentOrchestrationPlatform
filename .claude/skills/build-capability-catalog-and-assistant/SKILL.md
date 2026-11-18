@@ -13,7 +13,7 @@ description: Tier 10 — one capability catalog answering "what can this project
   - `build-starter-agents`, so the catalog has real content;
   - `build-agent-contracts`: input and output schemas;
   - `build-connector-operations-catalog`;
-  - the existing Studio assistant (`WorkflowStudioChatController`, `WorkflowStudioChatSessionsController`, Console `src/studio/components/Chat*`).
+  - the existing Studio assistant (`WorkflowStudioChatController`, `WorkflowStudioChatSessionsController`, Console `src/features/studio/components/Chat*`).
 - Run by the **Backend Architect**. Builders: **Backend Dev**, **UI Dev**. **Security Engineer**, **QA Engineer**. At most two revision cycles.
 
 ## Source of truth: owner decisions, 2026-11-15

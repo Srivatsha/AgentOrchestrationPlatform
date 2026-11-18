@@ -20,7 +20,7 @@ description: Tier 10 — reusable, versioned prompts in Agent Hub, pinned by ver
 
 ## Current state (on master `e680c00`)
 - Prompts are written inline: `agents.AgentVersions.SystemInstructions` (data model §21) and the `SystemInstructions` property of a `harness.turn` node (`AgentRunner.Infrastructure/Options/HarnessActionNodeOptions.cs`, `NodeExecutors/HarnessActionNodeExecutor.cs`). No reuse, versions or review.
-- The Agent Catalog component (`src/AgentPlatform.AgentCatalog.*`, schema `agents`, migrations 0033 and 0034) already implements versioned, maker-checker objects for agents and tools, with publish-time snapshots, `[RowVersion]`, and permissions `agents.*` and `tools.*`. Follow that pattern; don't invent a second one.
+- The Agent Catalog component (`src/AgentCatalog/AgentPlatform.AgentCatalog.*`, schema `agents`, migrations 0033 and 0034) already implements versioned, maker-checker objects for agents and tools, with publish-time snapshots, `[RowVersion]`, and permissions `agents.*` and `tools.*`. Follow that pattern; don't invent a second one.
 - Bindings: `AgentRunner.Application/Bindings/BindingResolver.cs` resolves `{{...}}` bindings and refuses Credential assets; secret Text assets are masked at read time by value (`c448d26`).
 - Usage: `observability.CostLedger` carries `NodeKey`, `ProjectId`, `UserId` and `ProviderKeyRef` (0035, 0037). Step details show each step's redacted input (`cddd533`).
 

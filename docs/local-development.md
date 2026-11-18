@@ -35,7 +35,7 @@ the full detail):
    machine here has a native one).
 3. Waits for Vault's health endpoint to actually respond, not a fixed sleep.
 4. Runs `build-data-model-migrations`'s real migration+seed tool
-   (`src/AgentPlatform.DataModel.Migrations`, `--seed` flag) against whichever
+   (`src/DataModel/AgentPlatform.DataModel.Migrations`, `--seed` flag) against whichever
    SQL Server step 1 chose - applying all nine schemas and the dev tenant/
    user/`ConnectorRegistry` fixture rows.
 
@@ -55,7 +55,7 @@ specified`). What was verified for real, without Docker:
 - The native-SQL-Server detection path in both `dev-up.ps1` and `dev-up.sh`
   runs for real against this machine's `.\SRI` instance and correctly skips
   the container `sqlserver` service.
-- `dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed` was
+- `dotnet run --project src/DataModel/AgentPlatform.DataModel.Migrations -- --seed` was
   run for real against `.\SRI`/`AgentPlatformDev` and completed successfully
   (and idempotently - a second run reported "No new scripts need to be
   executed" for both the schema and dev-seed script sets).
@@ -90,6 +90,19 @@ validating against old code:
 ```bash
 # macOS/Linux
 ./scripts/dev-services-up.sh
+```
+
+To run a worktree beside the owner's services, use the optional side-port parameters
+(defaults stay 5000, 8443 and 5173-5180 on `AgentPlatformDev` when omitted):
+`-ApiPort`, `-CredentialBrokerPort`, `-ConsolePort <n>` (starts Vite with
+`--port <n> --strictPort` and probes only that port) and `-ConnectionString "<sql
+connection string>"` (set as `ConnectionStrings__<Name>` for the Platform API, Runner and
+Credential Broker). The Bash twin reads `API_PORT`, `CREDENTIAL_BROKER_PORT`,
+`CONSOLE_PORT` and `CONNECTION_STRING`.
+
+```powershell
+.\scripts\dev-services-up.ps1 -ApiPort 8800 -CredentialBrokerPort 8844 -ConsolePort 5190 `
+    -ConnectionString "Server=.\SRI;Database=AgentPlatformRestructure;Trusted_Connection=True;TrustServerCertificate=True;"
 ```
 
 This builds the solution once, then starts three .NET processes plus the
@@ -175,7 +188,7 @@ New migrations land with merges. After pulling, apply them before restarting
 the services, or new features fail at their first query:
 
 ```powershell
-dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed
+dotnet run --project src/DataModel/AgentPlatform.DataModel.Migrations -- --seed
 ```
 
 The command is safe to re-run. It reports "No new scripts need to be executed" when the database is up to date.
@@ -212,7 +225,7 @@ Runs that finished before `4e160c6` may still show `Running` until someone opens
 The repair tool fixes them. It previews by default:
 
 ```powershell
-dotnet run --project src/AgentPlatform.WebApiGateway.RunStatusRepair -- --connection-string "Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;"
+dotnet run --project src/WebApiGateway/AgentPlatform.WebApiGateway.RunStatusRepair -- --connection-string "Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;"
 # to write, after checking the preview:
 #   ... --apply --confirm-database AgentPlatformDev --allow-shared-database
 ```
@@ -227,7 +240,7 @@ Create the test database once:
 
 ```powershell
 $env:AGENTPLATFORM_DATAMODEL_CONNECTIONSTRING='Server=.\SRI;Database=AgentPlatformTest;Trusted_Connection=True;TrustServerCertificate=True;'
-dotnet run --project src/AgentPlatform.DataModel.Migrations -- --seed
+dotnet run --project src/DataModel/AgentPlatform.DataModel.Migrations -- --seed
 ```
 
 Then, in each terminal where you run tests:
@@ -258,9 +271,9 @@ runs. The production default schema (`dt`) is unchanged.
 ## Running the walking skeleton after `dev-up`
 
 ```bash
-dotnet run --project src/AgentPlatform.Skeleton.Runner
+dotnet run --project src/Skeleton/AgentPlatform.Skeleton.Runner
 # in a second terminal:
-dotnet run --project src/AgentPlatform.Skeleton.WebApi
+dotnet run --project src/Skeleton/AgentPlatform.Skeleton.WebApi
 ```
 
 See `.claude/skills/build-walking-skeleton/SKILL.md` for what this exercises
@@ -285,8 +298,8 @@ Without Vault, keys are stored encrypted (AES-256-GCM) under a key-encryption ke
 2. Give it to every host that stores or uses keys (the Web API Gateway stores keys and serves Studio chat; the Agent Runner uses them for runs). Both must hold the SAME KEK, or one host cannot decrypt what the other stored. Use user-secrets per project, or an environment variable:
 
    ```powershell
-   dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKey" "<base64 from step 1>" --project src/AgentPlatform.WebApiGateway.Api
-   dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKey" "<base64 from step 1>" --project src/AgentPlatform.AgentRunner.Worker
+   dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKey" "<base64 from step 1>" --project src/WebApiGateway/AgentPlatform.WebApiGateway.Api
+   dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKey" "<base64 from step 1>" --project src/AgentRunner/AgentPlatform.AgentRunner.Worker
    # or: $env:LlmGateway__ProviderKeys__KeyEncryptionKey = "<base64 from step 1>"
    ```
 
@@ -319,18 +332,18 @@ Configure a key ring instead of the single key. Every host that reads provider k
 
 ```powershell
 # index 0 = the key rows are written under today, index 1 = the new key; the active id is the one used to ENCRYPT
-dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKeys:0:Id" "kek-1" --project src/AgentPlatform.PlatformApi
-dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKeys:0:Key" "<existing base64>" --project src/AgentPlatform.PlatformApi
-dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKeys:1:Id" "kek-2" --project src/AgentPlatform.PlatformApi
-dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKeys:1:Key" "<new base64 of 32 random bytes>" --project src/AgentPlatform.PlatformApi
-dotnet user-secrets set "LlmGateway:ProviderKeys:ActiveKeyEncryptionKeyId" "kek-2" --project src/AgentPlatform.PlatformApi
+dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKeys:0:Id" "kek-1" --project src/PlatformApi/AgentPlatform.PlatformApi
+dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKeys:0:Key" "<existing base64>" --project src/PlatformApi/AgentPlatform.PlatformApi
+dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKeys:1:Id" "kek-2" --project src/PlatformApi/AgentPlatform.PlatformApi
+dotnet user-secrets set "LlmGateway:ProviderKeys:KeyEncryptionKeys:1:Key" "<new base64 of 32 random bytes>" --project src/PlatformApi/AgentPlatform.PlatformApi
+dotnet user-secrets set "LlmGateway:ProviderKeys:ActiveKeyEncryptionKeyId" "kek-2" --project src/PlatformApi/AgentPlatform.PlatformApi
 ```
 
 (The single `KeyEncryptionKey` / `KeyEncryptionKeyId` pair still works and is a one-key ring; do not set it together with `KeyEncryptionKeys`. Startup refuses a key that is not 32 bytes, duplicate ids, two ids with the same key material, an active id that is not in the ring, an id over 50 characters, and a ring of several keys with no active id; the messages never print a key.)
 
 1. **Add the new key as active, keep the old one**, and restart every host. New and replaced keys are now encrypted under `kek-2`; existing rows still decrypt under `kek-1`.
-2. **Count rows per key id** (operator command, no HTTP endpoint exists because the platform has no platform-admin role): `dotnet run --project src/AgentPlatform.PlatformApi -- --provider-key-kek-counts`. The output (NLog) lists each key id, its row count and whether this host holds the key. At every host start an Error line is also logged for any key id with rows that the host does not hold.
-3. **Rotate**: `dotnet run --project src/AgentPlatform.PlatformApi -- --rotate-provider-keys` (optional `--max-rows=N` to do it in slices). It re-encrypts row by row (tenant and project keys, not Vault rows) with a compare-and-swap, so a key replaced or deleted while it runs is left alone. It is safe to stop and rerun, and the platform keeps serving calls throughout. Exit code 0 means every row is on the active key; 1 means some remain or could not be decrypted (see the log); 2 means a configuration or database failure. The run and its counts are in the log with timestamps.
+2. **Count rows per key id** (operator command, no HTTP endpoint exists because the platform has no platform-admin role): `dotnet run --project src/PlatformApi/AgentPlatform.PlatformApi -- --provider-key-kek-counts`. The output (NLog) lists each key id, its row count and whether this host holds the key. At every host start an Error line is also logged for any key id with rows that the host does not hold.
+3. **Rotate**: `dotnet run --project src/PlatformApi/AgentPlatform.PlatformApi -- --rotate-provider-keys` (optional `--max-rows=N` to do it in slices). It re-encrypts row by row (tenant and project keys, not Vault rows) with a compare-and-swap, so a key replaced or deleted while it runs is left alone. It is safe to stop and rerun, and the platform keeps serving calls throughout. Exit code 0 means every row is on the active key; 1 means some remain or could not be decrypted (see the log); 2 means a configuration or database failure. The run and its counts are in the log with timestamps.
 4. **Confirm zero rows on the old id** by running the counts command again (or `SELECT KekId, COUNT(*) FROM llm.TenantProviderKeys GROUP BY KekId`, and the same on `llm.ProjectProviderKeys`).
 5. **Remove the old key** from the ring and restart the hosts. Do not remove it earlier: any row still under it would fail to decrypt, and calls that need it would fail (they do not fall back to another key).
 

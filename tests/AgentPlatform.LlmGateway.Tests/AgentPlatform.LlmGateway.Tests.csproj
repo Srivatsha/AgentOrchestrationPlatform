@@ -21,14 +21,14 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\AgentPlatform.LlmGateway.Domain\AgentPlatform.LlmGateway.Domain.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.LlmGateway.Application\AgentPlatform.LlmGateway.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.LlmGateway.Infrastructure\AgentPlatform.LlmGateway.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj" />
+    <ProjectReference Include="..\..\src\LlmGateway\AgentPlatform.LlmGateway.Domain\AgentPlatform.LlmGateway.Domain.csproj" />
+    <ProjectReference Include="..\..\src\LlmGateway\AgentPlatform.LlmGateway.Application\AgentPlatform.LlmGateway.Application.csproj" />
+    <ProjectReference Include="..\..\src\LlmGateway\AgentPlatform.LlmGateway.Infrastructure\AgentPlatform.LlmGateway.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\MultiTenancy\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
+    <ProjectReference Include="..\..\src\MultiTenancy\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Observability\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj" />
     <!-- The migration test applies the embedded schema scripts itself, to a scratch database. -->
-    <ProjectReference Include="..\..\src\AgentPlatform.DataModel.Migrations\AgentPlatform.DataModel.Migrations.csproj" />
+    <ProjectReference Include="..\..\src\DataModel\AgentPlatform.DataModel.Migrations\AgentPlatform.DataModel.Migrations.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -94,7 +94,7 @@ jobs:
         with:
           node-version: "20"
 
-      # The Console reads these four at build time (src/components/chrome/appInfo.ts) for the header
+      # The Console reads these four at build time (src/app/chrome/appInfo.ts) for the header
       # environment badge and the footer. Real values come from the build, never from source:
       # environment and docs URL from repository variables (the environment falls back to "CI"),
       # version from the tag when building one, else the short commit, and the run number as the build.

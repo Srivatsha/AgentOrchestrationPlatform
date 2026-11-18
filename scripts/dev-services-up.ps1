@@ -66,6 +66,15 @@
 # Added 2026-11-05: the Credential Broker (http://localhost:8443, the Runner's CredentialBrokerBaseAddress
 # default). Every toolkit.http and notify.webhook node checks out a lease from it before it calls
 # anything. It needs no Vault or Docker here: its default secret backend is in memory.
+#
+# Added with build-repo-restructure: optional -ConsolePort <n> (Vite --port <n> --strictPort, probed alone) and optional
+# -ConnectionString "<sql connection string>" (set as ConnectionStrings__<Name> environment variables for the Platform API,
+# Runner and Credential Broker). Both leave the defaults (5000, 8443, 5173-5180, AgentPlatformDev) untouched when omitted,
+# so a worktree can run beside the owner's services, e.g.
+#   scripts\dev-services-up.ps1 -ApiPort 8800 -CredentialBrokerPort 8844 -ConsolePort 5190 `
+#       -ConnectionString "Server=.\SRI;Database=AgentPlatformRestructure;Trusted_Connection=True;TrustServerCertificate=True;"
+# The window-state file and key folder live under this checkout's own scripts\ folder, so a worktree run only ever closes
+# the windows that worktree started.
 
 [CmdletBinding()]
 param(
@@ -87,7 +96,17 @@ param(
     [int]$ApiPort = 5000,
     # Where the Runner expects the Credential Broker (AgentRunner.Worker's CredentialBrokerBaseAddress
     # default) - keep in step with that setting if you change it.
-    [int]$CredentialBrokerPort = 8443
+    [int]$CredentialBrokerPort = 8443,
+
+    # Optional (side-port / worktree runs): pin the Console (Vite) to this port with --strictPort (it fails instead of
+    # shifting to the next free port) and probe only it. Without it, Vite picks from 5173 and this script probes 5173-5180.
+    [int]$ConsolePort = 0,
+
+    # Optional (worktree runs against your own database): a full SQL connection string applied to the three .NET hosts as
+    # ConnectionStrings__<Name> environment variables in each window (Gateway, WorkflowRegistry, ApprovalsHitl, Tenancy,
+    # AgentRunner, DurableTaskSqlServer, CredentialBrokerDatabase, AgentRuntimeDatabase, AgentToolkitDatabase, AssetsDatabase).
+    # Without it every host keeps the appsettings default (.\SRI / AgentPlatformDev), exactly as before.
+    [string]$ConnectionString = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -207,7 +226,7 @@ function Wait-ForHttp {
 function Wait-ForConsole {
     param([int]$TimeoutSeconds = 60)
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-    $candidatePorts = 5173..5180
+    $candidatePorts = if ($ConsolePort -gt 0) { @($ConsolePort) } else { 5173..5180 }
     while ((Get-Date) -lt $deadline) {
         foreach ($port in $candidatePorts) {
             try {
@@ -220,7 +239,7 @@ function Wait-ForConsole {
         }
         Start-Sleep -Seconds 1
     }
-    Write-Warning "    Console dev server did not respond on any of 5173-5180 within $TimeoutSeconds seconds - check its own window."
+    Write-Warning "    Console dev server did not respond on any of $($candidatePorts -join ',') within $TimeoutSeconds seconds - check its own window."
     return $null
 }
 
@@ -268,6 +287,13 @@ if (-not $SkipBuild) {
 # Optional local telemetry (-Telemetry): start the Aspire dashboard and hand each .NET host the OTLP settings through its
 # own window's environment, so nothing leaks into this shell and a plain re-run (without the switch) exports nothing.
 $telemetryEnv = ""
+# Optional database override (-ConnectionString), prepended to each .NET host's window command like the telemetry settings.
+if ($ConnectionString) {
+    $escaped = $ConnectionString.Replace("'", "''")
+    foreach ($name in @('Gateway', 'WorkflowRegistry', 'ApprovalsHitl', 'Tenancy', 'AgentRunner', 'DurableTaskSqlServer', 'CredentialBrokerDatabase', 'AgentRuntimeDatabase', 'AgentToolkitDatabase', 'AssetsDatabase')) {
+        $telemetryEnv += "`$env:ConnectionStrings__$name = '$escaped'; "
+    }
+}
 if ($Telemetry) {
     Write-Step "Starting the telemetry dashboard (.NET Aspire, http://localhost:18888)"
     & docker info *> $null
@@ -283,7 +309,7 @@ if ($Telemetry) {
     } finally {
         Pop-Location
     }
-    $telemetryEnv = "`$env:Observability__Exporter = 'Otlp'; `$env:Observability__Otlp__Endpoint = 'http://localhost:4317'; `$env:Observability__Otlp__Protocol = 'grpc'; "
+    $telemetryEnv += "`$env:Observability__Exporter = 'Otlp'; `$env:Observability__Otlp__Endpoint = 'http://localhost:4317'; `$env:Observability__Otlp__Protocol = 'grpc'; "
     Write-Host "    Dashboard started; the hosts will export traces and metrics to it." -ForegroundColor Green
 }
 
@@ -291,7 +317,7 @@ Write-Step "Starting the Agent Runner Worker (executes dispatched runs; no HTTP 
 # The Runner generates its service-token key pair into $keyDir on first start (Development only, git-ignored) and the Platform API
 # reads only the public half from there. The Runner is started FIRST so the pair exists before the API needs it. ServedEnvironment defaults to Dev, matching the Gateway's Gateway:Environment - both must agree or
 # a run is queued for an environment the worker will not serve.
-$runnerWindow = Start-ServiceWindow -Title "Agent Runner Worker" -Command "cd '$repoRoot'; $telemetryEnv`$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj --no-build -- --PlatformApi:BaseAddress=http://localhost:$ApiPort --ServiceAuth:DevKeyDirectory='$keyDir'"
+$runnerWindow = Start-ServiceWindow -Title "Agent Runner Worker" -Command "cd '$repoRoot'; $telemetryEnv`$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentRunner/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj --no-build -- --PlatformApi:BaseAddress=http://localhost:$ApiPort --ServiceAuth:DevKeyDirectory='$keyDir'"
 
 Write-Step "Waiting for the Runner to provide its service public key ($publicKeyPath)"
 # The Runner (Development only) writes private.pem and then public.pem on first start; the Platform API refuses to start
@@ -309,24 +335,25 @@ Write-Host "    Public key present." -ForegroundColor Green
 Write-Step "Starting the Platform API (http://localhost:$ApiPort): Gateway + Registry + Approvals routes, trigger scheduler, SLA escalations"
 # The configuration-key override, not --urls: the Platform API's appsettings.json sets the Kestrel endpoint, and --urls
 # has no effect against that.
-$apiWindow = Start-ServiceWindow -Title "Platform API :$ApiPort" -Command "cd '$repoRoot'; $telemetryEnv`$env:ASPNETCORE_ENVIRONMENT = 'Development'; `$env:ServiceAuth__PublicKeyPath = '$publicKeyPath'; dotnet run --project src/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$ApiPort"
+$apiWindow = Start-ServiceWindow -Title "Platform API :$ApiPort" -Command "cd '$repoRoot'; $telemetryEnv`$env:ASPNETCORE_ENVIRONMENT = 'Development'; `$env:ServiceAuth__PublicKeyPath = '$publicKeyPath'; dotnet run --project src/PlatformApi/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$ApiPort"
 
 Write-Step "Starting the Console (Studio UI) dev server"
 # Runs Vite directly rather than `npm run dev`: npm overwrites the window title with its own command
 # line while it runs, which would undo the name. "dev" in package.json is just `vite`, so nothing is lost.
-$consoleWindow = Start-ServiceWindow -Title "Console (Studio UI)" -Command "cd '$repoRoot\frontend\console'; `$env:VITE_GATEWAY_URL = 'http://localhost:$ApiPort'; node node_modules/vite/bin/vite.js"
+$consoleArgs = if ($ConsolePort -gt 0) { " --port $ConsolePort --strictPort" } else { "" }
+$consoleWindow = Start-ServiceWindow -Title "Console (Studio UI)" -Command "cd '$repoRoot\frontend\console'; `$env:VITE_GATEWAY_URL = 'http://localhost:$ApiPort'; node node_modules/vite/bin/vite.js$consoleArgs"
 
 Write-Step "Starting the Credential Broker (http://localhost:$CredentialBrokerPort)"
 # The configuration-key override, not --urls: the Broker's appsettings.json sets the Kestrel endpoint,
 # and --urls has no effect against that.
-$credentialBrokerWindow = Start-ServiceWindow -Title "Credential Broker :$CredentialBrokerPort" -Command "cd '$repoRoot'; $telemetryEnv`$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$CredentialBrokerPort"
+$credentialBrokerWindow = Start-ServiceWindow -Title "Credential Broker :$CredentialBrokerPort" -Command "cd '$repoRoot'; $telemetryEnv`$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/CredentialBroker/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$CredentialBrokerPort"
 
 Write-Step "Waiting for the HTTP services to come up"
 Wait-ForHttp -Url "http://localhost:$ApiPort/health" -Label "Platform API" | Out-Null
 # Same: any HTTP answer proves it is listening.
 Wait-ForHttp -Url "http://localhost:$CredentialBrokerPort/" -Label "Credential Broker" | Out-Null
 Write-Host "    The Runner Worker has no port to probe - check its own window for 'Application started'." -ForegroundColor Yellow
-$consolePort = Wait-ForConsole
+$consoleUpPort = Wait-ForConsole
 
 # Record this run's window PIDs (and the Console's actual port, which is only known now) so the
 # NEXT run can close these exact windows and free this exact port - see Close-TrackedWindows and
@@ -336,7 +363,7 @@ $consolePort = Wait-ForConsole
     Console          = $consoleWindow.Id
     Runner           = $runnerWindow.Id
     CredentialBroker = $credentialBrokerWindow.Id
-    ConsolePort      = $consolePort
+    ConsolePort      = $consoleUpPort
 } | ConvertTo-Json | Set-Content -Path $windowStateFile -Encoding utf8
 
 Write-Host ""
@@ -347,8 +374,8 @@ Write-Host "  Runner Worker    : background window (no port)"
 if ($Telemetry) {
     Write-Host "  Telemetry        : http://localhost:18888  (Aspire dashboard; stop it with: docker compose --profile telemetry down)"
 }
-if ($consolePort) {
-    Write-Host "  Console  : http://localhost:$consolePort"
+if ($consoleUpPort) {
+    Write-Host "  Console  : http://localhost:$consoleUpPort"
 } else {
     Write-Host "  Console  : check its own window for the port Vite picked"
 }

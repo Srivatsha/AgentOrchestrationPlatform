@@ -30,6 +30,15 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SQL_INSTANCE="${SQL_INSTANCE:-.\\SRI}"
 API_PORT="${API_PORT:-5000}"
 CREDENTIAL_BROKER_PORT="${CREDENTIAL_BROKER_PORT:-8443}"
+# Optional side-port / worktree options (same as the PowerShell -ConsolePort and -ConnectionString): CONSOLE_PORT pins Vite with
+# --strictPort; CONNECTION_STRING is exported as ConnectionStrings__<Name> for the three .NET hosts. Unset = unchanged defaults.
+CONSOLE_PORT="${CONSOLE_PORT:-}"
+CONNECTION_STRING="${CONNECTION_STRING:-}"
+if [ -n "$CONNECTION_STRING" ]; then
+    for name in Gateway WorkflowRegistry ApprovalsHitl Tenancy AgentRunner DurableTaskSqlServer CredentialBrokerDatabase AgentRuntimeDatabase AgentToolkitDatabase AssetsDatabase; do
+        export "ConnectionStrings__$name=$CONNECTION_STRING"
+    done
+fi
 SKIP_BUILD="${SKIP_BUILD:-false}"
 LOG_DIR="$REPO_ROOT/scripts/.logs"
 mkdir -p "$LOG_DIR"
@@ -117,7 +126,7 @@ step "Starting the Agent Runner Worker (no HTTP port)"
 # The Runner generates its service-token key pair into $KEY_DIR on first start (Development only, git-ignored); started FIRST so the
 # pair exists before the Platform API needs the public half.
 (cd "$REPO_ROOT" && DOTNET_ENVIRONMENT=Development ASPNETCORE_ENVIRONMENT=Development nohup dotnet run \
-    --project src/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj \
+    --project src/AgentRunner/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj \
     --no-build -- --PlatformApi:BaseAddress="http://localhost:$API_PORT" --ServiceAuth:DevKeyDirectory="$KEY_DIR" > "$LOG_DIR/runner.log" 2>&1 & echo $! > "$LOG_DIR/runner.pid")
 
 step "Waiting for the Runner to provide its service public key ($PUBLIC_KEY)"
@@ -136,14 +145,14 @@ echo "    Public key present."
 step "Starting the Platform API (http://localhost:$API_PORT): Gateway + Registry + Approvals routes, trigger scheduler, SLA escalations"
 # The configuration-key override, not --urls: the Platform API's appsettings.json sets the Kestrel endpoint.
 (cd "$REPO_ROOT" && ASPNETCORE_ENVIRONMENT=Development nohup dotnet run \
-    --project src/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj \
+    --project src/PlatformApi/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj \
     --no-build -- --Kestrel:Endpoints:Http:Url="http://localhost:$API_PORT" > "$LOG_DIR/platform-api.log" 2>&1 &)
 
 step "Starting the Credential Broker (http://localhost:$CREDENTIAL_BROKER_PORT)"
-(cd "$REPO_ROOT" && ASPNETCORE_ENVIRONMENT=Development nohup dotnet run --project src/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url="http://localhost:$CREDENTIAL_BROKER_PORT" > "$LOG_DIR/credential-broker.log" 2>&1 &)
+(cd "$REPO_ROOT" && ASPNETCORE_ENVIRONMENT=Development nohup dotnet run --project src/CredentialBroker/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url="http://localhost:$CREDENTIAL_BROKER_PORT" > "$LOG_DIR/credential-broker.log" 2>&1 &)
 
 step "Starting the Console (Studio UI) dev server"
-(cd "$REPO_ROOT/frontend/console" && VITE_GATEWAY_URL="http://localhost:$API_PORT" nohup npm run dev > "$LOG_DIR/console.log" 2>&1 &)
+(cd "$REPO_ROOT/frontend/console" && VITE_GATEWAY_URL="http://localhost:$API_PORT" nohup npm run dev ${CONSOLE_PORT:+-- --port "$CONSOLE_PORT" --strictPort} > "$LOG_DIR/console.log" 2>&1 &)
 
 step "Waiting for the services to come up"
 wait_for_http "http://localhost:$API_PORT/health" "Platform API" || true

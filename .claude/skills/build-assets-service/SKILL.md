@@ -14,7 +14,7 @@ description: Tier 4 — typed, named config values (UiPath's "Assets"); Credenti
 - `planning/component-technical-specification.md` §17 — `IAssetReader`, `IAssetWriter`, including the **2026-10-02 correction** in the Responsibility section — read it before starting, it changes the shape of the Credential pointer from the original draft
 - `planning/component-technical-specification.md` §11 — `ICredentialBroker`/`CredentialScope`, the real contract this chunk delegates to
 - `planning/data-model-specification.md` §4.1 — `assets.Assets` (as corrected: `CredentialTargetType`/`CredentialScopeName`, two columns, not one)
-- `src/AgentPlatform.AgentRuntime.Application/Interfaces/ICredentialBrokerClient.cs` and `src/AgentPlatform.AgentRuntime.Infrastructure/ExternalServices/HttpCredentialBrokerClient.cs` — the precedent pattern this chunk's own Broker delegation follows (own interface, own HTTP client, own mirror types — never a direct reference to the Broker's assembly)
+- `src/AgentRuntime/AgentPlatform.AgentRuntime.Application/Interfaces/ICredentialBrokerClient.cs` and `src/AgentRuntime/AgentPlatform.AgentRuntime.Infrastructure/ExternalServices/HttpCredentialBrokerClient.cs` — the precedent pattern this chunk's own Broker delegation follows (own interface, own HTTP client, own mirror types — never a direct reference to the Broker's assembly)
 
 ## Scope
 Own `assets.Assets`. This service stores non-secret typed values (`Text`/`Integer`/`Bool`/`Json`)
@@ -27,7 +27,7 @@ trail of its own for that call (the Broker's own `IAuditLogger` is the only reco
 
 This chunk also adds its own new migration script — no other chunk creates `assets.Assets` for it.
 Coordinate the script number with the other three Tier 4 chunks writing into the same shared,
-sequentially-numbered `src\AgentPlatform.DataModel.Migrations\Scripts\Schema\` folder: `0014` is
+sequentially-numbered `src\DataModel\AgentPlatform.DataModel.Migrations\Scripts\Schema\` folder: `0014` is
 reserved for `build-projects-service` (it must apply first — `assets.Assets.ProjectId` FKs
 `projects.Projects`). Re-check the folder fresh immediately before committing to a number rather
 than assuming `0015` is still free by the time you look.

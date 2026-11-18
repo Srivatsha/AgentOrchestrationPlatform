@@ -8,8 +8,8 @@
 #
 # sqlserver stays OPTIONAL on a machine (like this one) that already has a
 # native SQL Server instance (.\SRI): see
-# src/AgentPlatform.Skeleton.Runner/appsettings.Development.json and
-# src/AgentPlatform.DataModel.Migrations's default connection string, both of
+# src/Skeleton/AgentPlatform.Skeleton.Runner/appsettings.Development.json and
+# src/DataModel/AgentPlatform.DataModel.Migrations's default connection string, both of
 # which already point at .\SRI. `scripts/dev-up.*` detects that case and
 # skips this service rather than standing up a redundant second SQL Server.
 # Contributors without a local SQL Server install (and CI, if it ever runs
@@ -121,7 +121,7 @@ services:
     profiles: ["apps"]
     build:
       context: .
-      dockerfile: src/AgentPlatform.PlatformApi/Dockerfile
+      dockerfile: src/PlatformApi/AgentPlatform.PlatformApi/Dockerfile
     environment:
       ASPNETCORE_URLS: "http://+:5000"
       ConnectionStrings__Gateway: "Server=sqlserver;Database=AgentPlatformDev;User Id=sa;Password=DevOnly_Passw0rd!;TrustServerCertificate=True;"
@@ -141,7 +141,7 @@ services:
     profiles: ["apps"]
     build:
       context: .
-      dockerfile: src/AgentPlatform.AgentRunner.Worker/Dockerfile
+      dockerfile: src/AgentRunner/AgentPlatform.AgentRunner.Worker/Dockerfile
     environment:
       ConnectionStrings__AgentRunner: "Server=sqlserver;Database=AgentPlatformDev;User Id=sa;Password=DevOnly_Passw0rd!;TrustServerCertificate=True;"
       PlatformApi__BaseAddress: "http://platform-api:5000"
@@ -159,7 +159,7 @@ services:
     profiles: ["apps"]
     build:
       context: .
-      dockerfile: src/AgentPlatform.CredentialBroker.Api/Dockerfile
+      dockerfile: src/CredentialBroker/AgentPlatform.CredentialBroker.Api/Dockerfile
     environment:
       ASPNETCORE_URLS: "http://+:8443"
       ConnectionStrings__CredentialBrokerDatabase: "Server=sqlserver;Database=AgentPlatformDev;User Id=sa;Password=DevOnly_Passw0rd!;TrustServerCertificate=True;"

@@ -8,7 +8,7 @@ write action is re-validated server-side by `AgentPlatform.WebApiGateway.Api`.
 ## Prerequisites
 
 - The real gateway running locally: from the repo root,
-  `dotnet run --project src/AgentPlatform.WebApiGateway.Api --urls http://localhost:5000`
+  `dotnet run --project src/WebApiGateway/AgentPlatform.WebApiGateway.Api --urls http://localhost:5000`
   with `ASPNETCORE_ENVIRONMENT=Development` set (enables the dev token issuer and Swagger).
 - Node 20+.
 
@@ -24,7 +24,7 @@ Opens on `http://localhost:5174`. The dev server proxies `/api/*` to the gateway
 authorized to add one).
 
 Copy `.env.example` to `.env.local` to point at a gateway on a non-default port, or to turn the
-mock layer on/off (`VITE_USE_MOCKS`, off by default -- see `src/api/mocks/handlers.ts`'s own
+mock layer on/off (`VITE_USE_MOCKS`, off by default -- see `src/shared/api/mocks/handlers.ts`'s own
 header for exactly which two routes it covers and why).
 
 Sign in at `/login` with the gateway's dev token issuer (any `Operator`/`Viewer`/`Approver`/
@@ -46,5 +46,5 @@ npm run test:e2e  # Playwright: the double-resolve race across two browser tabs
 - **Mock-backed** (via MSW, intercepted at the network boundary, never silently swapped in on a
   real call's failure): the paged run list (`GET /api/v1/runs`) and the pending-approvals list
   (`GET /api/v1/approvals`) -- neither endpoint exists on the real gateway yet. See
-  `src/api/mocks/handlers.ts`'s own header and `.claude/build-status.md`'s Escalation log for the
+  `src/shared/api/mocks/handlers.ts`'s own header and `.claude/build-status.md`'s Escalation log for the
   full account of this gap.

@@ -17,12 +17,12 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\AgentPlatform.PlatformApi\AgentPlatform.PlatformApi.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.Coordination.Application\AgentPlatform.Coordination.Application.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.Coordination.Infrastructure\AgentPlatform.Coordination.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.WorkflowRegistry.Infrastructure\AgentPlatform.WorkflowRegistry.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.ApprovalsHitl.Infrastructure\AgentPlatform.ApprovalsHitl.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\src\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\PlatformApi\AgentPlatform.PlatformApi\AgentPlatform.PlatformApi.csproj" />
+    <ProjectReference Include="..\..\src\Coordination\AgentPlatform.Coordination.Application\AgentPlatform.Coordination.Application.csproj" />
+    <ProjectReference Include="..\..\src\Coordination\AgentPlatform.Coordination.Infrastructure\AgentPlatform.Coordination.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\WorkflowRegistry\AgentPlatform.WorkflowRegistry.Infrastructure\AgentPlatform.WorkflowRegistry.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\ApprovalsHitl\AgentPlatform.ApprovalsHitl.Infrastructure\AgentPlatform.ApprovalsHitl.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\MultiTenancy\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

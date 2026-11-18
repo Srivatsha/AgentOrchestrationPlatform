@@ -73,4 +73,4 @@ Workflow Studio is too crowded. Split it by build-time versus run-time:
 - Do not build the promotion review queue. `build-promotion-review` adds it here.
 - Do not keep two copies of the version or promotion panels.
 - Do not hard-code Dev, Staging, and Prod.
-- Do not edit Studio files while the owner's other session is changing them. Check `git log` on `frontend/console/src/studio` before starting and merge `master` often.
+- Do not edit Studio files while the owner's other session is changing them. Check `git log` on `frontend/console/src/features/studio` before starting and merge `master` often.

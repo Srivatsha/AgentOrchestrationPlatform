@@ -580,7 +580,7 @@ public sealed class ConnectorOperationsCatalogTests
         string? path = null;
         while (dir is not null && path is null)
         {
-            var candidate = Path.Combine(dir, "src", "AgentPlatform.DataModel.Migrations", "Scripts", relative);
+            var candidate = Path.Combine(dir, "src", "DataModel", "AgentPlatform.DataModel.Migrations", "Scripts", relative);
             if (File.Exists(candidate))
             {
                 path = candidate;

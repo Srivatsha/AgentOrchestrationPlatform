@@ -19,7 +19,7 @@ description: Tier 10 — connector capabilities at the level of operations (Clic
 ## Current state (master `87b0971`)
 - `connectors.ConnectorRegistry` (type, display name, version) and `connectors.ConnectorCapabilities` (connector, capability tag) from migration 0008. `ConnectorCapabilityKind` covers Screenshot, ScreenRecording and FileUpload. These are coarse platform features, not operations.
 - `DevSeed/0002_DevConnectorRegistry.sql` seeds four connectors: HttpApi, BrowserAutomation, Mainframe3270 and Slack. **Only `HttpApi` has a runtime** (`AgentToolkit.Infrastructure/ExternalServices/HttpApiConnector.cs`, `HttpApiToolMapper` in the Runner, with the outbound allow-list). The other three are catalog rows with no implementation.
-- Agent Hub's Connectors tab is read-only (type, name, version, capability tags). The tool editor picks a connector and takes a free-form input schema. Node types are built from the Studio node registry (`frontend/console/src/studio/...`) and are read-only, with no server source.
+- Agent Hub's Connectors tab is read-only (type, name, version, capability tags). The tool editor picks a connector and takes a free-form input schema. Node types are built from the Studio node registry (`frontend/console/src/features/studio/...`) and are read-only, with no server source.
 - Actually building browser, mainframe or Slack runtimes is `build-connector-expansion` (Tier 12, waits for an owner discussion). This chunk doesn't build them.
 
 ## Reference: browser operation set

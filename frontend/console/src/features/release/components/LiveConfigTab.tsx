@@ -1,0 +1,158 @@
+/**
+ * File: LiveConfigTab.tsx
+ * The "Live config" tab of the workflow release page: what is actually promoted in each environment,
+ * read-only. An environment picker (the environments come from the server's promotion overview, none
+ * is named here) selects which promoted version to show, either as the structural view
+ * (ReadOnlyGraphView) or as its JSON. Nothing here can edit or promote anything.
+ *
+ * Updated 2026-11-08 (build-console-design-system): the environment and view pickers are a shared Toolbar of Buttons.
+ * Updated (build-code-viewer): the JSON view is the shared coloured, collapsible JsonView.
+ */
+import { useEffect, useState } from 'react';
+import { ApiError } from '@/shared/api/errors';
+import type { EnvironmentState, IVersionsClient, VersionDetail } from '@/features/studio/api/versionsClient';
+import { toSaveDraftHttpRequest } from '@/features/studio/domain/serialization/graphDocumentMapper';
+import type { WorkflowGraph } from '@/features/studio/domain/types';
+import { formatWhen } from './versionFormat';
+import { ReadOnlyGraphView } from './ReadOnlyGraphView';
+import { Button, JsonView, Toolbar, ToolbarGroup } from '@/shared/ui';
+
+/** Props for {@link LiveConfigTab}. */
+export interface LiveConfigTabProps {
+  readonly workflowId: string;
+  readonly versionsClient: IVersionsClient;
+  /** The selected environment (from the URL), or null to pick the first that has something live. */
+  readonly environment: string | null;
+  /** Called when the reader picks another environment. */
+  readonly onEnvironmentChange: (environment: string) => void;
+}
+
+/**
+ * The graph's wire-shape JSON, the same form Studio's config drawer shows (the request-only author id is omitted).
+ * @param graph The promoted graph.
+ * @returns Pretty-printed JSON.
+ */
+function liveConfigJson(graph: WorkflowGraph): string {
+  const { authorId: _authorId, ...configOnly } = toSaveDraftHttpRequest(graph, '');
+  return JSON.stringify(configOnly, null, 2);
+}
+
+/** Which presentation of the promoted definition is showing. */
+type ViewMode = 'graph' | 'json';
+
+/**
+ * Shows the promoted definition of one environment, read-only.
+ * @param props See {@link LiveConfigTabProps}.
+ * @returns The tab content.
+ * @remarks
+ * Steps:
+ * 1. Load the promotion overview to learn the environments and which version is live in each.
+ * 2. Resolve the selected environment (URL value, else the first with something live, else the first).
+ * 3. Load that live version's graph and render it as a structural view or as JSON.
+ */
+export function LiveConfigTab({ workflowId, versionsClient, environment, onEnvironmentChange }: LiveConfigTabProps) {
+  const [environments, setEnvironments] = useState<EnvironmentState[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [detail, setDetail] = useState<VersionDetail | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [mode, setMode] = useState<ViewMode>('graph');
+
+  useEffect(() => {
+    let cancelled = false;
+    setEnvironments(null);
+    setError(null);
+    versionsClient
+      .getPromotionOverview(workflowId)
+      .then((o) => {
+        if (!cancelled) setEnvironments(o.environments);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(err instanceof ApiError || err instanceof Error ? err.message : 'Could not load the live configuration.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [versionsClient, workflowId]);
+
+  const selected = environments ? (environments.find((e) => e.environment === environment) ?? environments.find((e) => e.versionId !== null) ?? environments[0]) : undefined;
+  const liveVersionId = selected?.versionId ?? null;
+
+  useEffect(() => {
+    setDetail(null);
+    setDetailError(null);
+    if (!liveVersionId) return;
+    let cancelled = false;
+    versionsClient
+      .getVersion(workflowId, liveVersionId)
+      .then((d) => {
+        if (!cancelled) setDetail(d);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setDetailError(err instanceof ApiError || err instanceof Error ? err.message : 'Could not load the live version.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [versionsClient, workflowId, liveVersionId]);
+
+  if (error) {
+    return (
+      <p role="alert" className="text-sm text-danger">
+        {error}
+      </p>
+    );
+  }
+  if (!environments) return <p className="text-sm text-ink-soft">Loading live configuration…</p>;
+  if (environments.length === 0 || !selected) return <p className="text-sm text-ink-muted">No environments are configured.</p>;
+
+  return (
+    <div className="flex flex-col gap-3">
+      <Toolbar label="Live config controls" className="justify-between">
+        <ToolbarGroup label="Environment">
+          {environments.map((e) => (
+            <Button
+              key={e.environment}
+              size="sm"
+              variant={e.environment === selected.environment ? 'primary' : 'secondary'}
+              aria-pressed={e.environment === selected.environment}
+              onClick={() => onEnvironmentChange(e.environment)}
+            >
+              {e.environment}
+              <span className="ml-1.5 opacity-80">{e.versionNumber === null ? 'not live' : `v${e.versionNumber}`}</span>
+            </Button>
+          ))}
+        </ToolbarGroup>
+        <ToolbarGroup label="View as">
+          <Button size="sm" variant={mode === 'graph' ? 'primary' : 'secondary'} aria-pressed={mode === 'graph'} onClick={() => setMode('graph')}>
+            Structure
+          </Button>
+          <Button size="sm" variant={mode === 'json' ? 'primary' : 'secondary'} aria-pressed={mode === 'json'} onClick={() => setMode('json')}>
+            JSON
+          </Button>
+        </ToolbarGroup>
+      </Toolbar>
+
+      {selected.versionNumber === null ? (
+        <p className="rounded-md border border-line bg-surface p-3 text-sm text-ink-soft" role="status" data-testid="nothing-live">
+          Nothing is live in {selected.environment}. Promote a saved version on the Promotions tab to make it live.
+        </p>
+      ) : (
+        <>
+          <p className="text-xs text-ink-soft">
+            {selected.environment} runs v{selected.versionNumber}, promoted {formatWhen(selected.promotedAtUtc)}. This is read-only.
+          </p>
+          {detailError && (
+            <p role="alert" className="text-sm text-danger">
+              {detailError}
+            </p>
+          )}
+          {!detail && !detailError && <p className="text-sm text-ink-soft">Loading the live version…</p>}
+          {detail && mode === 'graph' && <ReadOnlyGraphView graph={detail.graph} />}
+          {detail && mode === 'json' && (
+            <JsonView value={liveConfigJson(detail.graph)} label="Live configuration JSON" testId="live-config-json" />
+          )}
+        </>
+      )}
+    </div>
+  );
+}

@@ -31,7 +31,7 @@ public sealed class CredentialBrokerProcessFixture : IAsyncLifetime
     private Process? _process;
 
     private static readonly string ApiProjectDirectory = Path.GetFullPath(
-        Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "AgentPlatform.CredentialBroker.Api"));
+        Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "CredentialBroker", "AgentPlatform.CredentialBroker.Api"));
 
     /// <summary>
     /// Builds (to guarantee an up-to-date binary) and starts the real Credential Broker Api

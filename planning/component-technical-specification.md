@@ -295,7 +295,7 @@ no new pattern, just more of the same one.
 
 ### Navigation and the Release console (amended 2026-11-07)
 
-The left navigation is defined once, as `NAV_GROUPS` in `frontend/console/src/components/navConfig.tsx`;
+The left navigation is defined once, as `NAV_GROUPS` in `frontend/console/src/app/navConfig.tsx`;
 no other file lists routes for the menu. The groups, in order:
 
 | Group | Entries | Routes |
@@ -313,7 +313,7 @@ is UX only, and the server still decides.
 and restore, promotion and rollback, and triggers live in Release > Environments. Studio's toolbar
 keeps Undo, Redo, Connect, Layout, Test run, Promote…, Save version and a More menu. Test run starts the
 promoted version and opens the run in Runs; Promote… opens the workflow's release page. Each moved panel
-has exactly one copy (`src/release/components`). The Environments list reads one Registry endpoint (§4,
+has exactly one copy (`src/features/release/components`). The Environments list reads one Registry endpoint (§4,
 `release-overview`) through a read-only client kept apart from the write clients (ISP). Whether the
 Promote action is offered is decided in one injectable seam from the current session (`useCanPromote`);
 it hides a button only, and the server's maker-checker and separate-approver rules still refuse. "Newer

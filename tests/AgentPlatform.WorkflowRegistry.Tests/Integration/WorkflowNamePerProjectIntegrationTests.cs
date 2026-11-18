@@ -336,7 +336,7 @@ public sealed class WorkflowNamePerProjectIntegrationTests : IAsyncLifetime
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
         {
-            var path = Path.Combine(dir.FullName, "src", "AgentPlatform.DataModel.Migrations", "Scripts", "Schema", Script);
+            var path = Path.Combine(dir.FullName, "src", "DataModel", "AgentPlatform.DataModel.Migrations", "Scripts", "Schema", Script);
             if (File.Exists(path)) return File.ReadAllLines(path);
             dir = dir.Parent;
         }
