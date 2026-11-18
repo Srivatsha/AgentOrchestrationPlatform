@@ -223,7 +223,7 @@ public static class WebApiGatewayServiceCollectionExtensions
         // three adapters are needed instead of one shared interface).
         services.AddProjectsService(connectionString);
         services.AddQueuesService(connectionString);
-        services.AddAssetsService(configuration);
+        services.AddAssetsService(configuration, credentialBrokerReachable: false); // the Platform API never calls the Credential Broker (build-vault-secrets)
         services.AddIdentityAccess(connectionString);
 
         // build-agent-catalog (Tier 10): reusable Agent and Tool definitions. IPermissionChecker and

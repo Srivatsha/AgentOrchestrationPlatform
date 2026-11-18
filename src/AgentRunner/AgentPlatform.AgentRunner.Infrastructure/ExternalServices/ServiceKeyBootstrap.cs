@@ -53,7 +53,7 @@ public static class ServiceKeyBootstrap
     public static string? EnsureConfigured<TConfiguration>(TConfiguration configuration, bool isDevelopment, ILogger? logger = null)
         where TConfiguration : IConfigurationBuilder, IConfiguration
     {
-        if (AgentPlatform.Secrets.Application.SecretsSeamExtensions.IsSeamActive(configuration, isDevelopment))
+        if (!string.IsNullOrWhiteSpace(configuration["Secrets:Provider"]))
         {
             // build-vault-secrets: the private key is read from the secrets provider (service-auth/runner-private-key) by ServiceTokenIssuer;
             // nothing is generated or read from configuration on this path.
