@@ -41,6 +41,8 @@ public static class PermissionCodes
     public const string ConnectorsManage = "connectors.manage";
     /// <summary>Publish a connector definition version and activate a connection revision (migration 0045; Admin; never the author).</summary>
     public const string ConnectorsPublish = "connectors.publish";
+    /// <summary>Download the raw content of a result artifact (migration 0045; Admin, Project Owner, Author).</summary>
+    public const string ArtifactsDownload = "artifacts.download";
 
     /// <summary>Manage the LLM routing table, the require-project-keys setting and provider keys (migration 0037; Admin and Project Owner, the latter only for their own projects).</summary>
     public const string LlmSettingsManage = "llm.settings.manage";

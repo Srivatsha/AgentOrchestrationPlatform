@@ -64,6 +64,9 @@ public static class AuthorizationPolicyNames
     /// <summary>Publishing a connector definition version and activating a connection revision: <c>connectors.publish</c>.</summary>
     public const string CanPublishConnectors = User + PermissionCodes.ConnectorsPublish;
 
+    /// <summary>Downloading the raw content of a result artifact (build-connector-framework, D10): <c>artifacts.download</c>; project access is checked inside the controller.</summary>
+    public const string CanDownloadArtifact = User + PermissionCodes.ArtifactsDownload;
+
     /// <summary>Tenant routing, require-project-keys and provider keys: <c>llm.settings.manage</c>.</summary>
     public const string CanManageLlmSettings = User + PermissionCodes.LlmSettingsManage;
 
