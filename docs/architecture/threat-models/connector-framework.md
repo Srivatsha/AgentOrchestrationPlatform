@@ -765,3 +765,80 @@ Residual risks after the controls:
 The Security Architect signs off when: every control C1-C52 has its named test present and passing on the chunk database (or an equivalent
 test the Security Architect accepts in writing); the D-amendments are implemented as written; E1-E6 are recorded in the ledger with the
 owner's answer or as open; and the full backend and Console suites pass.
+
+## 10. Sign-off 2026-11-18
+
+Final Security Architect review of `feat/connector-framework` at `dd061dc2` (base master `05def219`), after the Security Engineer's
+re-review sign-off at `ccb3c7b1`, QA closure of Q1-Q14 and the Architect's and Backend Developer's suite runs.
+
+**Verdict: Sign-off.** No blocking findings. The conditions of section 9 are met, with the two accepted deferrals and one accepted
+wording change below.
+
+### 10.1 Deferrals
+
+- **C44 transform: accepted.** `ArtifactBindingRule.AcceptingNodeTypes` holds only `agent.invoke`. Every other node type, `transform`
+  included, is refused with `ARTIFACT_BINDING_NOT_SUPPORTED` at draft validation (`DefaultGraphStructuralValidator`) and at promotion
+  (`PromotionGraphValidator`). A Runner test keeps the descriptor flag and the Registry set equal. The deferral fails closed: no node type
+  receives full content in this release, which is narrower than D9 as written. **Condition:** adding any node type to the accepting set,
+  and above all one that receives full content, is a security-relevant change. It needs Security Architect review and the original C44
+  test: run a workflow that consumes a 1,000-record artifact with a marker in record 999, then search `dt.History`, `dt.Payloads` and
+  the step details for the marker and assert it is absent.
+- **S8 (no search of the DTF history store): accepted for this release.** Resolution happens only inside the `agent.invoke` activity
+  (`AgentInvokeNodeExecutor`, `ArtifactRefResolver`), and no orchestration code touches artifacts. DTF input carries only the id.
+  `ArtifactRefBindingTests` proves the boundary: the record-50 marker reaches neither the model request nor the node output, and the
+  output stays under 8 KiB. Node output is also bounded by `MaxRecordedCalls` and `MaxRecordedCharacters` for every tool-call result.
+  This includes `read_artifact` pages, which enter node output, and so history, by design, within the 200-record / 256 KiB budget per
+  node visit (E4). Because no full-content consumer exists, the activity boundary is the only route into history, so the boundary test is
+  sufficient. The history-store search becomes mandatory under the C44 condition above.
+
+### 10.2 Follow-ups and wording
+
+- **N1: follow-up, not blocking.** Fixed parameters (`agents.ToolVersions.FixedParametersJson`) can hold an opaque API key that the
+  name/shape secret scan does not recognise. The value is stored in clear and shown to readers in the API and the Console. It is
+  author-entered data under tool maker-checker, not a platform credential, and it is sent only to the connection's own origin. The real
+  fix is the credential path (E2). Until then: tell authors in help and the tool editor that fixed parameters are not secret storage, and
+  when E2 is resolved, refuse fixed values for any parameter that the manifest's `auth.placement` names.
+- **N3: follow-up, not blocking.** The shared ceiling of 3,000 requests per minute per host lets five busy tenants rate-limit the others
+  on the same host. This is an availability (noisy-neighbour) issue. It is not a confidentiality or integrity issue, and the call fails
+  closed with `RATE_LIMITED`. Fair-share or per-tenant reservation belongs with `build-network-boundaries` (per-tenant host lists).
+- **N4: follow-up, not blocking.** The breaker and window dictionaries in `HttpEngineResilience` are never evicted. Their size is bounded
+  by tenants × platform-allow-listed hosts, so growth is slow and operator-limited. Add idle eviction.
+- **S16: C27 wording amended.** The original test wording ("no `ICredentialBrokerClient` resolvable in the Platform API") cannot hold,
+  because the Platform API already holds a Broker client for Assets (an earlier, approved chunk). C27 now reads: *the Platform API
+  configures neither the `AgentToolkit.HttpEngine` nor the `AgentToolkit.HttpApiConnector` named client and resolves no
+  `IConnectorRegistry`; the connector services (`IConnectionService`, `IConnectorDefinitionService`) depend on no Broker, `HttpClient` or
+  `System.Net` type; the test-connection route only inserts a row.* `ConnectorFrameworkHttpTests.NoDataSourceEgress` proves the amended
+  wording.
+
+### 10.3 Spot-checks at `dd061dc2` (code read, tests run on `AgentPlatformCfw`)
+
+- **C4/C18 maker-checker:** the author is refused under the lock in `ConnectorDefinitionService` and `ConnectionService.ActivateRevisionAsync`.
+  The triggers in 0045 repeat publisher != author (50354) and activator != author (50365). CHECK constraints make `PublishedBy`/`ActivatedBy`
+  NOT NULL for Published/Active rows, so a NULL publisher cannot bypass the trigger comparison.
+- **C21/C31 SSRF:** `BaseUrlRule.Check` refuses userinfo, query, fragment, unlisted ports and private literals, and is re-run at call time.
+  `DefinitionRequestBuilder` assembles the URL as text, checks each segment safe after decoding twice, then runs the origin check (scheme,
+  IDN host, port, base path prefix, no dot or encoded-slash segment). Paging `Link` and cursor URLs pass the same check. Redirects are off,
+  decompression is off, the body is read capped, and the egress policy is applied before the request and again in `ConnectCallback`.
+- **C37/C38 keys and encryption:** `ArtifactKey` has a private constructor taking only Guids, and rejects empty values. AES-256-GCM is used
+  with a per-artifact DEK and a KEK wrap under the same AAD (tenant|project|run|artifact). The hash is compared in constant time before
+  decrypt. A missing KEK is an error, never a fallback. The key ring refuses keys that are not 32 bytes or are all zero.
+- **C42 model access:** `ReadArtifactTool` and `ArtifactRefResolver` require the same tenant, run and run-attributed project, and a
+  Committed, unexpired artifact. Every failure gives one identical result. The project comes from `SqlRunAttributionReader`, which filters
+  by run and tenant and fails closed on no row.
+- **C47/C48 download:** the route requires `artifacts.download`, then `IProjectAccessPolicy` (tenant Admin for project-less artifacts).
+  Every case returns the same 404. The full decrypt and verify happen before the Granted audit row, and the audit row is written before
+  any byte; an audit failure gives a 500 with an empty body. The five fixed headers are set and the filename is built from the id only.
+  C49: the API resolves only `IArtifactReader`.
+- Tests run green at `dd061dc2`: Artifacts 27 (+1 S3 skipped), Toolkit `DefinitionRequestAndShapingTests` 36, Runner
+  `ArtifactRefBindingTests`/`DefinitionToolRuntimeTests`/read_artifact 20, Gateway `ArtifactRoutesHttpTests`/`ConnectorFrameworkHttpTests`
+  92, Catalog connector SQL/service/role-separation 110, Registry `ArtifactBindingRuleTests` 9.
+
+Hardening notes (not blocking, may join the follow-up list): Denied downloads write an audit row that unknown ids do not, which is a
+small timing difference between "exists elsewhere" and "missing". A `read_artifact` budget lives per node execution, so a DTF activity
+retry or a loop that revisits the node gets a fresh 200-record budget; this is within E4 as stated (per node visit).
+
+### 10.4 Owner escalations (still open, unchanged)
+
+E1 scope names not tenant-bound (must be fixed before any secret-returning backend); E2 no secret material reaches tools (authenticated
+connectors do not authenticate yet); E3 S3 credentials from workload identity and user secrets, not the Broker; E4 `read_artifact` budget of 200
+records / 256 KiB per node visit; E5 no run deletion, so artifacts go only by retention; E6 two people with `connectors.publish` needed per tenant.
