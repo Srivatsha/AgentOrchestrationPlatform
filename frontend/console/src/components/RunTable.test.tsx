@@ -6,7 +6,7 @@
  * a fact next to the real status, never as a status of its own.
  */
 import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { RunTable } from './RunTable';
 import { makeRun } from '../test/runFixtures';
@@ -86,7 +86,7 @@ describe('RunTable same-named workflows', () => {
       </MemoryRouter>,
     );
     expect(screen.getAllByText('Intake')).toHaveLength(2);
-    expect(screen.getByText('Claims')).toBeInTheDocument();
-    expect(screen.getByText('Underwriting')).toBeInTheDocument();
+    expect(within(screen.getByTestId('run-row-run-a')).getByTestId('run-project')).toHaveTextContent('Claims');
+    expect(within(screen.getByTestId('run-row-run-b')).getByTestId('run-project')).toHaveTextContent('Underwriting');
   });
 });

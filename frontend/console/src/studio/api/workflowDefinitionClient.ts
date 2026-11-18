@@ -26,7 +26,7 @@ export interface WorkflowDefinitionSummary {
 
 /** Contract for creating, listing, and loading workflow definitions against the real Registry. */
 export interface IWorkflowDefinitionClient {
-  /** Creates a brand-new, empty workflow definition. Throws `ApiError` with status 409 if the name is not available in the workflow's project (the same name may exist in another project; the message stays generic: "That name isn't available in this project."). */
+  /** Creates a brand-new, empty workflow definition. Throws `ApiError` with status 409 if the name is not available in the workflow's project (the same name may exist in another project; the message stays generic: "That name isn't available here."). */
   createWorkflow(name: string, description: string | null, projectId: string | null, createdBy: string): Promise<{ workflowId: string }>;
 
   /** Lists workflow definitions, optionally narrowed to one project. */

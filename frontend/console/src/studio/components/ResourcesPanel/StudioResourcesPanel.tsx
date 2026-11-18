@@ -86,7 +86,7 @@ export function StudioResourcesPanel({ selectedProjectId, currentWorkflowId, onO
       onOpenWorkflow(workflowId);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
-        setFormError("That name isn't available in this project. Choose a different name.");
+        setFormError("That name isn't available here. Choose a different name.");
       } else {
         setFormError(e instanceof ApiError ? e.message : 'Failed to create workflow.');
       }
