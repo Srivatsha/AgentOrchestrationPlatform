@@ -5,6 +5,10 @@
 // by writing one adapter. The seam carries stable error CODES only (never an exception text or a library message), and the extractor must never throw
 // for hostile or corrupt input: it returns a result with an error code.
 //
+// PROCESS ISOLATION: in the Runner the seam is implemented by a client (OutOfProcessPdfTextExtractor) that parses in a separate WORKER PROCESS, because a
+// hostile PDF can crash (stack overflow), spin or exhaust memory in a parser and none of that can be stopped inside the Runner's own process. The worker's
+// verdict crosses the process boundary only as the plain models below plus fixed codes, never as library text.
+//
 // Platform maxima (DocumentReadingLimits) are constants; configuration (DocumentReadingOptions) can only LOWER them, never raise them.
 
 namespace AgentPlatform.AgentRunner.Application.Documents;
@@ -33,8 +37,14 @@ public static class DocumentReadingCodes
     /// <summary>The document is larger than the input size cap.</summary>
     public const string DocumentTooLarge = "DOCUMENT_TOO_LARGE";
 
-    /// <summary>The parse did not finish within its deadline.</summary>
+    /// <summary>The parse did not finish within its deadline (or no parse slot became free in time).</summary>
     public const string ParseTimeout = "PARSE_TIMEOUT";
+
+    /// <summary>The parser process crashed, was killed by its memory or process limit, or returned an unusable answer. Not retried: the same file will fail again.</summary>
+    public const string ParseFailed = "PARSE_FAILED";
+
+    /// <summary>The PDF parser process cannot be started on this host (worker missing or not startable). An operator problem, not a document problem.</summary>
+    public const string RuntimeUnavailable = "DOCUMENT_RUNTIME_UNAVAILABLE";
 
     /// <summary>Returns the fixed, model-safe sentence for a code (never carries a value from the document).</summary>
     /// <param name="code">One of the codes above.</param>
@@ -48,6 +58,8 @@ public static class DocumentReadingCodes
         PdfEncrypted => "The PDF is password protected, so it cannot be read.",
         DocumentTooLarge => "The PDF is larger than the size this platform will read.",
         ParseTimeout => "Reading the PDF took too long and was stopped.",
+        ParseFailed => "The PDF could not be read safely and was stopped. It may be damaged or unusually complex.",
+        RuntimeUnavailable => "Reading PDFs is not available on this host right now.",
         _ => "The document could not be read."
     };
 }
@@ -73,8 +85,17 @@ public static class DocumentReadingLimits
     /// <summary>Wall-clock seconds for one page at most.</summary>
     public const int MaxPageSeconds = 5;
 
-    /// <summary>Documents parsed at the same time in one Runner process at most.</summary>
+    /// <summary>Parser worker processes alive at the same time in one Runner at most.</summary>
     public const int MaxConcurrentParses = 4;
+
+    /// <summary>Parser worker processes alive at the same time by default.</summary>
+    public const int DefaultConcurrentParses = 2;
+
+    /// <summary>Memory limit of one parser worker process in MiB at most (enforced by a Windows Job object; see the adapter).</summary>
+    public const int MaxWorkerMemoryMiB = 2048;
+
+    /// <summary>Memory limit of one parser worker process in MiB by default.</summary>
+    public const int DefaultWorkerMemoryMiB = 1024;
 
     /// <summary>Tables kept per page at most.</summary>
     public const int MaxTablesPerPage = 20;
@@ -195,8 +216,11 @@ public sealed class DocumentReadingOptions
     /// <summary>Per-page deadline in seconds.</summary>
     public int PageTimeoutSeconds { get; set; } = DocumentReadingLimits.MaxPageSeconds;
 
-    /// <summary>Parses at the same time.</summary>
-    public int MaxConcurrentParses { get; set; } = DocumentReadingLimits.MaxConcurrentParses;
+    /// <summary>Parser worker processes at the same time (default 2, platform maximum 4).</summary>
+    public int MaxConcurrentParses { get; set; } = DocumentReadingLimits.DefaultConcurrentParses;
+
+    /// <summary>Memory limit of one parser worker process in MiB (default 1024, platform maximum 2048; lowered only).</summary>
+    public int WorkerMemoryLimitMiB { get; set; } = DocumentReadingLimits.DefaultWorkerMemoryMiB;
 
     /// <summary>Builds the clamped limits of one call.</summary>
     /// <param name="requestedMaxPages">The tool call's maxPages (lowered only), or null.</param>
@@ -229,9 +253,18 @@ public sealed class DocumentReadingOptions
             DocumentReadingLimits.MaxCellChars);
     }
 
+    /// <summary>Gets the worker memory limit in bytes, clamped to 128 MiB..platform maximum (a missing or non-positive value is the default).</summary>
+    /// <returns>The limit in bytes.</returns>
+    public long EffectiveWorkerMemoryBytes()
+    {
+        var mib = WorkerMemoryLimitMiB < 1 ? DocumentReadingLimits.DefaultWorkerMemoryMiB : WorkerMemoryLimitMiB;
+        return Math.Clamp(mib, 128, DocumentReadingLimits.MaxWorkerMemoryMiB) * 1024L * 1024L;
+    }
+
     /// <summary>Gets the parallel-parse bound, clamped to 1..platform maximum.</summary>
     /// <returns>The bound.</returns>
-    public int EffectiveConcurrency() => Clamp(MaxConcurrentParses, DocumentReadingLimits.MaxConcurrentParses);
+    public int EffectiveConcurrency() =>
+        MaxConcurrentParses < 1 ? DocumentReadingLimits.DefaultConcurrentParses : Math.Min(MaxConcurrentParses, DocumentReadingLimits.MaxConcurrentParses);
 
     private static int Clamp(int value, int max) => value < 1 ? max : Math.Min(value, max);
 

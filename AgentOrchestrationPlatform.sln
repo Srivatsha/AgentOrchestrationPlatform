@@ -229,6 +229,12 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "WorkflowRegistry", "Workflo
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRunner.Pdf.PdfPig", "src\AgentRunner\AgentPlatform.AgentRunner.Pdf.PdfPig\AgentPlatform.AgentRunner.Pdf.PdfPig.csproj", "{3D52B126-F8AF-43FA-88FF-F9480E2A4AC9}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "AgentRunner", "AgentRunner", "{B79B9D6C-C28D-47BE-8211-9687AB32C19B}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRunner.Pdf.Worker", "src\AgentRunner\AgentPlatform.AgentRunner.Pdf.Worker\AgentPlatform.AgentRunner.Pdf.Worker.csproj", "{6B2BAC67-94D6-455A-AB3E-19F8C041095A}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentRunner.PdfFakeWorker", "tests\AgentPlatform.AgentRunner.PdfFakeWorker\AgentPlatform.AgentRunner.PdfFakeWorker.csproj", "{AE463918-1A2B-497B-857D-04F2C10CA342}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -598,6 +604,14 @@ Global
 		{3D52B126-F8AF-43FA-88FF-F9480E2A4AC9}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{3D52B126-F8AF-43FA-88FF-F9480E2A4AC9}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{3D52B126-F8AF-43FA-88FF-F9480E2A4AC9}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6B2BAC67-94D6-455A-AB3E-19F8C041095A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6B2BAC67-94D6-455A-AB3E-19F8C041095A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6B2BAC67-94D6-455A-AB3E-19F8C041095A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6B2BAC67-94D6-455A-AB3E-19F8C041095A}.Release|Any CPU.Build.0 = Release|Any CPU
+		{AE463918-1A2B-497B-857D-04F2C10CA342}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{AE463918-1A2B-497B-857D-04F2C10CA342}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{AE463918-1A2B-497B-857D-04F2C10CA342}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{AE463918-1A2B-497B-857D-04F2C10CA342}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{7221462B-3316-0759-4B16-26DCA46C912E} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
@@ -711,5 +725,7 @@ Global
 		{BA592C6B-D50C-4EE7-8291-50A8522882D2} = {CA428472-38B1-8CEB-B37D-08A2BF5A54D7}
 		{4DEE130F-B703-40E9-B232-E3CFD64E8530} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
 		{3D52B126-F8AF-43FA-88FF-F9480E2A4AC9} = {A454E47A-28D0-44D2-2278-23667B87873F}
+		{6B2BAC67-94D6-455A-AB3E-19F8C041095A} = {B79B9D6C-C28D-47BE-8211-9687AB32C19B}
+		{AE463918-1A2B-497B-857D-04F2C10CA342} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
 	EndGlobalSection
 EndGlobal

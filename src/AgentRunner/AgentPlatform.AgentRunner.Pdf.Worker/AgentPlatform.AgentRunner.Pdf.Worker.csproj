@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The PDF worker process (build-pdf-document-reading): the ONLY executable that loads the PDF parser. The Runner starts it per document, sends the PDF on
+    standard input and reads one JSON reply from standard output (see PdfWorkerProtocol / PdfWorkerHost in the adapter project). It is shipped next to the
+    Runner host by a project reference from AgentPlatform.AgentRunner.Worker.csproj, so a normal build or publish of the Runner includes it.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.AgentRunner.Pdf.Worker</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <!-- Smallest, most predictable runtime behaviour for a short-lived parser: workstation, non-concurrent GC, no tiered PGO. -->
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+    <UseAppHost>true</UseAppHost>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.AgentRunner.Pdf.PdfPig\AgentPlatform.AgentRunner.Pdf.PdfPig.csproj" />
+  </ItemGroup>
+
+</Project>

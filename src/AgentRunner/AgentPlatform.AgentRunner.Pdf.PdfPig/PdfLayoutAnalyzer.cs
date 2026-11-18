@@ -52,13 +52,15 @@ internal static class PdfLayoutAnalyzer
     /// <returns>The lines, top to bottom.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Drop words with no text or a non-finite box; order the rest by centre height (descending) then left edge.
+    /// 1. Strip invisible, control and invalid characters from every word (TextSanitizer), so page text and table cells are covered; drop words with no
+    ///    text left or a non-finite box; order the rest by centre height (descending) then left edge.
     /// 2. Start a new line when a word's centre is more than half its height away from the current line's centre.
     /// 3. Order each line left to right and split it into cells at gaps wider than the line's median word height.
     /// </remarks>
     public static IReadOnlyList<PdfLine> BuildLines(IEnumerable<WordBox> words)
     {
         var usable = words
+            .Select(w => w with { Text = TextSanitizer.CleanText(w.Text) })
             .Where(w => !string.IsNullOrWhiteSpace(w.Text) && double.IsFinite(w.Left) && double.IsFinite(w.Right) && double.IsFinite(w.CenterY) && double.IsFinite(w.Height))
             .OrderByDescending(w => w.CenterY)
             .ThenBy(w => w.Left)

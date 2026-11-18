@@ -2,8 +2,8 @@
 // Composition of the built-in "read document" operation (build-pdf-document-reading), kept in its own extension method so the host composition file
 // carries a single line for it. It registers:
 //   * the document-reading options (configuration section "DocumentReading"; every value can only LOWER a platform maximum);
-//   * the PDF adapter behind the IPdfTextExtractor seam (the only place the adapter project is named; the PDF library itself is referenced only by
-//     the adapter project);
+//   * the OUT-OF-PROCESS PDF extractor behind the IPdfTextExtractor seam (the only place the adapter project is named; the PDF library itself is referenced
+//     only by the adapter project and is loaded only by the separate worker executable, which ships beside the Runner host);
 //   * ReadDocumentRuntime, which the tool binding and both node executors use;
 //   * a decorator over the process's IConnectorRegistry that REPORTS the connector type "Documents" as registered. The startup catalog registration
 //     (ConnectorCatalogRegistrationHostedService) writes the Documents catalog rows as Available only for a connector type this registry reports, so a
@@ -31,15 +31,19 @@ public static class DocumentReadingServiceCollectionExtensions
     /// <remarks>
     /// Steps:
     /// 1. Bind DocumentReadingOptions from the "DocumentReading" section.
-    /// 2. Register the PDF adapter as a singleton, with its parse-slot bound taken from the (clamped) options, and the runtime that uses it.
+    /// 2. Register the out-of-process extractor as a singleton, with its worker-slot bound and worker memory limit taken from the (clamped) options, and the runtime that uses it.
     /// 3. Replace the IConnectorRegistry registration with a decorator over the original that also reports "Documents".
     /// </remarks>
     public static IServiceCollection AddDocumentReading(this IServiceCollection services, IConfiguration configuration)
     {
         services.Configure<DocumentReadingOptions>(configuration.GetSection(DocumentReadingOptions.SectionName));
-        services.AddSingleton<IPdfTextExtractor>(sp => new PdfPigTextExtractor(
-            sp.GetRequiredService<IOptions<DocumentReadingOptions>>().Value.EffectiveConcurrency(),
-            sp.GetRequiredService<ILogger<PdfPigTextExtractor>>()));
+        services.AddSingleton<IPdfTextExtractor>(sp =>
+        {
+            var configured = sp.GetRequiredService<IOptions<DocumentReadingOptions>>().Value;
+            return new OutOfProcessPdfTextExtractor(
+                new OutOfProcessPdfOptions { MaxConcurrent = configured.EffectiveConcurrency(), MemoryLimitBytes = configured.EffectiveWorkerMemoryBytes() },
+                sp.GetRequiredService<ILogger<OutOfProcessPdfTextExtractor>>());
+        });
         services.AddSingleton<ReadDocumentRuntime>();
 
         var original = services.LastOrDefault(d => d.ServiceType == typeof(IConnectorRegistry))
