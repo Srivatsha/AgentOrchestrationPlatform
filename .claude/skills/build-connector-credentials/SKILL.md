@@ -13,6 +13,10 @@ description: Tier 10 — connectors authenticate for real. Credential scope name
 - **E1:** credential scope names are not tenant-bound today. Fix this before any Broker backend returns real secrets.
 - **E2:** no secret material reaches tools yet, so authenticated connectors don't authenticate. Plan E1 and E2 together, after the Credential Broker has a real vault backend (`build-vault-secrets`).
 
+## Added by the owner, 2026-11-18 (vault-secrets escalation E1)
+- **The Credential Broker authenticates every caller, app to app, with client credentials.** Today its routes authenticate no caller and rely on network isolation alone (spec §11). Callers (the Runner) get a token through an OAuth 2.0 client-credentials style flow: a service client id plus a secret or signed assertion, both from the vault, never in config. The Broker checks the token, the audience and a `svc.*` permission (for example `svc.credentials.lease`, `svc.credentials.revoke`) from `tenancy.ServiceAccounts`/`ServicePermissions`, and refuses user tokens. Reuse the existing service-token seam (RS256/ES256, key from the vault) rather than adding a second token system.
+- **A persisted lease record:** every issued credential is written to a lease table (run, tenant, target, role, expiry, revoked at) before it is returned, so no credential is ever unrevocable, and revoke checks the record. Tests prove an unauthenticated call, a user token and a missing permission are refused, and that a failed record write issues nothing.
+
 ## Deliverables
 1. **Tenant-bound scopes (E1):**
    - a credential scope is always resolved as (tenant, scope name);
