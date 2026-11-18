@@ -18,6 +18,7 @@ import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { IconEdit, IconModels, IconPlus, IconTrash } from '@/shared/ui/icons';
 import { RouteDialog } from './RouteDialog';
 import { ProviderKeysPanel } from './ProviderKeysPanel';
+import { SecretHealthBadge } from '@/features/admin/secretHealth/SecretHealthBadge';
 import { UsageReportView } from './UsageReportView';
 import { useLlmAccess } from './useLlmAccess';
 
@@ -124,7 +125,7 @@ export function ModelsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader help="models" title="Models" subtitle="Provider keys, which model each alias uses, and what the models cost." />
+      <PageHeader help="models" title="Models" subtitle="Provider keys, which model each alias uses, and what the models cost." actions={<SecretHealthBadge />} />
 
       {!canManageTenant && <ReadOnlyNote>You can view these settings, but changing them needs the Admin persona.</ReadOnlyNote>}
       {pageError && <Alert tone="danger">{pageError}</Alert>}
