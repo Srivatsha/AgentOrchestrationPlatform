@@ -70,6 +70,8 @@ export interface ToolVersionDefinition {
   definitionOperationKey?: string | null;
   /** Definition-backed tool: the tool-level record cap (1 to 1,000), or null for the connection's. */
   maxRecordsPerCall?: number | null;
+  /** Definition-backed tool: the parameter values the tool fixes, as JSON object text (frozen at publish), or null. */
+  fixedParametersJson?: string | null;
   /** True when the version runs a connector definition (never the legacy request path). */
   isDefinitionBacked?: boolean;
   /** Why a definition-backed version cannot run now (for example DEFINITION_VERSION_NOT_PUBLISHED), or null. */
@@ -98,6 +100,8 @@ export interface ToolDraftInput {
   definitionOperationKey?: string;
   /** Definition-backed tool: optional tool-level record cap, 1 to 1,000. */
   maxRecordsPerCall?: number;
+  /** Definition-backed tool: parameter values the tool fixes (a JSON object; omitted when none). The model is never offered these. */
+  fixedParameters?: Record<string, string | number | boolean>;
 }
 
 /** One agent version that pins a version of a tool (a row of `GET /tools/{id}/usage`). */

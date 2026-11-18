@@ -141,6 +141,29 @@ describe('AgentEditor: publish', () => {
     expect(await screen.findByText(/Version 2 is published/)).toBeInTheDocument();
   });
 
+  it('shows a non-blocking warning after a publish that returns READ_AND_WRITE_TOOLS_COMBINED', async () => {
+    const agentClient = fakeAgentClient({ publishAgentVersion: vi.fn().mockResolvedValue({ warnings: [{ code: 'READ_AND_WRITE_TOOLS_COMBINED', message: 'server wording' }] }) });
+    mount(PUBLISHER, agentClient);
+    await confirmPublish();
+    expect(await screen.findByText(/Version 2 is published/)).toBeInTheDocument();
+    const warning = await screen.findByTestId('publish-warnings');
+    expect(warning).toHaveTextContent('This agent can read connector data and also change data with another tool. Check that its instructions cannot be used to copy data out.');
+    expect(screen.queryByText('Not done')).not.toBeInTheDocument();
+  });
+
+  it('shows no warning after a publish with none (204)', async () => {
+    mount(PUBLISHER);
+    await confirmPublish();
+    expect(await screen.findByText(/Version 2 is published/)).toBeInTheDocument();
+    expect(screen.queryByTestId('publish-warnings')).not.toBeInTheDocument();
+  });
+
+  it('shows the server wording for a warning code it does not know', async () => {
+    mount(PUBLISHER, fakeAgentClient({ publishAgentVersion: vi.fn().mockResolvedValue({ warnings: [{ code: 'SOMETHING_NEW', message: 'Something new to check.' }] }) }));
+    await confirmPublish();
+    expect(await screen.findByText('Something new to check.')).toBeInTheDocument();
+  });
+
   it('keeps Publish disabled while there are unsaved edits', async () => {
     mount(PUBLISHER);
     fireEvent.change(await screen.findByLabelText('Instructions'), { target: { value: 'edited' } });

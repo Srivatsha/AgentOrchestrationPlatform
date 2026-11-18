@@ -3,13 +3,15 @@
  * Added 2026-11-18 (build-connector-framework). Component tests for (1) the tool editor's definition-backed path, which
  * must send exactly the pin fields and the connection's credential names, and words a refusal code in plain language,
  * (2) the artifact Download control and the tenant retention setting, and (3) one plain message per test result code.
+ * Updated 2026-11-18 (revision 1): fixed parameters (picked, typed by declared type and enum, sent as `fixedParameters`, labelled
+ * fixed, refusals worded plainly, a published version shows them read-only).
  */
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../../api/errors';
 import { PERMISSIONS } from '../../../auth/permissions';
 import {
-  ARTIFACT_ID, CONNECTION_DETAIL, CONN_ID, DEF_V1, REV_1, connectionTest, fakeArtifactClient, fakeConnectionsClient, fakeDefinitionsClient, renderFramework, revision,
+  ARTIFACT_ID, CONNECTION_DETAIL, CONN_ID, DEF_V1, MANIFEST_V1, REV_1, connectionTest, fakeArtifactClient, fakeConnectionsClient, fakeDefinitionsClient, renderFramework, revision, versionRecord,
 } from '../../../test/connectorFrameworkFixtures';
 import { TOOL_ID, TOOL_SUMMARY, fakeConnectorClient, fakeToolClient, toolVersion } from '../../../test/agentHubFixtures';
 import { ToolEditor } from '../ToolEditor';
@@ -19,17 +21,46 @@ import { describeTestOutcome } from './connectionTestMessages';
 const AUTHOR = [PERMISSIONS.agentsView, PERMISSIONS.toolsManage];
 
 /** Mounts the tool editor with the framework fakes. */
-function mountTool(toolClient = fakeToolClient(), codes: readonly string[] = AUTHOR) {
+function mountTool(toolClient = fakeToolClient(), codes: readonly string[] = AUTHOR, definitionsClient = fakeDefinitionsClient()) {
   renderFramework(<ToolEditor toolId={TOOL_ID} onBack={vi.fn()} />, {
     codes,
     clients: {
       toolCatalogClient: toolClient,
       connectorCatalogClient: fakeConnectorClient(),
       connectionsClient: fakeConnectionsClient({ getConnection: vi.fn().mockResolvedValue({ ...CONNECTION_DETAIL, revisions: [revision()] }) }),
-      connectorDefinitionsClient: fakeDefinitionsClient(),
+      connectorDefinitionsClient: definitionsClient,
     },
   });
   return toolClient;
+}
+
+/** A definitions client whose pinned version declares parameters on list_orders: an enum string, an integer, a boolean and a free string. */
+function definitionsWithParameters() {
+  const parameters = [
+    { name: 'status', in: 'query', type: 'string', enum: ['open', 'closed'] },
+    { name: 'page_size', in: 'query', type: 'integer' },
+    { name: 'include_totals', in: 'query', type: 'boolean' },
+    { name: 'region', in: 'query', type: 'string' },
+  ];
+  const manifest = { ...MANIFEST_V1, operations: [{ ...MANIFEST_V1.operations[0], parameters }] };
+  return fakeDefinitionsClient({ getVersion: vi.fn().mockResolvedValue(versionRecord({ manifestJson: JSON.stringify(manifest) })) });
+}
+
+/** Chooses the connection and the list_orders operation. */
+async function chooseOrdersOperation() {
+  fireEvent.click(await screen.findByLabelText('Connection from a definition'));
+  fireEvent.change(await screen.findByLabelText('Connection'), { target: { value: CONN_ID } });
+  await screen.findByLabelText('Operation');
+  await waitFor(() => expect(screen.getByRole('option', { name: 'List orders (list_orders)' })).toBeInTheDocument());
+  fireEvent.change(screen.getByLabelText('Operation'), { target: { value: 'list_orders' } });
+}
+
+/** Fixes one declared parameter through the picker. */
+async function fixParameter(name: string) {
+  const pick = await screen.findByLabelText('Parameter to fix');
+  await waitFor(() => expect(within(pick).getByRole('option', { name: new RegExp(`^${name} `) })).toBeInTheDocument());
+  fireEvent.change(pick, { target: { value: name } });
+  fireEvent.click(screen.getByRole('button', { name: 'Fix this parameter' }));
 }
 
 describe('ToolEditor: connection from a definition', () => {
@@ -75,6 +106,79 @@ describe('ToolEditor: connection from a definition', () => {
     mountTool(fakeToolClient({ getTool: vi.fn().mockResolvedValue({ tool: TOOL_SUMMARY, versions: [v] }) }));
     expect(await screen.findByText(/has no Active revision/)).toBeInTheDocument();
     expect(screen.queryByText('CONNECTION_NOT_ACTIVE')).not.toBeInTheDocument();
+  });
+
+  it('fixes declared parameters, typed by their declared type, and sends them as fixedParameters', async () => {
+    const toolClient = mountTool(fakeToolClient(), AUTHOR, definitionsWithParameters());
+    await chooseOrdersOperation();
+    await fixParameter('status');
+    fireEvent.change(screen.getByLabelText('status'), { target: { value: 'open' } });
+    await fixParameter('page_size');
+    fireEvent.change(screen.getByLabelText('page_size'), { target: { value: '25' } });
+    await fixParameter('include_totals');
+    fireEvent.change(screen.getByLabelText('include_totals'), { target: { value: 'false' } });
+    expect(screen.getAllByText('fixed')).toHaveLength(3);
+    expect(within(screen.getByLabelText('Parameter to fix')).queryByRole('option', { name: /^status / })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(toolClient.saveToolDraft).toHaveBeenCalled());
+    expect(toolClient.saveToolDraft.mock.calls[0][1].fixedParameters).toEqual({ status: 'open', page_size: 25, include_totals: false });
+  });
+
+  it('offers an enum parameter as a choice of its allowed values only', async () => {
+    mountTool(fakeToolClient(), AUTHOR, definitionsWithParameters());
+    await chooseOrdersOperation();
+    await fixParameter('status');
+    const choice = screen.getByLabelText('status');
+    expect(choice.tagName).toBe('SELECT');
+    expect(within(choice).getAllByRole('option').map((o) => o.textContent)).toEqual(['Choose a value', 'open', 'closed']);
+  });
+
+  it('refuses a fixed parameter with no value or a non-integer value, sending nothing', async () => {
+    const toolClient = mountTool(fakeToolClient(), AUTHOR, definitionsWithParameters());
+    await chooseOrdersOperation();
+    await fixParameter('page_size');
+    fireEvent.change(screen.getByLabelText('page_size'), { target: { value: '2.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText(/must be a whole number/)).toBeInTheDocument();
+    expect(toolClient.saveToolDraft).not.toHaveBeenCalled();
+  });
+
+  it('omits fixedParameters when none is fixed, and a removed one is not sent', async () => {
+    const toolClient = mountTool(fakeToolClient(), AUTHOR, definitionsWithParameters());
+    await chooseOrdersOperation();
+    await fixParameter('region');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove fixed parameter region' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(toolClient.saveToolDraft).toHaveBeenCalled());
+    expect(toolClient.saveToolDraft.mock.calls[0][1]).not.toHaveProperty('fixedParameters');
+  });
+
+  it('words FIXED_PARAMETERS_INVALID and the secret refusal in plain language', async () => {
+    const invalid = new ApiError('The request is invalid.', 400, 'validation', 'FIXED_PARAMETERS_INVALID');
+    invalid.detail = "fixedParameters value for 'status': An argument is not one of the allowed values.";
+    const toolClient = mountTool(fakeToolClient({ saveToolDraft: vi.fn().mockRejectedValueOnce(invalid) }), AUTHOR, definitionsWithParameters());
+    await chooseOrdersOperation();
+    await fixParameter('region');
+    fireEvent.change(screen.getByLabelText('region'), { target: { value: 'eu' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText(/A fixed parameter was not accepted, so nothing was saved/)).toBeInTheDocument();
+    expect(screen.getByText(/not one of the allowed values/)).toBeInTheDocument();
+    expect(screen.queryByText('FIXED_PARAMETERS_INVALID')).not.toBeInTheDocument();
+    const secret = new ApiError('The request is invalid.', 400, 'validation');
+    secret.detail = 'fixedParameters must not contain secrets; it looks like it does at: $.region. Reference a credential scope on the tool instead.';
+    toolClient.saveToolDraft.mockRejectedValueOnce(secret);
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText(/looks like a secret, so nothing was saved/)).toBeInTheDocument();
+  });
+
+  it('shows the fixed parameters of a published version read-only', async () => {
+    const v = toolVersion({ status: 'Published', isDefinitionBacked: true, connectionId: CONN_ID, connectorDefinitionVersionId: DEF_V1, definitionOperationKey: 'list_orders', fixedParametersJson: '{"status":"open","page_size":25}' });
+    mountTool(fakeToolClient({ getTool: vi.fn().mockResolvedValue({ tool: TOOL_SUMMARY, versions: [v] }) }), [PERMISSIONS.agentsView], definitionsWithParameters());
+    const note = await screen.findByTestId('fixed-parameters-readonly');
+    expect(note).toHaveTextContent('status = open');
+    expect(note).toHaveTextContent('page_size = 25');
+    expect(note).toHaveTextContent('not offered to the model');
+    expect(screen.queryByRole('button', { name: 'Fix this parameter' })).not.toBeInTheDocument();
   });
 
   it('keeps the built-in connector path as it was', async () => {

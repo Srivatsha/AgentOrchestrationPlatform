@@ -4,6 +4,8 @@
  * the wire with `fetch` spied (no real network): the publish routes send the row version as a quoted `If-Match`,
  * `includeArchived` is sent only when asked for, archive and unarchive hit their own routes, the draft body
  * carries content only, and a 409 or 428 surfaces as an `ApiError` carrying the status and ProblemDetails detail.
+ * Updated 2026-11-18 (build-connector-framework, revision 1): the agent publish returns its non-blocking warnings (204 means
+ * none, 200 carries them); the tool draft body carries the definition pin fields and the fixed parameters on the wire.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './errors';
@@ -32,6 +34,22 @@ describe('HttpAgentCatalogClient (Agent Hub)', () => {
     expect(spy.mock.calls[0][0]).toBe('/api/v1/agents/versions/v-1/publish');
     expect(init(spy).method).toBe('POST');
     expect(init(spy).headers['If-Match']).toBe('"00000000000000A2"');
+  });
+
+  it('answers no warnings for a 204 publish', async () => {
+    stubFetch(204);
+    expect(await new HttpAgentCatalogClient().publishAgentVersion('v-1', 'AB')).toEqual({ warnings: [] });
+  });
+
+  it('returns the warnings of a 200 publish (the version is published either way)', async () => {
+    const warning = { code: 'READ_AND_WRITE_TOOLS_COMBINED', message: 'A definition-backed tool is pinned together with a Write tool.' };
+    stubFetch(200, { warnings: [warning] });
+    expect(await new HttpAgentCatalogClient().publishAgentVersion('v-1', 'AB')).toEqual({ warnings: [warning] });
+  });
+
+  it('treats a 200 publish without a warnings array as no warnings', async () => {
+    stubFetch(200, {});
+    expect(await new HttpAgentCatalogClient().publishAgentVersion('v-1', 'AB')).toEqual({ warnings: [] });
   });
 
   it('saves a draft with a PUT whose body is content only (no owner, tenant or author)', async () => {
@@ -95,6 +113,43 @@ describe('HttpToolCatalogClient', () => {
     spy = stubFetch(204);
     await new HttpToolCatalogClient().unarchiveTool('t-1');
     expect(spy.mock.calls[0][0]).toBe('/api/v1/tools/t-1/unarchive');
+  });
+
+  it('saves a definition-backed tool draft with the pin fields and the fixed parameters on the wire', async () => {
+    const spy = stubFetch(200, { toolVersionId: 'tv' });
+    await new HttpToolCatalogClient().saveToolDraft('t-1', {
+      connectorType: 'HttpApi',
+      operationConfigJson: '{}',
+      inputSchemaJson: '{"type":"object"}',
+      sideEffect: 'ReadOnly',
+      credentialTargetType: 'ApiKey',
+      credentialScopeName: 'orders-read',
+      connectorDefinitionVersionId: 'dv-1',
+      connectionId: 'c-1',
+      definitionOperationKey: 'list_orders',
+      maxRecordsPerCall: 50,
+      fixedParameters: { status: 'open', page_size: 25, include_totals: true },
+    });
+    expect(spy.mock.calls[0][0]).toBe('/api/v1/tools/t-1/draft');
+    expect(init(spy).method).toBe('PUT');
+    const body = JSON.parse(init(spy).body as string);
+    expect(body.connectorDefinitionVersionId).toBe('dv-1');
+    expect(body.connectionId).toBe('c-1');
+    expect(body.definitionOperationKey).toBe('list_orders');
+    expect(body.maxRecordsPerCall).toBe(50);
+    expect(body.fixedParameters).toEqual({ status: 'open', page_size: 25, include_totals: true });
+  });
+
+  it('a built-in tool draft carries none of the pin fields', async () => {
+    const spy = stubFetch(200, { toolVersionId: 'tv' });
+    await new HttpToolCatalogClient().saveToolDraft('t-1', { connectorType: 'HttpApi', operationConfigJson: '{}', inputSchemaJson: '{}', sideEffect: 'ReadOnly', credentialTargetType: null, credentialScopeName: null });
+    const body = JSON.parse(init(spy).body as string);
+    for (const key of ['connectorDefinitionVersionId', 'connectionId', 'definitionOperationKey', 'maxRecordsPerCall', 'fixedParameters']) expect(body).not.toHaveProperty(key);
+  });
+
+  it('keeps the code and detail of a FIXED_PARAMETERS_INVALID 400', async () => {
+    stubFetch(400, { title: 'The request is invalid.', code: 'FIXED_PARAMETERS_INVALID', detail: "fixedParameters names a parameter the operation does not declare." });
+    await expect(new HttpToolCatalogClient().saveToolDraft('t', { connectorType: 'HttpApi', operationConfigJson: '{}', inputSchemaJson: '{}', sideEffect: 'ReadOnly', credentialTargetType: null, credentialScopeName: null })).rejects.toMatchObject({ status: 400, code: 'FIXED_PARAMETERS_INVALID', detail: expect.stringContaining('does not declare') });
   });
 
   it('a 403 on archive is a forbidden ApiError', async () => {

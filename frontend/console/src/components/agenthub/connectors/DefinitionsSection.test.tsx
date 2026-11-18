@@ -194,4 +194,11 @@ describe('DefinitionsSection: import', () => {
     expect(await within(dialog).findByText(/larger than 2 MiB, so it cannot be imported/)).toBeInTheDocument();
     expect(client.importFile).toHaveBeenCalledTimes(1);
   });
+
+  it('words IMPORT_TOO_COMPLEX in plain language without showing the code', async () => {
+    const { dialog } = await openAndPaste(fakeDefinitionsClient({ importFile: vi.fn().mockRejectedValue(new ApiError('The collection has too many items.', 400, 'validation', 'IMPORT_TOO_COMPLEX')) }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Import as draft' }));
+    expect(await within(dialog).findByText(/too complex to import/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/IMPORT_TOO_COMPLEX/)).not.toBeInTheDocument();
+  });
 });

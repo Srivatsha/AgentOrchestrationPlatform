@@ -37,7 +37,7 @@ describe('ConnectionsSection', () => {
     expect(await screen.findByText('No connections yet')).toBeInTheDocument();
   });
 
-  it('shows an error with Retry and a permission note for a 403', async () => {
+  it('shows an error with Retry for a server error (500)', async () => {
     mount(fakeConnectionsClient({ listConnections: vi.fn().mockRejectedValue(new ApiError('Server error', 500, 'unknown')) }));
     expect(await screen.findByText('Could not load connections')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
@@ -263,6 +263,19 @@ describe('ConnectionTestPanel', () => {
     expect(getTest).toHaveBeenCalledWith(CONN_ID, TEST_ID);
     const calls = getTest.mock.calls.length;
     await new Promise((r) => setTimeout(r, 60));
+    expect(getTest.mock.calls.length).toBe(calls);
+  });
+
+  it('stops polling when it unmounts while the test is Running (getTest is not called again)', async () => {
+    const getTest = vi.fn().mockResolvedValue(connectionTest({ status: 'Running' }));
+    const client = fakeConnectionsClient({ getTest });
+    const view = renderFramework(<ConnectionTestPanel connectionId={CONN_ID} revisions={CONNECTION_DETAIL.revisions} pollMs={5} />, { codes: MANAGE, clients: { connectionsClient: client } });
+    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+    expect(await screen.findByText('Testing the connection…')).toBeInTheDocument();
+    await waitFor(() => expect(getTest).toHaveBeenCalled());
+    view.unmount();
+    const calls = getTest.mock.calls.length;
+    await new Promise((r) => setTimeout(r, 80));
     expect(getTest.mock.calls.length).toBe(calls);
   });
 

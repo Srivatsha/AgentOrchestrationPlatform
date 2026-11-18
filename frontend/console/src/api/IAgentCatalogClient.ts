@@ -134,6 +134,19 @@ export interface AgentWorkflowUsage {
   agentVersionNumber: number;
 }
 
+/** One non-blocking warning the server returns when it publishes an agent version (the version is published either way). */
+export interface AgentPublishWarning {
+  /** Machine code, for example READ_AND_WRITE_TOOLS_COMBINED. */
+  code: string;
+  /** The server's wording. */
+  message: string;
+}
+
+/** What a publish returns: the warnings, empty when the server answered 204. */
+export interface AgentPublishResult {
+  warnings: AgentPublishWarning[];
+}
+
 /** The Agent Hub's agent access: the Studio read interface plus full reads, writes and where-used. */
 export interface IAgentAuthoringClient extends IAgentCatalogClient {
   /** Lists agents with owner, project name and status fields (the same route the picker reads). */
@@ -151,8 +164,9 @@ export interface IAgentAuthoringClient extends IAgentCatalogClient {
   /**
    * Publishes a draft version, sending `rowVersion` as `If-Match` so exactly the reviewed content is published.
    * Rejects 428 (no token), 400 (malformed), 409 (changed since reviewed, or maker-checker refusal).
+   * Resolves with the non-blocking warnings (empty on a 204): the version is published either way.
    */
-  publishAgentVersion(agentVersionId: string, rowVersion: string): Promise<void>;
+  publishAgentVersion(agentVersionId: string, rowVersion: string): Promise<AgentPublishResult>;
 
   /** Archives an agent (idempotent). */
   archiveAgent(agentId: string): Promise<void>;

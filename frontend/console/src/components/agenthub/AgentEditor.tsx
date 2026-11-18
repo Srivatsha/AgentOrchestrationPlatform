@@ -23,7 +23,7 @@ import { HubLoadNotice, ProjectCell, StatusPill, hubStatusOf } from './HubParts'
 import { AgentUsagePanel } from './UsagePanels';
 import { DiffText, FieldChangeList, VersionCompare } from './VersionCompare';
 import { agentFieldChanges, diffLines } from './versionDiff';
-import { describeCatalogFailure, type CatalogFailure } from './publishErrors';
+import { describeCatalogFailure, publishWarningText, type CatalogFailure } from './publishErrors';
 import { useAgentHubAccess } from './useAgentHubAccess';
 import { useHubLoad } from './useHubLoad';
 
@@ -109,6 +109,7 @@ export function AgentEditor({ agentId, onBack }: { agentId: string; onBack(): vo
   const { agentAuthoringClient } = useClients();
   const { state, reload } = useHubLoad(() => agentAuthoringClient.getAgentDetail(agentId), [agentAuthoringClient, agentId]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [failure, setFailure] = useState<CatalogFailure | null>(null);
 
   return (
@@ -120,6 +121,15 @@ export function AgentEditor({ agentId, onBack }: { agentId: string; onBack(): vo
       </div>
       <HubLoadNotice loading={state.status === 'loading'} error={state.status === 'error' ? state.error : null} noun="this agent" onRetry={reload} />
       {notice && <Alert tone="success">{notice}</Alert>}
+      {warnings.length > 0 && (
+        <Alert tone="warning" title="Published, with a warning">
+          <ul className="list-disc pl-5" data-testid="publish-warnings">
+            {warnings.map((w) => (
+              <li key={w}>{w}</li>
+            ))}
+          </ul>
+        </Alert>
+      )}
       {failure && (
         <Alert tone="danger" title="Not done">
           <span>{failure.message}</span>
@@ -141,13 +151,15 @@ export function AgentEditor({ agentId, onBack }: { agentId: string; onBack(): vo
         <AgentFormBody
           key={`${state.data.versions.map((v) => `${v.agentVersionId}:${v.rowVersion}:${v.status}`).join('|')}:${state.data.agent.isArchived}`}
           detail={state.data}
-          onChanged={(message) => {
+          onChanged={(message, publishWarnings) => {
             setFailure(null);
             setNotice(message);
+            setWarnings(publishWarnings ?? []);
             reload();
           }}
           onFailure={(f) => {
             setNotice(null);
+            setWarnings([]);
             setFailure(f);
           }}
           onArchived={onBack}
@@ -169,7 +181,7 @@ export function AgentEditor({ agentId, onBack }: { agentId: string; onBack(): vo
  * 4. Save validates, then PUTs the draft. Publish is offered only when a draft exists and the form is unchanged, and asks for confirmation first.
  * 5. Archive asks for confirmation in a danger dialog, then returns to the list.
  */
-function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: AgentDetail; onChanged(message: string): void; onFailure(f: CatalogFailure): void; onArchived(): void }) {
+function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: AgentDetail; onChanged(message: string, warnings?: string[]): void; onFailure(f: CatalogFailure): void; onArchived(): void }) {
   const { agentAuthoringClient, toolCatalogClient } = useClients();
   const access = useAgentHubAccess();
   const { agent } = detail;
@@ -263,8 +275,8 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
     setConfirmPublish(false);
     setBusy(true);
     try {
-      await agentAuthoringClient.publishAgentVersion(draft.agentVersionId, draft.rowVersion);
-      onChanged(`Version ${draft.versionNumber} is published. It can no longer be changed; edit and save to start version ${draft.versionNumber + 1}.`);
+      const result = await agentAuthoringClient.publishAgentVersion(draft.agentVersionId, draft.rowVersion);
+      onChanged(`Version ${draft.versionNumber} is published. It can no longer be changed; edit and save to start version ${draft.versionNumber + 1}.`, (result?.warnings ?? []).map(publishWarningText));
     } catch (e) {
       onFailure(describeCatalogFailure(e, 'publish this version'));
     } finally {

@@ -45,6 +45,8 @@ The editor works on the **working copy**: the draft if there is one, or a copy o
 1. Save the draft. You publish exactly what was saved, so **Publish** is available only when there are no unsaved changes.
 2. Select **Publish version N** and confirm.
 
+After publishing, a **Published, with a warning** notice can appear. It means the version is published, and it says: *This agent can read connector data and also change data with another tool. Check that its instructions cannot be used to copy data out.* Read the instructions once more to be sure nobody could use the agent to copy data read from a connection into the system its other tool changes. The warning does not block anything and needs no action to dismiss.
+
 A published version can never be changed. To change an agent, save a new draft. Publishing a new version does not move any workflow: workflows pin an exact version.
 
 If the page says the version **changed since you looked**, someone else saved or published in the meantime and nothing was published. Select **Reload**, look at what is there now, and publish again.
@@ -63,11 +65,15 @@ Under **Compare versions**, choose two versions. Instructions are shown line by 
 
 A tool is something an agent can call. Open the **Tools** tab and select **New tool**; the name must be unique in your tenant. In the editor you set:
 - **Connector**: chosen from the connectors the platform has registered.
-- **Connector source**: **Built-in connector** (below) or **Connection from a definition**. The second picks a connection that has an Active revision, then an operation of its definition's published version, and optionally a lower **Max records per call** (1 to 1,000). The credential names come from the connection. If a version cannot run, a notice says why in plain words (for example, the connection has no Active revision).
+- **Connector source**: **Built-in connector** (below) or **Connection from a definition**. The second picks a connection that has an Active revision, then an operation of its definition's published version, and optionally a lower **Max records per call** (1 to 1,000), and optionally some **Fixed parameters**. The credential names come from the connection. If a version cannot run, a notice says why in plain words (for example, the connection has no Active revision).
 - **Operation**: after you choose a connector, pick the operation the tool performs. Choosing one fills in the input schema for you, and you can then edit it. Whether the tool changes data comes from the operation: you never set it. **Planned** operations are listed but cannot be chosen: they are described only and cannot run yet. A tool saved without an operation on the HTTP connector shows the default, equest.
 - **Input schema**: JSON describing the arguments the model may supply. The editor checks that it is valid JSON before you save.
 - **Operation settings**: connector-specific settings, also JSON. Never put a secret here; the server refuses content that looks like one.
 - **Credential target type** and **Credential scope name**: the **names** of a credential held by the Credential Broker. The Agent Hub never shows or accepts the secret itself. Fill in both or neither.
+
+### Fixed parameters
+
+Under the operation you can fix some of the parameters it declares. Choose a parameter, select **Fix this parameter** and enter its value. The value is typed by the parameter's declared type (a number, true or false, or one of the allowed values), and a fixed parameter is labelled **fixed**. The model is never offered a fixed parameter and cannot change it: the tool always sends your value. Use this to keep a tool narrow, for example always `status = open`. Never enter a secret as a fixed value: fixed values are stored as plain text and the server refuses one that looks like a secret, saying so. If a value is not accepted (a name the operation does not declare, a wrong type, or a value outside the allowed list), the editor says which fixed parameter to change and nothing is saved. A published version shows its fixed parameters read-only in the Version history area, and they cannot change afterwards.
 
 Publishing works as for agents. A tool marked **Changes data** (its operation can change data in the target system), or one that uses a credential scope, is higher risk, so the person who authored it cannot publish it: a second person must. The publish confirmation says so for such a tool. Tools marked **Changes data** also carry that badge in the Tools list.
 

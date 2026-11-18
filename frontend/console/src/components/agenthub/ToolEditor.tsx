@@ -31,7 +31,7 @@ import { HubLoadNotice, ProjectCell, StatusPill, hubStatusOf } from './HubParts'
 import { ToolArchiveControls } from './ToolArchiveControls';
 import { ToolUsagePanel } from './UsagePanels';
 import { definitionRefusalMessage } from './connectors/definitionRefusal';
-import { DefinitionToolSection, validatePin, type PinValues } from './connectors/DefinitionToolSection';
+import { DefinitionToolSection, fixedRowsFromJson, fixedRowsToObject, validateFixed, validatePin, type PinValues } from './connectors/DefinitionToolSection';
 import { DiffText, FieldChangeList, VersionCompare } from './VersionCompare';
 import { diffLines, toolFieldChanges } from './versionDiff';
 import { describeCatalogFailure, type CatalogFailure } from './publishErrors';
@@ -54,7 +54,7 @@ interface ToolForm {
 }
 
 /** Starting values for a tool with no version yet. */
-const EMPTY_PIN: PinValues = { connectionId: '', definitionVersionId: '', operationKey: '', maxRecords: '', credentialTargetType: '', credentialScopeName: '' };
+const EMPTY_PIN: PinValues = { connectionId: '', definitionVersionId: '', operationKey: '', maxRecords: '', credentialTargetType: '', credentialScopeName: '', fixed: [] };
 
 const DEFAULT_FORM: ToolForm = {
   mode: 'builtin',
@@ -96,6 +96,7 @@ function formFrom(v: ToolVersionDefinition | undefined): ToolForm {
       maxRecords: v.maxRecordsPerCall != null ? String(v.maxRecordsPerCall) : '',
       credentialTargetType: v.credentialTargetType ?? '',
       credentialScopeName: v.credentialScopeName ?? '',
+      fixed: fixedRowsFromJson(v.fixedParametersJson),
     },
     connectorType: v.connectorType,
     connectorOperationKey: v.connectorOperationKey ?? v.effectiveOperationKey ?? '',
@@ -131,6 +132,7 @@ function validateForm(f: ToolForm, operation?: ConnectorOperation): string[] {
   const problems: string[] = [];
   if (f.mode === 'definition') {
     problems.push(...validatePin(f.pin));
+    problems.push(...validateFixed(f.pin.fixed, []));
     if (!isJsonObject(f.inputSchemaJson)) problems.push('Input schema must be valid JSON describing an object.');
     return problems;
   }
@@ -166,6 +168,7 @@ function toDraft(f: ToolForm): ToolDraftInput {
       connectionId: f.pin.connectionId,
       definitionOperationKey: f.pin.operationKey,
       ...(f.pin.maxRecords.trim() === '' ? {} : { maxRecordsPerCall: Number(f.pin.maxRecords) }),
+      ...(f.pin.fixed.length === 0 ? {} : { fixedParameters: fixedRowsToObject(f.pin.fixed) }),
     };
   }
   return {
@@ -602,6 +605,12 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
             </table>
           </div>
         )}
+        {versions.filter((v) => v.isDefinitionBacked && fixedRowsFromJson(v.fixedParametersJson).length > 0).map((v) => (
+          <p key={`fixed-${v.toolVersionId}`} className="text-sm text-ink-soft" data-testid="fixed-parameters-readonly">
+            {`Version ${v.versionNumber} fixes these parameters (not offered to the model, read-only): `}
+            {fixedRowsFromJson(v.fixedParametersJson).map((r) => `${r.name} = ${r.value}`).join(', ')}
+          </p>
+        ))}
         {versions.filter((v) => v.isDefinitionBacked && v.definitionRefusalCode).map((v) => (
           <Alert key={v.toolVersionId} tone="warning" title={`Version ${v.versionNumber} cannot run`}>
             {definitionRefusalMessage(v.definitionRefusalCode)}

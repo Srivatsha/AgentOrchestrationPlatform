@@ -171,3 +171,43 @@ export function readOperationChoices(manifestJson: string): { key: string; displ
   const m = parseManifestObject(manifestJson);
   return m ? readOperations(m).map((o) => ({ key: o.key, displayName: o.displayName || o.key, description: o.description })) : [];
 }
+
+/** One parameter an operation declares (for the tool editor's fixed-parameter picker). */
+export interface OperationParameter {
+  name: string;
+  /** string, integer, number or boolean (a missing or unknown type reads as string). */
+  type: string;
+  required: boolean;
+  description: string;
+  /** The allowed values as text; empty when the parameter has no enum. */
+  enumValues: string[];
+}
+
+/**
+ * Lists the parameters one operation of a manifest declares.
+ * @param manifestJson A version's manifest text.
+ * @param operationKey The operation key.
+ * @returns The declared parameters in manifest order; empty when the operation or its parameters are missing.
+ * @remarks Steps: parse; find the operation by key; keep entries that have a string name; read type, required, description and the enum as text.
+ */
+export function readOperationParameters(manifestJson: string, operationKey: string): OperationParameter[] {
+  const m = parseManifestObject(manifestJson);
+  if (!m || !Array.isArray(m.operations)) return [];
+  const op = (m.operations as unknown[]).find((o) => typeof o === 'object' && o !== null && text((o as Manifest).key) === operationKey) as Manifest | undefined;
+  if (!op || !Array.isArray(op.parameters)) return [];
+  const out: OperationParameter[] = [];
+  for (const p of op.parameters as unknown[]) {
+    if (typeof p !== 'object' || p === null) continue;
+    const d = p as Manifest;
+    const name = text(d.name);
+    if (name === '') continue;
+    out.push({
+      name,
+      type: ['integer', 'number', 'boolean'].includes(text(d.type)) ? text(d.type) : 'string',
+      required: d.required === true,
+      description: text(d.description),
+      enumValues: Array.isArray(d.enum) ? (d.enum as unknown[]).map((v) => String(v)) : [],
+    });
+  }
+  return out;
+}
