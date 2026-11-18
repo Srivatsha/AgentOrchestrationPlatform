@@ -40,5 +40,8 @@ Clear-LabFolder (Join-Path $script:LocalDir 'sent')
 Assert-LabDatabase $script:DatabaseName
 $admin = Get-AdminConnection -UseContainerSql:$UseContainerSql -Database $script:DatabaseName
 Write-Step 'reseeding the ERP database (--reset)'
-Invoke-LabTool 'erp-db' @('seed', '--reset', '--connection', $admin)
+# The admin connection goes to the tool through the environment, not the command line (which other processes can read).
+$prevAdmin = $env:DEMOLAB_ERP_ADMIN_CONNECTION
+$env:DEMOLAB_ERP_ADMIN_CONNECTION = $admin
+try { Invoke-LabTool 'erp-db' @('seed', '--reset') } finally { $env:DEMOLAB_ERP_ADMIN_CONNECTION = $prevAdmin }
 Write-Step 'reset complete; the lab is still running'

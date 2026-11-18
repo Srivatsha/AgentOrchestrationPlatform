@@ -31,6 +31,14 @@ const string SessionCookie = "dl_session";
 const string CsrfCookie = "dl_csrf";
 const int PageSize = 10;
 
+// Unhandled errors become a plain 500 page without detail or stack trace (Development would otherwise show the
+// developer exception page, for example on a POST /login with a non-form body).
+app.UseExceptionHandler(errorApp => errorApp.Run(async ctx =>
+{
+    ctx.Response.StatusCode = StatusCodes.Status500InternalServerError;
+    await Html.Page("Supplier Portal - Error", "<h1>Something went wrong</h1><p>Please try again.</p>", 500).ExecuteAsync(ctx);
+}));
+
 // Hardening headers on every response.
 app.Use(async (ctx, next) =>
 {

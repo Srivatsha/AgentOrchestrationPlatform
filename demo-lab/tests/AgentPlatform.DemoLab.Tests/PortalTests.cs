@@ -1,5 +1,6 @@
 // File: PortalTests.cs. Tests of the fake supplier portal through WebApplicationFactory with a temporary invoice folder:
-// login success and failure, CSRF, list, pagination, filter, PDF download, path traversal, logout and drop-in files.
+// login success and failure, CSRF, list, pagination, filter, PDF download, path traversal, logout and drop-in files,
+// no stack traces on errors; plus the seeder's database-name guard (kept here because it needs no SQL fixture).
 using System.Net;
 using System.Text.RegularExpressions;
 using AgentPlatform.DemoLab.SupplierPortal;
@@ -183,4 +184,25 @@ public class PortalTests : IDisposable
         await c.PostAsync("/logout", new FormUrlEncodedContent(new Dictionary<string, string> { ["csrf"] = token }));
         Assert.Equal(HttpStatusCode.Redirect, (await c.GetAsync("/invoices")).StatusCode);
     }
+
+    /// <summary>An unhandled error (login posted as JSON, not a form) returns a plain 500 page with no stack trace.</summary>
+    [Fact]
+    public async Task UnhandledError_ShowsNoStackTrace()
+    {
+        var r = await Client().PostAsync("/login", new StringContent("{}", System.Text.Encoding.UTF8, "application/json"));
+        var body = await r.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.InternalServerError, r.StatusCode);
+        Assert.DoesNotContain("Exception", body);
+        Assert.DoesNotContain(" at ", body);
+    }
+
+    /// <summary>The seeder refuses every database name except DemoLabErp and DemoLabErpTest_* (no SQL needed).</summary>
+    [Theory]
+    [InlineData("AgentPlatformDev")]
+    [InlineData("AgentPlatformOwnerTest")]
+    [InlineData("master")]
+    [InlineData("")]
+    [InlineData("DemoLabErpX")]
+    public void Seeder_RefusesOtherDatabases(string name) =>
+        Assert.Throws<InvalidOperationException>(() => AgentPlatform.DemoLab.ErpDb.ErpSeeder.EnsureLabDatabaseName(name));
 }

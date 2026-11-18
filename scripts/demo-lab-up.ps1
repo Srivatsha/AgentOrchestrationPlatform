@@ -73,11 +73,16 @@ if ($UseContainerSql) {
 New-LabDatabase
 $admin = Get-AdminConnection -UseContainerSql:$UseContainerSql -Database $script:DatabaseName
 Write-Step 'seeding ERP data (skipped when already seeded) and creating the read-only login'
-Invoke-LabTool 'erp-db' @('seed', '--connection', $admin)
+# The admin connection goes to the tool through the environment, not the command line (which other processes can read).
 $secrets = Read-LabEnv
 $prev = $env:DEMOLAB_READER_PASSWORD
-$env:DEMOLAB_READER_PASSWORD = $secrets['DEMOLAB_READER_PASSWORD']
-try { Invoke-LabTool 'erp-db' @('readonly-login', '--connection', $admin) } finally { $env:DEMOLAB_READER_PASSWORD = $prev }
+$prevAdmin = $env:DEMOLAB_ERP_ADMIN_CONNECTION
+$env:DEMOLAB_ERP_ADMIN_CONNECTION = $admin
+try {
+    Invoke-LabTool 'erp-db' @('seed')
+    $env:DEMOLAB_READER_PASSWORD = $secrets['DEMOLAB_READER_PASSWORD']
+    Invoke-LabTool 'erp-db' @('readonly-login')
+} finally { $env:DEMOLAB_READER_PASSWORD = $prev; $env:DEMOLAB_ERP_ADMIN_CONNECTION = $prevAdmin }
 
 $invoiceDir = Join-Path $script:LocalDir 'portal\invoices'
 New-Item -ItemType Directory -Force -Path $invoiceDir | Out-Null

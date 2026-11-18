@@ -1,5 +1,6 @@
-// File: ErpSeeder.cs. Applies the demo lab ERP schema and bulk-loads the deterministic data set into whatever database
-// the supplied connection string names. Also creates the read-only login. Development only.
+// File: ErpSeeder.cs. Applies the demo lab ERP schema and bulk-loads the deterministic data set into the lab database
+// the supplied connection string names (only DemoLabErp or DemoLabErpTest_*; anything else is refused). Also creates the
+// read-only login. Development only.
 using System.Data;
 using System.Reflection;
 using Microsoft.Data.SqlClient;
@@ -11,14 +12,16 @@ public static class ErpSeeder
 {
     /// <summary>
     /// Creates the schema (idempotent) and loads the data.
-    /// Steps: optional reset (drop lab tables only); run 001_schema.sql; if the Vendors table is already populated skip
+    /// Steps: refuse any database but the lab one (by name, then by DB_NAME()); optional reset (drop lab tables only); run 001_schema.sql; if the Vendors table is already populated skip
     /// loading, otherwise generate the data set from the seed and bulk-insert in foreign-key order inside one transaction.
     /// </summary>
     /// <returns>True when data was loaded, false when the database was already seeded.</returns>
     public static async Task<bool> SeedAsync(string connectionString, bool reset, int seed = ErpDataGenerator.DefaultSeed)
     {
+        EnsureLabDatabaseName(new SqlConnectionStringBuilder(connectionString).InitialCatalog);
         await using var conn = new SqlConnection(connectionString);
         await conn.OpenAsync();
+        await EnsureConnectedToLabDatabaseAsync(conn);
         if (reset) await RunScriptAsync(conn, "sql.000_reset.sql");
         await RunScriptAsync(conn, "sql.001_schema.sql");
 
@@ -59,16 +62,40 @@ public static class ErpSeeder
 
     /// <summary>
     /// Creates (or updates the password of) the read-only login and user in the lab database.
-    /// Steps: reject passwords with quote characters or under 12 chars, substitute the template token, run in batches.
+    /// Steps: reject passwords with quote characters or under 12 chars, refuse any database but the lab one, substitute
+    /// the template token, run in batches.
     /// Requires an admin connection (server-level CREATE LOGIN).
     /// </summary>
     public static async Task CreateReadOnlyLoginAsync(string adminConnectionString, string password)
     {
         if (password.Length < 12 || password.IndexOfAny(new[] { '\'', '"', ';', '\\', '{', '}' }) >= 0)
             throw new ArgumentException("DEMOLAB_READER_PASSWORD must be at least 12 characters and contain none of ' \" ; \\ { }.");
+        EnsureLabDatabaseName(new SqlConnectionStringBuilder(adminConnectionString).InitialCatalog);
         await using var conn = new SqlConnection(adminConnectionString);
         await conn.OpenAsync();
+        await EnsureConnectedToLabDatabaseAsync(conn);
         await RunScriptAsync(conn, "sql.003_readonly_login.sql", ("{{READER_PASSWORD}}", password));
+    }
+
+    /// <summary>
+    /// Throws unless the database name is the lab database (DemoLabErp) or a test database (DemoLabErpTest_ prefix).
+    /// Steps: compare ordinally (case-insensitive); anything else, including an empty name (the login's default
+    /// database, often master) and every AgentPlatform* database, is refused. Keeps the tool from seeding a schema
+    /// into, or granting demolab_reader read access to, any other database even when run by hand.
+    /// </summary>
+    public static void EnsureLabDatabaseName(string? database)
+    {
+        var ok = !string.IsNullOrEmpty(database) &&
+                 (database.Equals("DemoLabErp", StringComparison.OrdinalIgnoreCase) ||
+                  database.StartsWith("DemoLabErpTest_", StringComparison.OrdinalIgnoreCase));
+        if (!ok) throw new InvalidOperationException($"Refusing to use database '{database}': only DemoLabErp (or DemoLabErpTest_*) is allowed.");
+    }
+
+    /// <summary>Re-checks the database the open connection actually landed in (DB_NAME()), in case the name was aliased.</summary>
+    private static async Task EnsureConnectedToLabDatabaseAsync(SqlConnection conn)
+    {
+        await using var cmd = new SqlCommand("SELECT DB_NAME()", conn);
+        EnsureLabDatabaseName(await cmd.ExecuteScalarAsync() as string);
     }
 
     /// <summary>
