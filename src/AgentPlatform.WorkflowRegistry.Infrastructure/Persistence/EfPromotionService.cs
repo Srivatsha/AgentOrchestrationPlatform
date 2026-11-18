@@ -94,7 +94,7 @@ public sealed class EfPromotionService : IPromotionService
 
         // Autosave stores incomplete graphs on purpose, so being saved says nothing about being fit
         // to run. Rollback skips this: it must always be able to return to what was running.
-        var readiness = await PromotionReadiness.CheckAsync(_db, GraphDocumentJsonMapper.FromJson(version.GraphDocument), _tenantContextAccessor.Current.Value, _pinResolver).ConfigureAwait(false);
+        var readiness = await PromotionReadiness.CheckAsync(_db, GraphDocumentJsonMapper.FromJson(version.GraphDocument), _tenantContextAccessor.Current.Value, _pinResolver, version.WorkflowId).ConfigureAwait(false);
         if (readiness.Issues.Count > 0)
         {
             throw new WorkflowVersionNotPromotableException(readiness.Issues);
@@ -247,7 +247,7 @@ public sealed class EfPromotionService : IPromotionService
             .ConfigureAwait(false);
 
         // Same derivation the panel and the gate use (including the scopes of pinned agent tools), so they cannot disagree.
-        var derived = await PromotionReadiness.CheckAsync(_db, GraphDocumentJsonMapper.FromJson(version.GraphDocument), _tenantContextAccessor.Current.Value, _pinResolver).ConfigureAwait(false);
+        var derived = await PromotionReadiness.CheckAsync(_db, GraphDocumentJsonMapper.FromJson(version.GraphDocument), _tenantContextAccessor.Current.Value, _pinResolver, version.WorkflowId).ConfigureAwait(false);
         foreach (var (targetType, scopeName) in derived.CredentialScopes.Select(s => (s.TargetType, s.ScopeName)))
         {
             if (!existing.Any(d => d.TargetType == targetType && d.ScopeName == scopeName))

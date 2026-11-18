@@ -137,6 +137,37 @@ public sealed class RegistryPromotionKit : IAsyncDisposable
         return (workflowId, version.Value);
     }
 
+    /// <summary>Creates a workflow definition (optionally in a project) and saves a draft version with one tool.run node followed by an end node.</summary>
+    /// <param name="authorId">The maker.</param>
+    /// <param name="properties">The tool.run node's Properties bag.</param>
+    /// <param name="projectId">The workflow's project, or null for none.</param>
+    /// <returns>The workflow id and its draft version id.</returns>
+    public async Task<(Guid WorkflowId, Guid VersionId)> SaveToolRunWorkflowAsync(Guid authorId, Dictionary<string, string> properties, Guid? projectId = null)
+    {
+        var workflowId = Guid.NewGuid();
+        _db.WorkflowDefinitions.Add(new WorkflowDefinitionRecord
+        {
+            WorkflowId = workflowId,
+            TenantId = new TenantId(_tenantId),
+            Name = $"toolrun-flow-{workflowId:N}",
+            CreatedBy = authorId,
+            CreatedAt = DateTime.UtcNow,
+            ProjectId = projectId
+        });
+        await _db.SaveChangesAsync();
+
+        var graph = new WorkflowGraphDocument(
+            "run1",
+            new[]
+            {
+                new GraphNode("run1", "tool.run", "Run tool", new Dictionary<string, string>(properties)),
+                new GraphNode("end", "terminal", "End", new Dictionary<string, string>())
+            },
+            new[] { new GraphEdge("e1", "run1", "end", EdgeConditionType.Always) });
+        var version = await _store.SaveDraftAsync(new WorkflowId(workflowId), graph, new UserId(authorId));
+        return (workflowId, version.Value);
+    }
+
     /// <summary>Reads the promotion check the Promote panel reads.</summary>
     /// <param name="workflowId">The workflow.</param>
     /// <param name="versionId">The version.</param>

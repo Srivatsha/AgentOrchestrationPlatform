@@ -14,6 +14,7 @@ import { TOKEN_CLASS, type CodeLanguage, type TokenKind } from '../../components
  */
 const NODE_TYPE_TOKEN: Readonly<Record<string, TokenKind>> = {
   'toolkit.http': 'key',
+  'tool.run': 'key',
   'notify.webhook': 'key',
   'harness.turn': 'keyword',
   'agent.invoke': 'keyword',
@@ -71,7 +72,7 @@ export function describeProperty(key: string, value: string): PropertyDisplay {
       // not JSON: fall through to the other rules
     }
   }
-  if (/^fields$/i.test(key) || /\{\{[^}]*\}\}/.test(value)) return { mode: 'code', language: 'expression' };
+  if (/^(fields|arguments)$/i.test(key) || /\{\{[^}]*\}\}/.test(value)) return { mode: 'code', language: 'expression' };
   if (/sql|query/i.test(key)) return { mode: 'code', language: 'sql' };
   if (/csharp|c#/i.test(key)) return { mode: 'code', language: 'csharp' };
   if (/script|javascript|\bjs\b|code/i.test(key)) return { mode: 'code', language: 'javascript' };

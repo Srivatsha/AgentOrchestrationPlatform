@@ -34,7 +34,8 @@ internal static class PromotionReadiness
     /// 2. Validate the graph, including the pins and every derived credential scope against the allowed list.
     /// 3. Derive the scopes with the same pins, so the panel and the declared scopes agree.
     /// </remarks>
-    public static async Task<PromotionCheck> CheckAsync(WorkflowRegistryDbContext db, WorkflowGraphDocument graph, Guid tenantId, IAgentPinResolver pinResolver)
+    /// <param name="workflowId">The workflow being checked, so its project can decide which project tools a tool.run node may pin (null: treated as a workflow with no project).</param>
+    public static async Task<PromotionCheck> CheckAsync(WorkflowRegistryDbContext db, WorkflowGraphDocument graph, Guid tenantId, IAgentPinResolver pinResolver, Guid? workflowId = null)
     {
         var allowed = await db.AllowedCredentialScopes.AsNoTracking()
             .Select(s => new { s.TargetType, s.ScopeName })
@@ -46,14 +47,50 @@ internal static class PromotionReadiness
         // Read-only operations-catalog lookup for each toolkit.http node; an unreadable catalog throws, so promotion fails closed.
         var toolkitNodes = await pinResolver.ResolveToolkitNodesAsync(graph, CancellationToken.None).ConfigureAwait(false);
 
-        var issues = PromotionGraphValidator.Validate(graph, allowed.Select(s => (s.TargetType, s.ScopeName)).ToList(), pins, toolkitNodes);
-        var scopes = CredentialScopeDeriver.Derive(graph, pins)
+        // tool.run nodes (build-run-tool-step): the pinned tool versions, read for this tenant through the same Catalog contract, and the workflow's own project.
+        var toolRunPins = await ResolveToolRunPinsAsync(graph, tenantId, pinResolver).ConfigureAwait(false);
+        var workflowProjectId = workflowId is { } id && toolRunPins is not null
+            ? await db.ActiveWorkflowDefinitions.AsNoTracking().Where(d => d.WorkflowId == id).Select(d => d.ProjectId).SingleOrDefaultAsync().ConfigureAwait(false)
+            : null;
+
+        var issues = PromotionGraphValidator.Validate(graph, allowed.Select(s => (s.TargetType, s.ScopeName)).ToList(), pins, toolkitNodes, toolRunPins, workflowProjectId);
+        var scopes = CredentialScopeDeriver.Derive(graph, pins, toolRunPins)
             .OrderBy(s => s.TargetType, StringComparer.Ordinal)
             .ThenBy(s => s.ScopeName, StringComparer.Ordinal)
             .Select(s => new CredentialScopeUse(s.TargetType, s.ScopeName))
             .ToList();
 
         return new PromotionCheck(issues, scopes);
+    }
+
+    /// <summary>
+    /// Reads the tool versions pinned by the graph's tool.run nodes, for one tenant, through the resolver port.
+    /// </summary>
+    /// <param name="graph">The graph whose nodes are inspected.</param>
+    /// <param name="tenantId">The tenant that must own every pinned tool.</param>
+    /// <param name="resolver">The Registry's port onto the Agent Catalog.</param>
+    /// <returns>The pins found, keyed by tool version id; null when the graph has no tool.run node.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Return null when there is no tool.run node (nothing to resolve).
+    /// 2. Collect the literal GUIDs from the nodes' ToolVersionId properties (anything else is the validator's to refuse).
+    /// 3. Ask the resolver for exactly those versions for this tenant.
+    /// </remarks>
+    private static async Task<IReadOnlyDictionary<Guid, ResolvedToolPin>?> ResolveToolRunPinsAsync(WorkflowGraphDocument graph, Guid tenantId, IAgentPinResolver resolver)
+    {
+        var nodes = graph.Nodes.Where(n => n.NodeType == CredentialScopeDeriver.ToolRunNodeType).ToList();
+        if (nodes.Count == 0)
+        {
+            return null;
+        }
+
+        var ids = nodes
+            .Select(n => n.Properties.TryGetValue("ToolVersionId", out var text) && Guid.TryParse(text, out var id) ? id : (Guid?)null)
+            .Where(id => id is not null)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToList();
+        return ids.Count == 0 ? new Dictionary<Guid, ResolvedToolPin>() : await resolver.ResolveToolVersionsAsync(tenantId, ids, CancellationToken.None).ConfigureAwait(false);
     }
 
     /// <summary>

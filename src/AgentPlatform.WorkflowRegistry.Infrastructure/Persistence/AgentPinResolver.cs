@@ -70,6 +70,44 @@ public sealed class AgentPinResolver : IAgentPinResolver
         new ToolCatalogReader(new SqlToolCatalogStore(connectionString)),
         new SqlConnectorAvailabilityReader(connectionString));
 
+    /// <summary>Maps a catalog tool version onto the facts promotion needs about it.</summary>
+    /// <param name="t">The tool version as the catalog reader returns it.</param>
+    /// <returns>The resolved pin (including project, tool id and whether the operation has a runtime).</returns>
+    private static ResolvedToolPin MapTool(ToolVersionDefinition t) => new(
+        t.ToolVersionId,
+        string.IsNullOrEmpty(t.ToolName) ? t.ToolVersionId.ToString() : t.ToolName,
+        t.Status == DefinitionStatus.Published,
+        t.CredentialTargetType,
+        t.CredentialScopeName,
+        t.IsArchived,
+        t.AvailabilityRefusalCode is not null,
+        t.EffectiveOperationKey,
+        t.AvailabilityRefusalCode,
+        t.DefinitionRefusalCode,
+        t.ProjectId,
+        t.ToolId,
+        ConnectorOperationRule.HasRuntime(t.ConnectorType, t.EffectiveOperationKey));
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the tool versions for the tenant through IToolCatalogReader.GetVersionsAsync, in batches within the reader's limit; a version of another tenant never comes back.
+    /// 2. Map each to a ResolvedToolPin (the same mapping an agent's pinned tools use).
+    /// </remarks>
+    public async Task<IReadOnlyDictionary<Guid, ResolvedToolPin>> ResolveToolVersionsAsync(Guid tenantId, IReadOnlyCollection<Guid> toolVersionIds, CancellationToken cancellationToken)
+    {
+        var result = new Dictionary<Guid, ResolvedToolPin>();
+        foreach (var batch in toolVersionIds.Distinct().Chunk(ToolCatalogReader.MaxVersionIdsPerLookup))
+        {
+            foreach (var tool in await _tools.GetVersionsAsync(tenantId, batch, cancellationToken).ConfigureAwait(false))
+            {
+                result[tool.ToolVersionId] = MapTool(tool);
+            }
+        }
+
+        return result;
+    }
+
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
@@ -95,19 +133,7 @@ public sealed class AgentPinResolver : IAgentPinResolver
                 resolved.AddRange(await _tools.GetVersionsAsync(tenantId, batch, cancellationToken).ConfigureAwait(false));
             }
 
-            var pinned = resolved
-                .Select(t => new ResolvedToolPin(
-                    t.ToolVersionId,
-                    string.IsNullOrEmpty(t.ToolName) ? t.ToolVersionId.ToString() : t.ToolName,
-                    t.Status == DefinitionStatus.Published,
-                    t.CredentialTargetType,
-                    t.CredentialScopeName,
-                    t.IsArchived,
-                    t.AvailabilityRefusalCode is not null,
-                    t.EffectiveOperationKey,
-                    t.AvailabilityRefusalCode,
-                    t.DefinitionRefusalCode))
-                .ToList();
+            var pinned = resolved.Select(MapTool).ToList();
 
             result[version.AgentVersionId] = new ResolvedAgentPin(
                 version.AgentVersionId,

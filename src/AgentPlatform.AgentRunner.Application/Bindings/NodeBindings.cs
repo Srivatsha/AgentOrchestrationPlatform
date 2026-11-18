@@ -13,6 +13,8 @@
 //   * notify.webhook : Message, Title      (WebhookUrl is NOT bindable: a notification target stays fixed)
 //   * harness.turn : TaskInput             (SystemInstructions is config and NOT bindable)
 //   * agent.invoke: TaskInput             (AgentId and AgentVersionId are pinned config and NOT bindable)
+//   * tool.run: Arguments                 (ToolId, ToolVersionId and MaxRecords are pinned config and NOT bindable; special: the lines are
+//                                          evaluated to ONE JSON object by TryBuildToolArguments, so the executor gets typed arguments)
 //   * decision : Field                     (special: see ResolveForNode)
 //   * transform.set : Fields               (evaluated by TransformNode, not by property substitution)
 // A credential asset is rejected by BindingResolver wherever it appears, so the secret-bearing
@@ -32,6 +34,12 @@ public static class NodeBindings
     /// <summary>The data-transform node's type id (must match the Studio's transformSetNodeType).</summary>
     public const string TransformNodeType = "transform.set";
 
+    /// <summary>The run-tool node's type id (must match the Studio's registry and the executor).</summary>
+    public const string ToolRunNodeType = "tool.run";
+
+    /// <summary>Most argument lines one tool.run node may define.</summary>
+    public const int MaxToolArguments = 50;
+
     private static readonly IReadOnlyDictionary<string, string[]> Bindable = new Dictionary<string, string[]>(StringComparer.Ordinal)
     {
         ["toolkit.http"] = new[] { "Url", "Body" },
@@ -39,6 +47,9 @@ public static class NodeBindings
         ["harness.turn"] = new[] { "TaskInput" },
         // AgentId and AgentVersionId are pinned configuration and are deliberately NOT bindable.
         ["agent.invoke"] = new[] { "TaskInput" },
+        // tool.run: only Arguments (one "name = value" per line, evaluated to a JSON object by TryBuildToolArguments).
+        // ToolId, ToolVersionId and MaxRecords are pinned configuration and are deliberately NOT bindable.
+        [ToolRunNodeType] = new[] { "Arguments" },
         ["decision"] = new[] { "Field" },
         [TransformNodeType] = new[] { "Fields" }
     };
@@ -116,6 +127,24 @@ public static class NodeBindings
 
         foreach (var key in BindableKeys(nodeType))
         {
+            if (nodeType == ToolRunNodeType)
+            {
+                // Arguments is ALWAYS evaluated (a literal line has to become a JSON member too), so the executor receives one JSON object.
+                if (properties.TryGetValue(key, out var argumentLines) && !string.IsNullOrWhiteSpace(argumentLines))
+                {
+                    if (!TryBuildToolArguments(argumentLines, scope, out var argumentsJson, out error))
+                    {
+                        error = $"Property '{key}': {error}";
+                        return false;
+                    }
+
+                    copy ??= new Dictionary<string, string>(properties, StringComparer.Ordinal);
+                    copy[key] = argumentsJson;
+                }
+
+                continue;
+            }
+
             if (nodeType == TransformNodeType || !properties.TryGetValue(key, out var value) || !BindingTemplate.ContainsBinding(value))
             {
                 continue;
@@ -214,6 +243,71 @@ public static class NodeBindings
 
         return true;
     }
+
+    /// <summary>
+    /// Evaluates a tool.run node's <c>Arguments</c> text into the JSON object the tool is called with. Pure: it reads only the
+    /// binding scope, so the orchestrator can call it inside RunTask and replay it to the same answer.
+    /// </summary>
+    /// <param name="argumentLines">One <c>name = value</c> per line (same syntax as the transform node's Fields).</param>
+    /// <param name="scope">What bindings may read.</param>
+    /// <param name="argumentsJson">The JSON object on success.</param>
+    /// <param name="error">An author-readable reason on failure (never a value).</param>
+    /// <returns>True when every line parsed and every binding resolved.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Parse the lines (duplicates, bad names and more than <see cref="MaxToolArguments"/> are refused).
+    /// 2. A value that is exactly one binding keeps its JSON type; a literal true, false or plain number keeps its type;
+    ///    anything else is text (with any bindings interpolated). A credential asset is refused by the resolver.
+    /// 3. Write the members in line order as one JSON object.
+    /// </remarks>
+    public static bool TryBuildToolArguments(string argumentLines, BindingScope scope, out string argumentsJson, out string error)
+    {
+        argumentsJson = "{}";
+        if (!TryParseTransformFields(argumentLines, out var fields, out error))
+        {
+            return false;
+        }
+
+        if (fields.Count > MaxToolArguments)
+        {
+            error = $"A tool.run node may define at most {MaxToolArguments} arguments.";
+            return false;
+        }
+
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            foreach (var (name, expression) in fields)
+            {
+                string json;
+                if (!BindingTemplate.ContainsBinding(expression) && IsPlainJsonScalar(expression))
+                {
+                    json = expression;
+                }
+                else if (!BindingResolver.TryResolveJson(expression, scope, out json, out var fieldError))
+                {
+                    error = $"Argument '{name}': {fieldError}";
+                    return false;
+                }
+
+                writer.WritePropertyName(name);
+                using var value = JsonDocument.Parse(json);
+                value.RootElement.WriteTo(writer);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        argumentsJson = Encoding.UTF8.GetString(stream.ToArray());
+        error = string.Empty;
+        return true;
+    }
+
+    /// <summary>True for the literals true, false or a plain decimal number such as 5, -2 or 3.14 (no leading zeros, no exponent).</summary>
+    /// <param name="text">The literal text.</param>
+    private static bool IsPlainJsonScalar(string text) =>
+        text is "true" or "false" || System.Text.RegularExpressions.Regex.IsMatch(text, @"^-?(0|[1-9][0-9]{0,14})(\.[0-9]{1,15})?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.NonBacktracking);
 
     /// <summary>True for a field name a transform may set. Limited to plain names so a field can later be referenced by a binding.</summary>
     private static bool IsValidFieldName(string name) =>

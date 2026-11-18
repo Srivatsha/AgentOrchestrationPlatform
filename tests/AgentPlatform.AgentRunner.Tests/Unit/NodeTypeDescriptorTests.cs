@@ -65,7 +65,7 @@ public sealed class NodeTypeDescriptorTests
 
         Assert.Empty(implemented.Except(described));
         Assert.Empty(described.Except(implemented));
-        Assert.Equal(13, described.Count);
+        Assert.Equal(14, described.Count);
     }
 
     /// <summary>A descriptor says "Orchestration" exactly for the control node types, and "Activity" for every type an executor runs.</summary>
@@ -102,6 +102,7 @@ public sealed class NodeTypeDescriptorTests
             ["toolkit.http"] = new[] { "Url", "Method", "Body", "ConnectorType", "ConnectorOperationKey", "ScopeName" },
             ["harness.turn"] = new[] { "SystemInstructions", "TaskInput", "ComplexityHint", "MaxContextTokens", "ReservedForCompletionTokens" },
             ["agent.invoke"] = new[] { "AgentId", "AgentVersionId", "TaskInput" },
+            ["tool.run"] = new[] { "ToolId", "ToolVersionId", "Arguments", "MaxRecords" },
             ["notify.webhook"] = new[] { "WebhookUrl", "Message", "Title" },
             ["decision"] = new[] { "Field", "Operator", "ExpectedValue" },
             ["approval.human"] = new[] { "AssigneeRule", "SlaWindowMinutes" },

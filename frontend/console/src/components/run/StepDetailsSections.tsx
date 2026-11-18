@@ -8,11 +8,14 @@
  * "Not recorded for this run" (older run) are four different statements and are never merged.
  * Updated 2026-11-11 (build-asset-secrets): "Secret withheld" chips for withheldProperties on the Input.
  * Updated 2026-11-18 (build-connector-framework): an output that names an `artifactId` shows a Download control (needs `artifacts.download`).
+ * Updated 2026-11-18 (build-run-tool-step): a Run tool step's result envelope shows its record count, a truncated notice and
+ * "Download full result" (ToolResultSummary); a failed Run tool attempt shows its error code (`CODE: message`) as its own label.
  */
 import { useRunStepDetails } from '../../hooks/useRunStepDetails';
 import type { RunStepDetailsDto, StepAttemptDto, StepUsageDto } from '../../api/IRunStepDetailsClient';
 import { Button, CodeBlock, JsonView } from '../ui';
 import { ArtifactLinks } from '../agenthub/connectors/ArtifactParts';
+import { parseToolResultEnvelope, ToolResultSummary } from './ToolResultSummary';
 
 /** Gateway cut length, named in the shortened notice. */
 const CUT_CHARS = '8,000';
@@ -98,6 +101,16 @@ function Payload({ title, testId, text, truncated, withheld, withheldProperties 
 }
 
 /**
+ * Reads the stable error code a Run tool failure puts first in its message.
+ * @param message The attempt's error message, or null.
+ * @returns The code of a message shaped `CODE: text` (capitals, digits and underscores, at least two parts), else null.
+ */
+function errorCodeOf(message: string | null | undefined): string | null {
+  const m = message ? /^([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+):/.exec(message) : null;
+  return m ? m[1] : null;
+}
+
+/**
  * The attempts list.
  * @param props The attempts.
  * @returns One line per attempt: "Attempt 2 of 3" (or "Attempt 2" when the maximum is unknown), outcome, timing, error.
@@ -119,7 +132,16 @@ function Attempts({ attempts }: { attempts: readonly StepAttemptDto[] }) {
             {(a.errorCategory || a.errorMessage) && (
               <p className="mt-1 text-ink">
                 {a.errorCategory && <span className="font-medium">{a.errorCategory}. </span>}
-                {a.errorMessage}
+                {errorCodeOf(a.errorMessage) ? (
+                  <>
+                    <span className="font-mono text-xs font-medium" data-testid="drawer-attempt-error-code">
+                      {errorCodeOf(a.errorMessage)}
+                    </span>
+                    {a.errorMessage!.slice(errorCodeOf(a.errorMessage)!.length)}
+                  </>
+                ) : (
+                  a.errorMessage
+                )}
               </p>
             )}
           </li>
@@ -231,11 +253,12 @@ export function StepDetailsSections({ runId, nodeId, visit }: StepDetailsSection
     );
   }
   const d: RunStepDetailsDto = result.details;
+  const envelope = d.outputWithheld ? null : parseToolResultEnvelope(d.output, d.outputTruncated);
   return (
     <>
       <Payload title="Input" testId="drawer-step-input" text={d.input} truncated={d.inputTruncated} withheld={d.inputWithheld} withheldProperties={d.withheldProperties ?? []} />
       <Payload title="Output" testId="drawer-step-output" text={d.output} truncated={d.outputTruncated} withheld={d.outputWithheld} />
-      {!d.outputWithheld && <ArtifactLinks text={d.output} />}
+      {!d.outputWithheld && (envelope ? <ToolResultSummary result={envelope} /> : <ArtifactLinks text={d.output} />)}
       <Attempts attempts={d.attempts} />
       <Usage recorded={d.usageRecorded} usage={d.usage} />
     </>
