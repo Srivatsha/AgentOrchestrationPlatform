@@ -5,6 +5,23 @@
   "signIn": "Dev sign-in: choose a tenant and a user by name. Seeded users cover Admin, Project Owner, Author, Approver and Viewer; switch users from the header to test permissions.",
   "items": [
     {
+      "id": "pagination",
+      "area": "Navigation",
+      "status": "branch",
+      "since": "feat/pagination",
+      "title": "Pagination on every grid",
+      "where": "Side-port Console http://localhost:5190 (persistent test database)",
+      "as": "Admin",
+      "steps": [
+        "Open Users, Assets, Approvals and Agent Hub Agents or Tools: the Pager shows \"Showing 1-N of M\" with 25/50/100.",
+        "On a list with more than 25 rows go to page 2, reload, then use Back: the page is kept.",
+        "Type in a search or switch tab: back to page 1.",
+        "Open Models routes, Personas and archived projects: each has the Pager.",
+        "Optional API check: GET /api/v1/assets?page=2&pageSize=2, then pageSize=500 (capped at 100)."
+      ],
+      "expect": "Growing lists load one page from the server at a time; small lists page in the browser; the page survives reload and Back."
+    },
+    {
       "id": "run-tool-step",
       "area": "Workflow Studio",
       "status": "master",
