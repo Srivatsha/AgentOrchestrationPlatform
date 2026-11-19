@@ -62,7 +62,7 @@ The Broker uses the same adapters on a separate path. Put overrides under `Secre
 
 ## Connector credentials (Broker)
 
-Status: on branch `feat/connector-credentials`, not yet merged. Design record: ADR 0001 addendum and `docs/architecture/threat-model-connector-credentials.md` (ids CC-nn and CC-Fnn below). Every security-relevant event on these paths is a row in `audit.AuditEvents`: see `docs/audit.md`.
+Status: since `03c9da80`. Design record: ADR 0001 addendum and `docs/architecture/threat-model-connector-credentials.md` (ids CC-nn and CC-Fnn below). Every security-relevant event on these paths is a row in `audit.AuditEvents`: see `docs/audit.md`.
 
 ### How a connector call gets its secret
 

@@ -1,6 +1,6 @@
 # Platform audit
 
-Status: built in `build-connector-credentials` part 1b (branch `feat/connector-credentials`). It is used today on the
+Status: built in `build-connector-credentials` part 1b (merged at `03c9da80`). It is used today on the
 **credential paths only** (Credential Broker, the Runner's secret delivery, platform secret reads). `build-platform-audit`
 moves the other components (approvals, publishing, membership, ...) onto the same component.
 
