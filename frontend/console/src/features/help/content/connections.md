@@ -30,7 +30,7 @@ If a connection has no Active revision, the page says so, and no tool can run ag
 - **OK**: the server answered.
 - **Host not allowed** or **private address**: the platform refuses that host. Check the base URL.
 - **Name not found**, **cannot connect**, **secure connection failed**, **timeout**: the network or the server is the problem.
-- **Error status**: the server is reachable but answered with an error. For an **Active** revision a 401 or 403 means the server rejected the credential: check the credential scope and that the secret in the vault is current. A **Draft** revision is tested with its credential only when the host is on the credential scope's **allowed hosts**; otherwise it is tested without it and the page says: **This host is not allowed for credential orders-read; ask an Admin to allow it.**
+- **Error status**: the server is reachable but answered with an error. For an **Active** revision a 401 or 403 means the server rejected the credential: check the credential scope and that the secret in the vault is current. Any revision, Draft or Active, is tested with its credential only when the host is on the credential scope's **allowed hosts**; otherwise it is tested without it (a 401 or 403 is then expected) and the page says: **This host is not allowed for credential orders-read; ask an Admin to allow it.** If the scope has no list, it adds **No allowed hosts are set for this credential yet.**
 - **Redirect**: redirects are not followed; use the final address.
 - **Expired**: no test runner finished in time. This is not a failure of your connection; try again.
 

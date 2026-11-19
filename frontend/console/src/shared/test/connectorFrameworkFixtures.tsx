@@ -148,6 +148,9 @@ export const CONNECTION: ConnectionSummary = {
   createdAt: '2026-11-12T09:00:00Z',
   isArchived: false,
   rowVersion: '00000000000000C1',
+  typeKey: 'rest-api',
+  target: 'https://api.example.com/v1',
+  toolCount: 3,
 };
 
 /** Builds a revision. The credential fields hold names only. */

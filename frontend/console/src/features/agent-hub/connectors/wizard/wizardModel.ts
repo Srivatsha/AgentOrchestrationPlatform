@@ -10,6 +10,7 @@
 import type {
   ConnectionFormField,
   ConnectionTypeCard,
+  SubmissionView,
   WizardOperationInput,
   WizardSaveInput,
   WizardTestRequest,
@@ -323,4 +324,35 @@ export function describeImportOutcome(code: string | null): string {
     IMPORT_URL_SIGNED: 'Signed or credentialed links are not accepted; upload the file instead.',
   };
   return (code && text[code]) || 'The platform could not read a spec from that link. Check the address, or upload the file instead.';
+}
+
+/** One person in the approver's "Who worked on this" list. */
+export interface ContributorLabel {
+  userId: string;
+  name: string;
+  /** The first 8 characters of the user id. */
+  shortId: string;
+  /** True when the short id must be shown too: the name is "Unknown user" (or empty) or another person has the same name. */
+  showId: boolean;
+  /** True for the submitter. */
+  submitted: boolean;
+}
+
+/**
+ * Labels the contributors of a submission for display.
+ * @param view The submission view.
+ * @returns One label per person, in the server's order.
+ * @remarks Steps: take the names the server sent (contributorNames, same order as the ids), or the ids alone from an older server; mark the submitter; show the short id as secondary text when the name is "Unknown user", empty, or shared by two or more people.
+ */
+export function contributorLabels(view: SubmissionView): ContributorLabel[] {
+  const people = view.contributorNames && view.contributorNames.length > 0 ? view.contributorNames : view.contributors.map((userId) => ({ userId, displayName: '' }));
+  const counts = new Map<string, number>();
+  people.forEach((p) => counts.set(p.displayName, (counts.get(p.displayName) ?? 0) + 1));
+  return people.map((p) => ({
+    userId: p.userId,
+    name: p.displayName || p.userId.slice(0, 8),
+    shortId: p.userId.slice(0, 8),
+    showId: p.displayName !== '' && (p.displayName === 'Unknown user' || (counts.get(p.displayName) ?? 0) > 1),
+    submitted: p.userId === view.submission.submittedBy,
+  }));
 }

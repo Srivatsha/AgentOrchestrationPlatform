@@ -1,7 +1,7 @@
 /**
  * File: ImportSpecPanel.tsx
  * Added 2026-11-19 (build-connection-wizard). Discover option "Import a spec" (REST): an OpenAPI 3 or Postman file from
- * the user's computer (the existing offline file import, read in the browser, at most 2 MiB), or a link to one. A link
+ * the user's computer (read in the browser, at most 2 MiB, checked by the server's preview route that stores nothing), or a link to one. A link
  * is fetched by the Runner only (never by this page or the Platform API), under the platform's allowed hosts, with no
  * redirects and no credential; the page waits for the job and words every refusal. Either way the result is a manifest
  * of the spec's read operations, handed up as text; the user then ticks the operations to keep.
@@ -32,16 +32,16 @@ function readFileText(file: File): Promise<string> {
 
 /**
  * The import panel.
- * @param props The saved connection id, the connection name (names the draft the file import makes), the callback that receives the imported manifest, and the poll interval.
+ * @param props The saved connection id, the callback that receives the imported manifest, and the poll interval.
  * @returns A file import and an import by link, each with its result or refusal.
  * @remarks
  * Steps:
- * 1. File: refuse above 2 MiB before sending; import it as a Draft definition through the existing file import, then read that draft's manifest. (The file import creates a standalone draft definition; see the report's contract gap.)
+ * 1. File: refuse above 2 MiB before sending; send the text to the preview route (`import/preview`), which stores nothing, and hand up its manifest. The persisting import routes are never called from the wizard.
  * 2. Link: post the job (400 signed or invalid link, 409 one already open, 429 limit), poll it until Completed, Failed or Expired, and word the outcome code.
  * 3. A Completed job's manifest, with its warnings and skipped operations, goes up through `onImported`.
  */
-export function ImportSpecPanel({ connectionId, connectionName, onImported, pollMs = 1500 }: { connectionId: string; connectionName: string; onImported(spec: ImportedSpec): void; pollMs?: number }) {
-  const { connectorDefinitionsClient, connectionWizardClient } = useClients();
+export function ImportSpecPanel({ connectionId, onImported, pollMs = 1500 }: { connectionId: string; onImported(spec: ImportedSpec): void; pollMs?: number }) {
+  const { connectionWizardClient } = useClients();
   const [format, setFormat] = useState<'openapi' | 'postman'>('openapi');
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
@@ -101,10 +101,8 @@ export function ImportSpecPanel({ connectionId, connectionName, onImported, poll
     setBusy(true);
     try {
       const text = await readFileText(file);
-      const key = `wizard_import_${Math.random().toString(16).slice(2, 10)}`;
-      const result = await connectorDefinitionsClient.importFile(format, text, { key, displayName: `Import for ${connectionName}`, description: 'Spec imported by the connection wizard.' });
-      const version = await connectorDefinitionsClient.getVersion(result.definitionVersionId);
-      if (alive.current) onImported({ manifestJson: version.manifestJson, warnings: result.warnings, skipped: result.skipped });
+      const preview = await connectionWizardClient.previewImport(format, text);
+      if (alive.current) onImported({ manifestJson: preview.manifestJson, warnings: preview.warnings, skipped: preview.skipped });
     } catch (e) {
       if (alive.current) setFailure(describeFrameworkFailure(e, 'import this file'));
     } finally {

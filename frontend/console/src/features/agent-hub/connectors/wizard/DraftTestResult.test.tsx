@@ -40,7 +40,14 @@ describe('DraftTestResult', () => {
 
   it('words a 401 as expected when the credential was not sent', () => {
     render(<DraftTestResult test={done({ credentialMode: 'HostNotAllowed' })} scope="orders-read" />);
-    expect(screen.getByTestId('test-outcome')).toHaveTextContent('tested without the credential');
+    expect(screen.getByTestId('test-outcome')).toHaveTextContent('The credential was not sent with this call');
+  });
+
+  it('showsNoAllowedHostsMessage: an ACTIVE revision with no allowed hosts gets the sentence and the tail, and no "Draft" wording', () => {
+    render(<DraftTestResult test={done({ credentialMode: 'NoAllowedHosts' })} scope="orders-read" revisionStatus="Active" />);
+    expect(screen.getByTestId('credential-message')).toHaveTextContent(`${EXACT} No allowed hosts are set for this credential yet.`);
+    expect(screen.getByTestId('test-outcome')).not.toHaveTextContent('Draft');
+    expect(screen.getByTestId('test-outcome')).toHaveTextContent('expected until an Admin allows this host');
   });
 
   it('says nothing about a credential when none was needed', () => {

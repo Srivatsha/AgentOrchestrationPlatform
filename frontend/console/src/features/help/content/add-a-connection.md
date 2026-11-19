@@ -35,11 +35,11 @@ A credential is only ever sent to a host that its credential scope allows. An **
 - A new host is **Pending** until a **different Admin** approves it: **A different Admin must approve this host: you added it yourself.**
 - A host can be a name, a name with a port, or a wildcard such as `*.example.com` (one level only; the page shows a warning for it).
 - **Remove** takes effect at once and asks you to confirm. Removing the last host does not turn the restriction off.
-- A scope with no hosts shows **No allowed hosts set**: active connections still receive it on any permitted host, and Draft tests run without it, until an Admin sets the list.
+- A scope with no hosts shows **No allowed hosts set**: active connections still receive it on any permitted host until an Admin sets the list. Tests and sample requests are different: they never send the credential to a scope with no list, whether the connection is a draft or already approved.
 
-## Testing a draft with its credential
+## Testing with the credential
 
-A draft can be tested **with its real credential**, but only when the address is on the credential scope's allowed list. Otherwise the test still runs, **without** the credential, and says so: **This host is not allowed for credential orders-read; ask an Admin to allow it.** If the scope has no list at all, the message adds that no allowed hosts are set yet. A test only ever reads (GET or HEAD), never follows a redirect, and never shows the secret or the full answer.
+A test, or a sample request in Discover, is sent **with its real credential** only when the address is on the credential scope's allowed list. This holds for a draft and for an approved (active) connection alike. Otherwise it still runs, **without** the credential, and says so: **This host is not allowed for credential orders-read; ask an Admin to allow it.** If the scope has no list at all, the message adds: **No allowed hosts are set for this credential yet.** So a test request or sample request needs an allowed-hosts list to send the credential, even for an approved connection. A 401 or 403 in that case is expected, because nothing was sent. Ask an Admin to set the list, then test again. A test only ever reads (GET or HEAD), never follows a redirect, and never shows the secret or the full answer.
 
 ## REST API
 
@@ -48,7 +48,7 @@ Use this for any web API that answers JSON.
 - **Details:** a name, the **Base URL** (for example `https://api.example.com/v1`), an optional credential and how it is sent (a bearer token, user name and password, or an API key in a header), an optional **Test request path** such as `/health`, and the records-per-call cap (1 to 1,000).
 - **Discover** offers three ways:
   - **From a sample request**: paste the address of one call that works, under your base URL. Do not put keys or tokens in it. The test runner calls it once and proposes the method, the path (with ids turned into parameters) and the shape of the answer, as names and types only. Tick it, adjust the key and name if you like, and add it.
-  - **Import a spec**: upload an OpenAPI 3 or Postman file (up to 2 MiB), or give a **link** to one. A link is fetched by the test runner only, from hosts the platform allows, with no redirects and no credential; signed or credentialed links are refused, so upload the file instead. Every operation found is ticked; untick what you do not want. See [Import an API description](/help/import-connector).
+  - **Import a spec**: upload an OpenAPI 3 or Postman file (up to 2 MiB), or give a **link** to one. A file is checked by the platform and **nothing is saved** by choosing it: no definition is created until you save the connection and it is approved. A link is fetched by the test runner only, from hosts the platform allows, with no redirects and no credential; signed or credentialed links are refused, so upload the file instead. Every operation found is ticked; untick what you do not want. See [Import an API description](/help/import-connector).
   - **Add manually**: type a key, a name, GET or HEAD, and a path.
 
 ## SQL Server
@@ -62,6 +62,7 @@ PostgreSQL, Oracle, MongoDB, Amazon S3, Azure Blob, Upload file and MCP server a
 ## Troubleshooting
 
 - **The name is taken:** connection names are unique in your tenant. Pick another.
+- **This definition belongs to a connection:** the definition screens (Advanced: Definitions) cannot save into, or import into, a definition the wizard generated. Change it in that connection's wizard, or read it on the connection's **Advanced** tab.
 - **Host not allowed:** ask an Admin to add the host under Allowed hosts, or check the base URL.
 - **Redirect:** redirects are never followed. Use the final address.
 - **Too many tests:** wait a while and try again.

@@ -8,8 +8,10 @@
 import { describe, expect, it } from 'vitest';
 import { REST_CARD, SQL_CARD } from '@/shared/test/connectionWizardFixtures';
 import { connectionTest } from '@/shared/test/connectorFrameworkFixtures';
+import { submissionView } from '@/shared/test/connectionWizardFixtures';
 import {
   DEFAULT_AUTH,
+  contributorLabels,
   credentialSentence,
   describeImportOutcome,
   hostNotAllowedMessage,
@@ -138,4 +140,22 @@ describe('wizardModel', () => {
     expect(describeImportOutcome('SOMETHING_ELSE')).toMatch(/could not read a spec/);
     expect(describeImportOutcome(null)).toMatch(/could not read a spec/);
   });
+
+  it('contributorLabels: shows names, the short id only for "Unknown user" or a shared name, and marks the submitter', () => {
+    const labels = contributorLabels(submissionView());
+    expect(labels.map((l) => [l.name, l.showId, l.submitted])).toEqual([
+      ['Asha Rao', false, true],
+      ['Unknown user', true, false],
+    ]);
+    const shared = contributorLabels(submissionView({ contributorNames: [{ userId: 'aaaaaaaa-1', displayName: 'Sam Lee' }, { userId: 'bbbbbbbb-2', displayName: 'Sam Lee' }, { userId: 'cccccccc-3', displayName: 'Ana Gil' }] }));
+    expect(shared.map((l) => l.showId)).toEqual([true, true, false]);
+    expect(shared[0].shortId).toBe('aaaaaaaa');
+  });
+
+  it('contributorLabels: an older server without names falls back to the short ids', () => {
+    const labels = contributorLabels(submissionView({ contributorNames: undefined, submitterName: undefined }));
+    expect(labels.map((l) => l.name)).toEqual(['u1000000', 'u2000000']);
+    expect(labels.every((l) => !l.showId)).toBe(true);
+  });
+
 });

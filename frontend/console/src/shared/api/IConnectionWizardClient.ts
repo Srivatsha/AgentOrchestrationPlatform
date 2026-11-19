@@ -144,6 +144,10 @@ export interface SubmissionView {
   credential: CredentialLine;
   /** User ids of everyone who saved any part, plus the submitter. */
   contributors: string[];
+  /** The submitter's display name ("Unknown user" when not a member of this tenant). */
+  submitterName?: string;
+  /** The same people as `contributors`, in the same order, with display names. */
+  contributorNames?: { userId: string; displayName: string }[];
   manifestSha256: string;
   revisionSha256: string;
   /** The token the approval sends as If-Match. */
@@ -191,6 +195,14 @@ export interface SpecImportJob {
   skipped: { name: string; reason: string }[];
 }
 
+/** What a file import preview returns: nothing is stored (ConnectorImportPreview). */
+export interface ImportPreview {
+  manifestJson: string;
+  hint: { baseUrl: string | null; authType: string | null };
+  skipped: { name: string; reason: string }[];
+  warnings: string[];
+}
+
 /** The connection wizard's server calls. */
 export interface IConnectionWizardClient {
   /** The ordered type cards. */
@@ -203,6 +215,8 @@ export interface IConnectionWizardClient {
   requestTest(connectionId: string, body: WizardTestRequest): Promise<WizardTest>;
   /** Reads a test. */
   getTest(connectionId: string, testId: string): Promise<WizardTest>;
+  /** Checks a spec file's text and returns the proposal WITHOUT storing anything (`POST import/preview`). 400 with the parser's code, 413 too large. */
+  previewImport(format: 'openapi' | 'postman' | 'manifest', content: string): Promise<ImportPreview>;
   /** Queues an import of a spec by URL (202). */
   importByUrl(input: { format: 'openapi' | 'postman'; url: string; connectionId?: string }): Promise<SpecImportJob>;
   /** Reads an import job. */

@@ -99,7 +99,7 @@ export function DiscoverStep({
       {options.length === 0 && <p className="text-sm text-ink-soft">This type has no discovery step.</p>}
 
       {open === 'sampleRequest' && <SampleRequestPanel connectionId={connectionId} revisionId={revisionId} baseUrl={baseUrl} scope={scope} onAdd={add} pollMs={pollMs} />}
-      {(open === 'importSpec' || open === 'importUrl') && <ImportSpecPanel connectionId={connectionId} connectionName={(values.name ?? '').trim()} onImported={received} pollMs={pollMs} />}
+      {(open === 'importSpec' || open === 'importUrl') && <ImportSpecPanel connectionId={connectionId} onImported={received} pollMs={pollMs} />}
       {open === 'manual' && <ManualPanel onAdd={add} />}
 
       <section aria-label="Chosen items" className="flex flex-col gap-2">

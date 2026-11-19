@@ -26,6 +26,13 @@ describe('Add a connection help', () => {
     expect(text).toContain('Available when the SQL Server engine is enabled');
   });
 
+  it('says test and sample requests need an allowed-hosts list, and that a chosen file saves nothing', () => {
+    const text = page?.markdown ?? '';
+    expect(text).toContain('needs an allowed-hosts list to send the credential, even for an approved connection');
+    expect(text).toContain('nothing is saved');
+    expect(text).toContain('No allowed hosts are set for this credential yet.');
+  });
+
   it('is linked from the definition-first pages', () => {
     for (const slug of ['connectors', 'connections', 'import-connector', 'agent-hub', 'connect-a-database']) {
       expect(findGuidePage(slug)?.markdown, slug).toContain('/help/add-a-connection');

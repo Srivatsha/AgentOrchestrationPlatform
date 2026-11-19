@@ -57,7 +57,11 @@ describe('ApprovalPanel', () => {
     expect(screen.getByTestId('credential-line')).toHaveTextContent('Credential orders-read will be sent to api2.example.com:443: on the allowed list.');
     const who = screen.getByTestId('contributors');
     expect(within(who).getAllByRole('listitem')).toHaveLength(2);
-    expect(within(who).getByText(/u1000000 \(submitted\)/)).toBeInTheDocument();
+    const items = within(who).getAllByRole('listitem');
+    expect(items[0]).toHaveTextContent('Asha Rao (submitted)');
+    expect(items[0]).not.toHaveTextContent('u1000000');
+    expect(items[1]).toHaveTextContent('Unknown user');
+    expect(items[1]).toHaveTextContent('u2000000');
     expect(screen.getByTestId('approval-hashes')).toHaveTextContent('aaaaaaaaaaaaaaaa');
   });
 

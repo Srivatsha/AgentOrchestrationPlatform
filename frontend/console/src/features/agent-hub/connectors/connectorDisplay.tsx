@@ -17,6 +17,9 @@ import { describeCatalogFailure, type CatalogFailure } from '../publishErrors';
 /** The sentence shown when the author tries to publish or activate their own work. */
 export const MAKER_CHECKER_MESSAGE = 'Another person with publish rights must publish this version.';
 
+/** The sentence shown when a legacy definition screen tries to change a definition the connection wizard owns (409 USE_CONNECTION_WIZARD). */
+export const USE_CONNECTION_WIZARD_MESSAGE = "This definition belongs to a connection, so it cannot be changed here. Change it in that connection's wizard, or read it on the connection's Advanced tab.";
+
 /** The same rule for a connection revision. */
 export const MAKER_CHECKER_REVISION_MESSAGE = 'Another person with publish rights must activate this revision.';
 
@@ -121,6 +124,7 @@ export function describeFrameworkFailure(error: unknown, action: string, maker: 
     if (error.code === 'MAKER_CHECKER') return { kind: 'maker-checker', message: maker, reload: false, problems: none };
     if (error.code === 'SCOPE_NAME_INVALID') return { ...describeCatalogFailure(error, action), problems: none };
     if (error.code === 'IMPORT_TOO_COMPLEX') return { kind: 'validation', message: 'That file is too complex to import: it is nested too deeply or has too many items or references. Nothing was imported. Split it or remove what is not needed.', reload: false, problems: none };
+    if (error.code === 'USE_CONNECTION_WIZARD') return { kind: 'conflict', message: USE_CONNECTION_WIZARD_MESSAGE, reload: false, problems: none };
     if (error.status === 413) return { kind: 'validation', message: 'That file is larger than 2 MiB, so nothing was imported. Split it or remove what is not needed.', reload: false, problems: none };
     if (error.status === 429) return { kind: 'unknown', message: 'Too many requests just now. Wait a minute and try again.', reload: false, problems: none };
     if (error.status === 409 && /test/i.test(action)) return { kind: 'conflict', message: 'A test for this connection is already running. Wait for it to finish.', reload: false, problems: none };

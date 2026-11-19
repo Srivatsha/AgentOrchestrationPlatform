@@ -6,6 +6,9 @@
  * (the EXACT design text "This host is not allowed for credential <scope>; ask an Admin to allow it." when the host is
  * not on the scope's list, so the user knows the call ran without it), and a short redacted preview of the answer. The
  * preview is a type skeleton the Runner built (keys and type names, never a value); it is shown as plain text.
+ * Updated 2026-11-19 (revision 1): an Active revision's test or sample request on a scope with no allowed hosts runs WITHOUT the
+ * credential and reports NoAllowedHosts, so the same "not allowed" sentence with its "No allowed hosts are set..." tail is shown
+ * for Active and Draft alike, and a 401 or 403 is worded as expected because the credential was not sent.
  */
 import type { ConnectionTest } from '@/shared/api/IConnectorFrameworkClient';
 import { Alert, JsonView } from '@/shared/ui';
@@ -33,9 +36,9 @@ export function DraftTestResult({ test, scope, revisionStatus }: { test: Connect
     );
   }
   // When the Runner says whether it sent the credential, that decides the wording of a 401 or 403; older servers do not say, so the revision's status is used.
-  const outcome = describeTestOutcome(test, test.credentialMode === 'Used' ? 'Active' : test.credentialMode ? 'Draft' : revisionStatus ?? 'Draft');
-  const sentence = credentialSentence(test, scope);
   const notSent = test.credentialMode === 'HostNotAllowed' || test.credentialMode === 'NoAllowedHosts' || test.credentialMode === 'CredentialFailed';
+  const outcome = describeTestOutcome(test, test.credentialMode === 'Used' ? 'Active' : notSent ? 'NotSent' : test.credentialMode ? 'Draft' : revisionStatus ?? 'Draft');
+  const sentence = credentialSentence(test, scope);
   return (
     <div className="flex flex-col gap-2" data-testid="draft-test-result">
       <div data-testid="test-outcome" data-tone={outcome.tone}>

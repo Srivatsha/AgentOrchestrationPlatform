@@ -59,6 +59,15 @@ describe('HttpConnectionWizardClient', () => {
     expect(url(spy)).toBe('/api/v1/connections/c1/tests/t1');
   });
 
+  it('previews a file import on the preview route only, sending format and content', async () => {
+    const spy = stubFetch(200, { manifestJson: '{}', hint: { baseUrl: null, authType: null }, skipped: [], warnings: [] });
+    const preview = await new HttpConnectionWizardClient().previewImport('openapi', '{"openapi":"3.0.0"}');
+    expect(url(spy)).toBe('/api/v1/connector-definitions/import/preview');
+    expect(init(spy).method).toBe('POST');
+    expect(bodyOf(spy)).toEqual({ format: 'openapi', content: '{"openapi":"3.0.0"}' });
+    expect(preview.manifestJson).toBe('{}');
+  });
+
   it('queues and reads an import by link', async () => {
     let spy = stubFetch(202, {});
     await new HttpConnectionWizardClient().importByUrl({ format: 'openapi', url: 'https://a.example.com/openapi.json', connectionId: 'c1' });

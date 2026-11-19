@@ -195,6 +195,12 @@ describe('DefinitionsSection: import', () => {
     expect(client.importFile).toHaveBeenCalledTimes(1);
   });
 
+  it('words a 409 USE_CONNECTION_WIZARD from an import into a wizard-owned definition', async () => {
+    const { dialog } = await openAndPaste(fakeDefinitionsClient({ importFile: vi.fn().mockRejectedValue(new ApiError('Owned.', 409, 'unknown', 'USE_CONNECTION_WIZARD')) }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Import as draft' }));
+    expect(await within(dialog).findByText(/belongs to a connection, so it cannot be changed here/)).toBeInTheDocument();
+  });
+
   it('words IMPORT_TOO_COMPLEX in plain language without showing the code', async () => {
     const { dialog } = await openAndPaste(fakeDefinitionsClient({ importFile: vi.fn().mockRejectedValue(new ApiError('The collection has too many items.', 400, 'validation', 'IMPORT_TOO_COMPLEX')) }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Import as draft' }));

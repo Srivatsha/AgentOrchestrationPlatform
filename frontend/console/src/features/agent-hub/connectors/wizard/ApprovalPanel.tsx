@@ -8,7 +8,10 @@
  * and the two hashes that Approve echoes back with the view's row version as If-Match. The submitter and every
  * contributor are refused by the server (403 MAKER_CHECKER) and the panel says so in plain words. Approve is offered
  * only to holders of `connectors.publish` and only for a Pending submission that has not changed since it was submitted.
+ * Updated 2026-11-19 (revision 1): contributors are shown by display name (from `contributorNames`), with the short user id
+ * beside a name that is "Unknown user" or shared by two people; an older server without names falls back to the short id.
  */
+import { contributorLabels } from './wizardModel';
 import { useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
 import type { OperationDiff, SubmissionView } from '@/shared/api/IConnectionWizardClient';
@@ -189,10 +192,11 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
         <h4 className="text-sm font-semibold text-ink">Who worked on this</h4>
         <p className="text-xs text-ink-muted">Everyone who saved any part of it, and the person who submitted it. None of them can approve it.</p>
         <ul className="mt-1 flex flex-wrap gap-2">
-          {view.contributors.map((id) => (
-            <li key={id} className="rounded-sm bg-surface-2 px-2 py-0.5 font-mono text-xs text-ink-soft">
-              {id.slice(0, 8)}
-              {id === view.submission.submittedBy ? ' (submitted)' : ''}
+          {contributorLabels(view).map((p) => (
+            <li key={p.userId} className="rounded-sm bg-surface-2 px-2 py-0.5 text-xs text-ink-soft">
+              <span className="font-medium text-ink">{p.name}</span>
+              {p.showId && <span className="ml-1 font-mono text-ink-muted">{p.shortId}</span>}
+              {p.submitted ? ' (submitted)' : ''}
             </li>
           ))}
         </ul>

@@ -233,4 +233,31 @@ describe('DefinitionDetail: C16 plain text', () => {
     expect(container.querySelector('script')).toBeNull();
     expect(screen.getByText(/# Heading/)).toBeInTheDocument();
   });
+
+describe('DefinitionDetail: wizard-owned definitions', () => {
+  const OWNED_DETAIL = { ...DEFINITION_DETAIL, definition: { ...DEFINITION, ownerConnectionId: 'c0000000-0000-0000-0000-000000000001' } };
+
+  it('hides Import and makes the editor read-only, pointing to the connection', async () => {
+    mount(fakeDefinitionsClient({ getDefinition: vi.fn().mockResolvedValue(OWNED_DETAIL) }));
+    expect(await screen.findByText(/This definition belongs to a connection, so it cannot be changed here/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Import into this definition' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save draft' })).not.toBeInTheDocument();
+  });
+
+  it('keeps Import for a legacy definition', async () => {
+    mount();
+    expect(await screen.findByRole('button', { name: 'Import into this definition' })).toBeInTheDocument();
+  });
+
+  it('words a 409 USE_CONNECTION_WIZARD on save in plain words, never the code', async () => {
+    mount(fakeDefinitionsClient({ saveDraft: vi.fn().mockRejectedValue(new ApiError('This definition belongs to a connection.', 409, 'unknown', 'USE_CONNECTION_WIZARD')) }));
+    const name = (await screen.findByLabelText('Display name')) as HTMLInputElement;
+    await waitFor(() => expect(name.value).toBe('Orders API'));
+    fireEvent.change(name, { target: { value: 'Changed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText(/belongs to a connection, so it cannot be changed here/)).toBeInTheDocument();
+    expect(screen.queryByText(/USE_CONNECTION_WIZARD/)).not.toBeInTheDocument();
+  });
+});
+
 });

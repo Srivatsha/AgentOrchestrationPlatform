@@ -11,7 +11,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/shared/api/errors';
 import { PERMISSIONS } from '@/features/auth/permissions';
-import { CONN_ID, REV_2, connectionTest, renderFramework } from '@/shared/test/connectorFrameworkFixtures';
+import { CONN_ID, REV_2, connectionTest, fakeDefinitionsClient, renderFramework } from '@/shared/test/connectorFrameworkFixtures';
 import { REST_CARD, SQL_CARD, TYPE_CARDS, fakeScopesClient, fakeWizardClient } from '@/shared/test/connectionWizardFixtures';
 import { ConnectionWizard } from './ConnectionWizard';
 
@@ -196,6 +196,14 @@ describe('Test step', () => {
     expect(await screen.findByText('This host is not allowed for credential orders-read; ask an Admin to allow it.')).toBeInTheDocument();
   });
 
+  it('Test step: NoAllowedHosts shows the host-not-allowed sentence and its tail', async () => {
+    const getTest = vi.fn().mockResolvedValue(connectionTest({ revisionId: REV_2, status: 'Completed', resultCode: 'HTTP_STATUS', httpStatus: 401, elapsedMs: 50, credentialMode: 'NoAllowedHosts' }));
+    mount(fakeWizardClient({ getTest }));
+    await toTest();
+    fireEvent.click(screen.getByRole('button', { name: 'Run test' }));
+    expect(await screen.findByTestId('credential-message')).toHaveTextContent('ask an Admin to allow it. No allowed hosts are set for this credential yet.');
+  });
+
   it('says what is happening while the test is open', async () => {
     const getTest = vi.fn().mockResolvedValue(connectionTest({ revisionId: REV_2, status: 'Running' }));
     mount(fakeWizardClient({ getTest }));
@@ -285,6 +293,35 @@ describe('Discover and Review steps', () => {
     const body = client.update.mock.calls.at(-1)?.[1] as { manifest: { operations: { key: string }[] }; operations?: unknown };
     expect(body.manifest.operations.map((o) => o.key)).toEqual(['list_orders']);
     expect(body.operations).toBeUndefined();
+  });
+
+  it('importFilePreviewOnly: a file goes to the preview route and never to the persisting import routes', async () => {
+    const definitions = fakeDefinitionsClient();
+    const client = fakeWizardClient();
+    renderFramework(<ConnectionWizard onClose={vi.fn()} onOpenConnection={vi.fn()} pollMs={5} />, { codes: MANAGE, clients: { connectionWizardClient: client, credentialScopesClient: fakeScopesClient(), connectorDefinitionsClient: definitions } });
+    await toTest();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByTestId('discover-step');
+    fireEvent.click(screen.getByRole('button', { name: /Import a spec/ }));
+    const file = new File(['{"openapi":"3.0.0"}'], 'spec.json', { type: 'application/json' });
+    fireEvent.change(screen.getByLabelText('Upload a file'), { target: { files: [file] } });
+    const list = await screen.findByTestId('imported-list');
+    expect(client.previewImport).toHaveBeenCalledWith('openapi', '{"openapi":"3.0.0"}');
+    expect(within(list).getByText(/List orders/)).toBeInTheDocument();
+    expect(definitions.importFile).not.toHaveBeenCalled();
+    expect(definitions.createDefinition).not.toHaveBeenCalled();
+    expect(definitions.saveDraft).not.toHaveBeenCalled();
+    expect(definitions.getVersion).not.toHaveBeenCalled();
+  });
+
+  it('words a refused file preview and keeps nothing', async () => {
+    const err = new ApiError('The file is not valid.', 400, 'validation', 'IMPORT_FORMAT_INVALID');
+    const client = await toDiscover(fakeWizardClient({ previewImport: vi.fn().mockRejectedValue(err) }));
+    fireEvent.click(screen.getByRole('button', { name: /Import a spec/ }));
+    fireEvent.change(screen.getByLabelText('Upload a file'), { target: { files: [new File(['x'], 'bad.json')] } });
+    await waitFor(() => expect(client.previewImport).toHaveBeenCalled());
+    expect(await screen.findByText('Not done')).toBeInTheDocument();
+    expect(screen.queryByTestId('imported-list')).not.toBeInTheDocument();
   });
 
   it('words a refused link import', async () => {

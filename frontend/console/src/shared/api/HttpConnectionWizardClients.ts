@@ -14,6 +14,7 @@ import type {
   ConnectionTypeCard,
   CredentialScope,
   DraftToolResult,
+  ImportPreview,
   IConnectionWizardClient,
   ICredentialScopesClient,
   SpecImportJob,
@@ -78,6 +79,16 @@ export class HttpConnectionWizardClient implements IConnectionWizardClient {
    */
   getTest(connectionId: string, testId: string): Promise<WizardTest> {
     return apiFetch<WizardTest>(`${CONNS}/${seg(connectionId)}/tests/${seg(testId)}`);
+  }
+
+  /**
+   * Previews a file import: the server parses it and returns the proposal, storing nothing.
+   * @param format openapi, postman or manifest.
+   * @param content The file text (at most 2 MiB).
+   * @returns The manifest, the connection hint, the skipped operations and the warnings.
+   */
+  previewImport(format: 'openapi' | 'postman' | 'manifest', content: string): Promise<ImportPreview> {
+    return apiFetch<ImportPreview>('/api/v1/connector-definitions/import/preview', { method: 'POST', body: { format, content } });
   }
 
   /**
