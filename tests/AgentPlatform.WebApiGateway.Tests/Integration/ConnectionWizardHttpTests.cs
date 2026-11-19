@@ -10,17 +10,23 @@
 //   * the sample request and import by URL routes: 202 and the coded 400s (SAMPLE_URL_NOT_UNDER_BASE_URL, TEST_PATH_INVALID, IMPORT_URL_SIGNED, IMPORT_URL_INVALID), the job private to its
 //     requester, accept 409 before the Runner finished, and the audit records carry the host only;
 //   * draft tools from the Review step (409 CONNECTION_NOT_APPROVED before approval, 201 after, 404 for a project the caller cannot reach);
+//   * QA-B01: the engine source is PINNED to a fixed set for the part A contract tests (REST registered, Relational not) so no test depends on what an earlier suite registered in the shared database;
+//     the sql-server card is "available" once the Relational engine is registered (a pinned source, and the REAL SqlRegisteredEngineSource over registry rows this test inserts and removes) and "comingSoon" when it is not.
 //   * W16 PlatformApiNeverFetches: the Platform API host holds no HTTP client for the engine and none of the new services depends on one.
 
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using AgentPlatform.AgentCatalog.Application.Connectors;
+using AgentPlatform.AgentToolkit.Application.Manifests;
 using AgentPlatform.WebApiGateway.Api.Contracts;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
 
 namespace AgentPlatform.WebApiGateway.Tests.Integration;
@@ -31,16 +37,53 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
     private const string Base = "https://api.example.test/v1";
 
     private readonly WebApplicationFactory<Program> _factory;
+    private readonly PrincipalKindHttpTests.PlatformFactory _fixture;
     private PersonaTenant _tenant = null!;
+
+    /// <summary>A fixed set of registered engines (HttpApi always; Relational with the SqlServer provider on request).</summary>
+    private sealed class PinnedEngines : IRegisteredEngineSource
+    {
+        private readonly bool _relational;
+
+        /// <summary>Creates the source.</summary>
+        /// <param name="relational">True registers Relational with the SqlServer provider.</param>
+        public PinnedEngines(bool relational) => _relational = relational;
+
+        /// <inheritdoc/>
+        public Task<RegisteredEngines> GetAsync(CancellationToken cancellationToken)
+        {
+            var map = new Dictionary<string, IReadOnlySet<string>> { ["HttpApi"] = new HashSet<string> { "generic" } };
+            if (_relational)
+            {
+                map["Relational"] = new HashSet<string> { "SqlServer" };
+            }
+
+            return Task.FromResult(new RegisteredEngines(map));
+        }
+    }
+
+    /// <summary>Replaces the host's engine source with a pinned one.</summary>
+    /// <param name="services">The host's service collection.</param>
+    /// <param name="relational">Whether the Relational engine is registered.</param>
+    private static void PinEngines(IServiceCollection services, bool relational)
+    {
+        services.RemoveAll<IRegisteredEngineSource>();
+        services.AddScoped<IRegisteredEngineSource>(_ => new PinnedEngines(relational));
+    }
 
     /// <summary>Creates the class over a host whose allow-list names the reserved test host.</summary>
     /// <param name="fixture">The real Platform API host.</param>
     public ConnectionWizardHttpTests(PrincipalKindHttpTests.PlatformFactory fixture) =>
-        _factory = fixture.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+        _factory = fixture.WithWebHostBuilder(builder =>
         {
-            ["AgentToolkit:AllowedHosts:0"] = "api.example.test",
-            ["Connectors:AllowedPorts:0"] = "443",
-        })));
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["AgentToolkit:AllowedHosts:0"] = "api.example.test",
+                ["Connectors:AllowedPorts:0"] = "443",
+            }));
+            builder.ConfigureTestServices(services => PinEngines(services, relational: false)); // QA-B01: the part A contract does not depend on what the shared database has registered.
+        });
+        _fixture = fixture;
 
     /// <summary>Seeds the tenant with one user per persona.</summary>
     public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateAsync();
@@ -168,6 +211,66 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
         {
             Assert.Equal("comingSoon", soon.GetProperty("status").GetString());
             Assert.Equal(JsonValueKind.Null, soon.GetProperty("formSchema").ValueKind);
+        }
+    }
+
+    /// <summary>QA-B01: with the Relational engine registered (pinned source) the sql-server card is "available" with its form schema, engine Relational and provider SqlServer; without it (the pinned part A source) it is "comingSoon".</summary>
+    [Fact]
+    public async Task ConnectionTypes_SqlServerCard_AvailableOnlyWhenTheEngineIsRegistered()
+    {
+        using var withEngine = _fixture.WithWebHostBuilder(builder => builder.ConfigureTestServices(services => PinEngines(services, relational: true)));
+        var client = withEngine.CreateClient();
+        var token = await client.PostAsJsonAsync("/api/v1/dev-auth/token", new DevTokenHttpRequest(_tenant.Users["Viewer"], _tenant.TenantId));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await token.Content.ReadFromJsonAsync<DevTokenHttpResponse>())!.AccessToken);
+        using var viewer = await ClientForAsync(_tenant.Users["Viewer"]);
+
+        var registered = (await JsonAsync(await client.GetAsync("/api/v1/connection-types"))).EnumerateArray().Single(c => c.GetProperty("typeKey").GetString() == "sql-server");
+        var notRegistered = (await JsonAsync(await viewer.GetAsync("/api/v1/connection-types"))).EnumerateArray().Single(c => c.GetProperty("typeKey").GetString() == "sql-server");
+
+        Assert.Equal("available", registered.GetProperty("status").GetString());
+        Assert.Equal(("Relational", "SqlServer"), (registered.GetProperty("engine").GetString(), registered.GetProperty("provider").GetString()));
+        Assert.NotEqual(JsonValueKind.Null, registered.GetProperty("formSchema").ValueKind);
+        Assert.Equal("comingSoon", notRegistered.GetProperty("status").GetString());
+    }
+
+    /// <summary>QA-B01: over the REAL SqlRegisteredEngineSource, a platform-owned Relational connector with an Available operation (rows this test inserts and removes) makes the sql-server card "available" in the real host; without such a row the card is "comingSoon" for this test's own rows.</summary>
+    [Fact]
+    public async Task ConnectionTypes_SqlServerCard_RealEngineSource_ReportsRegisteredRelational()
+    {
+        var type = "WizQaRel" + Guid.NewGuid().ToString("N")[..10];
+        using var real = _fixture.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["AgentToolkit:AllowedHosts:0"] = "api.example.test",
+            ["Connectors:AllowedPorts:0"] = "443",
+        })));
+        var client = real.CreateClient();
+        var token = await client.PostAsJsonAsync("/api/v1/dev-auth/token", new DevTokenHttpRequest(_tenant.Users["Viewer"], _tenant.TenantId));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await token.Content.ReadFromJsonAsync<DevTokenHttpResponse>())!.AccessToken);
+        await using (var connection = new SqlConnection(TestSupport.ConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var insert = connection.CreateCommand();
+            insert.CommandText = @"
+INSERT INTO connectors.ConnectorRegistry (ConnectorId, ConnectorType, DisplayName, Version, EngineType, Source) VALUES (NEWID(), @T, N'Relational test row', N'1.0.0', N'Relational', N'Builtin');
+INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, Risk, Status, MinConnectorVersion, SortOrder, SchemaVersion, Source)
+VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', N'Read', N'Normal', N'Available', N'1.0.0', 1, 1, N'Builtin');";
+            insert.Parameters.AddWithValue("@T", type);
+            await insert.ExecuteNonQueryAsync();
+        }
+
+        try
+        {
+            var card = (await JsonAsync(await client.GetAsync("/api/v1/connection-types"))).EnumerateArray().Single(c => c.GetProperty("typeKey").GetString() == "sql-server");
+            Assert.Equal("available", card.GetProperty("status").GetString());
+        }
+        finally
+        {
+            await using var connection = new SqlConnection(TestSupport.ConnectionString);
+            await connection.OpenAsync();
+            await using var delete = connection.CreateCommand();
+            delete.CommandText = "DELETE FROM connectors.ConnectorOperations WHERE ConnectorType = @T; DELETE FROM connectors.ConnectorRegistry WHERE ConnectorType = @T;";
+            delete.Parameters.AddWithValue("@T", type);
+            await delete.ExecuteNonQueryAsync();
         }
     }
 

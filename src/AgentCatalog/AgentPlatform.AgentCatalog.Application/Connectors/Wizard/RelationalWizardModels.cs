@@ -35,9 +35,23 @@ public sealed record RelationalDetailsInput(
 public sealed record RelationalDetailsRecord(
     string Server, int Port, string Database, string EncryptMode, bool TrustServerCertificate, bool ReadIntent, string CostGuardMode, int? CostGuardLimit);
 
+/// <summary>The credential pointer and state of a revision (what the wizard needs to word a refused login: no secret).</summary>
+/// <param name="Status">The revision status (Draft, Active, ...).</param>
+/// <param name="TargetType">The credential target type, or null.</param>
+/// <param name="ScopeName">The credential scope name, or null.</param>
+public sealed record RelationalRevisionPointer(string Status, string? TargetType, string? ScopeName);
+
 /// <summary>Reads and writes the details of a connection's revisions in the platform database.</summary>
 public interface IRelationalDetailsStore
 {
+    /// <summary>Reads the status and credential pointer of a revision in the caller's tenant (used to word a refused login).</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="connectionId">The connection.</param>
+    /// <param name="revisionId">The revision.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The pointer, or null for a foreign, missing or archived connection or revision.</returns>
+    Task<RelationalRevisionPointer?> ReadPointerAsync(Guid tenantId, Guid connectionId, Guid revisionId, CancellationToken cancellationToken);
+
     /// <summary>Reads the details of a revision in the caller's tenant (any status; the caller decides who may read).</summary>
     /// <param name="tenantId">The caller's tenant.</param>
     /// <param name="connectionId">The connection.</param>
@@ -81,9 +95,12 @@ public sealed record RelationalProposedItem(string Key, string DisplayName, stri
 /// <param name="ColumnCount">Columns proposed.</param>
 /// <param name="Truncated">True when a bound cut the proposal.</param>
 /// <param name="Items">The proposed tables and views of a completed introspection; null otherwise.</param>
+/// <param name="HostDecision">Non-secret advisory for the Console to word LOGIN_REFUSED precisely, set only on a finished job whose outcome is LOGIN_REFUSED: Listed (the server is on the scope's allowed-hosts list, so the refusal is
+/// something else: the scope, the vault or the Broker), NotListed (the scope has a list and this server is not on it), NoAllowedHosts (the scope has no list yet: an Admin pair must list the server first) or Unknown (the decision could
+/// not be read). It is computed at read time from the same host policy the Runner and the Broker use; it is advice, not the decision (the Broker decides).</param>
 public sealed record RelationalJobView(
     Guid JobId, Guid ConnectionId, Guid RevisionId, string Kind, string Status, string? OutcomeCode, string? Message, IReadOnlyList<string> WarningCodes, long? ElapsedMs,
-    int? ObjectCount, int? ColumnCount, bool? Truncated, IReadOnlyList<RelationalProposedItem>? Items);
+    int? ObjectCount, int? ColumnCount, bool? Truncated, IReadOnlyList<RelationalProposedItem>? Items, string? HostDecision = null);
 
 /// <summary>A job row as the store returns it (the proposal text stays inside the service).</summary>
 /// <param name="JobId">The job.</param>

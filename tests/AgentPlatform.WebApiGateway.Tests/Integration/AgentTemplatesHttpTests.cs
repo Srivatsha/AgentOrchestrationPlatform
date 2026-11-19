@@ -137,7 +137,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         using var author = await tenant.ClientAsync(_factory, "Author");
         var response = await author.PostAsJsonAsync("/api/v1/agent-templates/data-fetcher/use", new { modelAlias = "standard" });
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.Contains("Relational", await response.Content.ReadAsStringAsync());
+        Assert.Contains("Files", await response.Content.ReadAsStringAsync()); // Files is genuinely planned; Relational may be registered in a shared database (QA-B01)
         Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Agents WHERE TenantId = @T;", ("@T", tenant.TenantId)));
     }
 

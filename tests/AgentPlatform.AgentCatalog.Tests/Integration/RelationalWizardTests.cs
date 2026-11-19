@@ -246,7 +246,8 @@ public sealed class RelationalWizardTests
         await maker.Relational.PutDraftDetailsAsync(saved.ConnectionId, RelationalWizardSupport.Details(guard: "Custom", limit: 500), default);
         var stale = await Assert.ThrowsAnyAsync<Exception>(() => checker.Approvals.ApproveAsync(submission.SubmissionId, view.RevisionRowVersion, new ApprovalEcho(view.ManifestSha256, view.RevisionSha256), default));
 
-        Assert.True(stale is AgentCatalogConflictException { Code: "SUBMISSION_STALE" } || stale is AgentCatalogPreconditionRequiredException || stale is AgentCatalogConflictException, stale.GetType().Name);
+        var staleConflict = Assert.IsType<AgentCatalogConflictException>(stale);
+        Assert.Equal("SUBMISSION_STALE", staleConflict.Code);
         Assert.Equal("Draft", await TextAsync("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", saved.RevisionId)));
     }
 
@@ -384,6 +385,66 @@ public sealed class RelationalJobTests
         Assert.Equal(job.JobId, (await viewer.Relational.GetJobAsync(saved.ConnectionId, job.JobId, default)).JobId);
     }
 
+    /// <summary>A host policy that answers one fixed decision (and records the question).</summary>
+    private sealed class ScriptedHostPolicy : AgentPlatform.CredentialHosts.Domain.ICredentialHostPolicy
+    {
+        public ScriptedHostPolicy(AgentPlatform.CredentialHosts.Domain.CredentialHostDecision decision) => Decision = decision;
+
+        public AgentPlatform.CredentialHosts.Domain.CredentialHostDecision Decision { get; }
+
+        public List<AgentPlatform.CredentialHosts.Domain.CredentialHostQuery> Queries { get; } = new();
+
+        public Task<AgentPlatform.CredentialHosts.Domain.CredentialHostDecision> EvaluateAsync(AgentPlatform.CredentialHosts.Domain.CredentialHostQuery query, CancellationToken cancellationToken)
+        {
+            Queries.Add(query);
+            return Task.FromResult(Decision);
+        }
+    }
+
+    /// <summary>
+    /// Item 10 (Console support): a finished job whose outcome is LOGIN_REFUSED carries a non-secret HostDecision so the Console can word the refusal precisely: Listed (the server is on the list, so the cause is
+    /// elsewhere), NotListed (the scope has a list without this server), NoAllowedHosts (no list yet: an Admin pair must list the server). Any other outcome carries none, and the question asked is the job's own scope,
+    /// revision state and purpose.
+    /// </summary>
+    [Theory]
+    [InlineData("Allowed", "Listed")]
+    [InlineData("HostNotListed", "NotListed")]
+    [InlineData("NoListDraft", "NoAllowedHosts")]
+    [InlineData("NoListNotPermitted", "NoAllowedHosts")]
+    public async Task LoginRefusedJob_CarriesTheHostDecision(string decisionName, string expected)
+    {
+        var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync();
+        var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
+        var job = await maker.Relational.RequestJobAsync(saved.ConnectionId, "test", default);
+        await RelationalWizardSupport.ExecuteAsync(
+            "UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = N't' WHERE JobId = @J; UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Failed', CompletedAt = SYSUTCDATETIME(), OutcomeCode = N'LOGIN_REFUSED' WHERE JobId = @J;",
+            ("@J", job.JobId));
+        var decision = decisionName == "Allowed"
+            ? AgentPlatform.CredentialHosts.Domain.CredentialHostDecision.Allowed(Guid.NewGuid())
+            : AgentPlatform.CredentialHosts.Domain.CredentialHostDecision.Refuse(Enum.Parse<AgentPlatform.CredentialHosts.Domain.CredentialHostRefusal>(decisionName));
+        var policy = new ScriptedHostPolicy(decision);
+        var guard = GuardFor(maker.TenantId, maker.UserId, ConnectionWizardSupport.MakerCodes);
+        var service = new RelationalWizardService(
+            new SqlRelationalDetailsStore(ConnectionString), new SqlRelationalJobStore(ConnectionString), new RelationalDetailsChecker(RelationalWizardSupport.TargetPolicy), guard,
+            NullLogger<RelationalWizardService>.Instance, maker.RelAudit, policy);
+
+        var view = await service.GetJobAsync(saved.ConnectionId, job.JobId, default);
+
+        Assert.Equal("LOGIN_REFUSED", view.OutcomeCode);
+        Assert.Equal(expected, view.HostDecision);
+        var query = Assert.Single(policy.Queries);
+        Assert.Equal(("Relational", "db-read", AgentPlatform.CredentialHosts.Domain.CredentialRevisionState.Draft, AgentPlatform.CredentialHosts.Domain.CredentialHostPurpose.ConnectionTest), (query.TargetType, query.ScopeName, query.RevisionState, query.Purpose));
+
+        // A job that did not end in LOGIN_REFUSED carries no decision (and asks no question).
+        var ok = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
+        var okJob = await maker.Relational.RequestJobAsync(ok.ConnectionId, "test", default);
+        await RelationalWizardSupport.ExecuteAsync(
+            "UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = N't' WHERE JobId = @J; UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Completed', CompletedAt = SYSUTCDATETIME(), OutcomeCode = N'OK' WHERE JobId = @J;",
+            ("@J", okJob.JobId));
+        Assert.Null((await service.GetJobAsync(ok.ConnectionId, okJob.JobId, default)).HostDecision);
+        Assert.Single(policy.Queries);
+    }
+
     /// <summary>W40: more than 10 job requests by one user in a minute are rate limited (429 TEST_RATE_LIMITED); the limit is per user.</summary>
     [Fact]
     public async Task PerUserRateLimit()
@@ -404,6 +465,110 @@ public sealed class RelationalJobTests
         }
 
         Assert.Equal("TEST_RATE_LIMITED", limited?.Code);
+
+        // The limit is PER USER: a second user of the same tenant is not limited by the first user's requests (QA-B09).
+        var second = RelationalWizardSupport.Act(maker.TenantId, await CreateUserAsync(), ConnectionWizardSupport.MakerCodes, new RecordingWizardAudit(), new RecordingRelationalAudit());
+        var theirs = await second.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
+        var accepted = await second.Relational.RequestJobAsync(theirs.ConnectionId, "test", default);
+        Assert.Equal("Pending", accepted.Status);
+    }
+
+    /// <summary>
+    /// WB-F01(c): while a relational Test or Discover job is open on the connection the Draft's details cannot be rewritten (409 JOB_OPEN) through the details route or a wizard save that CHANGES them; a wizard
+    /// save of the SAME details is allowed; the database trigger refuses a direct change of a content column (error 50474) and allows a no-op update; once the job finishes the save works again.
+    /// </summary>
+    [Fact]
+    public async Task DetailsSave_WhileJobOpen_Refused()
+    {
+        var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync();
+        var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
+        var job = await maker.Relational.RequestJobAsync(saved.ConnectionId, "test", default);
+
+        var viaDetailsRoute = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => maker.Relational.PutDraftDetailsAsync(saved.ConnectionId, RelationalWizardSupport.Details(guard: "Custom", limit: 250), default));
+        var viaWizard = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, details: RelationalWizardSupport.Details(guard: "Custom", limit: 250)), default));
+        var unchanged = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: "same-" + Guid.NewGuid().ToString("N")[..6]), default);
+        var backstop = await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(() =>
+            RelationalWizardSupport.ExecuteAsync("UPDATE connectors.RelationalConnectionDetails SET ServerName = N'other.example.test' WHERE RevisionId = @R;", ("@R", saved.RevisionId)));
+        await RelationalWizardSupport.ExecuteAsync("UPDATE connectors.RelationalConnectionDetails SET Port = Port WHERE RevisionId = @R;", ("@R", saved.RevisionId));
+
+        Assert.Equal("JOB_OPEN", viaDetailsRoute.Code);
+        Assert.Equal("JOB_OPEN", viaWizard.Code);
+        Assert.False(unchanged.Created);
+        Assert.Equal(50474, backstop.Number);
+        Assert.Equal(RelationalWizardSupport.Server, await TextAsync("SELECT ServerName FROM connectors.RelationalConnectionDetails WHERE RevisionId = @R;", ("@R", saved.RevisionId)));
+
+        await RelationalWizardSupport.ExecuteAsync("UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = N't' WHERE JobId = @J; UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Completed', CompletedAt = SYSUTCDATETIME(), OutcomeCode = N'OK' WHERE JobId = @J;", ("@J", job.JobId));
+        var after = await maker.Relational.PutDraftDetailsAsync(saved.ConnectionId, RelationalWizardSupport.Details(guard: "Custom", limit: 250), default);
+        Assert.Equal(("Custom", 250), (after.CostGuardMode, after.CostGuardLimit));
+    }
+
+    /// <summary>Requests a Discover job, completes it as the Runner would, and returns its id.</summary>
+    private static async Task<Guid> DiscoverAsync(RelActor maker, Guid connectionId)
+    {
+        var job = await maker.Relational.RequestJobAsync(connectionId, "discover", default);
+        await RelationalWizardSupport.CompleteIntrospectionAsync(job.JobId);
+        return job.JobId;
+    }
+
+    /// <summary>
+    /// Console contract (item 10): a wizard save with relational details and a credential scope on an ACTIVE SQL Server connection creates the NEXT Draft revision with its own details row (the Active revision and its
+    /// details are untouched), so the Console edits an Active connection through the same PUT /api/v1/connections/{id}/wizard.
+    /// </summary>
+    [Fact]
+    public async Task WizardSave_OnActiveSqlServerConnection_CreatesTheNextDraftWithDetails()
+    {
+        var (_, maker, checker) = await RelationalWizardSupport.NewTenantAsync();
+        var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
+        var job = await DiscoverAsync(maker, saved.ConnectionId);
+        await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: "active-" + Guid.NewGuid().ToString("N")[..6], selection: new RelationalDiscoverySelection(job, new[] { "read_orders" })), default);
+        var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
+        var view = await checker.Approvals.GetAsync(submission.SubmissionId, default);
+        await checker.Approvals.ApproveAsync(submission.SubmissionId, view.RevisionRowVersion, new ApprovalEcho(view.ManifestSha256, view.RevisionSha256), default);
+        Assert.Equal("Active", await TextAsync("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", saved.RevisionId)));
+
+        var next = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: "edited-" + Guid.NewGuid().ToString("N")[..6], details: RelationalWizardSupport.Details(guard: "Custom", limit: 250)), default);
+
+        Assert.False(next.Created);
+        Assert.NotEqual(saved.RevisionId, next.RevisionId);
+        Assert.Equal("Draft", await TextAsync("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", next.RevisionId)));
+        Assert.Equal("Active", await TextAsync("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", saved.RevisionId)));
+        Assert.Equal("Custom", await TextAsync("SELECT CostGuardMode FROM connectors.RelationalConnectionDetails WHERE RevisionId = @R;", ("@R", next.RevisionId)));
+        Assert.Equal("Default", await TextAsync("SELECT CostGuardMode FROM connectors.RelationalConnectionDetails WHERE RevisionId = @R;", ("@R", saved.RevisionId)));
+        Assert.Equal("db-read", await TextAsync("SELECT CredentialScopeName FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", next.RevisionId)));
+        Assert.Equal("Relational", await TextAsync("SELECT CredentialTargetType FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", next.RevisionId)));
+    }
+}
+
+/// <summary>WB-F03: the legacy connection routes refuse Relational definitions and connections.</summary>
+public sealed partial class OwnedDefinitionLegacyRouteTests
+{
+    private const string RelationalManifest = """
+        {"manifestVersion":1,"engine":"Relational","provider":"SqlServer","version":"1.0.0","display":{"name":"Lab","description":"d"},"auth":{"type":"databaseLogin"},
+         "operations":[{"key":"get_po","displayName":"Get","description":"d","kind":"approvedQuery","sql":"SELECT PoNumber FROM dbo.PurchaseOrders WHERE PoNumber = @po",
+           "parameters":[{"name":"po","type":"string","required":true,"maxLength":40}],"columns":[{"name":"PoNumber","type":"varchar"}]}]}
+        """;
+
+    /// <summary>WB-F03: create, save a revision and activate through the LEGACY connection routes are 409 USE_CONNECTION_WIZARD for a Relational definition and for a wizard-created SQL Server connection; nothing is written.</summary>
+    [Fact]
+    public async Task RelationalDefinition_LegacyRoutes_Refused()
+    {
+        var (_, maker, checker) = await RelationalWizardSupport.NewTenantAsync();
+        var key = "rel-" + Guid.NewGuid().ToString("N")[..10];
+        var definition = await maker.Definitions.CreateAsync(new NewDefinition(key, "Relational", "SqlServer", "Lab ERP", "d", "database"), RelationalManifest, default);
+        var draft = await checker.Definitions.GetVersionAsync(definition.DefinitionVersionId, default);
+        await checker.Definitions.PublishAsync(definition.DefinitionVersionId, draft.RowVersion, default);
+        var content = new ConnectionRevisionContent("https://api.example.test/v1", "{}", "HttpApi", "invoke", 1000);
+        var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
+
+        var create = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => maker.Connections.CreateAsync(definition.DefinitionId, "legacy-" + Guid.NewGuid().ToString("N")[..6], null, content, default));
+        var save = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => maker.Connections.SaveDraftRevisionAsync(saved.ConnectionId, content, default));
+        var activate = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => checker.Connections.ActivateRevisionAsync(saved.RevisionId, saved.RevisionRowVersion, default));
+
+        Assert.Equal("USE_CONNECTION_WIZARD", create.Code);
+        Assert.Equal("USE_CONNECTION_WIZARD", save.Code);
+        Assert.Equal("USE_CONNECTION_WIZARD", activate.Code);
+        Assert.Equal(0, long.Parse(await TextAsync("SELECT COUNT(*) FROM connectors.Connections WHERE DefinitionId = @D;", ("@D", definition.DefinitionId)) ?? "-1"));
+        Assert.Equal("Draft", await TextAsync("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", saved.RevisionId)));
     }
 }
 

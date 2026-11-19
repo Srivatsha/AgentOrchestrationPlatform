@@ -26,6 +26,23 @@ WHERE d.TenantId = @T AND d.ConnectionId = @C AND d.RevisionId = @R;";
     public SqlRelationalDetailsStore(string connectionString) => _connectionString = connectionString;
 
     /// <inheritdoc/>
+    /// <remarks>Steps: open the platform database and read the status and credential pointer of the revision (tenant filtered, connection not archived); no row is null.</remarks>
+    public async Task<RelationalRevisionPointer?> ReadPointerAsync(Guid tenantId, Guid connectionId, Guid revisionId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = SqlCatalogSupport.Command(
+            connection, null,
+            @"SELECT r.Status, r.CredentialTargetType, r.CredentialScopeName FROM connectors.ConnectionRevisions r
+              JOIN connectors.Connections c ON c.ConnectionId = r.ConnectionId AND c.TenantId = r.TenantId
+              WHERE r.TenantId = @T AND r.ConnectionId = @C AND r.RevisionId = @R AND c.ArchivedAt IS NULL;",
+            ("@T", tenantId), ("@C", connectionId), ("@R", revisionId));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+            ? new RelationalRevisionPointer(reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2))
+            : null;
+    }
+
+    /// <inheritdoc/>
     /// <remarks>Steps: open the platform database and read the one details row by tenant, connection and revision; no row is null.</remarks>
     public async Task<RelationalDetailsRecord?> ReadAsync(Guid tenantId, Guid connectionId, Guid revisionId, CancellationToken cancellationToken)
     {

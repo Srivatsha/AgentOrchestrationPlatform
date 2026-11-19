@@ -20,6 +20,19 @@ internal sealed class SecretServingBrokerProcess : IAsyncDisposable
         Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "CredentialBroker", "AgentPlatform.CredentialBroker.Api"));
 
     private readonly Process _process;
+    private readonly System.Text.StringBuilder _output = new();
+
+    /// <summary>Everything the Broker process wrote to its standard output and error so far (QA-B05: a test searches it for a secret marker).</summary>
+    public string Output
+    {
+        get
+        {
+            lock (_output)
+            {
+                return _output.ToString();
+            }
+        }
+    }
 
     private SecretServingBrokerProcess(Process process, int port)
     {
@@ -72,11 +85,11 @@ internal sealed class SecretServingBrokerProcess : IAsyncDisposable
         startInfo.Environment["Secrets__Development__" + SecretName(tenantId, targetType, scopeName)] = secretJson;
 
         var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start the Credential Broker Api process.");
-        process.OutputDataReceived += (_, _) => { };
-        process.ErrorDataReceived += (_, _) => { };
+        var broker = new SecretServingBrokerProcess(process, port);
+        process.OutputDataReceived += (_, e) => broker.Capture(e.Data);
+        process.ErrorDataReceived += (_, e) => broker.Capture(e.Data);
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
-        var broker = new SecretServingBrokerProcess(process, port);
         try
         {
             await WaitForPortAsync(port, TimeSpan.FromSeconds(40)).ConfigureAwait(false);
@@ -88,6 +101,21 @@ internal sealed class SecretServingBrokerProcess : IAsyncDisposable
         }
 
         return broker;
+    }
+
+    /// <summary>Keeps one output line (the stream is still drained for the process's whole life).</summary>
+    /// <param name="line">The line, or null at the end of the stream.</param>
+    private void Capture(string? line)
+    {
+        if (line is null)
+        {
+            return;
+        }
+
+        lock (_output)
+        {
+            _output.AppendLine(line);
+        }
     }
 
     /// <summary>Kills the Broker process tree.</summary>

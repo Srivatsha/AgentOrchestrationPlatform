@@ -12,6 +12,7 @@ using System.Text.Json;
 using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
 using AgentPlatform.AgentCatalog.Domain.Rules;
+using AgentPlatform.CredentialHosts.Domain;
 using AgentPlatform.RelationalEngine.Application.Discovery;
 using AgentPlatform.RelationalEngine.Domain;
 using Microsoft.Extensions.Logging;
@@ -123,6 +124,7 @@ public sealed class RelationalWizardService : IRelationalWizardService
     private readonly RelationalDetailsChecker _checker;
     private readonly CatalogCallerGuard _guard;
     private readonly IRelationalWizardAudit? _audit;
+    private readonly ICredentialHostPolicy? _hostPolicy;
     private readonly ILogger<RelationalWizardService> _logger;
 
     /// <summary>Creates the service.</summary>
@@ -132,8 +134,10 @@ public sealed class RelationalWizardService : IRelationalWizardService
     /// <param name="guard">Resolves the caller and checks permissions.</param>
     /// <param name="logger">Log (ids only, C17).</param>
     /// <param name="audit">Writes the platform audit records of job requests; null (a host without the platform audit) refuses job requests (fail closed).</param>
-    public RelationalWizardService(IRelationalDetailsStore details, IRelationalJobStore jobs, RelationalDetailsChecker checker, CatalogCallerGuard guard, ILogger<RelationalWizardService> logger, IRelationalWizardAudit? audit = null)
+    /// <param name="hostPolicy">The allowed-hosts policy, used only to word a refused login (the job view's HostDecision); null leaves HostDecision unset.</param>
+    public RelationalWizardService(IRelationalDetailsStore details, IRelationalJobStore jobs, RelationalDetailsChecker checker, CatalogCallerGuard guard, ILogger<RelationalWizardService> logger, IRelationalWizardAudit? audit = null, ICredentialHostPolicy? hostPolicy = null)
     {
+        _hostPolicy = hostPolicy;
         _details = details;
         _jobs = jobs;
         _checker = checker;
@@ -216,12 +220,59 @@ public sealed class RelationalWizardService : IRelationalWizardService
     }
 
     /// <inheritdoc/>
-    /// <remarks>Steps: agents.view; read the job by tenant, connection and job id (foreign, missing and another connection's job are the one 404); map it to the view with the Discover items of a completed introspection.</remarks>
+    /// <remarks>
+    /// Steps: agents.view; read the job by tenant, connection and job id (foreign, missing and another connection's job are the one 404); map it to the view with the Discover items of a completed introspection;
+    /// for a finished job whose outcome is LOGIN_REFUSED also word the refusal (HostDecision, see <see cref="HostDecisionAsync"/>).
+    /// </remarks>
     public async Task<RelationalJobView> GetJobAsync(Guid connectionId, Guid jobId, CancellationToken cancellationToken)
     {
         var (tenantId, _) = await _guard.RequireAsync(CatalogCallerGuard.AgentsView).ConfigureAwait(false);
         var row = await _jobs.ReadAsync(tenantId, connectionId, jobId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
-        return ToView(row);
+        var view = ToView(row);
+        return row.Status is "Completed" or "Failed" && string.Equals(row.OutcomeCode, RelationalErrorCodes.LoginRefused, StringComparison.Ordinal)
+            ? view with { HostDecision = await HostDecisionAsync(tenantId, row, cancellationToken).ConfigureAwait(false) }
+            : view;
+    }
+
+    /// <summary>Words a refused login: asks the allowed-hosts policy about the job's own scope, revision state and server (the same question the Runner and the Broker answer).</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="row">The finished job.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>Listed, NotListed, NoAllowedHosts or Unknown.</returns>
+    /// <remarks>Steps: read the revision pointer (status, scope) and the details (server, port) in the caller's tenant; normalise the server; ask the policy with the job kind's purpose; map Allow to Listed, an unbound scope (NoListDraft or NoListNotPermitted) to NoAllowedHosts, HostNotListed to NotListed, anything unreadable to Unknown. No value is logged.</remarks>
+    private async Task<string> HostDecisionAsync(Guid tenantId, RelationalJobRow row, CancellationToken cancellationToken)
+    {
+        if (_hostPolicy is null)
+        {
+            return "Unknown";
+        }
+
+        try
+        {
+            var pointer = await _details.ReadPointerAsync(tenantId, row.ConnectionId, row.RevisionId, cancellationToken).ConfigureAwait(false);
+            var details = await _details.ReadAsync(tenantId, row.ConnectionId, row.RevisionId, cancellationToken).ConfigureAwait(false);
+            var host = details is null ? null : CredentialHostNormalizer.FromServer(details.Server, details.Port).Value;
+            if (pointer?.ScopeName is null || host is null || !string.Equals(pointer.TargetType, CredentialHostNormalizer.RelationalTargetType, StringComparison.Ordinal))
+            {
+                return "Unknown";
+            }
+
+            var decision = await _hostPolicy.EvaluateAsync(
+                new CredentialHostQuery(
+                    tenantId, CredentialHostNormalizer.RelationalTargetType, pointer.ScopeName, host,
+                    string.Equals(pointer.Status, "Active", StringComparison.Ordinal) ? CredentialRevisionState.Active : CredentialRevisionState.Draft,
+                    row.Kind == RelationalJobKinds.Introspection ? CredentialHostPurpose.Introspection : CredentialHostPurpose.ConnectionTest),
+                cancellationToken).ConfigureAwait(false);
+            return decision.MayDeliver ? "Listed"
+                : decision.Refusal is CredentialHostRefusal.NoListDraft or CredentialHostRefusal.NoListNotPermitted ? "NoAllowedHosts"
+                : decision.Refusal == CredentialHostRefusal.HostNotListed ? "NotListed"
+                : "Unknown";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning("Relational wizard: the host decision of job {JobId} could not be worded ({FailureType}).", row.JobId, ex.GetType().Name);
+            return "Unknown";
+        }
     }
 
     /// <summary>Maps a job row to the view the wizard shows (plain-language text for the code; items of a completed proposal).</summary>

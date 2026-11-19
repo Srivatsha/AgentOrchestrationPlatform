@@ -232,7 +232,7 @@ public sealed class BrokerDatabaseLoginSourceTests
 
         Assert.Equal(2, broker.RunRequests.Count);
         Assert.Equal(2, broker.Revoked.Count);
-        Assert.Equal(first.Login.CredentialVersion.Length, 16);
+        Assert.Equal(16, first.Login.CredentialVersion.Length);
         Assert.DoesNotContain(Marker, string.Join('\n', log.Entries.Select(e => e.Message)), StringComparison.Ordinal);
         Assert.DoesNotContain(Marker, first.ToString(), StringComparison.Ordinal);
     }
