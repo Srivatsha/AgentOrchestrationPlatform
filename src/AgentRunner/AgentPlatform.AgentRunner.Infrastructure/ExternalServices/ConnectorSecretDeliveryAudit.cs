@@ -22,6 +22,9 @@ public sealed class RunnerAuditEventTypes : IAuditEventTypeProvider
     /// <summary>The category.</summary>
     public const string Category = "credentials";
 
+    /// <summary>The category of the wizard fetch event (build-connection-wizard).</summary>
+    public const string ConnectorsCategory = "connectors";
+
     /// <summary>A connector credential was delivered to (or refused for) a connector call.</summary>
     public const string SecretDelivered = "runner.connector.secret-delivered";
 
@@ -36,6 +39,15 @@ public sealed class RunnerAuditEventTypes : IAuditEventTypeProvider
             AuditAttributeSpec.Identifier("connectionTestId", loggable: true),
             AuditAttributeSpec.Text("hostPolicy", 30, loggable: true),
             AuditAttributeSpec.Text("host", 260, loggable: true)),
+        // build-connection-wizard (5.4, 7): a sample request or an import by URL finished in the Runner.
+        AuditEventTypeDefinition.Of(
+            ConnectorFetchAudit.EventType,
+            ConnectorsCategory,
+            AuditAttributeSpec.Text("kind", 20, loggable: true),
+            AuditAttributeSpec.Identifier("jobId", loggable: true),
+            AuditAttributeSpec.Text("host", 260, loggable: true),
+            AuditAttributeSpec.Integer("bytesRead", loggable: true),
+            AuditAttributeSpec.Flag("credentialUsed", loggable: true)),
     };
 }
 

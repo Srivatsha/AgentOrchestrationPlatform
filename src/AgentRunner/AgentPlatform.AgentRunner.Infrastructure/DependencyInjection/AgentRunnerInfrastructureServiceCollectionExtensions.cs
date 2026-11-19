@@ -244,7 +244,17 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
             // build-connector-credentials part 3: the run-less probe lease rides the same typed Broker client (token handler, timeout, breaker) as the run leases.
             sp.GetService<AgentPlatform.AgentRuntime.Application.Interfaces.ICredentialBrokerClient>() as AgentPlatform.AgentRuntime.Application.Interfaces.IProbeCredentialBrokerClient,
             sp.GetService<AgentPlatform.AgentRunner.Application.Interfaces.IConnectorSecretDeliveryAudit>(),
-            sp.GetService<AgentPlatform.CredentialHosts.Domain.ICredentialHostPolicy>()));
+            sp.GetService<AgentPlatform.CredentialHosts.Domain.ICredentialHostPolicy>(),
+            sp.GetService<AgentPlatform.AgentRunner.Application.Interfaces.IConnectorFetchAudit>()));
+        // build-connection-wizard (5.4): import a spec by URL is fetched HERE, never by the Platform API (C27); no credential is ever attached.
+        services.AddSingleton(sp => new SpecImportWorker(
+            connectionString,
+            sp.GetRequiredService<System.Net.Http.IHttpClientFactory>(),
+            sp.GetRequiredService<AgentPlatform.AgentToolkit.Application.Interfaces.IOutboundUrlAllowlistPolicy>(),
+            sp.GetRequiredService<AgentPlatform.AgentToolkit.Application.Manifests.BaseUrlPolicy>(),
+            sp.GetRequiredService<AgentPlatform.AgentToolkit.Application.Manifests.IConnectorImporter>(),
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SpecImportWorker>>(),
+            sp.GetService<AgentPlatform.AgentRunner.Application.Interfaces.IConnectorFetchAudit>()));
         AgentPlatform.Coordination.Infrastructure.CoordinationServiceCollectionExtensions.AddCoordinationLeaseTiming(services, configuration);
         services.AddSingleton<AgentPlatform.Coordination.Application.IDistributedLeaseFactory>(_ => new AgentPlatform.Coordination.Infrastructure.SqlDistributedLeaseFactory(connectionString));
         // Agent contracts (ADR 0002): the shared JSON Schema validator (one stateless BCL implementation) and the pure data.transform node.
@@ -347,6 +357,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
 
         // Connection tests are claimed here, never in the Platform API; the artifact purge runs under a SQL lease (one instance at a time).
         services.AddHostedService<ConnectionTestHostedService>();
+        services.AddHostedService<SpecImportHostedService>();
         services.AddHostedService<ArtifactPurgeHostedService>();
         services.AddHostedService<ArtifactStoreStatusLogger>();
 

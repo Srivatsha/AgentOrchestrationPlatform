@@ -38,12 +38,15 @@ public sealed record ProbeResult(string ResultCode, int? HttpStatus, int Elapsed
 /// <param name="Method">GET or HEAD; anything else is refused before any socket.</param>
 /// <param name="Credential">The leased credential, or null for an unauthenticated request.</param>
 /// <param name="ReadPreview">True to read up to 64 KiB of the body and build the type-skeleton preview (a GET test request or sample request).</param>
-public sealed record ProbeSend(string BaseUrl, string FinalUrl, HttpMethod Method, ConnectorCredential? Credential, bool ReadPreview);
+/// <param name="SamplePath">For a SAMPLE request: the validated path and query RELATIVE to the base URL; when set, the probe also builds the operation proposal (structure only). Null otherwise.</param>
+public sealed record ProbeSend(string BaseUrl, string FinalUrl, HttpMethod Method, ConnectorCredential? Credential, bool ReadPreview, string? SamplePath = null);
 
 /// <summary>The probe's answer: the generic result and the bounded preview (null when none was built).</summary>
 /// <param name="Result">The generic code, status and elapsed time.</param>
 /// <param name="PreviewJson">The type skeleton or type-and-length text (at most 512 characters, valid JSON), or null.</param>
-public sealed record ProbeOutcome(ProbeResult Result, string? PreviewJson);
+/// <param name="ProposalJson">The operation proposal of a sample request (method, path template, parameter names and types, response schema; no values), or null.</param>
+/// <param name="BytesRead">The number of body bytes read (at most 64 KiB), for the fetch audit record.</param>
+public sealed record ProbeOutcome(ProbeResult Result, string? PreviewJson, string? ProposalJson = null, int BytesRead = 0);
 
 /// <summary>Probes a connection's base URL for reachability.</summary>
 public sealed class ConnectionProbe
@@ -98,7 +101,8 @@ public sealed class ConnectionProbe
     public async Task<ProbeOutcome> SendAsync(ProbeSend send, CancellationToken cancellationToken)
     {
         var clock = Stopwatch.StartNew();
-        ProbeOutcome Done(string code, int? status = null, string? preview = null) => new(new ProbeResult(code, status, (int)Math.Min(int.MaxValue, clock.ElapsedMilliseconds)), preview);
+        var bytesRead = 0;
+        ProbeOutcome Done(string code, int? status = null, string? preview = null, string? proposal = null) => new(new ProbeResult(code, status, (int)Math.Min(int.MaxValue, clock.ElapsedMilliseconds)), preview, proposal, bytesRead);
 
         var rule = BaseUrlRule.Check(send.BaseUrl, _baseUrlPolicy);
         if (rule is { } failed)
@@ -150,19 +154,31 @@ public sealed class ConnectionProbe
             }
 
             string? preview = null;
+            string? proposal = null;
             if (send.ReadPreview && send.Method == HttpMethod.Get)
             {
                 await using var stream = await response.Content.ReadAsStreamAsync(budget.Token).ConfigureAwait(false);
                 var (data, truncated) = await TestResponsePreview.ReadBoundedAsync(stream, TestResponsePreview.MaxBodyBytes, budget.Token).ConfigureAwait(false);
-                preview = TestResponsePreview.Build(data, truncated, response.Content.Headers.ContentType?.MediaType, send.Credential?.ScrubValues() ?? Array.Empty<string>());
+                bytesRead = data.Length;
+                var scrub = send.Credential?.ScrubValues() ?? Array.Empty<string>();
+                preview = TestResponsePreview.Build(data, truncated, response.Content.Headers.ContentType?.MediaType, scrub);
+                if (send.SamplePath is not null)
+                {
+                    // A non-success answer (the API's own 401, say) still gives the method, path and parameters, but no response shape.
+                    proposal = SampleRequestProposalBuilder.Build("GET", send.SamplePath, response.IsSuccessStatusCode ? data : Array.Empty<byte>(), truncated, response.Content.Headers.ContentType?.MediaType, scrub);
+                }
             }
             else
             {
                 await DrainAsync(response, budget.Token).ConfigureAwait(false);
+                if (send.SamplePath is not null)
+                {
+                    proposal = SampleRequestProposalBuilder.Build("HEAD", send.SamplePath, ReadOnlySpan<byte>.Empty, false, null, Array.Empty<string>());
+                }
             }
 
             _logger.LogInformation("Connection probe: host {Host} answered {Status}.", uri.IdnHost, status);
-            return response.IsSuccessStatusCode ? Done("OK", status, preview) : Done("HTTP_STATUS", status, preview);
+            return response.IsSuccessStatusCode ? Done("OK", status, preview, proposal) : Done("HTTP_STATUS", status, preview, proposal);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

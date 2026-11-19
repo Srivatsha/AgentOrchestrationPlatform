@@ -20,6 +20,7 @@ public static class RunnerAuditServiceCollectionExtensions
     {
         services.AddSingleton<IAuditEventTypeProvider, RunnerAuditEventTypes>();
         services.AddSingleton<IConnectorSecretDeliveryAudit, ConnectorSecretDeliveryAudit>();
+        services.AddSingleton<IConnectorFetchAudit, ConnectorFetchAudit>();
         return services;
     }
 }

@@ -238,7 +238,7 @@ public static class TestResponsePreview
     }
 
     /// <summary>A key made safe to store: leased values and secret-like names are removed, control, bidi and zero-width characters become "?", and it is cut to 64 characters.</summary>
-    private static string SafeKey(string key, IReadOnlyList<string> scrubValues)
+    internal static string SafeKey(string key, IReadOnlyList<string> scrubValues)
     {
         foreach (var value in scrubValues)
         {
