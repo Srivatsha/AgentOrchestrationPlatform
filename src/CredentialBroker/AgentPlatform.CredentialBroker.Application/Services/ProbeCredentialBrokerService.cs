@@ -4,7 +4,11 @@
 //
 // Properties this file is load-bearing for:
 //   - Everything is derived server-side from the claimed ConnectionTests row: the tenant must equal the token's tenant, the row must be Running (claimed, not
-//     finished) on an Active revision only (CC-F02: a Draft is probed without a credential), and the target type and scope name come from that revision. The request carries the test id and nothing else.
+//     finished), and the target type, scope name AND DESTINATION HOST come from that row's revision. The request carries the test id and nothing else.
+//   - Host binding (build-connection-wizard W8; supersedes CC-F02's "a Draft is never probed with its credential"): the revision's own base URL host is put to
+//     ICredentialHostPolicy. An ACTIVE revision is granted when its host is on a bound scope's list, or its scope has no list (NoListLegacyAllow, audited as such).
+//     A DRAFT revision is granted ONLY when its host is on a BOUND scope's list (listed hosts were approved by a second person); otherwise HostNotAllowed. The row's kind
+//     must be one of the three known kinds and its method GET or HEAD (a null method counts as GET for a reachability test).
 //   - ONE denial for an unknown, foreign, unclaimed, finished or scope-less test (ProbeNotAvailable): no oracle for another tenant's test ids.
 //   - Fail closed: the lease record is persisted, then the REQUIRED audit record (broker.probe.granted) is written; a failure of either revokes the backend lease
 //     and issues nothing. A denial's audit write is best effort (the denial is returned regardless).
@@ -23,6 +27,7 @@ using AgentPlatform.CredentialBroker.Domain.Entities;
 using AgentPlatform.CredentialBroker.Domain.Enums;
 using AgentPlatform.CredentialBroker.Domain.Exceptions;
 using AgentPlatform.CredentialBroker.Domain.ValueObjects;
+using AgentPlatform.CredentialHosts.Domain;
 
 using Microsoft.Extensions.Logging;
 
@@ -32,6 +37,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     private const string RunningStatus = "Running";
 
     private readonly IProbeTestReader _tests;
+    private readonly ICredentialHostPolicy _hostPolicy;
     private readonly ISecretBackend _secretBackend;
     private readonly ILeaseStore _leaseStore;
     private readonly ITenantCredentialQuotaReader _quotaReader;
@@ -41,7 +47,8 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     private readonly ILogger<ProbeCredentialBrokerService> _logger;
 
     /// <summary>Creates the service.</summary>
-    /// <param name="tests">Reads the claimed test row and its revision's credential pointer.</param>
+    /// <param name="tests">Reads the claimed test row and its revision's credential pointer and base URL.</param>
+    /// <param name="hostPolicy">Decides whether the revision's host may receive the credential (allowed hosts per scope).</param>
     /// <param name="secretBackend">Issues and revokes the secret.</param>
     /// <param name="leaseStore">Persists the lease record and answers the outstanding-lease and cap questions.</param>
     /// <param name="quotaReader">The tenant's hourly lease ceiling and its run-grant count.</param>
@@ -51,6 +58,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     /// <param name="logger">Logs refusals and failures (ids and exception types only).</param>
     public ProbeCredentialBrokerService(
         IProbeTestReader tests,
+        ICredentialHostPolicy hostPolicy,
         ISecretBackend secretBackend,
         ILeaseStore leaseStore,
         ITenantCredentialQuotaReader quotaReader,
@@ -60,6 +68,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         ILogger<ProbeCredentialBrokerService> logger)
     {
         _tests = tests;
+        _hostPolicy = hostPolicy;
         _secretBackend = secretBackend;
         _leaseStore = leaseStore;
         _quotaReader = quotaReader;
@@ -83,7 +92,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         if (test is null
             || test.TenantId != tenant.Value
             || !string.Equals(test.Status, RunningStatus, StringComparison.Ordinal)
-            || !string.Equals(test.RevisionStatus, "Active", StringComparison.Ordinal)
+            || !(string.Equals(test.RevisionStatus, "Active", StringComparison.Ordinal) || string.Equals(test.RevisionStatus, "Draft", StringComparison.Ordinal))
             || string.IsNullOrWhiteSpace(test.TargetType)
             || string.IsNullOrWhiteSpace(test.ScopeName)
             || test.TargetType!.Length > 50
@@ -93,6 +102,25 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         }
 
         var scope = new CredentialScope(test.TargetType, test.ScopeName);
+        var revisionState = string.Equals(test.RevisionStatus, "Active", StringComparison.Ordinal) ? CredentialRevisionState.Active : CredentialRevisionState.Draft;
+
+        // 1b. Host binding (W8). The kind and method are the row's own; the host is the revision row's own base URL: nothing here comes from the request.
+        var kindOk = test.Kind is "Reachability" or "TestRequest" or "SampleRequest";
+        var methodOk = test.RequestMethod is "GET" or "HEAD" || (test.RequestMethod is null && test.Kind == "Reachability");
+        if (!kindOk || !methodOk)
+        {
+            throw await DenyAsync(request, started, CredentialDenyReason.HostNotAllowed, scope, revisionState, "TestNotPermitted").ConfigureAwait(false);
+        }
+
+        var host = Uri.TryCreate(test.RevisionBaseUrl, UriKind.Absolute, out var baseUri) ? CredentialHostNormalizer.FromUrl(baseUri).Value : null;
+        var purpose = test.Kind == "SampleRequest" ? CredentialHostPurpose.SampleRequest : CredentialHostPurpose.ConnectionTest;
+        var decision = host is null
+            ? CredentialHostDecision.Refuse(CredentialHostRefusal.HostInvalid)
+            : await _hostPolicy.EvaluateAsync(new CredentialHostQuery(tenant.Value, scope.TargetType, scope.ScopeName, host, revisionState, purpose), CancellationToken.None).ConfigureAwait(false);
+        if (!decision.MayDeliver)
+        {
+            throw await DenyAsync(request, started, CredentialDenyReason.HostNotAllowed, scope, revisionState, decision.ReasonCode ?? "Refused").ConfigureAwait(false);
+        }
 
         // 2. One unrevoked lease per test; the per-tenant probe cap; the tenant's hourly lease quota (run grants plus probe leases).
         if (await _leaseStore.HasOutstandingProbeLeaseAsync(request.ConnectionTestId).ConfigureAwait(false))
@@ -162,7 +190,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
 
         try
         {
-            await _auditTrail.RecordAsync(Entry(BrokerAuditKind.ProbeGranted, request, started, null, scope, lease, ttl), required: true).ConfigureAwait(false);
+            await _auditTrail.RecordAsync(Entry(BrokerAuditKind.ProbeGranted, request, started, null, scope, lease, ttl, revisionState, decision.HostPolicy), required: true).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -183,11 +211,14 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     /// <param name="request">The request.</param>
     /// <param name="started">The Stopwatch timestamp taken when the call began.</param>
     /// <param name="reason">The deny reason.</param>
-    /// <returns>The exception (fixed text: it never names the test, the tenant or the scope).</returns>
-    private async Task<CredentialDeniedException> DenyAsync(ProbeRequest request, long started, CredentialDenyReason reason)
+    /// <param name="scope">The scope read from the revision, for a host refusal (the row passed its tenant and state checks by then); null for a ProbeNotAvailable denial.</param>
+    /// <param name="revisionState">The revision state, for a host refusal.</param>
+    /// <param name="hostPolicy">The host decision's reason code, for a host refusal.</param>
+    /// <returns>The exception (fixed text: it never names the test, the tenant, the scope or the host).</returns>
+    private async Task<CredentialDeniedException> DenyAsync(ProbeRequest request, long started, CredentialDenyReason reason, CredentialScope? scope = null, CredentialRevisionState? revisionState = null, string? hostPolicy = null)
     {
         _logger.LogWarning("Probe lease denied for test {TestId} ({Reason}).", request.ConnectionTestId, reason);
-        await TryTrailAsync(Entry(BrokerAuditKind.ProbeDenied, request, started, reason.ToString(), null)).ConfigureAwait(false);
+        await TryTrailAsync(Entry(BrokerAuditKind.ProbeDenied, request, started, reason.ToString(), scope, null, null, revisionState, hostPolicy)).ConfigureAwait(false);
         return new CredentialDeniedException(reason, "The probe credential request was denied.");
     }
 
@@ -199,12 +230,16 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     /// <param name="scope">The scope derived from the row (null for a denial: the request supplies none and the row is not trusted for a denied caller).</param>
     /// <param name="lease">The issued lease when there is one.</param>
     /// <param name="requestedTtl">The TTL applied.</param>
+    /// <param name="revisionState">Draft or Active (host decisions only).</param>
+    /// <param name="hostPolicy">Listed, NoListLegacyAllow or the refusal code (host decisions only).</param>
     /// <returns>The entry.</returns>
-    private static BrokerAuditEntry Entry(BrokerAuditKind kind, ProbeRequest request, long started, string? reason, CredentialScope? scope, CredentialLease? lease = null, TimeSpan? requestedTtl = null) => new()
+    private static BrokerAuditEntry Entry(BrokerAuditKind kind, ProbeRequest request, long started, string? reason, CredentialScope? scope, CredentialLease? lease = null, TimeSpan? requestedTtl = null, CredentialRevisionState? revisionState = null, string? hostPolicy = null) => new()
     {
         Kind = kind,
         TenantId = request.Caller.TenantId,
         ConnectionTestId = request.ConnectionTestId,
+        RevisionState = revisionState?.ToString(),
+        HostPolicy = hostPolicy,
         Scope = scope,
         LeaseId = lease?.LeaseId,
         ReasonCode = reason,

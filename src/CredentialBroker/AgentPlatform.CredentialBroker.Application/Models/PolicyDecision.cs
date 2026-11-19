@@ -21,33 +21,43 @@ public sealed record PolicyDecision
     /// <summary>Human-readable explanation, always populated (even for Allow, e.g. "authorized"), always written to the audit log.</summary>
     public string ReasonText { get; }
 
+    /// <summary>
+    /// build-connection-wizard: the host policy outcome when a host decision was made (Listed, NoListLegacyAllow, or a refusal code such as HostNotListed or NoListDraft);
+    /// null when no host decision applied (a legacy request with no connection and no list). Written to the platform audit as the <c>hostPolicy</c> attribute.
+    /// </summary>
+    public string? HostPolicy { get; }
+
     /// <summary>Assigns every field directly - only reachable through <see cref="Allow"/>/<see cref="Deny"/> below, never called with an inconsistent Result/DenyReason pairing.</summary>
     /// <param name="result">Allow or Deny.</param>
     /// <param name="denyReason">The structured deny reason, or None for Allow.</param>
     /// <param name="reasonText">Human-readable explanation.</param>
-    private PolicyDecision(PolicyDecisionResult result, CredentialDenyReason denyReason, string reasonText)
+    /// <param name="hostPolicy">The host policy outcome, or null.</param>
+    private PolicyDecision(PolicyDecisionResult result, CredentialDenyReason denyReason, string reasonText, string? hostPolicy)
     {
         Result = result;
         DenyReason = denyReason;
         ReasonText = reasonText;
+        HostPolicy = hostPolicy;
     }
 
     /// <summary>Builds an Allow decision.</summary>
     /// <param name="reasonText">Why the request was allowed - written to the audit log alongside the decision.</param>
-    public static PolicyDecision Allow(string reasonText) =>
-        new(PolicyDecisionResult.Allow, CredentialDenyReason.None, reasonText);
+    /// <param name="hostPolicy">The host policy outcome to audit, or null when none applied.</param>
+    public static PolicyDecision Allow(string reasonText, string? hostPolicy = null) =>
+        new(PolicyDecisionResult.Allow, CredentialDenyReason.None, reasonText, hostPolicy);
 
     /// <summary>Builds a Deny decision.</summary>
     /// <param name="reason">The structured reason - must not be <see cref="CredentialDenyReason.None"/>.</param>
     /// <param name="reasonText">Human-readable explanation, written to the audit log.</param>
+    /// <param name="hostPolicy">The host policy refusal code to audit, or null.</param>
     /// <exception cref="ArgumentException">Thrown when <paramref name="reason"/> is <see cref="CredentialDenyReason.None"/>.</exception>
-    public static PolicyDecision Deny(CredentialDenyReason reason, string reasonText)
+    public static PolicyDecision Deny(CredentialDenyReason reason, string reasonText, string? hostPolicy = null)
     {
         if (reason == CredentialDenyReason.None)
         {
             throw new ArgumentException("A Deny decision must carry an actual deny reason.", nameof(reason));
         }
 
-        return new PolicyDecision(PolicyDecisionResult.Deny, reason, reasonText);
+        return new PolicyDecision(PolicyDecisionResult.Deny, reason, reasonText, hostPolicy);
     }
 }

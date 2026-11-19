@@ -10,6 +10,7 @@ namespace AgentPlatform.CredentialBroker.Application.Services;
 using AgentPlatform.CredentialBroker.Application.Interfaces;
 using AgentPlatform.CredentialBroker.Application.Models;
 using AgentPlatform.CredentialBroker.Domain.Enums;
+using AgentPlatform.CredentialHosts.Domain;
 
 using Microsoft.Extensions.Logging;
 
@@ -25,27 +26,39 @@ public sealed class PolicyEvaluatorService : IPolicyEvaluator
     private readonly IRunHistoryReader _runHistoryReader;
     private readonly ICredentialScopeAuthorizationReader _scopeAuthorizationReader;
     private readonly ITenantCredentialQuotaReader _quotaReader;
+    private readonly ICredentialHostPolicy _hostPolicy;
+    private readonly ICredentialScopeBindingReader _bindings;
+    private readonly IRunLeaseConnectionReader _connections;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<PolicyEvaluatorService> _logger;
 
     /// <summary>
-    /// Creates a <see cref="PolicyEvaluatorService"/> from its three read ports.
+    /// Creates a <see cref="PolicyEvaluatorService"/> from its read ports.
     /// </summary>
     /// <param name="runHistoryReader">Answers "is this run actually Running."</param>
     /// <param name="scopeAuthorizationReader">Answers "did this workflow version declare this scope."</param>
     /// <param name="quotaReader">Answers "is this tenant within its hourly credential-lease quota."</param>
+    /// <param name="hostPolicy">Decides whether the credential may be sent to the connection's host (allowed hosts per scope; build-connection-wizard W9).</param>
+    /// <param name="bindings">Answers "does this scope have an allowed-hosts list at all", for a request that names no connection.</param>
+    /// <param name="connections">Reads the Active revision of the connection a lease request names (the Broker derives the host from it, never from the request).</param>
     /// <param name="timeProvider">The clock used to compute the quota window - injected so tests never race wall-clock time.</param>
     /// <param name="logger">Logs every decision (Allow and Deny alike), independent of the audit log write the caller performs.</param>
     public PolicyEvaluatorService(
         IRunHistoryReader runHistoryReader,
         ICredentialScopeAuthorizationReader scopeAuthorizationReader,
         ITenantCredentialQuotaReader quotaReader,
+        ICredentialHostPolicy hostPolicy,
+        ICredentialScopeBindingReader bindings,
+        IRunLeaseConnectionReader connections,
         TimeProvider timeProvider,
         ILogger<PolicyEvaluatorService> logger)
     {
         _runHistoryReader = runHistoryReader;
         _scopeAuthorizationReader = scopeAuthorizationReader;
         _quotaReader = quotaReader;
+        _hostPolicy = hostPolicy;
+        _bindings = bindings;
+        _connections = connections;
         _timeProvider = timeProvider;
         _logger = logger;
     }
@@ -98,6 +111,13 @@ public sealed class PolicyEvaluatorService : IPolicyEvaluator
                 $"Workflow version {runSnapshot.WorkflowVersionId} never declared scope {request.Scope}.");
         }
 
+        // Host binding (build-connection-wizard W9): before the quota is consulted, so a refused host never counts against the tenant.
+        var (hostRefusal, hostPolicyText) = await EvaluateHostBindingAsync(request).ConfigureAwait(false);
+        if (hostRefusal is not null)
+        {
+            return hostRefusal;
+        }
+
         var windowStart = _timeProvider.GetUtcNow().AddHours(-1);
         var quotaStatus = await _quotaReader.GetQuotaStatusAsync(runSnapshot.TenantId, windowStart).ConfigureAwait(false);
         if (quotaStatus.MaxLeasesPerHour is not { } maxLeasesPerHour || quotaStatus.CurrentCountInWindow >= maxLeasesPerHour)
@@ -107,9 +127,62 @@ public sealed class PolicyEvaluatorService : IPolicyEvaluator
                 $"Tenant {runSnapshot.TenantId} used {quotaStatus.CurrentCountInWindow}/{limitText} hourly leases.");
         }
 
-        var decision = PolicyDecision.Allow($"Run active, scope authorized, quota {quotaStatus.CurrentCountInWindow}/{maxLeasesPerHour}.");
+        var decision = PolicyDecision.Allow($"Run active, scope authorized, quota {quotaStatus.CurrentCountInWindow}/{maxLeasesPerHour}.", hostPolicyText);
         _logger.LogInformation("Credential policy Allow for run {RunId}, scope {Scope}: {Reason}", request.RunId, request.Scope, decision.ReasonText);
         return decision;
+    }
+
+    /// <summary>
+    /// Binds the credential to the destination of the connection the request names (threat model connection-wizard.md 5.2, control W9). Everything about the destination is
+    /// read from rows by the Broker: the request carries only a connection id.
+    /// </summary>
+    /// <param name="request">The lease request.</param>
+    /// <returns>A Deny decision, or (null, the host policy text to audit; null when no host decision applied).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. No ConnectionId: ask whether the scope has an allowed-hosts list. Bound is HostBindingRequired; Unavailable is HostNotAllowed (fail closed); Unbound keeps the legacy
+    ///    behaviour (the toolkit.http path), audited as NoListLegacyAllow.
+    /// 2. With a ConnectionId: load the connection's ACTIVE revision IN THE TOKEN'S TENANT. Unknown, foreign, archived, no Active revision, or a credential pair that is not the
+    ///    requested scope: ConnectionScopeMismatch (one reason, one text: no oracle for another tenant's connection ids).
+    /// 3. Derive the host from the revision row (relational details when it has them, else the base URL) and ask the host policy with state Active and purpose RunCall.
+    ///    A refusal is HostNotAllowed (the audit carries the refusal code in hostPolicy); Allow and NoListLegacyAllow pass.
+    /// </remarks>
+    private async Task<(PolicyDecision? Refusal, string? HostPolicy)> EvaluateHostBindingAsync(CredentialRequest request)
+    {
+        var tenant = request.Caller.TenantId.Value;
+        if (request.ConnectionId is not { } connectionId)
+        {
+            var state = await _bindings.GetStateAsync(tenant, request.Scope.TargetType, request.Scope.ScopeName, CancellationToken.None).ConfigureAwait(false);
+            return state switch
+            {
+                CredentialScopeBindingState.Unbound => (null, "NoListLegacyAllow"),
+                CredentialScopeBindingState.Bound => (Deny(CredentialDenyReason.HostBindingRequired, "The scope has an allowed-hosts list, so the request must name its connection.", "BindingRequired"), null),
+                _ => (Deny(CredentialDenyReason.HostNotAllowed, "The allowed-hosts list could not be read.", "ListUnavailable"), null),
+            };
+        }
+
+        var connection = await _connections.FindActiveAsync(tenant, connectionId).ConfigureAwait(false);
+        if (connection is null
+            || !string.Equals(connection.TargetType, request.Scope.TargetType, StringComparison.Ordinal)
+            || !string.Equals(connection.ScopeName, request.Scope.ScopeName, StringComparison.OrdinalIgnoreCase))
+        {
+            return (Deny(CredentialDenyReason.ConnectionScopeMismatch, "The named connection is not available for this scope.", "ConnectionScopeMismatch"), null);
+        }
+
+        var host = connection.ServerName is not null
+            ? CredentialHostNormalizer.FromServer(connection.ServerName, connection.ServerPort ?? 1433).Value
+            : Uri.TryCreate(connection.BaseUrl, UriKind.Absolute, out var uri) ? CredentialHostNormalizer.FromUrl(uri).Value : null;
+        if (host is null)
+        {
+            return (Deny(CredentialDenyReason.HostNotAllowed, "The connection's host is not acceptable.", "HostInvalid"), null);
+        }
+
+        var decision = await _hostPolicy.EvaluateAsync(
+            new CredentialHostQuery(tenant, request.Scope.TargetType, request.Scope.ScopeName, host, CredentialRevisionState.Active, CredentialHostPurpose.RunCall),
+            CancellationToken.None).ConfigureAwait(false);
+        return decision.MayDeliver
+            ? (null, decision.HostPolicy)
+            : (Deny(CredentialDenyReason.HostNotAllowed, "The connection's host is not allowed for this credential.", decision.ReasonCode ?? "Refused"), null);
     }
 
     /// <summary>
@@ -118,9 +191,9 @@ public sealed class PolicyEvaluatorService : IPolicyEvaluator
     /// </summary>
     /// <param name="reason">The structured deny reason.</param>
     /// <param name="reasonText">The human-readable explanation, also written to the audit log by the caller.</param>
-    private PolicyDecision Deny(CredentialDenyReason reason, string reasonText)
+    private PolicyDecision Deny(CredentialDenyReason reason, string reasonText, string? hostPolicy = null)
     {
-        var decision = PolicyDecision.Deny(reason, reasonText);
+        var decision = PolicyDecision.Deny(reason, reasonText, hostPolicy);
         _logger.LogWarning("Credential policy Deny ({Reason}): {ReasonText}", reason, reasonText);
         return decision;
     }

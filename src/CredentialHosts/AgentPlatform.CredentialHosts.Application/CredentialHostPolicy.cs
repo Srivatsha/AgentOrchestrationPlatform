@@ -73,12 +73,15 @@ public sealed class CredentialHostPolicy : ICredentialHostPolicy, ICredentialSco
     }
 
     /// <inheritdoc/>
-    /// <remarks>Steps: validate the shape (an invalid scope is reported Unavailable so callers fail closed); read the list; non-null means Bound; a read failure is Unavailable (type logged only).</remarks>
+    /// <remarks>
+    /// Steps: a malformed target type or scope name can never have a list (the Admin service refuses to add one, the catalog foreign key and the name check back that up), so it is
+    /// reported Unbound without reading anything; otherwise read the list; non-null means Bound; a read failure is Unavailable (type logged only), and callers fail closed.
+    /// </remarks>
     public async Task<CredentialScopeBindingState> GetStateAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken)
     {
         if (!CredentialHostRules.IsValidScopeName(scopeName) || !CredentialHostRules.IsValidTargetType(targetType))
         {
-            return CredentialScopeBindingState.Unavailable;
+            return CredentialScopeBindingState.Unbound;
         }
 
         try

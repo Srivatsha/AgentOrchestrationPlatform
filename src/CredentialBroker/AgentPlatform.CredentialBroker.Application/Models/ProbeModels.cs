@@ -18,7 +18,12 @@ public sealed record ProbeRequest(Guid ConnectionTestId, BrokerCaller Caller);
 /// <param name="TestId">The test.</param>
 /// <param name="TenantId">The row's tenant.</param>
 /// <param name="Status">Pending, Running, Completed or Expired (only Running is eligible).</param>
-/// <param name="RevisionStatus">The tested revision's status (only Active is eligible: CC-F02).</param>
+/// <param name="RevisionStatus">The tested revision's status: Active, or Draft (a Draft is eligible only when its host is on a BOUND scope's allowed-hosts list; build-connection-wizard W8).</param>
 /// <param name="TargetType">The revision's credential target type, or null when it has none.</param>
 /// <param name="ScopeName">The revision's credential scope name, or null when it has none.</param>
-public sealed record ProbeTestSnapshot(Guid TestId, Guid TenantId, string Status, string RevisionStatus, string? TargetType, string? ScopeName);
+/// <param name="Kind">Reachability, TestRequest or SampleRequest (the row's kind; anything else is refused).</param>
+/// <param name="RequestMethod">GET or HEAD, or null (null counts as GET for a Reachability test); anything else is refused.</param>
+/// <param name="RevisionBaseUrl">The revision's own base URL, read by the Broker from the revision row (never from the request): the host the credential would be sent to.</param>
+public sealed record ProbeTestSnapshot(
+    Guid TestId, Guid TenantId, string Status, string RevisionStatus, string? TargetType, string? ScopeName,
+    string Kind = "Reachability", string? RequestMethod = null, string? RevisionBaseUrl = null);

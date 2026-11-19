@@ -38,6 +38,9 @@ public static class CredentialEndpoints
     /// <summary>The fixed 403 detail for a connection test that is unknown, foreign, unclaimed, finished or without a credential scope.</summary>
     private const string ProbeNotAvailableDetail = "No such connection test for the authenticated tenant.";
 
+    /// <summary>The fixed 403 detail for a host binding denial (unknown or foreign connection, scope mismatch, host not allowed, binding required): one text, no oracle.</summary>
+    private const string HostBindingDetail = "The credential cannot be issued for that connection and host.";
+
     /// <summary>The fixed 403 detail for a run that is unknown OR belongs to another tenant (one text for both: no oracle for run existence).</summary>
     private const string RunNotAvailableDetail = "No such run for the authenticated tenant.";
 
@@ -67,7 +70,8 @@ public static class CredentialEndpoints
                 new RunId(body.RunId),
                 new CredentialScope(body.TargetType, body.ScopeName),
                 BrokerCallerResolver.From(user),
-                body.RequestedTtlSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null);
+                body.RequestedTtlSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null,
+                body.ConnectionId is { } connectionId && connectionId != Guid.Empty ? connectionId : null);
 
             try
             {
@@ -76,7 +80,13 @@ public static class CredentialEndpoints
             }
             catch (CredentialDeniedException ex)
             {
-                var detail = ex.Reason is CredentialDenyReason.RunNotFound or CredentialDenyReason.TenantMismatch ? RunNotAvailableDetail : ex.Message;
+                var detail = ex.Reason switch
+                {
+                    CredentialDenyReason.RunNotFound or CredentialDenyReason.TenantMismatch => RunNotAvailableDetail,
+                    // build-connection-wizard: host binding denials share fixed texts that never name the connection, the host or the scope.
+                    CredentialDenyReason.HostNotAllowed or CredentialDenyReason.HostBindingRequired or CredentialDenyReason.ConnectionScopeMismatch => HostBindingDetail,
+                    _ => ex.Message,
+                };
                 return Results.Problem(title: "Credential request denied", detail: detail, statusCode: StatusCodes.Status403Forbidden);
             }
             catch (CredentialIssuanceFailedException)
@@ -107,6 +117,8 @@ public static class CredentialEndpoints
                 {
                     CredentialDenyReason.ProbeLeaseOutstanding => "A probe credential is already outstanding for this connection test.",
                     CredentialDenyReason.ProbeCapExceeded or CredentialDenyReason.QuotaExceeded => "The tenant's credential lease limit was reached.",
+                    // build-connection-wizard W8: a host refusal has the one fixed text (it never names the host, the scope or the list state).
+                    CredentialDenyReason.HostNotAllowed => "The probe credential cannot be issued for that connection test.",
                     _ => ProbeNotAvailableDetail,
                 };
                 return Results.Problem(title: "Probe credential request denied", detail: detail, statusCode: StatusCodes.Status403Forbidden);

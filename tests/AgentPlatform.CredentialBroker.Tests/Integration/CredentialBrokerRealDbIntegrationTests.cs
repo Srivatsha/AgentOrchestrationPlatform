@@ -240,7 +240,10 @@ public sealed class CredentialBrokerRealDbIntegrationTests : IClassFixture<Crede
         var auditLogger = new EfCredentialAuditLogger(dbContext);
         var leaseStore = new EfLeaseStore(dbContext);
 
-        var evaluator = new PolicyEvaluatorService(runReader, scopeReader, quotaReader, TimeProvider.System, NullLogger<PolicyEvaluatorService>.Instance);
+        var hosts = new AgentPlatform.CredentialHosts.Application.CredentialHostPolicy(
+            new AgentPlatform.CredentialHosts.Infrastructure.SqlCredentialHostListReader(() => CredentialBrokerIntegrationFixture.ConnectionString, NullLogger<AgentPlatform.CredentialHosts.Infrastructure.SqlCredentialHostListReader>.Instance),
+            NullLogger<AgentPlatform.CredentialHosts.Application.CredentialHostPolicy>.Instance);
+        var evaluator = new PolicyEvaluatorService(runReader, scopeReader, quotaReader, hosts, hosts, new EfRunLeaseConnectionReader(dbContext), TimeProvider.System, NullLogger<PolicyEvaluatorService>.Instance);
         backend = new InMemorySecretBackend(TimeProvider.System);
         return new CredentialBrokerService(evaluator, backend, leaseStore, auditLogger, new FakeBrokerAuditTrail(), new CredentialBrokerPolicyOptions(), TimeProvider.System, NullLogger<CredentialBrokerService>.Instance);
     }
