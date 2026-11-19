@@ -345,9 +345,12 @@ dotnet test tests/AgentPlatform.BrowserEngine.Tests
 ```
 
 **Container.** The Runner image (`src/AgentRunner/AgentPlatform.AgentRunner.Worker/Dockerfile`) contains Chromium and its OS libraries, installed at build time, runs as a non-root user and keeps
-Chromium's sandbox on. That needs unprivileged user namespaces, so run it with the seccomp profile `infra/k8s/seccomp/agent-runner-browser.json`
-(`docker run --security-opt seccomp=infra/k8s/seccomp/agent-runner-browser.json ...`; Kubernetes uses it as a `Localhost` profile, see `infra/k8s/base/execution/agent-runner-deployment.yaml`). Never use `--no-sandbox`
-or an unconfined profile. The engine is off in the image; the deployment sets `BrowserEngine__Enabled=true`.
+Chromium's sandbox on. That needs unprivileged user namespaces, so run it with the allow-list seccomp profile `infra/k8s/seccomp/agent-runner-browser.json` (the containerd/moby default plus unconditional
+`clone`, `clone3`, `unshare`, `setns`; `io_uring_*`, `userfaultfd`, `bpf`, `perf_event_open`, `keyctl` and the mount family stay denied) and, when you drop all capabilities, add back `SYS_CHROOT`:
+`docker run --security-opt seccomp=infra/k8s/seccomp/agent-runner-browser.json --cap-drop ALL --cap-add SYS_CHROOT --security-opt no-new-privileges ...`. Never use `--no-sandbox` or an unconfined profile.
+The engine is off in the image and off in the Kubernetes base (`infra/k8s/base/execution`, `RuntimeDefault` seccomp). The Kustomize component `infra/k8s/components/browser-engine` turns it on
+(`BrowserEngine__Enabled=true`, the `Localhost` profile, `SYS_CHROOT`, the `/dev/shm` and `browser-work` volumes, larger memory); the dev and staging overlays include it, prod does not (open owner decision).
+Node prerequisites (profile installed under the kubelet seccomp folder, unprivileged user namespaces, Ubuntu 24.04 AppArmor setting, OpenShift SCC) are in `infra/k8s/seccomp/README.md`.
 
 
 ## Isolated databases for build chunks and agents

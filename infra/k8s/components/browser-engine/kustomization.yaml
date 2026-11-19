@@ -1,0 +1,76 @@
+# kustomization.yaml: Kustomize COMPONENT that turns the Browser engine on for the Agent Runner (build-browser-engine, BE-C39).
+# Base (infra/k8s/base/execution) keeps the engine OFF, the RuntimeDefault seccomp profile and the small memory limit. Everything browser-specific is here:
+#   - BrowserEngine__Enabled=true
+#   - seccomp Localhost profile infra/k8s/seccomp/agent-runner-browser.json (allow-list; Chromium's own sandbox stays ON, never Unconfined, never --no-sandbox)
+#   - /dev/shm memory volume (the 64Mi container default crashes tabs)
+#   - browser-work emptyDir (per-session profile folders and downloads)
+#   - larger memory request and limit
+#   - capability SYS_CHROOT added back (drop: ALL stays): Chromium's namespace sandbox calls chroot() inside its new user namespace, which fails with
+#     "sys_chroot(/proc/self/fdinfo/) == 0 ... Zygote process exited prematurely (namespace sandbox)" when SYS_CHROOT is missing from the bounding set.
+#     Verified with docker: non-root + this seccomp profile + --cap-drop ALL fails; adding --cap-add SYS_CHROOT (and no-new-privileges) works.
+#     On OpenShift the SCC must allow SYS_CHROOT as well as the Localhost profile.
+#
+# Include it from an overlay's `components:` list, for example (overlay path relative to the overlay folder):
+#   components:
+#     - ../../../components/browser-engine
+# Included by: dev and staging overlays ONLY. PROD DOES NOT include it. Whether and when prod gets the engine is an open owner decision
+# (it needs the node prerequisites in infra/k8s/seccomp/README.md and a security sign-off on the Localhost profile).
+# The overlays themselves are still to be created (see .github/workflows/cd.yml); they must list this component.
+#
+# Sizing: browser-work (2Gi) must exceed the per-session byte budget x the maximum concurrent sessions per Runner:
+#   256 MiB (BrowserEngineOptions.SessionByteBudgetMegabytes, clamped to 256) x 4 (BrowserLimits.DefaultSessionsPerRunner, the upper clamp of
+#   MaxSessionsPerRunner) = 1 GiB, so 2Gi leaves headroom for profile folders. If either limit is raised in code, raise sizeLimit here.
+#   Memory: Runner plus up to 4 sessions; the /dev/shm volume (512Mi) counts toward the container limit.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: Deployment
+      name: agentplatform-agent-runner
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: BrowserEngine__Enabled
+          value: "true"
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value:
+          name: browser-work
+          mountPath: /var/browser-work
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value:
+          name: dev-shm
+          mountPath: /dev/shm
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests
+        value:
+          cpu: 500m
+          memory: 1Gi
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits
+        value:
+          cpu: "2"
+          memory: 3Gi
+      - op: add
+        path: /spec/template/spec/containers/0/securityContext/capabilities/add
+        value: ["SYS_CHROOT"]
+      - op: replace
+        path: /spec/template/spec/securityContext/seccompProfile
+        value:
+          type: Localhost
+          localhostProfile: profiles/agent-runner-browser.json
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: browser-work
+          emptyDir:
+            sizeLimit: 2Gi
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: dev-shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 512Mi

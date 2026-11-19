@@ -9,7 +9,7 @@
 # scripts/install-browsers.sh from the driver that ships inside the exact Microsoft.Playwright package (1.65.1), so the browser revision cannot drift from the
 # library. Nothing is downloaded when the container runs. The process runs as the non-root app user and Chromium's own sandbox stays ON (no --no-sandbox anywhere):
 # that needs unprivileged user namespaces, so the pod runs with the seccomp profile infra/k8s/seccomp/agent-runner-browser.json (docker run:
-# --security-opt seccomp=infra/k8s/seccomp/agent-runner-browser.json). BrowserEngine:Enabled is NOT set here: the deployment turns it on (default off).
+# --security-opt seccomp=infra/k8s/seccomp/agent-runner-browser.json --cap-add SYS_CHROOT). BrowserEngine:Enabled is NOT set here or in the k8s base; the browser-engine component turns it on (default off).
 # Both base images are pinned by digest (BE-C46). To refresh a digest:
 #   docker buildx imagetools inspect mcr.microsoft.com/dotnet/aspnet:8.0   (take the top-level Digest), then change the ARG below and review the diff.
 # Build context is the repository root:
