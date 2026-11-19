@@ -65,7 +65,7 @@ public sealed class NodeTypeDescriptorTests
 
         Assert.Empty(implemented.Except(described));
         Assert.Empty(described.Except(implemented));
-        Assert.Equal(14, described.Count);
+        Assert.Equal(15, described.Count);
     }
 
     /// <summary>A descriptor says "Orchestration" exactly for the control node types, and "Activity" for every type an executor runs.</summary>
@@ -101,7 +101,7 @@ public sealed class NodeTypeDescriptorTests
         {
             ["toolkit.http"] = new[] { "Url", "Method", "Body", "ConnectorType", "ConnectorOperationKey", "ScopeName" },
             ["harness.turn"] = new[] { "SystemInstructions", "TaskInput", "ComplexityHint", "MaxContextTokens", "ReservedForCompletionTokens" },
-            ["agent.invoke"] = new[] { "AgentId", "AgentVersionId", "TaskInput" },
+            ["agent.invoke"] = new[] { "AgentId", "AgentVersionId", "TaskInput", "InputBindings" },
             ["tool.run"] = new[] { "ToolId", "ToolVersionId", "Arguments", "MaxRecords" },
             ["notify.webhook"] = new[] { "WebhookUrl", "Message", "Title" },
             ["decision"] = new[] { "Field", "Operator", "ExpectedValue" },
@@ -112,6 +112,7 @@ public sealed class NodeTypeDescriptorTests
             ["loop.foreach"] = new[] { "Source", "Path", "MaxItems" },
             ["workflow.call"] = new[] { "TargetWorkflowId" },
             ["transform.set"] = new[] { "Fields", "Mode" },
+            ["data.transform"] = new[] { "Mapping", "OutputSchemaJson" },
             ["terminal"] = new[] { "Outcome" },
         };
         Assert.Equal(expected.Keys.OrderBy(k => k, StringComparer.Ordinal), NodeTypeDescriptorCatalog.All().Select(d => d.Key).OrderBy(k => k, StringComparer.Ordinal));

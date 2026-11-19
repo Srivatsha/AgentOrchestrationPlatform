@@ -6,6 +6,7 @@
 //   * Orchestration types: ControlNodeTypes lists them; the orchestrator interprets them inline because they need
 //     durable timers, fan-out or a sub-orchestration (wait.timer, parallel.fork, parallel.join, loop.foreach,
 //     workflow.call, transform.set).
+//   * data.transform (agent contracts, ADR 0002) is an Activity type too: a pure JSON mapping whose bindings the orchestrator resolves before the activity runs.
 // The descriptors describe what the executors and the orchestrator actually READ (their Options classes, NodeBindings,
 // NodeExecutionPolicy), in our own words. A test in the Runner test project fails when a registered executor or a
 // control node type has no descriptor, when a descriptor has no executor, and when a bindable flag disagrees with
@@ -107,21 +108,34 @@ public static class NodeTypeDescriptorCatalog
 
         new NodeTypeDescriptor(
             "agent.invoke", "Agent", "action", "Actions",
-            "Runs one pinned, Published version of a reusable agent from the Agent Catalog. The agent may call the tools it pins, up to its own iteration and tool-call caps, and answers with a final text. There is no 'latest': a newer agent version never changes this step.",
+            "Runs one pinned, Published version of a reusable agent from the Agent Catalog. The agent may call the tools it pins, up to its own iteration and tool-call caps, and answers with a final text, or, when its version declares an output schema, with a typed result in one envelope (status, result, summary, artifacts, evidence, issues, confidence). When its version declares an input schema, the node supplies the input as named fields in InputBindings. There is no 'latest': a newer agent version never changes this step.",
             "Activity",
             new[]
             {
                 new NodePropertyDescriptor("AgentId", "string", true, false, "config", "The agent to run (a GUID). Pinned configuration, never bindable."),
                 new NodePropertyDescriptor("AgentVersionId", "string", true, false, "config", "The exact Published agent version to run (a GUID). Pinned configuration, never bindable."),
                 new NodePropertyDescriptor("TaskInput", "string", false, true, "input", "What the agent is asked to work on. When empty, the previous node's output is used. May contain bindings."),
+                new NodePropertyDescriptor("InputBindings", "string", false, true, "input", "For an agent version that declares an input schema: a JSON object of the input's field names to a binding expression or a literal, for example {\"vendor\": \"{{nodes.extract.output.result.vendorName}}\", \"currency\": \"USD\"}. A value that is exactly one binding keeps its JSON type. Wrap a value as {\"$optional\": \"{{...}}\"} to omit the field when the path is missing or null. The bound input is validated against the version's input schema before the model is called; a mismatch fails the node with Validation. Not used for an agent without an input schema."),
             },
-            new[] { new NodeOutputDescriptor("turnText", "string", "The agent's final answer text.") },
-            new NodeBehaviourDescriptor(true, RetryKeysNote + " An agent run that used up its iteration ceiling is reported as a ToolFailure and is not retried.",
-                "A version that is missing, not Published, archived or pinning an archived tool fails with Validation. A model failure is Unknown. Exceeding the run's token budget is Transient. A tool whose connector operation is Planned is refused at run time with the code OPERATION_NOT_AVAILABLE and executes nothing. " + FailureRouteNote),
             new[]
             {
-                new NodeLimitDescriptor("Tool calls", "Per the agent version and the tenant maximum", "The lower of the agent version's caps and the tenant's tool-call maximum applies."),
+                new NodeOutputDescriptor("turnText", "string", "The agent's final answer text (its summary, for an agent with an output schema)."),
+                new NodeOutputDescriptor("status", "string", "succeeded or needs_review (a needs_review step still succeeds: branch on this field with a condition node; there is no automatic routing). A failed envelope fails the node instead."),
+                new NodeOutputDescriptor("result", "object", "The agent's result. For an agent with an output schema, it matches that schema (for example {{nodes.x.output.result.total}}). For an agent without one it is { text }."),
+                new NodeOutputDescriptor("summary", "string", "One or two sentences describing the outcome."),
+                new NodeOutputDescriptor("artifacts", "array", "Artifacts the agent produced, by reference only: name, ref (an artifact id such as {{nodes.x.output.artifacts[0].ref}}), rows and format. Contents never travel in the envelope."),
+                new NodeOutputDescriptor("evidence", "array", "What the agent looked at or did: kind, optional ref and note."),
+                new NodeOutputDescriptor("issues", "array", "Problems the agent reports: code, message and optional field."),
+                new NodeOutputDescriptor("confidence", "number", "The model's own confidence from 0 to 1. Model-reported, not calibrated, and present only when the agent gave one."),
+                new NodeOutputDescriptor("text", "string", "For an agent without an output schema: the answer text, the same as result.text."),
+            },
+            new NodeBehaviourDescriptor(true, RetryKeysNote + " An agent run that used up its iteration ceiling is reported as a ToolFailure and is not retried.",
+                "A version that is missing, not Published, archived or pinning an archived tool fails with Validation. A model failure is Unknown. Exceeding the run's token budget is Transient. A tool whose connector operation is Planned is refused at run time with the code OPERATION_NOT_AVAILABLE and executes nothing. Typed contracts: an input that does not match the input schema fails with Validation before any model call; a result that still does not match the output schema after one repair attempt fails with Validation and is not retried; an agent that reports status failed fails with ToolFailure. " + FailureRouteNote),
+            new[]
+            {
+                new NodeLimitDescriptor("Tool calls", "Per the agent version and the tenant maximum", "The lower of the agent version's caps and the tenant's tool-call maximum applies. For an agent with an output schema the built-in submit_result call counts toward the caps."),
                 new NodeLimitDescriptor("Iterations", "The agent version's MaxIterations", "A bound on model-and-tool rounds in one run."),
+                new NodeLimitDescriptor("Result repair", "One attempt", "A result that fails validation is sent back to the model once with the problems; the next failure ends the step."),
             },
             new NodeExampleDescriptor("Run a pinned support agent on a ticket", new Dictionary<string, string>
             {
@@ -333,6 +347,28 @@ public static class NodeTypeDescriptorCatalog
             {
                 ["Fields"] = "amount = {{input.amount}}\ncurrency = USD",
                 ["Mode"] = "replace",
+            })),
+
+        new NodeTypeDescriptor(
+            "data.transform", "Map Data", "action", "Flow control",
+            "Reshapes earlier steps' outputs into one new JSON object, with no model and no code: a deterministic mapping of field names to bindings or literals. Use it to turn one agent's result into the next agent's typed input when the field names differ. Unlike Transform Data, the object can be nested and hold lists, and it can declare the schema of its output so later steps can check their bindings against it.",
+            "Activity",
+            new[]
+            {
+                new NodePropertyDescriptor("Mapping", "string", true, true, "input", "A JSON object whose values are bindings or literals, for example {\"subject\": {\"total\": \"{{nodes.extract.output.result.total}}\"}, \"rules\": [\"total matches the order\"]}. A string that is exactly one binding keeps its JSON type; any other string is text; numbers, booleans and null are literals; objects and lists nest up to 8 levels. A missing path fails the node (Validation) unless the value is written {\"$optional\": \"{{...}}\"}, which omits the field instead. At most 64 KB and 300 values; the result is at most 128 KB. The node itself receives the resolved copy, so nothing here is evaluated twice."),
+                new NodePropertyDescriptor("OutputSchemaJson", "string", false, false, "config", "Optional JSON Schema (an object schema) the mapped object must satisfy. When declared, a step that binds to this node's output is checked against it at promotion, so a wrong type is caught before a run. Checked as a JSON Schema when the workflow is saved."),
+            },
+            NoOutputs,
+            new NodeBehaviourDescriptor(false, "Not retried: it is a pure computation.",
+                "An invalid mapping, a binding that does not resolve (and is not optional) or a result that breaks OutputSchemaJson fails the node with a Validation error rather than running with a blank. The output fields are the keys of the mapping. " + FailureRouteNote),
+            new[]
+            {
+                new NodeLimitDescriptor("Mapping size", "64 KB, 300 values, 8 levels", "Bounds what an author can ask one mapping to do."),
+                new NodeLimitDescriptor("Result size", "128 KB", "The mapped object is also capped, so it can be carried to later steps."),
+            },
+            new NodeExampleDescriptor("Build a validator's input from an extractor's result", new Dictionary<string, string>
+            {
+                ["Mapping"] = "{\"subject\":{\"vendorName\":\"{{nodes.extract.output.result.vendorName}}\",\"total\":\"{{nodes.extract.output.result.total}}\"},\"rules\":[\"total equals subtotal plus tax\"]}",
             })),
 
         new NodeTypeDescriptor(

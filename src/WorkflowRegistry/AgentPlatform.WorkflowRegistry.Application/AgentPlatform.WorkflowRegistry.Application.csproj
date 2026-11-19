@@ -15,6 +15,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\AgentPlatform.WorkflowRegistry.Domain\AgentPlatform.WorkflowRegistry.Domain.csproj" />
+    <!-- Agent contracts (ADR 0002): the JSON Schema subset validator, a pure BCL library that references nothing. -->
+    <ProjectReference Include="..\..\AgentContracts\AgentPlatform.AgentContracts.Domain\AgentPlatform.AgentContracts.Domain.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -93,4 +93,24 @@ public static class ArtifactRefResolver
         return "{\"columns\":" + document.RootElement.GetProperty("columns").GetRawText() + ",\"rowCount\":" + records.GetArrayLength()
             + ",\"truncated\":" + (truncated ? "true" : "false") + ",\"sample\":[" + string.Join(',', sample) + "],\"artifactId\":\"" + artifactId.ToString("D") + "\"}";
     }
+
+    /// <summary>Whether an artifact is one of this run's own (agent contracts: a result's artifact reference must name a real, reachable artifact, not a guessed or foreign id).</summary>
+    /// <param name="reader">Reads artifact metadata.</param>
+    /// <param name="attribution">The run's own project.</param>
+    /// <param name="tenantId">The run's tenant.</param>
+    /// <param name="runId">The current run.</param>
+    /// <param name="artifactId">The referenced artifact.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>True only when the artifact is readable (Committed, not expired) and belongs to this tenant, this run and the run's project. Metadata only: the content is never read.</returns>
+    public static async Task<bool> IsRunArtifactAsync(IArtifactContentReader reader, IRunAttributionReader attribution, Guid tenantId, Guid runId, Guid artifactId, CancellationToken cancellationToken)
+    {
+        var metadata = await reader.FindReadableAsync(tenantId, artifactId, cancellationToken).ConfigureAwait(false);
+        if (metadata is null)
+        {
+            return false;
+        }
+
+        var run = await attribution.GetAsync(tenantId, runId, cancellationToken).ConfigureAwait(false);
+        return metadata.TenantId == tenantId && metadata.RunId == runId && metadata.ProjectId == run.ProjectId;
+    }
 }
