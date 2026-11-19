@@ -21,10 +21,15 @@ using AgentPlatform.AgentRuntime.Domain.ValueObjects;
 /// ever calls <see cref="Interfaces.ICredentialBrokerClient.RevokeAsync"/> - the defense-in-depth
 /// backstop the chaos test in component-technical-specification.md §6 depends on.
 /// </param>
+/// <param name="Secret">
+/// The credential value the Broker delivered with the lease (build-connector-credentials), or null when none was delivered. Redacted in every text and
+/// JSON form (see <see cref="LeasedSecret"/>); held in memory for the one call only.
+/// </param>
 public sealed record CredentialLease(
     Guid LeaseId,
     RunId RunId,
     CredentialScope Scope,
     string BackendLeaseId,
     DateTimeOffset IssuedAt,
-    DateTimeOffset ExpiresAt);
+    DateTimeOffset ExpiresAt,
+    LeasedSecret? Secret = null);

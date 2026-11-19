@@ -88,6 +88,17 @@ public sealed class ToolkitActionNodeExecutor : INodeExecutor
     /// </remarks>
     public async Task<NodeResult> ExecuteAsync(NodeContext context, CancellationToken cancellationToken)
     {
+        // build-connector-credentials: the session's Broker calls mint their token for the run's tenant (from the validated run context, never a client value).
+        using var tenantScope = ServiceCallScope.ForTenant(context.TenantId);
+        return await ExecuteCoreAsync(context, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Runs the node inside the run's tenant scope (the original body of <see cref="ExecuteAsync"/>).</summary>
+    /// <param name="context">The node context.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The node result.</returns>
+    private async Task<NodeResult> ExecuteCoreAsync(NodeContext context, CancellationToken cancellationToken)
+    {
         ToolkitActionNodeOptions options;
         try
         {

@@ -21,6 +21,7 @@
 using AgentPlatform.AgentRunner.Application.Interfaces;
 using AgentPlatform.AgentRunner.Application.Models;
 using AgentPlatform.AgentRunner.Domain.Enums;
+using AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 using DurableTask.Core;
 using Microsoft.Extensions.Logging;
 
@@ -100,7 +101,14 @@ public sealed class NodeExecutionActivity : AsyncTaskActivity<NodeContext, NodeR
         }
 
         var executor = _executorRegistry.Resolve(request.NodeType);
-        var result = await executor.ExecuteAsync(request, CancellationToken.None).ConfigureAwait(false);
+
+        // build-connector-credentials: the node executes for the run's tenant (from the validated run context), so every service call it makes (the Credential
+        // Broker above all) mints its token for exactly that tenant. The scope flows with the async context and is restored when the node ends.
+        NodeResult result;
+        using (ServiceCallScope.ForTenant(request.TenantId))
+        {
+            result = await executor.ExecuteAsync(request, CancellationToken.None).ConfigureAwait(false);
+        }
 
         if (result.Status == NodeExecutionStatus.AwaitingExternalEvent)
         {

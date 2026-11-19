@@ -81,7 +81,8 @@ public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient
             new Domain.ValueObjects.CredentialScope(body.TargetType, body.ScopeName),
             body.BackendLeaseId,
             body.IssuedAt,
-            body.ExpiresAt);
+            body.ExpiresAt,
+            body.Secret is { Count: > 0 } fields ? new LeasedSecret(fields) : null);
     }
 
     /// <inheritdoc/>
@@ -103,9 +104,11 @@ public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient
             var response = await _httpClient.PostAsJsonAsync("/credentials/revoke", wireRequest, ct).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            _logger.LogWarning(ex, "Revoke call to Credential Broker failed for lease {LeaseId} (run {RunId}); relying on the Broker's own TTL backstop.", lease.LeaseId, lease.RunId);
+            // Type only (never the exception text or object): a revoke failure must not fail the step, and nothing about the call may reach a log. The
+            // Broker's reaper and the lease's own expiry are the backstop.
+            _logger.LogWarning("Revoke call to Credential Broker failed for lease {LeaseId} (run {RunId}): {FailureType}; relying on the Broker's own TTL backstop.", lease.LeaseId, lease.RunId, ex.GetType().Name);
         }
     }
 
@@ -113,9 +116,17 @@ public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient
     private sealed record CredentialRequestWire(Guid RunId, string TargetType, string ScopeName, int? RequestedTtlSeconds);
 
     /// <summary>Wire shape matching the Broker's own <c>CredentialLeaseContract</c> exactly.</summary>
-    private sealed record CredentialLeaseWire(Guid LeaseId, Guid RunId, string TargetType, string ScopeName, string BackendLeaseId, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt);
-    // The Broker's response also carries "secret" (the credential value, delivered once). This component does not use the value (its session provider
-    // only needs the lease), so the member is deliberately not declared: the deserializer ignores it and it is never held, logged or stored here.
+    private sealed record CredentialLeaseWire(Guid LeaseId, Guid RunId, string TargetType, string ScopeName, string BackendLeaseId, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt, Dictionary<string, string>? Secret)
+    {
+        // The generated ToString would print the secret dictionary; this prints the lease id only.
+        private bool PrintMembers(System.Text.StringBuilder builder)
+        {
+            builder.Append("LeaseId = ").Append(LeaseId).Append(", Secret = [redacted]");
+            return true;
+        }
+    }
+    // The Broker's response carries "secret" (the credential value, delivered once, never stored by the Broker). It is moved into a redacted LeasedSecret
+    // immediately and held in memory only for the one connector call (see LeasedSecret); this wire record never leaves this method.
 
     /// <summary>Wire shape matching the Broker's own <c>RevokeRequestContract</c> exactly.</summary>
     private sealed record RevokeRequestWire(Guid LeaseId);

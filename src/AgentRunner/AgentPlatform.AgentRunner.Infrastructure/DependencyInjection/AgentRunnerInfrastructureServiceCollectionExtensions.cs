@@ -128,10 +128,19 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<ISessionCapacityGovernor, SemaphoreSessionCapacityGovernor>();
 
         var credentialBrokerBaseAddress = configuration["CredentialBrokerBaseAddress"] ?? "http://localhost:8443";
+        // build-connector-credentials: the Broker authenticates every caller, so each request carries a Broker-audience service token minted per request for the
+        // run's tenant (BrokerTokenHandler; the tenant comes from the ServiceCallScope the Runner establishes from the validated run context). Every call has a
+        // hard timeout and a circuit breaker so a degraded Broker cannot pile up blocked activities; there is no automatic retry (a lease request is not idempotent).
+        // The default HttpClient logging is removed: it writes request URLs, and nothing about a Broker call belongs in a log line beyond what the client logs itself.
+        services.AddTransient<BrokerTokenHandler>();
         services.AddHttpClient<ICredentialBrokerClient, HttpCredentialBrokerClient>(client =>
-        {
-            client.BaseAddress = new Uri(credentialBrokerBaseAddress);
-        });
+            {
+                client.BaseAddress = new Uri(credentialBrokerBaseAddress);
+            })
+            .RemoveAllLoggers()
+            .AddHttpMessageHandler<BrokerTokenHandler>()
+            .AddPolicyHandler(Polly.Policy.TimeoutAsync<HttpResponseMessage>(TimeSpan.FromSeconds(15)))
+            .AddTransientHttpErrorPolicy(b => b.CircuitBreakerAsync(5, TimeSpan.FromSeconds(30)));
 
         services.AddSingleton<HttpApiSessionProvider>();
         services.AddSingleton<ISessionProvider>(sp => sp.GetRequiredService<HttpApiSessionProvider>());

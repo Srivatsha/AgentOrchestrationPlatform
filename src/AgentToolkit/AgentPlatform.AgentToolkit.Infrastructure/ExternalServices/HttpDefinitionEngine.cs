@@ -251,6 +251,17 @@ public sealed class HttpDefinitionEngine : IHttpDefinitionEngine
         }
 
         _logger.LogInformation("Definition call finished: host {Host}, {Pages} page(s), {Records} record(s), {Bytes} byte(s).", HostOf(request.FirstUrl), pages, records.Count, bytes);
+
+        // build-connector-credentials: an upstream that echoes the credential (a body that reflects a header, a query string or the Basic value) must not carry it
+        // into step output, an artifact or the model's context: every record is scrubbed of the exact leased values (length six or more) before it leaves the engine.
+        if (request.Credential is { } credential && credential.ScrubValues() is { Count: > 0 } scrubValues)
+        {
+            for (var i = 0; i < records.Count; i++)
+            {
+                records[i] = SecretScrubber.ScrubRecord(records[i], scrubValues);
+            }
+        }
+
         return new HttpEngineResult(records, null, null, pages, bytes, moreAvailable);
     }
 
@@ -271,7 +282,9 @@ public sealed class HttpDefinitionEngine : IHttpDefinitionEngine
         var client = _clients.CreateClient(HttpClientName);
         using var response = await _resilience.BreakerFor(request.ScopeKey, hostKey).ExecuteAsync(async ct =>
         {
-            using var message = new HttpRequestMessage(string.Equals(request.Operation.Method, "HEAD", StringComparison.Ordinal) ? HttpMethod.Head : HttpMethod.Get, uri);
+            // build-connector-credentials: the credential is put on the wire HERE, at send time, and nowhere earlier: the URL that was origin-checked, paged and
+            // logged is the credential-free one; a query-placed key exists only on this message's URI.
+            using var message = new HttpRequestMessage(string.Equals(request.Operation.Method, "HEAD", StringComparison.Ordinal) ? HttpMethod.Head : HttpMethod.Get, request.Credential?.ApplyToUri(uri) ?? uri);
             foreach (var (name, value) in request.Headers)
             {
                 message.Headers.TryAddWithoutValidation(name, value);
@@ -279,6 +292,7 @@ public sealed class HttpDefinitionEngine : IHttpDefinitionEngine
 
             message.Headers.TryAddWithoutValidation("Accept", "application/json");
             message.Headers.TryAddWithoutValidation("Accept-Encoding", "identity");
+            request.Credential.ApplyHeaders(message);
             return await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         }, token).ConfigureAwait(false);
 

@@ -6,11 +6,16 @@
 //   3. ONE unauthenticated GET of the base URL through the definition engine's client (redirects off, no proxy), 10 s timeout, allowed ports only:
 //      CONNECT_FAILED, TLS_FAILED, TIMEOUT, REDIRECT_NOT_FOLLOWED (3xx), HTTP_STATUS (any other non-2xx), OK.
 // The response is never read beyond a 64 KiB drain and nothing the upstream sent is kept: the result is a code, the HTTP status number and the elapsed
-// milliseconds. No exception text, banner, header, body or resolved address leaves this class, and no credential is requested.
+// milliseconds. No exception text, banner, header, body or resolved address leaves this class.
+// build-connector-credentials part 2: the probe accepts an OPTIONAL credential (a ConnectorCredential the caller leased through the Broker for this test) and
+// applies it with the very placement code a real call uses; the answers stay generic: OK, HTTP_STATUS with 401 or 403 (the target rejected the credential),
+// or CONNECT_FAILED, TLS_FAILED, TIMEOUT, DNS_FAILED (unreachable). The probe does not lease: the Broker's lease needs a run, and a connection test has none
+// (see the part 2 hand-back), so the Runner's test worker passes no credential until the Broker has a run-less probe lease.
 
 using System.Diagnostics;
 using System.Net.Security;
 using System.Security.Authentication;
+using AgentPlatform.AgentToolkit.Application.Definitions;
 using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.AgentToolkit.Application.Manifests;
 using AgentPlatform.AgentToolkit.Domain.Exceptions;
@@ -54,7 +59,11 @@ public sealed class ConnectionProbe
     /// <param name="baseUrl">The revision's base URL, loaded by the Runner from its own tables.</param>
     /// <param name="cancellationToken">Cancellation of the whole worker.</param>
     /// <returns>The generic result.</returns>
-    public async Task<ProbeResult> ProbeAsync(string baseUrl, CancellationToken cancellationToken)
+    /// <param name="credential">
+    /// The credential leased for this probe (build-connector-credentials), applied to the one GET by the same placement code a real call uses, or null for the
+    /// unauthenticated probe. A 401 or 403 from the target comes back as HTTP_STATUS with that status: the credential was rejected. Never a body, header or value.
+    /// </param>
+    public async Task<ProbeResult> ProbeAsync(string baseUrl, CancellationToken cancellationToken, ConnectorCredential? credential = null)
     {
         var clock = Stopwatch.StartNew();
         ProbeResult Done(string code, int? status = null) => new(code, status, (int)Math.Min(int.MaxValue, clock.ElapsedMilliseconds));
@@ -71,8 +80,9 @@ public sealed class ConnectionProbe
         try
         {
             await _policy.ValidateUrlAsync(uri, budget.Token).ConfigureAwait(false);
-            using var message = new HttpRequestMessage(HttpMethod.Get, uri);
+            using var message = new HttpRequestMessage(HttpMethod.Get, credential?.ApplyToUri(uri) ?? uri);
             message.Headers.TryAddWithoutValidation("Accept-Encoding", "identity");
+            credential.ApplyHeaders(message);
             using var response = await _clients.CreateClient(HttpDefinitionEngine.HttpClientName)
                 .SendAsync(message, HttpCompletionOption.ResponseHeadersRead, budget.Token).ConfigureAwait(false);
             await DrainAsync(response, budget.Token).ConfigureAwait(false);

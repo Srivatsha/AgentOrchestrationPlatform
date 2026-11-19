@@ -8,7 +8,7 @@ using AgentPlatform.AgentToolkit.Application.Manifests;
 
 namespace AgentPlatform.AgentToolkit.Application.Definitions;
 
-/// <summary>One engine call.</summary>
+/// <summary>One engine call. The Credential member is redacted in text and JSON, so printing a request never shows a value.</summary>
 /// <param name="BaseUrl">The connection revision's base URL (the origin and path prefix every request URL must keep).</param>
 /// <param name="Operation">The operation of the re-validated manifest.</param>
 /// <param name="Headers">The manifest's static headers (never model output).</param>
@@ -18,8 +18,9 @@ namespace AgentPlatform.AgentToolkit.Application.Definitions;
 /// <param name="MaxResponseBytes">The byte cap of one response body (default 8 MiB, at most 32 MiB).</param>
 /// <param name="RequestsPerMinute">The manifest's rate limit per host, or null for the platform default.</param>
 /// <param name="ScopeKey">The tenant (from the run's records) whose breaker and rate window this call uses, so one tenant's failing or busy upstream never trips another tenant's calls to the same host (S3). Null shares one window per host.</param>
+/// <param name="Credential">The leased credential to put on the wire at send time (build-connector-credentials), or null for an unauthenticated call. Never part of FirstUrl: a query-placed key is added to the message URL at send time.</param>
 public sealed record HttpEngineRequest(
-    string BaseUrl, ManifestOperation Operation, IReadOnlyDictionary<string, string> Headers, string FirstUrl, int EffectiveCap, int TimeoutSeconds, int MaxResponseBytes, int? RequestsPerMinute, string? ScopeKey = null);
+    string BaseUrl, ManifestOperation Operation, IReadOnlyDictionary<string, string> Headers, string FirstUrl, int EffectiveCap, int TimeoutSeconds, int MaxResponseBytes, int? RequestsPerMinute, string? ScopeKey = null, ConnectorCredential? Credential = null);
 
 /// <summary>The outcome of one engine call.</summary>
 /// <param name="Records">Up to cap + 1 records (clones). Empty on failure.</param>
