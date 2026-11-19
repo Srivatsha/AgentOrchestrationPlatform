@@ -293,9 +293,36 @@ public sealed class ReadOnlyStatementValidatorTests
     [InlineData("SELECT sys.x FROM dbo.t")]
     [InlineData("SELECT name FROM master.sys.objects")]
     [InlineData("SELECT name FROM dbo.t JOIN sys.columns c ON 1 = 1")]
+    [InlineData("SELECT name FROM [sys ].objects")]
+    [InlineData("SELECT name FROM [sys   ].objects")]
+    [InlineData("SELECT name FROM [ sys].objects")]
+    [InlineData("SELECT name FROM [ｓｙｓ].objects")]
+    [InlineData("SELECT name FROM [INFORMATION_SCHEMA ].TABLES")]
+    [InlineData("SELECT name FROM dbo.[sysobjects ]")]
+    [InlineData("SELECT name FROM sys.[objects ]")]
+    [InlineData("SELECT name FROM sys.[ｏｂｊｅｃｔｓ]")]
+    [InlineData("SELECT name FROM \"sys \".objects")]
+    [InlineData("SELECT name FROM \"INFORMATION_SCHEMA \".TABLES")]
+    [InlineData("SELECT name FROM [sys	].objects")]
+    [InlineData("SELECT name FROM dbo.[ t]")]
+    [InlineData("SELECT name FROM dbo.[t ]")]
+    [InlineData("SELECT name FROM dbo.t [a ]")]
+    [InlineData("SELECT name FROM dbo.t AS [ａ]")]
     public void RefusesSystemAndRemoteObjects(string sql)
     {
         Assert.False(Run(sql).IsAccepted, sql);
+    }
+
+    /// <summary>Q1: collation words must be collation-shaped, and ordinary (trailing-space-free) bracketed names still pass.</summary>
+    [Fact]
+    public void CollationIsShapedAndPlainBracketedNamesPass()
+    {
+        Assert.True(Run("SELECT a COLLATE Latin1_General_CI_AS AS a FROM dbo.t").IsAccepted);
+        Assert.False(Run("SELECT a COLLATE [Latin1 General] AS a FROM dbo.t").IsAccepted);
+        Assert.False(Run("SELECT a COLLATE _bad AS a FROM dbo.t").IsAccepted);
+        Assert.True(Run("SELECT [a] FROM dbo.[orders] [o] WHERE [o].[a] = 1").IsAccepted);
+        Assert.True(Run("SELECT [my col] FROM [my schema].[my table]").IsAccepted);
+        Assert.True(Run(LabPoQuery, "po").IsAccepted);
     }
 
     // ----------------------------------------------------------------------------------------------------------------------------- R5

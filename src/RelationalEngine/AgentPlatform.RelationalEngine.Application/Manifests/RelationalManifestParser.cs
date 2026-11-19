@@ -250,7 +250,7 @@ public static class RelationalManifestParser
                 CheckColumns(operation, path, true, columns, errors);
                 if (sql is not null && validator is not null)
                 {
-                    var verdict = validator.Validate(sql, parameters.Select(p => new RelationalParameterDeclaration(p.Name, p.Type)).ToList(), columns);
+                    var verdict = validator.Validate(sql, parameters.Select(p => new RelationalParameterDeclaration(p.Name, p.Type, p.Sensitive)).ToList(), columns);
                     if (!verdict.IsAccepted)
                     {
                         errors.Add(new RelationalManifestError(RelationalErrorCodes.QueryNotReadOnly, path + ".sql", "The template is not a single read-only statement within the allowed grammar."));

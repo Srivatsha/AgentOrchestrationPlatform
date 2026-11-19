@@ -168,7 +168,7 @@ public sealed class RelationalToolRuntime : IRelationalToolRuntime
 
         if (bound.Operation is ApprovedQueryOperation query)
         {
-            var verdict = _validator.Validate(query.Template, spec.Parameters.Select(p => new RelationalParameterDeclaration(p.Name, p.Type)).ToList(), spec.Columns);
+            var verdict = _validator.Validate(query.Template, spec.Parameters.Select(p => new RelationalParameterDeclaration(p.Name, p.Type, p.Sensitive)).ToList(), spec.Columns);
             if (!verdict.IsAccepted)
             {
                 var code = string.Equals(verdict.Code, RelationalErrorCodes.ValidatorUnavailable, StringComparison.Ordinal) ? RelationalErrorCodes.ValidatorUnavailable : RelationalErrorCodes.DefinitionInvalid;

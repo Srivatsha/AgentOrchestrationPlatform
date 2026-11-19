@@ -78,6 +78,16 @@ public sealed class ApprovedQueryLiveTests
         Assert.Equal(4, await LiveSql.ScalarAsync(LiveSql.ScratchDatabase, "SELECT COUNT(*) FROM dbo.PurchaseOrders;"));
     }
 
+    /// <summary>Q1: ordinary bracketed and quoted names (no trailing space, ASCII) are still accepted and run on a real server.</summary>
+    [LiveFact]
+    public async Task BracketedLegitimateNamesStillRun()
+    {
+        var result = await RunAsync("SELECT [PoNumber], [Supplier], [Amount] FROM [dbo].[PurchaseOrders] [p] WHERE [p].[PoNumber] = @po", new[] { Po("PO-1") }, PoColumns());
+
+        Assert.True(result.IsOk, result.ErrorCode);
+        Assert.Single(result.Records);
+    }
+
     /// <summary>R7: a normal value returns its row with typed JSON (text, decimal, accented text).</summary>
     [LiveFact]
     public async Task ABoundValueReturnsItsRow()

@@ -31,6 +31,11 @@ public sealed class DemoLabFactAttribute : FactAttribute
     /// <summary>Sets the skip reason when the lab proof cannot run.</summary>
     public DemoLabFactAttribute()
     {
+        if (LiveSql.RequireLive)
+        {
+            return; // AGENTPLATFORM_REQUIRE_LIVE=1: never skip, the test runs and fails if the lab cannot be built
+        }
+
         if (LiveSql.UnavailableReason is { } reason)
         {
             Skip = "DEMO-LAB PROOF SKIPPED: " + reason;

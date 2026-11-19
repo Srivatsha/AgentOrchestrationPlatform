@@ -595,11 +595,28 @@ public sealed class AllowListStatementValidator : IReadOnlyStatementValidator
             {
                 Next();
                 var t = Next();
-                if (t.Kind != SqlTokenKind.Word)
+                if (t.Kind != SqlTokenKind.Word || !IsCollationShaped(t.Text))
                 {
                     throw Fail(t);
                 }
             }
+        }
+
+        /// <summary>Gets whether a word is shaped like a collation name: an ASCII letter then ASCII letters, digits or underscores (Q1).</summary>
+        /// <param name="word">The word after COLLATE.</param>
+        /// <returns>True when collation-shaped.</returns>
+        private static bool IsCollationShaped(string word) =>
+            word.Length > 0
+            && char.IsAsciiLetter(word[0])
+            && word.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '_');
+
+        /// <summary>Gets whether an identifier part names a system catalog, comparing after TrimEnd and ignoring case (Q1).</summary>
+        /// <param name="text">The identifier part.</param>
+        /// <returns>True for sys or INFORMATION_SCHEMA.</returns>
+        private static bool IsSystemSchemaName(string text)
+        {
+            var trimmed = text.Trim();
+            return string.Equals(trimmed, "sys", StringComparison.OrdinalIgnoreCase) || string.Equals(trimmed, "INFORMATION_SCHEMA", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>Parses a literal, parameter, NULL, CASE, CAST, CONVERT, parenthesised expression or subquery, built-in function call, or a column name.</summary>
@@ -896,7 +913,7 @@ public sealed class AllowListStatementValidator : IReadOnlyStatementValidator
 
             foreach (var part in parts)
             {
-                if (string.Equals(part.Text, "sys", StringComparison.OrdinalIgnoreCase) || string.Equals(part.Text, "INFORMATION_SCHEMA", StringComparison.OrdinalIgnoreCase))
+                if (IsSystemSchemaName(part.Text))
                 {
                     throw Fail(part);
                 }
@@ -904,7 +921,7 @@ public sealed class AllowListStatementValidator : IReadOnlyStatementValidator
 
             if (isTable)
             {
-                var objectName = parts[^1].Text;
+                var objectName = parts[^1].Text.Trim();
                 if (objectName.StartsWith("sys", StringComparison.OrdinalIgnoreCase) || objectName.StartsWith("spt_", StringComparison.OrdinalIgnoreCase))
                 {
                     throw Fail(parts[^1]);
@@ -934,7 +951,7 @@ public sealed class AllowListStatementValidator : IReadOnlyStatementValidator
                 throw Fail(t);
             }
 
-            if (string.Equals(t.Text, "sys", StringComparison.OrdinalIgnoreCase) || string.Equals(t.Text, "INFORMATION_SCHEMA", StringComparison.OrdinalIgnoreCase))
+            if (IsSystemSchemaName(t.Text))
             {
                 throw Fail(t);
             }

@@ -123,7 +123,7 @@ public static class SqlLexer
             if (c == '[' || c == '"')
             {
                 var close = c == '[' ? ']' : '"';
-                if (!TryReadDelimited(text, ref p, close, MaxIdentifierLength, out var identifier, out var identifierStart) || identifier.Length == 0 || identifier.Any(char.IsControl))
+                if (!TryReadDelimited(text, ref p, close, MaxIdentifierLength, out var identifier, out var identifierStart) || !IsSafeDelimitedIdentifier(identifier))
                 {
                     return Refuse(NotReadOnly, identifierStart);
                 }
@@ -320,6 +320,15 @@ public static class SqlLexer
 
     /// <summary>Gets whether a character may continue a bare word.</summary>
     private static bool IsWordPart(char c) => IsWordStart(c) || c is >= '0' and <= '9';
+
+    /// <summary>Gets whether a delimited identifier is safe to compare as written (Q1: SQL Server ignores trailing spaces and is width-insensitive).</summary>
+    /// <param name="identifier">The unescaped identifier text.</param>
+    /// <returns>True when it is non-empty, pure ASCII, has no control character and no leading or trailing whitespace.</returns>
+    private static bool IsSafeDelimitedIdentifier(string identifier) =>
+        identifier.Length > 0
+        && identifier.All(ch => ch >= 0x20 && ch <= 0x7e)
+        && identifier[0] != ' '
+        && identifier[^1] != ' ';
 
     /// <summary>Gets the character at a position, or NUL past the end.</summary>
     private static char Peek(string text, int p) => p < text.Length ? text[p] : '\0';

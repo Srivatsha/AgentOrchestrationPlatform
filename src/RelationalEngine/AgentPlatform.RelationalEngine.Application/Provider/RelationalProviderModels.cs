@@ -54,7 +54,8 @@ public sealed record RelationalParameter(string Name, RelationalValueType Type, 
 /// <summary>A declared parameter of an approved query as the validator sees it (the declaration, not a value).</summary>
 /// <param name="Name">The declared name without the leading @.</param>
 /// <param name="Type">The declared manifest type: string, integer, number, boolean, date, date-time or uuid.</param>
-public sealed record RelationalParameterDeclaration(string Name, string Type);
+/// <param name="Sensitive">True when the manifest marks the parameter sensitive (R48); carried for a future step-details masker, never used to log a value (the engine logs none, E7).</param>
+public sealed record RelationalParameterDeclaration(string Name, string Type, bool Sensitive = false);
 
 /// <summary>A declared result or table column.</summary>
 /// <param name="Name">The column name (as returned; for read-table, as in the table).</param>

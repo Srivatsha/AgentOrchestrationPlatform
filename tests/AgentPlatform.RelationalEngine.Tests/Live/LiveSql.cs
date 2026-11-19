@@ -3,7 +3,8 @@
 // an in-memory password generator, and the [LiveFact]/[LiveTheory] attributes that SKIP a test with a clear reason when SQL admin rights are not available
 // (never silently green). Live tests only ever touch (a) the platform TEST database named by AGENTPLATFORM_TEST_DATABASE (TestDatabase refuses AgentPlatformDev),
 // (b) the scratch database AgentPlatformRelData_Scratch and (c) DemoLabErpTest_Rel, all created and dropped by their own fixtures. Passwords are generated at
-// test time in memory; none is committed or placed in configuration.
+// test time in memory; none is committed or placed in configuration. Setting AGENTPLATFORM_REQUIRE_LIVE=1 turns every skip into a FAILURE (the attributes then do not
+// skip, so the test runs and fails on the missing server or rights, and LiveEnvironmentGate fails first with the reason), for CI or an owner who must not accept a green skip.
 
 using System.Data;
 using System.Security.Cryptography;
@@ -17,6 +18,9 @@ internal static class LiveSql
 {
     /// <summary>The scratch database name (letters, digits and underscores; created and dropped by the fixture).</summary>
     public const string ScratchDatabase = "AgentPlatformRelData_Scratch";
+
+    /// <summary>Gets whether AGENTPLATFORM_REQUIRE_LIVE=1 is set: skips become failures.</summary>
+    public static bool RequireLive { get; } = Environment.GetEnvironmentVariable("AGENTPLATFORM_REQUIRE_LIVE") == "1";
 
     /// <summary>Gets the reason live tests cannot run, or null when SQL Server is reachable and the Windows identity is a sysadmin.</summary>
     public static string? UnavailableReason { get; } = Probe();
@@ -128,7 +132,7 @@ public sealed class LiveFactAttribute : FactAttribute
     /// <summary>Sets the skip reason when live SQL access is unavailable.</summary>
     public LiveFactAttribute()
     {
-        if (LiveSql.UnavailableReason is { } reason)
+        if (!LiveSql.RequireLive && LiveSql.UnavailableReason is { } reason)
         {
             Skip = "LIVE SKIPPED: " + reason;
         }
@@ -141,9 +145,26 @@ public sealed class LiveTheoryAttribute : TheoryAttribute
     /// <summary>Sets the skip reason when live SQL access is unavailable.</summary>
     public LiveTheoryAttribute()
     {
-        if (LiveSql.UnavailableReason is { } reason)
+        if (!LiveSql.RequireLive && LiveSql.UnavailableReason is { } reason)
         {
             Skip = "LIVE SKIPPED: " + reason;
         }
+    }
+}
+
+/// <summary>With AGENTPLATFORM_REQUIRE_LIVE=1 this test fails, with the reason, when live SQL access or the lab seeder is unavailable; without the switch it passes.</summary>
+public sealed class LiveEnvironmentGate
+{
+    /// <summary>Fails when live tests are required but cannot run.</summary>
+    [Fact]
+    public void LiveTestsCanRunWhenRequired()
+    {
+        if (!LiveSql.RequireLive)
+        {
+            return;
+        }
+
+        Assert.True(LiveSql.UnavailableReason is null, "AGENTPLATFORM_REQUIRE_LIVE=1 but " + LiveSql.UnavailableReason);
+        Assert.True(File.Exists(DemoLabProofTests.SeederProject()), "AGENTPLATFORM_REQUIRE_LIVE=1 but the lab seeder project demo-lab/erp-db was not found");
     }
 }

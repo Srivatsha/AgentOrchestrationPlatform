@@ -123,6 +123,15 @@ public sealed class RuntimeEndToEndLiveTests
     [InlineData("SELECT PoNumber, Supplier, Amount FROM dbo.PurchaseOrders WHERE PoNumber = @po -- comment")]
     [InlineData("SELECT PoNumber, Supplier, Amount FROM dbo.PurchaseOrders WHERE PoNumber = @po\nGO\nDROP TABLE dbo.PurchaseOrders")]
     [InlineData("SELECT name AS PoNumber, name AS Supplier, 1 AS Amount FROM sys.objects WHERE name = @po")]
+    [InlineData("SELECT name AS PoNumber, name AS Supplier, 1 AS Amount FROM [sys ].objects WHERE name = @po")]
+    [InlineData("SELECT name AS PoNumber, name AS Supplier, 1 AS Amount FROM [sys   ].objects WHERE name = @po")]
+    [InlineData("SELECT name AS PoNumber, name AS Supplier, 1 AS Amount FROM [ sys].objects WHERE name = @po")]
+    [InlineData("SELECT name AS PoNumber, name AS Supplier, 1 AS Amount FROM [ｓｙｓ].objects WHERE name = @po")]
+    [InlineData("SELECT name AS PoNumber, name AS Supplier, 1 AS Amount FROM [INFORMATION_SCHEMA ].TABLES WHERE name = @po")]
+    [InlineData("SELECT name AS PoNumber, name AS Supplier, 1 AS Amount FROM sys.[objects ] WHERE name = @po")]
+    [InlineData("SELECT name AS PoNumber, name AS Supplier, 1 AS Amount FROM sys.[ｏｂｊｅｃｔｓ] WHERE name = @po")]
+    [InlineData("SELECT name AS PoNumber, name AS Supplier, 1 AS Amount FROM dbo.[sysobjects ] WHERE name = @po")]
+    [InlineData("SELECT name AS PoNumber, name AS Supplier, 1 AS Amount FROM \"sys \".objects WHERE name = @po")]
     public async Task WriteAndMultiStatementTemplatesNeverReachTheDatabase(string sql)
     {
         var rig = Build(manifest: ManifestWithSql(sql));
@@ -140,9 +149,9 @@ public sealed class RuntimeEndToEndLiveTests
         Assert.Equal(0, await LiveSql.ScalarAsync(LiveSql.ScratchDatabase, "SELECT COUNT(*) FROM sys.objects WHERE name = N'Copy';"));
     }
 
-    /// <summary>R24, R47, R48, R45: a marker value in a sensitive parameter appears in no log line, usage record, result, error text or SQL statement text, on success and on a database error.</summary>
+    /// <summary>R24, R47 (E7): the engine never logs, records or returns parameter values (it has no per-parameter masking, so this proves "never logged", not R48 step-detail masking): a marker value in a parameter appears in no log line, usage record, result, error text or SQL statement text, on success and on a database error.</summary>
     [LiveFact]
-    public async Task SensitiveParameterNeverAppearsAnywhere()
+    public async Task EngineNeverLogsParameterValuesOrDatabaseErrorText()
     {
         const string marker = "MARKER-PO-9x7";
         var okRig = Build();
