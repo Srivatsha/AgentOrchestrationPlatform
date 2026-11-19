@@ -49,3 +49,14 @@ Recorded by Data Dev (relational) on branch feat/data-relational. Nothing outsid
 | 17 | `tests/AgentPlatform.RelationalEngine.Tests/Composition/RelationalCompositionTests.cs` (own test project) | The two stub-provider tests became "the SqlServer provider is registered and operational" and "the adapter refuses null requests" (the stub no longer exists). |
 
 Placement note (R40, owner scope): the SQL details reader and the job result store live in `AgentPlatform.RelationalEngine.SqlServer` (namespace `...SqlServer.Platform`), not in `AgentPlatform.RelationalEngine.Infrastructure`, because the architecture test `OnlySqlServerAdapterReferencesSqlClient` (and the brief) allow only the adapter project to reference the SQL driver. The Platform API still reaches no engine project.
+
+## Revision cycle 1 additions (2026-11-19)
+
+Still nothing outside the engine's own projects, its test project, the Console help page and the status docs.
+
+| # | File | Edit |
+|---|---|---|
+| 18 | `src/RelationalEngine/AgentPlatform.RelationalEngine.Application/Validation/SqlLexer.cs`, `AllowListStatementValidator.cs` (own files) | Q1: ASCII-only, unpadded delimited identifiers; trimmed, case-insensitive system-schema comparison; collation-shaped COLLATE word. |
+| 19 | `src/RelationalEngine/AgentPlatform.RelationalEngine.Application/Provider/RelationalProviderModels.cs`, `Manifests/RelationalManifestParser.cs`, `Infrastructure/Runtime/RelationalToolRuntime.cs` (own files) | R48: `RelationalParameterDeclaration` gains `Sensitive` (default false) filled from the manifest. |
+| 20 | `frontend/console/src/features/help/content/connect-a-database.md` (new), `guide.ts` | Help page "Connect a database / approved queries" registered in group Build (two lines in `guide.ts`). |
+| 21 | `.claude/test-guide.json`, `docs/platform-status.md`, `docs/implementation-log.md`, `docs/local-development.md` | Test-guide entry, status section, log entry (all marked not yet merged), REQUIRE_LIVE paragraph. |
