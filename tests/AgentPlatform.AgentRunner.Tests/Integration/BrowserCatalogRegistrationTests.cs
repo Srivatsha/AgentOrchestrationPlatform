@@ -58,6 +58,32 @@ public sealed class BrowserCatalogRegistrationTests
         public Task<IReadOnlyList<ConnectorOperation>?> GetOperationsAsync(string connectorType, ConnectorOperationFilter filter, CancellationToken ct) => throw new NotSupportedException();
     }
 
+    /// <summary>Passes only the BrowserAutomation definition to the real store; every other connector is reported Unchanged without being written.</summary>
+    private sealed class BrowserOnlyCatalogStore : IConnectorCatalogStore
+    {
+        private readonly IConnectorCatalogStore _inner;
+
+        /// <summary>Creates the filter over the real store.</summary>
+        /// <param name="inner">The real catalog store.</param>
+        public BrowserOnlyCatalogStore(IConnectorCatalogStore inner) => _inner = inner;
+
+        /// <summary>Registers BrowserAutomation through the real store and ignores any other connector.</summary>
+        public Task<ConnectorRegistrationResult> UpsertAsync(ConnectorDefinition definition, CancellationToken ct) =>
+            definition.ConnectorType == "BrowserAutomation" ? _inner.UpsertAsync(definition, ct) : Task.FromResult(new ConnectorRegistrationResult(ConnectorRegistrationOutcome.Unchanged));
+
+        /// <summary>Forwarded to the real store.</summary>
+        public Task<IReadOnlyCollection<ConnectorDefinition>> GetAllAsync(CancellationToken ct) => _inner.GetAllAsync(ct);
+
+        /// <summary>Forwarded to the real store.</summary>
+        public Task<ConnectorDefinition?> GetByTypeAsync(string connectorType, CancellationToken ct) => _inner.GetByTypeAsync(connectorType, ct);
+
+        /// <summary>Forwarded to the real store.</summary>
+        public Task<IReadOnlyList<ConnectorCatalogSummary>> ListSummariesAsync(CancellationToken ct) => _inner.ListSummariesAsync(ct);
+
+        /// <summary>Forwarded to the real store.</summary>
+        public Task<IReadOnlyList<ConnectorOperation>?> GetOperationsAsync(string connectorType, ConnectorOperationFilter filter, CancellationToken ct) => _inner.GetOperationsAsync(connectorType, filter, ct);
+    }
+
     /// <summary>Finds the git-ignored .browsers folder at the repository root (or the default location when none exists).</summary>
     private static string BrowsersFolder()
     {
@@ -91,6 +117,16 @@ public sealed class BrowserCatalogRegistrationTests
         if (!realStore)
         {
             services.AddSingleton<IConnectorCatalogStore>(store);
+        }
+        else
+        {
+            // the REAL store, but only BrowserAutomation is passed to it: the test must not register (and so change) any other connector's rows in the shared test database
+            var real = services.Last(d => d.ServiceType == typeof(IConnectorCatalogStore));
+            services.Remove(real);
+            ((IServiceCollection)services).Add(new ServiceDescriptor(
+                typeof(IConnectorCatalogStore),
+                sp => new BrowserOnlyCatalogStore(real.ImplementationFactory is not null ? (IConnectorCatalogStore)real.ImplementationFactory(sp) : (IConnectorCatalogStore)ActivatorUtilities.CreateInstance(sp, real.ImplementationType!)),
+                real.Lifetime));
         }
 
         services.AddSingleton<ILogger<ConnectorCatalogRegistrationHostedService>>(log);

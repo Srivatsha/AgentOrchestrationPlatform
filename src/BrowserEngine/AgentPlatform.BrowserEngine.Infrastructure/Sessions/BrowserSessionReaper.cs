@@ -34,7 +34,7 @@ public sealed class BrowserSessionReaper : BackgroundService
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. When the engine is registered, delete every leftover profile folder before any session exists.
+    /// 1. When the engine is registered, delete every leftover profile folder (only names matching the engine's own profile pattern) before any session exists; a work root that is a filesystem root throws here, so the Runner refuses to start.
     /// 2. Then start the reaping loop.
     /// </remarks>
     public override Task StartAsync(CancellationToken cancellationToken)

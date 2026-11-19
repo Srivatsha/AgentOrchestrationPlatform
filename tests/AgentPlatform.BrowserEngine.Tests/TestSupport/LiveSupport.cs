@@ -62,8 +62,8 @@ public sealed class WindowsLiveFactAttribute : FactAttribute
 /// <summary>A live fact that needs a minimum of free RAM (a memory-bomb test). With too little free memory it is SKIPPED with an explicit reason, also under AGENTPLATFORM_REQUIRE_LIVE (an exhausted box would hang, which helps nobody).</summary>
 public sealed class LiveMemoryFactAttribute : FactAttribute
 {
-    /// <summary>The free memory the test needs, in megabytes.</summary>
-    public const long RequiredMegabytes = 3000;
+    /// <summary>The free memory the test needs, in megabytes (AGENTPLATFORM_BOMB_MIN_MB lowers it for a deliberate run on a small machine).</summary>
+    public static readonly long RequiredMegabytes = long.TryParse(Environment.GetEnvironmentVariable("AGENTPLATFORM_BOMB_MIN_MB"), out var fromEnvironment) && fromEnvironment > 0 ? fromEnvironment : 3000;
 
     /// <summary>Creates the attribute; sets Skip when the browsers are missing (and not required) or the free memory is under the requirement.</summary>
     public LiveMemoryFactAttribute()

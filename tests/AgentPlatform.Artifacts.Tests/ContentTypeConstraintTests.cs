@@ -43,7 +43,8 @@ public sealed class ContentTypeConstraintTests
         var ids = new List<Guid>();
         foreach (var (type, bytes) in new[] { (ArtifactContentTypes.Png, Png), (ArtifactContentTypes.Zip, Zip), (ArtifactContentTypes.OctetStream, new byte[] { 9, 8, 7 }) })
         {
-            var written = await stack.Writer().WriteAsync(new ArtifactWriteRequest(scope.TenantId, scope.ProjectId, scope.RunId, Guid.NewGuid(), Guid.NewGuid(), 0, bytes, type), default);
+            var written = await stack.Writer().WriteAsync(new ArtifactWriteRequest(scope.TenantId, scope.ProjectId, scope.RunId, Guid.NewGuid(), null, 0, bytes, type), default);
+            Assert.NotNull(written.ArtifactId);
             ids.Add(written.ArtifactId!.Value);
         }
 
