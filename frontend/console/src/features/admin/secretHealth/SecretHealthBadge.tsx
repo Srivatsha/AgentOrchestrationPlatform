@@ -7,9 +7,11 @@
  * The rotation procedure is in docs/secrets.md.
  * Updated 2026-11-18 (owner: "make it stand out more"): a solid fill (dark text on amber or red in dark mode, light text
  * on dark amber or red in light mode, from the theme tokens), a key icon, a count and slightly larger text; the data
- * now comes from the shared useSecretHealth hook, which also drives the left-nav dot on Configure > Models.
+ * now comes from the shared useSecretHealth hook, which also drives the left-nav dot on Configure > Models. The list
+ * links to the in-app guide /help/key-rotation.
  */
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import type { SecretHealthReason } from '@/shared/api/ISecretHealthClient';
 import { IconKey } from '@/shared/ui/icons';
 import { useSecretHealth } from './useSecretHealth';
@@ -76,7 +78,11 @@ export function SecretHealthBadge() {
               <span className="block text-ink-soft">{SECRET_REASON_TEXT[i.reason]}</span>
             </li>
           ))}
-          <li className="text-ink-soft">Rotation procedure: docs/secrets.md</li>
+          <li>
+            <Link to="/help/key-rotation" className="font-medium text-accent hover:underline">
+              How to rotate, step by step
+            </Link>
+          </li>
         </ul>
       )}
     </div>

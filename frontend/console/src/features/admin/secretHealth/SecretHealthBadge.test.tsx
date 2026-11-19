@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { SecretHealthBadge } from './SecretHealthBadge';
 import { ClientProvider } from '@/shared/api/ClientProvider';
 import { AuthContextTestHarness } from '@/features/auth/testHarness';
@@ -17,7 +18,9 @@ function setup(codes: string[], result: SecretHealthItem[] | Error) {
   render(
     <AuthContextTestHarness session={null} permissions={codes}>
       <ClientProvider clients={{ secretHealthClient: client }}>
-        <SecretHealthBadge />
+        <MemoryRouter>
+          <SecretHealthBadge />
+        </MemoryRouter>
       </ClientProvider>
     </AuthContextTestHarness>,
   );
@@ -33,6 +36,7 @@ describe('SecretHealthBadge', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Key rotation needed (1)' }));
     expect(screen.getByText('artifacts/kek-ring')).toBeInTheDocument();
     expect(screen.getByText('Only one key is left; add a second.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'How to rotate, step by step' })).toHaveAttribute('href', '/help/key-rotation');
   });
 
   it('shows refused over rotation', async () => {

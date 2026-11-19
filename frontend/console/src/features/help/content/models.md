@@ -38,7 +38,7 @@ In the edit dialog, **Add entry** adds a model to the end, **Up** and **Down** c
 
 ## Secret-health badge (Admins)
 
-Admins may see a small badge beside the page title. **Rotation needed** (amber) means a secret key set has one key left or a key past its maximum age. **Key refresh refused** (red) means a refreshed key set was refused and the host kept its last good keys. Select the badge to see the affected secret names and why; values are never shown. Nothing appears when all secrets are healthy. The rotation procedure is in `docs/secrets.md`.
+Admins may see a badge in the page header, and a dot on **Configure > Models** in the left menu on every page. **Key rotation needed (n)** (amber) means a secret key set has one key left or a key past its maximum age. **Key refresh refused (n)** (red) means a new version of a key set broke the rotation rules, so the services kept their last good keys. Select the badge to see the affected secret names and why; values are never shown. Nothing appears when all secrets are healthy. How to rotate, step by step: [Rotate secret keys](/help/key-rotation).
 
 ## Provider keys
 
