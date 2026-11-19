@@ -80,6 +80,16 @@ Publishing works as for agents. A tool marked **Changes data** (its operation ca
 
 If the server refuses a save or a publish with CONNECTOR_NOT_AVAILABLE (the connector has no Available operation at all) or OPERATION_NOT_AVAILABLE (the operation is Planned), the editor says so in plain words and nothing is changed. Choose an Available operation and try again.
 
+## Credentials and the vault
+
+A connector that needs a credential never holds it. The secret lives in the Credential Broker's vault, and the Agent Hub only ever names it.
+
+- **Scope names are tenant-bound.** A connection names a credential target type and a credential scope name. The Broker resolves that name for your tenant only, so the same name in another tenant is a different credential. A scope name may use ASCII letters, digits and inner hyphens, 1 to 40 characters; anything else is refused with a plain message.
+- **The secret is leased, not stored.** For each tool step the platform leases the credential from the vault, puts it on the request, and revokes the lease when the step ends. It is never in a connector definition, a connection, a tool, a prompt or a step output.
+- **Test connection and the credential.** A test of an **Active** revision uses the leased credential, so it shows whether the credential works. A test of a **Draft** revision runs **without** the credential, so a 401 or 403 there is expected until the connection is published; it does not mean the secret is wrong. A **Cannot connect** result can also be a credential problem on the test runner, and an Admin can see the reason in the audit.
+- **Fixed parameters are not for credentials.** A fixed parameter can never be the one that carries the credential: the API key header or query parameter, or Authorization for basic and bearer. The editor refuses it.
+- **Authentication types.** The HTTP engine delivers API key, bearer and basic credentials. The `databaseLogin` type (placement `database-login`) is valid in a manifest but the HTTP engine refuses it at run time; it is for a relational engine that comes later.
+
 ## Archive and restore a tool
 
 Only Admins see **Show archived**, **Archive** and **Unarchive** on the Tools tab. Archiving asks you to confirm. An archived tool leaves the list and cannot be added to an agent. An agent version that already has it is refused at publish, at promotion and at run time until the tool is unarchived. Nothing is deleted, and **Unarchive** restores it at once.

@@ -18,7 +18,7 @@ import { ICON_KEYS, describeFrameworkFailure, isIconKey, type FrameworkFailure }
 import { addOperation, parseManifestObject, readDisplay, readOperations, removeOperation, stringifyManifest, updateDisplay, updateOperation, type Manifest } from './manifestForm';
 
 /** The authentication types a manifest may name. */
-const AUTH_TYPES = ['none', 'apiKey', 'bearer', 'basic', 'oauth2ClientCredentials'] as const;
+const AUTH_TYPES = ['none', 'apiKey', 'bearer', 'basic', 'oauth2ClientCredentials', 'databaseLogin'] as const;
 
 /**
  * The loader around the editor: reads the version's manifest, then renders the editor.
@@ -171,7 +171,14 @@ function EditorBody({
               <label className="field-label" htmlFor={`${base}-auth`}>
                 Authentication type
               </label>
-              <select id={`${base}-auth`} className="field-input" value={authType} onChange={(e) => change((m) => ({ ...m, auth: { ...auth, type: e.target.value } }))}>
+              <select id={`${base}-auth`} className="field-input" value={authType} onChange={(e) =>
+                  change((m) => {
+                    const { placement: _p, ...rest } = auth;
+                    void _p;
+                    return { ...m, auth: e.target.value === 'databaseLogin' ? { ...rest, type: e.target.value, placement: { in: 'database-login' } } : { ...auth, type: e.target.value } };
+                  })
+                }
+              >
                 {AUTH_TYPES.map((t) => (
                   <option key={t} value={t}>
                     {t}
@@ -179,6 +186,7 @@ function EditorBody({
                 ))}
               </select>
               <p className="mt-1 text-xs text-ink-muted">A type only. The credential is a scope you name on the connection.</p>
+              {authType === 'databaseLogin' && <p className="mt-1 text-xs text-ink-muted" data-testid="auth-database-login-note">The HTTP engine refuses this; it is for the relational engine. Its placement is database-login.</p>}
             </div>
             <div>
               <label className="field-label" htmlFor={`${base}-timeout`}>
