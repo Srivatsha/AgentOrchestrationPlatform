@@ -2697,8 +2697,16 @@
       "type": "ui-ux-ax-agent",
       "chunk": "build-browser-engine",
       "presence": "build-connection-wizard",
-      "status": "Online",
+      "status": "Offline",
       "startedAt": "2026-11-19T16:33:39.389Z"
+    },
+    {
+      "name": "Security Engineer (wizard)",
+      "type": "security-agent",
+      "chunk": "build-browser-engine",
+      "presence": "build-connection-wizard",
+      "status": "Online",
+      "startedAt": "2026-11-19T17:07:00.769Z"
     }
   ]
 }
