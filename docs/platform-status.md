@@ -27,7 +27,7 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 
 ## Database
 - **Shared dev database:** `.\SRI` / `AgentPlatformDev`, using Windows auth and `TrustServerCertificate=True`. It is set in each host's `appsettings.Development.json` under `ConnectionStrings`; for example, the Gateway's keys are `Gateway` and `WorkflowRegistry`. The base `appsettings.json` files deliberately have no connection string.
-- **Migrations:** DbUp scripts in `src/DataModel/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0051` on master (last is `0051`). Apply them with `dotnet run --project src/DataModel/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
+- **Migrations:** DbUp scripts in `src/DataModel/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0052` on master (last is `0052`). Apply them with `dotnet run --project src/DataModel/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
 - **Schemas:**
   - `ref`: codes, including run status, approval status and environments
   - `tenancy`: tenants, users, roles, permissions and role-permission mappings
@@ -267,7 +267,7 @@ Three executables, one per trust zone (since the Platform API consolidation, `bu
 
 ### Agent contracts (since `1ff1d8ac`; chunk `build-agent-contracts`, ADR 0002)
 Everything in this section exists only on the branch. Until merge, the statement above that agents have no schemas (text in, text out) is still true on master.
-- **What now works (on the branch):**
+- **What now works:**
   - An agent version may declare an **input** and an **output** JSON Schema. Both are optional; no schema keeps the old `{ text }` behaviour. Schemas are validated at save and at publish and are immutable once published (the publish-time snapshot).
   - **Envelope:** an agent with an output schema returns `{ status, result, confidence, ... , artifacts }`; `result` must match the output schema. The model delivers it through a reserved `submit_result` tool (Anthropic and OpenAI adapters); an invalid submission gets **one repair attempt**, then the run fails. Text instead of a result is refused.
   - **Typed input:** `agent.invoke` takes `InputBindings` (per-field bindings to upstream node outputs), checked against the input schema; invalid input fails as Validation with zero model calls.
@@ -287,8 +287,8 @@ Everything in this section exists only on the branch. Until merge, the statement
   - Security-sensitive actions still need audit records when `build-platform-audit` exists (threat note section 6).
 
 ### Starter agent templates (phase 1, since `8504d6ce`, chunk build-starter-agents)
-Everything in this section exists only on the branch (ADR 0002). Phase 1 is the templates, the use flow and the Console tab; example workflows and tool generation are not in it.
-- **What now works (on the branch):**
+ADR 0002. Phase 1 is the templates, the use flow and the Console tab; example workflows and tool generation are not in it.
+- **What now works:**
   - **Templates are embedded, versioned JSON** under `src/AgentCatalog/AgentPlatform.AgentCatalog.Application/Templates/Definitions/*.template.json`, read by `AgentTemplateLoader`. Six ship; four are **Available**: `document-extractor` (tool `read_document`; needs the Documents engine), `validator` (the AP lab's nine reason codes), `classifier-router` and `summarizer-reporter`. Two are **Planned**: `data-fetcher` (engines Relational, Files) and `web-navigator` (engine Browser).
   - **Status is derived, never stored:** a template is Available only when every engine it requires is registered (the Runner-written engine catalog); a template with no instructions or no schemas is Planned whatever engines exist.
   - **Use copies a template into the caller's tenant as a Draft agent** through the normal agent and tool writers, so every content rule, limit and permission applies as for a hand-made agent. It never publishes; maker-checker is unchanged (agents.publish for the agent, tools.publish for a tool).
@@ -299,7 +299,7 @@ Everything in this section exists only on the branch (ADR 0002). Phase 1 is the 
   - `GET /api/v1/agent-templates` (`agents.view`): the templates with status, required and missing engines, tool names and input/output summaries.
   - `GET /api/v1/agent-templates/{id}` (`agents.view`): one template in full (instructions, schemas, limits, suggested alias, tools). 404 for an unknown id.
   - `POST /api/v1/agent-templates/{id}/use` (`agents.manage`; `tools.manage` is also needed to create the tool, without it the tool is reported as not created and the agent draft is still made): 201 with the agent id, draft version id, tool outcomes (Created, Reused, NotCreated) and next steps; 400 invalid override; 403 missing permission; 404 unknown template or unreachable project; 409 Planned template (names the missing engines).
-- **Tables and migration:** none, no migration. The last migration number is unchanged (0049 on this branch, from the agent contracts chunk).
+- **Tables and migration:** none, no migration. 
 - **Security:** threat note `docs/architecture/threat-models/starter-agents.md`; S1 and S2 are fixed and pending a re-check by the Security Engineer.
 - **Known limits:**
   - Data Fetcher and Web Navigator are Planned, and the engine ids Relational, Files and Browser are provisional until those engine chunks land (check the ids then).
@@ -309,9 +309,8 @@ Everything in this section exists only on the branch (ADR 0002). Phase 1 is the 
   - The alias picker lists aliases only for tenant Admins; other users type the alias.
   - Audit actions are not wired (they wait for `build-platform-audit`; see the implementation log follow-ups).
 
-### Relational engine (NOT YET MERGED; branch `feat/data-relational`, chunk `build-data-engine-relational`)
-Everything in this section exists only on the branch. Until merge, master has no Relational engine.
-- **What works (on the branch):**
+### Relational engine (since `25ec83f2`, chunk `build-data-engine-relational`)
+- **What works:**
   - Engine id exactly `Relational`: a read-only SQL Server engine for approved queries, read-table, describe schema and introspection, dispatched by the Runner (`DefinitionToolRuntime`, `PinnedToolBinding`).
   - A strict allow-list validator accepts one SELECT only (no writes, execution, comments, `SELECT *`, system catalogs, other databases, linked servers; delimited names must be ASCII with no leading or trailing space). Every call also runs in an always-rolled-back transaction.
   - Bound, typed parameters; a 1,000-record cap with `truncated`; byte, cell, time and concurrency caps; large results go to the artifact store; sensitive columns are redacted; every database error maps to a fixed code with no database text.
@@ -319,10 +318,10 @@ Everything in this section exists only on the branch. Until merge, master has no
   - Usage records are written as structured log events (ids, counts and codes only).
   - Help page `Connect a database / approved queries`.
 - **Tables:** `connectors.RelationalConnectionDetails` and `connectors.RelationalIntrospectionJobs` (plus reference tables `ref.RelationalEncryptModeCodes` and `ref.RelationalJobStatusCodes`), migration `0052_Connectors_RelationalConnectionDetails.sql`.
-- **Tests (branch):** RelationalEngine 656, AgentToolkit 313, AgentCatalog 446. The live tests and the demo-lab proof (throwaway `DemoLabErpTest_Rel`) run on `.\SRI`; `AGENTPLATFORM_REQUIRE_LIVE=1` turns their skips into failures.
+- **Tests:** RelationalEngine 656, AgentToolkit 313, AgentCatalog 446. The live tests and the demo-lab proof (throwaway `DemoLabErpTest_Rel`) run on `.\SRI`; `AGENTPLATFORM_REQUIRE_LIVE=1` turns their skips into failures.
 - **Known limits:**
   - SQL Server only.
-  - Integrated security is Development-only; Broker-delivered logins come with `build-connector-credentials`.
+  - Integrated security is Development-only; the Broker-delivered SQL login, Relational authoring, the connection-details API and security conditions S1 to S3 come with `build-connection-wizard`.
   - The TCP/TLS live path is unverified (the Development instance has TCP disabled; the local path is shared memory).
   - No connection wizard in the Console.
   - No Platform API save or publish path for Relational manifests yet (definitions are authored by import).

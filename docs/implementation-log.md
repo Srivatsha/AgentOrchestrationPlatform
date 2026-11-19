@@ -23,12 +23,13 @@ A running record of what landed on `master`, newest first. It covers what was ac
   - `UseTemplateDialog.tsx`: the line that strips the old " Nothing was created." phrase is now partly dead.
   - Audit actions for `build-platform-audit`: `agent.template.use` (tenant, user, template id and version, agent id, draft version id, project id), `agent.template.use.refused` (template id, missing engines or unreachable project), `tool.created` and `tool.reused` as side effects, `agent.draft.created`.
 
-## 2026-11-19: Relational engine (NOT YET MERGED, branch `feat/data-relational`)
-Chunk `build-data-engine-relational` (Data Dev (relational); revision cycle 1 after QA). Nothing is on `master`. Migration `0052` (renumbered from the provisional `0049` at merge).
+## 2026-11-19: Relational engine, SQL Server (merged)
+`25ec83f2` merges `feat/data-relational` (chunk `build-data-engine-relational`, Data Dev (relational); revision cycle 1 after QA). Migration `0052` (renumbered from the provisional `0049` at merge).
 - **Achieved:** a read-only SQL Server engine (`Relational`): approved queries with bound parameters, read-table, describe schema, introspection proposals for review, write-right warning on test connection, 1,000-record cap with `truncated`, artifact-store spill, sensitive-column redaction, fixed error codes, usage records as log events, Runner dispatch, and a help page. Demo-lab proof against a throwaway ERP database (dropped afterwards).
 - **Revision 1 (QA):** the validator accepted system catalogs written as `[sys ].objects` or with fullwidth letters; delimited identifiers must now be ASCII with no padding and COLLATE takes a collation-shaped word only (R4 variants plus a live proof that none reaches the server). Added recorder and Activity-capture tests, the `Sensitive` flag on parameter declarations, and `AGENTPLATFORM_REQUIRE_LIVE=1`.
 - **Tests:** RelationalEngine 656, AgentToolkit 313, AgentCatalog 446; Console help tests 15.
-- **Follow-ups:** renumber the migration; connection wizard and Platform API save/publish path for Relational manifests; connection-details authoring API; R45 with `build-connector-credentials`; real OpenTelemetry exporter test (R46); R48 step-details masker; R22 cost guard; verify the TCP/TLS live path.
+- **Merge checks (after merging credentials in):** RelationalEngine 656, AgentToolkit 341, AgentCatalog 472, full AgentRunner 754; the definition runtime now takes both the secret-delivery audit and the Relational runtime.
+- **Follow-ups (moved into `build-connection-wizard`):** connection wizard and Platform API save/publish path for Relational manifests; connection-details authoring API; R45 with `build-connector-credentials`; real OpenTelemetry exporter test (R46); R48 step-details masker; R22 cost guard; verify the TCP/TLS live path.
 
 ## 2026-11-19: Connector credentials, shared audit (merged)
 Merged 2026-11-19 at `03c9da80` from branch `feat/connector-credentials` (chunk `build-connector-credentials`, Tier 10; Security Architect (credentials), Backend Dev (credentials), UI Dev, Security Engineer, QA Engineer; 1 revision cycle). Migrations `0049_Security_CredentialLeases.sql`, `0050_Audit_PlatformAudit.sql`, `0051_Security_ProbeLeases.sql` (last is 0051). Not merged and not pushed; the owner approves the merge.

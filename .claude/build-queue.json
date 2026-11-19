@@ -18,7 +18,8 @@
         "build-pdf-document-reading",
         "build-agent-contracts",
         "build-connector-credentials",
-        "build-starter-agents (phase 1)"
+        "build-starter-agents (phase 1)",
+        "build-data-engine-relational"
       ],
       "note": "All merged. MILESTONE: AP invoice exceptions running end to end on the demo lab (email or portal in, PDF read, ERP lookup, 3-way match, exceptions to a person, metrics), then Keycloak sign-in and one deployment target."
     },
@@ -40,14 +41,6 @@
     },
     {
       "step": 4,
-      "label": "Relational engine (SQL Server first)",
-      "chunks": [
-        "build-data-engine-relational"
-      ],
-      "note": "Running now in parallel (owner, 2026-11-19): SQL Server engine core with the login behind one seam (Windows integrated, Development only, until connector credentials merges and the vault-delivered login is wired in); wizard plug-in registered for later. PostgreSQL and Oracle after the milestone."
-    },
-    {
-      "step": 5,
       "label": "Email intake",
       "chunks": [
         "build-email-intake"
@@ -55,7 +48,7 @@
       "note": "PDF reading merged bb3d7c58. Its mailbox connection plugs into the connection wizard, so it starts when wizard part A (the plug-in contract) is approved. AP milestone: invoices arrive by email; the Document Extractor reads PDFs."
     },
     {
-      "step": 6,
+      "step": 5,
       "label": "Browser engine",
       "chunks": [
         "build-browser-engine"
@@ -63,7 +56,7 @@
       "note": "Starting now in parallel with the connection wizard (owner, 2026-11-19). AP milestone: supplier portal downloads. Secure text is typed only on hosts on the credential scope's allowed list once the wizard lands it; until then only the connection's own start host."
     },
     {
-      "step": 7,
+      "step": 6,
       "label": "Starter agents (narrowed)",
       "chunks": [
         "build-starter-agents"
@@ -71,7 +64,7 @@
       "note": "Phase 1 merged 8504d6ce (templates mechanism; Document Extractor, Validator, Classifier/Router, Summarizer/Reporter usable; Data Fetcher and Web Navigator Planned). Phase 2 (generate tools from connections, connection-based templates, examples) follows the connection wizard."
     },
     {
-      "step": 8,
+      "step": 7,
       "label": "AP demo lab, reference workflow and metrics (MILESTONE)",
       "chunks": [
         "build-ap-demo-lab"
@@ -79,7 +72,7 @@
       "note": "Phase 1 (the lab) merged 951687ff. Phase 2a (realistic cases, volume, payments sink, notifications mailbox, scoring) merged 00386806. Phase 2: lab bootstrap, result sinks and scoring (may start after the connection wizard), then the reference workflow and metrics after the engines and contracts. The finish line: 20 generated invoices run end to end; metrics view."
     },
     {
-      "step": 9,
+      "step": 8,
       "label": "Sign-in and deployment",
       "chunks": [
         "build-identity-provider",
@@ -89,7 +82,7 @@
       "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it."
     },
     {
-      "step": 10,
+      "step": 9,
       "label": "Network boundaries (last)",
       "chunks": [
         "build-network-boundaries"

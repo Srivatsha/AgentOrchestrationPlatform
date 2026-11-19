@@ -476,10 +476,10 @@
     {
       "id": "data-engine-relational",
       "area": "Data engine",
-      "status": "branch",
-      "since": "feat/data-relational (not yet merged)",
+      "status": "master",
+      "since": "25ec83f2",
       "title": "Relational engine (SQL Server, read-only approved queries) and the demo-lab proof",
-      "where": "Worktree of branch feat/data-relational; no Console screen yet (the connection wizard comes later), the help page is Help > Connect a database / approved queries",
+      "where": "Main folder (master); no Console screen yet (the connection wizard comes later), the help page is Help > Connect a database / approved queries",
       "as": "Local developer with SQL Server .\\SRI and sysadmin rights; no Console sign-in needed",
       "steps": [
         "Env vars (PowerShell, in the branch worktree): $env:AGENTPLATFORM_TEST_DATABASE = \"AgentPlatformOwnerTest\"; $env:MSBUILDDISABLENODEREUSE = \"1\". Do not point it at AgentPlatformDev.",
