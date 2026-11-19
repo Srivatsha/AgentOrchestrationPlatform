@@ -66,6 +66,10 @@ public sealed class FakeLeaseStore : ILeaseStore
         Task.FromResult(_records.Values.Any(r => r.ConnectionTestId == connectionTestId && r.RevokedAt is null));
 
     /// <inheritdoc/>
+    public Task<bool> HasOutstandingRelationalJobLeaseAsync(Guid relationalJobId) =>
+        Task.FromResult(_records.Values.Any(r => r.RelationalJobId == relationalJobId && r.RevokedAt is null));
+
+    /// <inheritdoc/>
     public Task<int> CountProbeLeasesAsync(AgentPlatform.CredentialBroker.Domain.ValueObjects.TenantId tenantId, DateTimeOffset windowStart) =>
         Task.FromResult(_records.Values.Count(r => r.ConnectionTestId is not null && r.TenantId == tenantId && r.IssuedAt >= windowStart));
 }
