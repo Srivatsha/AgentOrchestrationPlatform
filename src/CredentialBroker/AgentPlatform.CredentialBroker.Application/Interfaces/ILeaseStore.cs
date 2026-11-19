@@ -1,0 +1,51 @@
+// File: ILeaseStore.cs
+// The port onto security.CredentialLeases (build-connector-credentials): the Broker's own record of every credential it issued. The record is written
+// BEFORE a lease is returned, so no issued credential is ever unrevocable; revoke loads it by LeaseId; the reaper lists what is still outstanding
+// past its expiry. Implemented by an EF store over the real table.
+
+namespace AgentPlatform.CredentialBroker.Application.Interfaces;
+
+using AgentPlatform.CredentialBroker.Application.Models;
+
+/// <summary>Persists and reads the Broker's lease records.</summary>
+public interface ILeaseStore
+{
+    /// <summary>Inserts a new lease record. Throws when the write fails; the caller then issues nothing.</summary>
+    /// <param name="record">The record to store (no secret value).</param>
+    Task AddAsync(LeaseRecord record);
+
+    /// <summary>Loads a record by its lease id.</summary>
+    /// <param name="leaseId">The lease id.</param>
+    /// <returns>The record, or null when no such lease exists.</returns>
+    Task<LeaseRecord?> FindAsync(Guid leaseId);
+
+    /// <summary>Sets RevokedAt on a record that has none yet. Idempotent: an already-revoked record keeps its earlier timestamp.</summary>
+    /// <param name="leaseId">The lease id.</param>
+    /// <param name="revokedAt">When the revocation happened.</param>
+    Task MarkRevokedAsync(Guid leaseId, DateTimeOffset revokedAt);
+
+    /// <summary>
+    /// Lists records that are past their expiry, not yet revoked and not backed off (NextReapAt null or at or before the cut-off), fewest failed attempts first and
+    /// then oldest expiry, so a record whose revoke keeps failing cannot starve newer expired leases (CC-F05).
+    /// </summary>
+    /// <param name="expiredBefore">The cut-off: records with ExpiresAt at or before this are listed.</param>
+    /// <param name="batchSize">The largest number of records to return.</param>
+    /// <returns>Up to <paramref name="batchSize"/> outstanding expired records.</returns>
+    Task<IReadOnlyList<LeaseRecord>> ListExpiredUnrevokedAsync(DateTimeOffset expiredBefore, int batchSize);
+
+    /// <summary>Records one failed reap of a still-outstanding record: increments ReapAttempts and sets NextReapAt (CC-F05).</summary>
+    /// <param name="leaseId">The lease id.</param>
+    /// <param name="nextAttemptAt">The earliest time the reaper may try again.</param>
+    Task RecordReapFailureAsync(Guid leaseId, DateTimeOffset nextAttemptAt);
+
+    /// <summary>True when an unrevoked probe lease exists for the connection test (one outstanding probe lease per test).</summary>
+    /// <param name="connectionTestId">The connection test.</param>
+    /// <returns>True when a probe lease with no RevokedAt exists for the test.</returns>
+    Task<bool> HasOutstandingProbeLeaseAsync(Guid connectionTestId);
+
+    /// <summary>Counts the probe leases issued to a tenant at or after the window start (revoked or not): the per-hour probe cap and quota input.</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="windowStart">The start of the trailing window.</param>
+    /// <returns>The number of probe lease records issued in the window.</returns>
+    Task<int> CountProbeLeasesAsync(Domain.ValueObjects.TenantId tenantId, DateTimeOffset windowStart);
+}

@@ -1,24 +1,10 @@
 // File: RevokeRequestContract.cs
-// The wire-level shape of a POST /credentials/revoke request - carries exactly the fields a
-// CredentialLeaseContract handed back, round-tripped so the endpoint can reconstruct the
-// Domain CredentialLease object ICredentialBroker.RevokeAsync requires (including its
-// RunId association - see CredentialLease.cs's header for why the lease itself must carry that).
+// The wire-level shape of POST /credentials/revoke (build-connector-credentials). A revoke names ONE thing: the lease id from the issuance response.
+// The Broker loads its own persisted record for everything else (scope, backend lease id, times, tenant, owner client), so a caller can no longer
+// forge what is revoked. Any other member in the request body (the old contract carried the scope, backend lease id and times) is ignored.
 
 namespace AgentPlatform.CredentialBroker.Api.Contracts;
 
-/// <summary>What a caller POSTs to close out a previously issued lease.</summary>
-/// <param name="LeaseId">The lease id from the original <see cref="CredentialLeaseContract"/>.</param>
-/// <param name="RunId">The run the lease was issued for.</param>
-/// <param name="TargetType">The scope's target type.</param>
-/// <param name="ScopeName">The scope's name.</param>
-/// <param name="BackendLeaseId">The backend's own lease identifier.</param>
-/// <param name="IssuedAt">When the backend issued the secret.</param>
-/// <param name="ExpiresAt">When the backend will auto-expire the secret.</param>
-public sealed record RevokeRequestContract(
-    Guid LeaseId,
-    Guid RunId,
-    string TargetType,
-    string ScopeName,
-    string BackendLeaseId,
-    DateTimeOffset IssuedAt,
-    DateTimeOffset ExpiresAt);
+/// <summary>What a caller sends to <c>POST /credentials/revoke</c>.</summary>
+/// <param name="LeaseId">The Broker's lease id from the earlier issuance response.</param>
+public sealed record RevokeRequestContract(Guid LeaseId);

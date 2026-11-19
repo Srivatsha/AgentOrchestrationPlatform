@@ -25,6 +25,36 @@ public sealed class PolicyEvaluatorServiceTests
     private static readonly WorkflowVersionId TestWorkflowVersionId = new(Guid.NewGuid());
     private static readonly CredentialScope TestScope = new("Salesforce", "read-only");
 
+    /// <summary>Builds the request for the shared run and scope, made by a caller whose token tenant is the run's own tenant unless another is given.</summary>
+    /// <param name="callerTenant">The tenant of the caller's token, or null for the run's own tenant.</param>
+    private static CredentialRequest Req(TenantId? callerTenant = null) =>
+        new(TestRunId, TestScope, new BrokerCaller("agent-runner", callerTenant ?? TestTenantId));
+
+    /// <summary>Tenant binding: a run of tenant A requested with a token for tenant B is denied TenantMismatch, before any status, declaration or quota check.</summary>
+    [Fact]
+    public async Task EvaluateAsync_RunOfAnotherTenant_DeniesWithTenantMismatch_BeforeAnyOtherCheck()
+    {
+        var runReader = new FakeRunHistoryReader();
+        runReader.AddRun(new RunSnapshot(TestRunId, TestTenantId, TestWorkflowVersionId, "Running"));
+        var scopeReader = new FakeCredentialScopeAuthorizationReader();
+        scopeReader.Authorize(TestWorkflowVersionId, TestScope);
+        var quotaReader = new FakeTenantCredentialQuotaReader();
+        quotaReader.SetStatus(TestTenantId, new TenantCredentialQuotaStatus(MaxLeasesPerHour: 5, CurrentCountInWindow: 0));
+        var evaluator = BuildEvaluator(runReader, scopeReader, quotaReader);
+
+        var decision = await evaluator.EvaluateAsync(Req(new TenantId(Guid.NewGuid())));
+
+        Assert.Equal(PolicyDecisionResult.Deny, decision.Result);
+        Assert.Equal(CredentialDenyReason.TenantMismatch, decision.DenyReason);
+        Assert.DoesNotContain(TestTenantId.ToString(), decision.ReasonText);
+
+        // Even a completed run of another tenant reports the mismatch, not its status: nothing about a foreign run is evaluated or revealed.
+        var completed = new FakeRunHistoryReader();
+        completed.AddRun(new RunSnapshot(TestRunId, TestTenantId, TestWorkflowVersionId, "Completed"));
+        var other = await BuildEvaluator(completed, scopeReader, quotaReader).EvaluateAsync(Req(new TenantId(Guid.NewGuid())));
+        Assert.Equal(CredentialDenyReason.TenantMismatch, other.DenyReason);
+    }
+
     /// <summary>Builds a <see cref="PolicyEvaluatorService"/> over the given fake readers and the system clock.</summary>
     /// <param name="runReader">The fake run-history reader.</param>
     /// <param name="scopeReader">The fake scope-authorization reader.</param>
@@ -39,7 +69,7 @@ public sealed class PolicyEvaluatorServiceTests
     {
         var evaluator = BuildEvaluator(new FakeRunHistoryReader(), new FakeCredentialScopeAuthorizationReader(), new FakeTenantCredentialQuotaReader());
 
-        var decision = await evaluator.EvaluateAsync(new CredentialRequest(TestRunId, TestScope));
+        var decision = await evaluator.EvaluateAsync(Req());
 
         Assert.Equal(PolicyDecisionResult.Deny, decision.Result);
         Assert.Equal(CredentialDenyReason.RunNotFound, decision.DenyReason);
@@ -54,7 +84,7 @@ public sealed class PolicyEvaluatorServiceTests
 
         var evaluator = BuildEvaluator(runReader, new FakeCredentialScopeAuthorizationReader(), new FakeTenantCredentialQuotaReader());
 
-        var decision = await evaluator.EvaluateAsync(new CredentialRequest(TestRunId, TestScope));
+        var decision = await evaluator.EvaluateAsync(Req());
 
         Assert.Equal(PolicyDecisionResult.Deny, decision.Result);
         Assert.Equal(CredentialDenyReason.RunNotActive, decision.DenyReason);
@@ -69,7 +99,7 @@ public sealed class PolicyEvaluatorServiceTests
 
         var evaluator = BuildEvaluator(runReader, new FakeCredentialScopeAuthorizationReader(), new FakeTenantCredentialQuotaReader());
 
-        var decision = await evaluator.EvaluateAsync(new CredentialRequest(TestRunId, TestScope));
+        var decision = await evaluator.EvaluateAsync(Req());
 
         Assert.Equal(PolicyDecisionResult.Deny, decision.Result);
         Assert.Equal(CredentialDenyReason.ScopeNotAuthorized, decision.DenyReason);
@@ -90,7 +120,7 @@ public sealed class PolicyEvaluatorServiceTests
 
         var evaluator = BuildEvaluator(runReader, scopeReader, quotaReader);
 
-        var decision = await evaluator.EvaluateAsync(new CredentialRequest(TestRunId, TestScope));
+        var decision = await evaluator.EvaluateAsync(Req());
 
         Assert.Equal(PolicyDecisionResult.Deny, decision.Result);
         Assert.Equal(CredentialDenyReason.QuotaExceeded, decision.DenyReason);
@@ -109,7 +139,7 @@ public sealed class PolicyEvaluatorServiceTests
         // FakeTenantCredentialQuotaReader with nothing registered returns (null, 0) - "no quota configured".
         var evaluator = BuildEvaluator(runReader, scopeReader, new FakeTenantCredentialQuotaReader());
 
-        var decision = await evaluator.EvaluateAsync(new CredentialRequest(TestRunId, TestScope));
+        var decision = await evaluator.EvaluateAsync(Req());
 
         Assert.Equal(PolicyDecisionResult.Deny, decision.Result);
         Assert.Equal(CredentialDenyReason.QuotaExceeded, decision.DenyReason);
@@ -130,7 +160,7 @@ public sealed class PolicyEvaluatorServiceTests
 
         var evaluator = BuildEvaluator(runReader, scopeReader, quotaReader);
 
-        var decision = await evaluator.EvaluateAsync(new CredentialRequest(TestRunId, TestScope));
+        var decision = await evaluator.EvaluateAsync(Req());
 
         Assert.Equal(PolicyDecisionResult.Allow, decision.Result);
         Assert.Equal(CredentialDenyReason.None, decision.DenyReason);

@@ -26,4 +26,25 @@ public sealed class CredentialBrokerPolicyOptions
     /// its <c>ComputeEffectiveTtl</c> method.
     /// </summary>
     public TimeSpan MaxTtl { get; set; } = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// How often the lease reaper sweeps for leases past their expiry that were never revoked. Defaults to 1 minute. A value of zero or less
+    /// disables the hosted sweep (a deployment that runs the sweep elsewhere); the explicit revoke path is unaffected.
+    /// </summary>
+    public TimeSpan ReaperInterval { get; set; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>The most expired leases one sweep revokes (a sweep repeats on its own interval, so a backlog drains over several sweeps). Defaults to 100.</summary>
+    public int ReaperBatchSize { get; set; } = 100;
+
+    /// <summary>
+    /// The longest a PROBE lease (the run-less lease of a connection test, <c>POST /credentials/probe</c>) may live. Defaults to 60 seconds and is never above
+    /// <see cref="MaxTtl"/>: a probe is one GET with a ten-second budget, so its credential is short-lived by construction. The caller cannot ask for more or less.
+    /// </summary>
+    public TimeSpan ProbeMaxTtl { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// The most probe leases one tenant may be issued in any trailing hour. Defaults to 60. A probe lease also counts towards the tenant's hourly lease quota
+    /// (<c>MaxCredentialLeasesPerHour</c>), so a flood of connection tests is bounded twice.
+    /// </summary>
+    public int ProbeMaxPerTenantPerHour { get; set; } = 60;
 }

@@ -18,14 +18,15 @@ public static class ConnectorEgressPolicy
     /// <returns>The policy.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Read Connectors:AllowInsecureHttp; force it false when the environment is Production.
+    /// 1. Read Connectors:AllowInsecureHttp; force it false in every environment except Development and Test (CC-F11: a staging or custom-named environment
+    ///    must not send a credential over http). Plain http to a loopback host is not special-cased: loopback targets stay refused by the egress policy.
     /// 2. Read Connectors:AllowedPorts, defaulting to 443 (and 80 when http is allowed).
     /// 3. Match hosts like the outbound policy: exact name, or a leading-dot entry as a subdomain suffix, case-insensitive.
     /// </remarks>
     public static BaseUrlPolicy Build(IConfiguration configuration, string environmentName)
     {
         var allowHttp = configuration.GetValue<bool>("Connectors:AllowInsecureHttp")
-            && !string.Equals(environmentName, "Production", StringComparison.OrdinalIgnoreCase);
+            && BaseUrlPolicy.IsHttpTolerated(environmentName);
         var ports = configuration.GetSection("Connectors:AllowedPorts").Get<int[]>() is { Length: > 0 } configured
             ? configured.ToHashSet()
             : (allowHttp ? new HashSet<int> { 443, 80 } : new HashSet<int> { 443 });

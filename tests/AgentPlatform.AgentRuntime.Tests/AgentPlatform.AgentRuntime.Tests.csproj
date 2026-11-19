@@ -32,6 +32,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+    <Compile Include="..\Shared\BrokerTestAuth.cs" Link="TestSupport\BrokerTestAuth.cs" />
   </ItemGroup>
 
 </Project>

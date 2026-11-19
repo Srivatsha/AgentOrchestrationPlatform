@@ -33,6 +33,7 @@ public static class AgentRuntimeServiceCollectionExtensions
     /// (the running Broker Api's base URL), "SessionCapacity" (bound to <see cref="SessionCapacityOptions"/>),
     /// and "SessionRecordingsDirectory" (local directory recording files are written under).
     /// </param>
+    /// <param name="environmentName">The host environment (default: DOTNET_ENVIRONMENT, ASPNETCORE_ENVIRONMENT, then Production); outside Development and Test the Broker address must be https (loopback http excepted).</param>
     /// <returns><paramref name="services"/>, for chaining.</returns>
     /// <remarks>
     /// Steps:
@@ -44,7 +45,7 @@ public static class AgentRuntimeServiceCollectionExtensions
     /// 4. Register TimeProvider.System, the capacity governor, the file+SQL session recorder,
     ///    and TcpLoopbackSessionProvider itself (both as its own type and as ISessionProvider).
     /// </remarks>
-    public static IServiceCollection AddAgentRuntime(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddAgentRuntime(this IServiceCollection services, IConfiguration configuration, string? environmentName = null)
     {
         var capacityOptions = new SessionCapacityOptions();
         configuration.GetSection(SessionCapacityOptions.SectionName).Bind(capacityOptions);
@@ -54,10 +55,13 @@ public static class AgentRuntimeServiceCollectionExtensions
             ?? @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;";
         services.AddDbContextFactory<AgentRuntimeDbContext>(options => options.UseSqlServer(connectionString));
 
-        var brokerBaseAddress = configuration["CredentialBrokerBaseAddress"] ?? "http://localhost:8443";
+        // CC-F01: https required outside Development and Test (loopback http excepted).
+        environmentName ??= Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") ?? Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? "Production";
+        var brokerBaseAddress = AgentPlatform.AgentRuntime.Application.Options.BrokerAddressGuard.Require(
+            configuration["CredentialBrokerBaseAddress"] ?? "http://localhost:8443", environmentName, "CredentialBrokerBaseAddress");
         services.AddHttpClient<ICredentialBrokerClient, HttpCredentialBrokerClient>(client =>
         {
-            client.BaseAddress = new Uri(brokerBaseAddress);
+            client.BaseAddress = brokerBaseAddress;
         });
 
         var recordingsDirectory = configuration["SessionRecordingsDirectory"]

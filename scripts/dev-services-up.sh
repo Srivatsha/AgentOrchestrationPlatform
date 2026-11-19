@@ -167,7 +167,7 @@ step "Starting the Platform API (http://localhost:$API_PORT): Gateway + Registry
     --no-build -- --Kestrel:Endpoints:Http:Url="http://localhost:$API_PORT" > "$LOG_DIR/platform-api.log" 2>&1 &)
 
 step "Starting the Credential Broker (http://localhost:$CREDENTIAL_BROKER_PORT)"
-(cd "$REPO_ROOT" && ASPNETCORE_ENVIRONMENT=Development nohup dotnet run --project src/CredentialBroker/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url="http://localhost:$CREDENTIAL_BROKER_PORT" > "$LOG_DIR/credential-broker.log" 2>&1 &)
+(cd "$REPO_ROOT" && ASPNETCORE_ENVIRONMENT=Development ServiceAuth__PublicKeyPath="$PUBLIC_KEY" nohup dotnet run --project src/CredentialBroker/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url="http://localhost:$CREDENTIAL_BROKER_PORT" > "$LOG_DIR/credential-broker.log" 2>&1 &)
 
 step "Starting the Console (Studio UI) dev server"
 (cd "$REPO_ROOT/frontend/console" && VITE_GATEWAY_URL="http://localhost:$API_PORT" nohup npm run dev ${CONSOLE_PORT:+-- --port "$CONSOLE_PORT" --strictPort} > "$LOG_DIR/console.log" 2>&1 &)

@@ -44,12 +44,15 @@ public sealed class ConnectionRulesTests
         Assert.Null(BaseUrlRule.Check("http://api.example.test/", insecure));
     }
 
-    /// <summary>C23: scope names must match the allowed shape.</summary>
+    /// <summary>C23 and CC-F10: scope names must match the ONE shared shape, which is what the Credential Broker accepts (letters, digits, inner hyphens, at most 40; no dot or underscore).</summary>
     [Theory]
     [InlineData("invoke", true)]
     [InlineData("github-read", true)]
-    [InlineData("a.b_c-1", true)]
-    [InlineData("Invoke", false)]
+    [InlineData("a.b_c-1", false)]
+    [InlineData("Invoke", true)]
+    [InlineData("a_b", false)]
+    [InlineData("a.b", false)]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", false)]
     [InlineData("-x", false)]
     [InlineData("a b", false)]
     [InlineData("", false)]

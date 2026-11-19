@@ -26,6 +26,10 @@ namespace AgentPlatform.Secrets.Tests;
 public sealed class StoreBackedSecretBackendTests
 {
     private static readonly CredentialScope Scope = new("Salesforce", "Read-Only");
+    private static readonly TenantId Tenant = new(Guid.Parse("aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"));
+
+    /// <summary>The tenant-bound vault role of the test scope (build-connector-credentials): t + tenant (32 hex) + _ + target + _ + scope.</summary>
+    private static readonly string Role = StoreBackedSecretBackend.RoleName(Tenant, "Salesforce", "Read-Only");
 
     /// <summary>A static store: issuing proves the secret exists and expires after the requested TTL; revoking is a no-op on the vault.</summary>
     [Fact]
@@ -33,10 +37,10 @@ public sealed class StoreBackedSecretBackendTests
     {
         var time = new ManualTime();
         var store = new FakeSecretStore(time);
-        store.Put("credentials/salesforce/read-only", "never-in-the-lease");
+        store.Put("credentials/aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa/salesforce/read-only", "never-in-the-lease");
         var backend = new StoreBackedSecretBackend(store, time);
 
-        var lease = await backend.IssueAsync(Scope, TimeSpan.FromMinutes(10));
+        var lease = await backend.IssueAsync(Tenant, Scope, TimeSpan.FromMinutes(10));
         Assert.Equal(time.GetUtcNow() + TimeSpan.FromMinutes(10), lease.ExpiresAt);
         Assert.Equal("static:1", lease.BackendLeaseId);
         Assert.DoesNotContain("never-in-the-lease", lease.BackendLeaseId);
@@ -51,10 +55,10 @@ public sealed class StoreBackedSecretBackendTests
         var time = new ManualTime();
         var store = new FakeSecretStore(time);
         var backend = new StoreBackedSecretBackend(store, time);
-        await Assert.ThrowsAsync<SecretNotFoundException>(() => backend.IssueAsync(Scope, TimeSpan.FromMinutes(1)));
+        await Assert.ThrowsAsync<SecretNotFoundException>(() => backend.IssueAsync(Tenant, Scope, TimeSpan.FromMinutes(1)));
         store.Failure = new SecretProviderUnavailableException();
-        await Assert.ThrowsAsync<SecretProviderUnavailableException>(() => backend.IssueAsync(Scope, TimeSpan.FromMinutes(1)));
-        await Assert.ThrowsAsync<ArgumentException>(() => backend.IssueAsync(new CredentialScope("bad name", "x"), TimeSpan.FromMinutes(1)));
+        await Assert.ThrowsAsync<SecretProviderUnavailableException>(() => backend.IssueAsync(Tenant, Scope, TimeSpan.FromMinutes(1)));
+        await Assert.ThrowsAsync<ArgumentException>(() => backend.IssueAsync(Tenant, new CredentialScope("bad name", "x"), TimeSpan.FromMinutes(1)));
     }
 
     /// <summary>A lease-capable store (HashiCorp): the granted lifetime is clamped to the request, never extended; revoke goes to Vault.</summary>
@@ -68,9 +72,9 @@ public sealed class StoreBackedSecretBackendTests
         var store = new HashiCorpVaultSecretStore(new HttpClient(fake), new HashiCorpVaultOptions { Address = "http://127.0.0.1:8200", AuthMethod = "Token", Token = "static-token" }, true, time, TimeSpan.FromSeconds(5));
         var backend = new StoreBackedSecretBackend(store, time);
 
-        var lease = await backend.IssueAsync(Scope, TimeSpan.FromSeconds(requestedSeconds));
+        var lease = await backend.IssueAsync(Tenant, Scope, TimeSpan.FromSeconds(requestedSeconds));
         Assert.Equal(time.GetUtcNow() + TimeSpan.FromSeconds(expectedSeconds), lease.ExpiresAt);
-        Assert.StartsWith("database/creds/Read-Only/", lease.BackendLeaseId);
+        Assert.StartsWith($"database/creds/{Role}/", lease.BackendLeaseId);
 
         await backend.RevokeAsync(lease);
         Assert.Equal(new[] { lease.BackendLeaseId }, fake.RevokedLeases.ToArray());
@@ -80,28 +84,61 @@ public sealed class StoreBackedSecretBackendTests
     [Theory]
     [InlineData("database/creds/other-role/abc123")]
     [InlineData("auth/token/accessor/abc123")]
-    [InlineData("database/creds/Read-Only/abc123/extra")]
-    [InlineData("database/creds/Read-Only/")]
-    [InlineData("database/creds/Read-Only/abc-123")]
-    [InlineData("database/creds/Read-Only/../../sys/seal")]
-    [InlineData("other/creds/Read-Only/abc123")]
-    [InlineData("database/creds/Read-Only/abc123?x=1")]
+    [InlineData("database/creds/ROLE/abc123/extra")]
+    [InlineData("database/creds/ROLE/")]
+    [InlineData("database/creds/ROLE/abc-123")]
+    [InlineData("database/creds/ROLE/../../sys/seal")]
+    [InlineData("other/creds/ROLE/abc123")]
+    [InlineData("database/creds/ROLE/abc123?x=1")]
+    [InlineData("database/creds/tbbbbbbbb222242228222bbbbbbbbbbbb_salesforce_read-only/abc123")]
     public async Task Revoke_RefusesAForeignOrMalformedLeaseId_WithNoVaultCall(string foreignId)
     {
         var fake = new FakeHashiCorp();
         var time = new ManualTime();
         var store = new HashiCorpVaultSecretStore(new HttpClient(fake), new HashiCorpVaultOptions { Address = "http://127.0.0.1:8200", AuthMethod = "Token", Token = "static-token" }, true, time, TimeSpan.FromSeconds(5));
         var backend = new StoreBackedSecretBackend(store, time);
-        var forged = new AgentPlatform.CredentialBroker.Domain.Entities.CredentialLease(Guid.NewGuid(), Scope, foreignId, time.GetUtcNow(), time.GetUtcNow().AddMinutes(1));
+        var forged = new AgentPlatform.CredentialBroker.Domain.Entities.CredentialLease(Guid.NewGuid(), Scope, foreignId.Replace("ROLE", Role), time.GetUtcNow(), time.GetUtcNow().AddMinutes(1));
+        forged.AssociateTenant(Tenant);
 
         await Assert.ThrowsAsync<SecretAccessDeniedException>(() => backend.RevokeAsync(forged));
         Assert.Empty(fake.Requests);
         Assert.Empty(fake.RevokedLeases);
 
-        var genuine = new AgentPlatform.CredentialBroker.Domain.Entities.CredentialLease(Guid.NewGuid(), Scope, "database/creds/Read-Only/abc123", time.GetUtcNow(), time.GetUtcNow().AddMinutes(1));
+        var genuine = new AgentPlatform.CredentialBroker.Domain.Entities.CredentialLease(Guid.NewGuid(), Scope, $"database/creds/{Role}/abc123", time.GetUtcNow(), time.GetUtcNow().AddMinutes(1));
+        genuine.AssociateTenant(Tenant);
         await backend.RevokeAsync(genuine);
-        Assert.Contains("PUT /v1/sys/leases/revoke/database/creds/Read-Only/abc123", fake.Requests);
-        Assert.Equal(new[] { "database/creds/Read-Only/abc123" }, fake.RevokedLeases.ToArray());
+        Assert.Contains($"PUT /v1/sys/leases/revoke/database/creds/{Role}/abc123", fake.Requests);
+        Assert.Equal(new[] { $"database/creds/{Role}/abc123" }, fake.RevokedLeases.ToArray());
+    }
+
+    /// <summary>
+    /// build-connector-credentials, over the REAL HashiCorp adapter: the same scope name in two tenants leases through two different tenant-bound roles (the
+    /// tenant is in the role path), each lease carries its credential from the vault's data object, and tenant B can not revoke tenant A's lease.
+    /// </summary>
+    [Fact]
+    public async Task LeaseCapableStore_TwoTenants_SameScope_UseTwoRoles_AndCannotRevokeEachOthersLease()
+    {
+        var fake = new FakeHashiCorp { GrantedLeaseSeconds = 600 };
+        var time = new ManualTime();
+        var store = new HashiCorpVaultSecretStore(new HttpClient(fake), new HashiCorpVaultOptions { Address = "http://127.0.0.1:8200", AuthMethod = "Token", Token = "static-token" }, true, time, TimeSpan.FromSeconds(5));
+        var backend = new StoreBackedSecretBackend(store, time);
+        var tenantB = new TenantId(Guid.Parse("bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb"));
+
+        var a = await backend.IssueAsync(Tenant, Scope, TimeSpan.FromMinutes(5));
+        var b = await backend.IssueAsync(tenantB, Scope, TimeSpan.FromMinutes(5));
+
+        Assert.StartsWith($"database/creds/{Role}/", a.BackendLeaseId);
+        Assert.StartsWith($"database/creds/{StoreBackedSecretBackend.RoleName(tenantB, "Salesforce", "Read-Only")}/", b.BackendLeaseId);
+        Assert.NotEqual(a.BackendLeaseId.Split('/')[2], b.BackendLeaseId.Split('/')[2]);
+        Assert.Equal("u", a.Secret!.Reveal()["username"]);
+        Assert.Equal("pw-never-read", b.Secret!.Reveal()["password"]); // the vault's generated credential is delivered, not read back from anywhere else
+
+        var forged = new AgentPlatform.CredentialBroker.Domain.Entities.CredentialLease(Guid.NewGuid(), Scope, a.BackendLeaseId, a.IssuedAt, a.ExpiresAt);
+        forged.AssociateTenant(tenantB);
+        await Assert.ThrowsAsync<SecretAccessDeniedException>(() => backend.RevokeAsync(forged));
+        Assert.Empty(fake.RevokedLeases);
+        await backend.RevokeAsync(a);
+        Assert.Equal(new[] { a.BackendLeaseId }, fake.RevokedLeases.ToArray());
     }
 
     /// <summary>The Broker store is separate from the platform provider: its own prefix, and a refusal is a typed failure.</summary>
@@ -111,7 +148,7 @@ public sealed class StoreBackedSecretBackendTests
         var fake = new FakeHashiCorp { Mode = VaultMode.Deny };
         var store = new HashiCorpVaultSecretStore(new HttpClient(fake), new HashiCorpVaultOptions { Address = "http://127.0.0.1:8200", AuthMethod = "Token", Token = "static-token" }, true, TimeProvider.System, TimeSpan.FromSeconds(5));
         var backend = new StoreBackedSecretBackend(store, TimeProvider.System);
-        await Assert.ThrowsAsync<SecretAccessDeniedException>(() => backend.IssueAsync(Scope, TimeSpan.FromMinutes(1)));
+        await Assert.ThrowsAsync<SecretAccessDeniedException>(() => backend.IssueAsync(Tenant, Scope, TimeSpan.FromMinutes(1)));
     }
 
     /// <summary>The in-memory backend is allowed only in Development; a registered secret store wins; production without one refuses.</summary>
@@ -178,6 +215,33 @@ public sealed class ServiceTokenSeamTests
         await provider.GetAsync(SecretNames.RunnerPrivateKey); // the refresh observes the new version
         var t2 = issuer.Mint(tenant);
         Assert.True(SignedBy(t2, pub2));
+    }
+
+    /// <summary>
+    /// build-connector-credentials: the Broker token is the same family as the Platform API token (same key, issuer, client id, tenant, token_use, kid) with the
+    /// Broker's own audience, and a lifetime within the Broker's cap; the Platform API token keeps its own audience.
+    /// </summary>
+    [Fact]
+    public void Issuer_MintsABrokerAudienceToken_AndAPlatformApiToken_ThatDiffersOnlyInAudience()
+    {
+        var (priv, pub) = NewPair();
+        var issuer = new ServiceTokenIssuer(Options.Create(new ServiceAuthOptions { PrivateKeyPem = priv, Lifetime = TimeSpan.FromMinutes(10) }), TimeProvider.System);
+        var tenant = Guid.NewGuid();
+
+        var broker = new JwtSecurityTokenHandler().ReadJwtToken(issuer.MintForBroker(tenant));
+        var platform = new JwtSecurityTokenHandler().ReadJwtToken(issuer.Mint(tenant));
+
+        Assert.Equal(new[] { "agentplatform-credential-broker" }, broker.Audiences.ToArray());
+        Assert.Equal(new[] { "agentplatform-platform-api-internal" }, platform.Audiences.ToArray());
+        Assert.NotEqual(broker.Audiences.Single(), platform.Audiences.Single());
+        Assert.Equal(platform.Issuer, broker.Issuer);
+        Assert.Equal("agent-runner", broker.Claims.Single(c => c.Type == "client_id").Value);
+        Assert.Equal("agent-runner", broker.Claims.Single(c => c.Type == "sub").Value);
+        Assert.Equal(tenant.ToString(), broker.Claims.Single(c => c.Type == "tenant_id").Value);
+        Assert.Equal("service", broker.Claims.Single(c => c.Type == "token_use").Value);
+        Assert.True(broker.ValidTo - broker.ValidFrom <= TimeSpan.FromMinutes(5), "capped at five minutes whatever is configured");
+        Assert.True(SignedBy(issuer.MintForBroker(tenant), pub));
+        Assert.Throws<ArgumentException>(() => issuer.MintForBroker(Guid.Empty));
     }
 
     /// <summary>Without a provider the issuer still reads the configured PEM exactly as before.</summary>

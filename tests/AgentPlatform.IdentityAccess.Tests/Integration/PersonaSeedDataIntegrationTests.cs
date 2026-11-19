@@ -74,7 +74,7 @@ public sealed class PersonaSeedDataIntegrationTests
             "workflows.view", "workflows.author", "workflows.promote",
             "agents.view", "agents.manage", "agents.publish", "tools.manage", "tools.publish", "tools.archive",
             "connectors.manage", "connectors.publish", "artifacts.download",
-            "llm.settings.manage", "usage.view");
+            "llm.settings.manage", "usage.view", "audit.read");
 
         AssertPermissionSet(byName["Project Owner"].PermissionCodes,
             "runs.view", "runs.start", "runs.cancel", "approvals.resolve", "projects.manage", "queues.manage", "assets.manage",

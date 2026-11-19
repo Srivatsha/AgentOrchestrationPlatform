@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Shared platform audit: the ASP.NET Core part. Builds the caller context from the current HttpContext (real remote address, trusted-proxy
+       forwarding, validated claims, signed host claim, trace id, called side). Kept out of Application so that layer stays free of ASP.NET. -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.Audit.AspNetCore</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.Audit.Application\AgentPlatform.Audit.Application.csproj" />
+  </ItemGroup>
+
+</Project>

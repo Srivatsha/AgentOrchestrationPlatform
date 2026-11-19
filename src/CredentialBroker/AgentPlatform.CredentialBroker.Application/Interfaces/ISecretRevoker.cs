@@ -15,6 +15,6 @@ public interface ISecretRevoker
     /// the backstop for exactly the case where this call never runs at all (e.g. the Broker
     /// process crashes before it can be made).
     /// </summary>
-    /// <param name="lease">The lease to revoke.</param>
+    /// <param name="lease">The lease to revoke; it must carry its tenant (<see cref="CredentialLease.TenantId"/>) so the tenant-bound role can be rebuilt.</param>
     Task RevokeAsync(CredentialLease lease);
 }

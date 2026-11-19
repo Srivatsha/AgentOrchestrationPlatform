@@ -58,7 +58,12 @@ public sealed class ToolkitInvokerAdapterRealIntegrationTests
             ToolName: "HttpApi",
             ArgumentsJson: """{"method":"GET","url":"https://api.github.com/zen"}""");
 
-        var result = await sut.InvokeAsync(request, CancellationToken.None);
+        // The Broker client authenticates for the run's tenant; in production the node activity establishes this scope from the validated run context.
+        ToolInvocationResult result;
+        using (AgentPlatform.AgentRunner.Infrastructure.ExternalServices.ServiceCallScope.ForTenant(tenantId))
+        {
+            result = await sut.InvokeAsync(request, CancellationToken.None);
+        }
 
         Assert.True(result.Succeeded, $"Expected success but got ErrorKind={result.ErrorKind}");
         Assert.Equal("call-1", result.ToolCallId);

@@ -16,6 +16,10 @@
 // comment - and the Kestrel binding in appsettings.json - documents the intended boundary so a
 // future deploy of this Api project is never accidentally placed on the Web API's ingress path.
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.Audit.Infrastructure;
+using AgentPlatform.Audit.SecretsAdapter;
+using AgentPlatform.CredentialBroker.Api.Authentication;
 using AgentPlatform.CredentialBroker.Api.Endpoints;
 using AgentPlatform.CredentialBroker.Infrastructure.DependencyInjection;
 using AgentPlatform.Observability.OpenTelemetry;
@@ -32,6 +36,9 @@ var builder = WebApplication.CreateBuilder(args);
 // configured via nlog.config with Console + rolling File targets.
 builder.Logging.ClearProviders();
 builder.Host.UseNLog();
+
+// CC-F01: outside Development and Test the Broker refuses a plain-HTTP listener on a non-loopback address (the secret and the service token would cross the network in clear).
+BrokerListenerGuard.Validate(builder.Configuration, builder.Environment.EnvironmentName);
 
 // VS-04: the vault overlay runs BEFORE AddPlatformTelemetry, which binds Observability:Otlp:Headers while registering; a vault-held
 // OTLP header must already be in configuration by then.
@@ -50,16 +57,44 @@ builder.Services.AddPlatformTelemetry(builder.Configuration);
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
+// Platform audit (build-connector-credentials part 1b): the shared audit component writes to audit.AuditEvents in the Broker's own database. The ASP.NET
+// part makes the ambient caller context follow the request (real remote address, trusted-proxy forwarding, validated claims, signed host claim). The
+// secrets adapter reports first reads, version changes and key-set refresh outcomes by secret NAME. Registered before the secret store so the sink exists.
+builder.Services.AddPlatformAuditing(builder.Configuration, "CredentialBrokerDatabase", "credential-broker");
+builder.Services.AddAuditAspNetCore();
+builder.Services.AddSecretsAuditing();
+
 builder.Services.AddBrokerSecretStore(builder.Configuration, builder.Environment);
 builder.Services.AddCredentialBroker(builder.Configuration, builder.Environment);
 
+// build-connector-credentials: the Broker authenticates every caller (a Runner service token with the Broker's own audience, mapped to an active
+// tenancy.ServiceAccounts row holding svc.credentials.lease or svc.credentials.revoke). Registered after the secret store so the Runner's public key
+// can be read from it. The fallback policy denies every endpoint that declares nothing.
+builder.Services.AddBrokerServiceAuthentication(builder.Configuration);
+
 var app = builder.Build();
 
+// A lease response carries the credential value once: no response of this host may be cached by anything between it and its caller.
+app.Use(async (context, next) =>
+{
+    context.Response.OnStarting(() =>
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.Pragma = "no-cache";
+        return Task.CompletedTask;
+    });
+    await next().ConfigureAwait(false);
+});
+
+// Development only, and it serves the API schema only (never a credential); the credential routes below stay behind authentication.
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
 }
+
+app.UseAuthentication();
+app.UseAuthorization();
 
 app.MapCredentialEndpoints();
 

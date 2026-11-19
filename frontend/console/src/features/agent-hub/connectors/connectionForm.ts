@@ -26,6 +26,20 @@ export interface RevisionFormValues {
 }
 
 /** Letters, digits and . _ : / - : the server's pointer shape for a target type and a scope name. */
+/** The credential scope name rule the server enforces (SCOPE_NAME_INVALID): ASCII letters and digits with inner hyphens, 1 to 40 characters. */
+export const SCOPE_NAME = /^[A-Za-z0-9]([A-Za-z0-9-]{0,38}[A-Za-z0-9])?$/;
+
+/**
+ * Checks a credential scope name against the server rule.
+ * @param name The scope name as typed (trimmed here); empty is allowed (no credential).
+ * @returns A plain-language problem, or null when empty or valid.
+ */
+export function scopeNameProblem(name: string): string | null {
+  const n = name.trim();
+  if (n === '' || SCOPE_NAME.test(n)) return null;
+  return 'A credential scope name may use letters, digits and inner hyphens only, 1 to 40 characters, and cannot start or end with a hyphen.';
+}
+
 export const POINTER = /^[A-Za-z0-9._:/-]+$/;
 
 /** The record cap the platform enforces per call. */
@@ -94,7 +108,9 @@ export function validateRevision(v: RevisionFormValues, fields: readonly Paramet
   const hasTarget = v.credentialTargetType.trim() !== '';
   const hasScope = v.credentialScopeName.trim() !== '';
   if (hasTarget !== hasScope) problems.push('Credential target type and credential scope name must both be filled in, or both left empty.');
-  if (hasTarget && hasScope && (!POINTER.test(v.credentialTargetType.trim()) || !POINTER.test(v.credentialScopeName.trim()))) problems.push('Credential names may use letters, digits and . _ : / - only.');
+  if (hasTarget && hasScope && !POINTER.test(v.credentialTargetType.trim())) problems.push('Credential names may use letters, digits and . _ : / - only.');
+  const scopeProblemText = scopeNameProblem(v.credentialScopeName);
+  if (scopeProblemText) problems.push(scopeProblemText);
   const cap = Number(v.maxRecords);
   if (!/^\d+$/.test(v.maxRecords.trim()) || cap < 1 || cap > MAX_RECORDS_LIMIT) problems.push(`Max records per call must be a whole number from 1 to ${MAX_RECORDS_LIMIT.toLocaleString()}.`);
   return problems;

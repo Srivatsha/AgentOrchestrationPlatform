@@ -77,7 +77,7 @@ export function ConnectionTestPanel({ connectionId, revisions, pollMs = 1500 }: 
     }
   }
 
-  const outcome = test && isTerminal(test) ? describeTestOutcome(test) : null;
+  const outcome = test && isTerminal(test) ? describeTestOutcome(test, revisions.find((r) => r.revisionId === test.revisionId)?.status) : null;
 
   return (
     <section aria-label="Test connection" className="flex flex-col gap-3">

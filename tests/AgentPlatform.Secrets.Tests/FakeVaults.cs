@@ -131,6 +131,9 @@ public sealed class FakeHashiCorp : FakeVault
     /// <summary>Gets or sets the lease duration the fake grants, in seconds.</summary>
     public int GrantedLeaseSeconds { get; set; } = 3600;
 
+    /// <summary>Gets or sets the raw JSON of the lease response's "data" member (null keeps the default username and password; "" leaves the member out).</summary>
+    public string? LeaseDataJson { get; set; }
+
     /// <summary>Gets the token the fake accepts right now.</summary>
     public string ValidToken => _validToken;
 
@@ -194,7 +197,13 @@ public sealed class FakeHashiCorp : FakeVault
 
         if (path.StartsWith("/v1/database/creds/", StringComparison.Ordinal))
         {
-            return Json($"{{\"lease_id\":\"database/creds/{path["/v1/database/creds/".Length..]}/lease{Requests.Count}\",\"lease_duration\":{GrantedLeaseSeconds},\"data\":{{\"username\":\"u\",\"password\":\"pw-never-read\"}}}}");
+            var data = LeaseDataJson switch
+            {
+                null => ",\"data\":{\"username\":\"u\",\"password\":\"pw-never-read\"}",
+                "" => string.Empty,
+                var raw => ",\"data\":" + raw,
+            };
+            return Json($"{{\"lease_id\":\"database/creds/{path["/v1/database/creds/".Length..]}/lease{Requests.Count}\",\"lease_duration\":{GrantedLeaseSeconds}{data}}}");
         }
 
         if (path.StartsWith("/v1/sys/leases/revoke/", StringComparison.Ordinal) && request.Method == HttpMethod.Put)

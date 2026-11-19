@@ -1,7 +1,7 @@
 // File: CredentialLease.cs
 // The Application-layer shape of a lease returned by ICredentialBrokerClient - a plain
 // projection of build-credential-broker's own CredentialLeaseContract wire shape (RunId,
-// TargetType, ScopeName, BackendLeaseId, IssuedAt, ExpiresAt, LeaseId) as seen from this
+// TargetType, ScopeName, IssuedAt, ExpiresAt, LeaseId) as seen from this
 // component's side of the HTTP boundary. Kept as an Application Model (a "computed view an
 // interface returns," per the Project structure convention), not a Domain entity, since it
 // carries no behavior of its own here - AgentSession is where the actual lifecycle rules live.
@@ -14,17 +14,20 @@ using AgentPlatform.AgentRuntime.Domain.ValueObjects;
 /// <param name="LeaseId">The Credential Broker's own identifier for the lease.</param>
 /// <param name="RunId">The run the lease was issued for.</param>
 /// <param name="Scope">The scope the lease covers.</param>
-/// <param name="BackendLeaseId">The Broker's backend (Vault/CyberArk, or its dev stand-in) lease identifier - required to revoke later.</param>
 /// <param name="IssuedAt">When the Broker's backend issued the secret.</param>
 /// <param name="ExpiresAt">
 /// When the Broker's backend will auto-expire the secret regardless of whether this component
 /// ever calls <see cref="Interfaces.ICredentialBrokerClient.RevokeAsync"/> - the defense-in-depth
 /// backstop the chaos test in component-technical-specification.md §6 depends on.
 /// </param>
+/// <param name="Secret">
+/// The credential value the Broker delivered with the lease (build-connector-credentials), or null when none was delivered. Redacted in every text and
+/// JSON form (see <see cref="LeasedSecret"/>); held in memory for the one call only.
+/// </param>
 public sealed record CredentialLease(
     Guid LeaseId,
     RunId RunId,
     CredentialScope Scope,
-    string BackendLeaseId,
     DateTimeOffset IssuedAt,
-    DateTimeOffset ExpiresAt);
+    DateTimeOffset ExpiresAt,
+    LeasedSecret? Secret = null);

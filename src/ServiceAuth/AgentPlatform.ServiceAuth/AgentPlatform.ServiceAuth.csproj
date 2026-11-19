@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    build-connector-credentials: the ONE implementation of "load and hold the service-token PUBLIC keys" (RSA 2048+ RS256 or P-256 ES256, private
+    material refused). The Platform API and the Credential Broker both validate the Runner's service tokens with it, so there is a single
+    service-token verification seam instead of two. It holds no private key code and has no host or database dependency; it references the Secrets
+    Application layer only (the PEM key set type).
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.ServiceAuth</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Application\AgentPlatform.Secrets.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Same version the JwtBearer 8.0.10 graph resolves for the Platform API, so the two hosts verify with identical code. -->
+    <PackageReference Include="Microsoft.IdentityModel.Tokens" Version="7.1.2" />
+  </ItemGroup>
+
+</Project>
