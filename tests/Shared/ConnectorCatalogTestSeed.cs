@@ -14,7 +14,7 @@ internal static class ConnectorCatalogTestSeed
 {
     /// <summary>
     /// Flips the 24 BrowserAutomation operations that have a runtime to Available, as a Runner with the Browser engine registers them at start (the other ten stay Planned).
-    /// Steps: (1) one UPDATE of Status for exactly those keys; (2) idempotent, and tolerant of a parallel test doing the same.
+    /// Steps: (1) one UPDATE of Status for exactly those keys; (2) idempotent; a duplicate scope row from a parallel test is fine, and a deadlock (1205) is RETRIED (up to six times), never swallowed, so the state is always arranged when this returns.
     /// </summary>
     /// <param name="connectionString">Connection string of the (test) database.</param>
     public static async Task EnsureBrowserOperationsAvailableAsync(string connectionString)
@@ -26,17 +26,25 @@ internal static class ConnectorCatalogTestSeed
               N'get_text', N'get_attribute', N'extract_table', N'element_exists', N'wait_for_element', N'take_screenshot');
             IF NOT EXISTS (SELECT 1 FROM registry.AllowedCredentialScopes WHERE TargetType = N'Browser' AND ScopeName = N'portal-login')
                 INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES (N'Browser', N'portal-login');";
-        await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        try
+        for (var attempt = 1; ; attempt++)
         {
-            await command.ExecuteNonQueryAsync();
-        }
-        catch (SqlException ex) when (ex.Number is 2627 or 2601 or 1205)
-        {
-            // a parallel test arranged the same rows; the wanted state exists (or a deadlock victim retries on the next call)
+            await using var connection = new SqlConnection(connectionString);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            try
+            {
+                await command.ExecuteNonQueryAsync();
+                return;
+            }
+            catch (SqlException ex) when (ex.Number is 2627 or 2601)
+            {
+                return; // a parallel test inserted the same scope row; the wanted state exists
+            }
+            catch (SqlException ex) when (ex.Number == 1205 && attempt < 6)
+            {
+                await Task.Delay(150 * attempt); // chosen as a deadlock victim: the statement is idempotent, so retry it instead of leaving the state unarranged
+            }
         }
     }
 

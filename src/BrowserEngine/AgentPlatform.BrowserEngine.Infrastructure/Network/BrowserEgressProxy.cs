@@ -389,6 +389,7 @@ public sealed class BrowserEgressProxy : IAsyncDisposable
         private readonly string _pathAndQuery;
         private readonly List<string> _headers;
 
+        /// <summary>Creates the parsed request from its already validated parts; only TryParse calls it, so an instance always holds a checked method, scheme, host, port and path.</summary>
         private ParsedRequest(string method, string scheme, string host, int port, string pathAndQuery, List<string> headers, byte[] leftover)
         {
             _method = method;

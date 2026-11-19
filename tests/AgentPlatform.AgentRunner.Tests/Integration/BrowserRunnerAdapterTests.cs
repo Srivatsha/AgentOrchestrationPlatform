@@ -31,6 +31,7 @@ public sealed class BrowserRunnerAdapterTests
 
         public bool Refuse { get; set; }
 
+        /// <summary>Records the request and the tenant scope in force, and returns a lease with a fixed username and password (or throws when told to refuse).</summary>
         public Task<CredentialLease> RequestAsync(CredentialLeaseRequest request, CancellationToken ct)
         {
             Requests.Add(request);
@@ -44,6 +45,7 @@ public sealed class BrowserRunnerAdapterTests
             return Task.FromResult(new CredentialLease(Guid.NewGuid(), request.RunId, request.Scope, now, now.AddMinutes(1), new LeasedSecret(new Dictionary<string, string> { ["username"] = "alice", ["password"] = "S3cr3t-PW" })));
         }
 
+        /// <summary>Counts the revoke and records the tenant scope in force.</summary>
         public Task RevokeAsync(CredentialLease lease, CancellationToken ct)
         {
             Revokes++;
@@ -97,11 +99,14 @@ public sealed class BrowserRunnerAdapterTests
     {
         private readonly Dictionary<Guid, ArtifactMetadata> _items = new();
 
+        /// <summary>Adds an artifact the fake reader can find.</summary>
         public void Add(ArtifactMetadata metadata) => _items[metadata.ArtifactId] = metadata;
 
+        /// <summary>Finds an added artifact only when it belongs to the asking tenant.</summary>
         public Task<ArtifactMetadata?> FindReadableAsync(Guid tenantId, Guid artifactId, CancellationToken cancellationToken) =>
             Task.FromResult(_items.TryGetValue(artifactId, out var m) && m.TenantId == tenantId ? m : null);
 
+        /// <summary>Returns three fixed bytes.</summary>
         public Task<byte[]> ReadPlaintextAsync(ArtifactMetadata metadata, CancellationToken cancellationToken) => Task.FromResult(new byte[] { 1, 2, 3 });
     }
 
@@ -109,11 +114,14 @@ public sealed class BrowserRunnerAdapterTests
     {
         private readonly Guid _project;
 
+        /// <summary>Creates the attribution reader over the project every run belongs to.</summary>
         public FakeAttribution(Guid project) => _project = project;
 
+        /// <summary>Answers the fixed project for every run.</summary>
         public Task<RunAttribution> GetAsync(Guid tenantId, Guid runId, CancellationToken cancellationToken) => Task.FromResult(new RunAttribution(_project, null));
     }
 
+    /// <summary>Builds the metadata of a committed artifact of a tenant, project and run with a content type and size.</summary>
     private static ArtifactMetadata Meta(Guid tenant, Guid project, Guid run, string type = "application/octet-stream", long size = 3)
     {
         var now = DateTime.UtcNow;

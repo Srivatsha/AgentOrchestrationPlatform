@@ -5,8 +5,9 @@
 //   2. browser tools are saved, published and pinned to it through the real catalog writer (open_browser, a secure type_into with the scope fixed by the author, get_text, get_page_url);
 //   3. the published tool versions are read back from the catalog and run through the REAL BrowserToolRuntime, which loads the tool version, the connection and its active revision from
 //      the same database, against the local test site: the session opens, the secure value is leased from the Broker double, typed on the allowed page, and a read-back is refused.
-// The Runner tool binding layer above the runtime (PinnedToolBinding to DefinitionToolRuntime.RunBrowserAsync) is covered by part 1's binding tests; this test starts at the runtime
-// because the binding needs the whole Runner composition. Everything the run reads comes from rows the services wrote a moment earlier.
+// This test starts at the runtime (it needs no Runner composition). The Runner tool binding layer above the runtime (PinnedToolBinding to DefinitionToolRuntime.RunBrowserAsync) is covered
+// by AgentRunner.Tests BrowserDispatchTests (the outcome mapping, the Retryable flag and the ids, over a fake IBrowserToolRuntime) and by MarkerSweepTests here (PinnedToolBinding over the
+// REAL runtime and Chromium). Everything the run reads comes from rows the services wrote a moment earlier.
 
 using System.Text.Json.Nodes;
 using AgentPlatform.AgentCatalog.Application.Connectors;
@@ -59,6 +60,7 @@ public sealed class EndToEndPathTests
 
     private sealed class Caller : ICallerContextAccessor
     {
+        /// <summary>Creates the caller context for one user.</summary>
         public Caller(Guid user) => CurrentUserId = user;
 
         public Guid CurrentUserId { get; }
@@ -66,6 +68,7 @@ public sealed class EndToEndPathTests
 
     private sealed class Tenant : ITenantContextAccessor
     {
+        /// <summary>Creates the tenant context for one tenant.</summary>
         public Tenant(Guid tenant) => Current = new TenantId(tenant);
 
         public TenantId Current { get; }
@@ -75,13 +78,16 @@ public sealed class EndToEndPathTests
     {
         private readonly HashSet<string> _codes;
 
+        /// <summary>Creates the checker over the permission codes the user holds.</summary>
         public Permissions(IEnumerable<string> codes) => _codes = new HashSet<string>(codes);
 
+        /// <summary>Answers true only for a code in the held set.</summary>
         public Task<bool> HasPermissionAsync(Guid tenantId, Guid userId, string permissionCode) => Task.FromResult(_codes.Contains(permissionCode));
     }
 
     private sealed class Projects : IProjectValidator
     {
+        /// <summary>Accepts every project (the end-to-end tools are tenant level).</summary>
         public Task<bool> ProjectExistsAsync(Guid projectId) => Task.FromResult(true);
     }
 

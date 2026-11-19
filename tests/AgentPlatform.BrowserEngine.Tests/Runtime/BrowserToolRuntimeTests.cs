@@ -23,6 +23,7 @@ public sealed class BrowserToolRuntimeTests
 {
     private const string OpenArguments = "{\"url\":\"http://allowed.test:7801/\"}";
 
+    /// <summary>Runs one call through the real runtime of the harness.</summary>
     private static Task<BrowserToolOutcome> Run(RuntimeHarness h, BrowserToolCall call) => h.Runtime.RunAsync(call, CancellationToken.None);
 
     /// <summary>BE-C01: every way the connection can be missing is the same refusal, before any browser action.</summary>
@@ -191,6 +192,7 @@ public sealed class BrowserToolRuntimeTests
         Assert.Single(h.Fake.Sessions[0].Commands);
     }
 
+    /// <summary>Makes a fresh session handle through the registry.</summary>
     private static string BrowserSessionRegistryHandle() => AgentPlatform.BrowserEngine.Application.Sessions.BrowserSessionRegistry.NewHandle();
 
     /// <summary>BE-C17: after a worker restart (a new registry in a new process) the old handle is lost, the step is non-retryable and no browser is launched by it.</summary>

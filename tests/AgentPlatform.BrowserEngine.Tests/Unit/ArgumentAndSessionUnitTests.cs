@@ -26,6 +26,7 @@ public sealed class ArgumentAndSessionUnitTests
 {
     private const string Target = "{\"strictSelector\":\"#a\"}";
 
+    /// <summary>Binds an operation's arguments the way the runtime does.</summary>
     private static BoundBrowserCall Bind(string op, string json, string? fixedJson = null) => BrowserArgumentBinder.Bind(op, json, fixedJson, 30_000, 30_000);
 
     /// <summary>BE-C18, BE-C28: a model argument carrying secureTextRef is refused by every operation, type_into included, as invalid_arguments, before anything is merged or leased.</summary>
@@ -152,6 +153,7 @@ public sealed class ArgumentAndSessionUnitTests
     [InlineData("testid=a b", false)]
     public void SelectorGrammar(string selector, bool accepted) => Assert.Equal(accepted, BrowserTargetParser.TryParse(selector, out _));
 
+    /// <summary>Builds a registry entry for a binding with a fake session.</summary>
     private static BrowserSessionEntry Entry(BrowserSessionBinding binding, string? handle = null) =>
         new(handle ?? BrowserSessionRegistry.NewHandle(), binding, Guid.NewGuid(), "n", BrowserSessionMode.PerRun, new FakeSessionStub(), "p", () => Task.CompletedTask, new EgressObserver(), DateTime.UtcNow);
 
@@ -159,10 +161,13 @@ public sealed class ArgumentAndSessionUnitTests
     {
         public int PageCount => 0;
 
+        /// <summary>Answers every command with success.</summary>
         public Task<BrowserCommandResult> ExecuteAsync(BrowserCommand command, CancellationToken cancellationToken) => throw new NotSupportedException();
 
+        /// <summary>Closes nothing.</summary>
         public Task CloseAsync() => Task.CompletedTask;
 
+        /// <summary>Disposes nothing.</summary>
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
@@ -271,6 +276,7 @@ public sealed class ArgumentAndSessionUnitTests
         Assert.False(BrowserToolOutcome.Fail(BrowserErrorCodes.SessionLost).Retryable);
     }
 
+    /// <summary>Builds a launch request for the unit tests of the launch profile.</summary>
     private static BrowserLaunchRequest Request(bool headed = false) =>
         new("bs_12345", Path.Combine(Path.GetTempPath(), "p"), "127.0.0.1", 5555, "user", "pass", BrowserKind.Chromium, headed, false, TestSupport.TestPolicy.Create(), new EgressObserver(), 10);
 

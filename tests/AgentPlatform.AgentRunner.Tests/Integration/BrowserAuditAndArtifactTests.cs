@@ -128,12 +128,15 @@ public sealed class ReadArtifactToolTests
     {
         private readonly ArtifactMetadata _metadata;
 
+        /// <summary>Creates the reader over the one artifact it will find.</summary>
         public FakeReader(ArtifactMetadata metadata) => _metadata = metadata;
 
         public int Reads { get; private set; }
 
+        /// <summary>Returns the fake's one artifact whatever was asked for.</summary>
         public Task<ArtifactMetadata?> FindReadableAsync(Guid tenantId, Guid artifactId, CancellationToken cancellationToken) => Task.FromResult<ArtifactMetadata?>(_metadata);
 
+        /// <summary>Counts the read and returns a fixed JSON result document.</summary>
         public Task<byte[]> ReadPlaintextAsync(ArtifactMetadata metadata, CancellationToken cancellationToken)
         {
             Reads++;
@@ -145,8 +148,10 @@ public sealed class ReadArtifactToolTests
     {
         private readonly Guid _project;
 
+        /// <summary>Creates the attribution reader over the project every run belongs to.</summary>
         public FakeAttribution(Guid project) => _project = project;
 
+        /// <summary>Answers the fixed project for every run.</summary>
         public Task<RunAttribution> GetAsync(Guid tenantId, Guid runId, CancellationToken cancellationToken) => Task.FromResult(new RunAttribution(_project, null));
     }
 

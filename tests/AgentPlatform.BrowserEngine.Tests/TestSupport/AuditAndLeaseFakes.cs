@@ -28,6 +28,7 @@ public sealed class FixedMemoryProbe : IFreeMemoryProbe
 /// <summary>Records every engine audit event with its order and time.</summary>
 public sealed class RecordingAudit : IBrowserSessionAudit
 {
+    /// <summary>The recorded events, in the order they were written.</summary>
     private readonly ConcurrentQueue<(string Event, string Detail, DateTime Utc)> _events = new();
 
     /// <summary>Gets or sets whether the REQUIRED audits (open, secure text used, upload) throw.</summary>
@@ -42,6 +43,7 @@ public sealed class RecordingAudit : IBrowserSessionAudit
     /// <summary>All details joined (for a marker search).</summary>
     public string Text => string.Join('\n', _events.Select(e => e.Event + "|" + e.Detail));
 
+    /// <summary>Records one event with the time it was written.</summary>
     private void Add(string name, string detail) => _events.Enqueue((name, detail, DateTime.UtcNow));
 
     /// <inheritdoc/>
@@ -116,6 +118,7 @@ public sealed class RecordingAudit : IBrowserSessionAudit
 /// <summary>Records credential deliveries.</summary>
 public sealed class RecordingDeliveryAudit : IConnectorSecretDeliveryAudit
 {
+    /// <summary>The recorded deliveries, in the order they were written.</summary>
     private readonly ConcurrentQueue<(ConnectorSecretDelivery Delivery, bool Required, DateTime Utc)> _records = new();
 
     /// <summary>Gets or sets whether a REQUIRED write throws.</summary>
@@ -182,10 +185,13 @@ public sealed class FakeLeaser : ISecureValueLeaser
     {
         private readonly FakeLeaser _owner;
 
+        /// <summary>Creates the lease over its leaser.</summary>
         public Lease(FakeLeaser owner) => _owner = owner;
 
+        /// <summary>Reveals the username marker for the username field and the password marker for any other field.</summary>
         public SecretText? Reveal(string field) => new(field == "username" ? _owner.UserMarker : _owner.Marker);
 
+        /// <summary>Counts the revoke on the leaser.</summary>
         public ValueTask DisposeAsync()
         {
             Interlocked.Increment(ref _owner._revoked);

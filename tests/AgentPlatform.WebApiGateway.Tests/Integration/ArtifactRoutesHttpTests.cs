@@ -269,6 +269,7 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
 
     private static readonly byte[] ZipBytes = { 0x50, 0x4B, 0x03, 0x04, 0x01, 0x02, 0x03 };
 
+    /// <summary>Writes a binary artifact of a content type through the real writer for a tenant, project and run.</summary>
     private async Task<Guid> WriteBinaryAsync(PersonaTenant tenant, Seeded seeded, Guid? projectId, string contentType, byte[] bytes)
     {
         var result = await Writer().WriteAsync(new ArtifactWriteRequest(tenant.TenantId, projectId, seeded.RunId, Guid.NewGuid(), null, 0, bytes, contentType), default);

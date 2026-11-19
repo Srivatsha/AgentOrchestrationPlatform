@@ -210,16 +210,20 @@ public sealed class CapturingLoggerProvider : ILoggerProvider
         private readonly string _category;
         private readonly ConcurrentQueue<string> _lines;
 
+        /// <summary>Creates a logger for one category over the shared line queue.</summary>
         public CapturingLogger(string category, ConcurrentQueue<string> lines)
         {
             _category = category;
             _lines = lines;
         }
 
+        /// <summary>Scopes are not captured.</summary>
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
+        /// <summary>Every level is captured.</summary>
         public bool IsEnabled(LogLevel logLevel) => true;
 
+        /// <summary>Captures the category, level, formatted message, structured values and exception type of one entry.</summary>
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
             var values = state is IEnumerable<KeyValuePair<string, object?>> pairs ? string.Join(",", pairs.Select(p => p.Key + "=" + p.Value)) : string.Empty;

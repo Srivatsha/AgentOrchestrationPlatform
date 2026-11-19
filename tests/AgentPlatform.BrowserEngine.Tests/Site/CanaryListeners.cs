@@ -85,6 +85,7 @@ public sealed class CanaryListeners : IDisposable
         _stop.Dispose();
     }
 
+    /// <summary>Starts a canary listener on one loopback address and port.</summary>
     private void Listen(IPAddress address, int port)
     {
         var listener = new TcpListener(address, port);

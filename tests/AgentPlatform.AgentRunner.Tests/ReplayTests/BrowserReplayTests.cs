@@ -5,7 +5,9 @@
 //      later step as an argument value the author wired from the earlier step's output, an id and nothing more;
 //   2. after both steps completed, replaying the whole recorded history from the start (a worker restart) schedules NO new activity: a completed browser step is never run again,
 //      so the only place a browser action can run (the activity) is not reached by a replay;
-//   3. the orchestration is built with no engine at all: nothing in this test constructs a Browser engine, and the orchestration type has no dependency that could.
+//   3. the orchestration is built with no engine at all: nothing in this test constructs a Browser engine, and the orchestration type has no dependency that could;
+//   4. (review 1) the "schedules nothing" result is not vacuous: a history truncated before the click completion DOES schedule exactly one node activity, with the same id and
+//      input as the live run; the actions of the live run equal the TaskScheduled events recorded; and a mid-flight history (click scheduled, not completed) schedules no duplicate.
 // The history is built the way ToolRunReplayTests builds it.
 
 namespace AgentPlatform.AgentRunner.Tests.ReplayTests;
@@ -28,6 +30,7 @@ public sealed class BrowserReplayTests
 {
     private static readonly JsonDataConverter Converter = JsonDataConverter.Default;
 
+    /// <summary>Gets the name DTF registers an activity type under.</summary>
     private static string ActivityName(Type activity) => NameVersionHelper.GetDefaultName(activity);
 
     /// <summary>A graph: tool.run "open" (open_browser tool), tool.run "click" (click tool, arguments wired from the open step's output), then a terminal.</summary>
@@ -54,6 +57,7 @@ public sealed class BrowserReplayTests
             new List<GraphEdgeDto> { new("e1", "open", "click", EdgeConditionType.Always), new("e2", "click", "end", EdgeConditionType.Always) }),
         WorkflowId: Guid.NewGuid());
 
+    /// <summary>Runs one orchestration episode over a past history plus newly delivered events and returns what the orchestration decided.</summary>
     private static OrchestratorExecutionResult Execute(List<HistoryEvent> past, params HistoryEvent[] newEvents)
     {
         var state = new OrchestrationRuntimeState(past.ToList());
@@ -66,6 +70,7 @@ public sealed class BrowserReplayTests
         return new TaskOrchestrationExecutor(state, orchestration, BehaviorOnContinueAsNew.Carryover, null, ErrorPropagationMode.SerializeExceptions).Execute();
     }
 
+    /// <summary>Appends the delivered events and a TaskScheduled event for every activity the episode scheduled, the way DTF records an episode.</summary>
     private static void Record(List<HistoryEvent> history, OrchestratorExecutionResult result, params HistoryEvent[] delivered)
     {
         history.AddRange(delivered);
@@ -75,11 +80,15 @@ public sealed class BrowserReplayTests
         }
     }
 
+    /// <summary>Serializes a succeeded node result with the given output.</summary>
     private static string Succeeded(string nodeId, string outputJson) =>
         Converter.Serialize(new NodeResult(nodeId, NodeExecutionStatus.Succeeded, outputJson, null, null, null, null));
 
-    /// <summary>Drives the run through load graph, the open step and the click step; returns the history and every scheduled command.</summary>
-    private static (List<HistoryEvent> History, List<(string Name, int Id, string? Input)> Commands) Drive()
+    /// <summary>What a driven run leaves behind: its history, every scheduled command, and snapshots of the history before the open completion and while the click is in flight.</summary>
+    private sealed record Driven(List<HistoryEvent> History, List<(string Name, int Id, string? Input)> Commands, List<HistoryEvent> BeforeOpenCompletion, List<HistoryEvent> MidFlight, HistoryEvent[] OpenDone);
+
+    /// <summary>Drives the run through load graph, the open step and the click step; returns the history, every scheduled command and the two snapshots.</summary>
+    private static Driven Drive()
     {
         var history = new List<HistoryEvent>();
         var commands = new List<(string, int, string?)>();
@@ -100,20 +109,23 @@ public sealed class BrowserReplayTests
         Record(history, episode, load);
         commands.AddRange(episode.Actions.OfType<ScheduleTaskOrchestratorAction>().Select(a => (a.Name, a.Id, a.Input)));
 
+        var beforeOpenCompletion = history.ToList();
         var openId = commands.Single(c => c.Item1 == ActivityName(typeof(NodeExecutionActivity))).Item2;
         var openDone = new HistoryEvent[] { new OrchestratorStartedEvent(-1), new TaskCompletedEvent(-1, openId, Succeeded("open", "{\"sessionId\":\"bs_AAAAAAAAAAAAAAAAAAAAAA\"}")) };
         episode = Execute(history, openDone);
         Record(history, episode, openDone);
         commands.AddRange(episode.Actions.OfType<ScheduleTaskOrchestratorAction>().Select(a => (a.Name, a.Id, a.Input)));
+        var midFlight = history.ToList(); // the click is scheduled and not completed
 
         var clickId = commands.Where(c => c.Item1 == ActivityName(typeof(NodeExecutionActivity))).Select(c => c.Item2).Last();
         var clickDone = new HistoryEvent[] { new OrchestratorStartedEvent(-1), new TaskCompletedEvent(-1, clickId, Succeeded("click", "{\"succeeded\":true}")) };
         episode = Execute(history, clickDone);
         Record(history, episode, clickDone);
         commands.AddRange(episode.Actions.OfType<ScheduleTaskOrchestratorAction>().Select(a => (a.Name, a.Id, a.Input)));
-        return (history, commands);
+        return new Driven(history, commands, beforeOpenCompletion, midFlight, openDone);
     }
 
+    /// <summary>Reads the node properties out of the input of a scheduled node activity.</summary>
     private static JObject PropertiesOf((string Name, int Id, string? Input) node) =>
         ((JArray.Parse(node.Input!)[0] as JObject) ?? JObject.Parse(node.Input!)).Value<JObject>("Properties")!;
 
@@ -121,7 +133,7 @@ public sealed class BrowserReplayTests
     [Fact]
     public void BrowserStepsAreActivitiesCarryingOnlyIdsAndArguments()
     {
-        var (_, commands) = Drive();
+        var commands = Drive().Commands;
         var nodes = commands.Where(c => c.Name == ActivityName(typeof(NodeExecutionActivity)) && PropertiesOf(c).ContainsKey("ToolVersionId")).ToList();
         Assert.True(nodes.Count == 2, string.Join(" | ", commands.Select(c => c.Name + "#" + c.Id + ":" + (c.Input ?? string.Empty).Substring(0, Math.Min(300, (c.Input ?? string.Empty).Length)))));
         Assert.Equal("url = http://allowed.test:7801/form", PropertiesOf(nodes[0]).Value<string>("Arguments")); // no binding in this step: the authored lines are carried untouched
@@ -137,7 +149,8 @@ public sealed class BrowserReplayTests
     [Fact]
     public void ReplayDoesNotRepeatBrowserActions()
     {
-        var (history, commands) = Drive();
+        var driven = Drive();
+        var (history, commands) = (driven.History, driven.Commands);
         var scheduledBefore = commands.Count(c => c.Name == ActivityName(typeof(NodeExecutionActivity)) && PropertiesOf(c).ContainsKey("ToolVersionId"));
         Assert.Equal(2, scheduledBefore);
 
@@ -146,5 +159,49 @@ public sealed class BrowserReplayTests
         Assert.DoesNotContain(replayed.Actions, a => a is OrchestrationCompleteOrchestratorAction { OrchestrationStatus: OrchestrationStatus.Failed });
         Assert.DoesNotContain(replayed.Actions.OfType<ScheduleTaskOrchestratorAction>(), a => a.Name == ActivityName(typeof(NodeExecutionActivity)));
         Assert.Empty(replayed.Actions.OfType<ScheduleTaskOrchestratorAction>().Where(a => a.Name == ActivityName(typeof(LoadGraphActivity))));
+    }
+
+    /// <summary>Tells whether a scheduled command is the node activity of a tool step.</summary>
+    private static bool IsToolNode((string Name, int Id, string? Input) c) => c.Name == ActivityName(typeof(NodeExecutionActivity)) && PropertiesOf(c).ContainsKey("ToolVersionId");
+
+    /// <summary>Positive control: with the history truncated before the click completion, delivering that completion DOES schedule exactly one node activity for the click, with the same id and input as the live run (so "a full replay schedules nothing" is a real result).</summary>
+    [Fact]
+    public void TruncatedHistorySchedulesTheClickExactlyOnceWithTheLiveIdAndInput()
+    {
+        var driven = Drive();
+        var liveClick = driven.Commands.Where(IsToolNode).Last();
+
+        var resumed = Execute(driven.BeforeOpenCompletion, driven.OpenDone);
+
+        var scheduled = resumed.Actions.OfType<ScheduleTaskOrchestratorAction>().Where(a => a.Name == ActivityName(typeof(NodeExecutionActivity))).ToList();
+        var only = Assert.Single(scheduled);
+        Assert.Equal(liveClick.Id, only.Id);
+        Assert.Equal(liveClick.Input, only.Input);
+    }
+
+    /// <summary>The actions of the live run are exactly the TaskScheduled events recorded in the history, and replaying that history emits none of them again.</summary>
+    [Fact]
+    public void LiveActionsEqualTheRecordedSchedulesAndReplayEmitsNone()
+    {
+        var driven = Drive();
+
+        var recorded = driven.History.OfType<TaskScheduledEvent>().Select(e => (e.Name, e.EventId, e.Input)).ToList();
+        Assert.Equal(driven.Commands.Select(c => (c.Name, c.Id, c.Input)).ToList(), recorded);
+
+        var replayed = Execute(driven.History).Actions.OfType<ScheduleTaskOrchestratorAction>().Select(a => (a.Name, a.Id, a.Input)).ToList();
+        Assert.Empty(replayed);
+    }
+
+    /// <summary>Mid-flight: the click is scheduled and has not completed; replaying that history (a worker restart) schedules nothing and does not fail, so the click is not scheduled a second time while it may still be running.</summary>
+    [Fact]
+    public void MidFlightReplayDoesNotScheduleTheClickAgain()
+    {
+        var driven = Drive();
+        Assert.Equal(2, driven.Commands.Count(IsToolNode)); // control: the click is in the history as scheduled
+
+        var replayed = Execute(driven.MidFlight);
+
+        Assert.Empty(replayed.Actions.OfType<ScheduleTaskOrchestratorAction>());
+        Assert.DoesNotContain(replayed.Actions, a => a is OrchestrationCompleteOrchestratorAction);
     }
 }

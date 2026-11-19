@@ -28,6 +28,7 @@ public sealed class EgressProxyTests
     /// <param name="fixture">The shared live fixture.</param>
     public EgressProxyTests(BrowserLiveFixture fixture) => _fixture = fixture;
 
+    /// <summary>Starts an egress proxy over the test policy, resolver and classifier.</summary>
     private static BrowserEgressProxy NewProxy(TestHostResolver resolver, EgressObserver? observer = null)
     {
         var proxy = new BrowserEgressProxy(TestPolicy.Create(), resolver, TestClassifier.Instance, observer ?? new EgressObserver(), NullLogger.Instance);
@@ -35,6 +36,7 @@ public sealed class EgressProxyTests
         return proxy;
     }
 
+    /// <summary>Builds the Proxy-Authorization header value for the proxy's per-session credential.</summary>
     private static string Basic(BrowserEgressProxy proxy) => Convert.ToBase64String(Encoding.ASCII.GetBytes(proxy.Username + ":" + proxy.Password));
 
     /// <summary>Sends one raw request to a proxy and returns everything the proxy sent back until it closed or went quiet.</summary>

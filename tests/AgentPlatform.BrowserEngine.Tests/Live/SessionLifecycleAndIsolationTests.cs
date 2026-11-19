@@ -32,6 +32,7 @@ public sealed class SessionLifecycleAndIsolationTests
     /// <param name="fixture">The shared live fixture.</param>
     public SessionLifecycleAndIsolationTests(BrowserLiveFixture fixture) => _fixture = fixture;
 
+    /// <summary>Builds a get_text command on a selector.</summary>
     private static GetTextCommand Text(string selector) => new(SessionHarness.T(selector), false, 10_000, LoadWait.None);
 
     /// <summary>BE-C15: run A sets a cookie, local storage, IndexedDB and a cached page; runs B (same tenant, other project) and C (other tenant) read none of them.</summary>
@@ -112,6 +113,7 @@ public sealed class SessionLifecycleAndIsolationTests
 
     private sealed class NoopRecorder : AgentPlatform.AgentRunner.Application.Interfaces.IRunStatusRecorder
     {
+        /// <summary>Accepts every run status and records nothing.</summary>
         public Task<bool> RecordAsync(string instanceId, RecordedRunStatus status, string? outputJson, CancellationToken cancellationToken, bool yieldToPaused = false) => Task.FromResult(true);
     }
 
@@ -198,6 +200,7 @@ public sealed class SessionLifecycleAndIsolationTests
         Assert.DoesNotContain("?q=", harness.Logs.Text);
     }
 
+    /// <summary>Composes the real runtime over the shared real engine.</summary>
     private static RuntimeHarness LiveRuntime(BrowserLiveFixture fixture) => new(engine: fixture.Engine);
 
     /// <summary>BE-C34 caps, BE-C51: through the REAL runtime over the REAL engine, a 1,200-row table returns 1,000 records (truncated) with an artifact of 1,000 records and a small summary.</summary>

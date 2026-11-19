@@ -94,6 +94,7 @@ public static class LiveSupport
     /// <summary>True when a chromium folder exists in <see cref="BrowsersPath"/>.</summary>
     public static bool BrowsersInstalled => Directory.Exists(BrowsersPath) && Directory.EnumerateDirectories(BrowsersPath, "chromium*").Any();
 
+    /// <summary>Finds the browsers folder: the environment variable, else the git-ignored .browsers folder at the repository root, else beside the test build.</summary>
     private static string FindBrowsersPath()
     {
         var fromEnvironment = Environment.GetEnvironmentVariable("PLAYWRIGHT_BROWSERS_PATH");

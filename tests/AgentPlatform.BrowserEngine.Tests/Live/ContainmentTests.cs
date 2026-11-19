@@ -13,6 +13,7 @@ namespace AgentPlatform.BrowserEngine.Tests.Live;
 [Collection("browser-live")]
 public sealed class ContainmentTests
 {
+    /// <summary>Finds the built containment probe host next to the test build output.</summary>
     private static string ProbeDll()
     {
         var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;

@@ -22,21 +22,27 @@ public sealed class NodeEndTests
     {
         private readonly bool _throw;
 
+        /// <summary>Creates the executor; when told to it throws from the node.</summary>
         public OneExecutor(bool shouldThrow) => _throw = shouldThrow;
 
+        /// <summary>Resolves every node type to this executor.</summary>
         public INodeExecutor Resolve(string nodeType) => this;
 
+        /// <summary>Handles every node type.</summary>
         public bool CanHandle(string nodeType) => true;
 
+        /// <summary>Succeeds with an empty output, or throws when the test asked for a failing node.</summary>
         public Task<NodeResult> ExecuteAsync(NodeContext context, CancellationToken cancellationToken) =>
             _throw ? throw new InvalidOperationException("the node failed") : Task.FromResult(new NodeResult(context.NodeId, NodeExecutionStatus.Succeeded, "{}", null, null, null, null));
     }
 
     private sealed class NoopRecorder : IRunStatusRecorder
     {
+        /// <summary>Accepts every run status and records nothing.</summary>
         public Task<bool> RecordAsync(string orchestrationInstanceId, RecordedRunStatus status, string? outputPayloadJson, CancellationToken cancellationToken, bool yieldToPaused = false) => Task.FromResult(true);
     }
 
+    /// <summary>Runs one node through the real node activity (with this executor) so the per-node close of the activity runs.</summary>
     private static async Task RunNodeAsync(RuntimeHarness harness, Guid run, string nodeId, bool shouldThrow)
     {
         var executor = new OneExecutor(shouldThrow);

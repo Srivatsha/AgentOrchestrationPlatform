@@ -36,6 +36,7 @@ public sealed class BrowserTestSite : IAsyncDisposable
     private readonly ConcurrentQueue<string> _hosts = new();
     private string _lastSubmission = "{}";
 
+    /// <summary>Creates the site over its started web application.</summary>
     private BrowserTestSite(WebApplication app) => _app = app;
 
     /// <summary>Every Host header the site has seen (lower case, with port).</summary>
@@ -79,9 +80,11 @@ public sealed class BrowserTestSite : IAsyncDisposable
         await _app.DisposeAsync().ConfigureAwait(false);
     }
 
+    /// <summary>Wraps a body in a minimal HTML page with a title.</summary>
     private static IResult Html(string body, string title = "page") =>
         Results.Content($"<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title></head><body>{body}</body></html>", "text/html", Encoding.UTF8);
 
+    /// <summary>Maps every page and endpoint of the test site.</summary>
     private void Map(WebApplication app)
     {
         app.Use(async (context, next) =>
@@ -257,6 +260,7 @@ open.onsuccess = () => { const tx = open.result.transaction('s', 'readwrite'); t
             "<script type=\"speculationrules\">{\"prefetch\":[{\"source\":\"list\",\"urls\":[\"http://127.0.0.1:7817/\"]}]}</script><script>fetch('http://allowed.test:7801/api/ping').catch(() => 0); fetch('http://blocked.test:7801/secret').catch(() => 0);</script><span id=\"s\">markup</span>", "Markup"));
     }
 
+    /// <summary>Counts one hit of a named counter and remembers when it happened.</summary>
     private void Hit(string name)
     {
         _firstHit.TryAdd(name, DateTime.UtcNow);
@@ -278,9 +282,11 @@ open.onsuccess = () => { const tx = open.result.transaction('s', 'readwrite'); t
     /// <returns>The UTC time.</returns>
     public DateTime? FirstHitUtc(string name) => _firstHit.TryGetValue(name, out var at) ? at : null;
 
+    /// <summary>Builds a run of numbered table rows.</summary>
     private static string Rows(int from, int count) =>
         string.Join(string.Empty, Enumerable.Range(from, count).Select(i => $"<tr><td>{i}</td><td>name{i}</td><td>{i * 2}</td></tr>"));
 
+    /// <summary>Builds a page whose table is paged in the browser by a next button.</summary>
     private static string TableWithClientPaging() => @"
 <table id=""t""><thead><tr><th>Id</th><th>Name</th><th>Value</th></tr></thead><tbody id=""b""></tbody></table>
 <button id=""prev"">Prev</button> <button id=""next"">Next</button> <span id=""pg"">1</span>
@@ -297,13 +303,16 @@ document.getElementById('prev').addEventListener('click', () => { if (page > 1) 
 draw();
 </script>";
 
+    /// <summary>Builds a page with a table of the given number of rows.</summary>
     private static string BigTable(int rows) =>
         "<table id=\"t\"><thead><tr><th>Id</th><th>Name</th><th>Value</th></tr></thead><tbody>" + Rows(1, rows) + "</tbody></table>";
 
+    /// <summary>Builds one server page of the paged table.</summary>
     private static string PagedTable(int page) =>
         "<table id=\"t\"><thead><tr><th>Id</th><th>Name</th><th>Value</th></tr></thead><tbody>" + Rows((page - 1) * 400 + 1, 400) + "</tbody></table>"
         + (page < 3 ? $"<a id=\"next\" href=\"/pagedtable?page={page + 1}\">Next</a>" : "<span id=\"end\">end</span>");
 
+    /// <summary>Builds the probe page that tries to reach loopback targets by every channel a page has.</summary>
     private static string ProbePage() => @"
 <button id=""go"">go</button> <span id=""status"">idle</span>
 <script>

@@ -102,6 +102,7 @@ public sealed class BrowserEngineOptions
         return ports.Length == 0 ? new[] { 443 } : ports;
     }
 
+    /// <summary>Limits a value to the inclusive range min..max.</summary>
     private static int Clamp(int value, int min, int max) => Math.Min(Math.Max(value, min), max);
 }
 

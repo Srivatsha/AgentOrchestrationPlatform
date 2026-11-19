@@ -97,6 +97,7 @@ public sealed class OutboundPolicyTests
     [InlineData("2002:5db8:d822::1")]
     public void AllowsPublic(string address) => Assert.False(Classifier.IsPrivateOrReserved(IPAddress.Parse(address)), address);
 
+    /// <summary>Builds an egress policy for the policy tests.</summary>
     private static BrowserEgressPolicy Policy(bool plain = false, int[]? ports = null, string[]? connection = null, string[]? @operator = null) =>
         new(connection ?? new[] { "app.example.com", ".cdn.example.com" }, @operator ?? new[] { "app.example.com", ".cdn.example.com", "other.example.com" }, ports ?? new[] { 443 }, plain);
 

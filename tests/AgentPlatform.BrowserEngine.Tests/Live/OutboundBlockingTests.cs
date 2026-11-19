@@ -20,6 +20,7 @@ public sealed class OutboundBlockingTests
     /// <param name="fixture">The shared live fixture.</param>
     public OutboundBlockingTests(BrowserLiveFixture fixture) => _fixture = fixture;
 
+    /// <summary>Builds a navigation command to a URL that waits for the page to complete.</summary>
     private static NavigateCommand Go(string url) => new(url, LoadWait.Complete, 10_000);
 
     /// <summary>A name that resolves to an RFC 1918 address is refused after resolution: OUTBOUND_BLOCKED.</summary>

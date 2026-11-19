@@ -19,6 +19,7 @@ public sealed class BrowserArchitectureTests
 {
     private static readonly string Root = FindRoot();
 
+    /// <summary>Finds the repository root from the test build folder.</summary>
     private static string FindRoot()
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
@@ -32,14 +33,18 @@ public sealed class BrowserArchitectureTests
         throw new InvalidOperationException("The repository root was not found.");
     }
 
+    /// <summary>Lists the project files under a folder.</summary>
     private static IEnumerable<string> Projects(string folder) =>
         Directory.EnumerateFiles(Path.Combine(Root, folder), "*.csproj", SearchOption.AllDirectories).Where(p => !p.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar));
 
+    /// <summary>Lists the project references of a project file.</summary>
     private static IEnumerable<string> References(string project) =>
         XDocument.Load(project).Descendants("ProjectReference").Select(e => (string)e.Attribute("Include")!).Select(r => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(project)!, r.Replace('\\', Path.DirectorySeparatorChar))));
 
+    /// <summary>Lists the package references of a project file.</summary>
     private static IEnumerable<string> Packages(string project) => XDocument.Load(project).Descendants("PackageReference").Select(e => (string)e.Attribute("Include")!);
 
+    /// <summary>Computes every project a project references, directly or not.</summary>
     private static HashSet<string> Closure(string project)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -62,9 +67,11 @@ public sealed class BrowserArchitectureTests
         return seen;
     }
 
+    /// <summary>Reads the lines of a source file that are not comment lines.</summary>
     private static IEnumerable<string> CodeLines(string file) =>
         File.ReadLines(file).Where(l => !l.TrimStart().StartsWith("//", StringComparison.Ordinal));
 
+    /// <summary>Lists the source files under a folder, without build output.</summary>
     private static IEnumerable<string> Sources(string folder) =>
         Directory.EnumerateFiles(Path.Combine(Root, folder), "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) && !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar));

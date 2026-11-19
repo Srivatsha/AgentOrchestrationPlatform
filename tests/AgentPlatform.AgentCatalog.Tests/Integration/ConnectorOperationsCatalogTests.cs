@@ -98,7 +98,11 @@ public sealed class ConnectorOperationsCatalogTests
         // Migration-owned rows (Slack) are never Available; the runtime-owned browser rows are Available only for the 24 operations that have a runtime (threat model 7.6).
         Assert.Empty(await RowsAsync($"SELECT ConnectorType + '.' + OperationKey {SeededOps} AND Status <> 'Planned' AND ConnectorType <> 'BrowserAutomation';"));
         var available = await RowsAsync("SELECT OperationKey FROM connectors.ConnectorOperations WHERE ConnectorType = 'BrowserAutomation' AND Status = 'Available' ORDER BY 1;");
-        Assert.True(available.Count == 0 || available.ToHashSet(StringComparer.Ordinal).SetEquals(new[] { "click", "close_tab", "element_exists", "extract_table", "get_attribute", "get_page_url", "get_text", "go_back", "go_forward", "handle_dialog", "hover", "navigate_to_url", "open_browser", "refresh_page", "scroll", "select_item", "send_hotkey", "set_checked", "set_text", "take_screenshot", "type_into", "upload_file", "wait_for_element", "wait_for_page_load" }), string.Join(",", available));
+        var twentyFour = new[] { "click", "close_tab", "element_exists", "extract_table", "get_attribute", "get_page_url", "get_text", "go_back", "go_forward", "handle_dialog", "hover", "navigate_to_url", "open_browser", "refresh_page", "scroll", "select_item", "send_hotkey", "set_checked", "set_text", "take_screenshot", "type_into", "upload_file", "wait_for_element", "wait_for_page_load" };
+        // Exactly one of two named states, never anything in between: (a) no Runner with the Browser engine has registered in this database: NONE of the 34 is Available; (b) one has: exactly the 24.
+        var stateA = available.Count == 0;
+        var stateB = available.Count == 24 && available.ToHashSet(StringComparer.Ordinal).SetEquals(twentyFour);
+        Assert.True(stateA ^ stateB, "expected either no Available browser operation or exactly the 24 with a runtime, found: " + string.Join(",", available));
     }
 
     /// <summary>Risk is High for exactly the three flagged browser operations, all in the High risk category and all Planned.</summary>

@@ -50,6 +50,7 @@ public sealed class BrokerSecureValueLeaser : ISecureValueLeaser
         private readonly Guid _tenantId;
         private int _revoked;
 
+        /// <summary>Creates the secure-value handle over the Broker client, the leased credential and the run's tenant (the revoke runs under that tenant).</summary>
         public Handle(ICredentialBrokerClient broker, CredentialLease lease, Guid tenantId)
         {
             _broker = broker;

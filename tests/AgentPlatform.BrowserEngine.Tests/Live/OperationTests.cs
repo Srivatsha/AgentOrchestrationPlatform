@@ -23,8 +23,10 @@ public sealed class OperationTests
 
     private static readonly string[] NoModifiers = Array.Empty<string>();
 
+    /// <summary>Builds a left click (or double click) command on a selector.</summary>
     private static ClickCommand Click(string selector, bool dbl = false, LoadWait wait = LoadWait.None) => new(SessionHarness.T(selector), dbl, "Left", NoModifiers, 10_000, wait);
 
+    /// <summary>Builds a get_text command on a selector.</summary>
     private static GetTextCommand Text(string selector) => new(SessionHarness.T(selector), false, 10_000, LoadWait.None);
 
     /// <summary>Navigation: go to a page, back, forward and refresh, reading the URL each time.</summary>

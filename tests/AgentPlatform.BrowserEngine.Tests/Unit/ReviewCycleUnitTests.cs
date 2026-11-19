@@ -18,6 +18,7 @@ namespace AgentPlatform.BrowserEngine.Tests.Unit;
 /// <summary>Environment allow-list, hotkey and work-root hardening.</summary>
 public sealed class ReviewCycleUnitTests
 {
+    /// <summary>Binds an operation's arguments the way the runtime does (no fixed parameters).</summary>
     private static BoundBrowserCall Bind(string op, string json) => BrowserArgumentBinder.Bind(op, json, null, 30_000, 30_000);
 
     /// <summary>S6: only allow-listed keys reach the browser process; the profile folder replaces HOME and the temp folders; connection strings, tokens and dev credentials are dropped.</summary>

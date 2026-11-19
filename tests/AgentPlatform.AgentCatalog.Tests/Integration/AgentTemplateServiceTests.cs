@@ -61,17 +61,21 @@ public sealed class AgentTemplateServiceTests
         Assert.Equal(AgentTemplateStatus.Planned, fetcher.Status);
         Assert.Equal(new[] { "Relational", "Files" }, fetcher.MissingEngines);
         var navigator = list.Single(t => t.TemplateId == "web-navigator");
-        // Planned while no Runner with the Browser engine has registered the connector in this database; Available once one has (build-browser-engine). Either way it is derived, not hardcoded.
+        // The Web Navigator is a SHELL (no instructions or schemas): it stays Planned and refused whether or not a Runner with the Browser engine has registered the connector in this
+        // database (the Architect's ruling for build-browser-engine). Only MissingEngines depends on that registration; the status never does.
+        Assert.Equal(AgentTemplateStatus.Planned, navigator.Status);
         var browserRegistered = await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectorRegistry r WHERE r.EngineType = 'Browser' AND r.Source = 'Builtin' AND r.TenantId IS NULL AND EXISTS (SELECT 1 FROM connectors.ConnectorOperations o WHERE o.ConnectorType = r.ConnectorType AND o.Status = 'Available');") > 0;
         if (browserRegistered)
         {
             Assert.Empty(navigator.MissingEngines);
+            var refused = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => templates.UseAsync("web-navigator", Defaults, default));
+            Assert.Contains("no instructions or contracts", refused.Message, StringComparison.Ordinal); // refused because it is a shell, not because an engine is missing
         }
         else
         {
-            Assert.Equal(AgentTemplateStatus.Planned, navigator.Status);
             Assert.Equal(new[] { "Browser" }, navigator.MissingEngines);
         }
+
         var extractor = list.Single(t => t.TemplateId == "document-extractor");
         Assert.Equal(new[] { "read_document" }, extractor.ToolNames);
         Assert.Contains(extractor.InputSummary, s => s.StartsWith("documentRef", StringComparison.Ordinal));

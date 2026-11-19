@@ -22,6 +22,7 @@ public sealed class BrowserCatalogTests
 
     private static string[] RefusalCodes => new[] { ConnectorOperationRule.NotAvailableCode, ConnectorOperationRule.ConnectorNotAvailableCode };
 
+    /// <summary>Creates a tenant with an author and an approver (maker and checker) for one test.</summary>
     private static async Task<(Actor Author, Actor Approver)> WorldAsync()
     {
         var tenant = await CreateTenantAsync();

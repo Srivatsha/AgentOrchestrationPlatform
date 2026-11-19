@@ -22,6 +22,7 @@ namespace AgentPlatform.BrowserEngine.Tests.Unit;
 /// <summary>Manifest, rule and registry agreement.</summary>
 public sealed class ManifestTests
 {
+    /// <summary>Reads the embedded Browser connector manifest as a connector definition.</summary>
     private static ConnectorDefinition Browser() =>
         Assert.Single(new EmbeddedConnectorDefinitionSource().GetDefinitions(), d => d.ConnectorType == BrowserConstants.ConnectorType);
 
@@ -149,6 +150,7 @@ public sealed class ManifestTests
         return result;
     }
 
+    /// <summary>Finds the repository root from the test build folder.</summary>
     private static string FindRoot()
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
@@ -164,8 +166,10 @@ public sealed class ManifestTests
 
     private sealed class InnerRegistry : IConnectorRegistry
     {
+        /// <summary>No connector can be created: throws.</summary>
         public IToolConnector CreateConnector(string connectorType) => throw new KeyNotFoundException();
 
+        /// <summary>Reports only HttpApi as registered.</summary>
         public IReadOnlyCollection<string> GetRegisteredConnectorTypes() => new[] { "HttpApi" };
     }
 
