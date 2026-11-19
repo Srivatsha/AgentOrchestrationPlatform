@@ -2,7 +2,7 @@
 
 The **Relational engine** lets an agent read from a company database through tools that an owner has approved. **SQL Server is the only database it supports today.** It is built for reading: every call is a single read that cannot change data.
 
-> **Not available in the Console yet.** The connection wizard comes later, so you cannot create a database connection from the Console today. Until the save and publish wiring lands, definitions for the Relational engine are authored by [import](/help/import-connector), and the connection details are set up by the platform team. This page explains how it works so you know what to expect.
+> **Database connections are added with the [connection wizard](/help/add-a-connection)** (Agent Hub > Connectors > Connections > + Add connection). The **SQL Server** card is available when the SQL Server engine is enabled for your platform; until then it shows **Coming soon**, and the connection details are set up by the platform team. This page explains how the engine behaves so you know what to expect.
 
 ## What a call can do
 
@@ -40,5 +40,5 @@ An **approved query** is a SELECT written and reviewed in advance, with named, t
 ## Limits today
 
 - SQL Server only.
-- No connection wizard in the Console; no Console save or publish path for Relational definitions yet.
+- The wizard's SQL Server form, test and table discovery arrive when the SQL Server engine is enabled; until then there is no Console save or publish path for Relational definitions.
 - Integrated security is for Development only; Broker-delivered logins come with the credentials work.

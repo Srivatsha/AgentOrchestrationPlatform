@@ -1,6 +1,8 @@
 # Connector definitions
 
-A **connector definition** describes an HTTP API once: its base settings, how it signs in, and the **operations** an agent tool may call. You find definitions in **Build > Agent Hub > Connectors > Definitions**. Definitions only describe an API; the address and the credential live in a [connection](/help/connections).
+> **Most people never need this page.** To connect to a service, use [Add a connection](/help/add-a-connection): the wizard writes the definition for you and it is approved together with the connection. The definition is shown only under the connection's **Advanced** tab. This page is for developers, and for definitions that existed before the wizard.
+
+A **connector definition** describes an HTTP API once: its base settings, how it signs in, and the **operations** an agent tool may call. You find the standalone screen under **Build > Agent Hub > Connectors > Advanced: Definitions**. Definitions only describe an API; the address and the credential live in a [connection](/help/connections). A definition that a wizard connection owns cannot be published here: it is approved together with its connection.
 
 You need permission to view agents to look. Creating and editing needs permission to manage connectors; publishing needs permission to publish connectors. Anything you cannot do is hidden, and the server checks again.
 
