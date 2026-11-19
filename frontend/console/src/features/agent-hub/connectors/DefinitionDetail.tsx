@@ -44,7 +44,7 @@ function pretty(text: string): string {
  * @returns Loading, error or forbidden notice, or the diff (a sentence when the manifests are identical).
  * @remarks Steps: read both versions; pretty-print both manifests; diff by line; show added and removed lines with a + or - mark.
  */
-function ManifestDiff({ fromId, toId }: { fromId: string; toId: string }) {
+export function ManifestDiff({ fromId, toId }: { fromId: string; toId: string }) {
   const { connectorDefinitionsClient } = useClients();
   const { state, reload } = useHubLoad(async () => Promise.all([connectorDefinitionsClient.getVersion(fromId), connectorDefinitionsClient.getVersion(toId)]), [connectorDefinitionsClient, fromId, toId]);
   if (state.status !== 'ready') return <HubLoadNotice loading={state.status === 'loading'} error={state.status === 'error' ? state.error : null} noun="the manifests" onRetry={reload} />;
@@ -64,7 +64,7 @@ function ManifestDiff({ fromId, toId }: { fromId: string; toId: string }) {
  * @param props The version id.
  * @returns The manifest as formatted JSON, or a load notice.
  */
-function ManifestViewer({ versionId }: { versionId: string }) {
+export function ManifestViewer({ versionId }: { versionId: string }) {
   const { connectorDefinitionsClient } = useClients();
   const { state, reload } = useHubLoad(() => connectorDefinitionsClient.getVersion(versionId), [connectorDefinitionsClient, versionId]);
   if (state.status !== 'ready') return <HubLoadNotice loading={state.status === 'loading'} error={state.status === 'error' ? state.error : null} noun="this version" onRetry={reload} />;

@@ -1,0 +1,102 @@
+/**
+ * File: ReviewStep.tsx
+ * Added 2026-11-19 (build-connection-wizard). Step 5 of the wizard: a plain summary of what will be saved (type, name,
+ * address, the credential NAME and how it is sent, and what the connection will read), a note that tools are generated
+ * AFTER approval (a draft tool needs an approved connection, so the choice is offered on the connection's Tools tab),
+ * and the two ways out: Save draft (keep working later) and Submit for approval (a second person with publish rights
+ * approves the connection, which publishes its generated definition in the same step). After a submit it says who
+ * decides next and what happens, and links to the connection.
+ */
+import type { ConnectionTypeCard } from '@/shared/api/IConnectionWizardClient';
+import { Alert, Button } from '@/shared/ui';
+import { TypeIcon } from '@/shared/ui/typeIcons/typeIcons';
+import { manifestOperationRows, type AuthChoice, type ChosenOperation, type DetailsValues } from './wizardModel';
+
+/**
+ * The Review step.
+ * @param props The card, values, auth choice, chosen operations, the imported manifest and kept keys, the busy flag, the outcome (saved or submitted) and the callbacks.
+ * @returns The summary, the tools note, the buttons and the outcome message.
+ * @remarks Steps: list what will be read (the ticked import rows, the chosen operations, or the one default read of the base URL); explain tools come after approval; Save draft and Submit are disabled while a call is in flight; after a submit the outcome offers Open connection.
+ */
+export function ReviewStep({
+  card,
+  values,
+  auth,
+  operations,
+  imported,
+  busy,
+  outcome,
+  onSave,
+  onSubmit,
+  onOpen,
+}: {
+  card: ConnectionTypeCard;
+  values: DetailsValues;
+  auth: AuthChoice;
+  operations: readonly ChosenOperation[];
+  imported: { manifestJson: string; keep: ReadonlySet<string> } | null;
+  busy: boolean;
+  outcome: 'saved' | 'submitted' | null;
+  onSave(): void;
+  onSubmit(): void;
+  onOpen(): void;
+}) {
+  const scope = (values.scope ?? '').trim();
+  const reads = imported ? manifestOperationRows(imported.manifestJson).filter((r) => imported.keep.has(r.key)).map((r) => `${r.method} ${r.path}  ${r.displayName}`) : operations.map((o) => `${o.method} ${o.path}  ${o.displayName}`);
+  const rows: [string, string][] = [
+    ['Name', (values.name ?? '').trim()],
+    ['Address', (values.baseUrl ?? '').trim()],
+    ['Credential', scope === '' ? 'None (an open API)' : `${scope} (${card.engine === 'HttpApi' ? (auth.type === 'apiKey' ? `API key in the ${auth.headerName} header` : auth.type === 'basic' ? 'basic' : 'bearer token') : 'database login'}). The secret stays in the vault.`],
+  ];
+  return (
+    <div className="flex flex-col gap-4" data-testid="review-step">
+      <div className="flex items-center gap-2">
+        <TypeIcon iconKey={card.iconKey} size={24} />
+        <h3 className="font-display text-lg font-semibold text-ink">{card.displayName}</h3>
+      </div>
+      <dl className="grid grid-cols-1 gap-x-6 gap-y-1 text-sm sm:grid-cols-[10rem_1fr]">
+        {rows.map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt className="text-ink-soft">{k}</dt>
+            <dd className="break-all text-ink">{v}</dd>
+          </div>
+        ))}
+        <dt className="text-ink-soft">Will read</dt>
+        <dd className="text-ink">
+          {reads.length === 0 ? (
+            <span>Just the base URL (one default read). You can add more later.</span>
+          ) : (
+            <ul className="list-disc pl-5 font-mono text-xs">
+              {reads.map((r) => (
+                <li key={r}>{r}</li>
+              ))}
+            </ul>
+          )}
+        </dd>
+      </dl>
+      <Alert tone="info" title="Tools come after approval">
+        Once a second person approves this connection, you can generate draft tools for what it reads from the connection's Tools tab. Nothing here can be used by a tool until then.
+      </Alert>
+      {outcome === 'submitted' ? (
+        <Alert tone="success" title="Submitted for approval">
+          Another person with publish rights must approve this connection before it can be used. They will see exactly what you see here. Until then it stays a draft.
+          <span className="ml-2">
+            <Button size="sm" onClick={onOpen}>
+              Open connection
+            </Button>
+          </span>
+        </Alert>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button disabled={busy} onClick={onSave}>
+            Save draft
+          </Button>
+          <Button variant="primary" disabled={busy} onClick={onSubmit}>
+            Submit for approval
+          </Button>
+          {outcome === 'saved' && <span role="status" className="text-xs text-ink-muted">Draft saved.</span>}
+        </div>
+      )}
+    </div>
+  );
+}
